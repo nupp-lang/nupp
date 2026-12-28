@@ -42,6 +42,7 @@ local namedarguments = require("nupp.compiler.vm.namedarguments")
 local numeric = require("nupp.compiler.pe.numeric")
 local policy = require("nupp.compiler.pe.policy")
 local taggedstatements = require("nupp.compiler.vm.taggedstatements")
+local taggedvalues = require("nupp.compiler.vm.taggedvalues")
 local types = require("nupp.compiler.types")
 local debugsource = require("nupp.compiler.vm.debugsource")
 local variablerows = require("nupp.compiler.vm.variablerows")
@@ -2219,7 +2220,12 @@ local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs
     end
     local a = eval(ev, lhs)
     local b = eval(ev, rhs)
-    if isKnown(a) and isKnown(b) and not isWord(a) and not isWord(b) then
+    if isKnown(a)
+        and isKnown(b)
+        and not isWord(a)
+        and not isWord(b)
+        and not numeric.overflows(node, op, a.value, b.value)
+    then
         local folded = tryFold(node, numeric.checked, node, op, a.value, b.value)
         if folded ~= nil then
             return folded
@@ -2274,9 +2280,7 @@ local function guestUnary(ev: any, e: any): any
         return equal
     end
     local a = eval(ev, operand)
-    -- The negation edition 2 refuses is left to raise as it runs.
-    local raises = e.op == "-" and e.node.checkedArithmetic and isKnown(a) and a.value == math.mininteger
-    if isKnown(a) and not raises and (e.op == "not" or not isWord(a)) then
+    if isKnown(a) and (e.op == "not" or not isWord(a) and not numeric.overflows(e.node, e.op, a.value, nil)) then
         local folded = e.op == "not" and K(not numeric.truthy(a.value)) or tryFold(e.node, numeric.unary, e.op, a.value)
         if folded ~= nil then
             return folded
@@ -4877,6 +4881,7 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
             writes[#writes + 1] = {variable = variable, binding = binding, block = block, at = at}
         end or nil
     })
+    b.silent = initializing and taggedvalues.answersNothing(p, owner.id)
     ev.b, rolled.builder = b, b
     ev.ctx = guest.context(ev, p, owner, function(node: any): integer
         return operand(ev, node)

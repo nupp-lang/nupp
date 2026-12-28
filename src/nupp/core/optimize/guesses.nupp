@@ -1,0 +1,184 @@
+--[[
+What tier 2 guesses at a function's `assume` sites, from the profile the lower
+tiers keep of it (nupp.runtime.core.profiles). It guesses that a site which has
+seen one thing far more often than it changed goes on to see it.
+
+A guard that fails counts itself at its site. A site whose guess was wrong
+`LIMIT` times is never guessed at again, whatever it sees afterward, so a function
+is compiled again for it once.
+
+A call of a value is built in as each function it usually runs, whose identity the code
+tests (nupp.core.optimize.inline). Such a test is no guess that can fail, so what the
+site counted of each function is all that chooses them.
+]]
+
+--- How many times a guess at a site may be wrong.
+export const LIMIT = 3
+
+-- How many sightings of its last answer a site needs for each time it changed.
+const STEADY = 2
+
+-- The words of a profile's start, and of each of its loops and sites
+-- (nupp.runtime.core.profiles).
+export const HEAD_WORDS = 3
+
+const LOOP_WORDS = 2
+const TARGETS = 4
+const TARGET_WORDS = 2
+const SITE_WORDS = 14
+
+-- Where a site's words are among its own.
+const SEEN = 1
+const REPEATS = 2
+const CHANGES = 3
+const FAILURES = 4
+const OTHERS = 5
+const FIRST_TARGET = 6
+
+-- How rare what a site saw may be to be one of its targets: once in this many times.
+const USUAL = 16
+
+const WORD_BYTES = 8
+
+--- One site: what it saw last, or 0 for nothing to be assumed; how many times in a
+--- row; how often it changed; how often a guess at it was wrong; and the byte of
+--- its profile that counts that. `targets` are the values it saw most of, one more than
+--- each function's id at a call, the most usual first.
+export type Site = {
+    seen: integer,
+    repeats: integer,
+    changes: integer,
+    failures: integer,
+    counted: integer,
+    targets: {integer}
+}
+
+--- How many words the profile that starts with `head`, its first `HEAD_WORDS`, has.
+export function wordsIn(head: {integer}): integer
+    return HEAD_WORDS + head[2] * LOOP_WORDS + head[3] * SITE_WORDS
+end
+
+-- What the site whose words start at `first` usually sees, the most usual first.
+local function usual(word: function(integer): integer?, first: integer): {integer}
+    local counts: {[integer]: integer} = {}
+    local found: {integer} = {}
+    local total = word(first + OTHERS) as integer
+    for index = 0, TARGETS - 1 do
+        local value = word(first + FIRST_TARGET + index * TARGET_WORDS) as integer
+        if value ~= 0 then
+            local count = word(first + FIRST_TARGET + index * TARGET_WORDS + 1) as integer
+            counts[value] = count
+            total += count
+            found[#found + 1] = value
+        end
+    end
+    table.sort(found, function(left: integer, right: integer): boolean
+        if counts[left] ~= counts[right] then
+            return (counts[left] as integer) > (counts[right] as integer)
+        end
+
+        return left < right
+    end)
+    while #found > 0 and (counts[found[#found]] as integer) * USUAL < total do
+        found[#found] = nil
+    end
+
+    return found
+end
+
+--- The sites of a function by instruction, the first of which is 1, from `word`,
+--- which answers word `index` of the function's profile, or nil past its end.
+export function sitesOf(word: function(integer): integer?): {[integer]: Site}
+    local sites: {[integer]: Site} = {}
+    local loops, count = word(1), word(2)
+    if loops == nil or count == nil then
+        return sites
+    end
+    for index = 0, (count as integer) - 1 do
+        local first = HEAD_WORDS + (loops as integer) * LOOP_WORDS + index * SITE_WORDS
+        sites[
+            (word(first) as integer) + 1
+        ] = {
+            seen = word(first + SEEN) as integer,
+            repeats = word(first + REPEATS) as integer,
+            changes = word(first + CHANGES) as integer,
+            failures = word(first + FAILURES) as integer,
+            counted = (first + FAILURES) * WORD_BYTES,
+            targets = usual(word, first)
+        }
+    end
+
+    return sites
+end
+
+--- What to expect at one site: what to guess that it sees, or 0 for nothing, and the
+--- values it usually sees, the most usual first (`Site`).
+export type Expected = {
+    seen: integer,
+    targets: {integer}
+}
+
+--- The words of a profile that says to expect, at each instruction from 1 that
+--- `expected` has, what it has there: none when it has nothing.
+export function profileOf(expected: {[integer]: Expected}): {integer}
+    local positions: {integer} = {}
+    for position in pairs(expected) do
+        positions[#positions + 1] = position
+    end
+    if #positions == 0 then
+        return {}
+    end
+    table.sort(positions)
+    -- It has no loops.
+    local words: {integer} = {0, 0, #positions}
+    for index, position in ipairs(positions) do
+        local first = HEAD_WORDS + (index - 1) * SITE_WORDS + 1
+        for at = first, first + SITE_WORDS - 1 do
+            words[at] = 0
+        end
+        local site = expected[position] as Expected
+        words[first] = position - 1
+        words[first + SEEN] = site.seen
+        words[first + REPEATS] = 1
+        for which = 1, math.min(#site.targets, TARGETS) do
+            local target = first + FIRST_TARGET + (which - 1) * TARGET_WORDS
+            words[target] = site.targets[which]
+            -- The most usual is counted most often.
+            words[target + 1] = TARGETS + 1 - which
+        end
+    end
+
+    return words
+end
+
+--- What to guess at `site`, or nil for nothing.
+export function guessAt(site: Site?): integer?
+    if site == nil or site.seen == 0 or site.failures >= LIMIT or site.repeats < site.changes * STEADY then
+        return nil
+    end
+
+    return site.seen
+end
+
+--- The functions a call whose site is `site` usually runs, by id, the most usual first.
+export function targetsAt(site: Site?): {integer}
+    local targets: {integer} = {}
+    for index, seen in ipairs(site ~= nil and site.targets or {}) do
+        targets[index] = seen - 1
+    end
+
+    return targets
+end
+
+--- Whether code that guessed at a site of `sites` is to be compiled again without
+--- that guess: one was wrong for the last time it may be.
+export function outworn(sites: {[integer]: Site}, guessed: {[integer]: boolean}): boolean
+    for position in pairs(guessed) do
+        local site = sites[position]
+        if site ~= nil and site.failures >= LIMIT then
+            return true
+        end
+    end
+
+    return false
+end

@@ -22,7 +22,7 @@ const {type Graph} = require("nupp.compiler.vm.graphflat")
 const COMMUTATIVE: {[string]: boolean} = {IAdd = true, NativeIMul = true, IAnd = true, IOr = true, IXor = true}
 
 --- What instruction `id` does to memory and its operands: `pure`, `trap`,
---- `read`, `write` or `call`, as nupp.compiler.vm.graphflat says. A runtime
+--- `read`, `write`, `call` or `guard`, as nupp.compiler.vm.graphflat says. A runtime
 --- call has the effect its declaration gives it, and is a `call` when that is
 --- to collect or anything more.
 export function effectOf(g: Graph, id: integer): string
@@ -47,6 +47,10 @@ local type Numbers = {
     --- The first value of each key: an operation and its operands' numbers.
     first: {[string]: integer}
 }
+
+-- How many times the numbers are worked out before one that still changes is taken to
+-- be equal to nothing ahead of it.
+const ROUNDS = 12
 
 -- An operand of any type as text no other operand shares.
 local function textOf(operand: any): string
@@ -133,24 +137,35 @@ local function memoryOnEntry(flow: Flow, numbers: Numbers, at: integer): integer
     return same or own
 end
 
+-- What a loop carries may have its numbers follow one another around without end. After
+-- `ROUNDS` a value whose number changes keeps its own, and so does memory where a block
+-- is entered, so this ends. That can only miss that two are equal.
 local function numbered(g: Graph, flow: Flow): Numbers
     local numbers: Numbers = {values = {}, memory = {}, first = {}}
+    local own: {[integer]: boolean}, ownMemory: {[integer]: boolean} = {}, {}
+    local round: integer = 0
     for id = 1, g.parameterCount do
         numbers.values[id] = id
     end
     local settled = false
     while not settled do
         settled = true
+        round += 1
+        local last = round > ROUNDS
         numbers.first = {}
         for _, at in ipairs(flow.order) do
             for index = 1, g.parameterCounts[at] do
                 local id = flat.parameterOf(g, at, index)
                 local number = carriedNumber(g, flow, numbers, at, index)
+                if own[id] then
+                    number = id
+                end
                 if numbers.values[id] ~= number then
                     numbers.values[id], settled = number as integer, false
+                    own[id] = last
                 end
             end
-            local memory = memoryOnEntry(flow, numbers, at)
+            local memory = ownMemory[at] and -at or memoryOnEntry(flow, numbers, at)
             local id = g.heads[at]
             while id ~= 0 do
                 local effect = effectOf(g, id)
@@ -163,15 +178,17 @@ local function numbered(g: Graph, flow: Flow): Numbers
                     if numbers.first[key] == nil then
                         numbers.first[key] = result
                     end
-                    number = numbers.first[key]
+                    number = own[result] and result or numbers.first[key]
                 end
                 if result ~= 0 and numbers.values[result] ~= number then
                     numbers.values[result], settled = number, false
+                    own[result] = last
                 end
                 id = g.nexts[id]
             end
             if numbers.memory[at] ~= memory then
                 numbers.memory[at], settled = memory, false
+                ownMemory[at] = last
             end
         end
     end

@@ -282,6 +282,19 @@ function M.exportName(line)
     return nil
 end
 
+--- The names a file's `export a.b.{X, y}` statements publish, as a set. A
+--- statement can run over several lines, so this reads the whole text.
+function M.publishedNames(text)
+    local names = {}
+    for braces in ("\n" .. (text or "")):gmatch("\nexport%s+[%w_.]+%.(%b{})") do
+        for name in braces:gsub("%-%-[^\n]*", ""):gmatch("[%a_][%w_]*") do
+            names[name] = true
+        end
+    end
+
+    return names
+end
+
 --- The module a `.nupp` file under `src/` is: `src/os/path.nupp`
 --- is `os.path`, and an `init` file is its folder's.
 function M.moduleName(path)

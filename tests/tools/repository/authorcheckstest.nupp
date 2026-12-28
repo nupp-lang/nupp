@@ -545,6 +545,25 @@ function M.anExportsNameIsTheWordAfterItsKind(): nil
     test.eq(change.moduleName("src/serde/init.nupp"), "serde")
 end
 
+function M.anExportListPublishesTheNamesInItsBraces(): nil
+    local names = change.publishedNames(
+        "import a.b\n\nexport a.internal.b.{\n    X, -- the first\n    y,\n}\nexport a.internal.c.{Z}\nlocal t = {w = 1}\n"
+    )
+    test(names.X and names.y and names.Z)
+    test.eq(names.first, nil)
+    test.eq(names.w, nil)
+    test.eq(next(change.publishedNames(nil)), nil)
+end
+
+function M.aNameThatMovesToAnExportListIsNotRemoved(): nil
+    local c = fixture({["src/a/b.nupp"] = "export const x = m.x\nexport const y = m.y\n"}, {
+        ["src/a/b.nupp"] = "export a.internal.m.{\n    x,\n}\n",
+    })
+    local removed = text.removedExports(c)
+    test.eq(#removed, 1)
+    test.eq(removed[1].name, "y")
+end
+
 function M.aBacktickedPathOnAnAddedLineExists(): nil
     local c = fixture({["src/a.nupp"] = "x\n", ["scripts/old"] = "x\n"}, {
         ["src/a.nupp"] = "x\n",
@@ -934,7 +953,7 @@ function M.aDuplicateGroupWarnsWhenItTouchesAnAddedLine(): nil
     test.eq(table.concat(changed, " "), "src/a/x.nupp src/a/y.nupp")
     -- A file of the top folder is read beside the others there.
     local top = duplicates.inputs(fixture({}, {["package.nupp"] = "x\n"}), function(folder)
-        return folder == "" and {"other.nupp", "package.nupp"} or {}
+        return folder == "." and {"other.nupp", "package.nupp"} or {}
     end)
     test.eq(table.concat(top, " "), "other.nupp package.nupp")
     local report = json.decode(

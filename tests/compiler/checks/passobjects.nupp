@@ -1,0 +1,721 @@
+--[[
+Random functions that allocate, for the check of the pass that removes allocations
+(`nupp.core.optimize.escape`): bytecode, the graph the builders make of it, and an
+interpreter of that graph with a heap.
+
+The heap is what makes a mistake show. A collection frees every object that no slot of
+the frame leads to, as the runtime's does, and reading a freed one is an error. Whatever
+may look at the frame, a call that may do anything, a failed guard or an exit, notes all
+that the slots the bytecode may still read lead to, by the order it is found in and not
+by address, and then changes some of it. Two graphs mean the same when they note the
+same.
+
+Every object has the same shape. `STAND_INS` are opcodes given builders of their own, one
+for each way a graph may leave its frame to others.
+]]
+local loader: any = require
+local cleanup: any = loader("nupp.core.optimize.cleanup")
+local construct: any = loader("nupp.core.optimize.construct")
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local declarations: any = loader("nupp.build.declarations")
+local escape: any = loader("nupp.core.optimize.escape")
+local flat: any = loader("nupp.compiler.vm.graphflat")
+local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
+local liveness: any = loader("nupp.core.optimize.liveness")
+local passes: any = loader("nupp.core.optimize.passes")
+local safepoints: any = loader("nupp.core.optimize.safepoints")
+local staged: any = loader("nupp.core.optimize.builder")
+local values: any = loader("nupp.runtime.vm.values")
+
+const {type Graph, type Random} = require("tests.compiler.checks.passgraphs")
+local graphs = require("tests.compiler.checks.passgraphs")
+
+--- An instruction, as `nupp.core.optimize.construct` takes it.
+export type Instruction = {any}
+
+--- What a run notes, and what it did.
+export type Noted = {
+    notes: string,
+
+    --- How many objects were made, and how many collections run.
+    made: integer,
+    collected: integer
+}
+
+-- The words of an object: references, then numbers.
+const REFS = 2
+const RAWS = 2
+
+-- The value and integer slots a function has, from 1. The integer slots after them
+-- count its loops.
+const SLOTS = 5
+const LOOPS = 3
+
+const HELD = {
+    "KINT",
+    "ADD.I64",
+    "JMP",
+    "JLT.I64",
+    "MOV.V",
+    "ISNIL.V",
+    "JF.V",
+    "NEW.GC",
+    "NEW.FRAME",
+    "LOADF.I64",
+    "LOADF.V",
+    "STOREF.I64.GC",
+    "STOREF.V.GC",
+    "STOREF.I64.FRAME",
+    "STOREF.V.FRAME"
+}
+
+local function runtime(name: string, params: {string}, result: string, effect: string): any
+    return {module = "check", name = name, params = params, result = result, effect = effect}
+end
+
+const TAKE = runtime("take", {"voidptr", "uint64", "uint64"}, "uint64", "opaque")
+const COLLECT = runtime("collect", {"voidptr"}, "nil", "safepoint")
+
+-- The argument every other argument follows at an exit: the instruction it goes on at.
+local function exit(b: any, pc: integer, resumes: {integer}): nil
+    local next_ = staged.constant(b, "voidptr", pc + staged.INSTRUCTION_BYTES)
+    staged.leave(b, {next_, staged.regs(b), staged.ints(b), staged.floats(b), staged.ctx(b), staged.frame(b)}, resumes)
+end
+
+const STAND_INS: {[string]: function(any, integer): nil} = {
+    -- A call that takes two objects, may do anything and answers an object.
+    ["GETIDX.V"] = function(b: any, pc: integer): nil
+        local first = staged.readValue(b, staged.readByte(b, pc, 2))
+        local second = staged.readValue(b, staged.readByte(b, pc, 3))
+        staged.writeValue(b, staged.readByte(b, pc, 1), staged.call(b, TAKE, {staged.ctx(b), first, second}))
+        b.goTo(pc + staged.INSTRUCTION_BYTES)
+    end,
+
+    -- One that may only collect.
+    KSTR = function(b: any, pc: integer): nil
+        staged.call(b, COLLECT, {staged.ctx(b)})
+        staged.writeIntegerSlot(b, 0, staged.constant(b, "int64", pc))
+        b.goTo(pc + staged.INSTRUCTION_BYTES)
+    end,
+
+    -- A guess about integer slot `a`, which holds or leaves for good.
+    ["KV"] = function(b: any, pc: integer): nil
+        staged.guess(
+            b,
+            function(): integer
+                local held = staged.readIntegerBits(b, staged.readSigned32(b, pc, 4))
+
+                return staged.binaryKnown(b, "&", held, 15, false)
+            end,
+            false
+        )
+        b.goTo(pc + staged.INSTRUCTION_BYTES)
+    end,
+
+    -- An exit that is come back from, and one that is not.
+    ["YIELD.V"] = function(b: any, pc: integer): nil
+        exit(b, pc, {pc + (staged.INSTRUCTION_BYTES as integer)})
+    end,
+    ["RET.V"] = function(b: any, pc: integer): nil
+        exit(b, pc, {})
+    end
+}
+
+local made: any = nil
+
+-- The builders of `HELD` with those of `STAND_INS`, compiled the first time a function
+-- needs them.
+local function builders(): any
+    if made == nil then
+        local only: {[string]: boolean} = {}
+        for _, name in ipairs(HELD) do
+            only[name] = true
+        end
+        local text = declarations.buildersFor(declarations.sourcesAt("."), only)
+        local bytes, problem = corechunk.compileModule(text, "src/nupp/core/optimize/builders.nupp")
+        assert(bytes ~= nil, problem)
+        local module, failure = load(bytes, "@builders.nupp", "b")
+        assert(failure == nil, failure)
+        local found: any = (type(module) == "function" and (module as any)() or module as any).BY_NAME
+        for name, builder in pairs(STAND_INS) do
+            found[name] = builder
+        end
+        made = found
+    end
+
+    return made
+end
+
+---------------------------------------------------------------------------
+-- Functions
+---------------------------------------------------------------------------
+
+-- A function being written: its instructions, and by value slot whether it holds an
+-- object for certain, of the heap or the frame. A frame's object is kept in the last
+-- slot, and is not stored in one of the heap's.
+local type Writing = {
+    code: {Instruction},
+    next_: Random,
+    sure: {boolean},
+    loops: integer,
+    left: integer
+}
+
+local function put(w: Writing, instruction: Instruction): integer
+    w.code[#w.code + 1] = instruction
+
+    return #w.code
+end
+
+-- Has the jump at `from` go to what is written next, and answers how it says that.
+local function land(w: Writing, from: integer): nil
+    local jump = w.code[from]
+    jump[#jump] = #w.code - from
+end
+
+local function sureSlot(w: Writing): integer
+    local first = w.next_(SLOTS - 1)
+    for step = 0, SLOTS - 2 do
+        local slot = (first + step - 1) % (SLOTS - 1) + 1
+        if w.sure[slot] then
+            return slot
+        end
+    end
+    put(w, {"NEW.GC", first, REFS, RAWS, 0})
+    w.sure[first] = true
+
+    return first
+end
+
+local function anySlot(w: Writing): integer
+    return w.next_(SLOTS - 1)
+end
+
+local function allocate(w: Writing): nil
+    local slot = anySlot(w)
+    local before = w.next_(2) == 1 and sureSlot(w) or 0
+    put(w, {"NEW.GC", slot, REFS, RAWS, 0})
+    w.sure[slot] = true
+    if before ~= 0 and before ~= slot then
+        put(w, {"STOREF.V.GC", slot, before, w.next_(REFS) - 1})
+    end
+    put(w, {"STOREF.I64.GC", slot, w.next_(SLOTS), REFS + w.next_(RAWS) - 1})
+end
+
+local function useFrame(w: Writing): nil
+    local slot: integer = SLOTS
+    if not w.sure[slot] or w.next_(4) == 1 then
+        put(w, {"NEW.FRAME", slot, REFS, RAWS, 0})
+        w.sure[slot] = true
+        -- What a frame's object starts with is not said, so all of it is written.
+        for word = 1, REFS do
+            put(w, {"STOREF.V.FRAME", slot, sureSlot(w), word - 1})
+        end
+        for word = 1, RAWS do
+            put(w, {"STOREF.I64.FRAME", slot, w.next_(SLOTS), REFS + word - 1})
+        end
+    elseif w.next_(2) == 1 then
+        put(w, {"STOREF.V.FRAME", slot, anySlot(w), w.next_(REFS) - 1})
+    else
+        put(w, {"LOADF.I64", w.next_(SLOTS), slot, REFS + w.next_(RAWS) - 1})
+    end
+end
+
+local write: function(Writing, integer): nil
+
+-- Writes a choice between two ways, or one way that may be passed by.
+local function choose(w: Writing, depth: integer): nil
+    local before = {table.unpack(w.sure)}
+    local out = put(w, {"JLT.I64", w.next_(SLOTS), w.next_(SLOTS), 0})
+    write(w, depth - 1)
+    local first = w.sure
+    w.sure = {table.unpack(before)}
+    if w.next_(2) == 1 then
+        local over = put(w, {"JMP", 0})
+        land(w, out)
+        write(w, depth - 1)
+        land(w, over)
+    else
+        land(w, out)
+    end
+    for slot = 1, SLOTS do
+        w.sure[slot] = w.sure[slot] and first[slot]
+    end
+end
+
+-- Writes a loop of up to three turns.
+local function loop(w: Writing, depth: integer): nil
+    if w.loops == LOOPS then
+        return
+    end
+    w.loops += 1
+    local counter = SLOTS + w.loops * 2
+    local before = {table.unpack(w.sure)}
+    put(w, {"KINT", counter, 0})
+    put(w, {"KINT", counter + 1, w.next_(3)})
+    local top = #w.code
+    write(w, depth - 1)
+    -- Each turn starts from what was certain of the first.
+    for slot = 1, SLOTS - 1 do
+        if before[slot] and not w.sure[slot] then
+            put(w, {"NEW.GC", slot, REFS, RAWS, 0})
+            w.sure[slot] = true
+        end
+    end
+    put(w, {"KINT", 0, 1})
+    put(w, {"ADD.I64", counter, counter, 0})
+    local again = put(w, {"JLT.I64", counter, counter + 1, 0})
+    w.code[again][4] = top - again
+end
+
+write = function(w: Writing, depth: integer): nil
+    for _ = 1, 1 + w.next_(4) do
+        w.left -= 1
+        local sort = w.left > 0 and w.next_(22) or 1
+        if sort <= 5 then
+            allocate(w)
+        elseif sort <= 7 then
+            put(w, {"LOADF.I64", w.next_(SLOTS), sureSlot(w), REFS + w.next_(RAWS) - 1})
+        elseif sort == 8 then
+            local slot = anySlot(w)
+            put(w, {"LOADF.V", slot, sureSlot(w), w.next_(REFS) - 1})
+            w.sure[slot] = false
+        elseif sort <= 10 then
+            put(w, {"STOREF.V.GC", sureSlot(w), anySlot(w), w.next_(REFS) - 1})
+        elseif sort == 11 then
+            put(w, {"STOREF.I64.GC", sureSlot(w), w.next_(SLOTS), REFS + w.next_(RAWS) - 1})
+        elseif sort == 12 then
+            local from, to = anySlot(w), anySlot(w)
+            put(w, {"MOV.V", to, from})
+            w.sure[to] = w.sure[from]
+        elseif sort == 13 then
+            local to = anySlot(w)
+            put(w, {"ISNIL.V", to, anySlot(w)})
+            w.sure[to] = false
+        elseif sort == 14 then
+            local to = anySlot(w)
+            put(w, {"GETIDX.V", to, anySlot(w), anySlot(w)})
+            w.sure[to] = true
+        elseif sort == 15 then
+            put(w, {"KSTR", 0, 0})
+        elseif sort == 16 then
+            put(w, {"KV", 0, w.next_(SLOTS)})
+        elseif sort == 17 and w.next_(2) == 1 then
+            put(w, {"YIELD.V", 0, 0})
+        elseif sort == 18 then
+            useFrame(w)
+        elseif sort <= 20 and depth > 0 then
+            choose(w, depth)
+        elseif depth > 0 then
+            loop(w, depth)
+        end
+    end
+end
+
+--- A random function.
+export function generate(next_: Random): {Instruction}
+    local sure: {boolean} = {}
+    for slot = 1, SLOTS do
+        sure[slot] = false
+    end
+    local w: Writing = {code = {}, next_ = next_, sure = sure, loops = 0, left = 6 + next_(30)}
+    for slot = 0, SLOTS do
+        put(w, {"KINT", slot, next_(20) - 5})
+    end
+    write(w, 3)
+    write(w, 2)
+    put(w, {"RET.V", anySlot(w), 0, 0, 0, 0, 0, 0, 0})
+
+    return w.code
+end
+
+local function flowOf(name: string): any
+    return {flow = bytecode.describe(name).flow}
+end
+
+--- The graph the builders make of `code`, with a guess at each guard.
+export function build(code: {Instruction}): Graph
+    return construct.build(code, builders(), {
+        flowOf = flowOf,
+        assumed = function(position: integer): integer?
+            return code[position][1] == "KV" and 1 or nil
+        end
+    }).graph
+end
+
+---------------------------------------------------------------------------
+-- Running one
+---------------------------------------------------------------------------
+
+const WORD = 8
+const HEADER = 32
+const OBJECT_BYTES = HEADER + (REFS + RAWS) * WORD
+const VALUES = 0
+const INTEGERS = 1024
+const HEAP = 0x100000
+const CELL = 9
+
+-- The most turns any function takes, counted in blocks.
+const BLOCKS = 4000
+
+local type Running = {
+    graph: Graph,
+    living: any,
+    memory: {integer},
+    random: Random,
+
+    -- By address, whether an object is the heap's, and how many were made.
+    heap: {[integer]: boolean},
+    made: integer,
+    collected: integer,
+    notes: {string},
+
+    -- What the call being run was given, which its own frame keeps.
+    given: {integer}
+}
+
+local function wordAt(r: Running, at: integer): integer
+    local value: integer = 0
+    for index = WORD, 1, -1 do
+        value = value << 8 | (r.memory[at + index] or 0)
+    end
+
+    return value
+end
+
+local function setWord(r: Running, at: integer, value: integer): nil
+    for index = 1, WORD do
+        r.memory[at + index] = value >> 8 * (index - 1) & 255
+    end
+end
+
+local function objectOf(value: integer): integer?
+    return value & values.TAG_MASK == values.TAG_OBJ and value & values.PAYLOAD or nil
+end
+
+local function newObject(r: Running, refs: integer, raws: integer, heap: boolean): integer
+    assert(refs == REFS and raws == RAWS, "an object of another shape")
+    r.made += 1
+    local at = HEAP + r.made * OBJECT_BYTES
+    r.heap[at] = heap
+    for index = 1, HEADER do
+        r.memory[at + index] = 0
+    end
+    r.memory[at + 1] = heap and CELL or 0
+    for word = 1, REFS + RAWS do
+        setWord(r, at + HEADER + (word - 1) * WORD, word <= REFS and values.NIL or 0)
+    end
+
+    return values.TAG_OBJ | at
+end
+
+-- Every object the frame's slots lead to, in the order they are found from the slots
+-- `from` allows.
+local function reached(r: Running, from: function(integer): boolean): {integer}
+    local found: {integer} = {}
+    local seen: {[integer]: boolean} = {}
+
+    local function follow(value: integer): nil
+        local at = objectOf(value)
+        if at ~= nil and not seen[at as integer] then
+            assert(r.heap[at as integer] ~= nil, "a freed object is still led to")
+            seen[at as integer] = true
+            found[#found + 1] = at as integer
+        end
+    end
+
+    for slot = 1, SLOTS do
+        if from(slot) then
+            follow(wordAt(r, VALUES + slot * WORD))
+        end
+    end
+    local index: integer = 1
+    while index <= #found do
+        for word = 0, REFS - 1 do
+            follow(wordAt(r, found[index] + HEADER + word * WORD))
+        end
+        index += 1
+    end
+
+    return found
+end
+
+-- Frees what no slot leads to. The frame's own objects stay, and are roots.
+local function collect(r: Running): nil
+    r.collected += 1
+    local kept: {[integer]: boolean} = {}
+    for _, at in ipairs(
+        reached(r, function(slot: integer): boolean
+            -- A slot that is not read again may hold a freed one, which the runtime's
+            -- collector knows from its header.
+            local at = objectOf(wordAt(r, VALUES + slot * WORD))
+
+            return at == nil or r.heap[at as integer] ~= nil
+        end)
+    ) do
+        kept[at] = true
+    end
+    local work: {integer} = {}
+
+    local function keep(at: integer): nil
+        if not kept[at] then
+            kept[at] = true
+            work[#work + 1] = at
+        end
+    end
+
+    for at, heap in pairs(r.heap) do
+        if not heap then
+            keep(at)
+        end
+    end
+    for _, value in ipairs(r.given) do
+        local at = objectOf(value)
+        if at ~= nil and r.heap[at as integer] ~= nil then
+            keep(at as integer)
+        end
+    end
+    while #work > 0 do
+        local at = table.remove(work) as integer
+        for word = 0, REFS - 1 do
+            local other = objectOf(wordAt(r, at + HEADER + word * WORD))
+            if other ~= nil and r.heap[other as integer] then
+                keep(other as integer)
+            end
+        end
+    end
+    for at in pairs(r.heap) do
+        if not kept[at] then
+            r.heap[at] = nil
+        end
+    end
+end
+
+-- Notes what the slots that may be read again lead to, as an onlooker would, then
+-- changes some of the numbers and references of it.
+local function look(r: Running, what: string, position: integer, entering: boolean): nil
+    local living = r.living
+
+    local function isLive(slot: integer): boolean
+        return living(position, slot, entering) as boolean
+    end
+
+    local found = reached(r, isLive)
+    local places: {[integer]: integer} = {}
+    for index, at in ipairs(found) do
+        places[at] = index
+    end
+    local parts: {string} = {what, tostring(position)}
+
+    local function name(value: integer): string
+        local at = objectOf(value)
+
+        return at ~= nil and "o" .. tostring(places[at as integer]) or ("%x"):format(value)
+    end
+
+    for slot = 1, SLOTS do
+        parts[#parts + 1] = isLive(slot) and name(wordAt(r, VALUES + slot * WORD)) or "-"
+        parts[#parts + 1] = tostring(wordAt(r, INTEGERS + slot * WORD))
+    end
+    for _, at in ipairs(found) do
+        for word = 0, REFS + RAWS - 1 do
+            parts[#parts + 1] = name(wordAt(r, at + HEADER + word * WORD))
+        end
+    end
+    r.notes[#r.notes + 1] = table.concat(parts, " ")
+    collect(r)
+    for _ = 1, math.min(#found, 2) do
+        local at, other = found[r.random(#found)], found[r.random(#found)]
+        setWord(r, at + HEADER + (REFS + r.random(RAWS) - 1) * WORD, r.random(1000))
+        if r.heap[other] and r.random(3) == 1 then
+            setWord(r, at + HEADER + (r.random(REFS) - 1) * WORD, values.TAG_OBJ | other)
+        end
+    end
+end
+
+-- What a runtime call answers.
+local function call(r: Running, id: integer, given: {integer}): integer
+    local callee = flat.argument(r.graph, id, 1)
+    local position = r.graph.positions[id]
+    local name = callee.name as string
+    if name == "collectedObject" then
+        collect(r)
+
+        return newObject(r, given[2], given[3], true)
+    elseif name == "laterObject" then
+        return newObject(r, given[2], given[3], true)
+    elseif name == "frameObject" then
+        return newObject(r, given[2], given[3], false)
+    elseif name == "pay" or name == "collect" then
+        collect(r)
+
+        return 0
+    elseif name == "storeReference" then
+        local at = given[2] & values.PAYLOAD
+        assert(r.heap[at] ~= nil, "a reference is stored in a freed object")
+        setWord(r, at + HEADER + given[3] * WORD, given[4])
+
+        return 0
+    elseif name == "take" then
+        local parts: {string} = {}
+        for index = 2, 3 do
+            local at = objectOf(given[index])
+            assert(at == nil or r.heap[at as integer] ~= nil, "a call is given a freed object")
+            parts[index - 1] = at ~= nil and tostring(wordAt(r, (at as integer) + HEADER + REFS * WORD)) or "nil"
+        end
+        r.given = given
+        -- Its answer is in no slot yet, so what each holds is from before the
+        -- instruction.
+        look(r, "take " .. table.concat(parts, " ") .. (given[2] == given[3] and " same" or ""), position, true)
+        r.given = {}
+
+        return objectOf(given[2]) ~= nil and r.random(2) == 1 and given[2] or newObject(r, REFS, RAWS, true)
+    end
+    error("no meaning for the call of " .. (callee.module as string) .. "." .. name, 0)
+end
+
+-- Leaves by guard `id`: its slots go in the frame.
+local function abandon(r: Running, id: integer, held: {integer}): nil
+    local state = flat.argument(r.graph, id, 2)
+    for index, slot in ipairs(state.slots as {integer}) do
+        local value = held[flat.argument(r.graph, id, flat.GUARD_OPERANDS + index) as integer]
+        local window = held[flat.argument(r.graph, id, (state.bases[index] as integer) + 1) as integer]
+        setWord(r, window + slot * WORD, value)
+    end
+    look(r, "guard", r.graph.positions[id], true)
+end
+
+--- Runs `g`, whose bytecode may still read the slots `living` says, and notes what
+--- onlookers see. `seed` is for what they do.
+--- @raises string when it reads a freed object or does not end
+export function run(g: Graph, living: any, seed: integer): Noted
+    local r: Running = {
+        graph = g,
+        living = living,
+        memory = {},
+        random = graphs.random(seed),
+        heap = {},
+        made = 0,
+        collected = 0,
+        notes = {},
+        given = {}
+    }
+    for slot = 0, SLOTS do
+        setWord(r, VALUES + slot * WORD, values.NIL)
+    end
+    for slot = 0, SLOTS + 2 * LOOPS + 1 do
+        setWord(r, INTEGERS + slot * WORD, 0)
+    end
+    local given: {integer} = {0, VALUES, INTEGERS, 2048, 0, 0}
+    local held: {integer}, highs: {integer} = {}, {}
+    for index, value in ipairs(given) do
+        held[index] = value
+    end
+
+    local function answer(): Noted
+        return {notes = table.concat(r.notes, "\n"), made = r.made, collected = r.collected}
+    end
+
+    local at: integer = 1
+    for _ = 1, BLOCKS do
+        local id = g.heads[at]
+        while id ~= 0 do
+            local name = g.operations[id]
+            if name == "RuntimeCall" then
+                local operands: {integer} = {}
+                for index = 2, g.argumentCounts[id] do
+                    operands[index - 1] = held[flat.argument(g, id, index) as integer]
+                end
+                local result = call(r, id, operands)
+                if g.results[id] ~= 0 then
+                    held[g.results[id]] = result
+                end
+            elseif name == "Guard" then
+                if held[flat.argument(g, id, 1) as integer] == 0 then
+                    abandon(r, id, held)
+
+                    return answer()
+                end
+            elseif name == "CodeAddress" then
+                held[g.results[id]] = 0
+            else
+                if name == "NativeLoad" or name == "NativeStore" or name == "NativeVStore" or name == "NativeVLoad" then
+                    local base = held[flat.argument(g, id, 1) as integer]
+                    assert(base < HEAP or r.heap[base] ~= nil, name .. " of a freed object")
+                end
+                graphs.advance(g, id, held, highs, r.memory)
+            end
+            id = g.nexts[id]
+        end
+        local name = g.terminators[at]
+        local taken: integer = 1
+        if name == "leave" then
+            look(r, "exit", g.terminatorPositions[at], false)
+            if g.edgeCounts[at] == 0 then
+                return answer()
+            end
+        elseif name == "fail" then
+            r.notes[#r.notes + 1] = "fail"
+
+            return answer()
+        elseif name == "branch" then
+            taken = held[g.arguments[g.terminatorStarts[at]] as integer] ~= 0 and 1 or 2
+        end
+        local edge = flat.edgeOf(g, at, taken)
+        local passed: {integer} = name == "leave" and {table.unpack(given)} or {}
+        local above: {integer} = {}
+        for index = 1, g.carriedCounts[edge] do
+            passed[#passed + 1] = held[flat.carriedOf(g, edge, index)]
+            above[#passed] = highs[flat.carriedOf(g, edge, index)] or 0
+        end
+        at = g.targets[edge]
+        for index, value in ipairs(passed) do
+            local id = flat.parameterOf(g, at, index)
+            held[id], highs[id] = value, above[index] or 0
+        end
+    end
+    error("a random function did not end", 0)
+end
+
+--- What the passes made of one function: how many objects it made before and after, and
+--- why the runtime would refuse the graph, where it would.
+export type Checked = {
+    before: integer,
+    after: integer,
+    refused: string?
+}
+
+--- Holds `code` to what it does without passes, once the allocation pass has run alone
+--- and once every pass has. `seed` is for what onlookers do.
+--- @raises string where an onlooker sees another program
+export function check(code: {Instruction}, seed: integer): Checked
+    local living = liveness.of(code)
+    local expected = run(build(code), living, seed)
+
+    local function requireSame(label: string, g: Graph): Noted
+        flatverify.verify(g)
+        local noted = run(g, living, seed)
+        if noted.notes ~= expected.notes then
+            error(("after %s, onlookers see\n%s\nand not\n%s"):format(label, noted.notes, expected.notes), 0)
+        end
+
+        return noted
+    end
+
+    local alone = build(code)
+    cleanup.forwardParameters(alone)
+    escape.run(alone, living)
+    requireSame("remove-allocations", alone)
+    -- Alone, it leaves every reference where a collection finds it.
+    safepoints.find(alone)
+    local optimized = build(code)
+    passes.run(optimized, false, living)
+    local held, problem = pcall(safepoints.find, optimized)
+
+    return {
+        before = expected.made,
+        after = requireSame("every pass", optimized).made,
+        refused = not held and tostring(problem) or nil
+    }
+end

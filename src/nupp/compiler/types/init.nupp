@@ -930,6 +930,10 @@ export record Nominal
     --- Canonical module that may access private fields.
     moduleName: string?
 
+    --- A program's own declaration, in a module that takes the name of one of the
+    --- library's. `apiidentity.declaring` answers no library module for it.
+    shadowsLibrary: boolean?
+
     --- The module a hoisted declaration belongs to, known before its body is
     --- installed. Overload members mint their names from it for a declaration
     --- that `moduleName` does not yet name.

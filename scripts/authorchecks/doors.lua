@@ -125,8 +125,8 @@ function M.find(c, grep, named)
             end
         end
         if path:match("^src/") and not path:match("^src/nupp/") and path:match("%.nupp$") then
-            local function exported(lines)
-                local set = {}
+            local function exported(lines, text)
+                local set = change.publishedNames(text)
                 each(lines, function(entry)
                     local name = change.exportName(entry.text)
                     if name then
@@ -137,8 +137,8 @@ function M.find(c, grep, named)
                 return set
             end
 
-            local added = exported(file.added)
-            local removed = exported(file.removed)
+            local added = exported(file.added, file.path and c.head(file.path))
+            local removed = exported(file.removed, file.old and c.base(file.old))
             for name in pairs(added) do
                 if not removed[name] then
                     add("export", change.moduleName(file.path or path) .. "." .. name, path)

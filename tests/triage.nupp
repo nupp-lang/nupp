@@ -202,6 +202,7 @@ editiontest                   | keep        | -                     | the checke
 effectregiontest              | keep        | -                     | the checker: same file calls use the existing summary; direct operations are checked and regions erase
 effecttransporttest           | keep        | -                     | the checker: same signature exports get distinct types; an alias of a non yielding export stays non yielding
 elseiftest                    | keep        | -                     | the parser: flags an else containing only an if; offers a machine applicable fix
+escapepasstest                | keep        | -                     | tier 2's removal of allocations: which objects are made and on which way, and random functions mean the same with fewer
 evalcatalogtest               | keep        | -                     | integration: keeps runnable diagnostics in the concurrent corpus scan
 evaldebuggingtest             | keep        | -                     | integration: each debugging task fails as planted and passes repaired
 evalfilesystemtest            | keep        | -                     | integration: copies diffs and writes readable records
@@ -466,6 +467,7 @@ s0framepairtest               | keep        | -                     | The owned 
 s0oracletest                  | keep        | -                     | The owned backend's reference interpreter (nupp.compiler.backend.oracle)
 s0readertest                  | keep        | -                     | The owned backend's textual IR reader (nupp.compiler.backend.reader)
 s0selectiontest               | keep        | -                     | The owned backend's instruction selection, and the forms it refuses (nupp.compiler.backend.arm64.select)
+safepointstest                | keep        | -                     | tier 2: the frame slots a collection finds each live reference in, and a graph refused where one is in none
 scalaradapterstest            | keep        | -                     | the standard library: readers and duplexes share pending and failure behavior; failed partial reads retain their pending bytes
 scalaraliastest               | keep        | -                     | the compiler: reassigned scalar aliases use their current function; nested writes invalidate captured scalar identities
 scalarpassestest              | keep        | -                     | tier 2's scalar passes: equal values and loads merge, a store keeps both, and what a loop does not change is computed ahead of it
@@ -514,6 +516,8 @@ stdlibsurfacestest            | keep        | -                     | integratio
 stdlibtest                    | keep        | -                     | integration: owners close through own drop alone, readers take their cursor, and the string, math, select, pairs, table and require typing hold
 stencilstest                  | keep        | -                     | the first compiled tier's stencils: variants, refusals, object files, layout and the checked-in tables
 firstcalltest                 | keep        | -                     | the first compiled tier in a running program: the first call, the hot loop and the no-JIT gate
+tieruptest                    | keep        | -                     | tier 2 in a running program: hot functions, hot loops, wrong guesses and the worker that compiles
+nativesectiontest             | keep        | -                     | code compiled ahead of time: each typed function's, its section in an image, what the next build keeps, what a profile guesses, and a built program running it
 provednumberstest             | keep        | -                     | which numbers a type test proves, on the edges it takes, and what arithmetic on them wraps to
 typedforeigntest              | keep        | -                     | calls of the C library from typed code, by what they pass and answer
 stitchtest                    | keep        | -                     | the first compiled tier's stitcher: registers, write-backs, the position map and the holes

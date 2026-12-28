@@ -25,6 +25,7 @@
 #include "guestscope.h"
 #include "guestuncaught.h"
 #include "instances.h"
+#include "stitching.h"
 
 extern const nupp_handler nupp_dispatch[256];
 
@@ -266,6 +267,14 @@ static uint64_t runentry (const uint64_t *packet, uint64_t *output) {
     native_storePointer(table, (int64_t)(index * DISPATCH_ENTRY_BYTES),
                         (void *)handler);
   }
+
+#ifndef NUPP_CORE_OWNED_RUNTIME
+
+  if (!tracing) {
+    (void)stitching_attach(ctx, services);
+  }
+
+#endif
 
   uint64_t code = READ(frames_Frame, root, code);
   native_store64(ctx, CONTEXT_CODE_START, code);

@@ -2159,4 +2159,69 @@ end
     assert(#(bytes as string) > 0)
 end
 
+-- The call that ends a loop answers nil for every variable, whatever the checker says
+-- of those after the first: the loop looks at the first before any is computed with.
+function M.aLoopEndsBeforeItsNumbersAreComputedWith(): nil
+    same(
+        [[
+local function pairsTo(n: integer): function(): (integer?, integer)
+    local at: integer = 0
+    return function(): (integer?, integer)
+        at = at + 1
+        if at > n then return nil, nil as any end
+        return at, at * -2
+    end
+end
+local function halves(n: integer): function(): (string?, number, integer)
+    local at: integer = 0
+    return function(): (string?, number, integer)
+        at = at + 1
+        if at > n then return nil, nil as any, nil as any end
+        return "h" .. at, at / 2, at
+    end
+end
+local total: integer = 0
+for i, v in pairsTo(3) do
+    total = total + i * 100 + v
+end
+for i, v in pairsTo(0) do
+    total = total + i * v
+end
+local names, sum = "", 0.25
+for name, half, at in halves(3) do
+    names = names .. name
+    sum = sum + half * at
+end
+local step = pairsTo(2)
+local seen: integer = 0
+while true do
+    local key, value = step()
+    if key == nil then break end
+    seen = seen * 10 - value
+end
+return table.concat({total, names, sum, seen}, " ")
+]],
+        "588 h1h2h3 7.25 24"
+    )
+end
+
+-- A call that answers a number only when it succeeds, read after the test that says so.
+function M.aNumberBesideATestedAnswer(): nil
+    same(
+        [[
+local function sized(text: string): (boolean, integer)
+    if text == "" then return false, nil as any end
+    return true, #text
+end
+local function doubled(text: string): integer
+    local ok, size = sized(text)
+    if not ok then return -1 end
+    return size * 2
+end
+return doubled("abc") * 10 + doubled("")
+]],
+        59
+    )
+end
+
 return M

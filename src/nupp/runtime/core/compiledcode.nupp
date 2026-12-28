@@ -38,6 +38,7 @@ const FREE: uint64 = 3ULL
 const REQUEST: uint64 = 4ULL
 const FORGET: uint64 = 6ULL
 const HANDLER: uint64 = 11ULL
+const IMAGE: uint64 = 14ULL
 
 -- A held record's `bytes`: it has an owner and no pages yet.
 const HELD: uint64 = 1ULL
@@ -317,7 +318,10 @@ export const STITCH_REFUSED: uint64 = 32768ULL
 
 --- Stitched code: this header, an offset from the header for each of the
 --- function's instructions, 32 bits each, 0 where the code cannot be entered,
---- then the code. It is in the pages at `region` with other functions' code.
+--- then the code. It is in the pages at `region` with other functions' code. Tier 2's
+--- is alone in pages that start right ahead of the header, and has something else in
+--- `region`, which is odd: the code that runs the instructions it has no entry for,
+--- plus one (`tiercode`).
 export struct Stitched
     region: uint64
     instructions: uint64
@@ -333,10 +337,31 @@ end
 --- The interpreter's handler that looks for stitched code, by where it stands: 0 at a
 --- typed function's first instruction, 1 at a jump, 2 at any instruction while there
 --- are breakpoints, 3 at a typed call, 4 at a store of a raw word while stores mark
---- snapshot cards, and from 256 on the interpreter's own handler of each opcode. 0 when
+--- snapshot cards, and from 256 on the interpreter's own handler of each opcode. From
+--- 512 on, the same for a program that compiles nothing, which needs no JIT. 0 when
 --- this runtime runs none.
 export function stitchingHandler(site: uint64): uint64
     return nupp_core_code(HANDLER, native.pointer(0ULL), site)
+end
+
+--- Runs the code of the native code section at `section`: the address of its pages,
+--- which begin as any of compiled code, or 0 when it is for another runtime. It
+--- needs no JIT, since the program's image carries it.
+export function runImage(section: uint64): uint64
+    return nupp_core_code(IMAGE, native.pointer(section), 0ULL)
+end
+
+--- Makes the pages of code at `at` executable and no longer writable: 1, or 0 when
+--- the bridge refused, which unmaps them.
+export function publishRegion(at: uint64): uint64
+    local pages = native.pointer(at)
+    local bytes = native.load64(pages, native.fieldOffset<StitchedRegion>("bytes"))
+    if nupp_core_code(PROTECT, pages, bytes) == 1ULL and nupp_core_code(FLUSH, pages, bytes) == 1ULL then
+        return 1ULL
+    end
+    local _ = nupp_core_code(FREE, pages, bytes)
+
+    return 0ULL
 end
 
 --- Unmaps the pages of stitched code at `newest` and all that were filled

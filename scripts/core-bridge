@@ -41,9 +41,11 @@ if [ -n "$owned_runtime" ]; then
     [ -z "$c_runtime" ] || die '--c-runtime and --owned-runtime are mutually exclusive'
     [ -r "$owned_runtime/runtime.s" ] && [ -r "$owned_runtime/runtime-layout.h" ] ||
         die 'the owned runtime directory lacks runtime.s or runtime-layout.h'
+    # It runs no code an image carries (native/corec/entry.c), linked or mapped.
+    [ -z "${NUPP_CORE_NATIVE_CODE:-}" ] || die 'the owned runtime runs no compiled code of an image'
     # entry.c and its neighbours, and the runtime's assembler text.
     owned_defines="-DNUPP_CORE_CATALOG_RUNTIME -DNUPP_CORE_OWNED_RUNTIME"
-    owned_sources="entry.c edges.c ownedruntime.c ownedcall.S stencilcalls.c stitchhandlers.c"
+    owned_sources="entry.c edges.c ownedruntime.c ownedcall.S stencilcalls.c stitchhandlers.c nativecode.c nativelinked.c"
 fi
 if [ "$sanitize" = thread ]; then
     case "$platform" in
@@ -75,6 +77,8 @@ compile_owned() {
 }
 
 # Compile the generated runtime's C with the active platform's compiler.
+# NUPP_CORE_NATIVE_CODE, a full path, names an image's compiled code to link into it
+# (native/corec/nativelinked.h).
 compile_runtime() {
     objects=$1
     shift
@@ -85,7 +89,11 @@ compile_runtime() {
     mkdir "$objects"
     pids=
     runtime_running=0
-    for source in "$c_runtime"/*.c "$corec"/*.c; do
+    for source in "$c_runtime"/*.c "$corec"/*.c ${NUPP_CORE_NATIVE_CODE:+"$NUPP_CORE_NATIVE_CODE"}; do
+        if [ -n "${NUPP_CORE_NATIVE_CODE:-}" ] && [ "$source" = "$corec/nativelinked.c" ]; then
+            continue
+        fi
+
         object="$objects/$(basename "$source").o"
         # shellcheck disable=SC2086 # extra flags are a list of words
         "$CC" "$@" -std=c11 -O2 -g0 -fno-builtin -fwrapv -fno-strict-aliasing -ffp-contract=off \

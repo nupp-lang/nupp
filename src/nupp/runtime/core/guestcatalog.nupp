@@ -178,6 +178,42 @@ export struct DescriptorV6
     debug: uint64
 end
 
+--- The native envelope adds the offset of the native code section, functions
+--- of the program compiled ahead of time (nupp.core.native.section). It
+--- preserves every DescriptorV6 field, and its `debug` is zero for a program
+--- without a debug block. Only a release build writes one.
+export struct DescriptorV7
+    version: uint64
+    bytes: uint64
+    ownerCount: uint64
+    entry: uint64
+    records: uint64
+    signatures: uint64
+    signatureCount: uint64
+    contracts: uint64
+    contractCount: uint64
+    targets: uint64
+    instanceBound: uint64
+    frameDepth: uint64
+    dispatch: uint64
+    handlerCount: uint64
+    moduleCount: uint64
+    modules: uint64
+    format: uint64
+    diagnostics: uint64
+    diagnosticCount: uint64
+    identities: uint64
+    typed: uint64
+    debug: uint64
+    native: uint64
+end
+
+-- The native code section's first word, where its bytes are, and its header.
+-- The rest is checked by what reads it, which takes no word past those bytes.
+const NATIVE_MAGIC: uint64 = 0x65646f637070756eULL
+const NATIVE_BYTES: uint64 = 2ULL
+const NATIVE_HEADER_WORDS: uint64 = 8ULL
+
 -- The typed block, in words from its offset: its header (its bytes, the C
 -- signature count and the type count), the C signature rows, the type rows,
 -- a row per function, then what the rows name, each an offset from the
@@ -705,6 +741,41 @@ local function typedStrings(data: voidptr, bytes: uint64, at: uint64, owners: ui
     return true
 end
 
+-- What a profile-8 artifact carries, by the offset of its records, which is
+-- its descriptor's size: room for a debug block, for the typed image's tables,
+-- its functions' identities, and room for diagnostics.
+local function debugEnvelope(records: uint64): boolean
+    return records == native.sizeOf<DescriptorV6>() or records == native.sizeOf<DescriptorV7>()
+end
+
+local function typedEnvelope(records: uint64): boolean
+    return records == native.sizeOf<DescriptorV5>() or debugEnvelope(records)
+end
+
+local function identityEnvelope(records: uint64): boolean
+    return records == native.sizeOf<DescriptorV4>() or typedEnvelope(records)
+end
+
+local function diagnosticEnvelope(records: uint64): boolean
+    return records == native.sizeOf<DescriptorV3>() or identityEnvelope(records)
+end
+
+-- The bytes of the native code section at `at`, or 0 when it is not one that
+-- lies in the artifact.
+local function nativeBytes(data: voidptr, bytes: uint64, at: uint64): uint64
+    if contains(bytes, at, NATIVE_HEADER_WORDS, 8ULL) == 0ULL
+        or native.load64(data, native.index(at)) ~= NATIVE_MAGIC
+    then
+        return 0ULL
+    end
+    local size = native.load64(data, native.index(at + NATIVE_BYTES * 8ULL))
+    if size < NATIVE_HEADER_WORDS * 8ULL or size % 8ULL ~= 0ULL or contains(bytes, at, size, 1ULL) == 0ULL then
+        return 0ULL
+    end
+
+    return size
+end
+
 -- Whether the debug block at `block` describes function `owner` of `size`
 -- instructions, or says nothing of it.
 local function debugMatches(block: uint64, owner: uint64, size: uint64): boolean
@@ -729,29 +800,25 @@ local function valid(data: voidptr, bytes: uint64): uint64
     if bytes < headerBytes or native.load64(data, native.fieldOffset<DescriptorV1>("bytes")) ~= bytes then
         return 0ULL
     end
-    -- Canonical record offsets discriminate the four profile-8 envelopes.
+    -- Canonical record offsets discriminate the profile-8 envelopes.
     local diagnosticOffset: uint64 = 0ULL
     local diagnosticFormat: uint64 = 0ULL
     local identified = false
     local typed = false
     local debugged = false
     local recordsAt = native.load64(data, native.fieldOffset<Descriptor>("records"))
-    if version == 8ULL
-        and (
-            recordsAt == native.sizeOf<DescriptorV3>()
-            or recordsAt == native.sizeOf<DescriptorV4>()
-            or recordsAt == native.sizeOf<DescriptorV5>()
-            or recordsAt == native.sizeOf<DescriptorV6>()
-        )
-    then
-        debugged = recordsAt == native.sizeOf<DescriptorV6>()
-        typed = recordsAt == native.sizeOf<DescriptorV5>()
-        identified = recordsAt == native.sizeOf<DescriptorV4>() or typed or debugged
+    local compiled = false
+    if version == 8ULL and diagnosticEnvelope(recordsAt) then
+        debugged = debugEnvelope(recordsAt)
+        typed = typedEnvelope(recordsAt)
+        identified = identityEnvelope(recordsAt)
+        compiled = recordsAt == native.sizeOf<DescriptorV7>()
         if bytes < recordsAt then
             return 0ULL
         end
         if debugged then
             typed = native.load64(data, native.fieldOffset<DescriptorV6>("typed")) ~= 0ULL
+            debugged = not compiled or native.load64(data, native.fieldOffset<DescriptorV6>("debug")) ~= 0ULL
         end
         diagnosticFormat = native.load64(data, native.fieldOffset<DescriptorV3>("format"))
         if diagnosticFormat ~= DIAGNOSTIC_FORMAT
@@ -851,6 +918,16 @@ local function valid(data: voidptr, bytes: uint64): uint64
             return 0ULL
         end
         cursor = cursor + blockBytes
+    end
+    if compiled then
+        if native.load64(data, native.fieldOffset<DescriptorV7>("native")) ~= cursor then
+            return 0ULL
+        end
+        local size = nativeBytes(data, bytes, cursor)
+        if size == 0ULL then
+            return 0ULL
+        end
+        cursor = cursor + size
     end
     local targets = native.load64(data, native.fieldOffset<Descriptor>("targets"))
     if targets ~= cursor or contains(bytes, cursor, count, 8ULL) == 0ULL then
@@ -1198,10 +1275,7 @@ end
 export function descriptorDiagnostics(d: voidptr): uint64
     local records = native.load64(d, native.fieldOffset<Descriptor>("records"))
     if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
-        or records ~= native.sizeOf<DescriptorV3>()
-        and records ~= native.sizeOf<DescriptorV4>()
-        and records ~= native.sizeOf<DescriptorV5>()
-        and records ~= native.sizeOf<DescriptorV6>()
+        or not diagnosticEnvelope(records)
         or native.load64(d, native.fieldOffset<DescriptorV3>("format")) == 0ULL
     then
         return 0ULL
@@ -1225,11 +1299,7 @@ end
 -- carries none.
 export function descriptorIdentities(d: voidptr): uint64
     local records = native.load64(d, native.fieldOffset<Descriptor>("records"))
-    if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
-        or records ~= native.sizeOf<DescriptorV4>()
-        and records ~= native.sizeOf<DescriptorV5>()
-        and records ~= native.sizeOf<DescriptorV6>()
-    then
+    if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL or not identityEnvelope(records) then
         return 0ULL
     end
 
@@ -1268,12 +1338,42 @@ export function base(c: voidptr, id: uint64): uint64
     return native.load64(native.pointer(bases), native.index(id * 8ULL))
 end
 
+-- The address of function `id`'s native code section, or zero when it has
+-- none. A chunk `load` read has none, whatever it carries: its bytes can come
+-- from anywhere, and nothing can check compiled code.
+export function nativeSection(c: voidptr, id: uint64): uint64
+    local data = native.load64(c, native.fieldOffset<Catalog>("data"))
+    local d = native.pointer(data)
+    if base(c, id) ~= data
+        or native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
+        or native.load64(d, native.fieldOffset<Descriptor>("records")) ~= native.sizeOf<DescriptorV7>()
+    then
+        return 0ULL
+    end
+
+    return data + native.load64(d, native.fieldOffset<DescriptorV7>("native"))
+end
+
+-- The address of function `id`'s line table, or zero when it has none.
+export function lines(c: voidptr, id: uint64): uint64
+    local record = native.offset(
+        native.loadPointer(c, native.fieldOffset<Catalog>("records")),
+        native.index(id * native.sizeOf<Function>())
+    )
+    local at = native.load64(record, native.fieldOffset<Function>("lines"))
+    if at == 0ULL then
+        return 0ULL
+    end
+
+    return native.load64(c, native.fieldOffset<Catalog>("data")) + at
+end
+
 -- The typed block of the validated artifact at `d`, or zero when it carries
 -- none.
 local function descriptorTyped(d: voidptr): uint64
     local records = native.load64(d, native.fieldOffset<Descriptor>("records"))
     if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
-        or records ~= native.sizeOf<DescriptorV5>() and records ~= native.sizeOf<DescriptorV6>()
+        or not typedEnvelope(records)
         or native.load64(d, native.fieldOffset<DescriptorV5>("typed")) == 0ULL
     then
         return 0ULL
@@ -1286,7 +1386,8 @@ end
 --- or zero when it carries none.
 export function descriptorDebug(d: voidptr): uint64
     if native.load64(d, native.fieldOffset<Descriptor>("version")) ~= 8ULL
-        or native.load64(d, native.fieldOffset<Descriptor>("records")) ~= native.sizeOf<DescriptorV6>()
+        or not debugEnvelope(native.load64(d, native.fieldOffset<Descriptor>("records")))
+        or native.load64(d, native.fieldOffset<DescriptorV6>("debug")) == 0ULL
     then
         return 0ULL
     end

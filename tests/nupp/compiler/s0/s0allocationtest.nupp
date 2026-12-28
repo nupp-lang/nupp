@@ -489,6 +489,48 @@ export function large(): string
     return "S0 allocation of a large function passed"
 end
 
+-- The checker refuses an allocation of a function that saves over calls with any one
+-- part of it altered: a value's place, its save slot and where an
+-- edge moves a value from.
+export function altered(): string
+    local f, t = parse(diamonds(12)), target(false)
+    t.saveAcrossCalls = true
+    -- A call keeps no register, so what is live across one is saved.
+    t.preservedC = {}
+    local a = allocate.run(f, t)
+    assert(check.run(f, t, a))
+    local altered_: {[string]: integer} = {}
+
+    -- Holds the checker to refusing `list` with `with` at `at`.
+    local function refuse(name: string, list: {integer}, at: integer, with: integer): nil
+        local was = list[at]
+        list[at] = with
+        assert(not pcall(check.run, f, t, a), ("S0 allocation: altered %s %d is accepted"):format(name, at))
+        list[at] = was
+        altered_[name] = (altered_[name] or 0) + 1
+    end
+
+    for _, live in pairs(a.callLive as {[integer]: {integer}}) do
+        for index = 2, #live do
+            local value, other = live[index], live[index - 1]
+            refuse("location", a.location, value, a.location[other])
+            if a.saveSlot[value] ~= 0 and a.saveSlot[other] ~= 0 then
+                refuse("save slot", a.saveSlot, value, a.saveSlot[other])
+            end
+        end
+    end
+    for index = 2, #a.moveSource do
+        if a.moveSource[index] ~= a.moveSource[index - 1] and a.moveSource[index] ~= a.moveTarget[index] then
+            refuse("move", a.moveSource, index, a.moveTarget[index])
+        end
+    end
+    for _, name in ipairs({"location", "save slot", "move"}) do
+        assert(altered_[name] ~= nil, "S0 allocation: no " .. name .. " to alter")
+    end
+
+    return "S0 allocations altered are refused"
+end
+
 -- Saving, a parameter nothing reads takes a register from no value that is
 -- live: the two vectors each arm carries to `block3` hold both the registers
 -- there are, and a vector has no slot to go to.

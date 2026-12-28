@@ -53,7 +53,7 @@ export type Kept = {
 }
 
 -- Bumped when an entry's shape or meaning changes.
-const FORMAT = "uses/1"
+const FORMAT = "uses/2"
 
 local type Surface = {
     hash: string,

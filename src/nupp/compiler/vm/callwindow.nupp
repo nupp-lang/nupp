@@ -1,0 +1,154 @@
+-- What a graph's calls stage in its frame's call window, and which of its operations
+-- call something (nupp.compiler.vm.coregraphexecutable).
+
+local bytecode = require("nupp.compiler.vm.corebytecode")
+local corelibrary = require("nupp.compiler.vm.corelibrary")
+
+local function need(ok: any, message: string): any
+    -- The message is built only for a failure: checks run millions of times.
+    if not ok then
+        error("core executable: " .. message, 0)
+    end
+    return ok
+end
+
+--- How deep Lua 5.5 follows a chain of tables with `__call`: a dynamic call may reach
+--- one, which is called with the table as an extra first argument, and that `__call`
+--- may be a table in turn. A call's window holds that many receivers past its
+--- arguments.
+export const CALL_CHAIN = 15
+
+--- The most arguments a call stages itself, a spread's included.
+export const CALL_ARGUMENTS = 63
+
+--- The window a call's arguments take past its callee: its `nargs` own, or a
+--- spread's most, and the receivers a __call chain inserts before them.
+export function callRoom(term: any, nargs: integer): integer
+    local own: integer = term.spread and CALL_ARGUMENTS or nargs
+    return own + CALL_CHAIN
+end
+
+--- What `read` finds in a graph.
+export record Window
+    --- The most slots an operation or a call stages in the window.
+    arguments: integer
+
+    --- Whether an operation may call a metamethod or any function value.
+    metaCalls: boolean
+
+    --- Whether it destroys owners, and so lands errors from its calls.
+    lands: boolean
+
+    --- Whether it asks for an error that landed.
+    checks: boolean
+
+    --- Whether it keeps its `...` for its caller, which lands errors too (TASK_KEEP).
+    keeps: boolean
+
+    --- From v8, whether a `require` of a computed name may start any module.
+    anyModule: boolean
+end
+
+--- The window graph `g` needs, whose contracts `catalog` answers.
+export function read(g: any, catalog: any): Window
+    local found = Window(
+        arguments = 0,
+        metaCalls = false,
+        lands = false,
+        checks = false,
+        keeps = false,
+        anyModule = false
+    )
+    for _, block in ipairs(g.blocks) do
+        -- A capturing closure stages its captures in the call window too.
+        for at, op in ipairs(block.op) do
+            if op == "Closure" then
+                need(
+                    #block.args[at] - 1 <= bytecode.CLOSURE_CAPTURES,
+                    "closure capture capacity: " .. tostring(
+                        #block.args[at] - 1
+                    ) .. " captures in " .. tostring(g.name) .. " at " .. tostring(g.path)
+                )
+                found.arguments = math.max(found.arguments, #block.args[at] - 1) as integer
+            elseif op == "LibCall" then
+                found.arguments = math.max(found.arguments, #block.args[at] - 1) as integer
+                -- .., /, //, tostring and unary minus may call a metamethod.
+                local id = corelibrary.split(block.args[at][1])
+                found.checks = found.checks or id == corelibrary.id("LANDED")
+                found.keeps = found.keeps or id == corelibrary.id("TASKS")
+                if catalog.schema.version >= 8 and corelibrary.meta(id) then
+                    found.arguments = math.max(found.arguments, 3) as integer
+                    found.metaCalls = true
+                end
+                if catalog.schema.version >= 8 and id == corelibrary.id("MODULE_REQUIRE") then
+                    found.anyModule = true
+                elseif catalog.schema.version >= 8 then
+                    -- Any other library function may call a function value
+                    -- back: sort's comparator, gsub's replacement, a
+                    -- metamethod print or format reaches.
+                    found.metaCalls = true
+                end
+            elseif op == "Destroy" then
+                found.arguments = math.max(found.arguments, 3) as integer
+                found.metaCalls = true
+                found.lands = true
+            elseif op == "GetIdx"
+                or op == "SetIdx"
+                or catalog.schema.version >= 8
+                and (
+                    op == "Add"
+                    or op == "Sub"
+                    or op == "Mul"
+                    or op == "Mod"
+                    or op == "Len"
+                    or op == "Lt"
+                    or op == "Le"
+                    or op == "Eq"
+                )
+            then
+                -- A metamethod (__index, __newindex, __add, __len, ...) is
+                -- called from the top of the call window: its callee, then up
+                -- to three arguments.
+                found.arguments = math.max(found.arguments, 3) as integer
+                found.metaCalls = true
+            end
+        end
+        if block.term.kind == "invoke" then
+            need(#block.term.args <= CALL_ARGUMENTS, "fixed CallK argument capacity")
+            found.arguments = math.max(found.arguments, #block.term.args) as integer
+            -- xpcall's handler is staged past the arguments and the results,
+            -- and called from the four slots at the top of the window, above
+            -- them all.
+            local contract = catalog.contracts[block.term.contract + 1]
+            -- A dynamic call may reach a chain of tables with __call.
+            if contract and catalog.schema.version >= 8 and contract.target == catalog.schema.absent then
+                found.arguments = math.max(found.arguments, callRoom(block.term, #block.term.args)) as integer
+            end
+            if contract and contract.handled then
+                local results: integer = math.max(
+                    callRoom(block.term, #block.term.args - 1),
+                    #(block.term.results or {}),
+                    2
+                ) as integer
+                found.arguments = math.max(found.arguments, results + 5) as integer
+                found.metaCalls = true
+            end
+            -- Several results land after the callee slot; a spread call stages
+            -- its pack there too, in 63 argument slots.
+            found.arguments = math.max(found.arguments, #(block.term.results or {})) as integer
+            if block.term.spread then
+                found.arguments = math.max(found.arguments, 64) as integer
+            end
+        elseif block.term.kind == "return" then
+            need(block.term.value ~= nil, "absent return is not executable")
+            -- Several results are staged from the call base for RetN; RetV
+            -- stages up to sixteen.
+            found.arguments = math.max(found.arguments, #(block.term.values or {})) as integer
+            if block.term.spread then
+                found.arguments = math.max(found.arguments, 16) as integer
+            end
+        end
+    end
+
+    return found
+end

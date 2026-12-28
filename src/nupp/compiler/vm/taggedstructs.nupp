@@ -560,7 +560,7 @@ export function movePointer(ctx: any, node: any, spec: any, object: integer, cou
     local receiver = ctx.hold(object)
     local by = count
     if back then
-        by = ctx.emit(node, "Sub", {integerConstant(ctx, node, 0), count}, "tagged") as integer
+        by = taggedvalues.wrapping(ctx, node, "Sub", {integerConstant(ctx, node, 0), count})
     end
     local value = pointedAt(ctx, node, spec, ctx.readHeld(receiver), by)
     ctx.release(receiver)
@@ -591,7 +591,7 @@ local function loaded(ctx: any, node: any, field: any, value: integer): integer
         if field.bitSigned then
             local sign = integerConstant(ctx, node, (1ULL << ((field.bitWidth - 1) as uint64)) as integer)
             local flipped = bits(ctx, node, "BXOR", value, sign)
-            return ctx.emit(node, "Sub", {flipped, sign}, "tagged") as integer
+            return taggedvalues.wrapping(ctx, node, "Sub", {flipped, sign})
         end
     end
     if field.boolean then

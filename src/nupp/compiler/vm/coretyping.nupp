@@ -42,6 +42,19 @@ const FLOOR_DIVIDE = 7
 -- trap on overflow.
 const CHECKED: {[integer]: string} = {[280] = "ADD.I64", [281] = "SUB.I64", [282] = "MUL.I64"}
 const UNM = 33
+-- The typed form of each bitwise library call. None traps, so what wraps in untyped
+-- code answers the same here.
+const BITWISE: {
+    [integer]: string
+} = {
+    [corelibrary.id("BAND")] = "BAND.I64",
+    [corelibrary.id("BOR")] = "BOR.I64",
+    [corelibrary.id("BXOR")] = "BXOR.I64",
+    [corelibrary.id("SHL")] = "SHL.I64",
+    [corelibrary.id("SHR")] = "SHR.I64",
+    [corelibrary.id("SAR")] = "SAR.I64",
+    [corelibrary.id("BNOT")] = "BNOT.I64"
+}
 -- `math.u32.popcount`, which takes a 32-bit word.
 const U32_POPCOUNT = 180
 
@@ -116,6 +129,8 @@ export function rule(op: string, args: {integer}, classes: {string?}): (string?,
                 return x == "i" and "NEG.I64" or "NEG.F64", x, false
             elseif id == U32_POPCOUNT and count == 1 and x == "i" then
                 return "POPCNT.I32", "i", false
+            elseif BITWISE[id] ~= nil and x == "i" and (count == 1 or count == 2 and y == "i") then
+                return BITWISE[id], "i", false
             end
             yield nil
         end
@@ -126,9 +141,13 @@ export function rule(op: string, args: {integer}, classes: {string?}): (string?,
 end
 
 -- The library calls whose operands `rule` may type.
-const ARITHMETIC_CALLS: {
-    [integer]: boolean
-} = {[DIVIDE] = true, [FLOOR_DIVIDE] = true, [UNM] = true, [280] = true, [281] = true, [282] = true}
+const ARITHMETIC_CALLS: {[integer]: boolean} = {[DIVIDE] = true, [FLOOR_DIVIDE] = true, [UNM] = true}
+for id in pairs(CHECKED) do
+    ARITHMETIC_CALLS[id] = true
+end
+for id in pairs(BITWISE) do
+    ARITHMETIC_CALLS[id] = true
+end
 
 -- The library calls that read and store an array's element, by the first of their
 -- operands a typed list instruction takes in a typed slot (typedvalues.listAccess).
@@ -169,7 +188,7 @@ export function narrowing(
     expected: {[integer]: string}?
 ): {[integer]: string}?
     local call = op == "LibCall" and corelibrary.split(args[1]) or nil
-    if not (NARROWING[op] or call == DIVIDE) then
+    if not (NARROWING[op] or call == DIVIDE or call ~= nil and BITWISE[call as integer] ~= nil) then
         proved = nil
     end
     if not (ARITHMETIC[op] or call ~= nil and ARITHMETIC_CALLS[call as integer]) then
@@ -387,6 +406,9 @@ export type Classes = {
 -- either way, so it is not among them. Each is followed through copies and edges:
 -- forwards from a read, to whatever it reaches, and backwards from a test, to
 -- whatever it is a test of.
+--
+-- What a call answers beside a value the program tests is in doubt too: the call that
+-- ends a loop answers nil for all of them, whatever kind the checker gives the rest.
 local function doubtful(g: any): {[integer]: boolean}
     local out: {[integer]: boolean} = {}
     local nils: {[integer]: boolean} = {}
@@ -443,9 +465,28 @@ local function doubtful(g: any): {[integer]: boolean}
         end
     end
 
+    local function besideTested(term: any): nil
+        if term.kind ~= "invoke" or term.results == nil then
+            return
+        end
+        local params = g.blocks[term.edges[1].target].params
+        local count = #term.results
+        for index = 1, count do
+            if tested[params[index]] then
+                for other = 1, count do
+                    if not out[params[other]] then
+                        out[params[other]], changed = true, true
+                    end
+                end
+                return
+            end
+        end
+    end
+
     while changed do
         changed = false
         for _, block in ipairs(g.blocks) do
+            besideTested(block.term)
             for at, op in ipairs(block.op) do
                 if op == "Move" then
                     follow(block.args[at][1], block.dst[at])
@@ -650,10 +691,10 @@ export function classes(
                         -- wraps.
                         if wrapped and op == "LibCall" then
                             local id = corelibrary.split(args[1])
-                            if id ~= DIVIDE then
+                            if id ~= DIVIDE and BITWISE[id] == nil then
                                 operandClasses = {}
                             end
-                            if id == FLOOR_DIVIDE or id == UNM or CHECKED[id] ~= nil then
+                            if id == FLOOR_DIVIDE or id == UNM or BITWISE[id] ~= nil or CHECKED[id] ~= nil then
                                 loosen(dst as integer)
                             end
                         end

@@ -2129,6 +2129,7 @@ export function install(
             stat.resolvedType = n
             n.deriveDeclaration = stat
             n.moduleName = c.result.moduleName
+            n.shadowsLibrary = c.shadowsLibrary
             if c.filename == "nupp:globals.nupp" and n.name == "Set" and n.declKind == "interface" then
                 -- The pinned checker also reads the prelude. Install the new
                 -- contracts here until that checker recognizes their names.
@@ -2142,21 +2143,21 @@ export function install(
             if n.declKind == "interface" and F.RecordDecl.sealedTok(view, stat) then
                 n.sealedModule = n.moduleName or c.filename
             end
-            if (c.filename == "nupp:namespaces.nupp" or c.result.moduleName == "own")
+            if (c.filename == "nupp:namespaces.nupp" or c.libraryModule == "own")
                 and n.name == "Affine"
                 and n.declKind == "interface"
             then
                 n.intrinsicAffine = true
             end
-            if (c.filename == "nupp:namespaces.nupp" or c.result.moduleName == "own")
+            if (c.filename == "nupp:namespaces.nupp" or c.libraryModule == "own")
                 and n.name == "Copyable"
                 and n.declKind == "interface"
             then
                 n.intrinsicCopyable = true
             end
-            if (c.result.moduleName == "nupp.prelude" or c.result.moduleName == "own") and n.name == "Managed" then
+            if (c.libraryModule == "nupp.prelude" or c.libraryModule == "own") and n.name == "Managed" then
                 n.managedCell = true
-            elseif (c.result.moduleName == "nupp.prelude" or c.result.moduleName == "own") and n.name == "Alias" then
+            elseif (c.libraryModule == "nupp.prelude" or c.libraryModule == "own") and n.name == "Alias" then
                 n.managedAlias = true
             end
             -- Predeclared before anything resolves, so a member may name one wherever

@@ -649,15 +649,16 @@ export function install(c: state.Checker): nil
         c.validateTypeBounds(t.typeParams, t.typeBounds, map, node)
 
         local origin = (t.origin or t) as T.Nominal
+        local declaring = apiidentity.declaring(origin)
         local isGpuBuffer = origin.name == "Buffer"
             and (
-                apiidentity.canonical(origin.moduleName or "") == "io.gpu"
-                or origin.moduleName == "nupp.gpu.internal"
-                or origin.moduleName == "nupp.gpu.types"
-                or origin.moduleName == "nupp.gpu.api"
+                apiidentity.canonical(declaring) == "io.gpu"
+                or declaring == "nupp.gpu.internal"
+                or declaring == "nupp.gpu.types"
+                or declaring == "nupp.gpu.api"
             )
         local storageGeneric = (
-            origin.moduleName == "nupp.mem.span"
+            declaring == "nupp.mem.span"
             and (
                 origin.name == "Span"
                 or origin.name == "FixedSpan"
@@ -666,12 +667,9 @@ export function install(c: state.Checker): nil
                 or origin.name == "WriteSplit"
             )
         )
-            or (origin.moduleName == "nupp.array" and (origin.name == "Scalar" or origin.name == "Array"))
+            or (declaring == "nupp.array" and (origin.name == "Scalar" or origin.name == "Array"))
             or isGpuBuffer
-            or (
-                apiidentity.canonical(origin.moduleName or "") == "simd"
-                or apiidentity.canonical(origin.sealedModule or "") == "simd"
-            )
+            or apiidentity.canonical(declaring) == "simd"
             and (origin.name == "Vector" or origin.name == "Mask" or origin.name == "Species")
         if not storageGeneric then
             local typePosition = 1
@@ -2389,7 +2387,7 @@ export function install(c: state.Checker): nil
         -- The source alias stays transparent to the pinned compiler. This compiler
         -- gives the public ownership contract its checked qualifier before the
         -- generic alias is built, so an alias of it carries the same requirement.
-        if c.result.moduleName == "own" and name == "SelfContained" and owner == c.rootScope then
+        if c.libraryModule == "own" and name == "SelfContained" and owner == c.rootScope then
             body = T.selfContained(body)
         end
         if declGenerics then

@@ -15,6 +15,12 @@ definition, and every runtime call is a point the frame must be current at:
 `finish` stores there each slot written since the last such point on any path.
 A call that may write the frame, or move it, ends its block, and the next one
 reads slots from the frame again.
+
+A function called where its code is known may be built into its caller's graph
+(nupp.core.optimize.inline): a scope of its own, with its own slots. Its frame is
+made only on a path that needs one, so until then its slots are values alone. The
+frames of the scopes a block is in are each unmade, made, or, where two paths meet
+that differ, either.
 ]]
 
 const flat = require("nupp.compiler.vm.graphflat")
@@ -22,7 +28,8 @@ const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 --- A runtime function a handler calls. Its effect is `pure`; `safepoint`, which
 --- may collect and so reads the frame; `read`, which reads state no slot holds;
---- or `opaque`, which may also write the frame.
+--- `write`, which may change such state too; or `opaque`, which may do anything,
+--- collect and write the frame among them.
 export type Runtime = {
     module: string,
     name: string,
@@ -44,20 +51,71 @@ export type Operands = {
 --- What is assumed of the variables where the walk stands: a fact by variable.
 export type Facts = {[integer]: string}
 
--- A point the frame must be current at: the block, the instruction it comes
--- before (0 for the terminator), and the slots written in the block since the
--- point before it. `first` is whether the block has no earlier one, so slots
--- written ahead of the block are stored here too.
+--- A function whose code the graph has: the one compiled, or one built into it at a
+--- call.
+export type Scope = {
+    --- Its number, 0 for the function compiled, and how many it is called through.
+    index: integer,
+    depth: integer,
+
+    --- The number of what calls it, and at which instruction. The function compiled
+    --- has neither.
+    caller: integer,
+    position: integer,
+    operands: Operands,
+
+    --- The id of its body, 0 for the function compiled.
+    body: integer,
+
+    --- Which function its call names, which `FunctionAddress` finds its bytecode by
+    --- where the function compiled has `CodeAddress`, and the bytes of the frames from
+    --- it to the function compiled, less that one's.
+    target: integer,
+    bytes: integer,
+
+    --- The variables of its windows by class, its frame and its closure.
+    bases: {[integer]: integer},
+    frame: integer,
+    closure: integer,
+
+    --- How many value, integer and float parameters it has, and the class of each of
+    --- its results. A call of a value passes boxed values alone, however many it has:
+    --- `boxed` is how many parameters the function has for them, or nil for a typed
+    --- call.
+    parameters: {integer},
+    results: {integer},
+    boxed: integer?
+}
+
+--- Whether a scope has a frame.
+export const UNMADE = 0
+
+export const MADE = 1
+export const EITHER = 2
+
+-- A point the frames must be current at: the block, the instruction it comes
+-- before (0 for the terminator), the scopes whose frames they are, and the slots
+-- written in the block since the point before it. `earlier` has the scopes an earlier
+-- point of the block is for: slots of the others that were written ahead of the block
+-- are stored here too.
 local type Flush = {
     block: integer,
     before: integer,
     written: {[integer]: integer},
-    first: boolean
+    scopes: {[integer]: Scope},
+    earlier: {[integer]: Scope}
 }
 
 export type Builder = {
     graph: Graph,
-    operands: Operands,
+
+    --- The function whose instruction is being built, and every one by its number.
+    scope: Scope,
+    scopes: {[integer]: Scope},
+
+    --- Makes the frame of the current scope, and of those it is called through, where
+    --- there is none yet (nupp.core.optimize.inline).
+    makeFrames: function(): nil,
 
     --- The block being filled, 0 once it has ended.
     current: integer,
@@ -90,9 +148,23 @@ export type Builder = {
 
     flushes: {Flush},
 
-    -- Per block: the slots written since its last flush, and whether it has one.
+    -- The guards, whose frame states `finish` completes.
+    guards: {Flush},
+
+    --- What the profile of the instruction being built answers, or nil where
+    --- nothing is to be assumed (nupp.core.optimize.construct).
+    assumed: function(integer): integer?,
+
+    -- Per block: the slots written since the last flush for them, and the scopes it
+    -- has one for.
     written: {{[integer]: integer}},
-    flushed: {boolean},
+    flushed: {{[integer]: Scope}},
+
+    -- Per block: whether each scope it is in but the first has a frame, by depth, or
+    -- nil before anything reaches it; and the scope that starts in it, whose slots hold
+    -- nothing yet.
+    frames: {[integer]: {integer}},
+    fresh: {[integer]: Scope},
 
     -- Per block, the constants made in it by kind and value.
     constants: {{[string]: integer}},
@@ -117,6 +189,9 @@ const FLOAT_SLOT = 2
 const OTHER = 3
 const CLASSES = 4
 
+--- How far apart the slots of two scopes are numbered.
+export const SCOPE_SLOTS = 65536
+
 const REGS = 2
 const INTS = 3
 const FLOATS = 4
@@ -124,6 +199,12 @@ const CTX = 5
 const FRAME = 6
 const FIRST_TEMPORARY = 8
 const FIRST_VALUE = 0x100000
+
+-- What `frame` answers for a frame that is not made yet, which `use` makes.
+const UNMADE_FRAME = -1
+
+--- The bits of the value nil.
+export const NIL_BITS = 9221401712017801216
 
 -- The kind of each slot class's variables, and the ABI argument its window
 -- starts at.
@@ -153,6 +234,16 @@ local function isSlot(variable: integer): boolean
     return variable % CLASSES ~= OTHER
 end
 
+-- The number of the scope slot variable `variable` is of.
+local function scopeOf(variable: integer): integer
+    return variable // CLASSES // SCOPE_SLOTS
+end
+
+-- Slot variable `variable` as one of the current scope's.
+local function scoped(b: Builder, variable: integer): integer
+    return variable + b.scope.index * SCOPE_SLOTS * CLASSES
+end
+
 -- The kind of the values variable `variable` holds.
 local function kindOf(b: Builder, variable: integer): string
     if isSlot(variable) then
@@ -170,9 +261,29 @@ end
 
 --- A builder over a new graph, whose first block is entered as a handler is.
 export function new(operands: Operands, goTo: function(integer): nil): Builder
+    local scope: Scope = {
+        index = 0,
+        depth = 0,
+        caller = 0,
+        position = 0,
+        operands = operands,
+        body = 0,
+        target = 0,
+        bytes = 0,
+        bases = {[VALUE_SLOT] = other(REGS), [INTEGER_SLOT] = other(INTS), [FLOAT_SLOT] = other(FLOATS)},
+        frame = other(FRAME),
+        closure = 0,
+        parameters = {},
+        results = {}
+    }
+
     return {
         graph = flat.new(ABI, "uint64"),
-        operands = operands,
+        scope = scope,
+        scopes = {[0] = scope},
+        makeFrames = function(): nil
+            error("graph builder: a scope has no frame", 0)
+        end,
         current = 0,
         position = 0,
         facts = {},
@@ -187,8 +298,14 @@ export function new(operands: Operands, goTo: function(integer): nil): Builder
         temporaries = {},
         temporaryCount = 0,
         flushes = {},
+        guards = {},
+        assumed = function(_: integer): integer?
+            return nil
+        end,
         written = {},
         flushed = {},
+        frames = {},
+        fresh = {},
         constants = {},
         resumes = {}
     }
@@ -199,7 +316,7 @@ export function newBlock(b: Builder): integer
     local at = flat.block(b.graph)
     b.definitions[at], b.entries[at], b.constants[at] = {}, {}, {}
     b.incoming[at], b.sources[at], b.carriers[at] = {}, {}, {}
-    b.closed[at], b.reloads[at], b.flushed[at] = false, false, false
+    b.closed[at], b.reloads[at], b.flushed[at] = false, false, {}
     b.written[at] = {}
 
     return at
@@ -217,6 +334,17 @@ local function reached(b: Builder, at: integer, from: integer, edge: integer): n
     end
     b.incoming[at][#b.incoming[at] + 1] = edge
     b.sources[at][#b.sources[at] + 1] = from
+    local leaving: {integer} = b.frames[from] or {}
+    local entering = b.frames[at]
+    if entering == nil then
+        b.frames[at] = {table.unpack(leaving)}
+        return
+    end
+    for depth, made in ipairs(entering as {integer}) do
+        if leaving[depth] ~= made then
+            (entering as {integer})[depth] = EITHER
+        end
+    end
 end
 
 --- Ends the current block with terminator `name`.
@@ -235,6 +363,32 @@ end
 
 local exitValue: function(Builder, integer, integer): integer
 
+-- What slot variable `variable` holds in block `at`, where its scope starts and
+-- nothing is in it.
+local function emptySlot(b: Builder, at: integer, variable: integer): integer
+    local g = b.graph
+    local kind = SLOT_KINDS[variable % CLASSES] as string
+    local position = g.terminatorPositions[at] or b.position
+    local bits = g.results[
+        flat.append(
+            g,
+            at,
+            "NativeConstant",
+            kind == "int64" and kind or "uint64",
+            position,
+            kind == "value" and NIL_BITS or 0
+        )
+    ]
+    local made = bits
+    if kind ~= "int64" then
+        local name = kind == "value" and "ValueOf" or "NativeFloatFromBits"
+        made = g.results[flat.append(g, at, name, kind, position, bits)]
+    end
+    b.definitions[at][variable] = made
+
+    return made
+end
+
 -- Passes parameter `index` of closed block `at` its value on every edge. The
 -- places are already there, since reading one may add another parameter.
 local function pass(b: Builder, at: integer, index: integer): nil
@@ -242,6 +396,13 @@ local function pass(b: Builder, at: integer, index: integer): nil
     for place, edge in ipairs(b.incoming[at]) do
         flat.setCarried(b.graph, edge, index, exitValue(b, b.sources[at][place], variable))
     end
+end
+
+-- The variable of the window slot variable `variable` is in.
+local function baseOf(b: Builder, variable: integer): integer
+    local scope = b.scopes[scopeOf(variable)] as Scope
+
+    return scope.bases[variable % CLASSES] as integer
 end
 
 -- The value of `variable` on entry to block `at`.
@@ -253,7 +414,7 @@ local function entryValue(b: Builder, at: integer, variable: integer): integer
     end
     local g = b.graph
     if b.reloads[at] and isSlot(variable) then
-        local base = entryValue(b, at, other(SLOT_BASES[variable % CLASSES] as integer))
+        local base = entryValue(b, at, baseOf(b, variable))
         local loaded = flat.prepend(g, at, "SlotLoad", kindOf(b, variable), b.position, base, variable // CLASSES)
         entries[variable] = g.results[loaded]
 
@@ -281,6 +442,10 @@ exitValue = function(b: Builder, at: integer, variable: integer): integer
     if defined ~= nil then
         return defined as integer
     end
+    local fresh = b.fresh[at]
+    if fresh ~= nil and isSlot(variable) and scopeOf(variable) == (fresh as Scope).index then
+        return emptySlot(b, at, variable)
+    end
     -- A value is its own variable, defined where it stands.
     local number = variable // CLASSES
     if number >= FIRST_VALUE and not isSlot(variable) and b.graph.homes[number - FIRST_VALUE] == at then
@@ -306,6 +471,11 @@ end
 
 --- `id` as the current block reads it.
 export function use(b: Builder, id: integer): integer
+    if id == UNMADE_FRAME then
+        b.makeFrames()
+
+        return exitValue(b, b.current, b.scope.frame)
+    end
     local home = b.graph.homes[id]
     if home == 0 or home == b.current then
         return id
@@ -401,19 +571,51 @@ export function begin(b: Builder, at: integer): nil
     end
 end
 
+--- What calls `scope`, which is built into it.
+export function callerOf(b: Builder, scope: Scope): Scope
+    return b.scopes[scope.caller] as Scope
+end
+
+--- Whether the current block has a frame for scope `scope`: MADE, UNMADE or EITHER.
+export function frameState(b: Builder, scope: Scope): integer
+    return scope.depth == 0 and MADE or (b.frames[b.current] as {integer})[scope.depth]
+end
+
+--- Says that the current block has `state` of a frame for each scope from `first` deep
+--- to `last`.
+export function setFrames(b: Builder, first: integer, last: integer, state: integer): nil
+    local frames = b.frames[b.current] as {integer}
+    for depth = first, last do
+        frames[depth] = state
+    end
+end
+
+-- Whether the current scope has a frame here.
+local function frameHere(b: Builder): integer
+    return frameState(b, b.scope)
+end
+
+local function window(b: Builder, class: integer): integer
+    if frameHere(b) ~= MADE then
+        b.makeFrames()
+    end
+
+    return read(b, b.scope.bases[class] as integer)
+end
+
 --- The value window's address.
 export function regs(b: Builder): integer
-    return read(b, other(REGS))
+    return window(b, VALUE_SLOT)
 end
 
 --- The integer window's address.
 export function ints(b: Builder): integer
-    return read(b, other(INTS))
+    return window(b, INTEGER_SLOT)
 end
 
 --- The float window's address.
 export function floats(b: Builder): integer
-    return read(b, other(FLOATS))
+    return window(b, FLOAT_SLOT)
 end
 
 --- The guest context.
@@ -421,9 +623,13 @@ export function ctx(b: Builder): integer
     return read(b, other(CTX))
 end
 
---- The frame.
+--- The frame. One that isn't made yet is, once an operation takes this.
 export function frame(b: Builder): integer
-    return read(b, other(FRAME))
+    if frameHere(b) ~= MADE then
+        return UNMADE_FRAME
+    end
+
+    return read(b, b.scope.frame)
 end
 
 ---------------------------------------------------------------------------
@@ -432,7 +638,7 @@ end
 
 --- The byte at `offset` of the instruction at `pc`: operand `a`, `b` or `c`.
 export function readByte(b: Builder, pc: integer, offset: integer): integer
-    local operands = b.operands
+    local operands = b.scope.operands
     local column = offset == 1 and operands.a or offset == 2 and operands.b or operands.c
 
     return column[pc // INSTRUCTION_BYTES + 1]
@@ -440,12 +646,12 @@ end
 
 --- Operand `d` of the instruction at `pc`.
 export function readSigned32(b: Builder, pc: integer, _: integer): integer
-    return b.operands.d[pc // INSTRUCTION_BYTES + 1]
+    return b.scope.operands.d[pc // INSTRUCTION_BYTES + 1]
 end
 
 --- Operand `w` of the instruction at `pc`, as an integer.
 export function readInteger(b: Builder, pc: integer, _: integer): integer
-    return b.operands.w[pc // INSTRUCTION_BYTES + 1]
+    return b.scope.operands.w[pc // INSTRUCTION_BYTES + 1]
 end
 
 ---------------------------------------------------------------------------
@@ -460,6 +666,9 @@ end
 --- A constant of `kind`: `known` itself, or for a float its bits. A `voidptr`
 --- is the address of the instruction at byte `known` of the function.
 export function constant(b: Builder, kind: string, known: any): integer
+    if kind == "voidptr" and b.scope.depth > 0 then
+        return compute(b, "FunctionAddress", kind, b.scope.target, known)
+    end
     local held = b.constants[b.current]
     local key = kind .. tostring(known)
     local made = held[key]
@@ -638,49 +847,79 @@ end
 
 --- The bits of value slot `slot`.
 export function readValue(b: Builder, slot: integer): integer
-    return convert(b, "ValueBits", "uint64", read(b, valueSlot(slot)))
+    return convert(b, "ValueBits", "uint64", read(b, scoped(b, valueSlot(slot))))
 end
 
 --- Sets value slot `slot` to the value whose bits are `bits`.
 export function writeValue(b: Builder, slot: integer, bits: integer): nil
-    write(b, valueSlot(slot), convert(b, "ValueOf", "value", bits))
+    write(b, scoped(b, valueSlot(slot)), convert(b, "ValueOf", "value", bits))
 end
 
 --- Integer slot `slot`.
 export function readIntegerSlot(b: Builder, slot: integer): integer
-    return read(b, integerSlot(slot))
+    return read(b, scoped(b, integerSlot(slot)))
 end
 
 --- Sets integer slot `slot`.
 export function writeIntegerSlot(b: Builder, slot: integer, id: integer): nil
-    write(b, integerSlot(slot), convert(b, "NativeWordCast", "int64", id))
+    write(b, scoped(b, integerSlot(slot)), convert(b, "NativeWordCast", "int64", id))
 end
 
 --- The bits of integer slot `slot`.
 export function readIntegerBits(b: Builder, slot: integer): integer
-    return convert(b, "NativeWordCast", "uint64", read(b, integerSlot(slot)))
+    return convert(b, "NativeWordCast", "uint64", read(b, scoped(b, integerSlot(slot))))
 end
 
 --- Float slot `slot`.
 export function readFloat(b: Builder, slot: integer): integer
-    return read(b, floatSlot(slot))
+    return read(b, scoped(b, floatSlot(slot)))
 end
 
 --- Sets float slot `slot`.
 export function writeFloat(b: Builder, slot: integer, id: integer): nil
-    write(b, floatSlot(slot), id)
+    write(b, scoped(b, floatSlot(slot)), id)
 end
 
 ---------------------------------------------------------------------------
 -- Calls and flow
 ---------------------------------------------------------------------------
 
--- Says that the frame must be current ahead of instruction `before` of the
--- current block, or of its terminator for 0.
-local function flush(b: Builder, before: integer): nil
+-- `scope` and what it is called through, by number.
+local function scopesTo(b: Builder, scope: Scope): {[integer]: Scope}
+    local scopes: {[integer]: Scope} = {[scope.index] = scope}
+    local at = scope
+    while at.depth > 0 do
+        at = callerOf(b, at)
+        scopes[at.index] = at
+    end
+
+    return scopes
+end
+
+--- Says that the frames of `scope` and of what it is called through must be current
+--- ahead of instruction `before` of the current block, or of its terminator for 0.
+export function flush(b: Builder, before: integer, scope: Scope): nil
     local at = b.current
-    b.flushes[#b.flushes + 1] = {block = at, before = before, written = b.written[at], first = not b.flushed[at]}
-    b.written[at], b.flushed[at] = {}, true
+    local scopes = scopesTo(b, scope)
+    local written: {[integer]: integer}, left: {[integer]: integer} = {}, {}
+    for slot, held in pairs(b.written[at]) do
+        if scopes[scopeOf(slot)] ~= nil then
+            written[slot] = held
+        else
+            left[slot] = held
+        end
+    end
+    b.flushes[
+        #b.flushes + 1
+    ] = {block = at, before = before, written = written, scopes = scopes, earlier = b.flushed[at]}
+    local flushed: {[integer]: Scope} = {}
+    for index, held in pairs(b.flushed[at]) do
+        flushed[index] = held
+    end
+    for index, held in pairs(scopes) do
+        flushed[index] = held
+    end
+    b.written[at], b.flushed[at] = left, flushed
 end
 
 --- Goes on in block `at`, when anything reaches here.
@@ -703,9 +942,38 @@ export function settle(b: Builder, at: integer): nil
     b.current = at
 end
 
+-- What a scope reads a capture through, whose closure is known without its frame.
+const CAPTURE = "nupp.runtime.core.guestops.capture"
+
+const CAPTURE_OF: Runtime = {
+    module = "nupp.runtime.core.guestops",
+    name = "captureOf",
+    params = {"uint64", "uint64"},
+    result = "uint64",
+    effect = "read"
+}
+
+--- Whether a call of `callee` finds the frames current: it may read any of them.
+local function readsFrames(callee: Runtime): boolean
+    return callee.effect == "safepoint" or callee.effect == "opaque"
+end
+
 --- Calls runtime function `callee` with `values`, a table the call keeps, and
 --- answers its result, 0 when it gives none.
 export function call(b: Builder, callee: Runtime, values: {integer}): integer
+    if b.scope.depth > 0 then
+        if callee.module .. "." .. callee.name == CAPTURE then
+            return call(b, CAPTURE_OF, {read(b, b.scope.closure), values[2]})
+        elseif readsFrames(callee) and frameHere(b) ~= MADE then
+            b.makeFrames()
+        end
+        -- Making a frame starts another block, so it comes ahead of every other use.
+        for index, id in ipairs(values) do
+            if id == UNMADE_FRAME then
+                values[index] = use(b, id)
+            end
+        end
+    end
     local list: {any} = {callee}
     for index, id in ipairs(values) do
         list[index + 1] = use(b, id)
@@ -719,8 +987,8 @@ export function call(b: Builder, callee: Runtime, values: {integer}): integer
         b.position,
         list
     )
-    if callee.effect == "safepoint" or callee.effect == "opaque" then
-        flush(b, id)
+    if readsFrames(callee) then
+        flush(b, id, b.scope)
     end
     if callee.effect == "opaque" then
         local after = newBlock(b)
@@ -752,10 +1020,52 @@ export function fail(b: Builder): nil
     terminate(b, "fail", {}, {})
 end
 
+--- A handler's `ops.assume` of what `make` builds. Where a profile answers for
+--- this instruction, guards that it is that, and answers it as a constant.
+--- Elsewhere answers it as it is, or builds nothing for one that is not `wanted`.
+---
+--- A handler assumes before it does anything else, so nothing is repeated when
+--- the interpreter runs the instruction again.
+export function guess(b: Builder, make: function(): integer, wanted: boolean): integer
+    local answer = b.scope.depth == 0 and b.assumed(b.position) or nil
+    if answer == nil then
+        return wanted and make() or 0
+    end
+    local condition = binaryKnown(b, "==", make(), answer, false)
+    local state: flat.FrameState = {pc = (b.position - 1) * INSTRUCTION_BYTES, slots = {}, bases = {}}
+    local operands: {any} = {condition, state, regs(b), ints(b), floats(b), ctx(b), frame(b)}
+    local id = flat.appendList(b.graph, b.current, "Guard", nil, b.position, operands)
+    local at = b.current
+    local written: {[integer]: integer} = {}
+    for slot, held in pairs(b.written[at]) do
+        if scopeOf(slot) == b.scope.index then
+            written[slot] = held
+        end
+    end
+    b.guards[
+        #b.guards + 1
+    ] = {block = at, before = id, written = written, scopes = scopesTo(b, b.scope), earlier = b.flushed[at]}
+
+    return constant(b, "uint64", answer)
+end
+
 --- Leaves compiled code by a dispatch with the six arguments `values`, and
---- goes on at each instruction of `resumes` a dispatch may come back to.
+--- goes on at each instruction of `resumes` a dispatch may come back to. A function
+--- built into its caller's graph has a frame of its own by then, which goes on in the
+--- function's own code: what comes back here is the return to the function compiled.
 export function leave(b: Builder, values: {integer}, resumes: {integer}): nil
-    flush(b, 0)
+    if b.scope.depth > 0 then
+        if frameHere(b) ~= MADE then
+            b.makeFrames()
+        end
+        for index, id in ipairs(values) do
+            if id == UNMADE_FRAME then
+                values[index] = use(b, id)
+            end
+        end
+        resumes = {}
+    end
+    flush(b, 0, b.scope)
     local passed: {any} = {}
     for index, id in ipairs(values) do
         passed[index] = use(b, id)
@@ -805,11 +1115,14 @@ local function pendingOnEntry(b: Builder): {{[integer]: boolean}}
                     pending[after][slot], grew = true, true
                 end
             end
-            if not b.flushed[at] then
-                for slot in pairs(pending[at]) do
-                    if not pending[after][slot] then
-                        pending[after][slot], grew = true, true
-                    end
+            local fresh = b.fresh[at]
+            for slot in pairs(pending[at]) do
+                local scope = scopeOf(slot)
+                if not pending[after][slot]
+                    and b.flushed[at][scope] == nil
+                    and (fresh == nil or (fresh as Scope).index ~= scope)
+                then
+                    pending[after][slot], grew = true, true
                 end
             end
             if grew then
@@ -824,7 +1137,7 @@ end
 -- Stores value `id` in slot `variable` ahead of what `point` is for.
 local function writeBack(b: Builder, point: Flush, slot: integer, id: integer): nil
     local g = b.graph
-    local base = exitValue(b, point.block, other(SLOT_BASES[slot % CLASSES] as integer))
+    local base = exitValue(b, point.block, baseOf(b, slot))
     if point.before == 0 then
         flat.append(g, point.block, "SlotStore", nil, g.terminatorPositions[point.block], base, id, slot // CLASSES)
     else
@@ -832,27 +1145,50 @@ local function writeBack(b: Builder, point: Flush, slot: integer, id: integer): 
     end
 end
 
+-- The slots the frame does not hold yet at `point`, in order, so a function
+-- builds the same graph each time.
+local function unwritten(point: Flush, pending: {{[integer]: boolean}}): {integer}
+    local slots: {integer} = {}
+    for slot in pairs(point.written) do
+        slots[#slots + 1] = slot
+    end
+    for slot in pairs(pending[point.block]) do
+        local scope = scopeOf(slot)
+        if point.written[slot] == nil and point.scopes[scope] ~= nil and point.earlier[scope] == nil then
+            slots[#slots + 1] = slot
+        end
+    end
+    table.sort(slots)
+
+    return slots
+end
+
+-- What slot `slot`, unwritten at `point`, holds there.
+local function heldAt(b: Builder, point: Flush, slot: integer): integer
+    local held = point.written[slot]
+
+    return held ~= nil and held as integer or entryValue(b, point.block, slot)
+end
+
 --- Completes the graph once every block is sealed: writes the frame at every
 --- point it must be current at.
 export function finish(b: Builder): Graph
     local pending = pendingOnEntry(b)
+    -- Each guard's state first: a write to the frame changes none of what it
+    -- names.
+    for _, point in ipairs(b.guards) do
+        local state = flat.argument(b.graph, point.before, 2) as flat.FrameState
+        local held: {any} = {}
+        for index, slot in ipairs(unwritten(point, pending)) do
+            state.slots[index] = slot // CLASSES
+            state.bases[index] = SLOT_BASES[slot % CLASSES] as integer
+            held[index] = heldAt(b, point, slot)
+        end
+        flat.addArguments(b.graph, point.before, held)
+    end
     for _, point in ipairs(b.flushes) do
-        local slots: {integer} = {}
-        for slot in pairs(point.written) do
-            slots[#slots + 1] = slot
-        end
-        if point.first then
-            for slot in pairs(pending[point.block]) do
-                if point.written[slot] == nil then
-                    slots[#slots + 1] = slot
-                end
-            end
-        end
-        -- In slot order, so a function builds the same graph each time.
-        table.sort(slots)
-        for _, slot in ipairs(slots) do
-            local held = point.written[slot]
-            writeBack(b, point, slot, held ~= nil and held as integer or entryValue(b, point.block, slot))
+        for _, slot in ipairs(unwritten(point, pending)) do
+            writeBack(b, point, slot, heldAt(b, point, slot))
         end
     end
 
