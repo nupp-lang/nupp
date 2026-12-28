@@ -198,7 +198,7 @@ local function reifiableField(t: Type, isCdef: boolean?): boolean
     -- which the declaration records and every storage use refuses.
     if t.tag == "nominal" then
         local origin = (t as any).origin or t
-        if apiidentity.canonical(origin.moduleName or "") == "simd"
+        if apiidentity.canonical(apiidentity.declaring(origin)) == "simd"
             and (origin.name == "Vector" or origin.name == "Mask")
         then
             local arguments = (t as any).typeArgs
@@ -1207,7 +1207,14 @@ export function check(
         or 1
     local declaredModuleName = cst.declaredModule(result.root, result.moduleName or "<anonymous>")
     result.declaredModuleName = declaredModuleName
-    local standardLibrary = shipsWithCompiler(env, result.moduleName or declaredModuleName)
+    local ownName = result.moduleName or declaredModuleName
+    local shadowsLibrary = env ~= nil
+        and env.shadowsLibrary ~= nil
+        and filename ~= nil
+        and ownName ~= nil
+        and env.shadowsLibrary(ownName, filename)
+        or nil
+    local standardLibrary = shadowsLibrary ~= true and shipsWithCompiler(env, ownName)
     local registry = opts and opts.annotations or env and env.annotations or annotationMod.default()
     annotationMod.hydrateBuiltins(registry, T)
     if env then
@@ -1223,6 +1230,8 @@ export function check(
     local view = syntaxview.begin(result)
     local c = {
         result = result,
+        shadowsLibrary = shadowsLibrary,
+        libraryModule = shadowsLibrary ~= true and result.moduleName or nil,
         view = view,
         filename = filename,
         env = env,
@@ -3100,6 +3109,7 @@ export function check(
                 -- from this declaration's module, and every checker has to mint the
                 -- same one, whether or not the body is installed yet.
                 n.hoistedModule = c.result.moduleName
+                n.shadowsLibrary = c.shadowsLibrary
                 if decl.declKind == "interface" and S.field(view, decl, "sealedTok") then
                     n.sealedModule = c.result.moduleName or c.filename
                 end

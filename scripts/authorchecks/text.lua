@@ -301,22 +301,30 @@ end
 
 --- The names a change removed from a `.nupp` module's exports, by module
 --- file: those on a removed `export` line that no `export` line at the head
---- still declares.
+--- still declares or publishes, and those the module no longer publishes.
 function M.removedExports(c)
     local out = {}
     for _, file in ipairs(c.files) do
         local path = file.old
         if path and path:match("%.nupp$") and #file.removed > 0 then
-            local kept = {}
+            local kept = change.publishedNames(file.path and c.head(file.path))
             for _, line in ipairs(file.path and headLines(c, file.path) or {}) do
                 local name = change.exportName(line)
                 if name then
                     kept[name] = true
                 end
             end
+            local gone = {}
+            for name in pairs(change.publishedNames(c.base(path))) do
+                gone[#gone + 1] = name
+            end
+            table.sort(gone)
             for _, entry in ipairs(file.removed) do
-                local name = change.exportName(entry.text)
-                if name and not kept[name] then
+                gone[#gone + 1] = change.exportName(entry.text)
+            end
+            for _, name in ipairs(gone) do
+                if not kept[name] then
+                    kept[name] = true
                     out[#out + 1] = {file = path, module = change.moduleName(path):match("([^.]+)$"), name = name}
                 end
             end

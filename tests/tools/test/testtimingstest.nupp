@@ -188,4 +188,17 @@ function M.anUnknownExclusionIsRefused(): nil
     discard(dir)
 end
 
+function M.anUnknownSuiteIsRefused(): nil
+    local dir = project()
+    for _, arguments in ipairs({
+        "--list-suites alphatest deltatest nopetest",
+        "--jobs=1 alphatest deltatest nopetest"
+    }) do
+        local output, status = runner(dir, arguments)
+        test.eq(status, 2, "naming a suite that does not exist should be refused: " .. output)
+        test.matches(output, "no test suite named deltatest, nopetest")
+    end
+    discard(dir)
+end
+
 return M

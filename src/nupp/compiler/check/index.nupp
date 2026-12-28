@@ -231,18 +231,22 @@ export function install(c: state.Checker): state.ExprHandlers
                 -- one that used to be a field of the ambient table, so it has to record
                 -- the same feature effect an explicit require would. Without this the
                 -- native library a module stands on stops being carried.
-                local moduleEffect = suffix[1]
+                local moduleEffect = not apiidentity.isOwn(c, candidate, suffix[1])
                     and (
-                        standardSurface.requireMember(
-                            c,
-                            candidate,
-                            suffix[1],
-                            syntaxview.read(c.view, node, "name") or node
+                        suffix[1]
+                        and (
+                            standardSurface.requireMember(
+                                c,
+                                candidate,
+                                suffix[1],
+                                syntaxview.read(c.view, node, "name") or node
+                            )
+                            or native.forModuleMember(candidate, suffix[1])
                         )
-                        or native.forModuleMember(candidate, suffix[1])
+                        or standardSurface.requireModule(c, candidate, syntaxview.read(c.view, node, "name") or node)
+                        or native.forModule(candidate)
                     )
-                    or standardSurface.requireModule(c, candidate, syntaxview.read(c.view, node, "name") or node)
-                    or native.forModule(candidate)
+                    or nil
                 if moduleEffect and c.recordEffect then
                     (node as any).compilerFeatureEffect = moduleEffect
                     c.recordEffect(moduleEffect)
@@ -257,11 +261,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 end
                 (node as any).namespacePath = written
                 if #suffix == 1 then
-                    node.exactCallExport = {
-                        module = candidate,
-                        member = suffix[1],
-                        identity = candidate .. "." .. suffix[1],
-                    }
+                    node.exactCallExport = apiidentity.exportOf(c, candidate, suffix[1])
                 end
                 node.immutablePath = true
                 node.resolvedType = resolved
@@ -740,15 +740,12 @@ export function install(c: state.Checker): state.ExprHandlers
                 module = parentExport.module,
                 member = parentExport.member .. "." .. memberName,
                 identity = parentExport.identity .. "." .. memberName,
+                own = parentExport.own,
             }
         elseif not node.writeContext and holderName ~= "" then
             local holder = c.lookupEntry(holderName)
             if holder and holder.requiredModule then
-                node.exactCallExport = {
-                    module = holder.requiredModule,
-                    member = memberName,
-                    identity = holder.requiredModule .. "." .. memberName,
-                }
+                node.exactCallExport = apiidentity.exportOf(c, holder.requiredModule, memberName)
             end
         end
         local ot = trackedObject
@@ -1064,7 +1061,7 @@ export function install(c: state.Checker): state.ExprHandlers
             or native.forNominalMember(staticOwner or base, memberName)
         if not effect and F.NameExpr.is(c.view, target) and F.NameExpr.token(c.view, target) then
             local holder = c.lookupEntry(F.NameExpr.token(c.view, target).text)
-            if holder and holder.requiredModule then
+            if holder and holder.requiredModule and not apiidentity.isOwn(c, holder.requiredModule, memberName) then
                 effect = standardSurface.requireMember(c, holder.requiredModule, memberName, member)
                     or native.forModuleMember(holder.requiredModule, memberName)
             end

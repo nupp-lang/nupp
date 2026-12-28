@@ -91,12 +91,7 @@ local function floatingVector(t: Type): boolean
     end
     local nominal = t as T.Nominal
     local origin = (nominal.origin or nominal) as T.Nominal
-    if origin.name ~= "Vector"
-        or (
-            apiidentity.canonical(origin.moduleName or "") ~= "simd"
-            and apiidentity.canonical(origin.sealedModule or "") ~= "simd"
-        )
-    then
+    if origin.name ~= "Vector" or apiidentity.canonical(apiidentity.declaring(origin)) ~= "simd" then
         return false
     end
     local element = nominal.typeArgs and (nominal.typeArgs as {Type})[1] or nil
@@ -1118,7 +1113,10 @@ export function install(c: state.Checker): state.ExprHandlers
                         return T.any
                     end
 
-                    local portableEffect = require("nupp.compiler.standardsurface").requireModule(c, modname, tok)
+                    local own = apiidentity.isOwn(c, modname) == true
+                    local portableEffect = not own
+                        and require("nupp.compiler.standardsurface").requireModule(c, modname, tok)
+                        or nil
                     node.requiredModule = modname
                     local modulePath = c.env.findModulePath and c.env.findModulePath(c.env, modname) or nil
                     local canonical = modulePath
@@ -1141,14 +1139,15 @@ export function install(c: state.Checker): state.ExprHandlers
                         node.requiredModule = canonical
                         modname = canonical
                     end
-                    local effect = portableEffect or native.forModule(modname)
+                    local effect = portableEffect or not own and native.forModule(modname) or nil
                     local typeOnly = node.typeOnlyRequire == true
                     if effect and c.recordEffect and not typeOnly then
                         (node as any).compilerFeatureEffect = effect
                         c.recordEffect(effect)
                     end
                     -- Optional native accelerators contribute their packaging effects.
-                    local accelerators = require("nupp.compiler.standardsurface").accelerators(modname)
+                    local accelerators = not own and require("nupp.compiler.standardsurface").accelerators(modname)
+                        or nil
                     if accelerators and c.recordEffect and not typeOnly then
                         local carried = (node as any).compilerFeatureEffects or {}
                         for _, accelerated in ipairs(accelerators) do
@@ -1216,7 +1215,7 @@ export function install(c: state.Checker): state.ExprHandlers
             and (callee.exactCallExport or calleeDefinition and calleeDefinition.exactCallExport)
             or nil
         if selectedExport
-            and selectedExport.module == "nupp.runtime.vm.arena"
+            and apiidentity.exporting(selectedExport) == "nupp.runtime.vm.arena"
             and selectedExport.member == "openGrowable"
         then
             -- Goose's rule: one growable arena per stack, which here is one per
@@ -1234,7 +1233,7 @@ export function install(c: state.Checker): state.ExprHandlers
         local deriveIntrinsic = calleeIdentity and calleeIdentity:match("^types%.derive%.[%w_]+$")
         -- The historical runtime module shares its path with the ambient recipe API.
         -- Its ordinary exports have module provenance; recipe projections do not.
-        local deriveRuntime = selectedExport and selectedExport.module == "nupp.derive"
+        local deriveRuntime = selectedExport and apiidentity.exporting(selectedExport) == "nupp.derive"
         if deriveIntrinsic and not deriveRuntime and (c.comptimeFunctionDepth or 0) == 0 then
             c.diag("NUPP2809", node, "types.derive builders are available only inside a comptime provider")
             return T.any
@@ -1537,7 +1536,7 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         forwardProtocol(node)
         if selectedExport
-            and apiidentity.canonical(selectedExport.module) == "simd"
+            and apiidentity.canonical(apiidentity.exporting(selectedExport)) == "simd"
             and selectedExport.member:match("^horizontal%.") ~= nil
         then
             local vector = argExprs[1] and rawType((argExprs[1] as any).inferredType or c.infer(argExprs[1])) or nil
@@ -1551,10 +1550,7 @@ export function install(c: state.Checker): state.ExprHandlers
             end
             local element = origin
                 and origin.name == "Vector"
-                and (
-                    apiidentity.canonical(origin.moduleName or "") == "simd"
-                    or apiidentity.canonical(origin.sealedModule or "") == "simd"
-                )
+                and apiidentity.canonical(apiidentity.declaring(origin)) == "simd"
                 and nominal
                 and nominal.typeArgs
                 and nominal.typeArgs[1]
@@ -2082,13 +2078,14 @@ export function install(c: state.Checker): state.ExprHandlers
             end
         end
         local soaExport = F.Call.is(c.view, node) and callee and callee.exactCallExport or nil
+        local soaModule = soaExport and apiidentity.exporting(soaExport) or nil
         local soaMode = soaExport and node.argumentPack and T.packAt(node.argumentPack, 3) or nil
         if soaExport
             and (
-                soaExport.module == "nupp.array"
-                or soaExport.module == "nupp.array.internal.api"
-                or soaExport.module == "nupp.runtime.standardtable"
-                or soaExport.module == "table"
+                soaModule == "nupp.array"
+                or soaModule == "nupp.array.internal.api"
+                or soaModule == "nupp.runtime.standardtable"
+                or soaModule == "table"
             )
             and (
                 soaExport.member == "layoutof"
@@ -2116,7 +2113,10 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         local indexedExport = F.Call.is(c.view, node) and callee and callee.exactCallExport or nil
         if indexedExport
-            and (indexedExport.module == "nupp.mem.indexed" or indexedExport.module == "bytes.span")
+            and (
+                apiidentity.exporting(indexedExport) == "nupp.mem.indexed"
+                or apiidentity.exporting(indexedExport) == "bytes.span"
+            )
             and indexedExport.member == "range"
         then
             local views, valid = {}, #argExprs >= 3
@@ -2150,7 +2150,11 @@ export function install(c: state.Checker): state.ExprHandlers
         local indexedProducer = F.Call.is(c.view, node)
             and callee
             and callee.exactCallExport
-            and indexedViews.exportProducer(callee.exactCallExport.module, callee.exactCallExport.member, first)
+            and indexedViews.exportProducer(
+                apiidentity.exporting(callee.exactCallExport),
+                callee.exactCallExport.member,
+                first
+            )
             or nil
         if indexedProducer then
             node.indexedViewProducer = {producer = indexedProducer, source = argExprs[1], count = argExprs[2],}
@@ -2322,7 +2326,7 @@ export function install(c: state.Checker): state.ExprHandlers
             local nominal = rawReceiver.tag == "nominal" and rawReceiver as T.Nominal or nil
             local origin = nominal and ((nominal.origin or nominal) as T.Nominal) or nil
             local spanElement = nil
-            if nominal and origin and origin.moduleName == "nupp.mem.span" and nominal.typeArgs then
+            if nominal and origin and apiidentity.declaring(origin) == "nupp.mem.span" and nominal.typeArgs then
                 spanElement = nominal.typeArgs[1]
             end
             if callable and member.text == "set" and spanElement and fixedWidth.isPhysical(spanElement) then
@@ -2338,11 +2342,7 @@ export function install(c: state.Checker): state.ExprHandlers
             -- view, then restore the tree so lowering can retain source evaluation
             -- order. Canonical worker interfaces identify the calls that require
             -- this argument ordering.
-            local originModule = origin
-                and (origin.moduleName or (nominal and nominal.moduleName) or origin.sealedModule)
-                or nil
-            local publicName = originModule and (originModule) or nil
-            local surfaceModule = publicName and COMPILER_SURFACES[publicName] or nil
+            local surfaceModule = origin and COMPILER_SURFACES[apiidentity.declaring(origin)] or nil
             local surfaceNominal = surfaceModule and origin and surfaceModule[origin.name] or nil
             local surface = surfaceNominal and surfaceNominal[member.text] or nil
             if surface and surface.effect and c.recordEffect then
@@ -2419,9 +2419,7 @@ export function install(c: state.Checker): state.ExprHandlers
             end
             if nominal ~= nil
                 and origin ~= nil
-                and apiidentity.canonical(
-                    origin.moduleName or (nominal as T.Nominal).moduleName or origin.sealedModule or ""
-                ) == "simd"
+                and apiidentity.canonical(apiidentity.declaring(origin)) == "simd"
                 and origin.name == "Vector"
                 and member.text == "extract"
                 and (nominal as T.Nominal).typeArgs

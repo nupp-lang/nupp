@@ -24,14 +24,14 @@ local debugranges = require("nupp.compiler.vm.debugranges")
 local debugsource = require("nupp.compiler.vm.debugsource")
 local sections = require("nupp.compiler.vm.typedsections")
 local debugsections = require("nupp.compiler.vm.debugsections")
+local callwindow = require("nupp.compiler.vm.callwindow")
 local callpacks = require("nupp.compiler.vm.callpacks")
 local slotassignment = require("nupp.compiler.vm.slotassignment")
 local typedvalues = require("nupp.compiler.vm.typedvalues")
 const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays")
 local framearrays = require("nupp.compiler.vm.framearrays")
-local cst = require("nupp.compiler.syntax.cst")
 local metatable = require("nupp.internal.metatable")
-local definitionkeys = require("nupp.compiler.vm.definitionkeys")
+local executablerows = require("nupp.compiler.vm.executablerows")
 local issued = metatable.weak("k")
 local frameGet = assert(bytecode.coreOnly().FrameGet)
 -- The instructions of an array on the running task's data stack.
@@ -97,20 +97,6 @@ local function same(value: any, expected: any): boolean
 end
 
 const immediateOperands = slotassignment.IMMEDIATE_OPERANDS
-
--- A dynamic call may reach a table with __call, which is called with the
--- table as an extra first argument; that __call may be a table in turn, and
--- Lua 5.5 follows such a chain fifteen deep. A call's window holds that many
--- receivers past the most arguments it stages itself, a spread's included.
-const CALL_CHAIN = 15
-const CALL_ARGUMENTS = 63
-
--- The window a call's arguments take past its callee: its `nargs` own, or a
--- spread's most, and the receivers a __call chain inserts before them.
-local function callRoom(term: any, nargs: integer): integer
-    local own: integer = term.spread and CALL_ARGUMENTS or nargs
-    return own + CALL_CHAIN
-end
 
 -- Where a call puts an object result, by the class its caller holds it in, as
 -- `CALLT` names it (nupp.runtime.core.datamarks.RESULT_HEAP and on).
@@ -215,110 +201,16 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     if typedValues then
         intCount, floatCount = intCount + ((next(proved) ~= nil or next(expected) ~= nil) and 2 or 1), floatCount + 2
     end
-    local maximumArguments: integer = 0
-    local metaCalls = false
-    -- A function that destroys owners lands errors from its calls, and so does
-    -- a generic one that keeps its `...` for its caller (TASK_KEEP).
-    local lands = false
-    local checks, keeps = false, false
-    -- From v8, whether a `require` of a computed name may start any module.
-    local anyModule = false
-    for _, block in ipairs(g.blocks) do
-        -- A capturing closure stages its captures in the call window too.
-        for at, op in ipairs(block.op) do
-            if op == "Closure" then
-                need(
-                    #block.args[at] - 1 <= bytecode.CLOSURE_CAPTURES,
-                    "closure capture capacity: " .. tostring(
-                        #block.args[at] - 1
-                    ) .. " captures in " .. tostring(g.name) .. " at " .. tostring(g.path)
-                )
-                maximumArguments = math.max(maximumArguments, #block.args[at] - 1) as integer
-            elseif op == "LibCall" then
-                maximumArguments = math.max(maximumArguments, #block.args[at] - 1) as integer
-                -- .., /, //, tostring and unary minus may call a metamethod.
-                local id = corelibrary.split(block.args[at][1])
-                checks = checks or id == corelibrary.id("LANDED")
-                keeps = keeps or id == corelibrary.id("TASKS")
-                if catalog.schema.version >= 8 and corelibrary.meta(id) then
-                    maximumArguments = math.max(maximumArguments, 3) as integer
-                    metaCalls = true
-                end
-                if catalog.schema.version >= 8 and id == corelibrary.id("MODULE_REQUIRE") then
-                    anyModule = true
-                elseif catalog.schema.version >= 8 then
-                    -- Any other library function may call a function value
-                    -- back: sort's comparator, gsub's replacement, a
-                    -- metamethod print or format reaches.
-                    metaCalls = true
-                end
-            elseif op == "Destroy" then
-                maximumArguments = math.max(maximumArguments, 3) as integer
-                metaCalls = true
-                lands = true
-            elseif op == "GetIdx"
-                or op == "SetIdx"
-                or catalog.schema.version >= 8
-                and (
-                    op == "Add"
-                    or op == "Sub"
-                    or op == "Mul"
-                    or op == "Mod"
-                    or op == "Len"
-                    or op == "Lt"
-                    or op == "Le"
-                    or op == "Eq"
-                )
-            then
-                -- A metamethod (__index, __newindex, __add, __len, ...) is
-                -- called from the top of the call window: its callee, then up
-                -- to three arguments.
-                maximumArguments = math.max(maximumArguments, 3) as integer
-                metaCalls = true
-            end
-        end
-        if block.term.kind == "invoke" then
-            need(#block.term.args <= CALL_ARGUMENTS, "fixed CallK argument capacity")
-            maximumArguments = math.max(maximumArguments, #block.term.args) as integer
-            -- xpcall's handler is staged past the arguments and the results,
-            -- and called from the four slots at the top of the window, above
-            -- them all.
-            local contract = catalog.contracts[block.term.contract + 1]
-            -- A dynamic call may reach a chain of tables with __call.
-            if contract and catalog.schema.version >= 8 and contract.target == catalog.schema.absent then
-                maximumArguments = math.max(maximumArguments, callRoom(block.term, #block.term.args)) as integer
-            end
-            if contract and contract.handled then
-                local results: integer = math.max(
-                    callRoom(block.term, #block.term.args - 1),
-                    #(block.term.results or {}),
-                    2
-                ) as integer
-                maximumArguments = math.max(maximumArguments, results + 5) as integer
-                metaCalls = true
-            end
-            -- Several results land after the callee slot; a spread call stages
-            -- its pack there too, in 63 argument slots.
-            maximumArguments = math.max(maximumArguments, #(block.term.results or {})) as integer
-            if block.term.spread then
-                maximumArguments = math.max(maximumArguments, 64) as integer
-            end
-        elseif block.term.kind == "return" then
-            need(block.term.value ~= nil, "absent return is not executable")
-            -- Several results are staged from the call base for RetN; RetV
-            -- stages up to sixteen.
-            maximumArguments = math.max(maximumArguments, #(block.term.values or {})) as integer
-            if block.term.spread then
-                maximumArguments = math.max(maximumArguments, 16) as integer
-            end
-        end
-    end
+    -- What its calls stage, and whether it lands errors from them.
+    local window = callwindow.read(g, catalog)
+    local maximumArguments: integer = window.arguments
+    local lands, checks = window.lands, window.checks
     need(g.nparams <= 63, "fixed parameter capacity")
     -- A version calls what replaced its generic with the arguments it was given.
     local ofGeneric = typing ~= nil and typing.version ~= nil and entry ~= nil
     if ofGeneric then
         need(signature == nil, "a version passes typed objects")
-        maximumArguments = math.max(maximumArguments, (g.nparams as integer) + CALL_CHAIN) as integer
+        maximumArguments = math.max(maximumArguments, (g.nparams as integer) + callwindow.CALL_CHAIN) as integer
     end
     local valueBase = (g.nparams as integer) + 2
     local slotOf, slotCount = typedrecords.slots(g, bodies, typing ~= nil and typing.captured or {}, lands or checks)
@@ -388,7 +280,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local crowded = false
     for _, each in ipairs(bodies) do
         crowded = crowded
-            or intCount + each.regions.count >= bytecode.REGISTER_CAPACITY - (takesObjects and CALL_ARGUMENTS or 0)
+            or intCount + each.regions.count >= bytecode.REGISTER_CAPACITY - (
+                takesObjects and callwindow.CALL_ARGUMENTS or 0
+            )
     end
     for _, each in ipairs(bodies) do
         -- Both bodies make a function's closures alike.
@@ -461,6 +355,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     if signature ~= nil then
         typedentries.name(pool, signature, g.nparams as integer)
     end
+    local folded = typedValues and typedvalues.folded(g, immediateOperands, array, stacked) or typedvalues.none()
 
     local function integerConstant(value: integer): integer
         local text = imagebytes.widetextbytes(tostring(value))
@@ -525,8 +420,20 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         return #instructions
     end
 
+    -- The constants whose load waits for the first operation to read the register, by
+    -- value: one read only by operations of its block, which may all take it boxed.
+    local waiting: {[integer]: {
+        instruction: {any},
+        position: integer
+    }} = {}
+
     -- Typed value `value`'s register.
     local function register(value: integer): integer
+        local load = waiting[value]
+        if load ~= nil then
+            waiting[value] = nil
+            emit(load.instruction, load.position)
+        end
         if typedClass[value] == "i" then
             return need(intReg[value], "typed value has no integer register") as integer
         end
@@ -534,9 +441,36 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         return need(floatReg[value], "typed value has no float register") as integer
     end
 
+    -- The 64 bits of a numeric constant of `g`, as an integer. The verifier has
+    -- made every one its eight bytes, which can all be ASCII digits.
+    local function constantBits(constant: any): integer
+        local value = constant.value as string
+        need(#value == 8, "numeric constant is not eight bytes")
+        local bits: integer = 0
+        for index = 8, 1, -1 do
+            bits = (bits << 8) | value:byte(index)
+        end
+
+        return bits
+    end
+
+    -- What boxes typed value `value` into value slot `slot`: a small integer constant
+    -- is a value already.
+    local function boxing(slot: integer, value: integer): {any}
+        local index = folded.numbers[value]
+        if index ~= nil and typedClass[value] == "i" then
+            local bits = constantBits(g.constants[(index as integer) + 1])
+            if bits >= -2147483648 and bits <= 2147483647 then
+                return {"KBOX", slot, bits}
+            end
+        end
+
+        return {typedClass[value] == "i" and "BOX.I" or "BOX.F", slot, register(value)}
+    end
+
     -- Boxes typed value `value` into value slot `slot`.
     local function box(slot: integer, value: integer, position: integer): nil
-        emit({typedClass[value] == "i" and "BOX.I" or "BOX.F", slot, register(value)}, position)
+        emit(boxing(slot, value), position)
     end
 
     -- The value slot holding `value`: a typed one is boxed into its own slot
@@ -607,19 +541,6 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
-    -- The 64 bits of a numeric constant of `g`, as an integer. The verifier has
-    -- made every one its eight bytes, which can all be ASCII digits.
-    local function constantBits(constant: any): integer
-        local value = constant.value as string
-        need(#value == 8, "numeric constant is not eight bytes")
-        local bits: integer = 0
-        for index = 8, 1, -1 do
-            bits = (bits << 8) | value:byte(index)
-        end
-
-        return bits
-    end
-
     -- Narrows tagged `value` into scratch register `spare` of its class, by `ANYCAST`
     -- where a test in `known` has proved it and by `UNBOX` where only the checker says
     -- it.
@@ -669,12 +590,13 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 return false
             end
             local bits = constantBits(need(g.constants[(args[1] as integer) + 1], "constant index differs"))
-            if class == "f" then
-                emit({"KF64", register(dst as integer), bits}, position)
-            elseif bits >= -2147483648 and bits <= 2147483647 then
-                emit({"KINT", register(dst as integer), bits}, position)
+            local small = bits >= -2147483648 and bits <= 2147483647
+            local name = class == "f" and "KF64" or small and "KINT" or "KI64"
+            local load = {name, register(dst as integer), bits}
+            if folded.near[dst as integer] then
+                waiting[dst as integer] = {instruction = load, position = position}
             else
-                emit({"KI64", register(dst as integer), bits}, position)
+                emit(load, position)
             end
 
             return true
@@ -791,14 +713,14 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 if from == nil then
                     destinations[#destinations + 1], sources[#sources + 1] = physical(param), physical(source)
                 else
-                    boxes[#boxes + 1] = {from == "i" and "BOX.I" or "BOX.F", physical(param), register(source)}
+                    boxes[#boxes + 1] = boxing(physical(param), source)
                 end
                 late[#late + 1] = {into == "i" and "UNBOX.I" or "UNBOX.F", register(param), physical(param)}
             elseif into ~= nil then
                 local copy = typedCopies[into]
                 copy.to[#copy.to + 1], copy.from[#copy.from + 1] = register(param), register(source)
             elseif from ~= nil then
-                boxes[#boxes + 1] = {from == "i" and "BOX.I" or "BOX.F", physical(param), register(source)}
+                boxes[#boxes + 1] = boxing(physical(param), source)
             else
                 destinations[#destinations + 1], sources[#sources + 1] = physical(param), physical(source)
             end
@@ -1073,7 +995,6 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local rows = variablerows.of(g)
     local emitted: {{debugranges.Emitted}} = {}
     local slotless: {{[integer]: boolean}} = {}
-    local folded = typedValues and typedvalues.folded(g, immediateOperands, array, stacked) or typedvalues.none()
 
     -- Emits operation `at` of a block whose calls without a pack are `held` when it is
     -- part of one, and whether it is.
@@ -1106,6 +1027,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- body typed calls enter with objects.
     local function emitBody(returning: boolean): nil
         starts, patches = {}, {}
+        waiting = {}
         local tracked: {debugranges.Emitted}? = rows ~= nil and {} or nil
         local hidden: {[integer]: boolean} = {}
         if tracked ~= nil then
@@ -1134,6 +1056,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             -- The test its branch runs as one jump, whose operations it replaces.
             local fused = typedValues and typedbranches.fused(block, typedClass, reads, proved[block.id], expected)
                 or nil
+            local chained: integer? = typedValues and typedvalues.chained(block, reads) or nil
             local known = proved[block.id]
             starts[block.id] = #instructions + 1
             local track: debugranges.Emitted? = nil
@@ -1152,6 +1075,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     break
                 end
                 local args, dst, position = block.args[at], block.dst[at], block.pos[at]
+                if at == chained then
+                    hidden[dst as integer] = true
+                    continue
+                end
                 if direct ~= nil and packlessOperation(direct, at, args, dst, position) then
                     if dst ~= nil and direct.descriptors[at] == nil and not direct.yields[at] then
                         -- What only carries a call's arguments to it has no slot.
@@ -1190,8 +1117,19 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     or data ~= nil and (data.reads[at] ~= nil or data.stores[at] ~= nil)
                 local guard: integer? = nil
                 -- A store at a constant key is a table being built.
-                if typedValues and not held and not (op == "SetIdx" and folded.numbers[args[2]]) then
+                if typedValues and not held and not (op == "SetIdx" and folded.numbers[args[2]] ~= nil) then
                     guard = listAccess(op, args, dst, position)
+                end
+                -- A load made in the instructions the list one jumps past is made again
+                -- for a later reader.
+                local passing: {[integer]: {
+                    instruction: {any},
+                    position: integer
+                }} = {}
+                if guard ~= nil then
+                    for value, load in pairs(waiting) do
+                        passing[value] = load
+                    end
                 end
                 -- An operation without a typed form reads its typed operands boxed.
                 if typedValues then
@@ -1401,6 +1339,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 if guard ~= nil then
                     local jump = instructions[guard as integer]
                     jump[#jump] = #instructions - (guard as integer)
+                    waiting = passing
                 end
             end
             if track ~= nil and track.stops[#block.op] == nil then
@@ -1442,6 +1381,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     yield nil
                 end
                 case "branch" -> do
+                    if chained ~= nil then
+                        edgeCopies(term.edges[2], position, 0, following)
+                        yield nil
+                    end
                     local truth = fused ~= nil and (fused as typedbranches.Fused).truth or nil
                     local first, second = term.edges[1], term.edges[2]
                     if truth ~= nil and (fused as typedbranches.Fused).negated then
@@ -1533,7 +1476,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     local encoded = term.open and 0 or wanted
                     -- xpcall's handler: past the arguments and the results, and
                     -- the receivers a chain of callable tables inserts before them.
-                    local handlerSlot = callBase + 1 + math.max(callRoom(term, nargs), captured)
+                    local handlerSlot = callBase + 1 + math.max(callwindow.callRoom(term, nargs), captured)
                     if contract.handled then
                         moveInto(handlerSlot, term.args[#term.args], position)
                     end
@@ -1696,6 +1639,11 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             places[body] = function(value: integer): debugranges.Where?
                 if hidden[value] then
                     return nil
+                elseif folded.numbers[value] ~= nil then
+                    -- Its register is written only where something reads it.
+                    local bits = constantBits(g.constants[(folded.numbers[value] as integer) + 1])
+
+                    return {kind = "constant", at = 0, constant = bits}
                 elseif typedClass[value] == "i" and intReg[value] ~= nil then
                     return {kind = "integer", at = intReg[value] as integer}
                 elseif typedClass[value] == "f" and floatReg[value] ~= nil then
@@ -1747,10 +1695,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         blockPCs = blockPCs,
         constants = constants,
         calls = calls,
-        metaCalls = metaCalls,
+        metaCalls = window.metaCalls,
         requires = requires,
-        anyModule = anyModule,
-        lands = lands or checks and keeps,
+        anyModule = window.anyModule,
+        lands = lands or checks and window.keeps,
         closureCount = closureCount,
         typed = typedValues and {pool = pool, layout = sections.layout(highest + 1, intCount, floatCount)} or nil
     }
@@ -1797,9 +1745,10 @@ export function useTyped(chosen: boolean): nil
 end
 
 --- Whether a build is for the typed interpreter: `--core typed`, or
---- NUPP_CORE_TYPED=1 in the environment.
+--- NUPP_CORE_TYPED=1 in the environment. A release build is too
+--- (nupp.core.native.release), since only typed functions compile ahead of time.
 export function typedRequested(): boolean
-    return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1"
+    return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1" or os.getenv("NUPP_CORE_RELEASE") == "1"
 end
 
 --- Whether a build for runtime `target` lowers for the typed interpreter: this process
@@ -1835,71 +1784,6 @@ local function deriveCatalog(
     return result
 end
 
--- Where Lua's debug.getinfo says checked `owner`'s function is defined: the
--- lines its definition starts and ends on, 0 for a module's chunk and the
--- function Lua's `load` compiled a chunk to, and its Lua source, "@" and its
--- module's path or the name `load` was given.
-export function definition(owner: any): ({integer}, string)
-    local first, last = nil, nil
-    if owner.kind ~= "module" and not owner.main then
-        first, last = cst.firstToken(owner.node), cst.lastToken(owner.node)
-    end
-
-    return {first and first.line or 0, last and last.line or 0}, owner.scope.chunkname or "@" .. owner.scope.path
-end
-
--- Each function of `result` with a chunk name, defined where its checked
--- owner in `catalog` is; and every function's identity, its module's
--- interface digest (the empty string where the build records none) and its
--- definition key, as a link of the program's pieces gives them.
-local function described(result: any, catalog: any): nil
-    local owners = catalog and catalog.owners or {}
-    local keys = catalog and definitionkeys.of(catalog) or {}
-    local digests: {[string]: string} = {}
-    for _, module in ipairs(catalog and catalog.modules or {}) do
-        digests[module.name] = module["interface"] or ""
-    end
-    for _, fn in ipairs(result.functions) do
-        local owner = owners[(fn.generic or fn.owner as integer) + 1]
-        if fn.chunk ~= nil and owner ~= nil then
-            fn.defined, fn.source = definition(owner)
-        end
-        if owner ~= nil then
-            fn.digest, fn.symbol = digests[owner.scope.name] or "", keys[owner] or ""
-            -- A version is named by its kinds after its generic's own key.
-            if fn.version ~= nil then
-                fn.symbol = (fn.version as string):sub(#owner.scope.name + 2)
-            end
-        end
-        if fn.typed ~= nil then
-            sections.identify(fn.typed as sections.Sections, digests)
-        end
-    end
-end
-
--- Whether a program needs its calls' diagnostics: a call in tail position,
--- or a library call that names the call it is positioned at (argument
--- errors) or the functions calls give names to (debug.getinfo).
-export function diagnosed(diagnostics: {any}, graphs: {any}): boolean
-    for _, diagnostic in ipairs(diagnostics) do
-        if diagnostic.tail == true then
-            return true
-        end
-    end
-    local named = {[corelibrary.id("ARGUMENT_ERROR")] = true, [corelibrary.id("DEBUG_INFO")] = true}
-    for _, g in ipairs(graphs) do
-        for _, block in ipairs(g.blocks) do
-            for at, op in ipairs(block.op) do
-                if op == "LibCall" and named[corelibrary.split(block.args[at][1])] then
-                    return true
-                end
-            end
-        end
-    end
-
-    return false
-end
-
 -- The retained checker objects are immutable borrows within this build process.
 -- This issuer is not a native loader or production frame/effect authority.
 -- A `chunk` is installed into a program whose library may raise argument
@@ -1923,7 +1807,7 @@ export function fromChecked(
     need(normalized.modules[#normalized.modules].chunk == normalized.entry, "entry module must initialize last")
     local typedFrom = (typedRequested() or listedTyped == true) and compiled or nil
     local result = deriveCatalog(normalized, target, typedFrom, listedTyped, apart)
-    described(result, compiled.catalog)
+    executablerows.describe(result, compiled.catalog)
     if variablerows.requested() then
         local classes: {variablerows.Class} = {}
         for _, module in ipairs(compiled.catalog.modules or {}) do
@@ -1936,7 +1820,7 @@ export function fromChecked(
     end
     -- Argument errors name the call they are positioned at, and
     -- debug.getinfo the names calls give the functions they call.
-    if chunk == true or diagnosed(diagnostics, normalized.graphs) then
+    if chunk == true or executablerows.diagnosed(diagnostics, normalized.graphs) then
         need(normalized.schema.version == 8, "argument diagnostics require checked source profile 8")
         result.diagnostics = extents.renumbered(diagnostics, result.callOrigins)
     end

@@ -17,6 +17,7 @@ program stops, and today's jumps do both.
 | `SETCELL.V` | the cell in slot `a` set to slot `b` |
 | `GETUPVAL.V` | `a` defined from capture `d` of the running closure |
 | `KV` | `a` defined as nil, false or true, where `d` is 0, 1 or 2 |
+| `KBOX` | `a` defined as the integer `d` |
 | `KSTR` | `a` defined as string `d` of the function's typed pool |
 | `JT.V`, `JF.V` | a jump by `d` when slot `a` is true, or is false or nil |
 | `NOT.V` | `a` defined as whether slot `b` is false or nil |
@@ -31,7 +32,7 @@ const heap = require("nupp.runtime.vm.heap")
 const ops = require("nupp.runtime.core.guestops")
 const guestscope = require("nupp.runtime.core.guestscope")
 local {fieldA, fieldB, fieldD, nextInstruction, jumpTarget} = require("nupp.runtime.typed.handlers.fields")
-local {isFalse, plainValue} = require("nupp.runtime.typed.handlers.objects")
+local {isFalse, plainValue, smallInteger} = require("nupp.runtime.typed.handlers.objects")
 
 --- Value slot `a` holding what the cell in slot `b` does.
 export const GETCELL = declare.family({
@@ -62,6 +63,14 @@ export const GETUPVAL = declare.family({
 
 --- Value slot `a` holding nil, false or true, by `d`.
 export const KV = declare.family({name = "KV", operands = {a = "out v", d = "n"}, allocates = false, suspends = false})
+
+--- Value slot `a` holding the integer `d`, which 32 bits hold.
+export const KBOX = declare.family({
+    name = "KBOX",
+    operands = {a = "out v", d = "n"},
+    allocates = false,
+    suspends = false
+})
 
 --- Value slot `a` holding string `d` of the function's typed pool.
 export const KSTR = declare.family({
@@ -177,6 +186,19 @@ export function kv(
     frame: voidptr
 ): uint64
     slots.writeValue(frame, regs, fieldA(pc), plainValue(fieldD(pc)))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function kbox(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeValue(frame, regs, fieldA(pc), smallInteger(fieldD(pc)))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

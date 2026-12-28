@@ -24,7 +24,7 @@ end
 
 -- Value validation happens while executing admitted code, and is catchable.
 local ok, message = pcall(run, 1, 0)
-check(0, not ok and cites(message, 18, "bad argument #1 (value out of range)"))
+check(0, not ok and cites(message, 16, "bad argument #1 (value out of range)"))
 check(1, run(0) == 8)
 ok, message = pcall(run, 2, false)
 local detailOK, detailMessage = pcall(run, 10, false)
@@ -32,11 +32,11 @@ local levelOK, levelMessage = pcall(run, 11, false)
 check(
     2,
     not ok
-    and cites(message, 25, "bad argument #2 (string expected, got boolean)")
+    and cites(message, 23, "bad argument #2 (string expected, got boolean)")
     and not detailOK
-    and cites(detailMessage, 49, "bad argument #3 (string expected, got boolean)")
+    and cites(detailMessage, 47, "bad argument #3 (string expected, got boolean)")
     and not levelOK
-    and cites(levelMessage, 51, "bad argument #4 (number expected, got boolean)")
+    and cites(levelMessage, 49, "bad argument #4 (number expected, got boolean)")
 )
 local ordinaryOK, ordinaryMessage = pcall(run, 13, false)
 local validOK, validMessage = pcall(run, 12, nil)
@@ -44,23 +44,23 @@ check(
     3,
     run(0) == 8
     and not ordinaryOK
-    and cites(ordinaryMessage, 55, "bad argument #1 to 'rep' (string expected, got boolean)")
+    and cites(ordinaryMessage, 53, "bad argument #1 to 'rep' (string expected, got boolean)")
     and not validOK
-    and cites(validMessage, 53, "bad argument #1 to 'probe' (kept)")
+    and cites(validMessage, 51, "bad argument #1 to 'probe' (kept)")
 )
 
 -- A static CallK, a spreading CallV, and direct PCall all keep scalar ABI
 -- admission, but the first two raise and PCall returns its own failure pair.
 ok, message = pcall(run, 3, false)
-check(4, not ok and cites(message, 27, "bad argument #1 (number expected, got boolean)"))
+check(4, not ok and cites(message, 25, "bad argument #1 (number expected, got boolean)"))
 ok, message = pcall(run, 4, nil, false)
 local missing, missingMessage = pcall(run, 4, nil)
 check(
     5,
     not ok
-    and cites(message, 29, "bad argument #1 (number expected, got boolean)")
+    and cites(message, 27, "bad argument #1 (number expected, got boolean)")
     and not missing
-    and cites(missingMessage, 29, "bad argument #1 (number expected, got nil)")
+    and cites(missingMessage, 27, "bad argument #1 (number expected, got nil)")
 )
 local protected = run(5, false)
 local packed = run(9, false)
@@ -79,9 +79,9 @@ local nilOK, nilMessage = pcall(run, 8, 1)
 check(
     7,
     not ok
-    and cites(message, 37, "bad argument #1 (boolean expected, got number)")
+    and cites(message, 35, "bad argument #1 (boolean expected, got number)")
     and not nilOK
-    and cites(nilMessage, 39, "bad argument #1 (nil expected, got number)")
+    and cites(nilMessage, 37, "bad argument #1 (nil expected, got number)")
 )
 check(8, run(3, 4) == 5 and run(4, nil, 4) == 5 and run(7, true) == true and run(8, nil) == nil)
 

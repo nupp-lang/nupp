@@ -183,6 +183,42 @@ export function unary(op: string, a: any): any
     return ~a
 end
 
+--- Whether `a op b` over 64-bit integers, or negation where `b` is nil, is past what
+--- one holds: typed code raises there, where the host wraps. A 32-bit or `uint64`
+--- result wraps in both, so checked expression `node` of one never is. What is told
+--- here is left to run, where each kind of code does as it does.
+export function overflows(node: any, op: string, a: any, b: any): boolean
+    if math.type(a) ~= "integer" or b ~= nil and math.type(b) ~= "integer" then
+        return false
+    end
+    local held = node ~= nil and node.inferredType or nil
+    local tag = held ~= nil and held.tag or nil
+    if tag == "uint64" or tag == "int32" or tag == "uint32" then
+        return false
+    end
+    if b == nil then
+        return op == "-" and a == math.mininteger
+    end
+    -- Left `any`, so that what is computed here wraps in a typed compiler too.
+    local left: any, right: any = a, b
+    if op == "+" then
+        local sum = left + right
+        return (left ~ sum) & (right ~ sum) < 0
+    elseif op == "-" then
+        return (left ~ right) & (left ~ left - right) < 0
+    elseif op == "*" then
+        if left == 0 or right == 0 then
+            return false
+        elseif left == -1 or right == -1 then
+            return left == math.mininteger or right == math.mininteger
+        end
+        local product = left * right
+        return product // right ~= left or product % right ~= 0
+    end
+
+    return op == "//" and left == math.mininteger and right == -1
+end
+
 --- `value`, what folding the checked expression `node` over 64-bit integers
 --- answered, as the 32-bit operation it is made as when it runs: an `int32` or
 --- `uint32` result keeps its low bits and its own sign.
@@ -219,28 +255,10 @@ export function widened(node: any, op: string, left: any, right: any): (any, any
     return op == ">>" and left & 0xffffffff or left, right & 31
 end
 
--- Whether `left op right` over 64-bit integers leaves the width.
-local function overflows(op: string, left: any, right: any): boolean
-    if math.type(left) ~= "integer" or math.type(right) ~= "integer" then
-        return false
-    end
-    local a, b = left as integer, right as integer
-    if op == "+" then
-        local result = a + b
-        return (a ~ result) & (b ~ result) < 0
-    elseif op == "-" then
-        return (a ~ b) & (a ~ (a - b)) < 0
-    elseif op == "*" and a ~= 0 then
-        return a == -1 and b == math.mininteger or a ~= -1 and (a * b) // a ~= b
-    end
-
-    return false
-end
-
 --- `binary` for the checked expression `node`. Raises for edition 2's arithmetic
 --- where it does when it runs, so it is left to run.
 export function checked(node: any, op: string, left: any, right: any): any
-    if node ~= nil and node.checkedArithmetic and overflows(op, left, right) then
+    if node ~= nil and node.checkedArithmetic and overflows(node, op, left, right) then
         error("integer overflow", 0)
     end
     local a, b = widened(node, op, left, right)

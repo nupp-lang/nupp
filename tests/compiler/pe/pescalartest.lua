@@ -515,15 +515,12 @@ function M.knownOperandsFoldToConstantsWithExactBits()
         end
     end
     test(table.concat(found, ","):find("0x7ff8000000000000", 1, true), "a computed NaN is the canonical one")
-    -- Every input known: it ran, and 3^41 wraps.
-    local all = evaluate.specialize(numbers.core, "powers", {41}, numbers.options)
-    local wrapped = 1
-    for _ = 1, 41 do
-        wrapped = wrapped * 3
-    end
+    -- Every input known: it ran, up to the last power of 3 that fits.
+    local all = evaluate.specialize(numbers.core, "powers", {39}, numbers.options)
     test(all.graph == nil)
-    test.eq(all.values[1], wrapped)
-    test(wrapped < 0, "3^41 wraps past the 64-bit range")
+    test.eq(all.values[1], 4052555153018976267)
+    local past = evaluate.specialize(numbers.core, "powers", {40}, numbers.options)
+    test(past.graph ~= nil, "3^40 overflows, so the program runs it")
 end
 
 return M

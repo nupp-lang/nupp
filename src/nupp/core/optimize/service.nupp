@@ -1,0 +1,239 @@
+--[[
+Tier 2 in a running program (specs/todo/compiler/optimizing-tier.md, "Tier-up"). Once
+`start` installs it, the runtime calls it for each function that turns hot
+(nupp.runtime.core.tiercode). It reads the function and what was recorded of it, hands
+both to a worker, and answers the word the worker will leave the code's address in.
+The program goes on in the code it has, and the runtime publishes the new when it
+next comes to the function.
+
+It needs the stitcher (nupp.core.stitch.service): tier 2's code leaves for that code, and
+it is the profiles kept there that say what is hot.
+]]
+const pages = require("nupp.core.stitch.pages")
+const phases = require("nupp.core.optimize.phases")
+const program = require("nupp.core.stitch.program")
+const publish = require("nupp.core.optimize.publish")
+const called = require("nupp.core.optimize.called")
+const calls = require("nupp.runtime.stitchcalls")
+const compile = require("nupp.core.optimize.compile")
+const guesses = require("nupp.core.optimize.guesses")
+const system = require("nupp.runtime.system")
+const worker = require("nupp.core.optimize.worker")
+local channels = require("nupp.runtime.provider.corechannels")
+local lanes = require("nupp.runtime.workerlanes")
+const {type Counts, type Task} = require("nupp.core.optimize.worker")
+
+-- What `calls.request` answers for each of these.
+const CODE: integer = 0
+const INSTRUCTIONS: integer = 1
+const LOOP: integer = 15
+const PROFILE: integer = 8
+const FUNCTION: integer = 9
+const PARAMETERS: integer = 10
+const RESULTS: integer = 11
+const FRAME: integer = 12
+const ACCEPTS: integer = 16
+const MARKING: integer = 7
+
+-- What it is asked of another function by: this for each id, from one.
+const OF_FUNCTION: integer = 64
+
+const WORD_BYTES: integer = program.WORD_BYTES
+
+-- What the runtime takes for a function to ask for again later, and for one it never
+-- should.
+const LATER: integer = 0
+const NEVER: integer = 1
+
+-- How many functions may wait for the worker, and the most their text may take. One
+-- that finds no room is asked for again when it is hotter.
+const WAITING: integer = 64
+
+const WAITING_BYTES: integer = 16777216
+
+-- The largest function worth compiling, in instructions.
+const LARGEST: integer = 20000
+
+-- How many answers are mapped at once.
+const ANSWERS: integer = 512
+
+-- How the functions asked for are compiled: by a worker, or before the call that asks
+-- returns.
+local sender: any = nil
+local lane: integer? = nil
+local kit: publish.Kit? = nil
+local refusals: compile.Refusals = compile.none()
+local counts: Counts = worker.none()
+
+-- The next word to answer in, and how many are left there. The runtime reads one for as
+-- long as the program runs, so none is unmapped.
+local answers: integer = 0
+local left: integer = 0
+
+local function takeAnswer(): integer
+    if left == 0 then
+        answers = pages.map(ANSWERS * WORD_BYTES)
+        left = ANSWERS
+    end
+
+    return answers + (ANSWERS - left) * WORD_BYTES
+end
+
+-- The words of the `count` instructions at address `code`.
+local function wordsAt(code: integer, count: integer): {integer}
+    local words: {integer} = {}
+    for index = 1, count * program.INSTRUCTION_BYTES // WORD_BYTES do
+        words[index] = pages.load(code + (index - 1) * WORD_BYTES)
+    end
+
+    return words
+end
+
+-- What `calls.request` answers of the function `id` names, for `which`.
+local function asked(id: integer, which: integer): any
+    return calls.request((id + 1) * OF_FUNCTION + which)
+end
+
+-- The words of the profile of the function `id` names, or none when it keeps none.
+local function recordedOf(id: integer): {integer}
+    local at = asked(id, PROFILE) as integer
+    local words: {integer} = {}
+    if at == 0 then
+        return words
+    end
+    for index = 1, guesses.HEAD_WORDS do
+        words[index] = pages.load(at + (index - 1) * WORD_BYTES)
+    end
+    for index = guesses.HEAD_WORDS + 1, guesses.wordsIn(words) do
+        words[index] = pages.load(at + (index - 1) * WORD_BYTES)
+    end
+
+    return words
+end
+
+-- The function `id` names, for one that calls it, or nil when it is too large or gone.
+local function describe(id: integer): publish.Called?
+    local count: any = asked(id, INSTRUCTIONS)
+    if count == nil or (count as integer) > called.LARGEST then
+        return nil
+    end
+    local code = asked(id, CODE) as integer
+
+    return {
+        body = asked(id, FUNCTION) as integer,
+        code = code,
+        words = wordsAt(code, count as integer),
+        parameters = asked(id, PARAMETERS) as integer,
+        results = asked(id, RESULTS) as integer,
+        bytes = asked(id, FRAME) as integer,
+        accepts = asked(id, ACCEPTS) as integer,
+        recorded = recordedOf(id)
+    }
+end
+
+local function readTask(): Task
+    local code, count = calls.request(CODE) as integer, calls.request(INSTRUCTIONS) as integer
+    if count > LARGEST then
+        error(("a function of %d instructions is too large"):format(count), 0)
+    end
+    local words = wordsAt(code, count)
+    local recorded: {integer} = {}
+    while true do
+        local word = calls.profiled(nil, #recorded)
+        if word == nil then
+            break
+        end
+        recorded[#recorded + 1] = word as integer
+    end
+
+    return {
+        request = {
+            id = calls.request(FUNCTION) as integer,
+            code = code,
+            words = words,
+            loop = calls.request(LOOP) as integer,
+            profile = calls.request(PROFILE) as integer,
+            recorded = recorded,
+            called = called.gather(words, recorded, describe),
+            marks = calls.request(MARKING) == 1
+        },
+        answer = takeAnswer()
+    }
+end
+
+-- What the runtime calls for a function that is hot. An error would leave the call
+-- unfinished, and the runtime asks for nothing more until it finishes.
+local function ask(): any
+    local ok, answer = pcall(function(): integer
+        local task = readTask()
+        if kit ~= nil then
+            worker.run(kit as publish.Kit, refusals, task, counts)
+        else
+            local sent = sender:trysend(task)
+            if sent ~= "sent" then
+                return sent == "full" and LATER or NEVER
+            end
+        end
+        left -= 1
+
+        return task.answer
+    end)
+    if not ok then
+        counts.refused[#counts.refused + 1] = tostring(answer)
+        return NEVER
+    end
+
+    return answer
+end
+
+--- Has the functions that turn hot from now on compiled by tier 2: whether they
+--- will be. They won't unless this program stitches its functions
+--- (nupp.core.stitch.service's `start`) and its compiler carries the builders.
+--- `waiting` has each compiled before the program goes on, for a test.
+export function start(waiting: boolean?): boolean
+    local found = publish.kitFor(system.architecture)
+    if found == nil or not calls.requester(ask) then
+        return false
+    end
+    counts, refusals = worker.none(), compile.none()
+    if waiting == true then
+        kit = found
+    else
+        local receiver: any
+        sender, receiver = channels.create({}, WAITING, WAITING_BYTES)
+        lane = lanes.start(
+            lanes.request("nupp.core.optimize.worker", "serve", {values = {receiver}, count = 1}, nil, channels.REQUEST)
+        )
+    end
+
+    return calls.profile(true)
+end
+
+--- Asks for no more. Waits for the worker to finish what it was asked for, and answers
+--- what came of it all. What was published keeps running.
+export function stop(): Counts
+    calls.requester(nil)
+    calls.profile(false)
+    kit = nil
+    phases.add(counts.phases, refusals.phases)
+    refusals = compile.none()
+    if lane ~= nil then
+        sender:close()
+        local outcome = lanes.finish(lane as integer, channels.MESSAGE)
+        sender, lane = nil, nil
+        local answered: any = outcome.ok and outcome.values.values[1] or nil
+        if answered == nil then
+            counts.refused[#counts.refused + 1] = "the worker ended: " .. tostring(outcome.failure)
+        else
+            counts.made += answered.made as integer
+            counts.inlined += answered.inlined as integer
+            counts.seconds += answered.seconds as number
+            phases.add(counts.phases, answered.phases)
+            for _, problem in ipairs(answered.refused as {string}) do
+                counts.refused[#counts.refused + 1] = problem
+            end
+        end
+    end
+
+    return counts
+end

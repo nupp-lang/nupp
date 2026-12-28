@@ -9,10 +9,10 @@
 
 /* clang-format off */
 
-/* Every runtime function a stencil calls: its result, its C name, its Nupp
- * name, its parameters and its arguments. The last is the service scope for a
- * function the runtime's C declares with one. stitchtest holds the list to the
- * stencil tables. */
+/* Every runtime function a stencil or tier 2's code calls: its result, its C
+ * name, its Nupp name, its parameters and its arguments. The last is the
+ * service scope for a function the runtime's C declares with one. stitchtest
+ * holds the list to the stencil tables. */
 #define RUNTIME_CALLS(CALL) \
         CALL(uint64_t, coreintegers_bitsOf, "nupp.runtime.core.coreintegers.bitsOf", \
              (uint64_t value), \
@@ -53,6 +53,12 @@
         CALL(uint64_t, frames_returnTyped, "nupp.runtime.core.frames.returnTyped", \
              (void *state, void *callee, uint64_t value, uint64_t integer, uint64_t number, uint64_t vector), \
              (state, callee, value, integer, number, vector)) \
+        CALL(uint64_t, frames_returnValues, "nupp.runtime.core.frames.returnValues", \
+             (void *state, void *callee, void *source, uint64_t count), \
+             (state, callee, source, count)) \
+        CALL(uint64_t, guestfinalizers_quiet, "nupp.runtime.core.guestfinalizers.quiet", \
+             (void *ctx), \
+             (ctx)) \
         CALL(void, guesterrors_fault, "nupp.runtime.core.guesterrors.fault", \
              (void *ctx, uint64_t kind, uint64_t culprit, uint64_t other), \
              (ctx, kind, culprit, other)) \
@@ -71,6 +77,9 @@
         CALL(uint64_t, guestindex_write, "nupp.runtime.core.guestindex.write", \
              (void *ctx, void *frame, void *pc, uint64_t subject, uint64_t key, uint64_t value, void *scope), \
              (ctx, frame, pc, subject, key, value, scope)) \
+        CALL(uint64_t, guestops_assume, "nupp.runtime.core.guestops.assume", \
+             (void *ctx, void *frame, void *pc, uint64_t value, void *scope), \
+             (ctx, frame, pc, value, scope)) \
         CALL(uint64_t, guestindex_count, "nupp.runtime.core.guestindex.count", \
              (uint64_t subject), \
              (subject)) \
@@ -87,6 +96,9 @@
         CALL(uint64_t, guestops_capture, "nupp.runtime.core.guestops.capture", \
              (void *frame, uint64_t index), \
              (frame, index)) \
+        CALL(uint64_t, guestops_captureOf, "nupp.runtime.core.guestops.captureOf", \
+             (uint64_t closure, uint64_t index), \
+             (closure, index)) \
         CALL(uint64_t, guestops_cellHeader, "nupp.runtime.core.guestops.cellHeader", \
              (uint64_t value), \
              (value)) \
@@ -102,6 +114,9 @@
         CALL(void, guestops_failure, "nupp.runtime.core.guestops.failure", \
              (void *ctx, uint64_t status), \
              (ctx, status)) \
+        CALL(uint64_t, guestops_inlines, "nupp.runtime.core.guestops.inlines", \
+             (void *ctx, uint64_t callee, uint64_t target, uint64_t body, uint64_t count, uint64_t bytes), \
+             (ctx, callee, target, body, count, bytes)) \
         CALL(uint64_t, guestops_pooledString, "nupp.runtime.core.guestops.pooledString", \
              (void *ctx, void *frame, uint64_t index, void *scope), \
              (ctx, frame, index, scope)) \
@@ -147,6 +162,18 @@
         CALL(uint64_t, framedtables_frameTable, "nupp.runtime.core.framedtables.frameTable", \
              (void *ctx, uint64_t form, uint64_t sequence, uint64_t entries, void *scope), \
              (ctx, form, sequence, entries, scope)) \
+        CALL(void, typedstorage_markStored, "nupp.runtime.core.typedstorage.markStored", \
+             (uint64_t object), \
+             (object)) \
+        CALL(uint64_t, typedstorage_objectFor, "nupp.runtime.core.typedstorage.objectFor", \
+             (void *ctx, uint64_t destination, uint64_t refs, uint64_t raws, void *scope), \
+             (ctx, destination, refs, raws, scope)) \
+        CALL(uint64_t, typedstorage_laterObject, "nupp.runtime.core.typedstorage.laterObject", \
+             (void *ctx, uint64_t refs, uint64_t raws, void *scope), \
+             (ctx, refs, raws, scope)) \
+        CALL(void, typedstorage_pay, "nupp.runtime.core.typedstorage.pay", \
+             (void *ctx, void *scope), \
+             (ctx, scope)) \
         CALL(uint64_t, typedstorage_heldObject, "nupp.runtime.core.typedstorage.heldObject", \
              (uint64_t named, uint64_t refs, uint64_t raws, void *scope), \
              (named, refs, raws, scope)) \
@@ -261,8 +288,9 @@ _Static_assert(offsetof(struct stitchedexit, frame) == 8, "frame");
 _Static_assert(offsetof(struct stitchedexit, regs) == 16, "regs");
 _Static_assert(offsetof(struct stitchedexit, ints) == 24, "ints");
 _Static_assert(offsetof(struct stitchedexit, floats) == 32, "floats");
+_Static_assert(offsetof(struct stitchedexit, failed) == 40, "failed");
 _Static_assert(offsetof(struct stitchedmove, to) == 0, "to");
-_Static_assert(offsetof(struct stitchedmove, code) == 40, "code");
+_Static_assert(offsetof(struct stitchedmove, code) == 48, "code");
 
 /* Entering and leaving are written with the registers of the stencils'
  * convention (nupp.core.stencils.convention) and not in C, whose compilers do
@@ -370,7 +398,7 @@ __asm__(ENTRY(nuppstitchedgo) "movq 8(%r15), %r12\n\t"
                               "movq 16(%r15), %r13\n\t"
                               "movq 24(%r15), %rdi\n\t"
                               "movq 32(%r15), %rsi\n\t"
-                              "movq 40(%r15), %rax\n\t"
+                              "movq 48(%r15), %rax\n\t"
                               "movq (%r15), %r15\n\t"
                               "jmpq *%rax\n\t");
 
@@ -413,7 +441,7 @@ __asm__(ENTRY(nuppstitchedleave) "ldr x16, [sp, #160]\n\t"
 
 __asm__(ENTRY(nuppstitchedgo) "ldp x20, x21, [x23, #8]\n\t"
                               "ldp x24, x25, [x23, #24]\n\t"
-                              "ldr x16, [x23, #40]\n\t"
+                              "ldr x16, [x23, #48]\n\t"
                               "ldr x23, [x23]\n\t"
                               "br x16\n\t");
 

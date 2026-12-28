@@ -11,6 +11,14 @@
 -- processor's first backend would run it, which selects neither: each such
 -- instruction runs by handler call (nupp.core.optimize.handlercalls).
 --
+-- Each is also run once with a collection at every allocation, so that a reference
+-- the compiled code alone holds is freed before it is read.
+--
+-- One with a site the interpreter keeps a profile of is run once more with a guess
+-- at each, a guard that holds for one function and fails for any other, and once
+-- for each site with a guess there that is always wrong. One more program is guessed
+-- at from its own profile until the guess has been wrong for the last time.
+--
 -- What takes long is not what is checked: compiling the generated builders and
 -- running the conformance suite for its programs. The run that only loads the
 -- check does both and keeps them for the timed one (`KEPT`).
@@ -21,10 +29,11 @@
 -- `NUPP_TIER_PART="2/4"` which share of the cases it has.
 local loader: any = require
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
-local boundscheck: any = loader("nupp.core.optimize.boundscheck")
+local compiling: any = loader("nupp.core.optimize.compile")
 local construct: any = loader("nupp.core.optimize.construct")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local declarations: any = loader("nupp.build.declarations")
+local described: any = loader("nupp.core.bytecode.opcodes")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local budget = require("tests.compiler.checks.budget")
 local conformance = require("tests.helpers.conformance")
@@ -32,12 +41,15 @@ local live = require("tests.compiler.checks.tierlive")
 local backends: any = loader("nupp.compiler.backend.list")
 local coverage: any = loader("nupp.compiler.backend.coverage")
 local family: any = loader("nupp.compiler.backend.family")
+local guesses: any = loader("nupp.core.optimize.guesses")
 local handlercalls: any = loader("nupp.core.optimize.handlercalls")
+local service: any = loader("nupp.core.stitch.service")
+local reader: any = loader("nupp.core.optimize.source")
 local tiercodes = require("tests.compiler.checks.tiercodes")
 local tierfloats = require("tests.compiler.checks.tierfloats")
-local passes: any = loader("nupp.core.optimize.passes")
 
 const INSTRUCTION_BYTES = 16
+const WORD_BYTES = 8
 
 local ONLY: string? = os.getenv("NUPP_TIER_ONLY")
 
@@ -69,54 +81,17 @@ local function builderChunk(): string
     return assert(bytes, problem) as string
 end
 
-local names: {[integer]: string} = {}
-for _, ids in ipairs({bytecode.opcodeIds(), bytecode.coreOnly(), bytecode.typedIds()}) do
-    for name, id in pairs(ids) do
-        names[id as integer] = name as string
-    end
-end
-
--- The `bytes` bytes of `code` after its first `offset`, four of them signed.
-local function operandAt(code: string, offset: integer, bytes: integer): integer
-    local value: integer = 0
-    for at = offset + bytes, offset + 1, -1 do
-        value = value << 8 | (string.byte(code, at) as integer)
-    end
-    if bytes == 4 and value >= 0x80000000 then
-        value -= 0x100000000
-    end
-
-    return value
-end
-
 -- The instructions of bytecode `code`, as construct takes them, and the opcode
 -- of each.
 local function decode(code: string): ({any}, {integer})
-    local instructions: {any}, opcodes: {integer} = {}, {}
-    for index = 1, #code // INSTRUCTION_BYTES do
-        local at = (index - 1) * INSTRUCTION_BYTES
-        local opcode = string.byte(code, at + 1) as integer
-        local name = assert(names[opcode], "no opcode " .. opcode)
-        local instruction: {any} = {name}
-        for place, field in ipairs(bytecode.describe(name).fields as {any}) do
-            instruction[place + 1] = operandAt(code, at + (field.offset as integer), field.bytes as integer)
+    return reader.read(#code // INSTRUCTION_BYTES, function(index: integer): integer
+        local value: integer = 0
+        for at = (index + 1) * WORD_BYTES, index * WORD_BYTES + 1, -1 do
+            value = value << 8 | (string.byte(code, at) as integer)
         end
-        instructions[index], opcodes[index] = instruction, opcode
-    end
 
-    return instructions, opcodes
-end
-
--- How an opcode without a builder goes on.
-local function flowOf(name: string): any
-    local described = bytecode.describe(name)
-    for index, field in ipairs(described.fields as {any}) do
-        if field.class == "j" then
-            return {flow = described.flow, jump = index}
-        end
-    end
-
-    return {flow = described.flow}
+        return value
+    end)
 end
 
 -- What a run of a program does, which `load` starts: its first statement calls
@@ -191,6 +166,14 @@ local function programCase(name: string, source: string): Case?
     return bytes ~= nil and {name = name, source = source, bytes = bytes} or nil
 end
 
+-- One of `tiercodes`' programs, which has to lower to the call it is for.
+local function callingCase(own: any): Case
+    local held = conformance.opcodes(own.source, true)
+    assert((held[own.opcode] or 0) > 0, own.name .. " does not lower to " .. own.opcode)
+
+    return (assert(programCase(own.name, own.source), "the compiler refuses " .. own.name))
+end
+
 local function conformanceCases(): {Case}
     local ran = conformanceRuns()
     local cases: {Case} = {}
@@ -208,10 +191,13 @@ local function conformanceCases(): {Case}
             #cases + 1
         ] = {
             name = own.name,
-            source = "return body(1)\n",
+            source = own.source or "return body(1)\n",
             code = own.code,
             answers = own.answer ~= nil and "answers " .. tostring(own.answer) or nil
         }
+    end
+    for _, own in ipairs(tiercodes.programs()) do
+        cases[#cases + 1] = callingCase(own)
     end
     for _, own in ipairs(tierfloats.all()) do
         local held = conformance.opcodes(own.source, true)
@@ -321,9 +307,60 @@ local function requireOneCallEach(built: any, instructions: {any}, own: any): ni
     assert(built.built == calls, "a builder is called once for each instruction reached")
 end
 
--- How a case's functions are compiled: as built, after the passes, or for a
--- backend that leaves families to handler calls.
-local type Form = "built" | "passed" | "partial"
+-- How a case's functions are compiled: as built, after the passes, for a backend
+-- that leaves families to handler calls, with a guess at each profile site, with
+-- one of those wrong, or after the passes with a collection at every allocation.
+local type Form = "built" | "passed" | "collecting" | "partial" | "guessed" | "mistaken"
+
+-- What no call site ever calls.
+const NOTHING = 1 << 40
+
+-- Which site of each function the "mistaken" form guesses wrong, and the most sites a
+-- function had.
+local mistaken: integer, mostSites: integer = 1, 0
+
+local guardCount: integer = 0
+
+-- How many guards the graph `g` has.
+local function guardsOf(g: any): integer
+    local count: integer = 0
+    for _, name in ipairs(g.operations as {string}) do
+        count += name == "Guard" and 1 or 0
+    end
+
+    return count
+end
+
+-- Compiles what `request` asks for, which no check may refuse.
+local function compileChecked(request: any): any
+    local refusals: any = compiling.none()
+    request.flowOf = reader.flowOf
+    local answer = compiling.run(refusals, request)
+    local refused_ = refusals.functions[request.id]
+    if refused_ ~= nil then
+        error(("%s: %s"):format(refused_.rule, refused_.problem), 0)
+    end
+
+    return answer
+end
+
+-- Where the code of the function last guessed for starts and ends, and how many
+-- calls its guards let through and refused, by what `tiercodes.CALLED` finds.
+local guessedAt: integer, guessedEnd: integer = 0, 0
+local held: integer, refused: integer = 0, 0
+
+-- The opcode of the call to guess at in a program that counts its calls, whose first
+-- function with one is then the only one compiled. Its main chunk, which `mainId`
+-- names, is not that function: it has calls of its own ahead of the program's.
+local counting: string? = nil
+
+local mainId: integer = 0
+
+-- What a call site of function `id` is guessed to call: the function its program
+-- declares next, as guestops.heapTarget writes it.
+local function guessAt(id: integer): integer
+    return id + 2
+end
 
 -- This processor's backend, less its vectors and float arithmetic, and what is known
 -- of it so far.
@@ -340,7 +377,7 @@ local function partialBackend(): any
     end
     backend.select = select
 
-    return handlercalls.new(backend as any, builders, flowOf, function(built: any, instructions: any): any
+    return handlercalls.new(backend as any, builders, reader.flowOf, function(built: any, instructions: any): any
         local ids: {integer} = {}
         for index, instruction in ipairs(instructions as {any}) do
             ids[index] = bytecode.typedIds()[instruction[1]] as integer
@@ -357,13 +394,14 @@ local function partialBackend(): any
 end
 
 -- Compiles function `id` with tier 2 in `form`, and marks it. One with nothing to
--- leave to a handler call has no partial form.
+-- leave to a handler call has no partial form, and one with no profile site no
+-- guessed one.
 local function install(id: integer, form: Form): nil
     local at, count = live.codeOf(entry, id)
     if count == 0 then
         return
     end
-    local instructions, opcodes = decode(live.instructionsAt(at, count))
+    local instructions, opcodes = decode(live.instructionsAt(entry, at, count))
     if ONLY ~= nil then
         print("function " .. id)
         for index, instruction in ipairs(instructions) do
@@ -382,18 +420,51 @@ local function install(id: integer, form: Form): nil
         end
         handlerCalls += calls
     end
-    local built = construct.build(instructions, own, {flowOf = flowOf})
-    requireOneCallEach(built, instructions, own)
-    if form ~= "built" then
-        passes.run(built.graph, form == "partial")
+    local assumed: any = nil
+    if form == "guessed" or form == "mistaken" then
+        if counting ~= nil and (guessedAt ~= 0 or id == mainId) then
+            return
+        end
+        local sites: {integer} = {}
+        for index, instruction in ipairs(instructions) do
+            local opcode = described.BY_NAME[instruction[1] as string]
+            if opcode ~= nil and opcode.profile ~= nil and (counting or instruction[1]) == instruction[1] then
+                sites[#sites + 1] = index
+            end
+        end
+        mostSites = math.max(mostSites, #sites)
+        if #sites < (form == "mistaken" and mistaken or 1) then
+            return
+        end
+        guessedAt, guessedEnd = at, at + count * INSTRUCTION_BYTES
+        assumed = function(position: integer): integer
+            return form == "mistaken" and position == sites[mistaken] and NOTHING or guessAt(id)
+        end
     end
-    boundscheck.check(built.graph)
-    local made = {graph = built.graph, opcodes = opcodes, entry = built.entry, resumes = built.resumes, code = at}
-    if form == "partial" then
-        local family_ = coverage.left(partial.backend, live.machineOf(entry, made))
-        assert(family_ == nil, "a function is left with an operation of the " .. tostring(family_) .. " family")
+
+    local function emit(built: any): boolean
+        guardCount += guardsOf(built.graph)
+        requireOneCallEach(built, instructions, own)
+        local made = {graph = built.graph, opcodes = opcodes, entry = built.entry, resumes = built.resumes, code = at}
+        if form == "partial" then
+            local family_ = coverage.left(partial.backend, live.machineOf(entry, made))
+            assert(family_ == nil, "a function is left with an operation of the " .. tostring(family_) .. " family")
+        end
+        live.install(entry, made)
+
+        return true
     end
-    live.install(entry, made)
+
+    compileChecked({
+        id = id,
+        name = "function " .. id,
+        instructions = instructions,
+        builders = own,
+        assumed = assumed,
+        plain = form == "built",
+        scalar = form == "partial",
+        emit = emit
+    })
     compiledCount += 1
 end
 
@@ -401,9 +472,13 @@ end
 -- whether the passes ran: many cases share one, and only their code differs.
 local around: {[string]: boolean} = {}
 
+-- Whether every allocation collects now.
+local collects = false
+
 -- What `case_` answers or raises. `prepare` is given the id of each function of
--- its program before the program's first statement runs.
-local function answer(case_: Case, whole: boolean, prepare: (function(integer): nil)?): string
+-- its program before the program's first statement runs. A program runs `collecting`
+-- at every allocation from there on.
+local function answer(case_: Case, whole: boolean, prepare: (function(integer): nil)?, collecting: boolean?): string
     local problem: any = nil
     globals[HOOK] = function(probe: any): nil
         if prepare ~= nil then
@@ -411,6 +486,7 @@ local function answer(case_: Case, whole: boolean, prepare: (function(integer): 
             -- hook's, and the rest.
             local hook = live.idOf(probe)
             local first, last = hook - 1, live.functionCount(entry) - 1
+            mainId = first
             if case_.code ~= nil then
                 first, last = whole and hook - 2 or hook - 1, whole and last or hook - 1
             end
@@ -418,6 +494,10 @@ local function answer(case_: Case, whole: boolean, prepare: (function(integer): 
                 local ok, why = pcall(prepare, id)
                 problem = problem or not ok and why or nil
             end
+        end
+        if collecting == true then
+            live.collectAlways(entry, true)
+            collects = true
         end
     end
     local ok, value = pcall(function(): any
@@ -431,6 +511,10 @@ local function answer(case_: Case, whole: boolean, prepare: (function(integer): 
 
         return result
     end)
+    if collects then
+        live.collectAlways(entry, false)
+        collects = false
+    end
     live.clear(entry)
     globals[HOOK] = nil
     if problem ~= nil then
@@ -440,41 +524,224 @@ local function answer(case_: Case, whole: boolean, prepare: (function(integer): 
     return (ok and "answers " or "raises ") .. shown(value, 0)
 end
 
+-- Runs `case_` compiled in `form` and holds what it answers to `expected`.
+local function compareForm(case_: Case, form: Form, expected: string): nil
+    local shared = form .. mistaken .. case_.source
+    held, refused = 0, 0
+    guessedAt, guessedEnd = 0, 0
+    counting = tiercodes.opcodeGuessed(case_.name)
+    local count = compiledCount
+    local actual = answer(
+        case_,
+        not around[shared],
+        function(id: integer): nil
+            install(id, form)
+        end,
+        form == "collecting"
+    )
+    local optional = form == "partial" or form == "guessed" or form == "mistaken"
+    assert(compiledCount > count or optional, case_.name .. " compiled nothing: " .. actual)
+    around[shared] = true
+    if counting ~= nil and (form == "guessed" or form == "mistaken") then
+        -- It calls the function guessed four times and another one twice.
+        local holds, fails = form == "guessed" and 4 or 0, form == "guessed" and 2 or 6
+        assert(
+            held == holds and refused == fails,
+            ("%s, %s: %d guards held and %d failed"):format(case_.name, form, held, refused)
+        )
+    end
+    -- A program that answers by the clock or a random seed compares with
+    -- nothing.
+    if actual ~= expected and answer(case_, true, nil) == expected then
+        local lines: {string} = {}
+        for index, instruction in ipairs(case_.code or {}) do
+            lines[index] = table.concat(instruction as any, " ")
+        end
+        lines[#lines + 1] = case_.source
+        error(
+            (
+                "%s, %s:\n%s\ninterpreted: %s\ncompiled:    %s"
+            ):format(case_.name, form, table.concat(lines, "\n"), expected, actual),
+            0
+        )
+    end
+end
+
 local function compare(case_: Case): nil
     local expected = answer(case_, true, nil)
     if case_.answers ~= nil and expected ~= case_.answers then
         error(("%s\ninterpreted: %s\nexpected:    %s"):format(case_.name, expected, case_.answers as string), 0)
     end
-    for _, form in ipairs({"built", "passed", "partial"} as {Form}) do
-        local shared = form .. case_.source
-        local count = compiledCount
-        local actual = answer(case_, not around[shared], function(id: integer): nil
-            install(id, form)
-        end)
-        assert(compiledCount > count or form == "partial", case_.name .. " compiled nothing: " .. actual)
-        around[shared] = true
-        -- A program that answers by the clock or a random seed compares with
-        -- nothing.
-        if actual ~= expected and answer(case_, true, nil) == expected then
-            local lines: {string} = {}
-            for index, instruction in ipairs(case_.code or {}) do
-                lines[index] = table.concat(instruction as any, " ")
+    mistaken, mostSites = 1, 0
+    for _, form in ipairs({"built", "passed", "collecting", "partial", "guessed"} as {Form}) do
+        compareForm(case_, form, expected)
+    end
+    while mistaken <= mostSites do
+        compareForm(case_, "mistaken", expected)
+        mistaken += 1
+    end
+    mistaken = 1
+end
+
+-- Compiles function `id` from what `calls` has of the profile of `fn`, a closure of
+-- it. Answers the instructions it guesses at.
+local function installGuessing(id: integer, sites: {[integer]: any}): {[integer]: boolean}
+    local at, count = live.codeOf(entry, id)
+    local instructions, opcodes = decode(live.instructionsAt(entry, at, count))
+    local profile = live.profileAt(entry, id)
+    local guessed: {[integer]: boolean} = {}
+    local failures: {[integer]: integer} = {}
+    compileChecked({
+        id = id,
+        name = "function " .. id,
+        instructions = instructions,
+        builders = builders,
+        assumed = function(position: integer): integer?
+            local guess = guesses.guessAt(sites[position]) as integer?
+            if guess ~= nil then
+                guessed[position] = true
+                failures[position] = profile + (sites[position].counted as integer)
             end
-            lines[#lines + 1] = case_.source
-            error(
-                (
-                    "%s, %s:\n%s\ninterpreted: %s\ncompiled:    %s"
-                ):format(case_.name, form, table.concat(lines, "\n"), expected, actual),
-                0
-            )
+
+            return guess
+        end,
+        emit = function(built: any): any
+            return live.install(entry, {
+                graph = built.graph,
+                opcodes = opcodes,
+                entry = built.entry,
+                resumes = built.resumes,
+                code = at,
+                failures = failures
+            })
+        end
+    })
+    compiledCount += 1
+
+    return guessed
+end
+
+-- What a program that calls two functions in turn does to a guess: the third time it
+-- is wrong the function is compiled again without it, while a call from it is still
+-- running, and never guesses there again. The runtime may keep no profile.
+local function alternates(): nil
+    local own = tiercodes.ALTERNATES
+    local case_ = callingCase(own)
+    local compiled: integer, last: any = 0, nil
+    local look: (function(): nil)? = nil
+    local counted = globals[tiercodes.CALLED]
+    globals[tiercodes.CALLED] = function(): nil
+        if look ~= nil then
+            look()
         end
     end
+    globals[tiercodes.GUESSED] = function(_: any): nil
+    end
+    globals[tiercodes.PROFILING] = service.record
+    local expected = answer(case_, true, nil)
+    globals[tiercodes.GUESSED] = function(fn: any): nil
+        local id = live.idOf(fn)
+
+        local function sites(): any
+            return guesses.sitesOf(function(index: integer): integer?
+                return service.recorded(fn, index)
+            end)
+        end
+
+        local guessed = installGuessing(id, sites())
+        assert(next(guessed) ~= nil, "a site that saw one function is guessed at")
+        compiled = 1
+        look = function(): nil
+            last = sites()
+            if guesses.outworn(last, guessed) then
+                guessed = installGuessing(id, last)
+                compiled += 1
+                assert(next(guessed) == nil, "a site that was guessed wrong three times is guessed at again")
+            end
+        end
+    end
+    local actual = answer(case_, true, nil)
+    look = nil
+    globals[tiercodes.CALLED], globals[tiercodes.GUESSED] = counted, nil
+    globals[tiercodes.PROFILING] = nil
+    assert(actual == expected, ("%s\ninterpreted: %s\ncompiled:    %s"):format(case_.name, expected, actual))
+    if expected == "answers nil" then
+        print("this runtime keeps no profile")
+        return
+    end
+    assert(compiled == 2, ("%s was compiled %d times"):format(case_.name, compiled))
+    for _, site in pairs(last as {[integer]: any}) do
+        assert(site.failures == guesses.LIMIT, ("its guess was wrong %d times"):format(site.failures))
+    end
+end
+
+-- What a function whose registers the check refuses does: it runs on as it did, is
+-- counted under its name, and is not compiled again.
+local function refuses(case_: Case): nil
+    local expected = answer(case_, true, nil)
+    local refusals: any = compiling.none()
+    local asked: integer, spoiled: integer = 0, 0
+    local actual = answer(case_, true, function(id: integer): nil
+        local at, count = live.codeOf(entry, id)
+        if count == 0 then
+            return
+        end
+        local instructions, opcodes = decode(live.instructionsAt(entry, at, count))
+        asked += 1
+        for _ = 1, 2 do
+            local made = compiling.run(refusals, {
+                id = id,
+                name = "function " .. id,
+                instructions = instructions,
+                builders = builders,
+                flowOf = reader.flowOf,
+                emit = function(built: any): any
+                    spoiled += 1
+                    return live.install(entry, {
+                        graph = built.graph,
+                        opcodes = opcodes,
+                        entry = built.entry,
+                        resumes = built.resumes,
+                        code = at,
+                        allocated = function(f: any, allocation: any): nil
+                            -- Every value in one place: some edge or use loses its own.
+                            for value, location in ipairs(allocation.location as {integer}) do
+                                if location ~= 0 then
+                                    allocation.location[value] = allocation.location[f.params[1]]
+                                end
+                            end
+                        end
+                    })
+                end
+            })
+            assert(made == nil, "the check takes an allocation with every value in one place")
+        end
+        local held = refusals.functions[id]
+        assert(held.name == "function " .. id and held.rule == "code", tostring(held.problem))
+        assert(tostring(held.problem):find("S0 checker", 1, true) ~= nil, tostring(held.problem))
+    end)
+    assert(asked > 0 and spoiled == asked and refusals.rules.code == asked, "a refused function is compiled once")
+    assert(actual == expected, ("%s\ninterpreted: %s\nrefused:     %s"):format(case_.name, expected, actual))
 end
 
 -- A snapshot refuses a function whose bytecode has changed, and compiled code is
 -- entered by changing it.
 local function snapshots(case_: Case): boolean
     return case_.source:find("nupp.vm.snapshot", 1, true) ~= nil
+end
+
+-- A guard that holds leaves for the function called, and one that fails for its own
+-- instruction, so the call finds which it was.
+globals[tiercodes.CALLED] = function(): nil
+    if entry == nil then
+        return
+    end
+    local left = live.lastLeft(entry)
+    if left >= guessedAt and left < guessedEnd then
+        refused += 1
+    else
+        held += 1
+    end
 end
 
 conformance.interpreted()
@@ -565,8 +832,26 @@ for _, case_ in ipairs(wanted) do
         print(why)
     end
 end
-print(("%d cases, %d functions compiled, %d cases differ"):format(#wanted, compiledCount, failed))
-print(("%d opcodes run by handler call"):format(handlerCalls))
+if share == 1 and (ONLY == nil or ONLY == tiercodes.ALTERNATES.name) then
+    local ok, why = pcall(alternates)
+    if not ok then
+        failed += 1
+        print(why)
+    end
+end
+if share == 1 and ONLY == nil and #wanted > 0 then
+    local ok, why = pcall(refuses, wanted[1])
+    if not ok then
+        failed += 1
+        print(why)
+    end
+end
+print(
+    (
+        "%d of %d cases, %d functions compiled, %d cases differ"
+    ):format(#wanted - #check.notReached, #wanted, compiledCount, failed)
+)
+print(("%d opcodes run by handler call, %d guards"):format(handlerCalls, guardCount))
 -- What one share of the cases leaves out, another may hold.
 local missed: {string} = {}
 for name in pairs(builders as {[string]: any}) do

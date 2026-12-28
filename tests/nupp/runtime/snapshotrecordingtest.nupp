@@ -80,17 +80,24 @@ local function sequence(seed: integer): function(integer): integer
     end
 end
 
--- The row changed is far from the list itself. The first ones share its card, and a
--- marked card has everything on it written again, all of the list with it.
+-- A marked card has everything on it written again, and an object made where a freed
+-- one was marks its card. So a list that did not change is sometimes written: here each
+-- is short, and no one of them is much of the whole.
 function M.whatDidNotChangeIsNotWrittenAgain(): nil
-    local rows: {any} = {}
-    for index = 1, 2000 do
-        rows[index] = {index, "row " .. tostring(index)}
+    const GROUP: integer = 50
+    local groups: {any} = {}
+    for group = 1, 40 do
+        local rows: {any} = {}
+        for index = 1, GROUP do
+            rows[index] = {index, "row " .. tostring((group - 1) * GROUP + index)}
+        end
+        groups[group] = rows
     end
     local thread = suspended({
-        rows = rows,
+        groups = groups,
         step = function(held: any): nil
-            held.rows[1007][1] = held.rows[1007][1] + 1
+            local row = held.groups[21][7]
+            row[1] = row[1] + 1
         end
     })
     recording(thread, function(recorder: any, chain: any): nil
@@ -99,7 +106,7 @@ function M.whatDidNotChangeIsNotWrittenAgain(): nil
         local changed = follow(thread, recorder, chain)
         assert(changed * 10 < whole, ("%d bytes after %d"):format(changed, whole))
         local still = follow(thread, recorder, chain)
-        assert(still <= changed, ("%d bytes with nothing changed"):format(still))
+        assert(still * 10 < whole, ("%d bytes of %d with nothing changed"):format(still, whole))
     end)
 end
 

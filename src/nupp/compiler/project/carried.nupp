@@ -371,6 +371,7 @@ export const implementations: {
     ["nupp.runtime.sorted"] = "/nupp/runtime/sorted.nupp",
     ["nupp.runtime.protocol"] = "/nupp/runtime/protocol.nupp",
     ["nupp.protocol"] = "/nupp/protocol.nupp",
+    ["nupp.runtime.snapshotchain"] = "/nupp/runtime/snapshotchain.nupp",
     ["nupp.runtime.snapshotobjects"] = "/nupp/runtime/snapshotobjects.nupp",
     ["nupp.runtime.tableprotocol"] = "/nupp/runtime/tableprotocol.nupp",
     ["nupp.runtime.provider.coretaskownership"] = "/nupp/runtime/provider/coretaskownership.nupp",

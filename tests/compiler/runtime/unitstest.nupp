@@ -373,12 +373,12 @@ function M.recordsOfTwoSourcesAreToldApart(): nil
     testAssert.eq(copy.tall.height, 2)
 end
 
--- A source may name itself as one of the program's modules is named.
+-- A source may be compiled under the name of one of the program's modules.
 function M.aRecordOfASourceThatNamesAProgramsModuleIsItsOwn(): nil
     local reflection: any = loader("nupp.runtime.provider.corereflection")
-    local source = "module app.world\n\nrecord Box\n    size: integer\nend\n\n"
+    local source = "local record Box\n    size: integer\nend\n\n"
         .. "export function box(size: integer): any\n    return Box(size = size)\nend\n"
-    local unit = assert(compiler.compile<{@readonly box: function(integer): any}>(source, "taken"))
+    local unit = assert(compiler.compile<{@readonly box: function(integer): any}>(source, "app.world"))
     local value: any = unit:run({}).box(3)
     local key: string = reflection.declarationKey(loader("tests.helpers.legacymetatables").get(value))
     assert(key:find("^nupp%.unit:") ~= nil, key)

@@ -6,8 +6,12 @@
  * fails (tests/core/stitchedcalls.h, which stitchtest holds to it). Each
  * runtime function here notes what it was called with, so the contract sees
  * that the arguments cross from the stencils' convention to the platform's,
- * and that entering and leaving stitched code keep the caller's registers.
+ * and that entering and leaving stitched code keep the caller's registers. An
+ * image's own code (native/corec/nativecode.h) is checked and copied too.
  */
+#define NUPP_RUNTIME_DIGEST 77
+
+#include "../../native/corec/nativecode.c" /* NOLINT(bugprone-suspicious-include) */
 #include "../../native/corec/stencilcalls.c" /* NOLINT(bugprone-suspicious-include) */
 
 #include <assert.h>
@@ -170,6 +174,9 @@ ABSENT(uint64_t, frames_publish,
 ABSENT(uint64_t, frames_returnTyped,
        (void *at, void *from, uint64_t value, uint64_t integer, uint64_t number,
         uint64_t vector))
+ABSENT(uint64_t, frames_returnValues,
+       (void *at, void *from, void *source, uint64_t count))
+ABSENT(uint64_t, guestfinalizers_quiet, (void *ctx))
 ABSENT(uint64_t, guestarith_equal, (uint64_t left, uint64_t right))
 ABSENT(uint64_t, guestindex_direct,
        (void *ctx, void *pc, uint64_t subject, uint64_t key, void *scope))
@@ -182,6 +189,8 @@ ABSENT(uint64_t, guestindex_read,
 ABSENT(uint64_t, guestindex_write,
        (void *ctx, void *frame, void *pc, uint64_t subject, uint64_t key,
         uint64_t value, void *scope))
+ABSENT(uint64_t, guestops_assume,
+       (void *ctx, void *frame, void *pc, uint64_t value, void *scope))
 ABSENT(uint64_t, guestindex_count, (uint64_t subject))
 ABSENT(bool, guestindex_storeWord,
        (void *ctx, uint64_t subject, uint64_t kind, uint64_t index,
@@ -190,9 +199,13 @@ ABSENT(bool, guestindex_storeElement,
        (void *ctx, uint64_t subject, uint64_t index, uint64_t value,
         void *scope))
 ABSENT(uint64_t, guestops_capture, (void *frame, uint64_t index))
+ABSENT(uint64_t, guestops_captureOf, (uint64_t closure, uint64_t index))
 ABSENT(uint64_t, guestops_cellHeader, (uint64_t value))
 ABSENT(void, guestops_checkpoint, (void *ctx, void *frame, void *pc))
 ABSENT(void, guestops_failure, (void *ctx, uint64_t status))
+ABSENT(uint64_t, guestops_inlines,
+       (void *ctx, uint64_t callee, uint64_t target, uint64_t body,
+        uint64_t count, uint64_t bytes))
 ABSENT(uint64_t, guestops_pooledString,
        (void *ctx, void *frame, uint64_t index, void *scope))
 ABSENT(uint64_t, guestops_prepareTyped,
@@ -220,6 +233,13 @@ ABSENT(uint64_t, typedstorage_frameObject,
 ABSENT(uint64_t, framedtables_frameTable,
        (void *ctx, uint64_t form, uint64_t sequence, uint64_t entries,
         void *scope))
+ABSENT(void, typedstorage_markStored, (uint64_t object))
+ABSENT(uint64_t, typedstorage_objectFor,
+       (void *ctx, uint64_t destination, uint64_t refs, uint64_t raws,
+        void *scope))
+ABSENT(uint64_t, typedstorage_laterObject,
+       (void *ctx, uint64_t refs, uint64_t raws, void *scope))
+ABSENT(void, typedstorage_pay, (void *ctx, void *scope))
 ABSENT(uint64_t, typedstorage_heldObject,
        (uint64_t named, uint64_t refs, uint64_t raws, void *scope))
 ABSENT(uint64_t, typedstorage_framedCell,
@@ -249,7 +269,7 @@ const struct stitchedmove *nuppstitchonward (void *ctx, void *at, void *pc,
   assert(from);
   assert(at == frames[1]);
   move = (struct stitchedmove){
-      {pc, at, windows[1], windows[1] + 1, windows[1] + 2},
+      {pc, at, windows[1], windows[1] + 1, windows[1] + 2, 0},
       (uint64_t)(uintptr_t)nuppstitchedleave};
 
   return &move;
@@ -353,7 +373,87 @@ static uint64_t run (const unsigned char *entry, struct stitchedexit *left) {
   return report[0];
 }
 
+/* The words of a native code section with one function that calls one of the
+ * runtime's, whose code is CODE_WORDS words and ends with the address of it. */
+enum {
+  TABLE_AT = HEADER_WORDS,
+  NAMES_AT = TABLE_AT + 1,
+  TEXT_AT = NAMES_AT + NAME_WORDS,
+  TEXT_WORDS = 4,
+  CODE_AT = TEXT_AT + TEXT_WORDS,
+  CODE_WORDS = 4,
+  SECTION_WORDS = CODE_AT + CODE_WORDS
+};
+
+static const char called_name[] = "nupp.runtime.core.frames.publish";
+
+/* Code that is linked in: the section's that names it. */
+const uint64_t nuppnativelinked[NATIVE_LINKED_CODE + 1] = {99};
+uint64_t nuppnativelinkedslots[1];
+
+static void writesection (uint64_t *section, const char *name) {
+  const uint64_t header[HEADER_WORDS] = {
+      [HEADER_MAGIC] = MAGIC,
+      [HEADER_VERSION] = VERSION,
+      [HEADER_BYTES] = SECTION_WORDS * WORD_BYTES,
+      [HEADER_MACHINE] = MACHINE,
+      [HEADER_BACKEND] = BACKEND,
+      [HEADER_RUNTIME] = NUPP_RUNTIME_DIGEST,
+      [HEADER_FUNCTIONS] = 1,
+      [HEADER_TABLE] = TABLE_AT * WORD_BYTES,
+      [HEADER_NAMES] = NAMES_AT * WORD_BYTES,
+      [HEADER_NAME_COUNT] = 1,
+      [HEADER_CODE] = CODE_AT * WORD_BYTES,
+      [HEADER_CODE_BYTES] = CODE_WORDS * WORD_BYTES,
+      [HEADER_SLOTS] = (CODE_WORDS - 1) * WORD_BYTES,
+      [HEADER_IDENTITY] = 98,
+  };
+
+  memset(section, 0, SECTION_WORDS * WORD_BYTES);
+  memcpy(section, header, sizeof(header));
+  section[NAMES_AT + NAME_AT] = TEXT_AT * WORD_BYTES;
+  section[NAMES_AT + NAME_BYTES] = strlen(name);
+  memcpy(section + TEXT_AT, name, strlen(name));
+  section[CODE_AT] = CODE_WORDS * WORD_BYTES;
+}
+
+/* A section is copied with the runtime's addresses in place, and one that is
+ * another build's, or calls what is not there, is not. */
+static void checksections (void) {
+  uint64_t section[SECTION_WORDS];
+  uint64_t copy[CODE_WORDS];
+
+  writesection(section, called_name);
+  assert(nuppnativebytes(section) == sizeof(copy));
+  nuppnativecopy(section, copy);
+  assert(copy[0] == sizeof(copy));
+  assert(copy[CODE_WORDS - 1] ==
+         nuppstencilcall(called_name, strlen(called_name)));
+
+  assert(!nuppnativelinkedcode(section));
+  section[HEADER_IDENTITY] = nuppnativelinked[0];
+  assert(nuppnativelinkedcode(section) ==
+         nuppnativelinked + NATIVE_LINKED_CODE);
+  assert(nuppnativelinkedslots[0] == copy[CODE_WORDS - 1]);
+  assert(nuppnativeislinked(nuppnativelinkedcode(section)));
+  assert(!nuppnativeislinked(copy));
+
+  for (int word = HEADER_MAGIC; word <= HEADER_RUNTIME; word++) {
+    writesection(section, called_name);
+    section[word] = word == HEADER_BYTES ? WORD_BYTES : section[word] + 1;
+    assert(!nuppnativebytes(section));
+  }
+
+  writesection(section, called_name);
+  section[HEADER_SLOTS] += WORD_BYTES;
+  assert(!nuppnativebytes(section));
+  writesection(section, "nupp");
+  assert(!nuppnativebytes(section));
+}
+
 int main (void) {
+  checksections();
+
   const unsigned char *code = load();
   struct stitchedexit left;
 

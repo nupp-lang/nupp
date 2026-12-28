@@ -9,6 +9,7 @@ Construction goes through here too, because `R{...}` is written as a call and
 the difference is only what the callee turns out to be.
 ]]
 
+local apiidentity = require("nupp.compiler.apiidentity")
 local T = require("nupp.compiler.types")
 local lexer = require("nupp.compiler.syntax.lexer")
 local members = require("nupp.compiler.types.members")
@@ -1586,7 +1587,7 @@ export function install(c: state.Checker): Ops
         end
         if declarationCall then
             local origin = (calleeT.origin or calleeT) as T.Nominal
-            if origin.moduleName == "nupp.util.internal.pool"
+            if apiidentity.declaring(origin) == "nupp.util.internal.pool"
                 and origin.name == "Pool"
                 and c.result.moduleName ~= origin.moduleName
             then
@@ -3233,9 +3234,7 @@ export function install(c: state.Checker): Ops
                     local origin = nominal and ((nominal.origin or nominal) as T.Nominal) or nil
                     if (node as any).workerChannelScope
                         and origin
-                        and (
-                            origin.moduleName or (nominal and nominal.moduleName) or origin.sealedModule
-                        ) == "nupp.workers.internal.channeltypes"
+                        and apiidentity.declaring(origin) == "nupp.workers.internal.channeltypes"
                         and (origin.name == "Sender" or origin.name == "Receiver")
                     then
                         local roots = c.own.rootsOf(movedNode)
