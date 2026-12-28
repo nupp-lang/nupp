@@ -853,6 +853,12 @@ export function machineOf(g: any, target: any): any
     return sink.derivedHandler(derived, target.name or "compiled", target.dispatch as integer, physical).machine
 end
 
+-- The time now in seconds. `os.clock` counts every thread of the process, and several
+-- may compile at once.
+local function seconds(): number
+    return os.monotonic() / 1000.0
+end
+
 -- The code of `lowered`, the machine IR of a graph whose lowering started at `began`,
 -- as `emit` answers it.
 local function generated(lowered: any, target: any, began: number, phases: {[string]: number}?): any
@@ -864,7 +870,7 @@ local function generated(lowered: any, target: any, began: number, phases: {[str
     local started = began
 
     local function lap(pass: string): nil
-        local now: number = os.clock()
+        local now = seconds()
         recorded[pass] = (recorded[pass] or 0) + now - started
         started = now
     end
@@ -908,21 +914,21 @@ end
 ---
 --- x86-64 answers `bytes` in place of `words`, and its calls name byte displacements.
 --- `place` binds either. The code runs where it is placed. `g` is not changed. When
---- `phases` is given, the processor seconds each pass took are added to it by name:
+--- `phases` is given, the seconds each pass took are added to it by name:
 --- `lower` (to machine IR, which verifies the graph first), `allocate` (liveness and
 --- linear scan) and `select` (selection and encoding), and `check` where
 --- `target.check` has the allocation checked before it is used
 --- (nupp.compiler.backend.allocationcheck). `target.allocated`, a test's, is given
 --- the allocation ahead of that.
 export function emit(g: any, target: any, phases: {[string]: number}?): any
-    local started: number = os.clock()
+    local started = seconds()
 
     return generated(machineOf(g, target), target, started, phases)
 end
 
 --- What `emit` answers for verified flat graph `g` (nupp.compiler.vm.graphflat).
 export function emitFlat(g: Graph, target: any, phases: {[string]: number}?): any
-    local started: number = os.clock()
+    local started = seconds()
 
     return generated(flatgraph.lower(g, target.name or "compiled", true), target, started, phases)
 end

@@ -155,7 +155,7 @@ local function place(
     failures: {[integer]: integer},
     spent: Phases
 ): integer
-    local started = os.clock()
+    local started = phases.now()
     local where: lower.Place = {
         code = request.code,
         opcodes = opcodes,
@@ -178,7 +178,7 @@ local function place(
         {machine = kit.machine, dispatch = context.DISPATCH_TABLE, check = true},
         spent
     )
-    started = os.clock()
+    started = phases.now()
     local way = entries.of(kit.machine, request.code, lower.entriesOf(where), emitted.frameBytes as integer, {
         integers = where.layout("nupp.runtime.core.frames.Frame.integers"),
         floats = where.layout("nupp.runtime.core.frames.Frame.floats")
