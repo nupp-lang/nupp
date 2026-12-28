@@ -136,6 +136,32 @@ function M.bothArmsOfABranchAreBuilt(): nil
     test.eq(stores, 4, "a store for each lane in each arm")
 end
 
+-- The graph works out both sides of `and`, so a division it may not reach would trap.
+function M.aDivisionAndMaySkipIsRefused(): nil
+    local path = "arith.nupp"
+    local changed, times = (
+        sources.families[path] as string
+    ):gsub("if right == 0 then", "if right ~= 0 and left // right == 0 then", 1)
+    test.eq(times, 1, "a check of the divisor")
+    local families: {[string]: string} = {}
+    for name, text in pairs(sources.families) do
+        families[name] = text
+    end
+    families[path] = changed
+    local given: {[string]: any} = {}
+    for name, value in pairs(sources) do
+        given[name] = value
+    end
+    given.families = families
+    local ok, problem = pcall(declarations.buildersFor, given, {
+        ["MOD.I64"] = true,
+        ["DIV.I64"] = true,
+        ["IDIV.I64"] = true
+    })
+    test(not ok, "the division is refused")
+    test(tostring(problem):find("needs an `if` of its own", 1, true) ~= nil, tostring(problem))
+end
+
 -- A float in a record moves with every bit, as a float or as a word holding its
 -- bits: converted to an integer, 1.5 would come back as 1.0 and -2.5 as 0.0.
 function M.aFloatFieldKeepsItsBits(): nil

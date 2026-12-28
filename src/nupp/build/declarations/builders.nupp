@@ -554,6 +554,29 @@ local function called(unit: Unit, node: any): string
     ):format(declaration(unit, node, name as string, field as string), table.concat(operands, ", "))
 end
 
+-- Whether `node` divides by a value only the graph has, which may be zero.
+local function divides(unit: Unit, node: any): boolean
+    if node.kind == "paren" then
+        return divides(unit, node.expr)
+    elseif node.kind == "unop" then
+        return divides(unit, node.operand)
+    elseif node.kind == "call" then
+        for _, argument in ipairs(bindingtimes.arguments(node)) do
+            if divides(unit, argument) then
+                return true
+            end
+        end
+        return false
+    elseif node.kind ~= "binop" then
+        return false
+    end
+    local op = operatorOf(node)
+
+    return (op == "//" or op == "%") and not unit.isStatic(node.rhs)
+        or divides(unit, node.lhs)
+        or divides(unit, node.rhs)
+end
+
 -- Dynamic expression `node` as text that appends its nodes and answers the
 -- last one's value.
 dynamic = function(unit: Unit, node: any): string
@@ -571,6 +594,10 @@ dynamic = function(unit: Unit, node: any): string
         return ("staged.unary(b, %q, %s)"):format(operatorOf(node), dynamic(unit, node.operand))
     elseif node.kind == "binop" then
         local op = operatorOf(node)
+        if (op == "and" or op == "or") and divides(unit, node.rhs) then
+            -- The graph works out both sides, and dividing by zero traps.
+            fail(unit, node, "a division that `" .. op .. "` may not reach needs an `if` of its own")
+        end
         if unit.isStatic(node.rhs) then
             return (
                 "staged.binaryKnown(b, %q, %s, %s, false)"
