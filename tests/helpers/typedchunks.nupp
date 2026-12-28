@@ -15,10 +15,11 @@ local coretarget: any = loader("nupp.compiler.vm.coretarget")
 
 local serial = 0
 
---- The chunk `source` compiles to, typed or not, and its display name.
-export function compiled(source: any, typed: any): (any, any)
+--- The chunk `source` compiles to, typed or not, and its display name: a Nupp
+--- file's, or a Lua file's where `lua` is set.
+export function compiled(source: any, typed: any, lua: boolean?): (any, any)
     serial = serial + 1
-    local display = ("typedrun%d.nupp"):format(serial)
+    local display = ("typedrun%d.%s"):format(serial, lua and "lua" or "nupp")
     executable.useTyped(typed)
     local ok, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
     executable.useTyped(nil)
@@ -29,9 +30,9 @@ export function compiled(source: any, typed: any): (any, any)
 end
 
 --- Runs `source` as a program, typed or not, and answers what its module
---- returns, or false and the error it raised.
-export function run(source: any, typed: any): (any, any)
-    local bytes, display = compiled(source, typed)
+--- returns, or false and the error it raised. `lua` compiles it as a Lua file.
+export function run(source: any, typed: any, lua: boolean?): (any, any)
+    local bytes, display = compiled(source, typed, lua)
 
     return pcall(function()
         local value, failure = load(bytes, "@" .. display, "b")

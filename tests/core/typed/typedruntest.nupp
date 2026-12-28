@@ -669,6 +669,49 @@ return tostring(whole == 8) .. " " .. tostring(ok) .. " " .. tostring(problem)
     test.contains(typedValue, "number has no integer representation")
 end
 
+-- The file an expression is written in decides whether its integers wrap, as Lua's do,
+-- or trap. The hash passes the largest integer before it is masked, and `least` does by
+-- each operator, on constants and on values known only as it runs.
+function M.integersWrapInALuaFile(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local hash = [[
+local function hash(text)
+    local h = 2166136261
+    for i = 1, #text do
+        h = ((h ~ text:byte(i)) * 16777619) & 0xffffffff
+    end
+    h = ((h ~ (h >> 16)) * 0x85ebca6b) & 0xffffffff
+    h = ((h ~ (h >> 13)) * 0xc2b2ae35) & 0xffffffff
+    return h ~ (h >> 16)
+end
+
+local answers = {}
+for i = 1, 40 do
+    answers[i] = hash("case" .. i)
+end
+return table.concat(answers, " ")
+]]
+    local least = [[
+local function each(n, one)
+    return (n - one) .. " " .. (-n) .. " " .. (n // -one) .. " " .. (n * -one) .. " " .. (n + n)
+end
+
+return each(math.mininteger, #"x") .. " " .. (math.maxinteger + 1) .. " " .. (-math.mininteger)
+]]
+    for name, source in pairs({hash = hash, least = least}) do
+        local ok, expected = run(source, false, true)
+        assert(ok, expected)
+        local typedOk, value = run(source, true, true)
+        assert(typedOk, value)
+        test.eq(value, expected, name .. " in a Lua file")
+        local nuppOk, problem = run(source, true)
+        test.eq(nuppOk, false, name .. " in a Nupp file")
+        test(tostring(problem):find("integer overflow (uint64 arithmetic wraps)", 1, true) ~= nil, tostring(problem))
+    end
+end
+
 -- The error names the way to wrap, which both forms do alike.
 function M.unsignedArithmeticWraps(): nil
     same(
