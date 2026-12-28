@@ -644,6 +644,77 @@ return tostring(ratio(0)) .. " " .. tostring(ratio(3) - 9)
     test.eq(typedValue, "0.0 -6.0")
 end
 
+-- What the checker takes for a number after the first test of a chain is still nil
+-- where the chain ends early, and no one reads it there.
+function M.aChainOfTestsMayEndOnANil(): nil
+    same(
+        [==[
+local function digit(text: string): integer
+    local byte = text:byte(1)
+    if byte == nil or byte < 48 or byte > 57 then
+        return -1
+    end
+    return byte - 48
+end
+local function pair(text: string): integer
+    local a = text:byte(1)
+    local b = text:byte(2)
+    if a == nil or b == nil or a < 48 or b < 48 or a > 57 or b > 57 then
+        return -1
+    end
+    local sum: integer = 0
+    for _ = 1, 3 do
+        sum = sum + a * b
+    end
+    return sum
+end
+local function inside(text: string): boolean
+    local byte = text:byte(1)
+    return byte ~= nil and byte > 48 and byte < 57
+end
+local function falsy(text: string): integer
+    local byte = text:byte(1)
+    if not byte or byte < 48 or byte > 57 then
+        return -1
+    end
+    return byte * 2
+end
+local function kind(x: integer | string): integer
+    local y = x
+    if not (y is integer) or y < -9007199254740993 or y > 9 then
+        return -1
+    end
+    return y * 2
+end
+local function number(text: string): integer
+    local at: integer = 1
+    local total: integer? = nil
+    while true do
+        local byte = text:byte(at)
+        if byte == nil or byte < 48 or byte > 57 then
+            break
+        end
+        if total == nil then
+            total = byte - 48
+        else
+            total = total * 10 + byte - 48
+        end
+        at = at + 1
+    end
+    return total or -1
+end
+local out: {string} = {}
+for _, text in ipairs({"", "5", "57", "z", "\1", "123456"}) do
+    out[#out + 1] = tostring(digit(text)) .. "," .. tostring(pair(text)) .. "," .. tostring(inside(text))
+        .. "," .. tostring(falsy(text)) .. "," .. tostring(number(text))
+end
+return table.concat(out, " ") .. " " .. kind("x") .. " " .. kind(-9007199254740993) .. " " .. kind(12)
+]==],
+        "-1,-1,false,-1,-1 5,-1,true,106,5 5,8745,true,106,57 -1,-1,false,-1,-1 "
+        .. "-1,-1,false,-1,-1 1,7350,true,98,123456 -1 -18014398509481986 -1"
+    )
+end
+
 -- A function cast to a signature it doesn't have checks each number it is given.
 function M.aWrongNumberThroughACastRaisesWhenTyped(): nil
     if not runtimeRunsTyped() then

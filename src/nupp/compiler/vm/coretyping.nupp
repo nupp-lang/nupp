@@ -16,7 +16,7 @@ tagged; the checked types say which of them are numbers of one kind:
   unboxed after it, and one an edge brings in tagged or of the other class is
   unboxed on that edge, by a checked `UNBOX` that raises where the checker
   was wrong, except where the program may never use it or looks for a nil itself
-  (`doubtful`).
+  (`doubtful`), or where a test has just found it no number (`provednumbers.missed`).
 
 A number a type test has proved (nupp.compiler.vm.provednumbers) stays in its value slot,
 and arithmetic after the test reads it by `ANYCAST`, so its result is typed. What such a
@@ -532,6 +532,9 @@ export function classes(
     end
     local unmade = unfinished(g)
     local unsure = (next(computed) ~= nil or next(words) ~= nil) and doubtful(g) or {}
+    for value in pairs(next(unsure) ~= nil and provednumbers.missed(g, proved) or {}) do
+        unsure[value] = true
+    end
 
     -- The class value `value`'s checked kind gives it, if any: only to one
     -- arithmetic reads, as unboxing what is only stored or passed on costs a
