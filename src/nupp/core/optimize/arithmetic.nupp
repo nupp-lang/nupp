@@ -1,0 +1,189 @@
+--[[
+Rewrites what the builders write out in full where an operand turns out to be a
+constant.
+
+Integer division rounds down, and the graph has only the division that rounds toward
+zero, so the builders correct what that gives (nupp.core.optimize.builder's
+`floorDivision`). A positive divisor leaves one sign to test. For a power of two the
+remainder is the low bits, and the quotient is a shift that keeps the sign, written with
+the one there is: with its sign bit turned over a word shifts as an unsigned one, and what
+that added comes off after.
+
+A constant added to a sum with another is one sum.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const words = require("nupp.core.optimize.words")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+
+const WORD_BITS = 64
+
+-- A division's parts: what it rounds down, by what, what truncating leaves, and the
+-- answer that has where the remainder is zero or has the divisor's sign.
+local type Division = {
+    value: integer,
+    divisor: integer,
+    remainder: integer,
+    exact: integer,
+    quotient: boolean
+}
+
+local function operand(g: Graph, id: integer, index: integer): integer
+    return flat.argument(g, id, index) as integer
+end
+
+-- The instruction `id` is if it is the comparison `op` of something with 0, or 0.
+local function comparedWithZero(g: Graph, id: integer, op: string): integer
+    local compare = words.made(g, id, "NativeICmp")
+    if compare == 0 or flat.argument(g, compare, 3) ~= op or words.known(g, operand(g, compare, 2)) ~= 0 then
+        return 0
+    end
+
+    return compare
+end
+
+-- The division that choice `id` rounds down, by a constant above 1, or nil.
+local function divisionOf(g: Graph, id: integer): Division?
+    local inexact = comparedWithZero(g, operand(g, id, 1), "~=")
+    local corrected, exact = words.made(g, operand(g, id, 2), "NativeSelect"), operand(g, id, 3)
+    if inexact == 0 or corrected == 0 or operand(g, corrected, 3) ~= exact then
+        return nil
+    end
+    local remainder = operand(g, inexact, 1)
+    local taken = words.made(g, remainder, "NativeSRem")
+    local differ = comparedWithZero(g, operand(g, corrected, 1), "<")
+    if taken == 0 or differ == 0 then
+        return nil
+    end
+    local divisor = words.known(g, operand(g, taken, 2))
+    local signs = words.made(g, operand(g, differ, 1), "IXor")
+    if divisor == nil or divisor <= 1 or signs == 0 or operand(g, signs, 1) ~= remainder then
+        return nil
+    elseif words.known(g, operand(g, signs, 2)) ~= divisor then
+        return nil
+    end
+    local value, stepped = operand(g, taken, 1), operand(g, corrected, 2)
+    local found: Division = {
+        value = value,
+        divisor = divisor as integer,
+        remainder = remainder,
+        exact = exact,
+        quotient = exact ~= remainder
+    }
+    if not found.quotient then
+        local added = words.made(g, stepped, "IAdd")
+        if added == 0 or operand(g, added, 1) ~= remainder or words.known(g, operand(g, added, 2)) ~= divisor then
+            return nil
+        end
+
+        return found
+    end
+    local divided, less = words.made(g, exact, "NativeSDiv"), words.made(g, stepped, "ISub")
+    if divided == 0
+        or less == 0
+        or operand(g, divided, 1) ~= value
+        or words.known(g, operand(g, divided, 2)) ~= divisor
+        or operand(g, less, 1) ~= exact
+        or words.known(g, operand(g, less, 2)) ~= 1
+    then
+        return nil
+    end
+
+    return found
+end
+
+-- Has instruction `id` be operation `name` of `left` and `right`, two words.
+local function become(g: Graph, id: integer, name: string, left: integer, right: integer): nil
+    g.operations[id], g.argumentCounts[id] = name, 2
+    flat.setArgument(g, id, 1, left)
+    flat.setArgument(g, id, 2, right)
+end
+
+-- What `value` divided by 1 << `shift` rounds down to, as instruction `id`.
+local function shiftDown(g: Graph, id: integer, value: integer, shift: integer): nil
+    local position = g.positions[id]
+
+    local function add(name: string, first: any, second: any?): integer
+        return g.results[flat.insert(g, id, name, "int64", position, first, second)]
+    end
+
+    local turned = add("IXor", value, add("NativeConstant", math.mininteger))
+    local shifted = add("IShrU", turned, add("NativeConstant", shift))
+    become(g, id, "ISub", shifted, add("NativeConstant", 1 << WORD_BITS - 1 - shift))
+end
+
+-- Rounds choice `id` down the short way, if it rounds a division. Answers whether it
+-- did.
+local function divide(g: Graph, id: integer): boolean
+    local found = divisionOf(g, id)
+    if found == nil then
+        return false
+    end
+    local divisor, position = found.divisor, g.positions[id]
+    if divisor & divisor - 1 ~= 0 then
+        local zero = g.results[flat.insert(g, id, "NativeConstant", "int64", position, 0)]
+        local below = flat.insert(g, id, "NativeICmp", "boolean", position, found.remainder, zero, "<")
+        local corrected = words.made(g, operand(g, id, 2), "NativeSelect")
+        flat.setArgument(g, id, 1, g.results[below])
+        flat.setArgument(g, id, 2, operand(g, corrected, 2))
+    elseif found.quotient then
+        local shift: integer = 0
+        while 1 << shift ~= divisor do
+            shift += 1
+        end
+        shiftDown(g, id, found.value, shift)
+    else
+        local low = flat.insert(g, id, "NativeConstant", "int64", position, divisor - 1)
+        become(g, id, "IAnd", found.value, g.results[low])
+    end
+
+    return true
+end
+
+-- What instruction `id` adds to its first operand, or nil when that is no constant.
+local function addedBy(g: Graph, id: integer): integer?
+    if g.operations[id] ~= "IAdd" and g.operations[id] ~= "ISub" then
+        return nil
+    end
+    local known = words.known(g, operand(g, id, 2))
+    if known == nil then
+        return nil
+    end
+
+    return g.operations[id] == "IAdd" and known or -(known as integer)
+end
+
+-- Makes one sum of `id` where it adds a constant to a sum with another. Answers whether
+-- it did.
+local function addOnce(g: Graph, id: integer): boolean
+    local more = addedBy(g, id)
+    local inner = more ~= nil and g.definitions[operand(g, id, 1)] or 0
+    local first = inner ~= 0 and addedBy(g, inner) or nil
+    if more == nil or first == nil then
+        return false
+    end
+    local kind = g.kinds[g.results[id]]
+    local total = (more as integer) + (first as integer)
+    local constant = flat.insert(g, id, "NativeConstant", kind, g.positions[id], total)
+    become(g, id, "IAdd", operand(g, inner, 1), g.results[constant])
+
+    return true
+end
+
+--- Rewrites them. Answers whether there were any.
+export function run(g: Graph): boolean
+    local changed = false
+    for at = 1, #g.heads do
+        local id = g.heads[at]
+        while id ~= 0 do
+            if g.operations[id] == "NativeSelect" then
+                changed = divide(g, id) or changed
+            elseif g.results[id] ~= 0 and g.kinds[g.results[id]] ~= "boolean" then
+                changed = addOnce(g, id) or changed
+            end
+            id = g.nexts[id]
+        end
+    end
+
+    return changed
+end

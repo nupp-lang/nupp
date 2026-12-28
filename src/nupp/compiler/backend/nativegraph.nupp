@@ -2,6 +2,7 @@ local graph = require("nupp.compiler.vm.graph")
 local physical = require("nupp.compiler.vm.nativephysical")
 local recipes = require("nupp.compiler.vm.machinerecipes")
 local ir = require("nupp.compiler.backend.ir")
+local division = require("nupp.compiler.backend.division")
 local literal = require("nupp.compiler.backend.literal")
 local vectors = require("nupp.compiler.backend.nativevectors")
 local nativeos = require("nupp.compiler.vm.nativeos")
@@ -384,6 +385,36 @@ local function lower(
         return result
     end
 
+    -- The words the graph's constants are, by value.
+    local constants: {[integer]: integer} = {}
+
+    -- Has `result` be `value` divided by the constant `divisor`, or what is left,
+    -- without the instruction `op` names. Answers false where that is what to use.
+    local function dividesBy(op: string, result: any, value: integer, divisor: integer): boolean
+        return division.byConstant(
+            {
+                emit = function(operation: integer, first: integer, second: integer, last: boolean): integer
+                    return emit(
+                        ir.opNames[operation],
+                        last and result or nil,
+                        first,
+                        second,
+                        nil,
+                        "i64",
+                        0,
+                        nil
+                    ) as integer
+                end,
+                constant = function(word: integer): integer
+                    return emit("iconst", nil, nil, nil, nil, "i64", 0, tostring(word)) as integer
+                end
+            },
+            ir.opcode(op),
+            value,
+            divisor
+        ) ~= nil
+    end
+
     -- The address `at` bytes past machine value `base`.
     local function offsetAddress(base: any, at: any): integer
         local displacement = emit("iconst", nil, nil, nil, nil, "i64", 0, tostring(at))
@@ -665,19 +696,25 @@ local function lower(
                         "S0 graph: word literal required"
                     )
                     emit("iconst", result, nil, nil, nil, "i64", 0, args[1])
+                    constants[destination] = literal.integer(args[1])
                     yield nil
                 end
                 case "IAdd", "ISub", "NativeIMul", "NativeUDiv", "NativeURem", "NativeSDiv", "NativeSRem", "IAnd", "IOr", "IXor", "INot", "IShl", "IShrU" -> do
-                    emit(
-                        assert(integerOps[op]),
-                        result,
-                        args[1] + 1,
-                        args[2] and args[2] + 1 or nil,
-                        nil,
-                        g.exactTypes[destination] == "boolean" and "i8" or "i64",
-                        0,
-                        nil
-                    )
+                    local divisor = args[2] and constants[args[2]] or nil
+                    if divisor == nil
+                        or not dividesBy(assert(integerOps[op]), result, (args[1] + 1) as integer, divisor)
+                    then
+                        emit(
+                            assert(integerOps[op]),
+                            result,
+                            args[1] + 1,
+                            args[2] and args[2] + 1 or nil,
+                            nil,
+                            g.exactTypes[destination] == "boolean" and "i8" or "i64",
+                            0,
+                            nil
+                        )
+                    end
                     yield nil
                 end
                 case "NativeSelect" -> do

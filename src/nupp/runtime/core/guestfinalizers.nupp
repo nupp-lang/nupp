@@ -112,7 +112,8 @@ end
 
 --- 1 when a loop's back edge has nothing to do but jump, and 0 when the interpreter
 --- has something to do there: a failure or a cancellation, a budget to charge, or a
---- finalizer. Tier 2's loops ask this each time round.
+--- finalizer. Tier 2's loops read the same words themselves
+--- (nupp.core.optimize.construct).
 export function quiet(ctx: voidptr): uint64
     if native.load64(ctx, context.STATUS) ~= 0ULL
         or native.load64(ctx, context.CANCELLED) ~= 0ULL

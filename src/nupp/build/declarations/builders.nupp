@@ -70,9 +70,19 @@ const FRAMES = "nupp.runtime.core.frames"
 --- The runtime module with the table of functions, which no handler names either.
 export const CATALOGS = "nupp.runtime.core.guestcatalog"
 
+--- The modules with the services and the heap, whose finalizers a loop's jump asks
+--- after.
+export const SERVICES = "nupp.runtime.core.guestscope"
+
+export const HEAPS = "nupp.runtime.vm.heap"
+
+--- The module with what holds a list's elements, which a loop writes over in place.
+export const STORAGES = "nupp.runtime.core.storage"
+
 -- The fields compiled code reads besides those the handlers name: the error, where a
--- function's bytecode is (nupp.core.optimize.lower), and a frame's windows
--- (nupp.core.optimize.entries). A struct alone stands for its size.
+-- function's bytecode is (nupp.core.optimize.lower), a frame's windows
+-- (nupp.core.optimize.entries), and what a loop's jump asks after and its stores
+-- write (nupp.core.optimize.construct). A struct alone stands for its size.
 const FIELDS: {
     {string}
 } = {
@@ -82,7 +92,22 @@ const FIELDS: {
     {FRAMES, "Frame", "floats"},
     {FRAMES, "FunctionInfo", "code"},
     {FRAMES, "FunctionInfo"},
-    {CATALOGS, "Catalog", "infos"}
+    {CATALOGS, "Catalog", "infos"},
+    {SERVICES, "Services", "finalframe"},
+    {SERVICES, "Services", "heap"},
+    {HEAPS, "Heap", "pending"},
+    {HEAPS, "Heap", "pendinghead"},
+    {HEAPS, "Words", "count"},
+    {HEAPS, "Header", "kind"},
+    {HEAPS, "Header", "auxLen"},
+    {HEAPS, "Header", "aux"},
+    {HEAPS, "Header", "flags"},
+    {HEAPS, "Heap", "marking"},
+    {HEAPS, "TableBody", "meta"},
+    {HEAPS, "TableBody"},
+    {HEAPS, "CoreTableTail", "storage"},
+    {STORAGES, "Storage", "base"},
+    {STORAGES, "Storage", "len"}
 }
 
 const SLOTS = "nupp.runtime.vm.slots"
@@ -1009,7 +1034,9 @@ local function writeLayout(module: Module, out: {string}): nil
         local parts = module.fields[name] as {string}
         local source = module.runtime[parts[1]]
         if source ~= nil then
-            local offset = layouts.offsetOf(source, parts[2], parts[3])
+            local offset = layouts.offsetOf(source, parts[2], parts[3], function(name: string): string?
+                return module.runtime[name]
+            end)
             if offset == nil then
                 error("declarations: no field " .. name, 0)
             end

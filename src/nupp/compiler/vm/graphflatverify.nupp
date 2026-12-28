@@ -121,6 +121,10 @@ local function checkKinds(g: Graph, at: integer, id: integer): nil
         if not accessible(kind, width, write) then
             fail(at, ("%s takes no %s of %s bytes"):format(name, kind, tostring(width)))
         end
+    elseif name == "Poll" then
+        if kindOf(g, id, 1) ~= "voidptr" or kindOf(g, id, 2) ~= "int64" or result ~= "uint64" then
+            fail(at, "Poll gives a word from an address and an offset")
+        end
     elseif name == "SlotStore" or name == "SlotLoad" then
         if kindOf(g, id, 1) ~= "voidptr" then
             fail(at, name .. " needs its window's address")
