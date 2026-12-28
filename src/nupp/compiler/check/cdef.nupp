@@ -446,7 +446,7 @@ export function install(
         stat.physicalSignatureType = cdefType
         local narrowResult: Type? = nil
         if rets[1] and fixedWidth.isPhysical(rets[1]) then
-            local loaded = fixedWidth.loaded(rets[1])
+            local loaded = c.fixedWidth.loaded(rets[1])
             if loaded ~= T.unwrapOwnership(rets[1]) then
                 narrowResult = rets[1]
             end

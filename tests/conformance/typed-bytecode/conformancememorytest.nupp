@@ -11,7 +11,7 @@ local test = require("assert")
 
 -- Spans come with the new edition's `Array<T>`. A list is a table, and has the
 -- instructions of its own below.
-local SPANS = {pending = "editions-and-migration"}
+local SPANS = {pending = "edition-two-types"}
 
 -- A record a callee borrows and never keeps: its identity is needed, its
 -- lifetime the frame's.

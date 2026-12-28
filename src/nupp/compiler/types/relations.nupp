@@ -24,7 +24,7 @@ local rigidBinders: {[T.Type]: boolean} = metatable.weak("k") as {[T.Type]: bool
 local type Type = T.Type
 
 local function channelEndpoint(origin: T.Nominal): boolean
-    return origin.moduleName == "nupp.workers.internal.channeltypes"
+    return apiidentity.declaring(origin) == "nupp.workers.internal.channeltypes"
         and (origin.name == "Sender" or origin.name == "Receiver")
 end
 
@@ -1501,10 +1501,7 @@ local function check(a: Type, b: Type): boolean, string?
             end
             return true
         end
-        local intrinsicInvariant = (
-            apiidentity.canonical(origin.moduleName or "") == "simd"
-            or apiidentity.canonical(origin.sealedModule or "") == "simd"
-        )
+        local intrinsicInvariant = apiidentity.canonical(apiidentity.declaring(origin)) == "simd"
             and (
                 origin.name == "Vector"
                 or origin.name == "Mask"
@@ -1646,10 +1643,7 @@ local function check(a: Type, b: Type): boolean, string?
         -- argument. Their public interfaces intentionally carry no runtime
         -- witness, so structural conformance must not erase species identity.
         local bOrigin = (b.origin or b) as T.Nominal
-        local invariant = (
-            apiidentity.canonical(bOrigin.moduleName or "") == "simd"
-            or apiidentity.canonical(bOrigin.sealedModule or "") == "simd"
-        )
+        local invariant = apiidentity.canonical(apiidentity.declaring(bOrigin)) == "simd"
             and (
                 bOrigin.name == "Vector"
                 or bOrigin.name == "Mask"

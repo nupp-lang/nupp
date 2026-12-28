@@ -132,6 +132,7 @@ local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local repeated = require("nupp.compiler.check.repeated")
 local F = require("nupp.compiler.syntax.syntaxfields")
 local fixedWidth = require("nupp.compiler.types.fixedwidth")
+local editionwidths = require("nupp.compiler.check.editionwidths")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local capabilities = require("nupp.compiler.capabilities")
 
@@ -196,9 +197,7 @@ local function simdFamily(t: Type): string?
         return nil
     end
     local origin = (t.origin or t) as T.Nominal
-    if apiidentity.canonical(origin.moduleName or "") ~= "simd"
-        and apiidentity.canonical(origin.sealedModule or "") ~= "simd"
-    then
+    if apiidentity.canonical(apiidentity.declaring(origin)) ~= "simd" then
         return nil
     end
     local admitted = {Vector = true, Mask = true, Species = true,}
@@ -495,6 +494,11 @@ export function install(c: state.Checker): state.ExprHandlers
         if t.tag == "const" then
             t = t.inner
         end
+        if protocolrewrite.negation(c, node, t) then
+            return repeated.keeping(c, {operand}, function(): Type
+                return c.infer(node)
+            end)
+        end
         local op = opTok.kind
         if op == "-" then
             local mm = c.metamethodOf(t, "__unm")
@@ -509,6 +513,10 @@ export function install(c: state.Checker): state.ExprHandlers
                 return T.any
             end
             c.numericOperand(t, node, op)
+            local held = c.edition == 2 and editionwidths.unary(c, node, t) or nil
+            if held then
+                return held
+            end
             if t.tag == "int64" or t.tag == "uint64" then
                 capabilities.demand(c, "int64", opTok)
                 node.wideArithmetic = true
@@ -543,6 +551,10 @@ export function install(c: state.Checker): state.ExprHandlers
                 node.wideArithmetic = true
             end
             c.numericOperand(t, node, op)
+            local held = c.edition == 2 and editionwidths.unary(c, node, t) or nil
+            if held then
+                return held
+            end
             if not wide and (t.tag == "int32" or t.tag == "uint32") and c.fixedWidth.established(operand, t) then
                 local target = t
                 if target == T.uint32 then
@@ -572,10 +584,13 @@ export function install(c: state.Checker): state.ExprHandlers
                 }
                 return view.fixedCount or T.integer
             end
+            if protocolrewrite.length(c, node, t) then
+                return c.infer(node)
+            end
             local raw = T.unwrapOwnership(t)
             local nominal = raw as T.Nominal
             local origin = raw.tag == "nominal" and ((nominal.origin or nominal) as T.Nominal) or nil
-            if origin and origin.moduleName == "nupp.io.internal.bytes" and origin.name == "Buffer" then
+            if origin and apiidentity.declaring(origin) == "nupp.io.internal.bytes" and origin.name == "Buffer" then
                 (node as any).bufferLength = true
             end
             local mm = c.metamethodOf(t, "__len")
@@ -673,7 +688,7 @@ export function install(c: state.Checker): state.ExprHandlers
         else
             lt, rt = c.infer(lhs), c.infer(rhs)
         end
-        if protocolrewrite.comparison(c, node, lt, rt) then
+        if protocolrewrite.comparison(c, node, lt, rt) or protocolrewrite.operation(c, node, lt, rt) then
             return repeated.keeping(c, {lhs, rhs}, function(): Type
                 return c.infer(node)
             end)
@@ -783,6 +798,10 @@ export function install(c: state.Checker): state.ExprHandlers
             end
             c.numericOperand(lt, lhs, op)
             c.numericOperand(rt, rhs, op)
+            local held = c.edition == 2 and editionwidths.binary(c, node, lt, rt) or nil
+            if held then
+                return held
+            end
             if lt == T.any or rt == T.any then
                 -- Arithmetic over a gradual operand may dispatch a metamethod whose
                 -- result is not numeric. Keep the useful numeric approximation, but
@@ -888,6 +907,10 @@ export function install(c: state.Checker): state.ExprHandlers
             end
             c.numericOperand(lt, lhs, op)
             c.numericOperand(rt, rhs, op)
+            local held = c.edition == 2 and editionwidths.binary(c, node, lt, rt) or nil
+            if held then
+                return held
+            end
             checkShiftCount(node, lt, rt)
             local target = not wide and fixedArithmeticTarget(lt, rt, lhs, rhs) or nil
             if target ~= nil then
@@ -937,6 +960,9 @@ export function install(c: state.Checker): state.ExprHandlers
                 end
                 (node as any).simdIntrinsic = op
                 return c.applyContract(mm, {lt, rt}, {lhs, rhs}, node, "__eq")
+            end
+            if c.edition == 2 then
+                editionwidths.compared(c, node, lt, rt)
             end
             if lt.tag == "int64" or lt.tag == "uint64" or rt.tag == "int64" or rt.tag == "uint64" then
                 capabilities.demand(c, "int64", opTok)
@@ -1013,7 +1039,7 @@ export function install(c: state.Checker): state.ExprHandlers
             local established: Type? = nil
             -- The current node has not been memoized by infer yet.
             (node as any).inferredType = result
-            for _, target in ipairs({T.uint32, T.int32, T.float32}) do
+            for _, target in ipairs(c.edition == 2 and fixedWidth.TRACKED or {T.uint32, T.int32, T.float32}) do
                 local hasWidth = false
                 for _, member in ipairs(members) do
                     hasWidth = hasWidth or member.tag == target.tag

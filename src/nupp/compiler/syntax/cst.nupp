@@ -2234,6 +2234,10 @@ export record Unop is Hints
 
     --- Unsigned fixed-width complement keeps its canonical numeric range.
     fixedArithmetic: string?
+
+    --- Set on an edition 2 `+`, `-`, `*` or negation of an `i64`, which raises
+    --- where the result leaves the width.
+    checkedArithmetic: boolean?
 end
 
 --- A binary operator and its two sides.
@@ -2261,6 +2265,10 @@ export record Binop is Hints
     --- generator emits that arithmetic rather than Lua's, so the result wraps
     --- where the type says it does.
     fixedArithmetic: string?
+
+    --- Set on an edition 2 `+`, `-`, `*` or negation of an `i64`, which raises
+    --- where the result leaves the width.
+    checkedArithmetic: boolean?
 end
 
 --- `e as T`, which asserts a type rather than checking one.

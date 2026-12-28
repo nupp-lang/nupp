@@ -8,6 +8,7 @@ instruction reads, so its own instruction is never written (`folded`): a field's
 name in `GETKEY.V` and `SETKEY.V`, and the nil `ISNIL.V` compares with.
 ]]
 
+local corelibrary = require("nupp.compiler.vm.corelibrary")
 local sections = require("nupp.compiler.vm.typedsections")
 const {type Layout} = require("nupp.compiler.vm.framearrays")
 
@@ -28,21 +29,53 @@ const SAME: {
     Eq = "EQ.V"
 }
 
+-- What two integer operators in a row ask first.
+const INTEGER_CHAIN = corelibrary.id("EXACT_INTEGER_CHAIN")
+
 -- Today's jumps, and what each is forward.
 const FORWARD: {[string]: string} = {Jmp = "JMP", JmpIf = "JT.V", JmpIfNot = "JF.V"}
 
+--- The operation of `block` that a typed function leaves out, if any. Two integer
+--- operators in a row are asked of one library call first, which spares untyped code
+--- the box between them, and run themselves when it answers nil. In typed slots there
+--- is no box, and the operators trap where the call wraps. `reads` counts what reads
+--- each value.
+export function chained(block: any, reads: {[integer]: integer}): integer?
+    local term = block.term
+    if term.kind ~= "branch" then
+        return nil
+    end
+    for at, op in ipairs(block.op) do
+        if op == "LibCall"
+            and block.dst[at] == term.value
+            and corelibrary.split(block.args[at][1]) == INTEGER_CHAIN
+        then
+            local taken: integer = 1
+            for _, value in ipairs(term.edges[1].args) do
+                taken += value == term.value and 1 or 0
+            end
+
+            return reads[term.value] == taken and at or nil
+        end
+    end
+
+    return nil
+end
+
 --- The constants of a graph that only its instructions' typed forms read: the string
 --- each value that names a field holds, and the values that are nil. `numbers` are the
---- values that are integer constants, folded or not.
+--- values that are integer constants, folded or not, each with its constant's index,
+--- and `near` the numeric constants only operations of their own block read.
 export record Folded
     keys: {[integer]: string}
     nils: {[integer]: boolean}
-    numbers: {[integer]: boolean}
+    numbers: {[integer]: integer}
+    near: {[integer]: boolean}
 end
 
 --- A graph with no constant folded.
 export function none(): Folded
-    return Folded(keys = {}, nils = {}, numbers = {})
+    return Folded(keys = {}, nils = {}, numbers = {}, near = {})
 end
 
 -- Whether operation `at` of block `block` reads or writes `array`.
@@ -60,6 +93,7 @@ end
 --- operands in their slots.
 export function folded(g: any, immediates: {[string]: integer}, array: Layout?, stacked: Layout?): Folded
     local found = none()
+    local home: {[integer]: integer} = {}
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
             local value = block.dst[at] as integer?
@@ -69,8 +103,11 @@ export function folded(g: any, immediates: {[string]: integer}, array: Layout?, 
                 local constant = g.constants[(block.args[at][1] as integer) + 1]
                 if constant ~= nil and constant.kind == "str" then
                     found.keys[value as integer] = constant.value as string
-                elseif constant ~= nil and constant.kind == "int64" then
-                    found.numbers[value as integer] = true
+                elseif constant ~= nil and (constant.kind == "int64" or constant.kind == "num") then
+                    if constant.kind == "int64" then
+                        found.numbers[value as integer] = block.args[at][1] as integer
+                    end
+                    found.near[value as integer], home[value as integer] = true, block.id as integer
                 end
             end
         end
@@ -83,6 +120,14 @@ export function folded(g: any, immediates: {[string]: integer}, array: Layout?, 
         end
     end
 
+    -- What ends a block reads `value`.
+    local function passed(value: integer?): nil
+        read(value)
+        if value ~= nil then
+            found.near[value as integer] = nil
+        end
+    end
+
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
             local args = block.args[at]
@@ -90,6 +135,9 @@ export function folded(g: any, immediates: {[string]: integer}, array: Layout?, 
                 and not (accesses(array, block.id as integer, at) or accesses(stacked, block.id as integer, at))
             local compares = op == "Eq" and found.nils[args[1]] ~= found.nils[args[2]]
             for index = (immediates[op] or 0) + 1, #args do
+                if home[args[index]] ~= block.id then
+                    found.near[args[index]] = nil
+                end
                 if indexes and index == 2 then
                     found.nils[args[index]] = nil
                 elseif not (compares and found.nils[args[index]]) then
@@ -98,17 +146,17 @@ export function folded(g: any, immediates: {[string]: integer}, array: Layout?, 
             end
         end
         local term = block.term
-        read(term.value)
-        read(term.spread)
-        read(term.callee)
+        passed(term.value)
+        passed(term.spread)
+        passed(term.callee)
         for _, values in ipairs({term.values or {}, term.args or {}}) do
             for _, value in ipairs(values) do
-                read(value)
+                passed(value)
             end
         end
         for _, edge in ipairs(term.edges or {}) do
             for _, value in ipairs(edge.args) do
-                read(value)
+                passed(value)
             end
         end
     end

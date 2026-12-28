@@ -1406,6 +1406,9 @@ export function hooks(keepRecords: boolean?): any
         end
         return nil
     end
+    profile.structCopy = function(ctx: any, node: any): integer
+        return taggedstructs.copy(ctx, node)
+    end
     profile.construction = function(ctx: any, node: any, expected: string?): integer
         need(expected == nil or expected == "tagged", "record requires tagged destination")
         local origin = recordOrigin(node.inferredType)
@@ -2962,6 +2965,13 @@ export function hooks(keepRecords: boolean?): any
             local minusOne = ctx.emit(node, "K", {pool(ctx, "int64", "-1")}, "tagged")
             operand = ctx.readHeld(held)
             ctx.release(held)
+            if node.checkedArithmetic then
+                return taggedvalues.landed(
+                    ctx,
+                    node,
+                    ctx.emit(node, "LibCall", {corelibrary.id("CHECKED_MULTIPLY"), operand, minusOne}, "tagged")
+                ) as integer
+            end
             return ctx.emit(node, "Mul", {operand, minusOne}, "tagged") as integer
         end
 

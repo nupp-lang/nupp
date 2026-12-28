@@ -94,8 +94,8 @@ local function auxOf(value: uint64): uint64
     end
 end
 
-local function old(value: uint64): boolean
-    return flagsOf(value) & heap.F_OLD ~= 0ULL
+local function old(h: heap.Heap*, value: uint64): boolean
+    return heap.ageAt(h, value & values.PAYLOAD) & heap.F_OLD ~= 0ULL
 end
 
 local function int(i: uint64): uint64
@@ -317,7 +317,7 @@ export function cardsweak(count: uint64): uint64
                 tables.set(h, t & values.PAYLOAD, int(i), node(h, 1ULL))
                 i = i + 50ULL
             end
-            local carded = old(t) and flagsOf(t) & heap.F_CARDS ~= 0ULL
+            local carded = old(h, t) and flagsOf(t) & heap.F_CARDS ~= 0ULL
             final.mark(h, heap.objectHeader(t))
             collector.weakmode(h, heap.objectHeader(t), weak.WEAK_VALUES)
             local uncarded = flagsOf(t) & heap.F_CARDS == 0ULL and auxOf(t) >> 8ULL == 0ULL
@@ -371,14 +371,14 @@ export function frozenweak(): uint64
             tables.set(h, t & values.PAYLOAD, held, int(1ULL))
             tables.set(h, t & values.PAYLOAD, loose, int(2ULL))
             collector.freeze(h, heap.objectHeader(t))
-            local frozen = old(t) and flagsOf(t) & heap.F_FROZEN ~= 0ULL
+            local frozen = old(h, t) and flagsOf(t) & heap.F_FROZEN ~= 0ULL
             local wrong = minor(h)
             local gone = tables.get(t & values.PAYLOAD, loose) == values.NIL and not alive(h, loose)
             local kept = tables.get(t & values.PAYLOAD, held) == int(1ULL)
             wrong = wrong + minor(h) + minor(h)
             setRoot(roots, 1ULL, values.NIL)
             wrong = wrong + minor(h) + minor(h)
-            local olderkept = old(held) and tables.get(t & values.PAYLOAD, held) == int(1ULL)
+            local olderkept = old(h, held) and tables.get(t & values.PAYLOAD, held) == int(1ULL)
             wrong = wrong + full(h)
             local cursor = tables.nextKey(t & values.PAYLOAD, values.NIL)
             answer = bit(
@@ -499,7 +499,7 @@ export function storageowners(minorFirst: uint64): uint64
                 and native.word(native.load8(native.pointer(base), 6)) == 42ULL
                 and corestorage.elementcount(nested) == 3ULL
             wrong = wrong + minor(h) + minor(h)
-            local promoted = old(storage) and old(nested)
+            local promoted = old(h, storage) and old(h, nested)
             setRoot(roots, 0ULL, values.NIL)
             wrong = wrong + minor(h)
             local oldkept = alive(h, storage) and alive(h, nested)

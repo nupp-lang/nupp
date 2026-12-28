@@ -34,6 +34,8 @@ collections do, unless a verification mode steps it.
 
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
+const wordset = require("nupp.runtime.vm.wordset")
+const chunkmap = require("nupp.runtime.vm.chunkmap")
 const values = require("nupp.runtime.vm.values")
 const weak = require("nupp.runtime.vm.gcweak")
 const final = require("nupp.runtime.vm.gcfinal")
@@ -420,28 +422,24 @@ local function objectof(value: uint64): uint64
 end
 
 --- Whether a value is a young object.
-local function young(value: uint64): boolean
+local function young(h: heap.Heap*, value: uint64): boolean
     local address = objectof(value)
     if address == 0ULL then
         return false
     end
 
-    @unsafe do
-        return flagsof(native.pointer(address) as heap.Header*) & heap.F_OLD == 0ULL
-    end
+    return heap.ageAt(h, address) & heap.F_OLD == 0ULL
 end
 
 --- Whether a value is an object no minor collection has passed yet: one
 --- that is still young after the next.
-local function fresh(value: uint64): boolean
+local function fresh(h: heap.Heap*, value: uint64): boolean
     local address = objectof(value)
     if address == 0ULL then
         return false
     end
 
-    @unsafe do
-        return flagsof(native.pointer(address) as heap.Header*) & (heap.F_OLD | heap.F_SURVIVAL) == 0ULL
-    end
+    return heap.ageAt(h, address) & (heap.F_OLD | heap.F_SURVIVAL) == 0ULL
 end
 
 --- Lists an old object that may hold a young one, once.
@@ -702,9 +700,9 @@ local function afterfull(h: heap.Heap*): nil
         while i < list.count do
             local address = heap.wordAt(list, i)
             if heap.isLiveSlot(h, address) then
-                local o = native.pointer(address) as heap.Header*
-                if flagsof(o) & (heap.F_OLD | heap.F_LISTED) == 0ULL then
-                    setflags(o, flagsof(o) | heap.F_LISTED)
+                local age = heap.ageAt(h, address)
+                if age & (heap.F_OLD | heap.F_LISTED) == 0ULL then
+                    heap.setAgeAt(h, address, age | heap.F_LISTED)
                     heap.setWordAt(list, kept, address)
                     kept = kept + 1ULL
                 end
@@ -714,8 +712,8 @@ local function afterfull(h: heap.Heap*): nil
         list.count = kept
         i = 0ULL
         while i < kept do
-            local o = native.pointer(heap.wordAt(list, i)) as heap.Header*
-            setflags(o, flagsof(o) & ~heap.F_LISTED)
+            local address = heap.wordAt(list, i)
+            heap.setAgeAt(h, address, heap.ageAt(h, address) & ~heap.F_LISTED)
             i = i + 1ULL
         end
         list = h.remembered
@@ -748,7 +746,7 @@ end
 --- a young child is remembered (Decision 20).
 export function barrier(h: heap.Heap*, parent: heap.Header*, child: uint64): nil
     marking.insertionBarrier(h, parent, child)
-    if recording(h, parent) and young(child) then
+    if recording(h, parent) and young(h, child) then
         remember(h, parent)
     end
 end
@@ -772,7 +770,7 @@ end
 
 --- After `value` is stored at array slot `i` (from 0) of table `o`.
 export function arraystore(h: heap.Heap*, o: heap.Header*, i: uint64, value: uint64): nil
-    if recording(h, o) and young(value) then
+    if recording(h, o) and young(h, value) then
         arraycard(h, o, i)
     end
 end
@@ -787,7 +785,7 @@ export function arrayrange(h: heap.Heap*, o: heap.Header*, first: uint64, last: 
         local t = tableof(o)
         local i = first
         while i < last and i < t.arrayLen do
-            if young(native.load64(native.pointer(t.arrayPtr), native.index(i * 8ULL))) then
+            if young(h, native.load64(native.pointer(t.arrayPtr), native.index(i * 8ULL))) then
                 arraycard(h, o, i)
             end
             i = i + 1ULL
@@ -797,7 +795,7 @@ end
 
 --- After `key` and `value` are stored in the hash part of table `o`.
 export function hashstore(h: heap.Heap*, o: heap.Header*, key: uint64, value: uint64): nil
-    if not recording(h, o) or not (young(key) or young(value)) then
+    if not recording(h, o) or not (young(h, key) or young(h, value)) then
         return
     end
     if cardable(o) then
@@ -832,7 +830,7 @@ export function corehashstore(h: heap.Heap*, o: heap.Header*, bucket: uint64): n
         if key == values.NIL then
             return
         end
-        if value ~= values.NIL and not (young(key) or young(value)) then
+        if value ~= values.NIL and not (young(h, key) or young(h, value)) then
             return
         end
         if cardable(o) then
@@ -1129,12 +1127,12 @@ end
 
 --- Whether an object holds one no minor collection has passed, which the
 --- next minor collection still has to reach through it.
-local function holdsfresh(o: heap.Header*): boolean
+local function holdsfresh(h: heap.Heap*, o: heap.Header*): boolean
     @unsafe do
         local state = childwalk.Cursor(0ULL, 0ULL, values.NIL)
         local cursor = state as childwalk.Cursor*
         while childwalk.childNext(o, cursor) ~= 0ULL do
-            if fresh(cursor.value) then
+            if fresh(h, cursor.value) then
                 return true
             end
         end
@@ -1159,7 +1157,7 @@ local function arrayslots(h: heap.Heap*, t: heap.TableBody*, card: uint64, scan:
             local value = native.load64(native.pointer(t.arrayPtr), native.index(i * 8ULL))
             if scan then
                 marking.shadeValue(h, value)
-            elseif fresh(value) then
+            elseif fresh(h, value) then
                 return true
             end
             i = i + 1ULL
@@ -1192,7 +1190,7 @@ local function hashslots(h: heap.Heap*, o: heap.Header*, t: heap.TableBody*, car
                     visited = visited + 2ULL
                     marking.shadeValue(h, key)
                     marking.shadeValue(h, value)
-                elseif fresh(key) or fresh(value) then
+                elseif fresh(h, key) or fresh(h, value) then
                     return true
                 end
             end
@@ -1253,7 +1251,7 @@ local function rememberkeep(h: heap.Heap*): nil
                 kept = kept + 1ULL
             elseif cardable(o) and cardover(h, o) then
                 setflags(o, flagsof(o) & ~heap.F_TOUCHED)
-            elseif holdsfresh(o) then
+            elseif holdsfresh(h, o) then
                 heap.setWordAt(list, kept, address)
                 kept = kept + 1ULL
             else
@@ -1336,6 +1334,56 @@ local function cardkeep(h: heap.Heap*): nil
     end
 end
 
+--- Sweeps the young untraced object at `address`, whose state is at `state`, as
+--- `sweepyoung` does the rest. It holds nothing, so it is never remembered. Answers
+--- whether it stays young.
+local function sweepstate(h: heap.Heap*, address: uint64, state: uint64): boolean
+    @unsafe do
+        local bits = chunkmap.load(state)
+        if bits & chunkmap.MARKED == 0ULL then
+            h.stats.swept = h.stats.swept + 1ULL
+            freeObject(h, native.pointer(address) as heap.Header*)
+            return false
+        end
+        bits = bits & ~chunkmap.MARKED
+        if bits & chunkmap.SURVIVAL ~= 0ULL then
+            chunkmap.store(state, (bits & ~chunkmap.SURVIVAL) | chunkmap.OLD)
+            h.stats.promoted = h.stats.promoted + 1ULL
+            return false
+        end
+        chunkmap.store(state, bits | chunkmap.SURVIVAL)
+
+        return true
+    end
+end
+
+--- Sweeps the young headed object at `address`; answers whether it stays young.
+local function sweepheader(h: heap.Heap*, address: uint64): boolean
+    @unsafe do
+        local o = native.pointer(address) as heap.Header*
+        local flags = flagsof(o)
+        if flags & heap.F_OLD ~= 0ULL then
+            -- Frozen while young: no longer this list's.
+            return false
+        end
+        if o.color as uint64 == heap.COLOR_WHITE then
+            h.stats.swept = h.stats.swept + 1ULL
+            freeObject(h, o)
+            return false
+        end
+        o.color = heap.COLOR_WHITE
+        if flags & heap.F_SURVIVAL ~= 0ULL then
+            setflags(o, (flags & ~heap.F_SURVIVAL) | heap.F_OLD)
+            h.stats.promoted = h.stats.promoted + 1ULL
+            remember(h, o)
+            return false
+        end
+        setflags(o, flags | heap.F_SURVIVAL)
+
+        return true
+    end
+end
+
 --- Sweeps the young list: an unmarked object is freed, a marked one
 --- survives, and one surviving its second minor collection is promoted and
 --- remembered, as the young it holds are not yet old.
@@ -1346,28 +1394,18 @@ local function sweepyoung(h: heap.Heap*): nil
         local i: uint64 = 0ULL
         while i < list.count do
             local address = heap.wordAt(list, i)
-            local o = native.pointer(address) as heap.Header*
-            local flags = flagsof(o)
-            if flags & heap.F_OLD ~= 0ULL then
-                -- Frozen while young: no longer this list's.
-                i = i + 1ULL
-            elseif o.color as uint64 == heap.COLOR_WHITE then
-                h.stats.swept = h.stats.swept + 1ULL
-                freeObject(h, o)
-                i = i + 1ULL
+            local state = chunkmap.stateAt(h.chunkMap, address)
+            local stays: boolean = false
+            if state ~= 0ULL then
+                stays = sweepstate(h, address, state)
             else
-                o.color = heap.COLOR_WHITE
-                if flags & heap.F_SURVIVAL ~= 0ULL then
-                    setflags(o, (flags & ~heap.F_SURVIVAL) | heap.F_OLD)
-                    h.stats.promoted = h.stats.promoted + 1ULL
-                    remember(h, o)
-                else
-                    setflags(o, flags | heap.F_SURVIVAL)
-                    heap.setWordAt(list, kept, address)
-                    kept = kept + 1ULL
-                end
-                i = i + 1ULL
+                stays = sweepheader(h, address)
             end
+            if stays then
+                heap.setWordAt(list, kept, address)
+                kept = kept + 1ULL
+            end
+            i = i + 1ULL
         end
         list.count = kept
     end
@@ -1417,16 +1455,21 @@ export function checkOracle(h: heap.Heap*, exact: boolean): uint64
     @unsafe do
         local stack = h.oracleStack
         local failures: uint64 = 0
-        heap.setClear(h.seen)
+        wordset.clear(h.seen)
         stack.count = 0
         walkRoots(h, true, stack)
         while stack.count > 0 do
             local value = heap.wordsPop(stack)
             local address = value & values.PAYLOAD
-            if not heap.setHas(h.seen, address) then
-                heap.setAdd(h.seen, address)
+            if not wordset.has(h.seen, address) then
+                wordset.add(h.seen, address)
                 local o = native.pointer(address) as heap.Header*
-                if o.kind as uint64 == heap.KIND_FREED then
+                local state = chunkmap.stateAt(h.chunkMap, address)
+                if state ~= 0ULL then
+                    if chunkmap.load(state) & chunkmap.LIVE == 0ULL then
+                        failures = failures + 1
+                    end
+                elseif o.kind as uint64 == heap.KIND_FREED then
                     failures = failures + 1
                 else
                     eachChild(h, o, stack)
@@ -1443,7 +1486,7 @@ export function checkOracle(h: heap.Heap*, exact: boolean): uint64
                 while k < used do
                     local address = base + heap.CHUNK_HEADER_BYTES + k * slot
                     local o = native.pointer(address) as heap.Header*
-                    if o.kind as uint64 ~= heap.KIND_FREED and not heap.setHas(h.seen, address) then
+                    if o.kind as uint64 ~= heap.KIND_FREED and not wordset.has(h.seen, address) then
                         failures = failures + 1
                     end
                     k = k + 1
@@ -1455,7 +1498,7 @@ export function checkOracle(h: heap.Heap*, exact: boolean): uint64
                 local address = heap.wordAt(h.large, i)
                 if address ~= 0 then
                     local o = native.pointer(address) as heap.Header*
-                    if o.kind as uint64 ~= heap.KIND_FREED and not heap.setHas(h.seen, address) then
+                    if o.kind as uint64 ~= heap.KIND_FREED and not wordset.has(h.seen, address) then
                         failures = failures + 1
                     end
                 end

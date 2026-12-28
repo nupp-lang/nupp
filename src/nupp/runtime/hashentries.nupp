@@ -1,0 +1,169 @@
+--[[
+The entries of edition 2's `HashMap` and `HashSet`, in the order their keys were added
+(specs/todo/language/edition-two-types.md#maps-and-sets).
+
+They are lists side by side, and a table that says where a key's entry is. Taking an
+entry out leaves a gap, which a later addition closes once gaps outnumber entries. A
+key whose type has a `__hash` method is found by that hash and `==`; every other key is
+one a table compares as `==` does.
+]]
+
+const protocol = require("nupp.protocol")
+const methods = require("nupp.runtime.protocol")
+
+-- The bits of a hash a table's integer key holds exactly as a float.
+const HASH_BITS: uint64 = 0x1fffffffffffffULL
+
+-- The fewest gaps worth closing up.
+const FEWEST_GAPS = 16
+
+--- The entries, in the order their keys were added.
+export record Slots
+    -- The entries up to `used`, a gap being one that isn't live. A gap keeps its key.
+    keys: {any}
+    values: {any}
+    live: {boolean}
+    used: integer
+    count: integer
+
+    -- Where the entry of a key is, by the key, or for one with a `__hash` method the
+    -- entries of every key of that hash.
+    places: {[any]: integer}
+    chains: {[integer]: {integer}}
+end
+
+--- Entries with no key.
+export function empty(): Slots
+    return Slots(keys = {}, values = {}, live = {}, used = 0, count = 0, places = {}, chains = {})
+end
+
+-- The entries of the keys that hash as `key` does, or nil for a key the table compares.
+local function chainOf(slots: Slots, key: any): {integer}?
+    local kind = type(key)
+    if kind == "string" or kind == "number" or key == nil or methods.methodOf(key, "__hash") == nil then
+        return nil
+    end
+    local hash = math.tointeger(tonumber(protocol.hash(key) & HASH_BITS)) as integer
+    local chain = slots.chains[hash]
+    if chain == nil then
+        chain = {}
+        slots.chains[hash] = chain
+    end
+
+    return chain
+end
+
+--- Where the entry of `key` is, or nil when there is none.
+export function place(slots: Slots, key: any): integer?
+    local chain = chainOf(slots, key)
+    if chain == nil then
+        if key == nil then
+            return nil
+        end
+
+        return slots.places[key]
+    end
+    for _, at in ipairs(chain) do
+        if slots.keys[at] == key then
+            return at
+        end
+    end
+
+    return nil
+end
+
+-- Notes that the entry of `key` is at `at`.
+local function index(slots: Slots, key: any, at: integer): nil
+    local chain = chainOf(slots, key)
+    if chain == nil then
+        slots.places[key] = at
+    else
+        chain[#chain + 1] = at
+    end
+end
+
+-- Closes the gaps once they outnumber the entries.
+local function closeGaps(slots: Slots): nil
+    local gaps = slots.used - slots.count
+    if gaps < FEWEST_GAPS or gaps < slots.count then
+        return
+    end
+    local closed = empty()
+    local kept: integer = 0
+    for at = 1, slots.used do
+        if slots.live[at] then
+            kept = kept + 1
+            closed.keys[kept], closed.values[kept], closed.live[kept] = slots.keys[at], slots.values[at], true
+            index(closed, slots.keys[at], kept)
+        end
+    end
+    slots.keys, slots.values, slots.live, slots.used = closed.keys, closed.values, closed.live, kept
+    slots.places, slots.chains = closed.places, closed.chains
+end
+
+--- Gives `key` the value `value`, as a new entry after the others when it has none.
+--- `what` names what is wrong with a key that can't be one.
+export function put(slots: Slots, key: any, value: any, what: string): nil
+    local at = place(slots, key)
+    if at ~= nil then
+        slots.values[at] = value
+
+        return
+    elseif key == nil then
+        error(what .. " can't be nil", 3)
+    elseif key ~= key then
+        error(what .. " can't be NaN", 3)
+    end
+    closeGaps(slots)
+    local added = slots.used + 1
+    slots.keys[added], slots.values[added], slots.live[added] = key, value, true
+    slots.used, slots.count = added, slots.count + 1
+    index(slots, key, added)
+end
+
+--- Takes the entry of `key` out and answers its value.
+export function take(slots: Slots, key: any): any
+    local at = place(slots, key)
+    if at == nil then
+        return nil
+    end
+    local value = slots.values[at]
+    local chain = chainOf(slots, key)
+    if chain == nil then
+        slots.places[key] = nil
+    else
+        for position, entry in ipairs(chain) do
+            if entry == at then
+                table.remove(chain, position)
+                break
+            end
+        end
+    end
+    slots.values[at], slots.live[at] = false, false
+    slots.count = slots.count - 1
+
+    return value
+end
+
+--- Takes every entry out.
+export function clear(slots: Slots): nil
+    local fresh = empty()
+    slots.keys, slots.values, slots.live = fresh.keys, fresh.values, fresh.live
+    slots.places, slots.chains = fresh.places, fresh.chains
+    slots.used, slots.count = 0, 0
+end
+
+--- The first entry after `at`, or nil when none is left. Stops the program when the
+--- entries are more or fewer places than `used`, how many the loop started with.
+export function following(slots: Slots, at: integer, used: integer): integer?
+    if slots.used ~= used then
+        error("a collection can't gain keys or be cleared in a loop over it", 3)
+    end
+    for next = at + 1, used do
+        if slots.live[next] then
+            return next
+        end
+    end
+
+    return nil
+end

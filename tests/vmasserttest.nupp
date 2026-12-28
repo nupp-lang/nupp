@@ -111,8 +111,10 @@ end
     local branch, call = false, false
     for _, fn in ipairs(listed("vmasserttest.branch.fragment", source).functions) do
         local counts: any = program.opcodes(fn)
-        if counts.CallK and fn.what == "function" then
-            branch = branch or (counts.JmpIfNot or 0) + (counts.JmpIf or 0) > 0
+        -- A typed listing names the same instructions its own way.
+        if (counts.CallK or counts.CALLF) and fn.what == "function" then
+            branch = branch
+                or (counts.JmpIfNot or 0) + (counts.JmpIf or 0) + (counts["JF.V"] or 0) + (counts["JT.V"] or 0) > 0
             call = true
         end
     end

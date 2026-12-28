@@ -9,6 +9,7 @@ This module adds what those rules can't say: a store that stays inside one regio
 store that brings a value into a region, and an argument a callee doesn't keep. The
 last two need the facts of other functions, so they are judged once inference settles.
 ]]
+local apiidentity = require("nupp.compiler.apiidentity")
 local state = require("nupp.compiler.check.state")
 local storeeffects = require("nupp.compiler.storeeffects")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
@@ -124,7 +125,7 @@ local function isRegion(t: Type): boolean
     end
     local origin = (raw.origin or raw) as T.Nominal
 
-    return origin.name == "Region" and (origin.moduleName or origin.sealedModule) == "region"
+    return origin.name == "Region" and apiidentity.declaring(origin) == "region"
 end
 
 local function same(left: Place, right: Place): boolean

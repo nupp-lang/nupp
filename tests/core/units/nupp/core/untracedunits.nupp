@@ -1,0 +1,221 @@
+-- Untraced objects on the owned backend (nupp.runtime.vm.chunkmap): strings and raw
+-- storage that a collection marks, keeps, ages and frees without touching them. Each
+-- fixture answers how many of its checks failed.
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const chunkmap = require("nupp.runtime.vm.chunkmap")
+const collector = require("nupp.runtime.vm.collector")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+
+const ARENA_BYTES: uint64 = 268435456
+
+-- What a collection would have to change to mark a header, and what it would read.
+const SCRIBBLED: uint64 = 0xdeadbeefULL
+
+const INLINE_BYTES: uint64 = 24
+
+-- The most headers a collection may read when one closure is all it scans: that one's,
+-- each time it walks the roots and as it sweeps.
+const FEW_HEADERS: uint64 = 4
+
+local function miss(ok: boolean): uint64
+    if ok then
+        return 0ULL
+    end
+
+    return 1ULL
+end
+
+-- An untraced object, a string or raw storage by turns, with a scribbled color and
+-- epoch.
+local function leaf(h: heap.Heap*, i: uint64): uint64
+    @unsafe do
+        local kind = heap.KIND_STR
+        if i % 2ULL == 1ULL then
+            kind = heap.KIND_CORE_STORAGE
+        end
+        local o = collector.allocate(h, kind, INLINE_BYTES)
+        o.color = heap.COLOR_GRAY
+        o.epoch = SCRIBBLED
+
+        return heap.objectValue(o)
+    end
+end
+
+local function untouched(value: uint64): boolean
+    @unsafe do
+        local o = heap.objectHeader(value)
+        return o.color as uint64 == heap.COLOR_GRAY and o.epoch as uint64 == SCRIBBLED
+    end
+end
+
+-- A closure of `slots` leaves in the root slot at `root`: its address, since a function
+-- that may raise can't answer a pointer.
+local function held(h: heap.Heap*, root: uint64, slots: uint64): uint64
+    @unsafe do
+        local parent = collector.allocate(h, heap.KIND_CLOSURE, slots * 8ULL)
+        local i: uint64 = 0ULL
+        while i < slots do
+            native.store64(native.pointer(parent.auxPtr), native.index(i * 8ULL), values.NIL)
+            i = i + 1ULL
+        end
+        parent.auxLen = slots
+        collector.initialized(h, parent)
+        native.store64(native.pointer(root), 0, heap.objectValue(parent))
+        i = 0ULL
+        while i < slots do
+            local child = leaf(h, i)
+            collector.barrier(h, parent, child)
+            native.store64(native.pointer(parent.auxPtr), native.index(i * 8ULL), child)
+            i = i + 1ULL
+        end
+
+        return native.address(parent as voidptr)
+    end
+end
+
+local function childAt(parent: heap.Header*, i: uint64): uint64
+    return @unsafe native.load64(native.pointer(parent.auxPtr), native.index(i * 8ULL))
+end
+
+-- One registered root slot.
+local function root(borrows a: arena.Arena*, h: heap.Heap*): uint64
+    @unsafe do
+        local raw = arena.alloc(a, 8ULL, 8ULL)
+        if raw == nil then
+            error("untraced units: no root slot")
+        end
+        native.store64(raw, 0, values.NIL)
+        collector.register(h, native.address(raw), 1ULL)
+
+        return native.address(raw)
+    end
+end
+
+-- A full collection over `count` objects held by one closure reads that closure's
+-- header alone, marks each object once and leaves its header as it was. Once
+-- unreachable they are all freed, and their slots serve as many again.
+export function unread(count: uint64): uint64
+    local wrong: uint64 = 0ULL
+    do
+        local a = arena.open(ARENA_BYTES)
+        @unsafe do
+            local h = heap.create(a)
+            h.automatic = false
+            local block = arena.alloc(
+                a,
+                native.sizeOf<heap.AllocationMetrics>() + heap.OBJECT_KIND_COUNT * native.sizeOf<heap.AllocationKind>(),
+                native.alignmentOf<heap.AllocationMetrics>()
+            )
+            if block == nil then
+                error("untraced units: no metrics")
+            end
+            local metrics = block as heap.AllocationMetrics*
+            h.allocationMetrics = metrics
+            local slot = root(a, h)
+            local parent = native.pointer(held(h, slot, count)) as heap.Header*
+            collector.markAll(h)
+            wrong = miss(metrics.headerVisits <= FEW_HEADERS and metrics.untraced == count)
+            collector.sweepAll(h)
+            wrong = wrong + miss(metrics.headerVisits <= FEW_HEADERS and h.liveCount == count + 1ULL)
+            local i: uint64 = 0ULL
+            while i < count do
+                wrong = wrong + miss(untouched(childAt(parent, i)))
+                i = i + 1ULL
+            end
+            wrong = wrong + collector.checkOracle(h, true)
+            native.store64(native.pointer(slot), 0, values.NIL)
+            collector.fullCycle(h)
+            wrong = wrong + miss(h.liveCount == 0ULL and h.stats.freed == count + 1ULL)
+            local chunks = h.stats.chunks
+            held(h, slot, count)
+            wrong = wrong + miss(h.stats.chunks <= chunks + 1ULL)
+            heap.destroy(h)
+        end
+    end
+
+    return wrong
+end
+
+-- Minor collections age `count` held objects, free those nothing holds, and leave no
+-- mark behind that would keep an old one through the next full collection.
+export function aged(count: uint64): uint64
+    local wrong: uint64 = 0ULL
+    do
+        local a = arena.open(ARENA_BYTES)
+        @unsafe do
+            local h = heap.create(a)
+            h.automatic = false
+            h.generational = collector.GENERATIONAL
+            local slot = root(a, h)
+            local parent = native.pointer(held(h, slot, count)) as heap.Header*
+            local i: uint64 = 0ULL
+            while i < count do
+                leaf(h, i)
+                i = i + 1ULL
+            end
+            collector.minorcycle(h)
+            wrong = miss(h.liveCount == count + 1ULL)
+            collector.minorcycle(h)
+            collector.minorcycle(h)
+            i = 0ULL
+            while i < count do
+                local child = childAt(parent, i)
+                local age = heap.ageAt(h, child & values.PAYLOAD)
+                wrong = wrong + miss(untouched(child) and age == chunkmap.LIVE | chunkmap.OLD)
+                i = i + 1ULL
+            end
+            -- A young one an old parent takes lives through the next.
+            local late = leaf(h, 0ULL)
+            collector.barrier(h, parent, late)
+            native.store64(native.pointer(parent.auxPtr), 0, late)
+            collector.minorcycle(h)
+            wrong = wrong + miss(heap.isLiveSlot(h, late & values.PAYLOAD))
+            wrong = wrong + collector.checkOracle(h, false)
+            native.store64(native.pointer(slot), 0, values.NIL)
+            collector.fullCycle(h)
+            wrong = wrong + miss(h.liveCount == 0ULL)
+            heap.destroy(h)
+        end
+    end
+
+    return wrong
+end
+
+-- Objects made while a cycle marks and while it sweeps, `budget` of its work between
+-- one and the next, are kept while held and freed by the cycle after once they aren't.
+export function stepped(count: uint64, budget: uint64): uint64
+    local wrong: uint64 = 0ULL
+    do
+        local a = arena.open(ARENA_BYTES)
+        @unsafe do
+            local h = heap.create(a)
+            h.automatic = false
+            local slot = root(a, h)
+            local parent = native.pointer(held(h, slot, count)) as heap.Header*
+            collector.startCycle(h)
+            local i: uint64 = 0ULL
+            while h.phase ~= heap.PHASE_IDLE do
+                local child = leaf(h, i)
+                collector.barrier(h, parent, child)
+                native.store64(native.pointer(parent.auxPtr), native.index((i % count) * 8ULL), child)
+                collector.step(h, budget)
+                i = i + 1ULL
+            end
+            i = 0ULL
+            while i < count do
+                wrong = wrong + miss(heap.isLiveSlot(h, childAt(parent, i) & values.PAYLOAD))
+                i = i + 1ULL
+            end
+            collector.fullCycle(h)
+            wrong = wrong + miss(h.liveCount == count + 1ULL) + collector.checkOracle(h, true)
+            native.store64(native.pointer(slot), 0, values.NIL)
+            collector.fullCycle(h)
+            wrong = wrong + miss(h.liveCount == 0ULL)
+            heap.destroy(h)
+        end
+    end
+
+    return wrong
+end

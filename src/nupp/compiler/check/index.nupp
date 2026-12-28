@@ -31,6 +31,7 @@ local narrowing = require("nupp.compiler.types.narrowing")
 local editionindex = require("nupp.compiler.check.editionindex")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local repeated = require("nupp.compiler.check.repeated")
+local structvalues = require("nupp.compiler.check.structvalues")
 local imports = require("nupp.compiler.check.imports")
 
 local isA = relations.isA
@@ -230,18 +231,22 @@ export function install(c: state.Checker): state.ExprHandlers
                 -- one that used to be a field of the ambient table, so it has to record
                 -- the same feature effect an explicit require would. Without this the
                 -- native library a module stands on stops being carried.
-                local moduleEffect = suffix[1]
+                local moduleEffect = not apiidentity.isOwn(c, candidate, suffix[1])
                     and (
-                        standardSurface.requireMember(
-                            c,
-                            candidate,
-                            suffix[1],
-                            syntaxview.read(c.view, node, "name") or node
+                        suffix[1]
+                        and (
+                            standardSurface.requireMember(
+                                c,
+                                candidate,
+                                suffix[1],
+                                syntaxview.read(c.view, node, "name") or node
+                            )
+                            or native.forModuleMember(candidate, suffix[1])
                         )
-                        or native.forModuleMember(candidate, suffix[1])
+                        or standardSurface.requireModule(c, candidate, syntaxview.read(c.view, node, "name") or node)
+                        or native.forModule(candidate)
                     )
-                    or standardSurface.requireModule(c, candidate, syntaxview.read(c.view, node, "name") or node)
-                    or native.forModule(candidate)
+                    or nil
                 if moduleEffect and c.recordEffect then
                     (node as any).compilerFeatureEffect = moduleEffect
                     c.recordEffect(moduleEffect)
@@ -256,11 +261,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 end
                 (node as any).namespacePath = written
                 if #suffix == 1 then
-                    node.exactCallExport = {
-                        module = candidate,
-                        member = suffix[1],
-                        identity = candidate .. "." .. suffix[1],
-                    }
+                    node.exactCallExport = apiidentity.exportOf(c, candidate, suffix[1])
                 end
                 node.immutablePath = true
                 node.resolvedType = resolved
@@ -333,10 +334,11 @@ export function install(c: state.Checker): state.ExprHandlers
     end
 
     --- Types a read of an inline aggregate as a borrow of the parent it lives in:
-    --- usable in place and copyable out, but never able to outlive the parent
-    --- (NUPP2608 on return, NUPP2603 on a store through a reference).
+    --- usable in place and copyable out, but never able to outlive the parent (NUPP2608
+    --- on return, NUPP2603 on a store through a reference). Edition 2 copies a struct
+    --- out of its parent wherever it is given a place, so a read of one is a value.
     local function referenceRead(node, parent, t: Type): Type
-        if c.ownershipKind(t) or not aggregateValue(t) then
+        if c.ownershipKind(t) or not aggregateValue(t) or c.edition == 2 and structvalues.named(t) ~= nil then
             return t
         end
         local roots = c.own.provenanceOwners(parent)
@@ -738,15 +740,12 @@ export function install(c: state.Checker): state.ExprHandlers
                 module = parentExport.module,
                 member = parentExport.member .. "." .. memberName,
                 identity = parentExport.identity .. "." .. memberName,
+                own = parentExport.own,
             }
         elseif not node.writeContext and holderName ~= "" then
             local holder = c.lookupEntry(holderName)
             if holder and holder.requiredModule then
-                node.exactCallExport = {
-                    module = holder.requiredModule,
-                    member = memberName,
-                    identity = holder.requiredModule .. "." .. memberName,
-                }
+                node.exactCallExport = apiidentity.exportOf(c, holder.requiredModule, memberName)
             end
         end
         local ot = trackedObject
@@ -870,7 +869,7 @@ export function install(c: state.Checker): state.ExprHandlers
             elseif node.fixedWidthPhysicalStore and after and fixedWidth.isPhysical(after) then
                 -- The store converted the value to the slot's width, so what reads
                 -- back is the slot's loaded type: an int64 box, a wrapped byte.
-                node.postWriteType = fixedWidth.loaded(after)
+                node.postWriteType = c.fixedWidth.loaded(after)
             elseif after ~= ft then
                 node.postWriteType = after
             end
@@ -891,6 +890,7 @@ export function install(c: state.Checker): state.ExprHandlers
         if declaration
             and declaration.privateFields
             and declaration.privateFields[memberName]
+            and not (node as any).ofCompiler
             and declaration.moduleName ~= c.result.moduleName
         then
             c.diag(
@@ -1061,7 +1061,7 @@ export function install(c: state.Checker): state.ExprHandlers
             or native.forNominalMember(staticOwner or base, memberName)
         if not effect and F.NameExpr.is(c.view, target) and F.NameExpr.token(c.view, target) then
             local holder = c.lookupEntry(F.NameExpr.token(c.view, target).text)
-            if holder and holder.requiredModule then
+            if holder and holder.requiredModule and not apiidentity.isOwn(c, holder.requiredModule, memberName) then
                 effect = standardSurface.requireMember(c, holder.requiredModule, memberName, member)
                     or native.forModuleMember(holder.requiredModule, memberName)
             end
@@ -1144,7 +1144,7 @@ export function install(c: state.Checker): state.ExprHandlers
         elseif base.tag == "ptr" or aggregateValue(base) then
             c.own.checkSourceLoanAccess(target, node, writing)
         end
-        if not writing and fixedWidth.isValue(out) then
+        if not writing and fixedWidth.isTracked(out) then
             if not (base.tag == "nominal" and base.declKind == "record") or target.fixedWidthTrusted == true then
                 c.fixedWidth.mark(node, out)
             else
@@ -1318,8 +1318,8 @@ export function install(c: state.Checker): state.ExprHandlers
             end
             node.containerTag = view.adapter
             node.fixedWidthPhysicalStore = writing
-            local result = not writing and fixedWidth.loaded(view.element) or view.element
-            if not writing and fixedWidth.isValue(result) then
+            local result = not writing and c.fixedWidth.loaded(view.element) or view.element
+            if not writing and fixedWidth.isTracked(result) then
                 c.fixedWidth.markLoaded(node, view.element)
                 c.fixedWidth.trust(node, result)
             end
@@ -1384,7 +1384,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 if mt == T.any or mt == T.table_ then
                     outs[#outs + 1] = T.any
                 elseif mt.tag == "array" or mt.tag == "carray" then
-                    outs[#outs + 1] = mt.tag == "carray" and not writing and fixedWidth.loaded(mt.elem) or mt.elem
+                    outs[#outs + 1] = mt.tag == "carray" and not writing and c.fixedWidth.loaded(mt.elem) or mt.elem
                 elseif mt.tag == "map" then
                     if writing and mt.writeValue then
                         outs[#outs + 1] = mt.writeValue
@@ -1429,7 +1429,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 local keyType, valueType, optional = nil, nil, false
                 if mt.tag == "array" or mt.tag == "carray" then
                     keyType = T.integer
-                    valueType = mt.tag == "carray" and not writing and fixedWidth.loaded(mt.elem) or mt.elem
+                    valueType = mt.tag == "carray" and not writing and c.fixedWidth.loaded(mt.elem) or mt.elem
                 elseif mt.tag == "tuple" then
                     keyType, valueType = T.integer, T.union(mt.elems)
                 elseif mt.tag == "map" then
@@ -1482,11 +1482,11 @@ export function install(c: state.Checker): state.ExprHandlers
                 if aggregateValue(elem) then
                     node.postWriteType = false
                 elseif fixedWidth.isPhysical(elem) then
-                    node.postWriteType = fixedWidth.loaded(elem)
+                    node.postWriteType = c.fixedWidth.loaded(elem)
                 end
                 return elem
             end
-            local loaded = fixedWidth.loaded(elem)
+            local loaded = c.fixedWidth.loaded(elem)
             c.fixedWidth.markLoaded(node, elem)
             return referenceRead(node, target, loaded)
         end
@@ -1509,11 +1509,11 @@ export function install(c: state.Checker): state.ExprHandlers
                 if aggregateValue(ot.elem) then
                     node.postWriteType = false
                 elseif fixedWidth.isPhysical(ot.elem) then
-                    node.postWriteType = fixedWidth.loaded(ot.elem)
+                    node.postWriteType = c.fixedWidth.loaded(ot.elem)
                 end
                 return ot.elem
             end
-            local loaded = fixedWidth.loaded(ot.elem)
+            local loaded = c.fixedWidth.loaded(ot.elem)
             c.fixedWidth.markLoaded(node, ot.elem)
             return referenceRead(node, target, loaded)
         end

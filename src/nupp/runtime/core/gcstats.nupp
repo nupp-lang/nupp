@@ -172,6 +172,8 @@ local function allocations(buffer: voidptr, metrics: heap.AllocationMetrics*): n
         line(buffer, 0x65726672616cULL, metrics.unmappedLarge) -- larfre
         line(buffer, 0x736976746f6f72ULL, metrics.rootVisits) -- rootvis
         line(buffer, 0x736976646c696863ULL, metrics.childVisits) -- childvis
+        line(buffer, 0x73697664616568ULL, metrics.headerVisits) -- headvis
+        line(buffer, 0x6465636172746e75ULL, metrics.untraced) -- untraced
         line(buffer, 0x736f6e616e6367ULL, metrics.gcNanos) -- gcnanos
     end
 end

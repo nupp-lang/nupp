@@ -13,6 +13,7 @@ local program: any = loader("tests.program")
 local coreform: any = loader("nupp.compiler.pe.coreform")
 local comptime: any = loader("nupp.compiler.comptime")
 local execute: any = loader("nupp.compiler.comptime.execute")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local fold: any = loader("nupp.compiler.comptime.fold")
 local policy: any = loader("nupp.compiler.pe.policy")
 local places: any = loader("tests.helpers.places")
@@ -97,8 +98,13 @@ local function describe(case: Case, args: any): string
     return case.label .. "(" .. table.concat(out, ", ") .. ")"
 end
 
+local function overflowed(why: any): boolean
+    return type(why) == "table" and tostring((why as any).message):find("integer overflow", 1, true) == 1
+end
+
 -- Holds every case to its run-time answer. With `complete`, a call that
--- answers at run time also has to have been folded.
+-- answers at run time also has to have been folded, unless it overflows an
+-- integer, which only typed code raises for.
 local function agree(name: string, cases: {Case}, complete: boolean): integer
     local lines: {string} = {}
     local names: {string} = {}
@@ -123,7 +129,7 @@ local function agree(name: string, cases: {Case}, complete: boolean): integer
                         #wrong + 1
                     ] = describe(case, args) .. " folds to " .. shown(results[1]) .. ", and is " .. shown(ran[2])
                 end
-            elseif complete and ran[1] then
+            elseif complete and ran[1] and not overflowed(results) then
                 local why: any = results
                 wrong[
                     #wrong + 1
@@ -213,7 +219,7 @@ const WIDTHS: {
     uint32 = {0, 1, 2, 7, 31, 32, 33, 65537, 2147483647, 2147483648, 4294967294, 4294967295}
 }
 
-function M.integerOperatorsAnswerAsAtRunTime(): nil
+local function integerOperators(): nil
     for _, kind in ipairs({"int32", "integer", "uint32"}) do
         local cases = operatorCases(kind, WIDTHS[kind] as {any}, {ARITHMETIC, BITWISE, COMPARISON})
         cases[
@@ -234,6 +240,17 @@ function M.integerOperatorsAnswerAsAtRunTime(): nil
         }
         assert(agree("foldwidth" .. kind, cases, true) > 0, kind .. " folds")
     end
+end
+
+function M.integerOperatorsAnswerAsAtRunTime(): nil
+    integerOperators()
+end
+
+function M.integerOperatorsAnswerAsTypedCodeDoes(): nil
+    executable.useTyped(true)
+    local ok, why = pcall(integerOperators)
+    executable.useTyped(false)
+    assert(ok, tostring(why))
 end
 
 local function floats(): {any}

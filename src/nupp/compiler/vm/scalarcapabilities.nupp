@@ -10,7 +10,9 @@ export function vectors(call: any): boolean
     local definition = callee and callee.token and callee.token.definition
     local identity = callee and (callee.exactCallExport or definition and definition.exactCallExport)
 
-    return identity ~= nil and apiidentity.canonical(identity.module) == "simd" and identity.member == "vectors"
+    return identity ~= nil
+        and apiidentity.canonical(apiidentity.exporting(identity)) == "simd"
+        and identity.member == "vectors"
 end
 
 -- A scalar core keeps the call and its arguments, but cannot enter the
