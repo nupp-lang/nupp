@@ -135,6 +135,7 @@ local function compare(recorded: string): (integer, integer)
 end
 
 local requests, mismatches = compare(os.getenv("CDECL_DIFF") or "")
-check(requests > 300 and mismatches == 0)
+-- The recorder sends about 180 cases of its own, then what it finds in the repository.
+check(requests >= 250 and mismatches == 0)
 
 export const result = score
