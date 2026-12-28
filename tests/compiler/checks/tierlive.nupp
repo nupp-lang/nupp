@@ -660,7 +660,7 @@ local function placed(live: Live, made: Function): (any, any)
         scope = context.SERVICE_SCOPE,
         layout = layout,
         entry = made.entry,
-        resumes = made.resumes,
+        resumes = lower.reachedOf(made.graph, made.resumes),
         failures = made.failures
     }
     local graph = lower.run(made.graph, place)

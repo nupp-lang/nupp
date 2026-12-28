@@ -34,6 +34,7 @@ test of it.
 ]]
 
 const flat = require("nupp.compiler.vm.graphflat")
+const flows = require("nupp.core.optimize.flow")
 const staged = require("nupp.core.optimize.builder")
 local context = require("nupp.runtime.core.context")
 const {type Graph} = require("nupp.compiler.vm.graphflat")
@@ -71,7 +72,7 @@ export type Place = {
     entry: integer,
 
     --- By block a dispatch comes back to, the byte of the instruction it comes
-    --- back at (nupp.core.optimize.construct's `resumes`).
+    --- back at (nupp.core.optimize.construct's `resumes`, and `reachedOf`).
     resumes: {[integer]: integer},
 
     --- By instruction whose guard's failures are counted, the address of the word
@@ -626,6 +627,21 @@ local function choose(l: Lowering, at: integer, entries: {integer}, first: integ
     flat.terminate(l.to, at, "branch", {emit(l, at, "NativeICmp", "boolean", pc, bound, "<=")}, {low, high}, 0)
     choose(l, low, entries, first, middle)
     choose(l, high, entries, middle + 1, last)
+end
+
+--- Those of `resumes`, by block of `g` the byte a dispatch comes back to it at, that
+--- something still reaches. A pass empties a block once it finds that nothing leaves
+--- for it, and the interpreter goes on by itself where there is no entry.
+export function reachedOf(g: Graph, resumes: {[integer]: integer}): {[integer]: integer}
+    local flow = flows.of(g)
+    local reached: {[integer]: integer} = {}
+    for at, byte in pairs(resumes) do
+        if flow.places[at] ~= 0 then
+            reached[at] = byte
+        end
+    end
+
+    return reached
 end
 
 --- The bytes of the instructions `place`'s function is entered at, in order:
