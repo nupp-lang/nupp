@@ -68,6 +68,14 @@ const X64_LEFT = 8
 
 const X64_JUMP = "\xe9"
 
+--- How far into the arena a call has its arguments past the sixth, after the return
+--- address (nupp.compiler.backend.x64.calls), and how many there may be: no function of
+--- the runtime takes more than eight. C reads them from the stack.
+export const X64_PASSED = 16
+
+export const X64_STACKED = 2
+const X64_CALLEE = X64_PASSED + X64_STACKED * WORD
+
 -- The same for arm64, where the code's return address is saved after the arena.
 const SCRATCH = 9
 const ARM64_FRAME = 20
@@ -93,8 +101,9 @@ const BACK = 2
 const BODY = 3
 
 local function x64Entries(address: integer, entries: {integer}, frameBytes: integer, windows: Windows): Entries
-    -- The call that came here left the stack 8 bytes past where a call wants it.
-    local room = frameBytes + -frameBytes % ALIGNMENT + WORD
+    -- The call that came here left the stack 8 bytes past where a call wants it. The
+    -- code writes what it calls the runtime with past its own words.
+    local room = frameBytes + -frameBytes % ALIGNMENT + X64_CALLEE + WORD
     local b = code.new()
     local offsets: {[integer]: integer} = {}
     for _, byte in ipairs(entries) do
@@ -128,13 +137,29 @@ local function x64Entries(address: integer, entries: {integer}, frameBytes: inte
     return {bytes = code.finish(b).bytes, offsets = offsets}
 end
 
+--- Writes a call of a C function, for the code of tier 2, with the arguments that go
+--- on the stack where C reads them. `call` answers the instruction, given how far into
+--- `b` it goes.
+export function x64Call(b: code.Buffer, call: function(integer): string): nil
+    const STACK = X64_STACKED * WORD
+    code.write(b, x64.memory(64, "\x8d", RSP, RSP, -STACK))
+    for at = 0, STACK - WORD, WORD do
+        code.write(b, x64.memory(64, "\x8b", R10, X64_ARENA, X64_PASSED + at))
+        code.write(b, x64.memory(64, "\x89", R10, RSP, at))
+    end
+    code.write(b, call(b.size))
+    code.write(b, x64.memory(64, "\x8d", RSP, RSP, STACK))
+end
+
 --- x86-64 code that calls the C function at `target` for the code of tier 2, which
 --- jumps to it with its return address in the first word of the arena. A boolean
 --- comes back in one byte.
 export function callThrough(target: integer, boolean_: boolean): string
     local b = code.new()
     code.write(b, x64.moveImmediate(RAX, target))
-    code.write(b, x64.registers(32, "\xff", 2, RAX))
+    x64Call(b, function(_: integer): string
+        return x64.registers(32, "\xff", 2, RAX)
+    end)
     if boolean_ then
         code.write(b, "\x0f\xb6\xc0")
     end
