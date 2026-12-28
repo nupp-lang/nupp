@@ -69,7 +69,8 @@ const FLOATS: {string} = {"f32", "f64"}
 
 --- A number a program converts: how it writes it, whether it is negative, and its
 --- magnitude rounded toward zero. `outside` marks one with no integer in 64 bits,
---- whose low bits are 0, and `nan` one that is not a number.
+--- whose `magnitude` is the low 64 bits of it, or 0 where it has none, and `nan` one
+--- that is not a number.
 local record Sample
     text: string
     negative: boolean
@@ -123,7 +124,7 @@ const FLOAT_SAMPLES: {
     Sample(text = "9223372036854775808.0", negative = false, magnitude = 9223372036854775808ULL),
     Sample(text = "-9223372036854775808.0", negative = true, magnitude = 9223372036854775808ULL),
     Sample(text = "18446744073709551616.0", negative = false, magnitude = 0ULL, outside = true),
-    Sample(text = "-1e30", negative = true, magnitude = 0ULL, outside = true),
+    Sample(text = "-1181744542222018150400.0", negative = true, magnitude = 1152921504606846976ULL, outside = true),
     Sample(text = "math.huge", negative = false, magnitude = 0ULL, outside = true),
     Sample(text = "-math.huge", negative = true, magnitude = 0ULL, outside = true),
     Sample(text = "math.huge - math.huge", negative = false, magnitude = 0ULL, outside = true, nan = true),
@@ -161,7 +162,7 @@ end
 --- What converting `sample` to `width` answers in each form, as a program shows it.
 local function answers(width: Width, sample: Sample): string
     local bits = bitsOf(sample.negative, sample.magnitude)
-    local whole = tostring(low(width, sample.outside and 0 or bits))
+    local whole = tostring(low(width, bits))
     local fitting = holds(width, sample)
     local nearest = whole
     if sample.nan then
@@ -233,6 +234,11 @@ conformance.case(
             local source, expected = toIntegers(from, samples)
             gives(source, expected, "from " .. from)
         end
+        gives(
+            "local function wrap(x: f64): i64\n    return math.i64.wrap(x)\nend\nreturn `${wrap(-1e30)}`\n",
+            "-5076964154930102272",
+            "a float past 64 bits keeps its low ones"
+        )
     end,
     EDITION_TWO
 )
