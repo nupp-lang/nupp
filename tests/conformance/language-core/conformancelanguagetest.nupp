@@ -664,7 +664,9 @@ return total
             true
         )
         test.eq(counts["LISTGET.I64"], 1, "the element is read unboxed from the list")
-        test((counts["GETKEY.V"] or 0) <= 2, "the array's list and count are read once each")
+        -- What stands ahead of any program reads a name of its own.
+        local before = conformance.opcodes("return 1", true)["GETKEY.V"] or 0
+        test.eq((counts["GETKEY.V"] or 0) - before, 2, "the array's list and count are read once each")
     end,
     EDITION_TWO
 )
