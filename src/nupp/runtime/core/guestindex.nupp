@@ -90,6 +90,44 @@ local function started(ctx: voidptr, frame: voidptr, pc: voidptr, count: uint64,
     return CALLED
 end
 
+--- Calls metamethod `callee` with `left` and `right` for the instruction at `pc`: what
+--- it returns lands in slot `into`, as a boolean where `truth` is 1.
+export function called(
+    ctx: voidptr,
+    frame: voidptr,
+    pc: voidptr,
+    callee: uint64,
+    left: uint64,
+    right: uint64,
+    into: uint64,
+    truth: uint64
+): uint64
+    local _ = staged(frame, callee, left, right)
+
+    return started(ctx, frame, pc, 2ULL, into, truth)
+end
+
+--- Calls `route`, which a Set's metatable gives for Set operation `operation`
+--- (nupp.runtime.setoperations), with that operation and both operands.
+export function routed(
+    ctx: voidptr,
+    frame: voidptr,
+    pc: voidptr,
+    route: uint64,
+    operation: uint64,
+    left: uint64,
+    right: uint64,
+    into: uint64,
+    truth: uint64
+): uint64
+    local third = staged(frame, route, values.TAG_INTEGER | operation, left)
+    if third ~= 0ULL then
+        native.store64(native.pointer(third), 0, right)
+    end
+
+    return started(ctx, frame, pc, 3ULL, into, truth)
+end
+
 --- What table `subject` holds for `key` when its own fields say, else
 --- `MISSING`: for a key it lacks and has a metatable for, one that may name
 --- another key's field (a float), and anything that is no table.
@@ -337,9 +375,7 @@ export function equal(ctx: voidptr, frame: voidptr, pc: voidptr, left: uint64, r
             return values.FALSE
         end
 
-        local _ = staged(frame, structured, left, right)
-
-        return started(ctx, frame, pc, 2ULL, into, 1ULL)
+        return called(ctx, frame, pc, structured, left, right, into, 1ULL)
     end
     -- Two Sets are equal when they hold the same members, or as their metatable's
     -- route says, and two other tables when an __eq of theirs says so.
@@ -347,19 +383,12 @@ export function equal(ctx: voidptr, frame: voidptr, pc: voidptr, left: uint64, r
     if route == values.TRUE then
         return guestsetops.operate(ctx, setoperations.EQUAL, left, right)
     elseif route ~= values.NIL then
-        local third = staged(frame, route, values.TAG_INTEGER | setoperations.EQUAL, left)
-        if third ~= 0ULL then
-            native.store64(native.pointer(third), 0, right)
-        end
-
-        return started(ctx, frame, pc, 3ULL, into, 1ULL)
+        return routed(ctx, frame, pc, route, setoperations.EQUAL, left, right, into, 1ULL)
     end
     local callee = guestmeta.binaryMeta(ctx, guestmeta.META_EQ, left, right)
     if callee == 0ULL then
         return values.FALSE
     end
 
-    local _ = staged(frame, callee, left, right)
-
-    return started(ctx, frame, pc, 2ULL, into, 1ULL)
+    return called(ctx, frame, pc, callee, left, right, into, 1ULL)
 end

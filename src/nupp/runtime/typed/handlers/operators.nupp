@@ -1,0 +1,352 @@
+--[[
+Operators on values whose type is known only when the program runs. Each does what
+today's instruction it stands for does, and has its number.
+
+Numbers are answered here. Anything else is `nupp.runtime.core.guestoperators`', which
+may start a metamethod's call, staged in the frame's last four value slots, whose
+result lands where the instruction's would. The program then goes on in the
+metamethod's frame, and may suspend there.
+
+| Opcode | Operands |
+| --- | --- |
+| `ADD.V`, `SUB.V`, `MUL.V`, `MOD.V` | `a` defined as slot `b` and slot `c` under the operator |
+| `LT.V`, `LE.V` | `a` defined as whether slot `b` comes before slot `c`, or is equal to it for `LE.V` |
+| `LEN.V` | `a` defined as the length of slot `b` |
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+const ops = require("nupp.runtime.core.guestops")
+const access = require("nupp.runtime.core.frameaccess")
+const guestarith = require("nupp.runtime.core.guestarith")
+const guestindex = require("nupp.runtime.core.guestindex")
+const guestmeta = require("nupp.runtime.core.guestmeta")
+const guestoperators = require("nupp.runtime.core.guestoperators")
+local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+
+--- Value slot `a` holding the sum of slots `b` and `c`.
+export const ADD = declare.family({
+    name = "ADD",
+    types = {"V"},
+    operands = {a = "out v", b = "v", c = "v"},
+    allocates = true,
+    suspends = true
+})
+
+--- Value slot `a` holding slot `b` less slot `c`.
+export const SUB = declare.family({
+    name = "SUB",
+    types = {"V"},
+    operands = {a = "out v", b = "v", c = "v"},
+    allocates = true,
+    suspends = true
+})
+
+--- Value slot `a` holding the product of slots `b` and `c`.
+export const MUL = declare.family({
+    name = "MUL",
+    types = {"V"},
+    operands = {a = "out v", b = "v", c = "v"},
+    allocates = true,
+    suspends = true
+})
+
+--- Value slot `a` holding the remainder of slot `b` by slot `c`.
+export const MOD = declare.family({
+    name = "MOD",
+    types = {"V"},
+    operands = {a = "out v", b = "v", c = "v"},
+    allocates = true,
+    suspends = true
+})
+
+--- Value slot `a` holding whether slot `b` comes before slot `c`.
+export const LT = declare.family({
+    name = "LT",
+    types = {"V"},
+    operands = {a = "out v", b = "v", c = "v"},
+    allocates = true,
+    suspends = true
+})
+
+--- Value slot `a` holding whether slot `b` comes before slot `c` or is equal to it.
+export const LE = declare.family({
+    name = "LE",
+    types = {"V"},
+    operands = {a = "out v", b = "v", c = "v"},
+    allocates = true,
+    suspends = true
+})
+
+--- Value slot `a` holding the length of slot `b`.
+export const LEN = declare.family({
+    name = "LEN",
+    types = {"V"},
+    operands = {a = "out v", b = "v"},
+    allocates = true,
+    suspends = true
+})
+
+export function addV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local left = slots.readValue(frame, regs, fieldB(pc))
+    local right = slots.readValue(frame, regs, fieldC(pc))
+    local result = guestarith.arithmetic(guestarith.ADD, left, right)
+    if result == values.NIL or result == values.TRUE or result == values.FALSE then
+        result = guestoperators.arithmetic(
+            ctx,
+            frame,
+            pc,
+            guestarith.ADD,
+            guestmeta.META_ADD,
+            result,
+            left,
+            right,
+            native.word(fieldA(pc))
+        )
+    end
+    if result == guestindex.FAILED then
+        return native.fail()
+    elseif result == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+    slots.writeValue(frame, regs, fieldA(pc), result)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function subV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local left = slots.readValue(frame, regs, fieldB(pc))
+    local right = slots.readValue(frame, regs, fieldC(pc))
+    local result = guestarith.arithmetic(guestarith.SUB, left, right)
+    if result == values.NIL or result == values.TRUE or result == values.FALSE then
+        result = guestoperators.arithmetic(
+            ctx,
+            frame,
+            pc,
+            guestarith.SUB,
+            guestmeta.META_SUB,
+            result,
+            left,
+            right,
+            native.word(fieldA(pc))
+        )
+    end
+    if result == guestindex.FAILED then
+        return native.fail()
+    elseif result == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+    slots.writeValue(frame, regs, fieldA(pc), result)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function mulV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local left = slots.readValue(frame, regs, fieldB(pc))
+    local right = slots.readValue(frame, regs, fieldC(pc))
+    local result = guestarith.arithmetic(guestarith.MUL, left, right)
+    if result == values.NIL or result == values.TRUE or result == values.FALSE then
+        result = guestoperators.arithmetic(
+            ctx,
+            frame,
+            pc,
+            guestarith.MUL,
+            guestmeta.META_MUL,
+            result,
+            left,
+            right,
+            native.word(fieldA(pc))
+        )
+    end
+    if result == guestindex.FAILED then
+        return native.fail()
+    elseif result == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+    slots.writeValue(frame, regs, fieldA(pc), result)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function modV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local left = slots.readValue(frame, regs, fieldB(pc))
+    local right = slots.readValue(frame, regs, fieldC(pc))
+    local result = guestarith.arithmetic(guestarith.MOD, left, right)
+    if result == values.NIL or result == values.TRUE or result == values.FALSE then
+        result = guestoperators.arithmetic(
+            ctx,
+            frame,
+            pc,
+            guestarith.MOD,
+            guestmeta.META_MOD,
+            result,
+            left,
+            right,
+            native.word(fieldA(pc))
+        )
+    end
+    if result == guestindex.FAILED then
+        return native.fail()
+    elseif result == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+    slots.writeValue(frame, regs, fieldA(pc), result)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function ltV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local left = slots.readValue(frame, regs, fieldB(pc))
+    local right = slots.readValue(frame, regs, fieldC(pc))
+    local order = guestarith.compare(false, left, right)
+    local result = native.chooseWord(order == 1ULL, values.TRUE, values.FALSE)
+    if order > 1ULL then
+        result = guestoperators.order(ctx, frame, pc, false, left, right, native.word(fieldA(pc)))
+    end
+    if result == guestindex.FAILED then
+        return native.fail()
+    elseif result == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+    slots.writeValue(frame, regs, fieldA(pc), result)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function leV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local left = slots.readValue(frame, regs, fieldB(pc))
+    local right = slots.readValue(frame, regs, fieldC(pc))
+    local order = guestarith.compare(true, left, right)
+    local result = native.chooseWord(order == 1ULL, values.TRUE, values.FALSE)
+    if order > 1ULL then
+        result = guestoperators.order(ctx, frame, pc, true, left, right, native.word(fieldA(pc)))
+    end
+    if result == guestindex.FAILED then
+        return native.fail()
+    elseif result == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+    slots.writeValue(frame, regs, fieldA(pc), result)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function lenV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local value = slots.readValue(frame, regs, fieldB(pc))
+    local result = guestoperators.length(ctx, frame, pc, value, native.word(fieldA(pc)))
+    if result == guestindex.FAILED then
+        return native.fail()
+    elseif result == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+    slots.writeValue(frame, regs, fieldA(pc), result)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

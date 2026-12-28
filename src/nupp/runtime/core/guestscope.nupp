@@ -924,6 +924,16 @@ export function capturelessClosure(ctx: voidptr, target: uint64): uint64
     end
 end
 
+--- A new cell holding `value`.
+export function collectedCell(ctx: voidptr, value: uint64): uint64
+    local header = allocate(ctx, heap.KIND_CELL, 1ULL)
+    local body = native.load64(native.pointer(header), native.fieldOffset<heap.Header>("auxPtr"))
+    native.store64(native.pointer(body), 0, value)
+    initialized(ctx, header)
+
+    return values.TAG_OBJ | header
+end
+
 -- What a library call answers: its first result alone, every result in a
 -- fresh pack, or every result in the scope's one result pack, which the
 -- instructions reading them take at once (corelibrary `fills`).

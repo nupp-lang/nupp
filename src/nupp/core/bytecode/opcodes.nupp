@@ -34,6 +34,86 @@ export const LIST: {
     Opcode
 } = {
     {
+        name = "ADD.V",
+        constant = "ADD_V",
+        number = 3,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "v", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SUB.V",
+        constant = "SUB_V",
+        number = 4,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "v", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "MUL.V",
+        constant = "MUL_V",
+        number = 5,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "v", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LT.V",
+        constant = "LT_V",
+        number = 6,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "v", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LE.V",
+        constant = "LE_V",
+        number = 7,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "v", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = ""
+    },
+    {
         name = "ENTER",
         constant = "ENTER",
         number = 12,
@@ -339,6 +419,22 @@ export const LIST: {
         },
         allocates = true,
         suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "MOD.V",
+        constant = "MOD_V",
+        number = 32,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "v", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = true,
+        suspends = true,
         role = "plain",
         pool = ""
     },
@@ -684,6 +780,18 @@ export const LIST: {
             {class = "i", mode = "use", offset = 2, bytes = 1}
         },
         allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "NEWTABLE.GC",
+        constant = "NEWTABLE_GC",
+        number = 58,
+        extended = false,
+        flow = "next",
+        fields = {{class = "v", mode = "def", offset = 1, bytes = 1}},
+        allocates = true,
         suspends = false,
         role = "plain",
         pool = ""
@@ -1041,6 +1149,21 @@ export const LIST: {
         pool = ""
     },
     {
+        name = "LEN.V",
+        constant = "LEN_V",
+        number = 88,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = true,
+        suspends = true,
+        role = "plain",
+        pool = ""
+    },
+    {
         name = "NEW.FRAME",
         constant = "NEW_FRAME",
         number = 98,
@@ -1073,6 +1196,38 @@ export const LIST: {
         suspends = false,
         role = "plain",
         pool = "type"
+    },
+    {
+        name = "NEWCLOSURE.GC",
+        constant = "NEWCLOSURE_GC",
+        number = 100,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "fn", mode = "use", offset = 8, bytes = 8}
+        },
+        allocates = true,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "NEWCELL.GC",
+        constant = "NEWCELL_GC",
+        number = 101,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = true,
+        suspends = false,
+        role = "plain",
+        pool = ""
     },
     {
         name = "NEW.OWNED",

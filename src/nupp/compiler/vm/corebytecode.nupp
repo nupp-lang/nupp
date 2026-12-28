@@ -179,10 +179,19 @@ local ids: {
 -- files under src/nupp/runtime/typed/handlers) take the ids the opcodes
 -- above leave free, each under its name (`ADD.I64`) with its generated
 -- fields as its recipe. Their fields name integer (`i`) and float (`f`)
--- registers as well as value ones.
+-- registers as well as value ones. One with the id of an opcode above is what
+-- handles that opcode: an instruction keeps the name above, which typed and
+-- untyped functions share.
 local typedIdsByName: {[string]: integer} = {}
+local shared: {[integer]: boolean} = {}
+for _, id in pairs(ids) do
+    shared[id] = true
+end
 for _, typed in ipairs(typedtable.LIST) do
     assert(not typed.extended, "an extended typed opcode has no 16-byte encoding")
+    if shared[typed.number] then
+        continue
+    end
     local fields: {any} = {}
     for index, field in ipairs(typed.fields) do
         fields[index] = {field.class, field.mode, field.offset, field.bytes}
