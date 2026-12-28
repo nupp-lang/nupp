@@ -1432,6 +1432,40 @@ function M.aDependentOfAHalfTypedCycleMemberReadsItsFinishedType(): nil
     scratch.remove(dir)
 end
 
+--- Asked first, `near` checks `far` before its own `Step` is known, so `far`'s
+--- parameter has no type yet. A session that lowers what it checks asks for each file
+--- once, so that one answer has to hold `near`'s call to the finished parameter.
+function M.aCyclesFirstMemberReadsTheFinishedTypesOfTheOthers(): nil
+    local dir = os.tmpname()
+    os.remove(dir)
+    assert(loader("nupp.compiler.fs").mkdir(dir))
+
+    local function write(path: string, text: string): nil
+        local file = assert(io.open(dir .. "/" .. path, "wb"))
+        file:write(text)
+        file:close()
+    end
+
+    write(
+        "near.nupp",
+        "local far = require(\"far\")\nexport type Step = integer\n"
+        .. "export function walk(): integer\n    return far.stride(\"one\") + 1\nend\n"
+    )
+    write(
+        "far.nupp",
+        "const {type Step} = require(\"near\")\n"
+        .. "export function stride(steps: Step): integer\n    return steps * 2\nend\n"
+    )
+
+    local inc = incremental.new(dir, {cache = false, settleCycles = true})
+    local near = inc.checkFile(dir .. "/near.nupp").diags
+    testAssert.eq(#near, 1, "the text given for a number is refused")
+    testAssert.eq(near[1].code, "NUPP2001", near[1].message)
+    testAssert.eq(#inc.checkFile(dir .. "/far.nupp").diags, 0, "the other member checks clean")
+
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
 --- Validating a memo brings each of its dependencies up to date, and a `require`
 --- cycle makes one of those lead back to the entry being validated. The re-entrant
 --- edge has to report what that entry last changed at rather than validating it
