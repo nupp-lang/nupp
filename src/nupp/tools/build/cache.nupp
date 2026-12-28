@@ -322,8 +322,10 @@ end
 
 -- Bumped whenever a recorded digest stops meaning what it meant, which discards the
 -- last version's state instead of comparing hex that was computed by a different
--- function. Version 2 is where the cache keys moved off SHA-256.
-local STATE_VERSION: integer = 6
+-- function. Version 2 is where the cache keys moved off SHA-256. Version 7 is where
+-- the interface digest took in every kind of type: a state from before it may hold
+-- checks that an edit should have dropped.
+local STATE_VERSION: integer = 7
 
 export function emptyState(): State
     return {version = STATE_VERSION, modules = {}, dependencies = {}, outputs = {}, targets = {}} as State
