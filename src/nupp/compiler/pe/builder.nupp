@@ -619,7 +619,12 @@ export function safepoint(s: any, info: any, vars: {integer}): nil
     end
 end
 
+-- A return a caller reads nothing of (`silent`) answers nil: its values are computed
+-- all the same.
 local function terminate(s: any, term: any): nil
+    if s.silent and term.kind == "return" and term.value ~= nil and not (term.values ~= nil and #term.values == 0) then
+        term.value, term.values, term.spread = emit(s, "Nil", {}), nil, nil
+    end
     term.pos = term.pos or s.pos
     term.frame = s.frame
     s.g.blocks[open(s)].term = term

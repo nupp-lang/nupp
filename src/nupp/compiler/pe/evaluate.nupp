@@ -42,6 +42,7 @@ local namedarguments = require("nupp.compiler.vm.namedarguments")
 local numeric = require("nupp.compiler.pe.numeric")
 local policy = require("nupp.compiler.pe.policy")
 local taggedstatements = require("nupp.compiler.vm.taggedstatements")
+local taggedvalues = require("nupp.compiler.vm.taggedvalues")
 local types = require("nupp.compiler.types")
 local debugsource = require("nupp.compiler.vm.debugsource")
 local variablerows = require("nupp.compiler.vm.variablerows")
@@ -4837,6 +4838,7 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
             writes[#writes + 1] = {variable = variable, binding = binding, block = block, at = at}
         end or nil
     })
+    b.silent = initializing and taggedvalues.answersNothing(p, owner.id)
     ev.b, rolled.builder = b, b
     ev.ctx = guest.context(ev, p, owner, function(node: any): integer
         return operand(ev, node)
