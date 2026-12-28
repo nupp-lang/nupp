@@ -111,6 +111,9 @@ local function openContext(init: any): any
     local context = {
         declared = declared,
         assigned = {} as {[string]: boolean},
+        -- What earlier requests assigned. This worker holds all their checks read, so
+        -- it may check one again when a member of its cycle has moved since.
+        checked = {} as {[string]: boolean},
         nominals = {},
         interfaceArenas = {},
         interfaceOrigins = {},
@@ -139,7 +142,8 @@ local function openContext(init: any): any
         local support = context.coreProgram ~= nil
             and (context.coreProgram.savedInitializers or context.coreProgram.discovery)
             and context.checkingSupport
-        if context.declared[normalized] and not context.assigned[normalized] and not support then
+        local held = context.assigned[normalized] or context.checked[normalized]
+        if context.declared[normalized] and not held and not support then
             context.checkedOutside = normalized
             if os.getenv("NUPP_PARALLEL_CHECK_TRACE") ~= nil and context.session ~= nil then
                 traceMoved(context.session.inc.q, path)
@@ -516,6 +520,12 @@ local function checkBatch(request: any): any
         assigned[normalize(source.path)] = true
     end
     context.assigned = assigned
+    -- A cold lane lowers the bodies it checked first, so those are not replaced.
+    if context.coreProgram == nil then
+        for path in pairs(assigned) do
+            context.checked[path] = true
+        end
+    end
     context.checkedOutside = nil
     local session = context.session
     local reusedParses = session.inc.reusedParses()

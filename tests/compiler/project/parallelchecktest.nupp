@@ -1277,20 +1277,8 @@ function M.aReaderOfASettledCycleChecksNoneOfIt(): nil
     testAssert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
     testAssert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
 
-    -- Which bodies' checks are kept inside a cycle follows the order it was checked
-    -- in. What its readers see does not.
-    local function interfaces(records: string): string
-        local found: {string} = {}
-        for hash in records:gmatch("\"interfaceHash\"=(\"%x+\")") do
-            found[#found + 1] = hash
-        end
-        assert(#found > 16, "the records name their interfaces")
-
-        return table.concat(found, " ")
-    end
-
     testAssert.eq(stable(report.diagnostics), stable(serialReport.diagnostics), "diagnostics")
-    testAssert.eq(interfaces(state), interfaces(serialState), "interfaces")
+    testAssert.eq(state, serialState, "records")
 
     assert(os.remove(directory, true))
 end
