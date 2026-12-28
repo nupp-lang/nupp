@@ -166,7 +166,7 @@ local function place(
         scope = context.SERVICE_SCOPE,
         layout = layoutOf(kit),
         entry = built.entry,
-        resumes = built.resumes,
+        resumes = lower.reachedOf(built.graph, built.resumes),
         failures = failures
     }
     local graph = lower.run(built.graph, where)
