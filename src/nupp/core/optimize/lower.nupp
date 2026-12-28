@@ -18,6 +18,8 @@ Published code has no record of its own (nupp.core.optimize.entries). It is ente
 as stitched code is, with the address of its caller's `stitchedexit` for its first
 argument and the `pc` in that record, and leaves in the record where the function
 goes on. The runtime finds the code or handler for that. A failure leaves no `pc`.
+A function has thousands of ways out that write the same record, so they share the
+blocks that do.
 
 Code made ahead of time (nupp.core.native.compile) is entered like published
 code, but its entry leaves the byte of the instruction in place of the `pc`.
@@ -32,6 +34,7 @@ test of it.
 ]]
 
 const flat = require("nupp.compiler.vm.graphflat")
+const flows = require("nupp.core.optimize.flow")
 const staged = require("nupp.core.optimize.builder")
 local context = require("nupp.runtime.core.context")
 const {type Graph} = require("nupp.compiler.vm.graphflat")
@@ -69,7 +72,7 @@ export type Place = {
     entry: integer,
 
     --- By block a dispatch comes back to, the byte of the instruction it comes
-    --- back at (nupp.core.optimize.construct's `resumes`).
+    --- back at (nupp.core.optimize.construct's `resumes`, and `reachedOf`).
     resumes: {[integer]: integer},
 
     --- By instruction whose guard's failures are counted, the address of the word
@@ -116,7 +119,12 @@ local type Lowering = {
 
     -- By value, whether its place in the first is behind, and by instruction.
     made: {[integer]: boolean},
-    read: {[integer]: boolean}
+    read: {[integer]: boolean},
+
+    -- The blocks of the made graph that end published code, by what they do (`shared`),
+    -- and the one it fails in, or 0.
+    ways: {[string]: integer},
+    failure: integer
 }
 
 local function loweredKind(kind: string): string
@@ -204,16 +212,65 @@ local function handlerOf(l: Lowering, at: integer, byte: integer?, pc: integer, 
     return load(l, at, "uint64", handlers, slot, WORD)
 end
 
--- Fills the exit record in block `at` with the ABI's six arguments, `passed`,
--- the first of which is the address of `byte` of this function where that is
--- known.
-local function exit(l: Lowering, at: integer, byte: integer?, passed: {integer}): nil
+-- The block that leaves published code with the ABI's arguments, which it takes in
+-- order but for the context. The first is an address, or the byte of an instruction
+-- when `byByte` says so. `failed` is whether it leaves for a guard.
+local function shared(l: Lowering, byByte: boolean, failed: boolean): integer
+    local name = (byByte and "byte" or "address") .. (failed and " failed" or "")
+    local known = l.ways[name]
+    if known ~= nil then
+        return known
+    end
+    local at = flat.block(l.to)
+    l.ways[name] = at
+    local taken: {integer} = {}
+    for index, offset in ipairs(LEFT) do
+        if offset >= 0 then
+            taken[index] = flat.parameter(l.to, at, "uint64")
+        end
+    end
+    if byByte then
+        local start = load(l, at, "uint64", FRAME, word(l, at, l.place.layout(FRAME_CODE)), WORD)
+        taken[PC] = emit(l, at, "IAdd", "uint64", start, taken[PC])
+    end
+    for index, offset in ipairs(LEFT) do
+        if offset >= 0 then
+            store(l, at, PC, offset, taken[index])
+        end
+    end
+    if failed then
+        store(l, at, PC, LEFT_FAILED, emit(l, at, "NativeConstant", "uint64", 1))
+    end
+    flat.terminate(l.to, at, "fail", {}, {}, 0)
+
+    return at
+end
+
+-- Ends block `at` by leaving with the ABI's six arguments, `passed`, the first of
+-- which is the address of `byte` of this function where that is known. `failed` is
+-- whether it leaves for a guard.
+local function exit(
+    l: Lowering,
+    at: integer,
+    byte: integer?,
+    passed: {integer},
+    failed: boolean,
+    position: integer
+): nil
     local record = l.place.exits
     if record == nil then
+        local code = l.place.code
+        local sent: {integer} = {}
         for index, offset in ipairs(LEFT) do
-            if offset >= 0 then
-                store(l, at, PC, offset, emit(l, at, "NativeAddress", "uint64", passed[index]))
+            if index == PC and byte ~= nil then
+                sent[#sent + 1] = emit(l, at, "NativeConstant", "uint64", (code or 0) + (byte as integer))
+            elseif offset >= 0 then
+                sent[#sent + 1] = emit(l, at, "NativeAddress", "uint64", passed[index])
             end
+        end
+        flat.terminate(l.to, at, "jump", {}, {shared(l, byte ~= nil and code == nil, failed)}, position)
+        for _, value in ipairs(sent) do
+            flat.carry(l.to, flat.edgeOf(l.to, at, 1), value)
         end
         return
     end
@@ -222,6 +279,7 @@ local function exit(l: Lowering, at: integer, byte: integer?, passed: {integer})
     for index = 1, flat.RESUMED do
         store(l, at, exits, (index - 1) * WORD, emit(l, at, "NativeAddress", "uint64", passed[index]))
     end
+    flat.terminate(l.to, at, "fail", {}, {}, position)
 end
 
 -- Ends block `at` where the function failed: it goes on nowhere.
@@ -230,6 +288,16 @@ local function fail(l: Lowering, at: integer, position: integer): nil
         store(l, at, PC, LEFT[PC], emit(l, at, "NativeConstant", "uint64", 0))
     end
     flat.terminate(l.to, at, "fail", {}, {}, position)
+end
+
+-- The block a runtime call that fails goes to.
+local function failure(l: Lowering): integer
+    if l.failure == 0 then
+        l.failure = flat.block(l.to)
+        fail(l, l.failure, 0)
+    end
+
+    return l.failure
 end
 
 -- Leaves with the six values a `leave` of the read graph's block `from`
@@ -241,7 +309,7 @@ local function leave(l: Lowering, from: integer, at: integer): nil
     for index = 1, flat.RESUMED do
         passed[index] = l.values[g.arguments[start + index - 1] as integer]
     end
-    exit(l, at, codeByte(g, g.arguments[start] as integer), passed)
+    exit(l, at, codeByte(g, g.arguments[start] as integer), passed, false, g.terminatorPositions[from])
 end
 
 -- Instruction `id` of the read graph with its operands renamed, at the end of
@@ -360,10 +428,7 @@ local function runtimeCall(l: Lowering, at: integer, id: integer, last: {[intege
         l.made[g.results[id]] = true
     end
 
-    local failed = flat.block(l.to)
-    fail(l, failed, g.positions[id])
-
-    return goOn(l, at, id, emit(l, at, "NativeICmp", "boolean", problem, none, "=="), failed, last)
+    return goOn(l, at, id, emit(l, at, "NativeICmp", "boolean", problem, none, "=="), failure(l), last)
 end
 
 -- Guard `id` of the read graph at the end of block `at`: where it fails, a block
@@ -390,7 +455,10 @@ local function guard(l: Lowering, at: integer, id: integer, last: {[integer]: in
             held[index] = places[value] as integer
         end
     end
-    local arguments: {integer} = {instructionAt(l, failed, state.pc)}
+    local arguments: {integer} = {0}
+    if l.place.exits ~= nil then
+        arguments[PC] = instructionAt(l, failed, state.pc)
+    end
     for index = 2, flat.RESUMED do
         arguments[index] = held[index + 1]
     end
@@ -404,11 +472,7 @@ local function guard(l: Lowering, at: integer, id: integer, last: {[integer]: in
         local one = emit(l, failed, "NativeConstant", "uint64", 1)
         store(l, failed, count, 0, emit(l, failed, "IAdd", "uint64", before, one))
     end
-    exit(l, failed, state.pc, arguments)
-    if l.place.exits == nil then
-        store(l, failed, PC, LEFT_FAILED, emit(l, failed, "NativeConstant", "uint64", 1))
-    end
-    flat.terminate(l.to, failed, "fail", {}, {}, g.positions[id])
+    exit(l, failed, state.pc, arguments, true, g.positions[id])
     local after = goOn(l, at, id, l.values[flat.argument(g, id, 1) as integer], failed, last)
     for _, value in ipairs(passed) do
         flat.carry(l.to, flat.edgeOf(l.to, at, 2), value)
@@ -501,7 +565,6 @@ local function block(l: Lowering, from: integer): nil
     local position = g.terminatorPositions[from]
     if g.terminators[from] == "leave" then
         leave(l, from, at)
-        flat.terminate(l.to, at, "fail", {}, {}, position)
         return
     elseif g.terminators[from] == "fail" then
         fail(l, at, position)
@@ -566,6 +629,21 @@ local function choose(l: Lowering, at: integer, entries: {integer}, first: integ
     choose(l, high, entries, middle + 1, last)
 end
 
+--- Those of `resumes`, by block of `g` the byte a dispatch comes back to it at, that
+--- something still reaches. A pass empties a block once it finds that nothing leaves
+--- for it, and the interpreter goes on by itself where there is no entry.
+export function reachedOf(g: Graph, resumes: {[integer]: integer}): {[integer]: integer}
+    local flow = flows.of(g)
+    local reached: {[integer]: integer} = {}
+    for at, byte in pairs(resumes) do
+        if flow.places[at] ~= 0 then
+            reached[at] = byte
+        end
+    end
+
+    return reached
+end
+
 --- The bytes of the instructions `place`'s function is entered at, in order:
 --- the one its graph starts at, and each a dispatch comes back to.
 export function entriesOf(place: Place): {integer}
@@ -586,7 +664,17 @@ end
 --- for the code at `place`. `g` is not changed.
 export function run(g: Graph, place: Place): Graph
     local to = flat.new(staged.ABI, g.result)
-    local l: Lowering = {from = g, to = to, place = place, values = {}, blocks = {}, made = {}, read = {}}
+    local l: Lowering = {
+        from = g,
+        to = to,
+        place = place,
+        values = {},
+        blocks = {},
+        made = {},
+        read = {},
+        ways = {},
+        failure = 0
+    }
     for id = 1, g.parameterCount do
         l.values[id] = id
     end

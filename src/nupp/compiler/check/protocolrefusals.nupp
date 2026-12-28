@@ -46,9 +46,24 @@ local SUFFIXED: {
 
 local isToken = cst.isToken
 
+-- The first token `node` was written with, or its last: one the checker has rewritten
+-- holds tokens of its own.
+local function edge(node: any, last: boolean): any
+    local at = node
+    while at and not isToken(at) do
+        if last then
+            at = at.writtenLast or at[#at]
+        else
+            at = at.writtenFirst or at[1]
+        end
+    end
+
+    return at
+end
+
 --- Where `node` starts in the source, and how long it is.
 local function extent(node: any): (integer, integer)
-    local first: any, last: any = cst.firstToken(node), cst.lastToken(node)
+    local first, last = edge(node, false), edge(node, true)
 
     return first.offset, (last.offset + #last.text - first.offset) as integer
 end

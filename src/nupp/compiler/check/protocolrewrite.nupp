@@ -142,7 +142,7 @@ local function hold(c: state.Checker, node: any, name: string, stats: {any}, ass
     node.readInPlace = true
     stats[#stats + 1] = localStatement(at, name, node)
 
-    return nameNode(at, name)
+    return syntax.standIn(c.view, at, name, node)
 end
 
 --- The children a held expression's nodes name.
@@ -246,6 +246,8 @@ local function listOf(c: state.Checker, at: any, receiver: any): any
         local name = itemsName(definition)
         local held = c.lookupEntry(name)
         if held ~= nil and held.functionDepth == c.functionDepth then
+            -- `receiver` leaves the tree here, and still says which array was written.
+            c.markToken(receiver.token, definition, (entry as any).t)
             return nameNode(at, name)
         end
     end
@@ -382,7 +384,7 @@ end
 local function storeElement(c: state.Checker, stat: any, target: any, value: any): nil
     local at = firstToken(c.view, target)
     local calm = editioncollections.calm(value)
-    local stored = calm and value or nameNode(at, VALUE)
+    local stored = calm and value or syntax.standIn(c.view, at, VALUE, value)
     local place = elementOf(c, at, target.obj, target.expr)
     place.editionElement = {obj = target.obj, expr = target.expr}
     local made: any = {place, tokenAt(at, "=", "="), stored, kind = "assignStmt", targets = {place}, exprs = {stored}}
@@ -391,6 +393,20 @@ local function storeElement(c: state.Checker, stat: any, target: any, value: any
     else
         becomeBlock(c.view, stat, at, {localStatement(at, VALUE, value), made})
     end
+end
+
+-- The type `target` takes, for a table written as its value, or nil where it isn't
+-- known.
+local function takenBy(c: state.Checker, target: any): T.Type?
+    local taken: any
+    if storesByMethod(c, target) then
+        local store: any = methodOf(c.refType(target.obj) or repeated.peek(c, target.obj), "__newindex")
+        taken = store.tag == "func" and store.params[3] or nil
+    else
+        taken = repeated.peek(c, target)
+    end
+
+    return taken ~= nil and taken ~= T.any and taken ~= T.nil_ and taken or nil
 end
 
 --- Rewrites an assignment with a target that stores through `__newindex`, and
@@ -454,8 +470,20 @@ export function assign(c: state.Checker, stat: any): boolean
         places[index] = place
     end
     local names: {any} = {}
-    local held: any = {kind = "localStmt", isConst = true, names = names, types = {}, exprs = values}
-    for index in ipairs(targets) do
+    -- A table takes its type from where it goes, which the locals stand between.
+    local wanted: {[integer]: T.Type?} = {}
+    local held: any = {
+        kind = "localStmt",
+        isConst = true,
+        names = names,
+        types = {},
+        exprs = values,
+        wantedTypes = wanted
+    }
+    for index, target in ipairs(targets) do
+        if values[index] ~= nil and values[index].kind == "tableExpr" then
+            wanted[index] = takenBy(c, target)
+        end
         names[index] = tokenAt(at, "name", VALUE .. tostring(index))
         held[#held + 1] = names[index]
     end
@@ -464,7 +492,10 @@ export function assign(c: state.Checker, stat: any): boolean
     end
     stats[#stats + 1] = held
     for index, place in ipairs(places) do
-        local value = nameNode(at, VALUE .. tostring(index))
+        local name, source = VALUE .. tostring(index), values[index]
+        -- The last value may give several, and a conversion of it keeps one.
+        local alone = source ~= nil and (index < #values or #values == #targets)
+        local value = alone and syntax.standIn(c.view, at, name, source) or syntax.unwritten(nameNode(at, name))
         stats[
             #stats + 1
         ] = {place, tokenAt(at, "=", "="), value, kind = "assignStmt", targets = {place}, exprs = {value}}
@@ -504,9 +535,10 @@ export function compound(c: state.Checker, stat: any): boolean
     local stats: {any} = {}
     local receiver = hold(c, target.obj, RECEIVER, stats, {})
     local key = hold(c, target.expr, KEY, stats, {})
-    local current = bracket(at, receiver, key)
+    local current = syntax.unwritten(bracket(at, receiver, key))
     local operation: any = syntax.binop(current, stat.op.kind:sub(1, -2), stat.value, stat.op)
     operation.written = true
+    syntax.unwritten(operation)
     local place = bracket(at, again(receiver), again(key))
     stats[
         #stats + 1
@@ -627,8 +659,9 @@ export function expanded(c: state.Checker, stat: any): nil
             editionShifted = target.editionShifted
         }
     end
-    local operation: any = syntax.binop(again(place), stat.op.kind:sub(1, -2), stat.value, stat.op)
+    local operation: any = syntax.binop(syntax.unwritten(again(place)), stat.op.kind:sub(1, -2), stat.value, stat.op)
     operation.written = true
+    syntax.unwritten(operation)
     stats[
         #stats + 1
     ] = {place, tokenAt(at, "=", "="), operation, kind = "assignStmt", targets = {place}, exprs = {operation}}

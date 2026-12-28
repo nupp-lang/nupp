@@ -96,10 +96,10 @@ export function compileTime(c: state.Checker): boolean
 end
 
 --- What the type `node`, an edition 2 file's `{T}` or `{[K]: V}` of `arguments`, means:
---- the type its fix writes. Nil in an edition 1 file, and in code that runs as the
---- program compiles.
+--- the type its fix writes. Nil in an edition 1 file, in code that runs as the
+--- program compiles, and for a record's array part.
 export function written(c: state.Checker, node: any, arguments: {T.Type}): T.Type?
-    if c.edition ~= 2 or compileTime(c) then
+    if c.edition ~= 2 or node.arrayPart or compileTime(c) then
         return nil
     end
     local name = #arguments == 1 and ARRAY or MAP
