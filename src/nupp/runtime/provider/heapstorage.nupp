@@ -65,8 +65,13 @@ local function widthOf(code: integer): integer
     return widths[code]
 end
 
--- The block kind of a struct of `size` bytes.
+-- The block kind of a struct of `size` bytes. A larger size would set LIST_BLOCK's bit,
+-- and storage of that kind has another width.
 export function block(size: integer): integer
+    if size >= LIST_BLOCK then
+        error("a struct holds fewer than 536870912 bytes")
+    end
+
     return BLOCK + size
 end
 

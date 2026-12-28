@@ -683,4 +683,17 @@ return text
     )
 end
 
+-- Half a gigabyte is the bit that marks an array's storage, so a struct that large
+-- would be given storage of another width.
+function M.aStructIsSmallerThanTheBitAnArraysStorageSets(): nil
+    local storage: any = loader("nupp.runtime.provider.heapstorage")
+    test.eq(storage.block(536870911), 1610612735)
+    test.raises(
+        function(): any
+            return storage.block(536870912)
+        end,
+        "fewer than 536870912 bytes"
+    )
+end
+
 return M
