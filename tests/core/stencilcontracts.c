@@ -205,7 +205,7 @@ ABSENT(void, guestops_checkpoint, (void *ctx, void *frame, void *pc))
 ABSENT(void, guestops_failure, (void *ctx, uint64_t status))
 ABSENT(uint64_t, guestops_inlines,
        (void *ctx, uint64_t callee, uint64_t target, uint64_t body,
-        uint64_t count, uint64_t bytes, void *scope))
+        uint64_t count, uint64_t bytes))
 ABSENT(uint64_t, guestops_pooledString,
        (void *ctx, void *frame, uint64_t index, void *scope))
 ABSENT(uint64_t, guestops_prepareTyped,
