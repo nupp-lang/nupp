@@ -1,0 +1,144 @@
+#!/bin/sh
+# Keeps the runtime half of a self-build (scripts/core-self-build): the bridge, what is
+# shipped beside it and the facts the compiler half reads. A build whose sources, builder,
+# settings and tools are the ones a kept runtime was made from takes that one. Most edits
+# are to the compiler, which the runtime is not made from.
+#
+#   scripts/core-runtime-store key RUNTIME COMPILER    name the runtime this pair builds now
+#   scripts/core-runtime-store restore KEY DIRECTORY   put the kept one in DIRECTORY
+#   scripts/core-runtime-store keep KEY DIRECTORY      keep what DIRECTORY holds
+#
+# Each fails when it cannot, and the runtime is then built. NUPP_CORE_RUNTIME_STORE=0
+# turns it off, as `nupp fixpoint` does: its stages prove what a build makes.
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+# Bumped when what a kept runtime holds, or how it is named, changes.
+FORMAT=core-runtime/1
+
+[ "${NUPP_CORE_RUNTIME_STORE:-1}" != 0 ] || exit 1
+
+sha256() {
+    if command -v sha256sum > /dev/null 2>&1; then
+        sha256sum "$@"
+    else
+        shasum -a 256 "$@"
+    fi
+}
+
+# The sources: all of src but the compiler, its tools and its command line, which the
+# runtime requires no module of (tests/tools/packaging/coreruntimestoretest.nupp). The
+# builder brings those already compiled. A script reads the one compiler file named.
+sources() {
+    sh "$ROOT/scripts/shared-cache" digest "$ROOT" src vm native notices scripts nupp.lua package.nupp \
+        ':(exclude)src/nupp/compiler' ':(exclude)src/nupp/core' ':(exclude)src/nupp/tools' ':(exclude)src/nupp/cli' &&
+        sh "$ROOT/scripts/shared-cache" digest "$ROOT" src/nupp/compiler/project/builtins.nupp
+}
+
+# Every setting of ours by name and value, but those that only say where to work, how
+# many at once or what to print. One added to the build counts until it is listed here.
+settings() {
+    for name in $(env | sed -n 's/^\(NUPP_[A-Za-z0-9_]*\)=.*/\1/p' | LC_ALL=C sort -u); do
+        case "$name" in
+            NUPP_CORE_RUNTIME | NUPP_CORE_COMPILER | NUPP_CORE_RUNTIME_FACTS | NUPP_CORE_RUNTIME_DONE) continue ;;
+            NUPP_CORE_BUILD_JOBS | NUPP_CORE_FEWER_JOBS | NUPP_NATIVE_JOBS | NUPP_CHECK_JOBS) continue ;;
+            NUPP_CACHE_HOME | NUPP_CACHE_LIMIT_MB | NUPP_CACHE_KEEP_SECONDS | NUPP_CORE_CLI_STORE) continue ;;
+            NUPP_CORE_AUTO_REBUILD | NUPP_CORE_SECOND_STAGE | NUPP_CORE_FALLBACK | NUPP_CORE_BRIDGE_DIR) continue ;;
+            NUPP_CORE_DISCOVERY_PROBE | NUPP_CORE_SHELL | NUPP_LUAROCKS | NUPP_HOST_OFFLINE) continue ;;
+            NUPP_CORE_RUNTIME_STORE | NUPP_PARALLEL_CHECK_TRACE | NUPP_COMPILE_CACHE_TRACE) continue ;;
+            # The native code of an image, a file this does not read.
+            NUPP_CORE_NATIVE_CODE) return 1 ;;
+        esac
+        eval "value=\$$name"
+        printf '%s %s=%s\n' "${#value}" "$name" "$value"
+    done
+    for name in CC CXX CFLAGS CXXFLAGS CPPFLAGS LDFLAGS CPATH C_INCLUDE_PATH LIBRARY_PATH LD_RUN_PATH \
+        SDKROOT DEVELOPER_DIR MACOSX_DEPLOYMENT_TARGET SOURCE_DATE_EPOCH INCLUDE LIB \
+        VCToolsInstallDir VCToolsVersion WindowsSdkDir WindowsSDKVersion VSCMD_ARG_TGT_ARCH; do
+        eval "value=\${$name-}"
+        printf '%s %s=%s\n' "${#value}" "$name" "$value"
+    done
+}
+
+# The compilers and linkers a bridge is made with, by where they are and what they say
+# they are, and the host's own objects that are linked into it.
+tools() {
+    sh "$ROOT/scripts/host-machine" || return 1
+    case "$(uname)" in
+        Darwin)
+            sdk=${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)} || return 1
+            printf '%s\n' "$sdk"
+            sha256 < "$sdk/SDKSettings.json" || return 1
+            compiler=${NUPP_CC:-$(xcrun --sdk macosx --find clang)} || return 1
+            linker=$(xcrun --sdk macosx --find ld) || return 1
+            "$linker" -v 2>&1 || return 1
+            set -- "$compiler"
+            ;;
+        *) set -- "${NUPP_CC:-clang}" clang cc cl ld.lld ;;
+    esac
+    for tool in "$@"; do
+        found=$(command -v "$tool") || continue
+        printf '%s\n' "$found"
+        # cl prints its version for any arguments, and fails.
+        "$found" --version 2>&1 || true
+    done
+    [ "$(uname)" = Linux ] || return 0
+    for object in crt1.o Scrt1.o crti.o crtn.o crtbeginS.o crtendS.o libgcc.a libstdc++.a libc_nonshared.a libc.so.6 libm.so.6; do
+        found=$("${NUPP_CC:-clang}" -print-file-name="$object" 2> /dev/null) || continue
+        [ ! -f "$found" ] || sha256 < "$found"
+    done
+}
+
+key() {
+    named=$(
+        printf '%s\n%s\n' "$FORMAT" "$ROOT"
+        [ -r "$1" ] && [ -r "$2" ] && cat "$1" "$2" | sha256 && sources && settings && tools
+    ) || return 1
+    printf '%s\n' "$named" | sha256 | cut -c 1-64
+}
+
+STORE=$(sh "$ROOT/scripts/shared-cache" home)/runtimes
+
+# One file holds the whole entry, so a sweep takes all of it or none, with the digest
+# of each file inside: one that was cut short or changed is not used.
+restore() {
+    [ -f "$STORE/$1.tar" ] || return 1
+    pending="$2/.restore"
+    rm -rf "$pending"
+    mkdir -p "$pending"
+    if ! (cd "$pending" && tar -xf - && sha256 -c .digests > /dev/null) < "$STORE/$1.tar" 2> /dev/null; then
+        rm -rf "$pending" "$STORE/$1.tar"
+        return 1
+    fi
+    rm -f "$pending/.digests"
+    # The compiler half starts on the facts as soon as it sees them.
+    for path in "$pending"/*; do
+        [ "${path##*/}" = catalog-facts ] || mv "$path" "$2/"
+    done
+    mv "$pending/catalog-facts" "$2/catalog-facts"
+    rm -rf "$pending"
+}
+
+keep() {
+    [ -s "$2/catalog-facts" ] || return 1
+    mkdir -p "$STORE"
+    part="$STORE/.part-$$"
+    listed="$2/.digests"
+    trap 'rm -f "$part" "$listed"' EXIT
+    (cd "$2" && find . -type f ! -name .digests -print | LC_ALL=C sort | while IFS= read -r file; do
+        sha256 "$file"
+    done > .digests && tar -cf - .) > "$part"
+    mv -f "$part" "$STORE/$1.tar"
+}
+
+usage() {
+    sed -n '7,9p' "$0" | sed 's/^# *//' >&2
+    exit 2
+}
+
+[ "$#" -eq 3 ] || usage
+case "$1" in
+    key) key "$2" "$3" ;;
+    restore) restore "$2" "$3" ;;
+    keep) keep "$2" "$3" ;;
+    *) usage ;;
+esac

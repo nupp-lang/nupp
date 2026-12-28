@@ -1,0 +1,77 @@
+--[[
+A program that says whether `debug.bench.keep` holds on to what it is given, for each
+kind of optimized code to run. An optimizer that saw the store in `keep` was never read
+would drop it, then stop making the objects stored, and a benchmark would time an empty
+loop. So the program counts what a loop allocates with the collector stopped.
+
+A second loop makes the same objects and keeps none. Optimized code makes none of them,
+which shows that it was the optimizer's code the first loop ran in.
+]]
+local test = require("assert")
+
+const OBJECTS = 20000
+
+-- The least an object of two fields takes.
+const OBJECT_BYTES = 16
+
+--- The program. Its answer is the kilobytes each loop allocated and the last object
+--- kept.
+export const SOURCE = (
+    [[
+local bench = require("debug.bench")
+
+local record Pair
+    left: integer
+    right: integer
+end
+
+local function kept(n: integer): integer
+    for i = 1, n do
+        bench.keep(Pair(i, i + 1))
+    end
+
+    return n
+end
+
+local function dropped(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        local pair = Pair(i, i + 1)
+        total = total + pair.left + pair.right
+    end
+
+    return total
+end
+
+local function allocated(loop: function(integer): integer): integer
+    for _ = 1, 40 do
+        loop(500)
+    end
+    collectgarbage("collect")
+    collectgarbage("stop")
+    local before = collectgarbage("count") as number
+    loop(%d)
+    local after = collectgarbage("count") as number
+    collectgarbage("restart")
+
+    return math.floor(after - before) as integer
+end
+
+local first = allocated(kept)
+local last = bench.sink.value as Pair
+local second = allocated(dropped)
+
+return ("%%d %%d %%d"):format(first, second, last.right)
+]]
+):format(OBJECTS)
+
+--- Holds the answer of the program, run in optimized code, to every object of the first
+--- loop having been made and none of the second's.
+export function check(answer: string): nil
+    local kept, dropped, last = answer:match("^(%d+) (%d+) (%d+)$")
+    assert(kept ~= nil, answer)
+    local least = OBJECTS * OBJECT_BYTES // 1024
+    assert((tonumber(kept) as number) >= least, "objects given to `keep` were not made: " .. answer)
+    assert((tonumber(dropped) as number) < least // 4, "the optimizer's code did not run: " .. answer)
+    test.eq(tonumber(last), OBJECTS + 1, "the last object kept")
+end

@@ -5,7 +5,6 @@
 local componentsOf = require("nupp.compiler.components")
 local cst = require("nupp.compiler.syntax.cst")
 local docblock = require("nupp.compiler.syntax.docblock")
-local receiverIntrinsics = require("nupp.compiler.check.receiverintrinsics")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 
 local function dottedPath(node): {string}?
@@ -133,10 +132,6 @@ export function emit(path: string, parsed: any, header: any, index: any): any
             end
         end
         if node.kind == "call" and node.obj and node.obj.kind == "dotIndex" and node.obj.name then
-            local intrinsicModule = receiverIntrinsics[node.obj.name.text]
-            if intrinsicModule ~= nil then
-                dependencySet[intrinsicModule] = true
-            end
             local required = globalRequire(node)
             if required
                 and (

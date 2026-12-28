@@ -5,6 +5,7 @@
 local loader: any = require
 local test = require("assert")
 local projects = require("tests.helpers.tempproject")
+local keptvalues = require("tests.helpers.keptvalues")
 local typedchunks = require("tests.helpers.typedchunks")
 local bytecode: any = loader("nupp.core.optimize.source")
 local commands: any = loader("tests.helpers.incli")
@@ -363,6 +364,17 @@ function M.aProgramRunsTheCodeItsImageCarries(): nil
     local compiled = tonumber(said:match("release code: (%d+) functions") or "0") as number
     assert(compiled > 0, said)
     test.eq(released, ("%s\ncarried\t%d\n"):format(answer as string, compiled))
+end
+
+-- A benchmark's result stops its work from being removed in a release too.
+function M.aReleaseMakesWhatABenchmarkKeeps(): nil
+    if functionsOf(SOURCE) == nil then
+        return
+    end
+    local source = keptvalues.SOURCE:gsub("return (%(\"[^\n]*)\n$", "print(%1)\n")
+    local said, printed = built(source, {NUPP_CORE_RELEASE = "1"})
+    assert(said:find("release code: %d+ functions"), said)
+    keptvalues.check((printed:gsub("\n$", "")))
 end
 
 return M

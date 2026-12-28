@@ -11,7 +11,7 @@ sh scripts/core-self-build --ready || exit 2
 seed=$(sh scripts/toolchain stage0-seed) || exit 2
 bridge=$(NUPP_CORE_BRIDGE_DIR="$out/bridge" sh scripts/core-bridge)
 test -x "$bridge/nupp-core"
-NUPP_COMPILER_ROOT=$PWD sh scripts/core-self-build core "$seed/runtime" "$seed/compiler.bundle" "$fresh/compiler"
+NUPP_COMPILER_ROOT=$PWD NUPP_CORE_RUNTIME_STORE=0 sh scripts/core-self-build core "$seed/runtime" "$seed/compiler.bundle" "$fresh/compiler"
 
 cat > "$fresh/verify.lua" <<'LUA'
 local fs = require("nupp.compiler.fs")
