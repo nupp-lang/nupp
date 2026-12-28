@@ -305,4 +305,26 @@ own.drop(reader)
     assert(got:find("NUPP2608", 1, true), got)
 end
 
+-- An earlier test that leaves only nil makes a comparison one that can't succeed, which
+-- its types alone don't say.
+function M.aComparisonOfNilSaysItWouldAlwaysRaise(): nil
+    local function helpOf(source: string): string?
+        local result = parser.parse(source, "test.nupp")
+        for _, d in ipairs(check.check(result, "test.nupp", env)) do
+            if d.code == "NUPP2003" then
+                return d.help
+            end
+        end
+
+        return "none"
+    end
+
+    local narrowed = helpOf(
+        "local function f(a: integer?, v: integer): integer\n"
+        .. "    return a ~= nil and v or (a ~= nil and a > a and 1 or 2)\nend\nreturn f"
+    )
+    testAssert.contains(narrowed, "is always nil")
+    testAssert.eq(helpOf("local function f(a: string, b: integer): boolean\n    return a < b\nend\nreturn f"), nil)
+end
+
 return M
