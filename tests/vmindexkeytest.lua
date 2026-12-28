@@ -371,14 +371,13 @@ return function(): (string, string, string, string, string, boolean, boolean, bo
 end
 ]]
     local run = compile("nupp.fixtures.vmindexkeytest.signedNativeArithmetic.fragment", source)
-    -- Every number the function holds is an exact integer, the wrapped sum
-    -- included: none went through a float.
-    local exact, wrapped = true, false
+    -- Every number the function holds is an exact integer: none went through a float.
+    -- The sum that wraps is left for the program to compute.
+    local exact = true
     for _, fn in ipairs(listed("nupp.fixtures.vmindexkeytest.signedNativeArithmetic.fragment", source).functions) do
         exact = exact and not holdsKind(fn, "num")
-        wrapped = wrapped or program.holds(fn, "int64", "-9223372036854775808")
     end
-    test(exact and wrapped)
+    test(exact)
     local sum, difference, both, either, exclusive, greater, atLeast, less, atMost = run()
     test.eq(sum, "-9223372036854775808")
     test.eq(difference, "9223372036854775806")
