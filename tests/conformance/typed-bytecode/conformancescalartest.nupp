@@ -345,6 +345,67 @@ return text(41)
     end
 )
 
+-- Each bitwise operator in typed slots, and what plain code makes of the same operands.
+for op, operator in pairs({
+    ["BAND.I64"] = "&",
+    ["BOR.I64"] = "|",
+    ["BXOR.I64"] = "~",
+    ["SHL.I64"] = "<<",
+    ["SHR.I64"] = ">>",
+    ["SAR.I64"] = "~>>"
+} as {[string]: string}) do
+    conformance.case("typed-bytecode#typed-opcodes", op .. " answers in typed slots what plain code does", function(): nil
+        local source = (
+            [[
+local function made(a: int64, b: int64): int64
+    return (a OP b) + 0
+end
+local out: {string} = {}
+for _, a in ipairs({0, 1, -1, 41, -1000003, 9007199254740993, math.maxinteger, math.mininteger} as {int64}) do
+    for _, b in ipairs({0, 1, -1, 5, 31, 32, 63, 64, 65, -63, -64, math.maxinteger, math.mininteger} as {int64}) do
+        local ok, answer = pcall(made, a, b)
+        out[#out + 1] = tostring(ok) .. ":" .. tostring(answer)
+    end
+end
+return table.concat(out, " ")
+]]
+        ):gsub("OP", operator)
+        local test = require("assert")
+        test((conformance.opcodes(source, true)[op] or 0) > 0, "lowers to " .. op)
+        test.eq(conformance.run(source, true), conformance.run(source, false))
+    end)
+end
+
+conformance.case("typed-bytecode#typed-opcodes", "BNOT.I64 flips every bit", function(): nil
+    conformance.lowersTo(
+        "BNOT.I64",
+        [[
+local function flipped(a: int64): int64
+    return ~a - 1
+end
+return tostring(flipped(9007199254740993)) .. " " .. tostring(flipped(-1)) .. " " .. tostring(flipped(math.mininteger))
+]],
+        "-9007199254740995 -1 9223372036854775806"
+    )
+end)
+
+conformance.case("typed-bytecode#typed-opcodes", "two integer operators in a row stay in typed slots", function(): nil
+    local source = [[
+local function packed(sign: int64, biased: int64): int64
+    return sign | (biased << 52)
+end
+local function traps(a: int64, b: int64): int64
+    return (a + b) & 255
+end
+return tostring(packed(math.mininteger, 1023)) .. " " .. tostring(traps(-3, 258)) .. " "
+    .. tostring((pcall(traps, math.maxinteger, 1)))
+]]
+    local test = require("assert")
+    local counts = conformance.opcodes(source, true)
+    test((counts["SHL.I64"] or 0) == 1 and (counts["BOR.I64"] or 0) == 1, "both operators are typed")
+    test.eq(conformance.run(source, true), "-4616189618054758400 255 false")
+end)
+
 conformance.case(
     "typed-bytecode#typed-opcodes",
     "KBOX a small integer constant is a value where an untyped operation reads it",
@@ -352,12 +413,17 @@ conformance.case(
         conformance.lowersTo(
             "KBOX",
             [[
-local function text(): string
-    return tostring(-41) .. tostring(2147483647) .. tostring(-2147483648) .. tostring(2147483648)
+local function fill(list: {any}): nil
+    list[#list + 1] = -41
+    list[#list + 1] = 2147483647
+    list[#list + 1] = -2147483648
+    list[#list + 1] = 2147483648
 end
-return text()
+local list: {any} = {}
+fill(list)
+return tostring(list[1]) .. " " .. tostring(list[2]) .. " " .. tostring(list[3]) .. " " .. tostring(list[4])
 ]],
-            "-412147483647-21474836482147483648"
+            "-41 2147483647 -2147483648 2147483648"
         )
     end
 )

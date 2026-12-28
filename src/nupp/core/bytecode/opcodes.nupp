@@ -3093,6 +3093,117 @@ export const LIST: {
         suspends = false,
         role = "plain",
         pool = ""
+    },
+    {
+        name = "BAND.I64",
+        constant = "BAND_I64",
+        number = 221,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "BOR.I64",
+        constant = "BOR_I64",
+        number = 222,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "BXOR.I64",
+        constant = "BXOR_I64",
+        number = 223,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SHL.I64",
+        constant = "SHL_I64",
+        number = 224,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SHR.I64",
+        constant = "SHR_I64",
+        number = 225,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "SAR.I64",
+        constant = "SAR_I64",
+        number = 226,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "BNOT.I64",
+        constant = "BNOT_I64",
+        number = 227,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
     }
 }
 

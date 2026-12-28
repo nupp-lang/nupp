@@ -1162,6 +1162,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             -- The test its branch runs as one jump, whose operations it replaces.
             local fused = typedValues and typedbranches.fused(block, typedClass, reads, proved[block.id], expected)
                 or nil
+            local chained: integer? = typedValues and typedvalues.chained(block, reads) or nil
             local known = proved[block.id]
             starts[block.id] = #instructions + 1
             local track: debugranges.Emitted? = nil
@@ -1180,6 +1181,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     break
                 end
                 local args, dst, position = block.args[at], block.dst[at], block.pos[at]
+                if at == chained then
+                    hidden[dst as integer] = true
+                    continue
+                end
                 if direct ~= nil and packlessOperation(direct, at, args, dst, position) then
                     if dst ~= nil and direct.descriptors[at] == nil and not direct.yields[at] then
                         -- What only carries a call's arguments to it has no slot.
@@ -1482,6 +1487,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     yield nil
                 end
                 case "branch" -> do
+                    if chained ~= nil then
+                        edgeCopies(term.edges[2], position, 0, following)
+                        yield nil
+                    end
                     local truth = fused ~= nil and (fused as typedbranches.Fused).truth or nil
                     local first, second = term.edges[1], term.edges[2]
                     if truth ~= nil and (fused as typedbranches.Fused).negated then

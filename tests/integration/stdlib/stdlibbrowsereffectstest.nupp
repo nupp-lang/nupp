@@ -39,7 +39,9 @@ function M.browserGpuValidatesHostHandlesAndReleasesContextResources(): nil
     -- on the VM already where a dynamic caller hands it to an integer parameter.
     local function fractionalRefused(problem: any, own: any)
         problem = tostring(problem)
-        return problem:find(own, 1, true) ~= nil or problem:find("expected an exact integer", 1, true) ~= nil
+        return problem:find(own, 1, true) ~= nil
+            or problem:find("expected an exact integer", 1, true) ~= nil
+            or problem:find("no integer representation", 1, true) ~= nil
     end
 
     local fractionalBuffer, fractionalBufferProblem = pcall(context.buffer, context, element, 1.5)

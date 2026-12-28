@@ -48,6 +48,14 @@ function M.browserHttpProviderHasAPortableDependencyClosure(): nil
     )
 end
 
+-- Whether `problem` refuses a number that is no integer: as the library says it, or as a
+-- typed parameter does before the library sees it.
+local function refusesFraction(problem: any): boolean
+    local message = tostring(problem)
+    return message:find("must be an integer", 1, true) ~= nil
+        or message:find("no integer representation", 1, true) ~= nil
+end
+
 function M.httpBodyHelpersRejectMalformedRuntimeInputs(): nil
     local http = loader("io.http")
 
@@ -101,7 +109,11 @@ function M.httpBodyHelpersRejectMalformedRuntimeInputs(): nil
         local message = tostring(problem)
         assert(
             not ok
-            and (message:find("nonnegative integer", 1, true) or message:find("expected an exact integer", 1, true)),
+            and (
+                message:find("nonnegative integer", 1, true)
+                or message:find("expected an exact integer", 1, true)
+                or message:find("no integer representation", 1, true)
+            ),
             message
         )
     end
@@ -213,10 +225,10 @@ function M.browserFilesUseEffectsAndRejectMalformedBoundaries(): nil
         testAssert.eq(assert(file:seek(3)), 3)
         local validCalls = #calls
         local sought, invalidOffset = pcall(file.seek, file, math.huge, "set")
-        assert(not sought and tostring(invalidOffset):find("must be an integer", 1, true), tostring(invalidOffset))
+        assert(not sought and refusesFraction(invalidOffset), tostring(invalidOffset))
         testAssert.eq(#calls, validCalls, "an invalid seek must not reach the host")
         local read, invalidCount = pcall(file.read, file, math.huge)
-        assert(not read and tostring(invalidCount):find("must be an integer", 1, true), tostring(invalidCount))
+        assert(not read and refusesFraction(invalidCount), tostring(invalidCount))
         testAssert.eq(assert(file:read(3)), "abc")
         assert(file:write("xy"))
         testAssert.eq(written, "xy")
