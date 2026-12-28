@@ -6,6 +6,7 @@ local parser: any = loader("nupp.compiler.syntax.parser")
 local checker: any = loader("tests.helpers.fragment")
 local program: any = loader("tests.program")
 local envMod: any = loader("nupp.compiler.project.env")
+local incremental: any = loader("nupp.compiler.project.incremental")
 local providers: any = loader("nupp.compiler.comptime.materialize.providers")
 local T: any = loader("nupp.compiler.types")
 
@@ -215,6 +216,50 @@ end
     test.eq(env.ownsExport(env, "main"), nil, "the library has no such module")
     os.remove(dir, true)
     test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+end
+
+-- A search for the module `nupp` finds a project's `nupp.lua`, which is not the
+-- program's module of that name. A program that uses the library's types is checked
+-- without checking its manifest, whichever one it has.
+function M.aManifestIsNotAModuleOfTheProgram(): nil
+    local lua = "return {include = {\"src\"}}\n"
+    local typed = "return Manifest(name = \"game\", include = {\"src\"})\n"
+    local manifests: {
+        {[string]: string}
+    } = {{["nupp.lua"] = lua}, {["package.nupp"] = typed}, {["nupp.lua"] = lua, ["package.nupp"] = typed},}
+    for index, files in ipairs(manifests) do
+        files[
+            "src/main.nupp"
+        ] = [[
+local spans = require("bytes.span")
+
+export function filled(text: string): boolean
+    return #spans.fromstring(text) > 0
+end
+]]
+        local dir = projects.create(files)
+        local checked: {string} = {}
+        local inc = incremental.new(dir, {
+            cache = false,
+            observe = {
+                checking = function(path: string): nil
+                    checked[#checked + 1] = path:match("([^/]+)$") as string
+                end,
+                checked = function(_: string): nil
+                end,
+            }
+        })
+        local diagnostics = inc.checkFile(dir .. "/src/main.nupp").diags
+        local env = envMod.new(dir, {cache = false})
+        local owned = {env.ownsExport(env, "nupp"), env.ownsExport(env, "nupp", "mem"), env.ownsExport(env, "package")}
+        os.remove(dir, true)
+        local which = "manifest " .. index
+        test.eq(#diagnostics, 0, diagnostics[1] and diagnostics[1].message)
+        test.eq(table.concat(checked, " "), "main.nupp", which .. ": the files checked")
+        test.eq(owned[1], false, which .. ": the module")
+        test.eq(owned[2], false, which .. ": a member of it")
+        test.eq(owned[3], nil, which .. ": the library has no module `package`")
+    end
 end
 
 function M.preservesOneNominalAndOneEvaluatorLibrary(): nil
