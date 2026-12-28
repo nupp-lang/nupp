@@ -203,6 +203,14 @@ library's. On main at `bbc8a533f` it passed 8 GB on a MacBook, and was
 stopped on Windows at 10.4 GB after 27 minutes. The self-build takes about
 8 minutes and 3 GB.
 
+The compiler library's session indexes every file under `src`. When that
+checkout has no `src/.nupp/build/cache/headers.buf`, it parses them all and
+keeps the trees, including those of files the program never carries. In
+three compiler checkouts on Windows the first release build wrote that file
+and was the only high one: about 26 s longer and 1.8 GB larger. The shared
+store does not hold the file, so emptying the store does not repeat the
+cost. `incr-package-headers` writes the headers without keeping the trees.
+
 An open follow-up is to package the bundle the self-build made instead.
 Decide on it, and add its task, once the package build is measured without
 its extra check of the entry and without decoded instructions held through
@@ -300,6 +308,7 @@ graph TD
     incr_bodies["incr-bodies Check bodies per function on workers (R1, R3)"]
   end
   subgraph phase_incr_memory["incr-memory Free working sets and map the cache"]
+    incr_package_headers["incr-package-headers Index a package's library without keeping its trees (R4)"]
     incr_scratch["incr-scratch Keep each function's working set in scratch arrays (R4)"]
     incr_mapped_file["incr-mapped-file Map files read-only in the runtime (R5)"]
     incr_disk_cache["incr-disk-cache Write the engine's tables in their in-memory layout (R5)"]
@@ -318,7 +327,8 @@ graph TD
   incr_signatures --> incr_facts
   incr_facts --> incr_warm_check
   incr_warm_check --> incr_bodies
-  incr_bodies --> incr_scratch
+  incr_bodies --> incr_package_headers
+  incr_package_headers --> incr_scratch
   incr_scratch --> incr_mapped_file
   incr_mapped_file --> incr_disk_cache
   incr_disk_cache --> incr_delete_module_graph
@@ -361,6 +371,9 @@ graph TD
     - Body queries run on worker threads against immutable signatures and facts, and diagnostics are byte-identical at one and at sixteen workers.
     - After the private body edit in `bench/compiler-reuse/edits.py`, `timing.queries` shows one body query rerun and no signature or facts change, and after its layout edit only the declarations that read the reordered type's signature rerun.
 - [ ] `incr-memory` Free working sets and map the cache (**PHASE**)
+  - [ ] `incr-package-headers` Index a package's library without keeping its trees (R4)
+    - A binary build whose compiler checkout has no stored headers writes them in a session of its own and lets that session go before it opens the one that checks the program.
+    - The same small program is packaged twice with an empty shared store, first without `headers.buf` and then with it. The bundles are byte-identical, and the PR body gives both builds' time and peak memory, before and after the change.
   - [ ] `incr-scratch` Keep each function's working set in scratch arrays (R4)
     - A function's checked form lives in its worker's scratch arrays, which are truncated once its outputs are kept, and the phase PR records the self-check's peak RSS against the baseline.
   - [x] `incr-mapped-file` Map files read-only in the runtime (R5)
