@@ -190,16 +190,16 @@ graph TD
 - [ ] `values-cases` Run a conformance case as edition 2 (**PHASE**)
   - A case names its edition, and `conformance.run`, `refuses`, `traps` and `opcodes` compile its programs in it, including one that declares a record. The cases "number is not a type", "integer division by zero traps" and "an export without a written type is refused" run without their pending marks.
 - [ ] `values-types` Build numbers, structs and arrays (**PHASE**) (**PARALLEL**)
-  - [ ] `values-numbers` Compute in every width
-    - [ ] `values-number-locals` Allow every width as a value (R1)
+  - [x] `values-numbers` Compute in every width
+    - [x] `values-number-locals` Allow every width as a value (R1)
       - Each of the ten types is a local, a parameter, a result, a record field and a captured variable, and an in-process test checks each at both ends of its range, plain and typed.
       - `+`, `-`, `*` and unary `-` stop the program where the result leaves the width, and `f32` results equal the same operation in C for a fixed set of random operands.
       - The cases "sized numbers are ordinary values", "a constant takes the type it meets" and "a constant that does not fit is refused" pass without their pending marks.
-    - [ ] `values-number-conversions` Convert by calling the type (R1)
+    - [x] `values-number-conversions` Convert by calling the type (R1)
       - Door: one-way: `math.i32.saturate` and its siblings become public functions.
       - An in-process test converts between every pair of types at the edges of both, checked, wrapping and saturating, including NaN and infinities from floats.
       - Mixing two widths is an error whose fix writes the conversion, and "mixing widths is refused" passes without its pending mark.
-    - [ ] `values-integer-division` Refuse `/` on integers (R1)
+    - [x] `values-integer-division` Refuse `/` on integers (R1)
       - The error offers `//` and a conversion to `f64`, `nupp migrate --edition 2` handles each integer `/` by a rule of its own, and "integer slash is refused" passes without its pending mark.
   - [x] `values-structs` Treat a struct as a value
     - [x] `values-struct-copies` Copy a struct where it is bound, passed or stored (R2)
