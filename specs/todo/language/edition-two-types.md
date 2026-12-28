@@ -230,7 +230,7 @@ graph TD
     - [ ] `values-array-collected` Trace, save and send arrays by their layout (R3)
       - A full collection over 100,000 arrays of numbers reads none of their elements, counted by `gcstats`, and "an array of scalars is never traced" names the files that do it.
       - A snapshot, a recording and a worker transfer each round trip arrays of numbers, structs and records.
-    - [ ] `values-array-inline` Store structs inline and lend spans (R2, R3)
+    - [x] `values-array-inline` Store structs inline and lend spans (R2, R3)
       - An `Array<Point>` keeps its structs' bytes in one block, traced through their reference fields alone, and a store copies the bytes.
       - It coerces to `Span<T>`, and growing the array while a span is live is a compile error.
       - The four `SPAN` cases pass on that block without their pending marks, or the opcodes are deleted.
