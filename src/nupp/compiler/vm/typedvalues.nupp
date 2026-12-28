@@ -8,6 +8,7 @@ instruction reads, so its own instruction is never written (`folded`): a field's
 name in `GETKEY.V` and `SETKEY.V`, and the nil `ISNIL.V` compares with.
 ]]
 
+local corelibrary = require("nupp.compiler.vm.corelibrary")
 local sections = require("nupp.compiler.vm.typedsections")
 const {type Layout} = require("nupp.compiler.vm.framearrays")
 
