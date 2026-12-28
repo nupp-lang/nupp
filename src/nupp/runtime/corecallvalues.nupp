@@ -292,6 +292,18 @@ export const modules: {[string]: {[string]: any}} = {
         end,
         breakpoint = function(a1: any, a2: any, a3: any): any
             return stitchcalls.breakpoint(a1, a2, a3)
+        end,
+        profile = function(a1: any): any
+            return stitchcalls.profile(a1)
+        end,
+        profiled = function(a1: any, a2: any): any
+            return stitchcalls.profiled(a1, a2)
+        end,
+        requester = function(a1: any): any
+            return stitchcalls.requester(a1)
+        end,
+        described = function(a1: any, a2: any): any
+            return stitchcalls.described(a1, a2)
         end
     },
     ["nupp.runtime.taskcalls"] = {

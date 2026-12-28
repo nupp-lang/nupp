@@ -23,6 +23,8 @@ const VECTOR_REGISTERS = 32
 -- (nupp.core.bytecode.pool.KINDS) from this bit, or 0 for none.
 const POOL_SHIFT = 40
 const POOL_MASK = 7
+-- An opcode with a profile site (nupp.runtime.core.profiles).
+const PROFILED = 32768
 -- Where an instruction's wide operands sit, as the recipes place them.
 const WORD_FIELD = 8
 const WORD_BYTES = 8
@@ -44,6 +46,12 @@ for _, typed in ipairs(typedtable.LIST) do
     if typed.pool ~= "" then
         POOLS[typed.name] = typed.pool
     end
+end
+
+-- The typed opcodes that keep a profile of an operand.
+const SITES: {[string]: boolean} = {}
+for _, typed in ipairs(typedtable.LIST) do
+    SITES[typed.name] = typed.profile ~= nil
 end
 
 -- The code of pool entry kind `kind`.
@@ -149,6 +157,9 @@ local function shape(description: any): integer
     end
     if description.flow == "next" or description.flow == "branch" then
         bits = bits | FALLS
+    end
+    if SITES[description.name] then
+        bits = bits | PROFILED
     end
 
     return bits
@@ -308,6 +319,8 @@ export function source(): string
         "export const INTEGER_REGISTERS: uint64 = " .. INTEGER_REGISTERS .. "ULL",
         "export const FLOAT_REGISTERS: uint64 = " .. FLOAT_REGISTERS .. "ULL",
         "export const VECTOR_REGISTERS: uint64 = " .. VECTOR_REGISTERS .. "ULL",
+        "-- A typed opcode with a profile site (nupp.runtime.core.profiles).",
+        "export const PROFILED: uint64 = " .. PROFILED .. "ULL",
         "-- The kind of typed pool entry a typed opcode's signed word names, by its",
         "-- code from this bit; 0 for none.",
         "export const POOL_SHIFT: uint64 = " .. POOL_SHIFT .. "ULL",

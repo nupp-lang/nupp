@@ -1,0 +1,418 @@
+--[[
+What a program's functions did while they were interpreted or stitched
+(specs/todo/compiler/optimizing-tier.md, "Speculation and recovery"): how
+often each was entered, how often each of its loops went round, and what each
+`assume` site saw. Tier 2 chooses what to compile and what to guess from it.
+
+A function's profile is one block that its layout names
+(frames.WindowPlan.profile), made the first time something is recorded of
+it. The block holds a Profile, then a Loop for each loop header and a Site for
+each instruction with a profile site, both in the order of their instructions.
+An instruction here is its index in the function, from zero.
+
+Nothing is recorded until `begin`: a site tests one word, and entries and back
+edges are counted only by the handlers stitching puts in the dispatch table.
+The blocks are carved from mappings that the entry's close unmaps.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+const context = require("nupp.runtime.core.context")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const frames = require("nupp.runtime.core.frames")
+const guestscope = require("nupp.runtime.core.guestscope")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+
+--- The start of a function's profile.
+export struct Profile
+    entries: uint64
+    loops: uint64
+    sites: uint64
+end
+
+--- A loop: its header's instruction and the back edges taken to it.
+export struct Loop
+    instruction: uint64
+    count: uint64
+end
+
+--- An `assume` site: its instruction; what it saw last, plus one, or 0 for
+--- something it cannot assume; how many times in a row it saw that; how many
+--- times it saw something else than the time before; and how many times tier 2's
+--- guess at it was wrong, which its code counts here
+--- (nupp.core.optimize.guesses).
+export struct Site
+    instruction: uint64
+    seen: uint64
+    repeats: uint64
+    changes: uint64
+    failures: uint64
+
+    --- How many times it saw something that none of its TARGETS has.
+    others: uint64
+end
+
+--- One of the first TARGETS things a site saw, each of which follow it, and how many
+--- times; 0 for none yet. A call that goes to a few functions in turn never repeats
+--- one for long, and these still say which.
+export struct Target
+    value: uint64
+    count: uint64
+end
+
+const TARGETS: uint64 = 4ULL
+
+const WORD: uint64 = 8ULL
+const INSTRUCTION_SHIFT: uint64 = 4ULL
+
+-- WindowPlan.profile of a function whose profile has no room.
+const NONE: uint64 = 1ULL
+
+-- Where a jump has how far it goes.
+const DISPLACEMENT: int64 = 4
+
+-- The bytes of a mapping blocks are carved from, unless one needs more.
+const MAPPING_BYTES: uint64 = 262144ULL
+
+-- The bytes of a site and its targets.
+local function siteBytes(): uint64
+    return native.sizeOf<Site>() + TARGETS * native.sizeOf<Target>()
+end
+
+local function servicesOf(ctx: voidptr): voidptr
+    return native.loadPointer(ctx, context.SERVICE_SCOPE)
+end
+
+-- Whether anything is recorded.
+local function recording(ctx: voidptr): boolean
+    return native.load64(servicesOf(ctx), native.fieldOffset<guestscope.Services>("profiling")) ~= 0ULL
+end
+
+-- `bytes` zeroed bytes that stay until the entry closes, or 0.
+local function take(services: voidptr, bytes: uint64): uint64
+    local newest = native.load64(services, native.fieldOffset<guestscope.Services>("profiles"))
+    if newest ~= 0ULL then
+        local mapping = native.pointer(newest)
+        local taken = native.load64(mapping, native.fieldOffset<guestscope.ProfileMapping>("taken"))
+        if native.load64(mapping, native.fieldOffset<guestscope.ProfileMapping>("bytes")) - taken >= bytes then
+            native.store64(mapping, native.fieldOffset<guestscope.ProfileMapping>("taken"), taken + bytes)
+            return newest + taken
+        end
+    end
+    local size = MAPPING_BYTES
+    while size - native.sizeOf<guestscope.ProfileMapping>() < bytes do
+        size = size + size
+    end
+    local base = os.mapPages(size)
+    if base == nil then
+        return 0ULL
+    end
+    local mapping = base as voidptr
+    native.store64(mapping, native.fieldOffset<guestscope.ProfileMapping>("previous"), newest)
+    native.store64(mapping, native.fieldOffset<guestscope.ProfileMapping>("bytes"), size)
+    native.store64(
+        mapping,
+        native.fieldOffset<guestscope.ProfileMapping>("taken"),
+        native.sizeOf<guestscope.ProfileMapping>() + bytes
+    )
+    native.store64(services, native.fieldOffset<guestscope.Services>("profiles"), native.address(mapping))
+
+    return native.address(mapping) + native.sizeOf<guestscope.ProfileMapping>()
+end
+
+-- The layout the catalog holds of function `id`. A frame may still name the
+-- one it had before the catalog grew (guestloader).
+local function layoutOf(ctx: voidptr, id: uint64): voidptr
+    return native.offset(
+        native.loadPointer(native.loadPointer(ctx, context.CATALOG), native.fieldOffset<catalog.Catalog>("plans")),
+        native.index(id * native.sizeOf<frames.WindowPlan>())
+    )
+end
+
+-- The header the instruction at `index`, whose address is `at`, goes back to,
+-- plus one: 0 when it closes no loop. Only today's jumps go back
+-- (nupp.compiler.vm.typedbranches).
+local function headerOf(at: voidptr, index: uint64): uint64
+    local opcode = native.word(native.load8(at, 0))
+    local displacement = native.load32(at, DISPLACEMENT)
+    if displacement >= 0 or opcode ~= opcodes.JMP and opcode ~= opcodes.JMP_IF and opcode ~= opcodes.JMP_IF_NOT then
+        return 0ULL
+    end
+
+    return index + 2ULL + native.word(displacement)
+end
+
+-- Whether the instruction at `at` has a profile site.
+local function hasSite(at: voidptr): boolean
+    return opcodes.shape(native.word(native.load8(at, 0))) & opcodes.PROFILED ~= 0ULL
+end
+
+-- The row of instruction `index` among the `count` rows of `size` bytes from
+-- `rows`, which are in order: its address, or 0.
+local function find(rows: uint64, count: uint64, size: uint64, index: uint64): uint64
+    local low: uint64 = 0ULL
+    local high = count
+    while low < high do
+        local middle = (low + high) >> 1ULL
+        local row = rows + middle * size
+        local held = native.load64(native.pointer(row), 0)
+        if held == index then
+            return row
+        elseif held < index then
+            low = middle + 1ULL
+        else
+            high = middle
+        end
+    end
+
+    return 0ULL
+end
+
+-- Puts a loop for header `index` among the `count` at `rows`, in order: how
+-- many there are then. A header two jumps go back to has one.
+local function insert(rows: uint64, count: uint64, index: uint64): uint64
+    if find(rows, count, native.sizeOf<Loop>(), index) ~= 0ULL then
+        return count
+    end
+    local at = count
+    while at > 0ULL do
+        local before = rows + (at - 1ULL) * native.sizeOf<Loop>()
+        local held = native.load64(native.pointer(before), 0)
+        if held < index then
+            break
+        end
+        native.store64(native.pointer(before + native.sizeOf<Loop>()), 0, held)
+        at = at - 1ULL
+    end
+    native.store64(native.pointer(rows + at * native.sizeOf<Loop>()), 0, index)
+
+    return count + 1ULL
+end
+
+-- Makes the profile of the function `info` describes: its address, or 0.
+local function make(services: voidptr, info: voidptr): uint64
+    local code = native.load64(info, native.fieldOffset<frames.FunctionInfo>("code"))
+    local count = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
+    local jumps: uint64 = 0ULL
+    local sites: uint64 = 0ULL
+    local index: uint64 = 0ULL
+    while index < count do
+        local at = native.pointer(code + (index << INSTRUCTION_SHIFT))
+        if headerOf(at, index) ~= 0ULL then
+            jumps = jumps + 1ULL
+        elseif hasSite(at) then
+            sites = sites + 1ULL
+        end
+        index = index + 1ULL
+    end
+    local made = take(services, native.sizeOf<Profile>() + jumps * native.sizeOf<Loop>() + sites * siteBytes())
+    if made == 0ULL then
+        return 0ULL
+    end
+    local rows = made + native.sizeOf<Profile>()
+    local loops: uint64 = 0ULL
+    index = 0ULL
+    while index < count do
+        local header = headerOf(native.pointer(code + (index << INSTRUCTION_SHIFT)), index)
+        if header ~= 0ULL then
+            loops = insert(rows, loops, header - 1ULL)
+        end
+        index = index + 1ULL
+    end
+    -- The sites follow the loops there are, fewer than the jumps when two go
+    -- back to one header.
+    local site = rows + loops * native.sizeOf<Loop>()
+    index = 0ULL
+    while index < count do
+        if hasSite(native.pointer(code + (index << INSTRUCTION_SHIFT))) then
+            native.store64(native.pointer(site), native.fieldOffset<Site>("instruction"), index)
+            site = site + siteBytes()
+        end
+        index = index + 1ULL
+    end
+    native.store64(native.pointer(made), native.fieldOffset<Profile>("loops"), loops)
+    native.store64(native.pointer(made), native.fieldOffset<Profile>("sites"), sites)
+
+    return made
+end
+
+-- The profile of function `id`, made if it has none, or 0.
+local function profileOf(ctx: voidptr, id: uint64): uint64
+    local layout = layoutOf(ctx, id)
+    local held = native.load64(layout, native.fieldOffset<frames.WindowPlan>("profile"))
+    if held == 0ULL then
+        held = make(servicesOf(ctx), native.loadPointer(layout, native.fieldOffset<frames.WindowPlan>("functionInfo")))
+        if held == 0ULL then
+            held = NONE
+        end
+        native.store64(layout, native.fieldOffset<frames.WindowPlan>("profile"), held)
+    end
+    if held == NONE then
+        return 0ULL
+    end
+
+    return held
+end
+
+-- Adds one to the word at `field` of `row`.
+local function add(row: voidptr, field: int64): nil
+    native.store64(row, field, native.load64(row, field) + 1ULL)
+end
+
+-- The instruction at `pc` of the function `frame` runs.
+local function indexOf(frame: voidptr, pc: voidptr): uint64
+    return (native.address(pc) - native.load64(frame, native.fieldOffset<frames.Frame>("code"))) >> INSTRUCTION_SHIFT
+end
+
+--- Whether entries and back edges are to be counted.
+export function active(ctx: voidptr): boolean
+    return recording(ctx)
+end
+
+--- Records from now on, or stops: what was recorded stays.
+export function begin(ctx: voidptr, on: boolean): nil
+    local held: uint64 = 0ULL
+    if on then
+        held = 1ULL
+    end
+    native.store64(servicesOf(ctx), native.fieldOffset<guestscope.Services>("profiling"), held)
+end
+
+--- Counts an entry of function `id`: how many there were, or 0 when none is
+--- recorded.
+export function entered(ctx: voidptr, id: uint64): uint64
+    if not recording(ctx) then
+        return 0ULL
+    end
+    local profile = profileOf(ctx, id)
+    if profile == 0ULL then
+        return 0ULL
+    end
+    add(native.pointer(profile), native.fieldOffset<Profile>("entries"))
+
+    return native.load64(native.pointer(profile), native.fieldOffset<Profile>("entries"))
+end
+
+--- Counts a back edge of `frame` to the loop header at `header`: how many there
+--- were, or 0 when none is recorded.
+export function looped(ctx: voidptr, frame: voidptr, header: voidptr): uint64
+    if not recording(ctx) then
+        return 0ULL
+    end
+    local profile = profileOf(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))
+    if profile == 0ULL then
+        return 0ULL
+    end
+    local loop = find(
+        profile + native.sizeOf<Profile>(),
+        native.load64(native.pointer(profile), native.fieldOffset<Profile>("loops")),
+        native.sizeOf<Loop>(),
+        indexOf(frame, header)
+    )
+    if loop == 0ULL then
+        return 0ULL
+    end
+    add(native.pointer(loop), native.fieldOffset<Loop>("count"))
+
+    return native.load64(native.pointer(loop), native.fieldOffset<Loop>("count"))
+end
+
+-- The site of instruction `index` in `profile`: its address, or 0.
+local function siteOf(profile: uint64, index: uint64): uint64
+    local head = native.pointer(profile)
+    local rows = profile + native.sizeOf<Profile>() + native.load64(
+        head,
+        native.fieldOffset<Profile>("loops")
+    ) * native.sizeOf<Loop>()
+
+    return find(rows, native.load64(head, native.fieldOffset<Profile>("sites")), siteBytes(), index)
+end
+
+-- Counts that the site at `site` saw `value`, among its targets if it has room.
+local function count(site: voidptr, value: uint64): nil
+    local at: uint64 = 0ULL
+    while at < TARGETS and value ~= 0ULL do
+        local target = native.offset(site, native.index(native.sizeOf<Site>() + at * native.sizeOf<Target>()))
+        local held = native.load64(target, native.fieldOffset<Target>("value"))
+        if held == 0ULL or held == value then
+            native.store64(target, native.fieldOffset<Target>("value"), value)
+            add(target, native.fieldOffset<Target>("count"))
+            return
+        end
+        at = at + 1ULL
+    end
+    add(site, native.fieldOffset<Site>("others"))
+end
+
+--- The interpreter's and the stencils' `assume`: notes that the site of the
+--- instruction at `pc` in `frame` saw `value`, and answers it. A site that sees
+--- 0 saw something nothing is to be assumed of.
+export function assume(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64): uint64
+    if not recording(ctx) then
+        return value
+    end
+    local profile = profileOf(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))
+    if profile == 0ULL then
+        return value
+    end
+    local found = siteOf(profile, indexOf(frame, pc))
+    if found == 0ULL then
+        return value
+    end
+    local site = native.pointer(found)
+    count(site, value)
+    if native.load64(site, native.fieldOffset<Site>("seen")) == value then
+        add(site, native.fieldOffset<Site>("repeats"))
+    else
+        native.store64(site, native.fieldOffset<Site>("seen"), value)
+        native.store64(site, native.fieldOffset<Site>("repeats"), 1ULL)
+        add(site, native.fieldOffset<Site>("changes"))
+    end
+
+    return value
+end
+
+--- Where the profile of function `id` is, or 0 when nothing was recorded of it.
+export function addressOf(ctx: voidptr, id: uint64): uint64
+    local held = native.load64(layoutOf(ctx, id), native.fieldOffset<frames.WindowPlan>("profile"))
+    if held <= NONE then
+        return 0ULL
+    end
+
+    return held
+end
+
+--- How many times tier 2's guess at instruction `index` of function `id` was wrong.
+export function failures(ctx: voidptr, id: uint64, index: uint64): uint64
+    local profile = addressOf(ctx, id)
+    if profile == 0ULL then
+        return 0ULL
+    end
+    local site = siteOf(profile, index)
+    if site == 0ULL then
+        return 0ULL
+    end
+
+    return native.load64(native.pointer(site), native.fieldOffset<Site>("failures"))
+end
+
+--- Whether function `id` has a word `index` in its profile, whose first is its
+--- entries.
+export function holds(ctx: voidptr, id: uint64, index: uint64): boolean
+    local held = addressOf(ctx, id)
+    if held == 0ULL then
+        return false
+    end
+    local head = native.pointer(held)
+    local bytes = native.sizeOf<Profile>() + native.load64(
+        head,
+        native.fieldOffset<Profile>("loops")
+    ) * native.sizeOf<Loop>() + native.load64(head, native.fieldOffset<Profile>("sites")) * siteBytes()
+
+    return index < bytes >> 3ULL
+end
+
+--- Word `index` of the profile of function `id`, which `holds` it.
+export function word(ctx: voidptr, id: uint64, index: uint64): uint64
+    return native.load64(native.pointer(addressOf(ctx, id)), native.index(index * WORD))
+end

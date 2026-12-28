@@ -9,30 +9,19 @@ local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local coretarget: any = loader("nupp.compiler.vm.coretarget")
 local legacy: any = loader("tests.helpers.legacymetatables")
+local writer: any = loader("nupp.compiler.vm.coreartifact")
+local native: any = loader("nupp.core.native.section")
 local perf: any = loader("nupp.core.stitch.perf")
 local service: any = loader("nupp.core.stitch.service")
 local calls: any = loader("nupp.runtime.stitchcalls")
-local reader: any = loader("nupp.runtime.provider.snapshotwrites")
-
--- The host call, made by a chunk: a module loaded as the suite runs never has it
--- linked.
-const REQUEST = [[
-local hostcalls = require("nupp.runtime.hostcalls")
-return function(op, text) return hostcalls.snapshotwrites(op, text) end
-]]
-local request: any = (assert(load(REQUEST)) as any)()
-local writes: any = {full = reader.full, objects = reader.objects, ranges = reader.ranges}
-
-function writes.mark(on: boolean): nil
-    request(on and 1 or 0, nil)
-end
-
-function writes.take(): string
-    return request(2, nil)
-end
+local system: any = loader("nupp.runtime.system")
+local transport: any = loader("nupp.core.transportbundle")
+local typedchunks = require("tests.helpers.typedchunks")
+local writes: any = loader("tests.helpers.snapshotwrites")
 
 const JIT = "NUPP_CORE_JIT"
 const PERF = "NUPP_CORE_PERF"
+const INSTRUCTION_BYTES = 16
 
 local M = {}
 
@@ -1065,6 +1054,9 @@ local function contents(path: string): string
     return text
 end
 
+-- The jitdump's record of a function's source lines.
+const LINES = 2
+
 -- How many functions were stitched for two calls with NUPP_CORE_PERF set to
 -- `kind`, and what was written: nil when this process writes nothing.
 local function published(kind: string): (integer, string?)
@@ -1096,18 +1088,85 @@ function M.perfReadsEachStitchedFunction(): nil
     local count, dump = published("jitdump")
     local text = dump as string
     test.eq(text:sub(1, 4), "DTiJ", "the magic, in this machine's order")
-    local at, records = little(text, 8, 4), 0
+    local at, records, described = little(text, 8, 4), 0, 0
     while at < #text do
-        records = records + 1
-        test.eq(little(text, at, 4), 0, "a function's code")
         local size = little(text, at + 4, 4)
-        test.eq(little(text, at + 48, 8), records)
-        local name = text:match("^[^\0]*", at + 57) as string
-        test.eq(size, 56 + #name + 1 + little(text, at + 40, 8), name)
+        local address = little(text, at + (little(text, at, 4) == LINES and 16 or 32), 8)
+        if little(text, at, 4) == LINES then
+            described = address
+            local entry = at + 32
+            for _ = 1, little(text, at + 24, 8) do
+                assert(little(text, entry, 8) >= address, "a line's code is the function's")
+                local line = little(text, entry + 8, 4)
+                assert(line == 1 or line == 2, "a line of the program")
+                local file = text:match("^[^\0]*", entry + 17) as string
+                assert(file:find("^firstcall%d+%.nupp$"), file)
+                entry = entry + 16 + #file + 1
+            end
+            test.eq(entry, at + size, "the last line ends the record")
+        else
+            records = records + 1
+            test.eq(little(text, at, 4), 0, "a function's code")
+            test.eq(address, described, "its lines come first")
+            test.eq(little(text, at + 48, 8), records)
+            local name = text:match("^[^\0]*", at + 57) as string
+            test.eq(size, 56 + #name + 1 + little(text, at + 40, 8), name)
+        end
         at = at + size
     end
     test.eq(at, #text, "the last record ends the file")
     test.eq(records, count)
+end
+
+-- `chunk`, of `code`, with `section` in its artifact, which a chunk is never written
+-- with. The section moves the instructions its relocations name.
+local function withSection(code: any, chunk: string, section: string): string
+    local dispatch: {integer} = {}
+    for index = 1, 256 do
+        dispatch[index] = 0
+    end
+    local plain = writer.encode(code, dispatch, INSTRUCTION_BYTES)
+    local held = writer.encode(code, dispatch, INSTRUCTION_BYTES, nil, section)
+    local moved = (held.codeOffsets[1] as integer) - (plain.codeOffsets[1] as integer)
+    local words: {integer} = {little(chunk, 0, 8), #(held.bytes as string), little(chunk, 16, 8)}
+    local relocations: integer = typedchunks.HEADER + #(plain.bytes as string)
+    for at = relocations, #chunk - 1, 8 do
+        words[#words + 1] = little(chunk, at, 8) + moved
+    end
+    local bytes: {string} = {}
+    for index, word in ipairs(words) do
+        bytes[index] = transport.wordBytes({word & 0xffffffff, word >> 32})
+    end
+
+    return table.concat(bytes, "", 1, 3) .. held.bytes .. table.concat(bytes, "", 4)
+end
+
+-- What `source` answers once its chunk carries `section`, or why `load`
+-- refuses it.
+local function carrying(source: string, section: string): (any, string?)
+    local chunk = writer.chunk
+    writer.chunk = function(code: any, compileTime: boolean?): string
+        return withSection(code, chunk(code, compileTime), section)
+    end
+    local ok, answer = pcall(run, source)
+    writer.chunk = chunk
+    if not ok then
+        return nil, tostring(answer)
+    end
+
+    return answer, nil
+end
+
+function M.aLoadedChunksNativeCodeIsCheckedAndNeverRun(): nil
+    const SOURCE = "local function one(): integer return 1 end\nreturn one()"
+    local section = native.encode(native.assemble({machine = system.architecture, runtime = 1}, {}, 0))
+    local before = calls.request(13)
+    local answer, problem = carrying(SOURCE, section)
+    test.eq(problem, nil)
+    test.eq(answer, 1)
+    test.eq(calls.request(13), before)
+    _, problem = carrying(SOURCE, "\0" .. section:sub(2))
+    assert(problem ~= nil, "a section must start with its magic")
 end
 
 function M.withoutTheVariableTheInterpreterRunsEverything(): nil
@@ -1116,6 +1175,109 @@ function M.withoutTheVariableTheInterpreterRunsEverything(): nil
     test.eq(service.start(), false, "nothing is installed")
     test.eq(run("local function one(): integer return 1 end\nreturn one()"), 1)
     test.eq(service.report().stitched, before, "and nothing is stitched")
+end
+
+-- Calls a function three times in a loop, twice with one function and once with
+-- another, then reads its profile, and calls it again once nothing is recorded.
+const PROFILED = [[
+local service: any = (_G as any).__firstcall_service
+local function thrice(f: function(n: int64): int64): int64
+    local last: int64 = 0
+    for n = 1, 3 do
+        last = f(n)
+    end
+    return last
+end
+local function same(n: int64): int64
+    return n
+end
+local function negated(n: int64): int64
+    return -n
+end
+local recorded: {[string]: any}? = nil
+if service.record(true) then
+    local picked: {function(n: int64): int64} = {same, negated}
+    local answers: {any} = {thrice(picked[1]), thrice(picked[1])}
+    local function read(fn: any): {any}
+        local words: {any} = {}
+        while true do
+            local word = service.recorded(fn, #words)
+            if word == nil then
+                return words
+            end
+            words[#words + 1] = word
+        end
+    end
+    local once = read(thrice)
+    answers[3] = thrice(picked[2])
+    service.record(false)
+    answers[4] = thrice(picked[1])
+    recorded = {answers = answers, once = once, words = read(thrice)}
+end
+return recorded
+]]
+
+-- What the program above recorded with NUPP_CORE_JIT as `jit`, checked. Nil when this
+-- runtime records nothing.
+local function profiled(jit: string): any
+    allow(jit)
+    local globals: any = _G
+    globals.__firstcall_service = service
+    local ok, answer = pcall(run, PROFILED)
+    globals.__firstcall_service = nil
+    allow("0")
+    if not ok then
+        error(answer, 0)
+    end
+    if answer == nil then
+        return nil
+    end
+    test.eq(table.concat(answer.answers, " "), "3 3 -3 3")
+
+    -- Three entries, one loop and one site; the loop goes back the same number of times
+    -- a call; the site saw the second function three times, the first six before. After
+    -- how often its guess was wrong and what it had no room for, the site has the first
+    -- four functions it saw and how often.
+    local words, once = answer.words, answer.once
+    test.eq(#words, 19)
+    test.eq(table.concat(words, " ", 1, 3), "3 1 1")
+    test.eq(table.concat(once, " ", 1, 3), "2 1 1")
+    test.eq(words[4], once[4], "one loop header")
+    test.eq((words[5] as integer) * 2, (once[5] as integer) * 3, "the loop's turns")
+    assert(words[5] == 6 or words[5] == 9, "the loop went back " .. tostring(words[5]) .. " times")
+    test.eq(words[6], once[6], "one call site")
+    test.eq(table.concat(words, " ", 8, 10), "3 2 0")
+    test.eq(table.concat(once, " ", 8, 9), "6 1")
+    test.eq(table.concat(words, " ", 11, 19), ("0 %d 6 %d 3 0 0 0 0"):format(once[7], words[7]))
+    test(once[7] ~= 0 and once[7] ~= words[7], "both functions gave the site one answer")
+
+    return answer
+end
+
+function M.theInterpreterRecordsWhatFunctionsDo(): nil
+    if not runtimeRunsTyped() or profiled("1") == nil then
+        test.suite.skip("this runtime records no profiles")
+        return
+    end
+    assert(profiled("0") ~= nil, "recording compiles nothing, so it needs no JIT")
+end
+
+function M.stitchedCodeRecordsWhatTheInterpreterDoes(): nil
+    allow("1")
+    -- On the first call: the program makes only a few.
+    if not runtimeRunsTyped() or not service.start(nil, 1) then
+        allow("0")
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    local before = service.report().stitched as integer
+    local ok, problem = pcall(profiled, "1")
+    service.stop()
+    allow("0")
+    if not ok then
+        error(problem, 0)
+    end
+    assert(service.report().stitched as integer > before, table.concat(service.report().refused, "; "))
 end
 
 if not runtimeRunsTyped() then

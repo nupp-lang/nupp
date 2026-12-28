@@ -129,7 +129,10 @@ export type Opcode = {
     allocates: boolean,
     suspends: boolean,
     role: string,
-    pool: string
+    pool: string,
+
+    --- The operand field a profile is kept of, for an opcode with a site.
+    profile: string?
 }
 
 local function fail(message: string): never
@@ -292,6 +295,14 @@ export function opcodes(declared: {Family}, list: Numbering): {Opcode}
                     )
                 end
             end
+            local profiled = fields.profile
+            if profiled ~= nil and not tostring((fields.operands or {})[profiled]):match("^[ifvt]$") then
+                fail(
+                    (
+                        "%s:%d: %s keeps a profile of operand %s, which is no register it reads"
+                    ):format(family.path, declaration.line, tostring(fields.name), tostring(profiled))
+                )
+            end
             for _, name in ipairs(expand(fields)) do
                 if byName[name] ~= nil then
                     fail(("%s:%d: %s is declared twice"):format(family.path, declaration.line, name))
@@ -337,7 +348,8 @@ export function opcodes(declared: {Family}, list: Numbering): {Opcode}
                     allocates = fields.allocates == true,
                     suspends = fields.suspends == true,
                     role = role,
-                    pool = poolKind
+                    pool = poolKind,
+                    profile = profiled
                 }
             end
         end
@@ -650,7 +662,10 @@ local function compilerTable(list: Numbering, all: {Opcode}): string
         "    allocates: boolean,",
         "    suspends: boolean,",
         "    role: string,",
-        "    pool: string",
+        "    pool: string,",
+        "",
+        "    --- The operand field a profile is kept of, for one with a site.",
+        "    profile: string?",
         "}",
         "",
         "--- The image format version the numbering belongs to.",
@@ -671,7 +686,7 @@ local function compilerTable(list: Numbering, all: {Opcode}): string
         out[
             #out + 1
         ] = (
-            "    {name = %q, constant = %q, number = %d, extended = %s, flow = %q, fields = {%s}, allocates = %s, suspends = %s, role = %q, pool = %q}%s"
+            "    {name = %q, constant = %q, number = %d, extended = %s, flow = %q, fields = {%s}, allocates = %s, suspends = %s, role = %q, pool = %q%s}%s"
         ):format(
             opcode.name,
             constantName(opcode.name),
@@ -683,6 +698,7 @@ local function compilerTable(list: Numbering, all: {Opcode}): string
             tostring(opcode.suspends),
             opcode.role,
             opcode.pool,
+            opcode.profile ~= nil and (", profile = %q"):format(opcode.profile as string) or "",
             index < #all and "," or ""
         )
     end
@@ -752,6 +768,7 @@ local function checkBindingTimes(declared: {Family}, all: {Opcode}): nil
             end
             bindingtimes.check(family.path, opcode.handler, handler.node, {
                 allocates = opcode.allocates,
+                profiled = opcode.profile ~= nil,
                 statics = statics,
                 handlers = others,
                 families = familyNames,
@@ -822,6 +839,15 @@ export function buildersFor(sources: Sources, only: {[string]: boolean}?): strin
     return builderModule(step(declared, all), all, sources.runtime or {}, only)
 end
 
+--- The digest of the builders written under `root` (`write`), which names the runtime
+--- its sources make to code compiled ahead of time: 0 where they are not written.
+--- @raises string when the builders there have none
+export function digestAt(root: string): integer
+    local text = fs.readFile(fs.join(root, BUILDERS_PATH))
+
+    return text ~= nil and builders.digestIn(text) or 0
+end
+
 --- Generates every output from `sources`: each output's path from the
 --- repository root, and its text. With `only`, just the outputs at those paths.
 --- @raises string when the declarations, the list and the handlers disagree
@@ -871,15 +897,22 @@ export function sourcesAt(root: string): Sources
 
     local sources: Sources = {list = read(fs.join(directory, LIST_NAME)), families = {}}
     local runtime: {[string]: string} = {}
+
+    local function readRuntime(module: string): nil
+        if runtime[module] == nil then
+            runtime[module] = read(fs.join(root, "src/" .. module:gsub("%.", "/") .. ".nupp"))
+        end
+    end
+
+    readRuntime(builders.SCOPES)
+    readRuntime(builders.CATALOGS)
     for _, path in ipairs(fs.listFiles(directory)) do
         local name = fs.basename(path)
         if name:match("%.nupp$") then
             local text = read(path)
             sources.families[name] = text
             for module in text:gmatch("\nconst [%w_]+ = require%(\"(nupp%.runtime%.[%w_%.]+)\"%)") do
-                if runtime[module] == nil then
-                    runtime[module] = read(fs.join(root, "src/" .. module:gsub("%.", "/") .. ".nupp"))
-                end
+                readRuntime(module as string)
             end
         end
     end

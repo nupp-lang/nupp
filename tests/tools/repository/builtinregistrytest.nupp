@@ -8,7 +8,9 @@
 -- whole cost stripping exists to avoid: `serde` requiring `serde.yaml` would put
 -- YAML in every program that decodes JSON. Both are read from source, so the
 -- reading is tested on seeded fixtures too: a check that cannot fail proves
--- nothing.
+-- nothing. The modules the compiler carries are held to the same: one that requires a
+-- module missing from the list can fail its own check, and then everything it exports
+-- is unknown, down to which of its values need closing.
 local loader: any = require
 local lexer: any = loader("nupp.compiler.syntax.lexer")
 local fs: any = loader("nupp.compiler.fs")
@@ -253,6 +255,83 @@ local function scan(registry: any, directory: any): any
     end
 
     return found
+end
+
+-- Modules of the library that a carried one requires and the compiler does not carry.
+-- Each is unknown to its reader, which checks without it. Add none: a new module goes
+-- in `carried.nupp`.
+local UNCARRIED: {
+    [string]: boolean
+} = {
+    ["debug.internal.clock"] = true,
+    ["io.internal.argumenterror"] = true,
+    ["nupp.bench.internal.record"] = true,
+    ["nupp.runtime.luacoroutine"] = true,
+    ["nupp.runtime.luaload"] = true,
+    ["nupp.runtime.luaos"] = true,
+    ["nupp.runtime.provider.coreentropy"] = true,
+    ["nupp.runtime.provider.corenamespace"] = true,
+    ["nupp.runtime.provider.scalarvectors"] = true,
+    ["nupp.time.internal.timers"] = true
+}
+
+--- Each module under `root` that one in `implementations` requires as it loads and
+--- `implementations` lacks, with the first file that does.
+local function uncarried(implementations: {[string]: string}, root: string): {[string]: string}
+    local files: {string} = {}
+    for _, file in pairs(implementations) do
+        files[#files + 1] = file
+    end
+    table.sort(files)
+    local found: {[string]: string} = {}
+    for _, file in ipairs(files) do
+        local path = root .. "/src" .. file
+        if fs.exists(path) then
+            local tokens = lexer.lex(read(path), path)
+            for index, token in ipairs(tokens) do
+                local previous, following = tokens[index - 1], tokens[index + 1]
+                if token.kind == "name"
+                    and token.text == "require"
+                    and following ~= nil
+                    and not (previous and previous.text == ".")
+                then
+                    local name = literal(following.text == "(" and tokens[index + 2] or following)
+                    local source = name and root .. "/src/" .. name:gsub("%.", "/")
+                    if name
+                        and implementations[name] == nil
+                        and found[name] == nil
+                        and (fs.exists(source .. ".nupp") or fs.exists(source .. "/init.nupp"))
+                    then
+                        found[name] = file
+                    end
+                end
+            end
+        end
+    end
+
+    return found
+end
+
+function M.everyModuleACarriedOneRequiresIsCarried(): nil
+    local implementations = loader("nupp.compiler.project.carried").implementations
+    local found = uncarried(implementations, ROOT)
+    local problems: {string} = {}
+    for name, file in pairs(found) do
+        if not UNCARRIED[name] then
+            problems[#problems + 1] = ("%s, which src%s requires"):format(name, file)
+        end
+    end
+    for name in pairs(UNCARRIED) do
+        if found[name] == nil then
+            problems[#problems + 1] = name .. ", which UNCARRIED no longer has to list"
+        end
+    end
+    table.sort(problems)
+    assert(#problems == 0, "add to the map in nupp.compiler.project.carried:\n  " .. table.concat(problems, "\n  "))
+    -- The check finds one that is missing.
+    local games = "nupp.runtime.provider.coregames"
+    local alone = uncarried({[games] = implementations[games]}, ROOT)
+    assert(alone["nupp.runtime.snapshotchain"] ~= nil, "a module left out is reported")
 end
 
 function M.everyBuiltinIsInTheStandardLists(): nil

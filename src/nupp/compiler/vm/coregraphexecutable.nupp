@@ -1797,9 +1797,10 @@ export function useTyped(chosen: boolean): nil
 end
 
 --- Whether a build is for the typed interpreter: `--core typed`, or
---- NUPP_CORE_TYPED=1 in the environment.
+--- NUPP_CORE_TYPED=1 in the environment. A release build is too
+--- (nupp.core.native.release), since only typed functions compile ahead of time.
 export function typedRequested(): boolean
-    return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1"
+    return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1" or os.getenv("NUPP_CORE_RELEASE") == "1"
 end
 
 --- Whether a build for runtime `target` lowers for the typed interpreter: this process

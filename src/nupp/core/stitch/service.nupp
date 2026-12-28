@@ -12,7 +12,7 @@ compiler starts it then, in its own instance (nupp.tools.vm.coreroot) and in
 each worker's (nupp.runtime.workerentry).
 ]]
 
-const codebytes = require("nupp.core.stitch.codebytes")
+const pages = require("nupp.core.stitch.pages")
 const patch = require("nupp.core.stitch.patch")
 const perf = require("nupp.core.stitch.perf")
 const program = require("nupp.core.stitch.program")
@@ -25,16 +25,10 @@ const {type Table} = require("nupp.core.stencils.format")
 const {type Code} = require("nupp.core.stitch")
 const {type Stitched} = require("nupp.core.stitch")
 
--- The bridge's code-publication export (native/corebridge/main.c), its
--- addresses as the words they are.
+-- The bridge's code-publication export (native/corebridge/main.c), whose operation
+-- COUNT answers what stitched code has done.
 cdef function nupp_core_code(operation: uint64, code: uint64, bytes: uint64): uint64
 
--- nupp_core_code's operations (`enum codeoperation` in main.c).
-const MAP = 0
-const PROTECT = 1
-const FREE = 3
-const LOAD = 7
-const STORE64 = 9
 const COUNT = 13
 
 const MACHINES: {[string]: string} = {aarch64 = "arm64", x86_64 = "x64"}
@@ -73,6 +67,10 @@ const STOPPED: integer = 4
 const CLOSURE: integer = 5
 const REGION: integer = 6
 const MARKING: integer = 7
+const LINES: integer = 14
+
+-- What is asked at any time.
+const CARRIED: integer = 13
 
 --- What stitching has done so far in this program.
 export type Counts = {
@@ -107,9 +105,6 @@ local sparing: boolean = true
 -- What to call at each breakpoint, by its instruction's address.
 local stops: {[integer]: function(): nil} = {}
 
--- Where stitched code reaches each function a stencil names.
-local addresses: {[string]: integer} = {}
-
 -- The pages the next function's code goes in, or 0, with their size and how
 -- much of them is taken; and those pages while the runtime has not been told of
 -- them by a function in them.
@@ -118,67 +113,23 @@ local regionBytes: integer = 0
 local taken: integer = 0
 local untold: integer = 0
 
-local function load(at: integer): integer
-    return nupp_core_code(LOAD, at, WORD_BYTES) as integer
-end
-
-local function map(bytes: integer): integer
-    local at = nupp_core_code(MAP, 0, bytes) as integer
-    if at == 0 then
-        error("the bridge mapped no pages", 0)
-    end
-
-    return at
-end
-
--- Stores `word` at `at` in mapped pages.
-local function store(at: integer, word: integer): nil
-    if nupp_core_code(STORE64, at, word) ~= 1 then
-        error("the bridge refused a store", 0)
-    end
-end
-
--- The address of the function a stencil calls `name`.
-local function resolve(name: string): integer
-    local found = addresses[name]
-    if found == nil then
-        found = codebytes.address(name)
-        if found == 0 then
-            error("the runtime has no " .. name, 0)
-        end
-        addresses[name] = found
-    end
-
-    return found
-end
-
 -- Where the next `bytes` of code go, in `region`, which is mapped anew when it
 -- has no room or is not the runtime's newest.
 local function room(bytes: integer): integer
     local newest = calls.request(REGION) as integer
     if region == 0 or region ~= newest or taken + bytes > regionBytes then
         local size = math.max(REGION_BYTES, REGION_HEADER_BYTES + bytes)
-        local at = map(size)
+        local at = pages.map(size)
         region = at
         regionBytes = size
         taken = REGION_HEADER_BYTES
         untold = at
-        store(at, size)
-        store(at + WORD_BYTES, newest)
-        if nupp_core_code(PROTECT, at, size) ~= 1 then
-            error("the bridge sealed no pages", 0)
-        end
+        pages.store(at, patch.bytes(size, WORD_BYTES) .. patch.bytes(newest, WORD_BYTES))
+        pages.seal(at, size)
         counts.regions += 1
     end
 
     return region + taken
-end
-
--- Copies `text` to `at` in sealed pages.
-local function add(at: integer, text: string): nil
-    if not codebytes.add(patch.bytes(at, WORD_BYTES) .. text) then
-        error("the bridge added no code", 0)
-    end
 end
 
 -- Publishes `made`, the code of `source`, as the runtime reads it: its address,
@@ -196,21 +147,35 @@ local function place(source: Code, made: Stitched): (integer, integer)
     local at = room(bytes)
     local header = patch.bytes(region, WORD_BYTES) .. patch.bytes(#made.positions, WORD_BYTES) .. table.concat(offsets)
     local text = header .. ("\0"):rep(start - #header) .. made.code
-    add(at, text .. ("\0"):rep(bytes - #text))
+    pages.add(patch.bytes(at, WORD_BYTES) .. text .. ("\0"):rep(bytes - #text))
     taken += bytes
     counts.bytes += bytes
 
     return at, at + start
 end
 
--- The function the stitcher was called for, as Lua names it. A program's own
--- body has no closure to ask about, and is only ever stitched from its own frame,
--- which `caller` describes.
-local function called(caller: any): string
+-- Tells perf of `made`, whose code is at `address`, for the function the stitcher was
+-- called for. A program's own body has no closure to ask about, and is only ever
+-- stitched from its own frame, which `caller` describes.
+local function describe(address: integer, made: Stitched, caller: any): nil
     local closure = calls.request(CLOSURE)
     local info = type(closure) == "function" and debug.getinfo(closure, "S") or caller
-
-    return ("%s:%d"):format(info.short_src, info.linedefined)
+    local lineTable = calls.request(LINES) as integer
+    local lines: {perf.Line} = {}
+    local last: integer = 0
+    if lineTable ~= 0 then
+        for index, position in ipairs(made.positions) do
+            local line = pages.load(lineTable + (index - 1) * WORD_BYTES)
+            if line ~= 0 and line ~= last then
+                lines[#lines + 1] = {offset = position.offset, line = line}
+                last = line
+            end
+        end
+    end
+    perf.record(("%s:%d"):format(info.short_src, info.linedefined), address, made.code, {
+        file = (info.source as string):gsub("^@", ""),
+        lines = lines
+    })
 end
 
 -- What the runtime calls for a function that is hot: the address of
@@ -226,7 +191,6 @@ local function stitchFunction(): any
     -- the call unfinished, and the runtime stitches nothing until it finishes.
     local caller = perf.path() ~= nil and debug.getinfo(2, "S") or nil
     local ok, answer = pcall(function(): integer
-        local name = caller ~= nil and called(caller) or nil
         local held = stencils
         if held == nil then
             held = tables.open(MACHINES[system.architecture] as string)
@@ -237,20 +201,20 @@ local function stitchFunction(): any
             calls.request(INSTRUCTIONS) as integer,
             calls.request(VALUES) as integer,
             calls.request(INTEGERS) as integer,
-            load
+            pages.load
         )
         code.marks = calls.request(MARKING) == 1
         local chosen = leaves
         program.leave(code, function(index: integer, count: integer): boolean
             return stops[code.instructions[index].address as integer] ~= nil or chosen ~= nil and chosen(index, count)
         end)
-        local made = stitch.stitch(held as Table, code, resolve)
-        local pages, start = place(code, made)
-        if name ~= nil then
-            perf.record(name as string, start, made.code)
+        local made = stitch.stitch(held as Table, code, pages.resolve)
+        local at, start = place(code, made)
+        if caller ~= nil then
+            describe(start, made, caller)
         end
 
-        return pages
+        return at
     end)
     counts.seconds += os.clock() - began
     local unused = untold
@@ -258,7 +222,7 @@ local function stitchFunction(): any
     if not ok then
         if unused ~= 0 then
             region = 0
-            nupp_core_code(FREE, unused, regionBytes)
+            pages.free(unused, regionBytes)
         end
         counts.refused[#counts.refused + 1] = tostring(answer)
         return false
@@ -281,7 +245,7 @@ export function start(at: Leaves?, after: integer?): boolean
     end
     leaves = at
     sparing = after == nil
-    addresses = {}
+    pages.begin()
     calls.install(after or CALLS)
 
     return calls.install(stitchFunction)
@@ -290,6 +254,12 @@ end
 --- Has the runtime stitch no more functions. What is stitched keeps running.
 export function stop(): nil
     calls.install(nil)
+end
+
+--- How many functions of the program have code its image carries
+--- (nupp.core.native.section), which runs without the stitcher.
+export function carried(): integer
+    return calls.request(CARRIED) as integer
 end
 
 --- What this thread's program has done in stitched code: how often it went in from
@@ -373,4 +343,16 @@ export function clearBreakpoint(fn: any, index: integer): nil
     if address ~= nil then
         stops[address as integer] = nil
     end
+end
+
+--- Has the runtime record what typed functions do from now on
+--- (nupp.runtime.core.profiles), or stop: whether it can.
+export function record(on: boolean): boolean
+    return calls.profile(on)
+end
+
+--- Word `index`, from zero, of what was recorded of the function `fn`, or nil past
+--- the last (nupp.core.optimize.guesses' `sitesOf` reads them).
+export function recorded(fn: any, index: integer): integer?
+    return calls.profiled(fn, index)
 end

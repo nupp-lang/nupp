@@ -792,6 +792,11 @@ export function runtimeUnits(root: string, audited: boolean, aot: boolean?): (an
     end
     roots[#roots + 1] = {"nupp.runtime.core.guestuncaught", "recover"}
     roots[#roots + 1] = {"nupp.runtime.core.guestops", "allocationSite"}
+    roots[#roots + 1] = {"nupp.runtime.core.guestops", "inlines"}
+    roots[#roots + 1] = {"nupp.runtime.core.guestfinalizers", "quiet"}
+    for _, name in ipairs({"objectFor", "markStored", "laterObject", "pay"}) do
+        roots[#roots + 1] = {"nupp.runtime.core.typedstorage", name}
+    end
     if aot then
         roots[#roots + 1] = {"nupp.runtime.core.guesthash", "matchesDigest"}
     end
@@ -856,11 +861,16 @@ local function catalogRuntime(): any
     return catalogInputs(units)
 end
 
--- The runtime artifact inputs that can travel without the checked trees.
+-- The runtime artifact inputs that can travel without the checked trees: `code` is
+-- which runtime code compiled ahead of time must be for.
 export function catalogRuntimeFacts(units: any): any
     local input = catalogInputs(units)
 
-    return {facts = writer.catalogFacts(input.scopes), raises = input.raises}
+    return {
+        facts = writer.catalogFacts(input.scopes),
+        raises = input.raises,
+        code = declarations.digestAt(assert(os.getenv("NUPP_COMPILER_ROOT")))
+    }
 end
 
 local function runtime(mode: string, cacheDirectory: string?, audited: boolean, aot: boolean?): any
@@ -921,20 +931,29 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean, 
     return held
 end
 
+-- Where the modules nupp.build.declarations writes are, which are library modules too.
+const GENERATED = declarations.OUTPUT_DIRECTORY .. "/"
+
+local function generatedModule(name: string): boolean
+    return name:sub(1, #GENERATED) == GENERATED
+end
+
 -- A case names its modules as fixtures (`tests/core`), absolute
 -- paths, or library modules under `src/`, which it carries as they are.
 local function libraryModule(name: string): boolean
-    return name:sub(1, 4) == "src/" or name:find("/src/", 1, true) ~= nil
+    return name:sub(1, 4) == "src/" or name:find("/src/", 1, true) ~= nil or generatedModule(name)
 end
 
 -- The module name of the library source `name` requests, from its path below
--- `src/`.
+-- `src/` or among the generated modules.
 local function libraryName(root: string, name: string): string
     local below = name
     if below:sub(1, #root + 1) == root .. "/" then
         below = below:sub(#root + 2)
     end
-    local relative = below:match("^src/(.*)$") or below:match(".*/src/(.*)$")
+    local relative = generatedModule(below) and below:sub(#GENERATED + 1)
+        or below:match("^src/(.*)$")
+        or below:match(".*/src/(.*)$")
 
     local module = (relative as string):gsub("%.lua$", ""):gsub("%.nupp$", ""):gsub("/init$", ""):gsub("/", ".")
 
@@ -943,12 +962,12 @@ end
 
 const NATIVE_HOST_LOADER = "nupp.runtime.native"
 
--- The library module under `src/` that module `name` loads from on the
--- core, or nil for a host module the core does not answer.
+-- The library module under `src/`, or the generated one, that module `name` loads from
+-- on the core, or nil for a host module the core does not answer.
 local function librarypath(root: string, name: string): string?
     local graph: any = require("nupp.compiler.vm.graph")
     local relative = (graph.coremodule(name) as string):gsub("%.", "/")
-    for _, candidate in ipairs({"src/" .. relative, "src/" .. relative .. "/init"}) do
+    for _, candidate in ipairs({"src/" .. relative, "src/" .. relative .. "/init", GENERATED .. relative}) do
         local file = io.open(root .. "/" .. candidate .. ".nupp", "rb")
         if file then
             file:close()
@@ -1335,7 +1354,7 @@ local function modulePath(root: string, name: string): string
         return (name:sub(-4) == ".lua" or name:sub(-5) == ".nupp") and name or name .. ".nupp"
     elseif name:sub(-4) == ".lua" then
         return root .. "/" .. name
-    elseif name:sub(1, 4) == "src/" then
+    elseif name:sub(1, 4) == "src/" or generatedModule(name) then
         return root .. "/" .. name .. ".nupp"
     end
 
@@ -1459,7 +1478,7 @@ export function checkedProject(root: string, libraryOnly: boolean?): any
         -- the repository's, so the runner checks as `main` there.
         local config: any = {
             _guestLibraryRoot = root,
-            include = {"src", "build/core-guest-programs/source"},
+            include = {"src", "build/core-guest-programs/source", declarations.OUTPUT_DIRECTORY},
             build = {outDir = "build/core-guest-programs/out"},
             libraries = {
                 nuppmarkdown = {name = "nupp_markdown", env = "NUPP_MARKDOWN_LIBRARY", search = markdownSearch},
@@ -3249,7 +3268,7 @@ export function projectGuest(
         local held = coretarget.layout(target)
         if held ~= nil and type(held.facts) == "table" and type(held.raises) == "table" then
             progress("project bundle: reused installed runtime layout\n")
-            return {executable = compiled, facts = held.facts, raises = held.raises, chunks = {}}
+            return {executable = compiled, facts = held.facts, code = held.code, raises = held.raises, chunks = {}}
         end
         local normal = catalogRuntime()
         return {executable = compiled, scopes = normal.scopes, raises = normal.raises, chunks = {}}
@@ -3359,7 +3378,14 @@ export function guest(
         local held = bytes and require("nupp.compiler.project.nativeplaincodec").decode(bytes)
             or coretarget.layout(target)
         held = held and type(held.facts) == "table" and type(held.raises) == "table" and held or catalogRuntime()
-        return {executable = cached, scopes = held.scopes, facts = held.facts, raises = held.raises, chunks = {}}
+        return {
+            executable = cached,
+            scopes = held.scopes,
+            facts = held.facts,
+            code = held.code,
+            raises = held.raises,
+            chunks = {}
+        }
     end
     -- Its chunks compile before the runtime's selection, as its program
     -- does: a chunk checked after the runtime's session is refused.

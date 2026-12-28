@@ -1,0 +1,232 @@
+--[[
+One function's code, made ahead of time (specs/todo/compiler/optimizing-tier.md,
+"Ahead-of-time code"). Tier 2 compiles it with its types as the only facts, so it
+guesses nothing and has no guard, unless a profile says what to expect. It holds no
+address: the same bytes run wherever they are put (nupp.core.native.section).
+]]
+
+const compile = require("nupp.core.optimize.compile")
+const entries = require("nupp.core.optimize.entries")
+const flatverify = require("nupp.compiler.vm.graphflatverify")
+const lower = require("nupp.core.optimize.lower")
+const program = require("nupp.core.stitch.program")
+const publish = require("nupp.core.optimize.publish")
+const source = require("nupp.core.optimize.source")
+local context = require("nupp.runtime.core.context")
+local graphstage = require("nupp.compiler.pe.graphstage")
+const {type Refusals} = require("nupp.core.optimize.compile")
+const {type Inlined, type Result} = require("nupp.core.optimize.construct")
+const {type Called, type Kit} = require("nupp.core.optimize.publish")
+
+--- A function of the runtime's that code calls, and whether it answers a boolean.
+export type Call = {
+    name: string,
+    boolean: boolean
+}
+
+--- A function's code. It is plain data, so it can be kept from one build to the next.
+export type Compiled = {
+    --- How many instructions the function has, and by instruction from 1, how far into
+    --- the code it can be entered there.
+    instructions: integer,
+    entries: {[integer]: integer},
+
+    --- The way in and out, and what it goes to, which the backend puts in place
+    --- (nupp.compiler.backend.backend's `Code`) in `bytes` bytes.
+    prologue: string,
+    body: any,
+    bytes: integer,
+    calls: {Call},
+
+    --- Whether it guesses. The interpreter goes on where a guess is wrong.
+    guarded: boolean
+}
+
+const WORD_BYTES: integer = program.WORD_BYTES
+const INSTRUCTION_BYTES: integer = program.INSTRUCTION_BYTES
+const BYTE_BITS: integer = 8
+
+-- The words of an instruction.
+const WORDS: integer = INSTRUCTION_BYTES // WORD_BYTES
+
+-- The bytes of a word where instructions are words.
+const HALF: integer = 4
+
+-- Where code is that holds no address: each address it is given is a distance from
+-- the function's first instruction.
+const NOWHERE: integer = 0
+
+-- What a frame's windows are found by.
+const INTEGERS = "nupp.runtime.core.frames.Frame.integers"
+
+const FLOATS = "nupp.runtime.core.frames.Frame.floats"
+
+-- What a FunctionInfo's `parameterClass` and `resultClass` are of the ENTER's second
+-- word.
+const CLASS_BITS: integer = 32
+const CLASSES: integer = 0xffffffff
+
+-- Which byte of an ENTER has its integer, float and vector slots.
+const INTEGER_SLOTS: integer = 1
+const FLOAT_SLOTS: integer = 2
+const VECTOR_SLOTS: integer = 3
+
+const VECTOR_BYTES: integer = 16
+
+-- What a frame takes besides its slots, or more: its Frame and what aligns its vectors.
+-- A call built into another only asks whether there is room, so more does no harm.
+const FRAME_BYTES: integer = 256
+
+-- The word at `index`, from zero, of `text`.
+local function wordAt(text: string, index: integer): integer
+    local word: integer = 0
+    for at = (index + 1) * WORD_BYTES, index * WORD_BYTES + 1, -1 do
+        word = word << BYTE_BITS | (text:byte(at) as integer)
+    end
+
+    return word
+end
+
+--- The words of the bytecode `code`.
+export function wordsOf(code: string): {integer}
+    local words: {integer} = {}
+    for index = 1, #code // WORD_BYTES do
+        words[index] = wordAt(code, index - 1)
+    end
+
+    return words
+end
+
+--- A function another may have built into it: its id from zero, the words of its
+--- bytecode, and how many value slots its frame has. `spare` is how many other slots
+--- one without a typed entry has. `accepts` and `recorded` are as in publish's
+--- `Called`.
+export type Callee = {
+    id: integer,
+    words: {integer},
+    values: integer,
+    typed: boolean,
+    spare: integer,
+    accepts: integer,
+    recorded: {integer}
+}
+
+--- `callee` for one that calls it.
+export function calledOf(callee: Callee): Called
+    local enter, classes = 0, 0
+    if callee.typed then
+        enter, classes = callee.words[1] as integer, callee.words[2] as integer
+    end
+
+    local function slots(byte: integer): integer
+        return enter >> byte * BYTE_BITS & 0xff
+    end
+
+    return {
+        body = callee.id,
+        code = NOWHERE,
+        words = callee.words,
+        parameters = classes & CLASSES,
+        results = classes >> CLASS_BITS & CLASSES,
+        bytes = FRAME_BYTES + (
+            callee.values + callee.spare + slots(INTEGER_SLOTS) + slots(FLOAT_SLOTS)
+        ) * WORD_BYTES + slots(VECTOR_SLOTS) * VECTOR_BYTES,
+        accepts = callee.accepts,
+        recorded = callee.recorded
+    }
+end
+
+-- The code of the graph `built`, whose function's opcodes are `opcodes`.
+local function emit(kit: Kit, opcodes: {integer}, built: Result, guarded: boolean): Compiled
+    local where: lower.Place = {
+        opcodes = opcodes,
+        dispatch = context.DISPATCH_TABLE,
+        scope = context.SERVICE_SCOPE,
+        layout = publish.layoutOf(kit),
+        entry = built.entry,
+        resumes = built.resumes
+    }
+    local graph = lower.run(built.graph, where)
+    flatverify.verify(graph)
+    local body: any = graphstage.emit(flatverify.nested(graph, "handler"), {
+        machine = kit.machine,
+        dispatch = context.DISPATCH_TABLE,
+        check = true
+    })
+    local way = entries.of(kit.machine, NOWHERE, lower.entriesOf(where), body.frameBytes as integer, {
+        integers = where.layout(INTEGERS),
+        floats = where.layout(FLOATS)
+    })
+    local names, booleans = publish.calledBy(body, graph)
+    local calls: {Call} = {}
+    for index, name in ipairs(names) do
+        calls[index] = {name = name, boolean = booleans[name] == true}
+    end
+    local offsets: {[integer]: integer} = {}
+    for byte, offset in pairs(way.offsets) do
+        offsets[byte // INSTRUCTION_BYTES + 1] = offset
+    end
+
+    return {
+        instructions = #opcodes,
+        entries = offsets,
+        prologue = way.bytes,
+        body = body,
+        bytes = body.bytes ~= nil and #(body.bytes as string) or #(body.words as {integer}) * HALF,
+        calls = calls,
+        guarded = guarded
+    }
+end
+
+--- The code of function `id`, called `name`, whose bytecode is `words`: nil where
+--- `refusals` then says why there is none. `called` has what its calls run, to build
+--- into it, and `recorded` the words of the profile it guesses from, or none.
+export function run(
+    refusals: Refusals,
+    kit: Kit,
+    id: integer,
+    name: string,
+    words: {integer},
+    called: {[integer]: Called},
+    recorded: {integer}
+): Compiled?
+    local ok, instructions, opcodes = pcall(source.read, #words // WORDS, function(index: integer): integer
+        return words[index + 1]
+    end)
+    if not ok then
+        compile.refuse(refusals, id, name, "read", tostring(instructions))
+        return nil
+    end
+
+    local guarded = false
+
+    local guess = publish.guessedIn(recorded)
+    local made: Compiled? = nil
+    publish.fitting(refusals, id, next(called) ~= nil, function(into: Refusals, inlines: boolean): nil
+        guarded = false
+        made = compile.run(into, {
+            id = id,
+            name = name,
+            instructions = instructions,
+            builders = kit.builders,
+            flowOf = source.flowOf,
+            assumed = function(position: integer): integer?
+                local expected = guess(position)
+                guarded = guarded or expected ~= nil
+
+                return expected
+            end,
+            targets = publish.targetsIn(recorded),
+            callee = inlines and function(target: integer): Inlined?
+                local found = called[target]
+
+                return found ~= nil and publish.inlinedOf(found) or nil
+            end or nil,
+            emit = function(built: Result, _: any): any
+                return emit(kit, opcodes, built, guarded)
+            end
+        }) as Compiled?
+    end)
+
+    return made
+end

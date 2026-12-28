@@ -1,0 +1,311 @@
+--[[
+The code each function has, newest first, and what a program has asked for
+(specs/todo/compiler/optimizing-tier.md, "Tier-up").
+
+A function's word in one table, its state, says how it runs: a count until it is hot,
+compiledcode.STITCH_REFUSED for the interpreter, or the address of its newest code.
+That is stitched code or tier 2's, whose header differs in one word: it names the
+code that runs an instruction this has no entry for, and always has the bit
+TIER_TWO. A piece made for a frame already in a loop goes in
+front of everything, and one for the whole function in front of the stitched code
+alone, since what it replaces guessed something that is no longer so.
+
+A second table holds what was asked for: 0 for nothing, REFUSED for a function the
+compiler will not take, or the address of a word that is 0 until the compiler
+leaves its answer there, with the bit STALE when the function has changed since and
+the answer is of no use. The compiler is on a thread of its own and writes that word
+last. The answer is the address of the pages it filled, so what is read of them
+follows the word it was read from.
+
+A function turns hot at a count of entries, or of back edges to one of its loops,
+that is a power of two, so asking again is rare where nothing came of it.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+const compiled = require("nupp.runtime.core.compiledcode")
+const frames = require("nupp.runtime.core.frames")
+const guestscope = require("nupp.runtime.core.guestscope")
+
+--- The most functions that can have code; a function with a higher id is
+--- interpreted.
+export const FUNCTIONS: uint64 = 65536ULL
+
+--- The bytes of each function's word in a table.
+export const WORD_BYTES: uint64 = 8ULL
+
+const OFFSET_BYTES: uint64 = 4ULL
+const INSTRUCTION_SHIFT: uint64 = 4ULL
+
+-- What codeAt answers for an instruction no code can be entered at.
+const NOWHERE: uint64 = 0ULL
+
+-- What a compiler that will not compile the function answers.
+const REFUSED: uint64 = 1ULL
+
+-- The bit of the address of an answer that is of no use when it comes.
+const STALE: uint64 = 2ULL
+
+-- The bit of its header's first word that tier 2's code has, and what its maker leaves
+-- there: that alone for a piece that goes in front of everything, and WHOLE for one
+-- that replaces what tier 2 made before.
+const TIER_TWO: uint64 = 1ULL
+
+const WHOLE: uint64 = 3ULL
+
+-- The least entries or back edges that make a function hot.
+const HOT: uint64 = 256ULL
+
+local function field(services: voidptr, name: int64): uint64
+    return native.load64(services, name)
+end
+
+--- Where the state of function `id` is, or 0 when it has none.
+export function stateAt(services: voidptr, id: uint64): uint64
+    local table = field(services, native.fieldOffset<guestscope.Services>("stitched"))
+    if table == 0ULL or id >= FUNCTIONS then
+        return 0ULL
+    end
+
+    return table + id * WORD_BYTES
+end
+
+--- Whether a function's state is the address of code to run.
+export function usable(held: uint64): boolean
+    return held > compiled.STITCH_REFUSED
+end
+
+-- The first word of the header of the code `held`.
+local function firstWord(held: uint64): uint64
+    return native.load64(native.pointer(held), native.fieldOffset<compiled.Stitched>("region"))
+end
+
+-- The code that runs what the code `held` has no entry for, or 0. Stitched code has
+-- none below it: its first word is the address of its pages.
+local function belowOf(held: uint64): uint64
+    local first = firstWord(held)
+    if first & TIER_TWO == 0ULL then
+        return 0ULL
+    end
+
+    return first & ~TIER_TWO
+end
+
+--- The stitched code under the code `held`, which is that itself when tier 2 did not
+--- make it, or 0.
+export function stitchedUnder(held: uint64): uint64
+    local at = held
+    while at ~= 0ULL and firstWord(at) & TIER_TWO ~= 0ULL do
+        at = belowOf(at)
+    end
+
+    return at
+end
+
+-- How far into the code `at` the instruction `index` is entered, or 0.
+local function offsetIn(at: uint64, index: uint64): uint64
+    local code = native.pointer(at)
+    if index >= native.load64(code, native.fieldOffset<compiled.Stitched>("instructions")) then
+        return 0ULL
+    end
+
+    return native.word(native.load32(code, native.index(native.sizeOf<compiled.Stitched>() + index * OFFSET_BYTES)))
+end
+
+--- The address of the code for the instruction at `pc` of the function `frame`
+--- runs: the newest there is with an entry there, from the code `held` on, or 0
+--- when none has one or `held` is no code to run.
+export function codeAt(frame: voidptr, pc: voidptr, held: uint64): uint64
+    if not usable(held) then
+        return NOWHERE
+    end
+    local index = (
+        native.address(pc) - native.load64(frame, native.fieldOffset<frames.Frame>("code"))
+    ) >> INSTRUCTION_SHIFT
+    local at = held
+    while at ~= 0ULL do
+        local offset = offsetIn(at, index)
+        if offset ~= 0ULL then
+            return at + offset
+        end
+        at = belowOf(at)
+    end
+
+    return NOWHERE
+end
+
+-- Whether tier 2's code of a function whose state is `held` has an entry at
+-- instruction `index`.
+local function hasTierTwo(held: uint64, index: uint64): boolean
+    if not usable(held) then
+        return false
+    end
+    local at = held
+    while at ~= 0ULL and firstWord(at) & TIER_TWO ~= 0ULL do
+        if offsetIn(at, index) ~= 0ULL then
+            return true
+        end
+        at = belowOf(at)
+    end
+
+    return false
+end
+
+--- Notes in the state at `state` that its function is interpreted from now on.
+export function refuse(state: uint64): nil
+    native.store64(native.pointer(state), 0, compiled.STITCH_REFUSED)
+end
+
+-- Makes the code tier 2 left at `at` the newest of the function whose state is at
+-- `state`: whether the bridge published it.
+local function publish(services: voidptr, state: uint64, at: uint64): boolean
+    local held = native.load64(native.pointer(state), 0)
+    local under: uint64 = 0ULL
+    if usable(held) then
+        under = held
+        if firstWord(at) == WHOLE then
+            under = stitchedUnder(held)
+        end
+    end
+    native.store64(native.pointer(at), native.fieldOffset<compiled.Stitched>("region"), under | TIER_TWO)
+    local pages = at - native.sizeOf<compiled.StitchedRegion>()
+    native.store64(
+        native.pointer(pages),
+        native.fieldOffset<compiled.StitchedRegion>("previous"),
+        field(services, native.fieldOffset<guestscope.Services>("tierregion"))
+    )
+    if compiled.publishRegion(pages) ~= 1ULL then
+        return false
+    end
+    native.store64(services, native.fieldOffset<guestscope.Services>("tierregion"), pages)
+    native.store64(native.pointer(state), 0, at)
+
+    return true
+end
+
+-- Where what was asked for of function `id` is noted, or 0.
+local function requestAt(services: voidptr, id: uint64): uint64
+    local table = field(services, native.fieldOffset<guestscope.Services>("requests"))
+    if table == 0ULL or id >= FUNCTIONS then
+        return 0ULL
+    end
+
+    return table + id * WORD_BYTES
+end
+
+--- Makes room to note what is asked for: whether there is any.
+export function open(services: voidptr): boolean
+    if field(services, native.fieldOffset<guestscope.Services>("requests")) ~= 0ULL then
+        return true
+    end
+    local base = os.mapPages(FUNCTIONS * WORD_BYTES)
+    if base == nil then
+        return false
+    end
+    native.store64(services, native.fieldOffset<guestscope.Services>("requests"), native.address(base as voidptr))
+    native.store64(services, native.fieldOffset<guestscope.Services>("requestbytes"), FUNCTIONS * WORD_BYTES)
+
+    return true
+end
+
+--- Whether a function that has done something `count` times is looked at by `heat`.
+export function turnsHot(count: uint64): boolean
+    return count >= HOT and count & (count - 1ULL) == 0ULL
+end
+
+-- Whether a program asks for tier 2 code. It asks for none while there are
+-- breakpoints, which that code runs past, or while the call that asks runs: a
+-- function of the compiler's own that turned hot then would have its loop taken for
+-- the one asked for.
+local function asks(services: voidptr): boolean
+    return field(services, native.fieldOffset<guestscope.Services>("requester")) ~= 0ULL
+        and field(services, native.fieldOffset<guestscope.Services>("asking")) == 0ULL
+        and field(services, native.fieldOffset<guestscope.Services>("breakpointcount")) == 0ULL
+end
+
+--- Drops the code of function `id`, which has changed: it has `state` from now on, and
+--- what was asked for of it is not published. What it had stays mapped, for whoever is
+--- in it.
+export function drop(services: voidptr, id: uint64, state: uint64): nil
+    local at = stateAt(services, id)
+    if at == 0ULL then
+        return
+    end
+    native.store64(native.pointer(at), 0, state)
+    local request = requestAt(services, id)
+    if request ~= 0ULL then
+        local word = native.load64(native.pointer(request), 0)
+        if word > REFUSED then
+            native.store64(native.pointer(request), 0, word | STALE)
+        end
+    end
+    if field(services, native.fieldOffset<guestscope.Services>("hot")) == id + 1ULL then
+        native.store64(services, native.fieldOffset<guestscope.Services>("hot"), 0ULL)
+    end
+end
+
+--- Has the program ask for code of function `id`, which is hot, when it next can,
+--- unless it has tier 2 code for instruction `entry` already. `loop` is the header
+--- of the loop it is to start at, or 0 for its typed entry.
+export function heat(services: voidptr, id: uint64, entry: uint64, loop: uint64): nil
+    local request = requestAt(services, id)
+    if entry == 0ULL or request == 0ULL or not asks(services) then
+        return
+    end
+    if native.load64(native.pointer(request), 0) ~= 0ULL
+        or hasTierTwo(native.load64(native.pointer(stateAt(services, id)), 0), entry)
+    then
+        return
+    end
+    native.store64(services, native.fieldOffset<guestscope.Services>("hot"), id + 1ULL)
+    native.store64(services, native.fieldOffset<guestscope.Services>("hotloop"), loop)
+end
+
+--- Notes that a guess of function `id`'s code at an instruction has been wrong
+--- `failures` times, which has it compiled again once that is as often as it may be.
+export function mistaken(services: voidptr, id: uint64, failures: uint64): nil
+    local request = requestAt(services, id)
+    if request ~= 0ULL
+        and failures >= guestscope.WRONG_GUESSES
+        and native.load64(native.pointer(request), 0) == 0ULL
+        and asks(services)
+    then
+        native.store64(services, native.fieldOffset<guestscope.Services>("hot"), id + 1ULL)
+        native.store64(services, native.fieldOffset<guestscope.Services>("hotloop"), 0ULL)
+    end
+end
+
+--- Notes that code of function `id` was asked for, and is to be answered in the word
+--- at `answer`: 0 where it was not and may be again, REFUSED where it may not.
+export function asked(services: voidptr, id: uint64, answer: uint64): nil
+    local request = requestAt(services, id)
+    if request ~= 0ULL then
+        native.store64(native.pointer(request), 0, answer)
+    end
+end
+
+--- Publishes the code asked for of function `id`, once there is an answer.
+export function collect(services: voidptr, id: uint64): nil
+    local request = requestAt(services, id)
+    if request == 0ULL then
+        return
+    end
+    local word = native.load64(native.pointer(request), 0)
+    if word <= REFUSED then
+        return
+    end
+    local answer = native.load64(native.pointer(word & ~STALE), 0)
+    if answer == 0ULL then
+        return
+    end
+    local left = REFUSED
+    if word & STALE ~= 0ULL then
+        left = 0ULL
+        if answer ~= REFUSED then
+            compiled.freeStitched(answer - native.sizeOf<compiled.StitchedRegion>())
+        end
+    elseif answer ~= REFUSED and publish(services, stateAt(services, id), answer) then
+        left = 0ULL
+    end
+    native.store64(native.pointer(request), 0, left)
+end

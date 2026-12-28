@@ -1,0 +1,257 @@
+--[[
+The code a release build puts in its image (specs/todo/compiler/optimizing-tier.md,
+"Ahead-of-time code"): every typed function of the program that tier 2 compiles. One it
+refuses stays bytecode, and the build says how many and why.
+
+A build that is asked for it by NUPP_CORE_RELEASE=1 (`requested`) keeps the code of
+each function by its bytecode, so the next compiles only what changed.
+]]
+
+const called = require("nupp.core.optimize.called")
+const compile = require("nupp.core.native.compile")
+const optimize = require("nupp.core.optimize.compile")
+const guesses = require("nupp.core.optimize.guesses")
+const opcodes = require("nupp.core.bytecode.opcodes")
+const profiles = require("nupp.core.native.profiles")
+const program = require("nupp.core.stitch.program")
+const publish = require("nupp.core.optimize.publish")
+const section = require("nupp.core.native.section")
+local fingerprint = require("nupp.compiler.project.fingerprint")
+const {type Compiled} = require("nupp.core.native.compile")
+const {type Name, type Profile} = require("nupp.core.native.profiles")
+const {type Piece} = require("nupp.core.native.section")
+const {type Called, type Kit} = require("nupp.core.optimize.publish")
+
+--- A function of an image: its bytecode, and the names it is known by.
+export type Function = {
+    code: string,
+
+    --- How many value slots its frame has.
+    valueCount: integer,
+    digest: string?,
+    symbol: string?,
+
+    --- How many arguments it takes, and whether it packs more; without a number, no
+    --- call of a value has it built in.
+    nparams: integer?,
+    variadic: boolean?,
+
+    --- How many integer and float slots its frame has.
+    integerCount: integer?,
+    floatCount: integer?
+}
+
+--- What a build compiled, for whoever asked for it.
+export type Report = {
+    --- The functions with code of their own, and those of them made by this build.
+    compiled: integer,
+    made: integer,
+
+    --- Each typed function without any: its name, the step that refused it and why.
+    refused: {optimize.Refused},
+
+    --- The bytes of the code.
+    bytes: integer
+}
+
+--- The code kept from one build to the next, by the digest of a function's bytecode, of
+--- the functions that may be built into it and of what is guessed of it: what was
+--- compiled, or why nothing was.
+export type Kept = {[string]: Compiled | optimize.Refused}
+
+--- What a build compiles. `chosen` says whether function `id`, from 1, is compiled:
+--- each typed one is where it is left out.
+export type Options = {
+    machine: string,
+
+    --- The digest of the runtime the image will run on.
+    runtime: integer,
+    kept: Kept?,
+
+    --- What an earlier run recorded, to guess from.
+    profile: {Profile}?,
+    chosen: (function(integer, Function): boolean)?
+}
+
+-- What this process's builds guess from (useProfile).
+local recorded: {Profile}? = nil
+
+--- Builds releases from now on that guess from the profile whose text is `text`, as
+--- `nupp build --profile` asks.
+--- @raises string when it is no profile
+export function useProfile(text: string): nil
+    recorded = profiles.decode(text)
+end
+
+--- What `useProfile` was given, or nil.
+export function profile(): {Profile}?
+    return recorded
+end
+
+--- Whether this process builds releases: NUPP_CORE_RELEASE=1 in the environment, or a
+--- profile to guess from.
+export function requested(): boolean
+    return recorded ~= nil or os.getenv("NUPP_CORE_RELEASE") == "1"
+end
+
+const INSTRUCTION_BYTES: integer = program.INSTRUCTION_BYTES
+
+const ENTER: integer = (opcodes.BY_NAME.ENTER as opcodes.Opcode).number
+
+-- Whether typed calls enter `code`, which starts with an ENTER then.
+local function typed(code: string): boolean
+    return code:byte(1) == ENTER
+end
+
+local function named(id: integer, fn: Function): string
+    local symbol = fn.symbol
+
+    return symbol ~= nil and symbol ~= "" and symbol or ("function %d"):format(id)
+end
+
+local contentDigest = fingerprint.contentDigest(true)
+
+-- The words of the profile each of `functions` is compiled with, by id from 1: what
+-- `recording` expects it to call. One that it says nothing of has none here.
+local function recordedOf(functions: {Function}, recording: {Profile}?): {[integer]: {integer}}
+    local out: {[integer]: {integer}} = {}
+    if recording == nil then
+        return out
+    end
+    local names: {Name} = {}
+    for id, fn in ipairs(functions) do
+        names[id] = {digest = profiles.digest(fn.code), symbol = fn.symbol or ""}
+    end
+    for id, expected in pairs(profiles.guessed(recording, names)) do
+        out[id] = guesses.profileOf(expected)
+    end
+
+    return out
+end
+
+-- The functions a build may build into others, by id from zero, each read once, with
+-- `saw` as the profile of each by id from 1.
+local function describing(functions: {Function}, saw: {[integer]: {integer}}): function(integer): Called?
+    local known: {[integer]: Called} = {}
+
+    return function(target: integer): Called?
+        local held = known[target]
+        local fn = functions[target + 1]
+        if held == nil and fn ~= nil and #fn.code <= called.LARGEST * INSTRUCTION_BYTES then
+            local takes = fn.variadic ~= true and fn.nparams or nil
+            local entered = typed(fn.code)
+            if entered or takes ~= nil then
+                held = compile.calledOf({
+                    id = target,
+                    words = compile.wordsOf(fn.code),
+                    values = fn.valueCount,
+                    typed = entered,
+                    spare = entered and 0 or (fn.integerCount or 0) + (fn.floatCount or 0),
+                    accepts = takes or publish.VARIADIC,
+                    recorded = saw[target + 1] or {}
+                })
+                known[target] = held as Called
+            end
+        end
+
+        return held
+    end
+end
+
+-- What function `code` is kept by when `inside` may be built into it and it is compiled
+-- with the profile `saw`.
+local function keyOf(code: string, functions: {Function}, inside: {[integer]: Called}, saw: {integer}): string
+    local parts: {string} = {code, table.concat(saw, " ")}
+    local targets: {integer} = {}
+    for target in pairs(inside) do
+        targets[#targets + 1] = target
+    end
+    table.sort(targets)
+    for _, target in ipairs(targets) do
+        local found = inside[target] as Called
+        parts[
+            #parts + 1
+        ] = ("%d %d %d %s"):format(target, found.accepts, found.bytes, table.concat(found.recorded, " "))
+        parts[#parts + 1] = (functions[target + 1] as Function).code
+    end
+
+    return contentDigest(table.concat(parts, "\0")) as string
+end
+
+--- The code of an image of `functions`, by id from 1, with what it compiled and what to
+--- keep for the next build: nil for the code when this compiler has nothing to compile
+--- with for that runtime.
+export function build(functions: {Function}, options: Options): (Piece?, Report, Kept)
+    local report: Report = {compiled = 0, made = 0, refused = {}, bytes = 0}
+    local keeping: Kept = {}
+    local kit = publish.kitFor(options.machine)
+    if kit == nil or kit.runtime ~= options.runtime then
+        return nil, report, keeping
+    end
+    local known: Kept = options.kept or {}
+    local refusals = optimize.none()
+    local saw = recordedOf(functions, options.profile)
+    local describe = describing(functions, saw)
+    local compiled: {[integer]: Compiled} = {}
+    for id, fn in ipairs(functions) do
+        if typed(fn.code) and (options.chosen == nil or options.chosen(id, fn)) then
+            local words = compile.wordsOf(fn.code)
+            local own = saw[id] or {}
+            local inside = called.gather(words, own, describe)
+            local key = keyOf(fn.code, functions, inside, own)
+            local found = keeping[key] or known[key]
+            if found == nil then
+                found = compile.run(refusals, kit as Kit, id, named(id, fn), words, inside, own)
+                    or refusals.functions[id]
+                report.made += 1
+            end
+            keeping[key] = found as Compiled | optimize.Refused
+            local problem = (found as any).problem as string?
+            if problem == nil then
+                compiled[id] = found as Compiled
+                report.compiled += 1
+            else
+                report.refused[
+                    #report.refused + 1
+                ] = {name = named(id, fn), rule = (found as any).rule as string, problem = problem}
+            end
+        end
+    end
+    local piece = section.assemble({machine = options.machine, runtime = options.runtime}, compiled, #functions)
+    report.bytes = #piece.code
+
+    return piece, report, keeping
+end
+
+--- What `report` says, in lines: how much was compiled, then each rule that refused a
+--- function, with how many and the first of them.
+export function lines(report: Report): {string}
+    local out: {
+        string
+    } = {
+        (
+            "release code: %d functions, %d of them new, %d left as bytecode, %d bytes"
+        ):format(report.compiled, report.made, #report.refused, report.bytes)
+    }
+    local rules: {string} = {}
+    local byRule: {[string]: {optimize.Refused}} = {}
+    for _, refused in ipairs(report.refused) do
+        local others = byRule[refused.rule]
+        if others == nil then
+            rules[#rules + 1] = refused.rule
+            byRule[refused.rule] = {refused}
+        else
+            others[#others + 1] = refused
+        end
+    end
+    table.sort(rules)
+    for _, rule in ipairs(rules) do
+        local those = byRule[rule] or {}
+        local first = those[1]
+        if first ~= nil then
+            out[#out + 1] = ("  %s refused %d, the first %s: %s"):format(rule, #those, first.name, first.problem)
+        end
+    end
+
+    return out
+end
