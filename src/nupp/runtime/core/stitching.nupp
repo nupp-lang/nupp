@@ -294,15 +294,18 @@ local function returned(services: voidptr, frame: voidptr, pc: voidptr): boolean
         and field(services, native.fieldOffset<guestscope.Services>("stitchpc")) == native.address(pc)
 end
 
--- Takes the stitcher's answer when its call from the instruction at `pc` in `frame` has
--- returned there: whether it had. The instruction was counted before that call.
+-- Takes the answer of the stitcher or of the function that asks for tier 2 code when
+-- its call from the instruction at `pc` in `frame` has returned there: whether it was
+-- the stitcher's. The instruction was counted before that call, but not before the
+-- other, which is made first: one that runs once can still have its function stitched.
 local function answered(services: voidptr, frame: voidptr, pc: voidptr): boolean
     if not returned(services, frame, pc) then
         return false
     end
+    local asking = field(services, native.fieldOffset<guestscope.Services>("asking"))
     finish(services, frame)
 
-    return true
+    return asking == 0ULL
 end
 
 -- What the catalog `c` holds of function `id`.
