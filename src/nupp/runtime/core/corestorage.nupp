@@ -246,6 +246,21 @@ export function elementcount(object: uint64): uint64
     end
 end
 
+-- The descriptor of what owns a view's bytes: storage, or a table whose elements are
+-- packed (`newlend`).
+local function ownerdescriptor(owner: uint64): storage.Storage*
+    @unsafe do
+        if (native.pointer(owner) as heap.Header*).kind as uint64 == heap.KIND_TABLE then
+            local tail = native.pointer(
+                owner + heap.HEADER_BYTES + native.sizeOf<heap.TableBody>()
+            ) as heap.CoreTableTail*
+            return native.pointer(tail.storage) as storage.Storage*
+        end
+
+        return descriptor(owner)
+    end
+end
+
 export function storagebase(object: uint64): uint64
     @unsafe do
         local o = native.pointer(object) as heap.Header*
@@ -257,7 +272,7 @@ export function storagebase(object: uint64): uint64
                 return source.auxPtr + view.offset
             end
 
-            return descriptor(owner).base + view.offset
+            return ownerdescriptor(owner).base + view.offset
         end
 
         if o.kind as uint64 == heap.KIND_STR then
@@ -456,6 +471,29 @@ export function newview(h: heap.Heap*, source: uint64, kind: uint64, offset: uin
         body.lease = lease
         body.prepared = 0ULL
         body.typeid = inherited
+        native.store32(o as voidptr, native.fieldOffset<heap.Header>("aux"), native.index(kind))
+        o.auxPtr = 0ULL
+        o.auxLen = n
+        collector.initialized(h, o)
+
+        return native.address(o as voidptr)
+    end
+end
+
+-- A read-only view of the `n` elements of `kind` that table `table` keeps packed
+-- (nupp.runtime.core.coretables), which the caller keeps reachable. The table keeps the
+-- block they are in for as long as it lives, whatever becomes of its elements.
+export function newlend(h: heap.Heap*, table: uint64, kind: uint64, n: uint64): uint64
+    @unsafe do
+        ownerdescriptor(table).exposed = 1ULL
+        local o = collector.allocate(h, heap.KIND_CORE_VIEW, native.sizeOf<View>())
+        local body = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as View*
+        body.owner = values.TAG_OBJ | table
+        body.offset = 0ULL
+        body.generation = 0ULL
+        body.lease = 0ULL
+        body.prepared = 0ULL
+        body.typeid = 0ULL
         native.store32(o as voidptr, native.fieldOffset<heap.Header>("aux"), native.index(kind))
         o.auxPtr = 0ULL
         o.auxLen = n

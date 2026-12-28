@@ -2200,7 +2200,7 @@ export function install(c: state.Checker): state.ExprHandlers
             protocolrewrite.shown(c, node.args, literalString(shape), 0)
         end
         local ot = c.infer(receiver)
-        if protocolrewrite.primitiveCall(c, node, ot) then
+        if protocolrewrite.primitiveCall(c, node, ot) or protocolrewrite.span(c, node, ot) then
             return repeated.keeping(c, {receiver}, function(): Type
                 return c.infer(node)
             end)

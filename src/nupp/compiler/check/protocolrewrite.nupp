@@ -11,6 +11,8 @@ the checker writes the call in place of the source before typing it:
   `Array<T>` counts its indexes;
 - on an `Array<T>`, `a[i]` and `#a` are the element and the count of the list it holds
   (nupp.compiler.check.editioncollections);
+- an `Array<T>` given to a parameter that borrows a `Span<T>`, and `a:span()`, lend its
+  elements (nupp.runtime.arrayspan);
 - `{...}` where a type with `__literal` is expected builds one of those;
 - in edition 2, `a + b` on a struct with an `__add` method is `a:__add(b)`, and so for
   the other operators but `==`: the runtime would add to a struct's storage as to a
@@ -34,6 +36,7 @@ local syntax = require("nupp.compiler.check.editionsyntax")
 local luaformat = require("nupp.compiler.check.luaformat")
 local editioncollections = require("nupp.compiler.check.editioncollections")
 local structvalues = require("nupp.compiler.check.structvalues")
+local indexedviews = require("nupp.compiler.types.indexedviews")
 
 const RUNTIME = "\"nupp.runtime.protocol\""
 const PUBLIC = "\"nupp.protocol\""
@@ -922,13 +925,100 @@ local function settle(value: any, wanted: T.Type): nil
     end
 end
 
+-- The elements of the shared span type `t`, side by side, or nil for another type.
+local function spanOf(t: T.Type): T.Type?
+    local bare: any = T.unwrapOwnership(t)
+    local origin = bare.tag == "nominal" and (bare.origin or bare) or nil
+
+    return origin ~= nil and origin.name == "Span" and indexedviews.spanElement(bare as T.Type) or nil
+end
+
+-- C storage of one struct `declared`, which tells the library what an array's are.
+local function one(c: state.Checker, at: any, declared: T.Nominal): any
+    local allocate = nameNode(at, "carray")
+    local args = syntax.argsNode(at, {ownerNode(c, at, declared), syntax.numberNode(at, 1)})
+
+    return {allocate, args, kind = "call", obj = allocate, args = args}
+end
+
+-- Writes `node` as a span of the array `receiver`, of type `array`, and answers whether
+-- its elements are something a span reads. Those of a type variable are read as the
+-- array keeps them, and one that keeps them in no way a span reads stops the program.
+local function lend(c: state.Checker, node: any, receiver: any, array: T.Type): boolean
+    local at = firstToken(c.view, node)
+    local declared = editioncollections.structOf(c, array)
+    local kind = declared == nil and editioncollections.storageKind(array) or nil
+    local element: any = (T.unwrapOwnership(array) as any).typeArgs[1]
+    if declared == nil and kind == nil and element.tag ~= "typevar" then
+        return false
+    end
+    local absent = tokenAt(at, "nil", "nil")
+    local args: {
+        any
+    } = {receiver, kind and syntax.numberNode(at, kind as integer) or {absent, kind = "nilExpr", token = absent}}
+    if declared ~= nil then
+        args[3] = one(c, at, declared as T.Nominal)
+    end
+    become(c.view, node, libraryCall(at, editioncollections.SPAN_LIBRARY, "lend", args))
+
+    return true
+end
+
+--- Writes `a:span()` on an `Array` of type `receiver` as the call that lends it, and
+--- answers whether it did.
+export function span(c: state.Checker, node: any, receiver: T.Type): boolean
+    local args = node.args and node.args.kind == "args" and node.args.exprs or nil
+    if c.edition ~= 2
+        or node.name.text ~= "span"
+        or node.safeObj
+        or node.safeMethod
+        or args == nil
+        or #args > 0
+        or not editioncollections.isArray(receiver)
+    then
+        return false
+    end
+
+    return lend(c, node, node.obj, receiver)
+end
+
+--- Lends each array among the arguments `nodes`, of types `given`, that a parameter of
+--- `callee` borrows as a span of its elements. Answers whether it did, with the types
+--- of those arguments now.
+export function lendArguments(c: state.Checker, callee: T.Func, nodes: {any}, given: {T.Type}): boolean
+    if c.edition ~= 2 then
+        return false
+    end
+    local lent = false
+    for index, expected in ipairs(callee.params) do
+        local node = nodes[index]
+        local wanted = (callee.paramModes or {})[index] == "borrows" and given[index] ~= nil and spanOf(expected) or nil
+        local bare: any = wanted and editioncollections.isArray(given[index]) and T.unwrapOwnership(given[index]) or nil
+        if bare ~= nil and node ~= nil and node ~= nodes[index + 1] and not syntaxview.isToken(node) then
+            local element: T.Type = bare.typeArgs[1]
+            local array: any = {}
+            for key, value in pairs(node) do
+                array[key] = value
+            end
+            if ((wanted as T.Type).tag == "typevar" or T.tostring(wanted as T.Type) == T.tostring(element))
+                and lend(c, node, array, given[index])
+            then
+                lent = true
+                given[index] = repeated.keeping(c, {array}, function(): T.Type
+                    return c.infer(node)
+                end)
+            end
+        end
+    end
+
+    return lent
+end
+
 -- Makes the literal `node`, whose entries were checked, the array `built` whose structs
 -- `declared` are side by side, starting with those of the list it wrote.
 local function structList(c: state.Checker, node: any, built: any, declared: T.Nominal, entries: {any}): nil
     local at = firstToken(c.view, node)
-    local allocate = nameNode(at, "carray")
-    local one = syntax.argsNode(at, {ownerNode(c, at, declared), syntax.numberNode(at, 1)})
-    local args: {any} = {{allocate, one, kind = "call", obj = allocate, args = one}}
+    local args: {any} = {one(c, at, declared)}
     local list: any = nil
     if #(node.fields or {}) > 0 then
         list = {}

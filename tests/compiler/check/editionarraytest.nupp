@@ -450,6 +450,59 @@ return a[0].x .. " " .. #a
     )
 end
 
+const SPANS = POINT
+    .. [[
+local {type Span} = require("nupp.mem.span")
+local function first(borrows view: Span<f64>): f64
+    return view[0]
+end
+local function sum(borrows view: Span<Point>): i64
+    local total = 0
+    for i = 0, #view - 1 do
+        total += view[i].x
+    end
+    return total
+end
+]]
+
+function M.anArrayIsLentAsASpan(): nil
+    answers(
+        SPANS
+        .. [[
+local numbers: Array<f64> = {1.5, 2.5}
+local points: Array<Point> = {point(4), point(5)}
+local text = first(numbers) .. " " .. sum(points)
+numbers:push(3.5)
+points:push(point(6))
+numbers[0] = 0.5
+do
+    const view = numbers:span()
+    const shorts: Array<i16> = {-7, 8}
+    const small = shorts:span()
+    const flags: Array<boolean> = {false, true}
+    const held = flags:span()
+    text = text .. " " .. #view .. " " .. view[2] .. " " .. small[0] .. " " .. tostring(held[1])
+end
+numbers:pop()
+return text .. " " .. first(numbers) .. " " .. sum(points) .. " " .. sum(points:slice(1))
+]],
+        "1.5 9 3 3.5 -7 true 0.5 15 11"
+    )
+end
+
+function M.anArrayDoesNotGrowWhileASpanIsLive(): nil
+    for _, change in ipairs({"a:push(1)", "a:insert(0, 1)", "a:pop()", "a:remove(0)", "a:clear()", "a:sort()"}) do
+        raises(
+            "local a: Array<f64> = {2, 3}\nconst view = a:span()\n" .. change .. "\nreturn view[0]\n",
+            "while a derived borrow is live"
+        )
+    end
+end
+
+function M.aSpanReadsNumbersAndStructsOnly(): nil
+    raises("local a: Array<string> = {\"x\"}\nreturn #a:span()\n", "span")
+end
+
 function M.aSliceIsAnArrayOfItsOwn(): nil
     answers(
         [[

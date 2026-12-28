@@ -122,12 +122,12 @@ export record Array<T>
     end
 
     --- Adds `value` after the last element.
-    function push(self, value: T): nil
+    function push(exclusive self, value: T): nil
         self:__push(value)
     end
 
     --- Takes the last element out and answers it, or nil from an empty array.
-    function pop(self): T?
+    function pop(exclusive self): T?
         local count = self.count
         if count == 0 then
             return nil
@@ -147,7 +147,7 @@ export record Array<T>
     --- `at` may be the length, which adds it after the last.
     ---
     --- @raises string when `at` is past the length or negative
-    function insert(self, at: integer, value: T): nil
+    function insert(exclusive self, at: integer, value: T): nil
         local count = self.count
         if at < 0 or at > count then
             error(("cannot insert at index %d of an array of length %d"):format(at, count), 2)
@@ -167,7 +167,7 @@ export record Array<T>
 
     --- Takes the element at index `at` out, moves the ones after it down by one
     --- and answers it.
-    function remove(self, at: integer): T
+    function remove(exclusive self, at: integer): T
         within(at, self.count)
         local items, count = self.items, self.count
         local taken = items[at + 1]
@@ -186,7 +186,7 @@ export record Array<T>
     end
 
     --- Takes every element out.
-    function clear(self): nil
+    function clear(exclusive self): nil
         local items = self.items
         if self.inline then
             storagecalls.resize(items, 0)
@@ -236,7 +236,7 @@ export record Array<T>
     --- Sorts the elements in place, by `before` where it is given, which says
     --- whether its first argument comes before its second, and otherwise in their own
     --- order. Elements neither of which comes first keep the order they were in.
-    function sort(self, before: (function(T, T): boolean)?): nil
+    function sort(exclusive self, before: (function(T, T): boolean)?): nil
         local items: {T}, spare: {T} = self.items, {}
         local count = self.count
         if self.inline then
@@ -296,4 +296,17 @@ export function structs(like: any, given: {any}?): any
     end
 
     return Array(items = items, count = count, inline = true)
+end
+
+--- The elements of the array `array` as storage counted from 0, for a span to read:
+--- what the compiler asks for (nupp.runtime.arrayspan). `kind` is the storage kind of a
+--- number or a boolean, and `like` C storage of one struct where the elements are
+--- those. Answers their count too.
+export function elements(array: any, kind: integer?, like: any?): (any, integer)
+    local source = array
+    if like ~= nil and not array.inline then
+        source = structs(like, array.items)
+    end
+
+    return storagecalls.lend(source.items, kind), source.count
 end

@@ -711,6 +711,9 @@ local subjectrows: {Subject} = {
             -- gives it another count in place.
             {name = "STORAGE_LIST", id = 285, call = "storagecalls.list", min = 2, max = 2},
             {name = "STORAGE_RESIZE", id = 286, call = "storagecalls.resize", min = 2, max = 2},
+            -- lend(list, kind): the elements of such a list, or of a table, as storage of
+            -- `kind` to read.
+            {name = "STORAGE_LEND", id = 289, call = "storagecalls.lend", min = 2, max = 2},
             -- A field of a struct in the list an edition 2 `Array` keeps, read and
             -- written in place: load(list, position, place) and store(list, position,
             -- place, value), where `place` is the field's byte offset times 16, plus

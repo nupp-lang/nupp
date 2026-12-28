@@ -17,5 +17,6 @@ export const POINTER_AT: uint64 = 262ULL
 export const POINTER_BLOCK: uint64 = 263ULL
 export const STORAGE_LIST: uint64 = 285ULL
 export const STORAGE_RESIZE: uint64 = 286ULL
+export const STORAGE_LEND: uint64 = 289ULL
 export const ELEMENT_LOAD: uint64 = 287ULL
 export const ELEMENT_STORE: uint64 = 288ULL

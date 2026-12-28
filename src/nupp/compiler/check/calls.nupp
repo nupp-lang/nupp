@@ -15,6 +15,7 @@ local members = require("nupp.compiler.types.members")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local relations = require("nupp.compiler.types.relations")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
+local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local generics = require("nupp.compiler.types.generics")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local cst = require("nupp.compiler.syntax.cst")
@@ -2778,6 +2779,10 @@ export function install(c: state.Checker): Ops
             if winner.ffiOut and #winner.ffiOut > 0 then
                 node.ffiOutContracts = winner.ffiOut
             end
+        end
+        if not advanced and not overloads and protocolrewrite.lendArguments(c, calleeT as T.Func, argNodes, ats) then
+            argPack = T.pack(ats)
+            node.argumentPack = argPack
         end
         -- Provenance is value-flow metadata rather than part of an interned type. Align
         -- it with the adjusted argument pack so substituting a generic pack can carry a

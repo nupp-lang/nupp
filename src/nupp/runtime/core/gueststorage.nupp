@@ -936,3 +936,60 @@ export function liststore(ctx: voidptr, list: uint64, position: uint64, value: u
 
     return values.NIL
 end
+
+-- New storage of `kind` with the elements of list `t`, numbers or booleans.
+local function copiedlist(ctx: voidptr, t: uint64, kind: uint64): uint64
+    local count = tables.length(t)
+    local made = allocate(ctx, values.TAG_INTEGER | kind, values.TAG_INTEGER | count)
+    guestscope.hold(ctx, made)
+    local index: uint64 = 0ULL
+    while index < count do
+        local value = tables.get(t, values.TAG_INTEGER | (index + 1ULL))
+        if storageset(ctx, made, values.TAG_INTEGER | index, value) ~= 0ULL then
+            error("a span needs an array of numbers, booleans or structs")
+        end
+        index = index + 1ULL
+    end
+    guestscope.release(ctx)
+
+    return made
+end
+
+-- The elements of the list an `Array` keeps, as storage of `kind` to read
+-- (STORAGE_LEND): a view of them where they are side by side already, else a copy.
+-- `kind` is nil for an array of structs, and for one whose element type the program
+-- doesn't say, which is read as it is packed.
+export function lend(ctx: voidptr, list: uint64, given: uint64): uint64
+    local t = guestmeta.tableof(list)
+    local made: uint64 = 0ULL
+    local h = guestvalues.guestheap(ctx)
+    @unsafe do
+        if t == 0ULL then
+            local object = listargument(ctx, list)
+            local width = corestorage.elementwidth(corestorage.elementkind(object))
+            local count = corestorage.elementcount(object) - 1ULL
+            made = corestorage.newview(h, object, corestorage.BLOCK + width, width, count)
+        else
+            local kind = ints.bitsOf(given)
+            if given == values.NIL then
+                kind = tables.packedkind(t)
+                if kind > corestorage.FLOAT64 then
+                    kind = corestorage.BOOLEAN
+                end
+            end
+            if kind == 0ULL then
+                error("a span needs an array of numbers, booleans or structs")
+            end
+            made = tables.lend(h, t, kind)
+            if made == 0ULL then
+                return copiedlist(ctx, t, kind)
+            end
+        end
+        if made == 0ULL then
+            error("not enough memory")
+        end
+        tables.drain(h)
+
+        return values.TAG_OBJ | made
+    end
+end

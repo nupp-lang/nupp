@@ -35,6 +35,9 @@ export const ARRAYS = "nupp.runtime.array"
 --- That module's name, quoted as a `require` the checker inserts takes it.
 export const LIBRARY = "\"nupp.runtime.array\""
 
+--- The module that lends one as a span, quoted.
+export const SPAN_LIBRARY = "\"nupp.runtime.arrayspan\""
+
 const ARRAY = "Array"
 
 --- The module of `Map` and `HashMap`, and its name quoted.
@@ -183,6 +186,37 @@ export function structOf(c: state.Checker, t: T.Type): T.Nominal?
     end
 
     return declared as T.Nominal
+end
+
+-- The kinds of storage a number or a boolean is kept in
+-- (nupp.runtime.core.corestorage).
+const KINDS: {
+    [string]: integer
+} = {
+    uint8 = 1,
+    int8 = 2,
+    uint16 = 3,
+    int16 = 4,
+    uint32 = 5,
+    int32 = 6,
+    uint64 = 7,
+    int64 = 8,
+    integer = 8,
+    float32 = 9,
+    float64 = 10,
+    number = 10,
+    boolean = 13
+}
+
+--- The kind of storage the numbers or booleans of the array type `t` are read as, or
+--- nil for an array of anything else.
+export function storageKind(t: T.Type): integer?
+    if not isFilled(t) then
+        return nil
+    end
+    local element: any = T.unwrapOwnership((T.unwrapOwnership(t) as any).typeArgs[1])
+
+    return KINDS[element.tag]
 end
 
 --- Whether `t` is the interface `Map<K, V>`, which a literal builds a `HashMap` for.

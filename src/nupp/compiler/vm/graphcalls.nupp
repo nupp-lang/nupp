@@ -822,6 +822,7 @@ local coreLibrary: {[string]: boolean} = {
     ["storagecalls.typed"] = true,
     ["storagecalls.list"] = true,
     ["storagecalls.resize"] = true,
+    ["storagecalls.lend"] = true,
     ["storagecalls.declare"] = true,
     assert = true,
     rawequal = true,

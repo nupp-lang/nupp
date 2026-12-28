@@ -365,6 +365,7 @@ export const implementations: {
     ["nupp.runtime.savesizes"] = "/nupp/runtime/savesizes.nupp",
     ["nupp.runtime.setoperators"] = "/nupp/runtime/setoperators.nupp",
     ["nupp.runtime.array"] = "/nupp/runtime/array.nupp",
+    ["nupp.runtime.arrayspan"] = "/nupp/runtime/arrayspan.nupp",
     ["nupp.runtime.hashentries"] = "/nupp/runtime/hashentries.nupp",
     ["nupp.runtime.map"] = "/nupp/runtime/map.nupp",
     ["nupp.runtime.set"] = "/nupp/runtime/set.nupp",

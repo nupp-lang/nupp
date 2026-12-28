@@ -1567,6 +1567,8 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             slots.writeValue(frame, regs, dst, gueststorage.elementload(ctx, a, b, c))
         elseif libraryId == storagelibrary.ELEMENT_STORE then
             slots.writeValue(frame, regs, dst, gueststorage.elementstore(ctx, a, b, c, d))
+        elseif libraryId == storagelibrary.STORAGE_LEND then
+            slots.writeValue(frame, regs, dst, gueststorage.lend(ctx, a, b))
         elseif libraryId == storagelibrary.STORAGE_LIST then
             slots.writeValue(frame, regs, dst, gueststorage.newlist(ctx, a, b))
         elseif libraryId == storagelibrary.STORAGE_RESIZE then
