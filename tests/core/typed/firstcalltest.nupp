@@ -806,7 +806,7 @@ return function(step: integer): integer
 end
 ]]
 
--- How many objects are on the cards written while `work(step)` ran.
+-- How many objects are on the cards written while `work(step)` ran, new ones too.
 local function written(work: any, step: integer): integer
     writes.take()
     work(step)
@@ -819,6 +819,10 @@ end
 local function marks(work: any, how: string): nil
     writes.mark(true)
     assert(writes.full(writes.take()), how .. ": the first capture is full")
+    -- The first call of a function may stitch it, and what that allocates is on cards.
+    for step = 0, 1 do
+        written(work, step)
+    end
     assert(written(work, 1) >= NODES, how .. ": each record written is taken")
     assert(written(work, 0) < NODES, how .. ": a record only read is not")
     assert(written(work, 1) >= NODES, how .. ": and is taken when it is written again")
