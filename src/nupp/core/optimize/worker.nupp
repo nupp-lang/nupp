@@ -3,6 +3,7 @@ The thread that makes tier 2's code while the program it is for runs
 (nupp.core.optimize.service). It is a module of its own because a worker's entry is
 named by the module that exports it.
 ]]
+const blocks = require("nupp.core.optimize.blocks")
 const compile = require("nupp.core.optimize.compile")
 const pages = require("nupp.core.stitch.pages")
 const publish = require("nupp.core.optimize.publish")
@@ -13,11 +14,41 @@ local lanes = require("nupp.runtime.workerlanes")
 
 const {type Phases} = require("nupp.core.optimize.phases")
 
---- One function to make code of, and the address of the word to answer in.
+--- The words of a function's bytecode and those of its profile, each as
+--- nupp.core.optimize.blocks has them.
+export type Text = {
+    code: string,
+    profile: string
+}
+
+--- One function to make code of, and the address of the word to answer in. Every list
+--- of words that `request` has is empty when it is sent: the function's are in `text`,
+--- and those of each it calls in `called`, by the same id.
 export type Task = {
     request: publish.Request,
+    text: Text,
+    called: {[integer]: Text},
     answer: integer
 }
+
+--- Empties what `task` has as text of its lists, for it to be sent.
+export function pack(task: Task): nil
+    local request = task.request
+    request.words, request.recorded = {}, {}
+    for _, called in pairs(request.called) do
+        called.words, called.recorded = {}, {}
+    end
+end
+
+--- Undoes `pack`.
+export function unpack(task: Task): nil
+    local request = task.request
+    request.words, request.recorded = blocks.words(task.text.code), blocks.words(task.text.profile)
+    for id, called in pairs(request.called) do
+        local text = task.called[id] as Text
+        called.words, called.recorded = blocks.words(text.code), blocks.words(text.profile)
+    end
+end
 
 --- What was made and refused, as the worker ends.
 export type Counts = {
@@ -86,6 +117,7 @@ local function makeAll(borrows input: coroutine.Receiver<Task>, refusals: compil
         if kit == nil then
             pages.storeWord((task as Task).answer, publish.REFUSED)
         else
+            unpack(task as Task)
             run(kit, refusals, task as Task, counts)
         end
     end

@@ -1,0 +1,48 @@
+--[[
+The words of a function as one block of bytes, copied from memory in one go. The program's
+thread sends a hot function to the worker as blocks (nupp.core.optimize.service): sent as a
+list, each word would be written out as a value of its own.
+]]
+
+const program = require("nupp.core.stitch.program")
+const span = require("bytes.span")
+const storage = require("nupp.runtime.storage")
+
+cdef function memcpy(borrows target: uint8* countedBy(bytes), source: uint64, bytes: uint64): uint64
+
+const WORD_BYTES: integer = program.WORD_BYTES
+
+--- The `count` words at the address `at`, as they are there. Nothing checks that the
+--- memory can be read.
+export function read(at: integer, count: integer): string
+    if count == 0 then
+        return ""
+    end
+    local bytes = count * WORD_BYTES
+    local buffer = storage.allocateBytes(bytes)
+    do
+        local into = span.writecarray(buffer, bytes)
+        memcpy(into, at as uint64)
+    end
+
+    return storage.string(buffer, bytes)
+end
+
+--- The words `block` has, which this kind of machine wrote.
+export function words(block: string): {integer}
+    local found: {integer} = {}
+    if block == "" then
+        return found
+    end
+    local count = #block // WORD_BYTES
+    local held = storage.allocateArray(storage.scalar("int64"), count) as int64[?]
+    storage.copy(held, storage.borrowString(block), #block)
+    -- Every index is one of the `count` allocated.
+    @unsafe do
+        for index = 1, count do
+            found[index] = held[index - 1] as integer
+        end
+    end
+
+    return found
+end

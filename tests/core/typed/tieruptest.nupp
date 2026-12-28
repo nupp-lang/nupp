@@ -3,11 +3,13 @@
 -- interpreter does. Most tests have each compile finish before the program goes on.
 local loader: any = require
 local test = require("assert")
+local blocks: any = loader("nupp.core.optimize.blocks")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local hot = require("tests.helpers.hotreload")
 local legacy: any = loader("tests.helpers.legacymetatables")
 local optimizer: any = loader("nupp.core.optimize.service")
+local pages: any = loader("nupp.core.stitch.pages")
 local phases: any = loader("nupp.core.optimize.phases")
 local stitcher: any = loader("nupp.core.stitch.service")
 local writes: any = loader("tests.helpers.snapshotwrites")
@@ -1019,6 +1021,28 @@ return all
     end
     local checks, all = phases.checking(counts.phases)
     assert(checks > 0.0 and checks < all, ("checking took %f of %f"):format(checks, all))
+end
+
+-- A hot function's words reach the worker as one block, whatever bits they have.
+function M.wordsAreSentAsOneBlock(): nil
+    local expected: {integer} = {0, 1, -1, 0x7fffffffffffffff, -0x8000000000000000, 0x0102030405060708}
+    allow("1")
+    local mapped, at = pcall(pages.map, #expected * 8)
+    if not mapped then
+        allow("0")
+        test.suite.skip("this program maps no pages")
+        return
+    end
+    for index, word in ipairs(expected) do
+        pages.storeWord((at as integer) + (index - 1) * 8, word)
+    end
+    local block = blocks.read(at, #expected)
+    pages.free(at, #expected * 8)
+    allow("0")
+    test.eq(#(block as string), #expected * 8)
+    test.eq(table.concat(blocks.words(block) as {integer}, " "), table.concat(expected, " "))
+    test.eq(blocks.read(0, 0), "")
+    test.eq(#(blocks.words("") as {integer}), 0)
 end
 
 -- A program that ends waits for none of what it asked for: what waits is dropped, and
