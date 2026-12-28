@@ -3432,7 +3432,8 @@ export function check(
                 -- A module that implements a slot another module's type declares adds
                 -- nothing to that type, which every module checked later reads.
                 local slot = nominalOwner and member and nominalOwner.byname[member] or nil
-                local declaredElsewhere = slot ~= nil
+                local declaredElsewhere = nominalOwner ~= nil
+                    and slot ~= nil
                     and slot.tag == "func"
                     and nominalOwner.moduleName ~= nil
                     and nominalOwner.moduleName ~= c.result.moduleName
