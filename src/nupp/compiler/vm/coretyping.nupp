@@ -375,6 +375,9 @@ export type Classes = {
 -- either way, so it is not among them. Each is followed through copies and edges:
 -- forwards from a read, to whatever it reaches, and backwards from a test, to
 -- whatever it is a test of.
+--
+-- What a call answers beside a value the program tests is in doubt too: the call that
+-- ends a loop answers nil for all of them, whatever kind the checker gives the rest.
 local function doubtful(g: any): {[integer]: boolean}
     local out: {[integer]: boolean} = {}
     local nils: {[integer]: boolean} = {}
@@ -431,9 +434,28 @@ local function doubtful(g: any): {[integer]: boolean}
         end
     end
 
+    local function besideTested(term: any): nil
+        if term.kind ~= "invoke" or term.results == nil then
+            return
+        end
+        local params = g.blocks[term.edges[1].target].params
+        local count = #term.results
+        for index = 1, count do
+            if tested[params[index]] then
+                for other = 1, count do
+                    if not out[params[other]] then
+                        out[params[other]], changed = true, true
+                    end
+                end
+                return
+            end
+        end
+    end
+
     while changed do
         changed = false
         for _, block in ipairs(g.blocks) do
+            besideTested(block.term)
             for at, op in ipairs(block.op) do
                 if op == "Move" then
                     follow(block.args[at][1], block.dst[at])

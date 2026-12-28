@@ -414,9 +414,23 @@ end
 function M.ipairsAsAValueCountsFromZeroInEditionTwo(): nil
     local src = "local a: {i64} = {5, 6}\nlocal step = ipairs(a)\nlocal out: {i64} = {}\nfor i, v in step do\n"
         .. "    out[#out] = i * 10 + v\nend\nreturn out[0], out[1]\n"
-    local a, b = run(src, 2)
-    testAssert.eq(a, 5, "the iterator starts at position 0")
-    testAssert.eq(b, 16, "and then 1")
+    local older = "local a: {int64} = {5, 6}\nlocal at: int64 = 0\nlocal function step(): (int64?, int64)\n"
+        .. "    at = at + 1\n    if at > #a then return nil, nil as any end\n    return at, a[at]\nend\n"
+        .. "local out: {int64} = {}\nfor i, v in step do\n    out[#out + 1] = i * 10 + v\nend\nreturn out[1], out[2]\n"
+    local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+    for _, typed in ipairs({false, true}) do
+        executable.useTyped(typed)
+        local ok, a, b, c, d = pcall(function(): ...any
+            local a, b = run(src, 2)
+            return a, b, run(older, 1)
+        end)
+        executable.useTyped(false)
+        assert(ok, a)
+        testAssert.eq(a, 5, "the iterator starts at position 0")
+        testAssert.eq(b, 16, "and then 1")
+        testAssert.eq(c, 15, "an edition 1 iterator of its own starts where it says")
+        testAssert.eq(d, 26, "and ends there")
+    end
 end
 
 function M.unpackMatchAndDecodingCountFromZeroInEditionTwo(): nil
