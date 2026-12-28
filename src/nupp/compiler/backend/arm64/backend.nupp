@@ -147,7 +147,7 @@ export const backend: Backend = {
     select = select.families,
     allocate = {target = allocatorTarget, run = allocateRegisters},
     encode = {run = encode},
-    write = {place = placing.place, extent = placing.extent},
+    write = {place = placing.place, join = placing.join, extent = placing.extent},
     runtime = {select = selectRuntime, assembly = assembly},
     guest = {
         select = selectGuest,

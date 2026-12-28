@@ -1502,6 +1502,8 @@ export function checkedProject(root: string, libraryOnly: boolean?): any
             cache = true,
             nativeCompilerServices = false,
             settleCycles = true,
+            -- A program checks what it uses of the library, a small part of it.
+            headerParses = not libraryOnly,
             config = config
         })
     end

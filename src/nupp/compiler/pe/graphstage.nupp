@@ -973,6 +973,12 @@ export function place(code: any, codeAt: integer, symbols: {[string]: integer}):
     return backendOf(code).write.place(code, codeAt, symbols)
 end
 
+--- What `place` gives as bytes, for `code` that has its instructions as bytes and
+--- reaches everything it calls.
+export function join(code: any, codeAt: integer, symbols: {[string]: integer}): string
+    return backendOf(code).write.join(code, codeAt, symbols)
+end
+
 --- Upper bound for placing emitted code, including any far veneers and
 --- padding for the bridge's word stores.
 export function extent(code: any, symbolCount: integer): integer

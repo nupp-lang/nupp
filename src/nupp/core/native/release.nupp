@@ -118,6 +118,14 @@ const INSTRUCTION_BYTES: integer = program.INSTRUCTION_BYTES
 const MOST_LANES: integer = 8
 const LANE_INSTRUCTIONS: integer = 1000
 
+-- What the build's own thread does besides compiling, among the steps: finding what
+-- to compile, sending it, waiting for what the others made and reading it, and putting
+-- it together.
+const GATHERING = "gather"
+const SENDING = "send"
+const RECEIVING = "receive"
+const ASSEMBLING = "assemble"
+
 const ENTER: integer = (opcodes.BY_NAME.ENTER as opcodes.Opcode).number
 
 -- Whether typed calls enter `code`, which starts with an ENTER then.
@@ -262,6 +270,7 @@ local function compileAll(kit: Kit, tasks: {Task}, asked: integer?, report: Repo
     end
 
     local started: {integer} = {}
+    local began = phases.now()
     for lane = 2, #shares do
         -- The compiler carries what this runs, so it goes without the code a program
         -- has loaded, which would be most of the message.
@@ -276,11 +285,14 @@ local function compileAll(kit: Kit, tasks: {Task}, asked: integer?, report: Repo
         )
         started[lane] = lanes.start(request)
     end
+    began = phases.lap(report.phases, SENDING, began)
     local found: {[integer]: Compiled | optimize.Refused} = {}
     for lane, share in ipairs(shares) do
         local answer: any = nil
         if lane > 1 then
+            began = phases.now()
             local outcome = lanes.finish(started[lane])
+            phases.lap(report.phases, RECEIVING, began)
             if outcome.ok then
                 answer = outcome.values.values[1]
             else
@@ -311,6 +323,7 @@ export function build(functions: {Function}, options: Options): (Piece?, Report,
     if kit == nil or kit.runtime ~= options.runtime then
         return nil, report, keeping
     end
+    local began = phases.now()
     local known: Kept = options.kept or {}
     local saw = recordedOf(functions, options.profile)
     local describe = describing(functions, saw)
@@ -334,6 +347,7 @@ export function build(functions: {Function}, options: Options): (Piece?, Report,
         end
     end
     report.made = #tasks
+    phases.lap(report.phases, GATHERING, began)
     for index, found in ipairs(compileAll(kit as Kit, tasks, options.lanes, report)) do
         keeping[keys[tasks[index].id] as string] = found
     end
@@ -352,7 +366,9 @@ export function build(functions: {Function}, options: Options): (Piece?, Report,
             end
         end
     end
+    began = phases.now()
     local piece = section.assemble({machine = options.machine, runtime = options.runtime}, compiled, #functions)
+    phases.lap(report.phases, ASSEMBLING, began)
     report.bytes = #piece.code
 
     return piece, report, keeping
