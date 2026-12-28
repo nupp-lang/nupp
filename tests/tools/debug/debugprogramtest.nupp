@@ -42,6 +42,7 @@ local record State
     score: integer
     names: {string}
     counts: {[string]: number}
+    ratio: number
     parent: State?
     @debug(redact = true)
     password: string
@@ -78,6 +79,7 @@ local state = State(
     score = 6,
     names = {"a", "b", "c"},
     counts = {["high score"] = 1.5},
+    ratio = 0.25,
     parent = nil,
     password = "only in the field"
 )
@@ -123,6 +125,7 @@ function M.aFailureIsReadAsItWasRaised(): nil
         test(play ~= nil, "play is among the frames")
         test.eq(value("state", play).type, "State")
         test.eq(value("state.score", play).value, "6")
+        test.eq(value("state.ratio", play).value, "0.25")
         test.eq(value("state.names[2]", play).text, "b")
         test.eq(value("state.counts[\"high score\"]", play).value, "1.5")
         test.eq(value("state.password", play).missing, "withheld")

@@ -15,6 +15,7 @@
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
+const regionpages = require("nupp.runtime.vm.regionpages")
 const hashes = require("nupp.runtime.vm.objecttable")
 const context = require("nupp.runtime.core.context")
 const frames = require("nupp.runtime.core.frames")
@@ -99,10 +100,12 @@ const QUEUE_AT: uint64 = 540672ULL
 const OBJECTS_KEPT: uint64 = 16384ULL
 
 -- Where a seen object's record is, for one still queued, one withheld, and a queued
--- table in frame storage, which the heap doesn't know.
+-- table in frame storage, which the heap doesn't know. A queued typed object has
+-- the address of its layout (`debugrows.layout`) instead, with the bit SHAPED set.
 const QUEUED: uint64 = 0ULL
 const HIDDEN: uint64 = 1ULL
 const FRAMED: uint64 = 2ULL
+const SHAPED: uint64 = 1ULL
 
 -- How a resumer takes what a thread raises (`threads`' MODE_ words).
 const MODE_PACK: uint64 = 1ULL
@@ -368,6 +371,11 @@ local function reach(w: Writer*, value: uint64): nil
     end
 end
 
+-- Whether a seen object's `state` is a layout's address.
+local function shaped(state: uint64): boolean
+    return state & SHAPED ~= 0ULL and state ~= HIDDEN
+end
+
 -- Withholds the object `value` names wherever else it is reached: a copy of a
 -- password in a local is the same string as the field that is marked.
 local function hide(w: Writer*, value: uint64): nil
@@ -381,7 +389,7 @@ local function hide(w: Writer*, value: uint64): nil
             return
         end
         local start = load(slot + 8ULL)
-        if start == QUEUED or start == FRAMED then
+        if start == QUEUED or start == FRAMED or shaped(start) then
             store(slot + 8ULL, HIDDEN)
         elseif start ~= HIDDEN then
             -- Written already: its record keeps its size and says nothing.
@@ -441,6 +449,61 @@ local function onstack(w: Writer*, value: uint64): boolean
         end
         return false
     end
+end
+
+-- Whether the `bytes` at `address` are in use on a values stack of the walk's thread.
+local function stacked(w: Writer*, address: uint64, bytes: uint64): boolean
+    @unsafe do
+        if w.data == 0ULL or address & 7ULL ~= 0ULL then
+            return false
+        end
+        local which: uint64 = 0ULL
+        while which < datastacks.VALUE_STACKS do
+            local stack = native.pointer(w.data + which * native.sizeOf<frames.DataStack>())
+            local base = native.load64(stack, native.fieldOffset<frames.DataStack>("base"))
+            local cursor = native.load64(stack, native.fieldOffset<frames.DataStack>("cursor"))
+            if base ~= 0ULL and address >= base and address <= cursor and bytes <= cursor - address then
+                return true
+            end
+            which = which + 1ULL
+        end
+        return false
+    end
+end
+
+-- Whether `value` is a typed object (nupp.runtime.core.typedstorage) of layout `row`: a
+-- cell of the heap, or one on the walk's thread's stacks or in a region the program
+-- holds, whose first word counts its words. Nothing but the slots that hold one know
+-- it.
+local function typed(w: Writer*, value: uint64, row: uint64): boolean
+    if value & values.TAG_MASK ~= values.TAG_OBJ then
+        return false
+    end
+    local address = value & values.PAYLOAD
+    local refs, raws = debugrows.layoutRefs(row), debugrows.layoutRaws(row)
+    local bytes = heap.HEADER_BYTES + (refs + raws) * 8ULL
+    if live(w, value) then
+        @unsafe do
+            local o = native.pointer(address) as heap.Header*
+            return o.kind as uint64 == heap.KIND_CELL and o.auxLen == refs and o.size as uint64 >= bytes
+        end
+    end
+    local onto = stacked(w, address, bytes)
+    @unsafe do
+        local h = native.pointer(w.heap) as heap.Heap*
+        if not onto and (address & 7ULL ~= 0ULL or not regionpages.holds(h.programRegions, address, bytes)) then
+            return false
+        end
+    end
+    local word = load(address)
+    local class = storagelayout.classOf(word)
+    if storagelayout.refsOf(word) ~= refs or storagelayout.rawsOf(word) ~= raws then
+        return false
+    elseif onto then
+        return class == storagelayout.CLASS_FRAME or class == storagelayout.CLASS_REGION
+    end
+
+    return class == storagelayout.CLASS_HELD
 end
 
 -- The words every object's record starts with after its tag and size: its value word
@@ -750,6 +813,56 @@ local function tableObject(w: Writer*, value: uint64, address: uint64): nil
     end
 end
 
+-- A typed object of layout `row`, written as the table untyped code has in its place:
+-- its record's name, no elements, then its fields by name. One that is nil has no entry
+-- there, so it has none here.
+local function typedObject(w: Writer*, value: uint64, row: uint64): nil
+    local count = debugrows.members(row)
+    if not room(w, 88ULL + NAME_ROOM + least(count, ENTRIES_KEPT) * (NAME_ROOM + 24ULL)) then
+        return
+    end
+    local start = object(w, value, OBJECT_TABLE)
+    putName(w, debugrows.layoutName(row))
+    put(w, 0ULL)
+    local counts = w.at
+    put(w, 0ULL)
+    put(w, 0ULL)
+    put(w, 0ULL)
+    local body = (value & values.PAYLOAD) + heap.HEADER_BYTES
+    local total: uint64 = 0ULL
+    local entries: uint64 = 0ULL
+    local index: uint64 = 0ULL
+    while index < count do
+        local item = load(body + debugrows.memberOffset(row, index) * 8ULL)
+        local kind = debugrows.memberWord(row, index)
+        if kind ~= debugrows.WORD_VALUE or item ~= values.NIL then
+            if entries < ENTRIES_KEPT then
+                local name = debugrows.memberName(row, index)
+                put(w, STATE_TEXT)
+                putName(w, name)
+                if withheld(w, name + 8ULL, load(name)) then
+                    put(w, STATE_WITHHELD)
+                    put(w, 0ULL)
+                    if kind == debugrows.WORD_VALUE then
+                        hide(w, item)
+                    end
+                elseif kind == debugrows.WORD_VALUE then
+                    putValue(w, item)
+                else
+                    put(w, native.chooseWord(kind == debugrows.WORD_INTEGER, STATE_INTEGER, STATE_FLOAT))
+                    put(w, item)
+                end
+                entries = entries + 1ULL
+            end
+            total = total + 1ULL
+        end
+        index = index + 1ULL
+    end
+    store(counts, total)
+    store(counts + 16ULL, entries)
+    close(w, start)
+end
+
 -- Native storage: what its elements are and how many, then its first bytes, which
 -- a buffer may refuse to lend.
 local function storageObject(w: Writer*, value: uint64, address: uint64): nil
@@ -835,12 +948,15 @@ local function objects(w: Writer*): nil
             local value = load(w.work + QUEUE_AT + w.taken * 8ULL)
             local slot = seenSlot(w, value)
             local start = w.at
-            if load(slot + 8ULL) == HIDDEN then
+            local state = load(slot + 8ULL)
+            if state == HIDDEN then
                 if room(w, 32ULL) then
                     close(w, object(w, value, OBJECT_WITHHELD))
                 end
+            elseif shaped(state) then
+                typedObject(w, value, state - SHAPED)
             else
-                write(w, value, load(slot + 8ULL) == FRAMED)
+                write(w, value, state == FRAMED)
             end
             if w.at == start then
                 w.left = w.left + 1ULL
@@ -1115,6 +1231,21 @@ local function putSlot(w: Writer*, base: uint64, count: uint64, slot: uint64, in
     putValue(w, value)
 end
 
+-- The typed object of layout `row` in slot `slot` of the walk's frame.
+local function putObject(w: Writer*, base: uint64, count: uint64, slot: uint64, row: uint64): nil
+    if base == 0ULL or slot >= count or not typed(w, load(base + slot * 8ULL), row) then
+        put(w, STATE_UNAVAILABLE)
+        put(w, 0ULL)
+        return
+    end
+    local value = load(base + slot * 8ULL)
+    putValue(w, value)
+    local seen = seenSlot(w, value)
+    if load(seen) == value and load(seen + 8ULL) == QUEUED then
+        store(seen + 8ULL, row | SHAPED)
+    end
+end
+
 -- A constant, whose string is in the debug rows and not the heap.
 local function putConstant(w: Writer*, block: uint64, range: uint64): nil
     local kind = debugrows.slot(range)
@@ -1169,6 +1300,14 @@ local function putVariable(w: Writer*, block: uint64, owner: uint64, index: uint
                 native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")),
                 slot,
                 incell
+            )
+        elseif place == debugrows.IN_OBJECT then
+            putObject(
+                w,
+                native.load64(frame, native.fieldOffset<frames.Frame>("values")),
+                native.load64(frame, native.fieldOffset<frames.Frame>("valueCount")),
+                slot,
+                debugrows.layout(block, range)
             )
         elseif place == debugrows.IN_CAPTURE then
             -- The closure's first slot is its function.

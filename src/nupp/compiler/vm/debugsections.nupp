@@ -8,10 +8,12 @@ report copies the block whole and reads it with no artifact. It is little-endian
 words:
 
 - the header: its bytes, its format, its function and class counts and the
-  offsets of their rows;
+  offsets of their rows, then its layout count and their offset;
 - a row per function, by id: its name, its source path, its instruction count,
   the offset of its positions, and its variable count and their offset;
 - a row per class: its name, its line, its field count and their offset;
+- a row per layout, what a typed object's words are: the row's own offset, its
+  record's name, its reference and raw word counts, its field count and their offset;
 - then what the rows name.
 
 A string is a length word, its bytes and zeros to a whole word, and a zero
@@ -35,11 +37,13 @@ export type Function = {
 }
 
 -- The words the core reads a debug block by (nupp.runtime.core.debugrows).
-const DEBUG_FORMAT: integer = 1
-const DEBUG_HEADER_WORDS: integer = 6
+const DEBUG_FORMAT: integer = 2
+const DEBUG_HEADER_WORDS: integer = 8
 const DEBUG_FUNCTION_WORDS: integer = 6
 const DEBUG_CLASS_WORDS: integer = 4
 const DEBUG_FIELD_WORDS: integer = 3
+const DEBUG_LAYOUT_WORDS: integer = 6
+const DEBUG_MEMBER_WORDS: integer = 3
 const DEBUG_VARIABLE_WORDS: integer = 7
 const DEBUG_RANGE_WORDS: integer = 5
 -- A position: the line in the low 32 bits, the column in the next 24.
@@ -61,6 +65,12 @@ const IN_FLOAT: integer = 3
 const IN_CAPTURE: integer = 4
 const IS_CONSTANT: integer = 5
 const UNAVAILABLE: integer = 6
+-- In a value slot, as a typed object whose layout the range names.
+const IN_OBJECT: integer = 7
+-- What a word of a typed object is.
+const WORD_VALUE: integer = 1
+const WORD_INTEGER: integer = 2
+const WORD_FLOAT: integer = 3
 -- A constant's kind.
 const CONSTANT_NIL: integer = 1
 const CONSTANT_FALSE: integer = 2
@@ -78,6 +88,8 @@ export const constants: {
     DEBUG_FUNCTION_WORDS = DEBUG_FUNCTION_WORDS,
     DEBUG_CLASS_WORDS = DEBUG_CLASS_WORDS,
     DEBUG_FIELD_WORDS = DEBUG_FIELD_WORDS,
+    DEBUG_LAYOUT_WORDS = DEBUG_LAYOUT_WORDS,
+    DEBUG_MEMBER_WORDS = DEBUG_MEMBER_WORDS,
     DEBUG_VARIABLE_WORDS = DEBUG_VARIABLE_WORDS,
     DEBUG_RANGE_WORDS = DEBUG_RANGE_WORDS,
     COLUMN_SHIFT = COLUMN_SHIFT,
@@ -94,6 +106,10 @@ export const constants: {
     IN_CAPTURE = IN_CAPTURE,
     IS_CONSTANT = IS_CONSTANT,
     UNAVAILABLE = UNAVAILABLE,
+    IN_OBJECT = IN_OBJECT,
+    WORD_VALUE = WORD_VALUE,
+    WORD_INTEGER = WORD_INTEGER,
+    WORD_FLOAT = WORD_FLOAT,
     CONSTANT_NIL = CONSTANT_NIL,
     CONSTANT_FALSE = CONSTANT_FALSE,
     CONSTANT_TRUE = CONSTANT_TRUE,
@@ -116,6 +132,8 @@ const PLACES: {
     constant = IS_CONSTANT,
     unavailable = UNAVAILABLE
 }
+
+const WORDS: {[string]: integer} = {V = WORD_VALUE, I64 = WORD_INTEGER, F64 = WORD_FLOAT}
 
 -- The word eight little-endian bytes spell, and the bytes of one.
 local function wordOf(bytes: string): integer
@@ -204,6 +222,21 @@ export function block(functions: {any}, classes: {variablerows.Class}): string?
         return CONSTANT_STRING, text(value as string)
     end
 
+    -- The layouts ranges name, each once, and the place of each by its key.
+    local layouts: {debugranges.Layout} = {}
+    local numbers: {[string]: integer} = {}
+
+    local function numbered(layout: debugranges.Layout): integer
+        local known = numbers[layout.key]
+        if known ~= nil then
+            return known
+        end
+        layouts[#layouts + 1] = layout
+        numbers[layout.key] = #layouts - 1
+
+        return #layouts - 1
+    end
+
     reserve(DEBUG_HEADER_WORDS)
     local functionsAt = reserve(#functions * DEBUG_FUNCTION_WORDS)
     local classesAt = reserve(#classes * DEBUG_CLASS_WORDS)
@@ -237,12 +270,15 @@ export function block(functions: {any}, classes: {variablerows.Class}): string?
                 words[place + 6], words[place + 7] = #variable.ranges, offset(ranges)
                 for number, range in ipairs(variable.ranges) do
                     local to = ranges + (number - 1) * DEBUG_RANGE_WORDS
+                    local place: integer = PLACES[range.where.kind] as integer
                     local kind: integer, value: integer = range.where.at, 0
                     if range.where.kind == "constant" then
                         kind, value = constant(range.where.constant)
+                    elseif range.where.layout ~= nil then
+                        place, value = IN_OBJECT, numbered(range.where.layout as debugranges.Layout)
                     end
                     words[to + 1], words[to + 2] = range.first, range.last
-                    words[to + 3], words[to + 4], words[to + 5] = PLACES[range.where.kind] as integer, kind, value
+                    words[to + 3], words[to + 4], words[to + 5] = place, kind, value
                 end
             end
         end
@@ -258,9 +294,23 @@ export function block(functions: {any}, classes: {variablerows.Class}): string?
             words[to + 3] = field.withheld and WITHHELD or 0
         end
     end
+    local layoutsAt = reserve(#layouts * DEBUG_LAYOUT_WORDS)
+    for index, layout in ipairs(layouts) do
+        local row = layoutsAt + (index - 1) * DEBUG_LAYOUT_WORDS
+        words[row + 1], words[row + 2] = offset(row), text(layout.name)
+        words[row + 3], words[row + 4] = layout.refs, layout.raws
+        local rows = reserve(#layout.fields * DEBUG_MEMBER_WORDS)
+        words[row + 5], words[row + 6] = #layout.fields, offset(rows)
+        for number, field in ipairs(layout.fields) do
+            local to = rows + (number - 1) * DEBUG_MEMBER_WORDS
+            words[to + 1], words[to + 2] = text(field.name), WORDS[field.word] as integer
+            words[to + 3] = field.offset
+        end
+    end
     words[1], words[2] = offset(#words), DEBUG_FORMAT
     words[3], words[4] = #functions, #classes
     words[5], words[6] = offset(functionsAt), offset(classesAt)
+    words[7], words[8] = #layouts, offset(layoutsAt)
 
     local bytes: {string} = {}
     for index, word in ipairs(words) do
