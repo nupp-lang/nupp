@@ -536,14 +536,17 @@ export function describe(
     return catalog, nil
 end
 
+-- The core call module whose functions exist only as what a call of them lowers to. An
+-- environment may stand in for any other.
+const STORAGE_CALLS = "nupp.runtime.storagecalls"
+
 -- A module instance's requires go through its environment's `require`,
 -- which may answer another module or a fixture's stand-in for one: each
 -- require (but the opening's) is a call of the global `require`, the local
 -- it binds an ordinary local, and a path through that local (`log.warner`,
 -- `gccalls.install(f)`) a read of what it holds, by name. Only the checker's
--- record of which module each names goes; its types stay. A core call module
--- (`nupp.runtime.storagecalls`) loads nothing, and its functions exist only as
--- what a call of them lowers to, so its record stays.
+-- record of which module each names goes; its types stay. So does
+-- the record of STORAGE_CALLS.
 local function requiresThroughEnvironment(root: any, path: string): nil
     local function visit(node: any): nil
         if type(node) ~= "table" then
@@ -551,18 +554,12 @@ local function requiresThroughEnvironment(root: any, path: string): nil
         end
         if cst.isToken(node) then
             local definition = node.definition
-            if definition ~= nil
-                and definition.filename == path
-                and not graphcalls.corecallmodule(definition.requiredModule)
-            then
+            if definition ~= nil and definition.filename == path and definition.requiredModule ~= STORAGE_CALLS then
                 definition.requiredModule = nil
             end
             return
         end
-        if node.kind == "call"
-            and node.runtimeLoader == "require"
-            and graphcalls.corecallmodule(node.requiredModule)
-        then
+        if node.kind == "call" and node.runtimeLoader == "require" and node.requiredModule == STORAGE_CALLS then
             return
         end
         -- A standard library root (`io`, `require("io")`) projects the
