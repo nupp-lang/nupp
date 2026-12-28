@@ -65,6 +65,11 @@ local kit: publish.Kit? = nil
 local refusals: compile.Refusals = compile.none()
 local counts: Counts = worker.none()
 
+-- How many the worker was sent.
+local sent: integer = 0
+
+const MILLISECONDS: number = 1000.0
+
 -- The next word to answer in, and how many are left there. The runtime reads one for as
 -- long as the program runs, so none is unmapped.
 local answers: integer = 0
@@ -165,14 +170,17 @@ end
 -- unfinished, and the runtime asks for nothing more until it finishes.
 local function ask(): any
     local ok, answer = pcall(function(): integer
+        local started = os.monotonic()
         local task = readTask()
         if kit ~= nil then
             worker.run(kit as publish.Kit, refusals, task, counts)
         else
-            local sent = sender:trysend(task)
-            if sent ~= "sent" then
-                return sent == "full" and LATER or NEVER
+            local outcome = sender:trysend(task)
+            counts.reading += (os.monotonic() - started) / MILLISECONDS
+            if outcome ~= "sent" then
+                return outcome == "full" and LATER or NEVER
             end
+            sent += 1
         end
         left -= 1
 
@@ -195,7 +203,7 @@ export function start(waiting: boolean?): boolean
     if found == nil or not calls.requester(ask) then
         return false
     end
-    counts, refusals = worker.none(), compile.none()
+    counts, refusals, sent = worker.none(), compile.none(), 0
     if waiting == true then
         kit = found
     else
@@ -209,24 +217,34 @@ export function start(waiting: boolean?): boolean
     return calls.profile(true)
 end
 
---- Asks for no more. Waits for the worker to finish what it was asked for, and answers
---- what came of it all. What was published keeps running.
-export function stop(): Counts
+--- Asks for no more, and answers what came of it all. What was published keeps running.
+--- It waits for the worker to finish what it was asked for, unless `ending` says that
+--- the program is over: then the worker leaves what it is making and all that waits.
+export function stop(ending: boolean?): Counts
     calls.requester(nil)
     calls.profile(false)
     kit = nil
     phases.add(counts.phases, refusals.phases)
     refusals = compile.none()
     if lane ~= nil then
+        -- One that ended already failed, whether or not the program is over.
+        local dropping = ending == true and lanes.status(lane as integer) ~= lanes.ENDED
+        if dropping then
+            lanes.cancel(lane as integer)
+        end
         sender:close()
         local outcome = lanes.finish(lane as integer, channels.MESSAGE)
         sender, lane = nil, nil
         local answered: any = outcome.ok and outcome.values.values[1] or nil
-        if answered == nil then
+        if answered == nil and dropping then
+            -- It was told to stop before it had begun.
+            counts.dropped = sent
+        elseif answered == nil then
             counts.refused[#counts.refused + 1] = "the worker ended: " .. tostring(outcome.failure)
         else
             counts.made += answered.made as integer
             counts.inlined += answered.inlined as integer
+            counts.dropped = sent - (answered.made as integer) - #(answered.refused as {string})
             counts.seconds += answered.seconds as number
             phases.add(counts.phases, answered.phases)
             for _, problem in ipairs(answered.refused as {string}) do

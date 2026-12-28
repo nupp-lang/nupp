@@ -8,6 +8,8 @@ const pages = require("nupp.core.stitch.pages")
 const publish = require("nupp.core.optimize.publish")
 const phases = require("nupp.core.optimize.phases")
 const system = require("nupp.runtime.system")
+local hostcalls = require("nupp.runtime.hostcalls")
+local lanes = require("nupp.runtime.workerlanes")
 
 const {type Phases} = require("nupp.core.optimize.phases")
 
@@ -27,6 +29,13 @@ export type Counts = {
     --- Each function refused: its name, the rule it broke and what was wrong.
     refused: {string},
 
+    --- How many were asked for and neither made nor refused, as the program ended
+    --- first.
+    dropped: integer,
+
+    --- The seconds the program itself spent reading what it asked for.
+    reading: number,
+
     --- The processor seconds it all took.
     seconds: number,
 
@@ -36,11 +45,13 @@ export type Counts = {
 
 --- What nothing was made or refused of.
 export function none(): Counts
-    return {made = 0, inlined = 0, refused = {}, seconds = 0.0, phases = {}}
+    return {made = 0, inlined = 0, refused = {}, dropped = 0, reading = 0.0, seconds = 0.0, phases = {}}
 end
 
 --- Makes the code `task` asks for with `kit` and answers it, noting in `counts` what
---- came of it. It raises nothing: the program waits for every answer.
+--- came of it. It raises nothing: the program waits for every answer. A worker told to
+--- stop meanwhile makes nothing of it: the cancellation is raised where the compile is,
+--- which takes it for a refusal.
 export function run(kit: publish.Kit, refusals: compile.Refusals, task: Task, counts: Counts): nil
     local started = os.clock()
     local request = task.request
@@ -48,7 +59,9 @@ export function run(kit: publish.Kit, refusals: compile.Refusals, task: Task, co
     -- was refused of it before is tried again.
     compile.forget(refusals, request.id)
     local ok, answer, inlined = pcall(publish.make, refusals, kit, request)
-    if ok and answer ~= publish.REFUSED then
+    if lanes.cancelled() then
+        ok = false
+    elseif ok and answer ~= publish.REFUSED then
         counts.made += 1
         counts.inlined += inlined as integer
     else
@@ -61,13 +74,11 @@ export function run(kit: publish.Kit, refusals: compile.Refusals, task: Task, co
     counts.seconds += os.clock() - started
 end
 
---- Makes what is asked for in `tasks`, in order, until they are closed.
-export function serve(takes tasks: coroutine.Receiver<Task>): Counts
-    local input = tasks
-    local counts = none()
+-- Makes what comes from `input`, noting it in `counts`, until that closes or this
+-- worker is told to stop, which is also raised wherever it is by then.
+local function makeAll(borrows input: coroutine.Receiver<Task>, refusals: compile.Refusals, counts: Counts): nil
     local kit = publish.kitFor(system.architecture)
-    local refusals = compile.none()
-    while true do
+    while not lanes.cancelled() do
         local kind, task = input:receive()
         if kind ~= "value" then
             break
@@ -77,6 +88,29 @@ export function serve(takes tasks: coroutine.Receiver<Task>): Counts
         else
             run(kit, refusals, task as Task, counts)
         end
+    end
+end
+
+-- Lets this worker answer though it was told to stop. It is a function of its own since
+-- `serve` holds the channel, and what it calls itself is called as a value, which this
+-- library call has none of.
+local function disarm(): nil
+    hostcalls.workercancellation(nil)
+end
+
+--- Makes what is asked for in `tasks`, in order, until they are closed. Told to stop,
+--- it leaves the one it is making and those still waiting, and answers what it did
+--- before.
+export function serve(takes tasks: coroutine.Receiver<Task>): Counts
+    local input = tasks
+    local counts = none()
+    local refusals = compile.none()
+    local ok, problem = pcall(function(): nil
+        makeAll(input, refusals, counts)
+    end)
+    disarm()
+    if not ok and not lanes.cancelled() then
+        error(problem, 0)
     end
     phases.add(counts.phases, refusals.phases)
 
