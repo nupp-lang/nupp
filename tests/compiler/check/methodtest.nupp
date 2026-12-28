@@ -1013,6 +1013,67 @@ function M.aFieldCannotStandWhereADefaultIs(): nil
     )
 end
 
+-- `is` gives a record its interfaces' members, so its constructor takes the fields the
+-- record does not list, and they are read, written and handed on as its own are.
+function M.aConstructorStoresTheFieldsOfAnInterface(): nil
+    local decl = [[
+local interface Named
+    name: string
+
+    function greet(self): string
+        return "hello, " .. self.name
+    end
+end
+
+local interface Weighed is Named
+    weight: number
+    count: integer
+end
+
+local record Tag is Named
+end
+
+local record Parcel is Weighed
+    open: boolean
+end
+]]
+    testAssert.eq(
+        run(
+            decl
+            .. [[
+local function nameOf(value: Named): string
+    return value.name
+end
+
+local tag = Tag(name = "a")
+local parcel = Parcel(weight = 1.5, open = true, name = "b", count = 2)
+local before = parcel.count
+parcel.count = parcel.count + 40
+parcel.name = parcel.name .. "!"
+local total = 0
+for i = 1, 100 do
+    local each = Parcel(name = "c", weight = i / 2, count = i, open = false)
+    total = total + each.count + each.weight
+end
+
+return table.concat({
+    tag.name,
+    tag:greet(),
+    nameOf(parcel),
+    tostring(parcel.weight),
+    tostring(before),
+    tostring(parcel.count),
+    tostring(parcel.open),
+    tostring(tag is Tag),
+    tostring(total),
+}, " ")
+]]
+        ),
+        "a hello, a b! 1.5 2 42 true true 7575.0"
+    )
+    testAssert.eq(diagsOf(decl .. "local tag = Tag()\nreturn tag"), "NUPP2208:20")
+end
+
 -- A struct's layout is closed, so a member no struct field could hold cannot be
 -- installed later either; the claim is refused where a record's would be trusted.
 function M.aStructCannotClaimAFieldItCannotHold(): nil

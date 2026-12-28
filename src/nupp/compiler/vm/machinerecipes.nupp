@@ -14,6 +14,34 @@ export const integerOps = {
     IShrU = "ushr"
 }
 
+export const floatOps = {
+    FAdd = "fadd",
+    FSub = "fsub",
+    FMul = "fmul",
+    FDiv = "fdiv",
+    FNeg = "fneg",
+    NativeFloor = "floor",
+    NativeCeil = "ceil",
+    NativeSqrt = "sqrt"
+}
+
+-- The machine condition of each comparison, with no sign.
+export const comparisons = {["=="] = "eq", ["~="] = "ne", ["<"] = "lt", ["<="] = "le", [">"] = "gt", [">="] = "ge"}
+
+-- The machine kind that holds each exact kind.
+export const machineKinds = {
+    voidptr = "i64",
+    int32 = "i64",
+    uint32 = "i64",
+    int64 = "i64",
+    uint64 = "i64",
+    boolean = "i8",
+    float32 = "f32",
+    float64 = "f64",
+    int64x2 = "v128",
+    float64x2 = "v128"
+}
+
 export type Emit = function(
     op: string,
     destination: any,

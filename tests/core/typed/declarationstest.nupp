@@ -363,7 +363,11 @@ function M.valueInstructionsNameTheirHandlers(): nil
         ["LISTGET.V"] = "listgetV",
         ["LISTSET.I64"] = "listsetI64",
         ["LISTSET.F64"] = "listsetF64",
-        ["LISTSET.V"] = "listsetV"
+        ["LISTSET.V"] = "listsetV",
+        ["LOADE.I64"] = "loadeI64",
+        ["LOADE.F64"] = "loadeF64",
+        ["STOREE.I64"] = "storeeI64",
+        ["STOREE.F64"] = "storeeF64"
     }
     local calling = {
         ["GETKEY.V"] = "getkeyV",

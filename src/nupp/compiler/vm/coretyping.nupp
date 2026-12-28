@@ -149,6 +149,18 @@ for id in pairs(BITWISE) do
     ARITHMETIC_CALLS[id] = true
 end
 
+-- The library calls that read and store an array's element, or a field of it, by the
+-- first of their operands a typed list instruction takes in a typed slot
+-- (typedvalues.listAccess).
+const LIST_CALLS: {
+    [integer]: integer
+} = {
+    [corelibrary.id("LIST_ELEMENT")] = 3,
+    [corelibrary.id("LIST_STORE")] = 3,
+    [corelibrary.id("ELEMENT_LOAD")] = 3,
+    [corelibrary.id("ELEMENT_STORE")] = 3
+}
+
 -- The operations whose operands `rule` may type, and which raise on what is
 -- not a number as `UNBOX` does. Equality is left out: it answers false of a
 -- nil the checker wrongly typed a number, where an unbox would raise.
@@ -220,8 +232,9 @@ local function computing(g: any, calleeOf: function(any): any): {[integer]: bool
                 for _, value in ipairs(args) do
                     read[value] = true
                 end
-            elseif op == "LibCall" and ARITHMETIC_CALLS[corelibrary.split(args[1])] then
-                for index = 2, #args do
+            elseif op == "LibCall" then
+                local call = corelibrary.split(args[1])
+                for index = ARITHMETIC_CALLS[call] and 2 or LIST_CALLS[call] or #args + 1, #args do
                     read[args[index]] = true
                 end
             end

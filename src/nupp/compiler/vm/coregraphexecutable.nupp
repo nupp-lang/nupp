@@ -420,10 +420,14 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         return #instructions
     end
 
-    -- The constants whose load waits for the first operation to read the register, by
-    -- value: one read only by operations of its block, which may all take it boxed.
+    -- The indexes a list instruction works out itself (typedvalues.placed).
+    local placed = typedValues and typedvalues.placed(g, folded, reads, typedClass, intReg) or {}
+
+    -- The values whose instructions wait for the first operation to read the register,
+    -- by value: a constant read only by operations of its block, which may all take it
+    -- boxed, and an index in `placed`.
     local waiting: {[integer]: {
-        instruction: {any},
+        instructions: {{any}},
         position: integer
     }} = {}
 
@@ -432,7 +436,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         local load = waiting[value]
         if load ~= nil then
             waiting[value] = nil
-            emit(load.instruction, load.position)
+            for _, instruction in ipairs(load.instructions) do
+                emit(instruction, load.position)
+            end
         end
         if typedClass[value] == "i" then
             return need(intReg[value], "typed value has no integer register") as integer
@@ -565,8 +571,27 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local function listAccess(op: string, args: {integer}, dst: integer?, position: integer): integer?
         -- An element whose checked kind is a number and which stays tagged
         -- (coretyping's `doubtful`) is in a packed list, which `LISTGET.V` never reads.
-        local plain = op == "GetIdx" and expected[dst as integer] == nil and not typedPlan.tabled[args[1]]
-        local access = typedvalues.listAccess(op, args, dst, plain, typedClass, register, physical)
+        local reads = op == "GetIdx" or op == "LibCall"
+        local list = args[op == "LibCall" and 2 or 1]
+        local plain = reads and expected[dst as integer] == nil and not typedPlan.tabled[list]
+
+        -- An index `placed` has is its base's register and what to add to it.
+        local function indexOf(value: integer): (integer, integer)
+            local sum = placed[value]
+            if sum == nil or waiting[value] == nil then
+                return register(value), 0
+            end
+
+            return register(sum.base), sum.subtracts and -sum.amount or sum.amount
+        end
+
+        local function constantOf(value: integer): integer?
+            local index = folded.numbers[value]
+
+            return index ~= nil and constantBits(g.constants[(index as integer) + 1]) or nil
+        end
+
+        local access = typedvalues.listAccess(op, args, dst, plain, typedClass, register, physical, indexOf, constantOf)
 
         return access ~= nil and emit(access, position) or nil
     end
@@ -594,7 +619,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             local name = class == "f" and "KF64" or small and "KINT" or "KI64"
             local load = {name, register(dst as integer), bits}
             if folded.near[dst as integer] then
-                waiting[dst as integer] = {instruction = load, position = position}
+                waiting[dst as integer] = {instructions = {load}, position = position}
             else
                 emit(load, position)
             end
@@ -1110,6 +1135,31 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     closes(closing, op, args, dst, position)
                     continue
                 end
+                local sum = dst ~= nil and placed[dst as integer] or nil
+                if sum ~= nil then
+                    -- The scratch register, since the constant's may hold something
+                    -- else by then.
+                    local name = sum.subtracts and "SUB.I64" or "ADD.I64"
+                    if wrapping[dst as integer] then
+                        name = coretyping.WRAPPING[name] or name
+                    end
+                    waiting[
+                        dst as integer
+                    ] = {
+                        instructions = {
+                            {"KINT", intScratch, sum.amount},
+                            {
+                                name,
+                                need(intReg[dst as integer], "an index has no register"),
+                                need(intReg[sum.base], "an index has no base"),
+                                intScratch
+                            }
+                        },
+                        position = position
+                    }
+                    hidden[dst as integer] = true
+                    continue
+                end
                 if typedOperation(op, args, dst, position, known) then
                     continue
                 end
@@ -1123,7 +1173,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 -- A load made in the instructions the list one jumps past is made again
                 -- for a later reader.
                 local passing: {[integer]: {
-                    instruction: {any},
+                    instructions: {{any}},
                     position: integer
                 }} = {}
                 if guard ~= nil then
@@ -1337,8 +1387,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     unboxMade(dst as integer, position)
                 end
                 if guard ~= nil then
+                    -- A list instruction that takes an index has a number after its
+                    -- jump.
                     local jump = instructions[guard as integer]
-                    jump[#jump] = #instructions - (guard as integer)
+                    jump[jump[1] == "LISTLEN" and 4 or 5] = #instructions - (guard as integer)
                     waiting = passing
                 end
             end

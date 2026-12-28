@@ -177,7 +177,8 @@ local function closedHelperSource(node: any, filename: string?): (string, string
         canonical[#canonical + 1] = token.kind .. ":" .. tostring(#token.text) .. ":" .. token.text
     end
 
-    local function walk(value)
+    -- `used` is the member of `value` that is read, as `a.b` reads `b` of `a`.
+    local function walk(value: any, used: any?)
         if cst.isToken(value) then
             appendToken(value)
             return
@@ -217,12 +218,13 @@ local function closedHelperSource(node: any, filename: string?): (string, string
                 and declaration.offset <= last.offset
             local exact = value.exactCallExport or bound and bound.exactCallExport
             local module = value.requiredModule or bound and bound.requiredModule or exact and exact.module
-            local runtimeImport = module
-                and (
-                    bound and bound.ownModule
-                    or exact and exact.own
-                    or module ~= "types" and module ~= "types.reflect" and module ~= "types.derive"
-                )
+            local runtimeImport = module and (
+                -- A program's own module still leads to the library's members that
+                -- it doesn't declare.
+                used ~= nil and used.exactCallExport ~= nil and used.exactCallExport.own
+                or used == nil and bound and bound.ownModule
+                or exact and exact.own
+                or module ~= "types" and module ~= "types.reflect" and module ~= "types.derive")
             local path = not localBinding
                 and not runtimeImport
                 and (value.namespacePath or bound and bound.namespacePath or exact and exact.identity or module)
@@ -244,7 +246,7 @@ local function closedHelperSource(node: any, filename: string?): (string, string
             end
         end
         for _, child in ipairs(value) do
-            walk(child)
+            walk(child, value.kind == "dotIndex" and child == value.obj and value or nil)
         end
     end
 

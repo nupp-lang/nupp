@@ -919,6 +919,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         -- The struct elements read through a pointer for a field alone
         -- (taggedstructs.pointedPlace).
         pointedPlaces = {},
+        -- The fields read or written in a struct that is an element of an edition 2
+        -- array, where the array holds it (taggedstructs.elementField).
+        elementFields = {},
         -- By struct declaration, the callsite of the struct provider's
         -- `declare` (taggedstructs.declare).
         structDeclares = {},
@@ -2029,6 +2032,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         end
         if taggedstructs.pointedPlace(node) then
             p.pointedPlaces[node.obj] = true
+        end
+        if taggedstructs.elementField(node) ~= nil then
+            p.elementFields[node] = true
         end
         -- A stored fixed vector field is read and written by the lane
         -- runtime, each call at a callsite of its own.

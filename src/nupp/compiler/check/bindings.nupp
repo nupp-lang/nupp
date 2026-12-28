@@ -26,6 +26,7 @@ local indexedViews = require("nupp.compiler.types.indexedviews")
 local settypes = require("nupp.compiler.types.settypes")
 local state = require("nupp.compiler.check.state")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local editionlists = require("nupp.compiler.check.editionlists")
 local repeated = require("nupp.compiler.check.repeated")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local editiontables = require("nupp.compiler.check.editiontables")
@@ -315,6 +316,9 @@ export function install(c: state.Checker): state.StatHandlers
         for j, nameTok in ipairs(S.field(view, stat, "names")) do
             local ann = annotations[j]
             local init = inferred[j]
+            if init and not ann and initializers[j] then
+                init = editionlists.unexpected(c, initializers[j], init)
+            end
             local moduleInitializer = initializers[j]
             if nameTok.text == c.moduleLocal
                 and init
@@ -416,7 +420,12 @@ export function install(c: state.Checker): state.StatHandlers
                     -- No destination to take a type from; reported once the uses
                     -- that imply one have been typed.
                     local block = editiontables.enclosingBlock(c.scope)
-                    local pending = editiontables.Pending(stat = stat, name = nameTok, block = block)
+                    local pending = editiontables.Pending(
+                        stat = stat,
+                        name = nameTok,
+                        compileTime = editionlists.compileTime(c),
+                        block = block
+                    )
                     table.insert(c.untypedTables, pending)
                 end
                 if bound.tag == "literal" and not stat.isConst then
@@ -1149,7 +1158,8 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.assignStmt = function(stat: cst.AssignStmt)
-        if protocolrewrite.assign(c, stat) then
+        editionlists.store(c, stat)
+        if S.kind(view, stat) == "callStmt" or protocolrewrite.assign(c, stat) then
             c.checkStat(stat)
             return
         end

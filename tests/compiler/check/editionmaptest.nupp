@@ -216,14 +216,16 @@ for i = 1, 1000 do
     m:remove((i * 7919) % 2003)
     s:remove((i * 7919) % 2003)
 end
-local last: i64 = -1
+for i = 1001, 2000 do
+    want:push((i * 7919) % 2003)
+end
+want:sort()
 local count = 0
 for k, v in m do
-    assert(k > last and (v * 7919) % 2003 == k and s:contains(k))
-    last = k
+    assert(k == want[count] and (v * 7919) % 2003 == k and s:contains(k))
     count = count + 1
 end
-last = -1
+local last: i64 = -1
 for k in s do
     assert(k > last)
     last = k
@@ -237,6 +239,50 @@ end
 return tostring(count == #m) .. #m .. tostring(#s < #m)
 ]],
         "true1000true"
+    )
+end
+
+function M.mapsAndSetsKeepTheirOrderInASnapshot(): nil
+    answers(
+        [[
+local record Held
+    numbers: HashMap<i64, string>
+    names: HashSet<string>
+    sorted: SortedMap<string, i64>
+end
+local function told(held: Held): string
+    local text = ""
+    for k, v in held.numbers do
+        text = text .. k .. v .. " "
+    end
+    for name in held.names do
+        text = text .. name .. " "
+    end
+    for k, v in held.sorted do
+        text = text .. k .. v .. " "
+    end
+    return text
+end
+local held = Held(numbers = {}, names = {}, sorted = {b = 1, a = 2})
+for i = 1, 40 do
+    held.numbers[(i * 37) % 101] = "n" .. i
+    held.names:add("s" .. (i * 37) % 101)
+end
+for i = 1, 35 do
+    held.numbers:remove((i * 37) % 101)
+    held.names:remove("s" .. (i * 37) % 101)
+end
+held.numbers[37] = "back"
+local before = told(held)
+local snapshot = require("nupp.snapshot")
+local restored = snapshot.load(snapshot.save(held as any)) as Held
+local same = told(restored) == before
+restored.numbers[1000] = "new"
+restored.numbers:remove(37)
+return tostring(same) .. " " .. told(held) .. "| " .. told(restored)
+]],
+        "true 19n36 56n37 93n38 29n39 66n40 37back s19 s56 s93 s29 s66 a2 b1 "
+        .. "| 19n36 56n37 93n38 29n39 66n40 1000new s19 s56 s93 s29 s66 a2 b1 "
     )
 end
 

@@ -193,7 +193,8 @@ composer.platforms = {
             -- free memory was 6.4 GB with ten (run 48452433073). Batches cost
             -- time, each waiting on its slowest suite: three legs took up to
             -- 13.7 minutes, so the lane has four.
-            deadline(30, lane("shell", GROUPED, 4, 8, 0, false, SHELL_CASES)),
+            -- With no deadline the legs took 33 to 70 minutes (run 52211228566).
+            deadline(100, lane("shell", GROUPED, 4, 8, 0, false, SHELL_CASES)),
             deadline(35, caseLeg("shell cases", SHELL_CASES, 6)),
             deadline(35, xmlLeg()),
         },
@@ -269,10 +270,12 @@ composer.platforms = {
                 kind = "lane",
                 title = "bundle cases",
                 select = "--case-shards=" .. MACOS_BUNDLE_CASES,
+                shards = 2,
                 jobs = 1,
                 fullOnly = true
             }),
-            deadline(300, lane("shell", GROUPED, 2, 0, 2, true)),
+            -- One of two legs was stopped at 300 minutes (run 52120587512).
+            deadline(330, lane("shell", GROUPED, 3, 0, 2, true)),
         },
     },
     {
@@ -285,7 +288,7 @@ composer.platforms = {
         legs = {
             -- A single Windows LSP suite can occupy a shell worker for 17 minutes.
             -- Deal its independent cases into the existing case jobs.
-            deadline(30, lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2, false, WINDOWS_SHELL_CASES)),
+            deadline(100, lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2, false, WINDOWS_SHELL_CASES)),
             deadline(65, caseLeg("shell cases", WINDOWS_SHELL_CASES, 7)),
             deadline(60, {kind = "gates", title = "native gates"}),
             -- The two Win64 tier cases under emulation can take about an hour

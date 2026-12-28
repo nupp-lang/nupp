@@ -219,6 +219,316 @@ return shape.points[0].x * 10 + shape.points[1].x
     )
 end
 
+function M.loopsOverArraysNest(): nil
+    answers(
+        [[
+local rows: Array<Array<i64>> = {{1, 2}, {3}, {}}
+local text = ""
+for i, row in rows do
+    for j, x in row do
+        text = text .. i .. j .. x .. " "
+    end
+end
+for i = 0, #rows - 1 do
+    for j = 0, #rows[i] - 1 do
+        rows[i][j] += 10
+        text = text .. rows[i][j] .. " "
+    end
+end
+return text
+]],
+        "001 012 103 11 12 13 "
+    )
+end
+
+function M.aLoopIndexesTheArrayItsVariableHolds(): nil
+    -- Reassigned in the loop, shadowed there, read by a function made there, and grown.
+    answers(
+        [[
+local a: Array<i64> = {1, 2}
+local b: Array<i64> = {5, 6}
+local text = ""
+for i = 0, 1 do
+    text = text .. a[i]
+    a = b
+end
+for i = 0, 1 do
+    text = text .. b[i]
+    do
+        local b: Array<string> = {"x", "y"}
+        text = text .. b[i]
+    end
+    local function later(): i64 return b[i] end
+    text = text .. later()
+end
+local at = 0
+while at < #b do
+    if b[at] == 5 then
+        b:push(7)
+    end
+    b[at] = b[at] * 2
+    at += 1
+end
+repeat
+    at -= 1
+    text = text .. b[at]
+until b[at] == 10
+return text
+]],
+        "165x56y6141210"
+    )
+    raises(
+        "local a: Array<f64> = {1, 2}\nlocal sum = 0.0\nfor i = 0, 2 do\n    sum += a[i]\nend\nreturn sum\n",
+        "index 2 is out of bounds for length 2"
+    )
+    raises(
+        "local a: Array<string> = {\"x\"}\nfor i = 0, 1 do\n    a[i] = \"y\"\nend\nreturn #a\n",
+        "index 1 is out of bounds for length 1"
+    )
+end
+
+function M.anIndexMayBeAnElementOfAnotherArray(): nil
+    answers(
+        [=[
+local order: Array<i64> = {2, 0, 1}
+local words: Array<string?> = {"a", "b", nil}
+local a: Array<string> = {"x", "y", "z"}
+local text = ""
+for _, at in order do
+    text = text .. a[at] .. tostring(words[at])
+end
+return text .. a[order[order[0]]]
+]=],
+        "znilxayby"
+    )
+end
+
+const POINT = [[
+local struct Point
+    x: i64
+    y: i32
+    on: boolean
+end
+local function point(x: i64): Point
+    return Point(x = x, y = 0, on = false)
+end
+]]
+
+function M.anArrayKeepsItsStructsByValue(): nil
+    answers(
+        POINT
+        .. [[
+local p = Point(x = 1, y = 2, on = true)
+local a: Array<Point> = {p, Point(x = 3, y = 4, on = false)}
+p.x = 10
+local q = a[0]
+q.x = 20
+a[1].x = 30
+a[1].y += 6
+a[0].on = not a[0].on
+a[0] = a[1]
+a[1].x = 40
+local text = ""
+for i, each in a do
+    each.y = 0
+    text = text .. i .. ":" .. each.x .. "," .. a[i].y .. "," .. tostring(a[i].on) .. " "
+end
+return text .. p.x .. " " .. q.x .. " " .. tostring(q.on)
+]],
+        "0:30,10,false 1:40,10,false 10 20 true"
+    )
+end
+
+function M.itsStructsSortInAnyNumberOfPasses(): nil
+    -- Each doubling of the count is another pass between the array and a spare.
+    answers(
+        POINT
+        .. [[
+local text = ""
+for count = 1, 9 do
+    local a: Array<Point> = {}
+    for i = 1, count do
+        a:push(point(count - i))
+    end
+    a:sort(function(l: Point, r: Point): boolean return l.x < r.x end)
+    local sorted = true
+    for i, one in a do
+        sorted = sorted and one.x == i
+    end
+    text = text .. (sorted and "y" or "n")
+end
+return text
+]],
+        "yyyyyyyyy"
+    )
+end
+
+function M.itsStructsMoveWithItsMethods(): nil
+    answers(
+        POINT
+        .. [[
+local a: Array<Point> = {}
+for i = 0, 99 do
+    a:push(point(i))
+end
+a:insert(0, Point(x = 500, y = 1, on = true))
+a:insert(50, Point(x = 600, y = 2, on = true))
+a:insert(#a, Point(x = 700, y = 3, on = true))
+local taken = a:remove(50)
+local last = a:pop()
+a:push(a[0])
+a[0].x = 1000
+local text = taken.x .. " " .. taken.y .. " " .. tostring(last?.x) .. " " .. #a .. " " .. a[50].x .. " " .. a[#a - 1].x
+a:sort(function(l: Point, r: Point): boolean return l.x > r.x end)
+text = text .. " " .. a[0].x .. " " .. a[1].x .. " " .. a[#a - 1].x
+local part = a:slice(1, 3)
+part[0].x = -1
+text = text .. " " .. #part .. " " .. part[1].x .. " " .. a[1].x
+a:clear()
+return text .. " " .. #a .. " " .. tostring(a:pop() == nil)
+]],
+        "600 2 700 102 49 500 1000 500 0 2 99 500 0 true"
+    )
+    raises(
+        POINT .. "local a: Array<Point> = {}\nlocal at: i64 = 0\nreturn a[at].x\n",
+        "index 0 is out of bounds for length 0"
+    )
+    raises(
+        POINT .. "local a: Array<Point> = {point(0)}\nlocal at: i64 = 1\na[at].x = 2\nreturn #a\n",
+        "index 1 is out of bounds for length 1"
+    )
+    raises(
+        POINT .. "local a: Array<Point> = {point(0)}\nlocal at: i64 = -1\na[at] = point(0)\nreturn #a\n",
+        "index %-1 is out of bounds for length 1"
+    )
+end
+
+function M.codeThatDoesNotNameTheStructCopiesItToo(): nil
+    answers(
+        POINT
+        .. [[
+local function swapped<T>(a: Array<T>): nil
+    local first = a[0]
+    a[0] = a[1]
+    a[1] = first
+end
+local function last<T>(a: Array<T>): T?
+    local taken = a:pop()
+    if taken ~= nil then
+        a:push(a[0])
+    end
+    return taken
+end
+local a: Array<Point> = {point(1), point(2)}
+swapped(a)
+local taken = last(a)
+return a[0].x .. " " .. a[1].x .. " " .. tostring(taken?.x)
+]],
+        "2 2 1"
+    )
+end
+
+function M.aStructsFieldIsReadWithNoStructMade(): nil
+    const source = POINT
+        .. [[
+local function sum(a: Array<Point>): i64
+    local total = 0
+    for i = 0, #a - 1 do
+        total += a[i].x
+        a[i].y = 1
+    end
+    return total
+end
+local a: Array<Point> = {}
+for i = 1, 1000 do
+    a:push(point(i))
+end
+sum(a)
+collectgarbage("collect")
+collectgarbage("stop")
+local before = collectgarbage("count")
+local total = sum(a)
+local grown = (collectgarbage("count") - before) * 1024
+collectgarbage("restart")
+return tostring(total) .. (grown < 16 * 1000 and " in place" or " " .. grown)
+]]
+    answers(source, "500500 in place")
+end
+
+function M.aGrowingArrayKeepsAStructsPlace(): nil
+    -- The element is found before the array moves, and written after.
+    answers(
+        POINT
+        .. [[
+local a: Array<Point> = {point(1)}
+local function grown(): i64
+    for i = 0, 100 do
+        a:push(point(i))
+    end
+    return 7
+end
+a[0].x = grown()
+return a[0].x .. " " .. #a
+]],
+        "7 102"
+    )
+end
+
+const SPANS = POINT
+    .. [[
+local {type Span} = require("bytes.span")
+local function first(borrows view: Span<f64>): f64
+    return view[0]
+end
+local function sum(borrows view: Span<Point>): i64
+    local total = 0
+    for i = 0, #view - 1 do
+        total += view[i].x
+    end
+    return total
+end
+]]
+
+function M.anArrayIsLentAsASpan(): nil
+    answers(
+        SPANS
+        .. [[
+local numbers: Array<f64> = {1.5, 2.5}
+local points: Array<Point> = {point(4), point(5)}
+local text = first(numbers) .. " " .. sum(points)
+numbers:push(3.5)
+points:push(point(6))
+numbers[0] = 0.5
+do
+    const view = numbers:span()
+    const shorts: Array<i16> = {-7, 8}
+    const small = shorts:span()
+    const flags: Array<boolean> = {false, true}
+    const held = flags:span()
+    text = text .. " " .. #view .. " " .. view[2] .. " " .. small[0] .. " " .. tostring(held[1])
+end
+numbers:pop()
+const rest = points:slice(2):span()
+text = text .. " " .. rest[0].x
+return text .. " " .. first(numbers) .. " " .. sum(points) .. " " .. sum(points:slice(1))
+]],
+        "1.5 9 3 3.5 -7 true 6 0.5 15 11"
+    )
+end
+
+function M.anArrayDoesNotGrowWhileASpanIsLive(): nil
+    for _, change in ipairs({"a:push(1)", "a:insert(0, 1)", "a:pop()", "a:remove(0)", "a:clear()", "a:sort()"}) do
+        raises(
+            "local a: Array<f64> = {2, 3}\nconst view = a:span()\n" .. change .. "\nreturn view[0]\n",
+            "while a derived borrow is live"
+        )
+    end
+end
+
+function M.aSpanReadsNumbersAndStructsOnly(): nil
+    raises("local a: Array<string> = {\"x\"}\nreturn #a:span()\n", "span")
+end
+
 function M.aSliceIsAnArrayOfItsOwn(): nil
     answers(
         [[
@@ -281,6 +591,96 @@ function M.editionOneHasNoSuchType(): nil
     )
     test.eq(bytes, nil)
     test(tostring(problem):find("unknown type name \"Array\"", 1, true) ~= nil, tostring(problem))
+end
+
+-- Arrays of numbers, structs and records, and what `told` says of them.
+const KEPT = POINT
+    .. [[
+local record Person
+    name: string
+    at: Point
+end
+local record Held
+    whole: Array<i64>
+    parts: Array<f64>
+    points: Array<Point>
+    people: Array<Person>
+end
+local function told(held: Held): string
+    local text = held.whole[0] .. " " .. held.parts[1] .. " " .. #held.points
+    for _, one in held.points do
+        text = text .. " " .. one.x
+    end
+    for _, one in held.people do
+        text = text .. " " .. one.name .. one.at.x
+    end
+    return text
+end
+local held = Held(
+    whole = {9007199254740993, 2},
+    parts = {0.5, 4},
+    points = {point(7), point(8)},
+    people = {Person(name = "ada", at = point(3)), Person(name = "bob", at = point(4))}
+)
+]]
+
+function M.arraysComeBackFromASnapshot(): nil
+    answers(
+        KEPT
+        .. [[
+local snapshot = require("nupp.snapshot")
+local restored = snapshot.load(snapshot.save(held as any)) as Held
+held.points[0].x = 70
+held.whole[0] = 1
+restored.points:push(point(9))
+restored.people[1].name = "cy"
+restored.parts:push(1.5)
+return told(restored) .. " " .. #restored.parts .. " " .. told(held)
+]],
+        "9007199254740993 4.0 3 7 8 9 ada3 cy4 3 1 4.0 2 70 8 ada3 bob4"
+    )
+end
+
+function M.arraysCrossInAWorkersMessage(): nil
+    -- A record of the program itself has no module another instance could find it in,
+    -- so the array of records is one of arrays.
+    answers(
+        POINT
+        .. [[
+local scope = coroutine.scope()
+local wholes, whole = scope:channel<Array<i64>>(1, 4096)
+local parts, part = scope:channel<Array<f64>>(1, 4096)
+local points, some = scope:channel<Array<Point>>(1, 4096)
+local rows, row = scope:channel<Array<Array<i64>>>(1, 4096)
+local sent: Array<Point> = {point(7), point(8)}
+wholes:send({9007199254740993, 2})
+parts:send({0.5, 4})
+points:send(sent)
+rows:send({{1, 2}, {3}})
+sent[0].x = 70
+local text = ""
+local kind, a = whole:receive()
+if kind == "value" then
+    text = text .. a[0]
+end
+local kind2, b = part:receive()
+if kind2 == "value" then
+    text = text .. " " .. b[1]
+end
+local kind3, c = some:receive()
+if kind3 == "value" then
+    c:push(point(9))
+    text = text .. " " .. c[0].x .. " " .. c[2].x
+end
+local kind4, d = row:receive()
+if kind4 == "value" then
+    d[1]:push(5)
+    text = text .. " " .. d[0][1] .. " " .. d[1][1]
+end
+return text
+]],
+        "9007199254740993 4.0 7 9 2 5"
+    )
 end
 
 return M

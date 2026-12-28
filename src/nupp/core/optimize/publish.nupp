@@ -173,8 +173,8 @@ local function place(
     started = phases.lap(spent, "lower", started)
     flatverify.verify(graph)
     phases.lap(spent, "verify", started)
-    local emitted = graphstage.emit(
-        flatverify.nested(graph, "handler"),
+    local emitted = graphstage.emitFlat(
+        graph,
         {machine = kit.machine, dispatch = context.DISPATCH_TABLE, check = true},
         spent
     )

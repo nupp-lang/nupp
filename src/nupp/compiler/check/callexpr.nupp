@@ -42,6 +42,7 @@ local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local state = require("nupp.compiler.check.state")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local editionlists = require("nupp.compiler.check.editionlists")
 local repeated = require("nupp.compiler.check.repeated")
 
 local isA = relations.isA
@@ -106,6 +107,7 @@ local dropSelf = generics.dropSelf
 local specializeSelf = generics.specializeSelf
 local specializeReceiver = generics.specializeReceiver
 
+local editioncolumns = require("nupp.compiler.check.editioncolumns")
 local editionindex = require("nupp.compiler.check.editionindex")
 local editionutf8 = require("nupp.compiler.check.editionutf8")
 local editionwidths = require("nupp.compiler.check.editionwidths")
@@ -528,7 +530,13 @@ export function install(c: state.Checker): state.ExprHandlers
             if converted then
                 return converted
             end
+            if editioncolumns.call(c, node as any) then
+                return handlers.call(node)
+            end
             -- A library position is 1-based; edition 2's are shifted or refused.
+            if editionlists.call(c, node) then
+                return c.infer(node)
+            end
             editionindex.rewriteCall(c, node)
             -- A string made from bytes, a file or C is checked where it is made.
             editionutf8.rewriteCall(c, node)
@@ -2204,7 +2212,7 @@ export function install(c: state.Checker): state.ExprHandlers
             protocolrewrite.shown(c, node.args, literalString(shape), 0)
         end
         local ot = c.infer(receiver)
-        if protocolrewrite.primitiveCall(c, node, ot) then
+        if protocolrewrite.primitiveCall(c, node, ot) or protocolrewrite.span(c, node, ot) then
             return repeated.keeping(c, {receiver}, function(): Type
                 return c.infer(node)
             end)

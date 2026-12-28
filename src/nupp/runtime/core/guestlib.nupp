@@ -396,6 +396,10 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guestnumbers.exactIntegerChain(ctx, a, b, c, d)
     elseif id >= exactintegerlibrary.CHECKED_ADD and id <= exactintegerlibrary.CHECKED_MULTIPLY then
         return guestnumbers.checkedArithmetic(ctx, id - exactintegerlibrary.CHECKED_ADD, a, b)
+    elseif id == tablelibrary.LIST_ELEMENT then
+        return guesttables.listElement(ctx, a, b)
+    elseif id == tablelibrary.LIST_STORE then
+        return guesttables.listStore(ctx, a, b, c)
     elseif id == librarycalls.NEXT_STEP then
         return nextStep(ctx, a)
     elseif id == librarycalls.TONUMBER then

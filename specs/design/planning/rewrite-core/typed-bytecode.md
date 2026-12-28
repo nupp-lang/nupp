@@ -98,7 +98,7 @@ alone. Representative families:
 | Conversions | `I64.F64`, `F64.I64.CHECKED`, `U32.I64` |
 | Vectors | `ADD.F32X4`, `FMA.F64X2`, `SPLAT.I32X4`, `SHUFFLE.I8X16`, `LOADV.F32X8`, `SELECT.MASK`, `REDUCE.ADD.F32X4`, the same families as scalars over each vector type, with masks for tails |
 | Field access | `LOADF.I32 a, b, offset`, `STOREF.REF.GC a, offset, c` |
-| Element access | `SPANGET.F32`, `SPANSET.I64`, each with `.BOUNDS` or a fact citation. `LISTLEN`, `LISTGET.I64` and `LISTSET.V` read and write a list, which is a table until the new edition's `Array<T>` |
+| Element access | `LISTLEN`, `LISTGET.I64` and `LISTSET.V` read and write a list, which is a table or what an `Array<T>` keeps its elements in, and `LOADE.I64` and `STOREE.F64` a number in a struct such an array holds. They check the index themselves |
 | Calls | `CALL` to a known function, `CALLI` through an interface method table slot, `CALLF` through a function value, `CALLIMPORT`, `CALLC` with a C signature id |
 | Allocation | `NEW.FRAME`, `NEW.REGION`, `NEW.OWNED`, `NEW.GC`, each with a type id. `NEW.REGION` allocates in the region a loop's pass opens. `NEW.HELD` allocates in a region the program holds, named by its handle or by an object in it, and `NEW.RESULT` where the call says. `NEWTABLE.FRAME` and `NEWTABLE.REGION` make a table with its form and the room to start with. `NEWCLOSURE.FRAME` and `NEWCELL.FRAME` make a closure its maker alone calls and a cell it shares, in the frame or a loop's region. |
 | Suspension | `YIELD`, `AWAIT`, permitted only in a function flagged as suspending |
@@ -259,9 +259,10 @@ each function. It checks:
 - placement provenance on every store;
 - suspension flags on calls;
 - live-ref bitsets at safepoints;
-- each bounds-fact citation, re-derived from the bytecode alone, as
+- that nothing cites a bounds fact, since every element access checks its own
+  index. An access that cites one would be re-derived from the bytecode alone, as
   [runtime contracts 3.4](../../runtime/nupp-native-runtime/nupp-runtime-contracts.md#3-bytecode-and-the-verifier)
-  does today.
+  says.
 
 Profiles never become verifier facts.
 

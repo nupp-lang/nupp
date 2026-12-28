@@ -24,6 +24,8 @@ const WORD_BYTES: uint64 = 8ULL
 const MAXIMUM: uint64 = 0xffffffffffffffffULL
 const MAX_OWNED_BLOCKS: uint64 = 2ULL
 const MAX_STORAGE_BYTES: uint64 = 0x0000ffffffffffffULL
+-- More structs than an array holds.
+const MAX_POSITION: uint64 = 0xffffffffULL
 const MAX_GENERATION: uint64 = 0xffffffffffffffffULL
 
 -- Only the core uses this view payload; the shared VM SliceBody is unchanged.
@@ -141,15 +143,32 @@ const INFINITY_BITS: uint64 = 0xffe0000000000000ULL
 -- them; the width is all its storage knows of the struct.
 export const BLOCK: uint64 = 0x40000000ULL
 
+-- Added to a block kind, the kind of the storage an edition 2 `Array` keeps its
+-- structs in (`newlist`). Its elements count from one, the block before the first
+-- being spare, and it grows and shrinks in place. A program holds an element only by
+-- value, so code that knows nothing of the element's type reads a copy of it.
+export const LIST_BLOCK: uint64 = 0x20000000ULL
+
+--- A field's place in a struct is its byte offset above its kind, which takes the low
+--- bits.
+export const PLACE_SHIFT: uint64 = 4ULL
+
+export const PLACE_KIND: uint64 = 15ULL
+
 -- Whether `kind` is a block kind.
 export function isblock(kind: uint64): boolean
     return kind > BLOCK and kind < BLOCK + BLOCK
 end
 
+-- Whether `kind` is that of an array's structs.
+export function islist(kind: uint64): boolean
+    return kind > BLOCK + LIST_BLOCK and kind < BLOCK + BLOCK
+end
+
 -- An element's bytes, or 0 for no kind.
 export function elementwidth(kind: uint64): uint64
     if isblock(kind) then
-        return kind - BLOCK
+        return kind & (LIST_BLOCK - 1ULL)
     elseif kind == UINT8 or kind == INT8 or kind == BOOLEAN then
         return 1ULL
     elseif kind == UINT16 or kind == INT16 then
@@ -235,6 +254,21 @@ export function elementcount(object: uint64): uint64
     end
 end
 
+-- The descriptor of what owns a view's bytes: storage, or a table whose elements are
+-- packed (`newlend`).
+local function ownerdescriptor(owner: uint64): storage.Storage*
+    @unsafe do
+        if (native.pointer(owner) as heap.Header*).kind as uint64 == heap.KIND_TABLE then
+            local tail = native.pointer(
+                owner + heap.HEADER_BYTES + native.sizeOf<heap.TableBody>()
+            ) as heap.CoreTableTail*
+            return native.pointer(tail.storage) as storage.Storage*
+        end
+
+        return descriptor(owner)
+    end
+end
+
 export function storagebase(object: uint64): uint64
     @unsafe do
         local o = native.pointer(object) as heap.Header*
@@ -246,7 +280,7 @@ export function storagebase(object: uint64): uint64
                 return source.auxPtr + view.offset
             end
 
-            return descriptor(owner).base + view.offset
+            return ownerdescriptor(owner).base + view.offset
         end
 
         if o.kind as uint64 == heap.KIND_STR then
@@ -434,7 +468,7 @@ export function newview(h: heap.Heap*, source: uint64, kind: uint64, offset: uin
         end
         -- An element of an array of structs is a struct of the array's type.
         local inherited: uint64 = 0ULL
-        if isblock(kind) and kind == elementkind(source) then
+        if isblock(kind) and isblock(elementkind(source)) and width == elementwidth(elementkind(source)) then
             inherited = typeid(source)
         end
         local o = collector.allocate(h, heap.KIND_CORE_VIEW, native.sizeOf<View>())
@@ -445,6 +479,29 @@ export function newview(h: heap.Heap*, source: uint64, kind: uint64, offset: uin
         body.lease = lease
         body.prepared = 0ULL
         body.typeid = inherited
+        native.store32(o as voidptr, native.fieldOffset<heap.Header>("aux"), native.index(kind))
+        o.auxPtr = 0ULL
+        o.auxLen = n
+        collector.initialized(h, o)
+
+        return native.address(o as voidptr)
+    end
+end
+
+-- A read-only view of the `n` elements of `kind` that table `table` keeps packed
+-- (nupp.runtime.core.coretables), which the caller keeps reachable. The table keeps the
+-- block they are in for as long as it lives, whatever becomes of its elements.
+export function newlend(h: heap.Heap*, table: uint64, kind: uint64, n: uint64): uint64
+    @unsafe do
+        ownerdescriptor(table).exposed = 1ULL
+        local o = collector.allocate(h, heap.KIND_CORE_VIEW, native.sizeOf<View>())
+        local body = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as View*
+        body.owner = values.TAG_OBJ | table
+        body.offset = 0ULL
+        body.generation = 0ULL
+        body.lease = 0ULL
+        body.prepared = 0ULL
+        body.typeid = 0ULL
         native.store32(o as voidptr, native.fieldOffset<heap.Header>("aux"), native.index(kind))
         o.auxPtr = 0ULL
         o.auxLen = n
@@ -564,6 +621,40 @@ export function newstorage(h: heap.Heap*, kind: uint64, n: uint64): uint64
         collector.initialized(h, o)
 
         return native.address(o as voidptr)
+    end
+end
+
+-- The storage an `Array` keeps structs like `source`'s elements in, of `n` of them all
+-- zero, or zero on backing refusal. The caller keeps `source`, whose elements are
+-- blocks, reachable.
+export function newlist(h: heap.Heap*, source: uint64, n: uint64): uint64
+    local width = elementwidth(elementkind(source))
+    if n >= MAX_STORAGE_BYTES // width then
+        return 0ULL
+    end
+    local id = typeid(source)
+    local made = newstorage(h, BLOCK + LIST_BLOCK + width, n + 1ULL)
+    if made ~= 0ULL then
+        settypeid(made, id)
+    end
+
+    return made
+end
+
+-- Gives an array's storage `object` `n` elements, its first ones as they were.
+-- Those past them hold what was there last, which the caller writes over. The object
+-- stays the same one, and a view of an element that is gone reads bytes the storage
+-- still owns, since its memory never shrinks.
+export function resizelist(h: heap.Heap*, object: uint64, n: uint64): uint64
+    @unsafe do
+        local d = descriptor(object)
+        local width = elementwidth(d.kind)
+        if n >= MAX_STORAGE_BYTES // width then
+            return storage.INVALID
+        end
+        written(h, object, d.base, 0ULL)
+
+        return storage.resize(h, d, (n + 1ULL) * width)
     end
 end
 
@@ -826,6 +917,59 @@ export function loadelement(h: heap.Heap*, kind: uint64, base: uint64, index: ui
         end
 
         return ints.make(h, b)
+    end
+end
+
+--- The number of `kind` at `address` as 64 bits: an integer's two's complement, or a
+--- float's binary64 bits, any NaN's among them.
+export function loadbits(kind: uint64, address: uint64): uint64
+    @unsafe do
+        local size = elementwidth(kind)
+        local at = native.pointer(address)
+        if size == 8ULL then
+            return native.load64(at, 0)
+        end
+        local bits: uint64 = 0ULL
+        local i = size
+        while i > 0ULL do
+            i = i - 1ULL
+            bits = (bits << 8ULL) | native.word(native.load8(at, native.index(i)))
+        end
+        if kind == FLOAT32 then
+            return widen(bits)
+        end
+        local signed = kind == INT8 or kind == INT16 or kind == INT32
+        if signed and bits >> (size * 8ULL - 1ULL) ~= 0ULL then
+            bits = bits | (MAXIMUM << (size * 8ULL))
+        end
+
+        return bits
+    end
+end
+
+--- The address of the number of `kind` at byte `offset` of the struct at `position`,
+--- which counts from one, of an array's structs `object`, or 0 when `object` is not
+--- such storage or has no such struct or field.
+export function listfield(object: uint64, position: uint64, kind: uint64, offset: uint64): uint64
+    @unsafe do
+        if (native.pointer(object) as heap.Header*).kind as uint64 ~= heap.KIND_CORE_STORAGE then
+            return 0ULL
+        end
+        local d = descriptor(object)
+        if not islist(d.kind) or d.role == storage.BUFFER then
+            return 0ULL
+        end
+        local width = elementwidth(d.kind)
+        local size = elementwidth(kind)
+        if kind > FLOAT64 or size == 0ULL or offset > width or size > width - offset then
+            return 0ULL
+        end
+        -- A width is below 2^29, so the product doesn't overflow.
+        if position == 0ULL or position > MAX_POSITION or position * width >= d.len then
+            return 0ULL
+        end
+
+        return d.base + position * width + offset
     end
 end
 

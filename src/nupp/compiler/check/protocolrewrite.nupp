@@ -11,6 +11,8 @@ the checker writes the call in place of the source before typing it:
   `Array<T>` counts its indexes;
 - on an `Array<T>`, `a[i]` and `#a` are the element and the count of the list it holds
   (nupp.compiler.check.editioncollections);
+- an `Array<T>` given to a parameter that borrows a `Span<T>`, and `a:span()`, lend its
+  elements (nupp.runtime.arrayspan);
 - `{...}` where a type with `__literal` is expected builds one of those;
 - in edition 2, `a + b` on a struct with an `__add` method is `a:__add(b)`, and so for
   the other operators but `==`: the runtime would add to a struct's storage as to a
@@ -29,10 +31,13 @@ local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local state = require("nupp.compiler.check.state")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local repeated = require("nupp.compiler.check.repeated")
+local S = require("nupp.compiler.check.syntaxreads")
 local syntax = require("nupp.compiler.check.editionsyntax")
 local luaformat = require("nupp.compiler.check.luaformat")
 local editioncollections = require("nupp.compiler.check.editioncollections")
+local editioncolumns = require("nupp.compiler.check.editioncolumns")
 local structvalues = require("nupp.compiler.check.structvalues")
+local indexedviews = require("nupp.compiler.types.indexedviews")
 
 const RUNTIME = "\"nupp.runtime.protocol\""
 const PUBLIC = "\"nupp.protocol\""
@@ -43,7 +48,8 @@ const MAXIMUM_ENTRIES = 200
 const COMPARISONS: {[string]: boolean} = {["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
 
 --- The names of the locals a rewrite introduces. A block of its own holds
---- each, so one set of names serves every rewrite.
+--- each, so one set of names serves every rewrite. A loop's body is inside that block,
+--- so its names end with where the loop stands.
 const RECEIVER, KEY, VALUE = "__protocolReceiver", "__protocolKey", "__protocolValue"
 
 --- The expressions that can give several values.
@@ -57,6 +63,10 @@ const TYPED_ALONE: {
 
 const ITERATOR = "__protocolIterator"
 const POSITION = "__protocolPosition"
+const ITEMS = "__protocolItems"
+
+--- The most arrays one loop reads the list of before it starts.
+const MOST_HELD = 8
 
 local firstToken = syntax.firstToken
 local tokenAt = syntax.tokenAt
@@ -70,7 +80,7 @@ local function methodOf(t: T.Type?, name: string): T.Type?
 end
 
 --- The call `receiver:name(args)`, placed at `at`.
-local function methodCall(at: any, receiver: any, name: string, args: {any}): any
+export function methodCall(at: any, receiver: any, name: string, args: {any}): any
     local member, list = tokenAt(at, "name", name), syntax.argsNode(at, args)
 
     return {
@@ -184,11 +194,13 @@ local function arrayPlace(t: T.Type?, receiver: any, key: any): boolean
     return editioncollections.isArray(t) and pathRoot(receiver) ~= nil and editioncollections.calm(key)
 end
 
--- The most names, numbers and operators of an index that is evaluated several times.
+-- The most names, numbers and operators of an index that is evaluated several times,
+-- and of one whose type is asked before its element is written.
 const SHORT = 5
+const LONG = 24
 
--- How many names, numbers and operators `node`, a calm expression, is made of, or more
--- than `SHORT` where it holds anything else.
+-- How many names, numbers and operators `node` is made of, or more than `LONG` where it
+-- holds anything else.
 local function measured(node: any): integer
     local kind = node.kind
     if kind == "name" or kind == "number" then
@@ -197,35 +209,160 @@ local function measured(node: any): integer
         return measured(node.expr)
     elseif kind == "dotIndex" then
         return 1 + measured(node.obj)
+    elseif kind == "bracketIndex" then
+        return 1 + measured(node.obj) + measured(node.expr)
     elseif kind == "unop" then
         return 1 + measured(node.operand)
     elseif kind == "binop" then
         return 1 + measured(node.lhs) + measured(node.rhs)
     end
 
-    return SHORT + 1
+    return LONG + 1
+end
+
+-- Whether `key` is an `i64`.
+local function isIndex(c: state.Checker, key: any): boolean
+    local t: any = repeated.peek(c, key)
+
+    return t == T.integer or t.tag == "literal" and t.base == T.integer
+end
+
+-- Whether `receiver[key]`, whose receiver is of type `t`, is an element of an array's
+-- list that its access holds to the list's length.
+local function isListed(c: state.Checker, t: T.Type?, key: any): boolean
+    return editioncollections.isFilled(t) and measured(key) <= LONG and isIndex(c, key)
+end
+
+-- The local a loop holds the list of the array `definition` declares in.
+local function itemsName(definition: any): string
+    return ITEMS .. tostring(definition.token.offset)
+end
+
+-- The list of the array `receiver`: the local a loop around holds it in, if any.
+local function listOf(c: state.Checker, at: any, receiver: any): any
+    local entry = receiver.kind == "name" and c.lookupEntry(receiver.token.text) or nil
+    local definition = entry and entry.definition or nil
+    if definition ~= nil and definition.token ~= nil then
+        local name = itemsName(definition)
+        local held = c.lookupEntry(name)
+        if held ~= nil and held.functionDepth == c.functionDepth then
+            return nameNode(at, name)
+        end
+    end
+
+    return editioncollections.list(at, receiver)
+end
+
+-- The element at index `key` of the array `receiver`, where `isListed` holds.
+local function listedOf(c: state.Checker, at: any, receiver: any, key: any): any
+    local position = syntax.binop(key, "+", syntax.numberNode(at, 1), at)
+
+    return editioncollections.listed(at, listOf(c, at, receiver), position)
 end
 
 -- The element at index `key` of the array `receiver`, where `arrayPlace` holds.
 local function elementOf(c: state.Checker, at: any, receiver: any, key: any): any
-    local direct = false
-    if measured(key) <= SHORT then
-        local t: any = repeated.peek(c, key)
-        direct = t == T.integer or t.tag == "literal" and t.base == T.integer
-    end
+    local direct = measured(key) <= SHORT and isIndex(c, key)
 
     return editioncollections.element(at, receiver, key, again, direct, key.counted == true)
+end
+
+-- Whether anything but its declaration assigns the variable `definition` declares.
+local function reassigned(definition: any): boolean
+    for _, write in ipairs(definition.token.writes or {}) do
+        if not write.path:find("[%.%*%[]") then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Adds to `found` the names of the arrays `node` indexes outside a nested function,
+-- each once and in order.
+local function indexedNames(view: syntaxview.View, node: any, found: {string}, seen: {[string]: boolean}): nil
+    local kind = S.kind(view, node)
+    if kind == "funcExpr" or kind == "shortfn" or cst.FUNCTION_DECLARATIONS[kind] then
+        return
+    elseif kind == "bracketIndex" then
+        local receiver = S.field(view, node, "obj")
+        local token = receiver and S.kind(view, receiver) == "name" and S.field(view, receiver, "token") or nil
+        if token ~= nil and not seen[token.text] then
+            seen[token.text] = true
+            found[#found + 1] = token.text
+        end
+    end
+    for _, child in ipairs(S.items(view, node)) do
+        if not cst.isToken(child) then
+            indexedNames(view, child, found, seen)
+        end
+    end
+end
+
+--- Rewrites the loop `stat`, before it is checked, into a block that first reads the
+--- list of each array it indexes, and answers whether it did. An array's list is never
+--- replaced, so one read serves every pass where the variable isn't assigned either.
+export function holdLists(c: state.Checker, stat: any): boolean
+    if c.edition ~= 2 or stat.holdsLists then
+        return false
+    end
+    stat.holdsLists = true
+    local names: {string} = {}
+    indexedNames(c.view, stat, names, {})
+    local stats: {any} = {}
+    for _, name in ipairs(names) do
+        local entry = c.lookupEntry(name)
+        local definition: any = entry and entry.definition or nil
+        if entry ~= nil
+            and definition ~= nil
+            and definition.token ~= nil
+            and #stats < MOST_HELD
+            and not entry.moved
+            and T.unwrapOwnership(entry.t) == entry.t
+            and editioncollections.isFilled(entry.t)
+        then
+            c.facts.summaries()
+            local held = itemsName(definition)
+            if not reassigned(definition) and c.lookupEntry(held) == nil then
+                local at = firstToken(c.view, stat)
+                stats[#stats + 1] = localStatement(at, held, editioncollections.list(at, nameNode(at, name)))
+            end
+        end
+    end
+    if #stats == 0 then
+        return false
+    end
+    local at = firstToken(c.view, stat)
+    syntaxview.detach(c.view, stat)
+    local walked: any = {}
+    for key, value in pairs(stat) do
+        walked[key] = value
+    end
+    stats[#stats + 1] = walked
+    becomeBlock(c.view, stat, at, stats)
+
+    return true
 end
 
 --- Rewrites a read `x[k]`, whose `x` is of type `receiver`, into the call of its
 --- `__index` method or the element of an array's list, and answers whether it did.
 export function read(c: state.Checker, node: any, receiver: T.Type): boolean
+    if editioncolumns.read(c, node, receiver) then
+        return true
+    end
     if node.writeContext or methodOf(receiver, "__index") == nil then
         return false
     end
     local at = firstToken(c.view, node)
-    if node.kind == "bracketIndex" and arrayPlace(receiver, node.obj, node.expr) then
+    local origin = {obj = node.obj, expr = node.expr}
+    if node.kind == "bracketIndex" and isListed(c, receiver, node.expr) then
+        become(c.view, node, listedOf(c, at, node.obj, node.expr))
+        node.editionElement = origin
+
+        return true
+    elseif node.kind == "bracketIndex" and arrayPlace(receiver, node.obj, node.expr) then
         become(c.view, node, elementOf(c, at, node.obj, node.expr))
+        node.editionElement = origin
 
         return true
     end
@@ -235,6 +372,7 @@ export function read(c: state.Checker, node: any, receiver: T.Type): boolean
         table.insert(made, 2, made.safeObj)
     end
     become(c.view, node, made)
+    node.editionElement = origin
 
     return true
 end
@@ -246,6 +384,7 @@ local function storeElement(c: state.Checker, stat: any, target: any, value: any
     local calm = editioncollections.calm(value)
     local stored = calm and value or nameNode(at, VALUE)
     local place = elementOf(c, at, target.obj, target.expr)
+    place.editionElement = {obj = target.obj, expr = target.expr}
     local made: any = {place, tokenAt(at, "=", "="), stored, kind = "assignStmt", targets = {place}, exprs = {stored}}
     if calm then
         become(c.view, stat, made)
@@ -257,11 +396,14 @@ end
 --- Rewrites an assignment with a target that stores through `__newindex`, and
 --- answers whether it did. The values are evaluated before any store.
 export function assign(c: state.Checker, stat: any): boolean
+    if editioncolumns.assign(c, stat) then
+        return true
+    end
     local targets, values = stat.targets, stat.exprs or {}
     local found = false
     local assigned: {[string]: boolean} = {}
     for _, target in ipairs(targets) do
-        found = storesByMethod(c, target) or found
+        found = storesByMethod(c, target) or editioncolumns.writes(c, target) or found
         if target.kind == "name" then
             assigned[target.token.text] = true
         end
@@ -272,22 +414,30 @@ export function assign(c: state.Checker, stat: any): boolean
     if #targets == 1 and #values == 1 then
         local target = targets[1]
         local receiver = c.refType(target.obj) or repeated.peek(c, target.obj)
+        if isListed(c, receiver, target.expr) then
+            local at = firstToken(c.view, target)
+            local place, value = listedOf(c, at, target.obj, target.expr), values[1]
+            place.editionElement = {obj = target.obj, expr = target.expr}
+            become(c.view, stat, {
+                place,
+                tokenAt(at, "=", "="),
+                value,
+                kind = "assignStmt",
+                targets = {place},
+                exprs = {value}
+            })
+
+            return true
+        end
         local direct = editioncollections.calm(values[1]) or TYPED_ALONE[values[1].kind]
         if direct and arrayPlace(receiver, target.obj, target.expr) then
             storeElement(c, stat, target, values[1])
 
             return true
         end
-        become(
-            c.view,
-            stat,
-            callStatement(
-                methodCall(firstToken(c.view, target), target.obj, "__newindex", {
-                    target.expr,
-                    values[1]
-                })
-            )
-        )
+        local call = methodCall(firstToken(c.view, target), target.obj, "__newindex", {target.expr, values[1]})
+        call.editionStored = {obj = target.obj, expr = target.expr, value = values[1]}
+        become(c.view, stat, callStatement(call))
         return true
     end
 
@@ -324,14 +474,14 @@ export function assign(c: state.Checker, stat: any): boolean
     return true
 end
 
---- Rewrites `#x`, whose `x` is an array of type `t`, into its count, or a `Map` into
---- the call of its `__len`, and answers whether it did.
+--- Rewrites `#x`, whose `x` is an array or columns of type `t`, into its count, or a
+--- `Map` into the call of its `__len`, and answers whether it did.
 export function length(c: state.Checker, node: any, t: T.Type): boolean
     if editioncollections.isMap(t) then
         become(c.view, node, methodCall(firstToken(c.view, node), node.operand, "__len", {}))
 
         return true
-    elseif not editioncollections.isArray(t) then
+    elseif not editioncollections.isArray(t) and not (c.edition == 2 and editioncolumns.isColumns(t)) then
         return false
     end
     become(c.view, node, editioncollections.length(firstToken(c.view, node), node.operand))
@@ -343,6 +493,9 @@ end
 --- assignment `x[k] = x[k] op v` with `x` and `k` evaluated once, and answers
 --- whether it did.
 export function compound(c: state.Checker, stat: any): boolean
+    if editioncolumns.compound(c, stat) then
+        return true
+    end
     local target = stat.target
     if not storesByMethod(c, target) then
         return false
@@ -363,20 +516,37 @@ export function compound(c: state.Checker, stat: any): boolean
     return true
 end
 
--- Rewrites the loop `stat` over the array `source` as one that counts the indexes the
--- array has when it starts, so its bounds are a numeric loop's. A body that takes
--- elements out reads past the end, which stops the program, and one that adds some
--- does not visit them.
-local function countedLoop(c: state.Checker, stat: any, source: any): nil
+-- Rewrites the loop `stat` over the array or columns `source`, of type `t`, as one that
+-- counts the indexes the array has when it starts, so its bounds are a numeric loop's.
+-- A body that takes elements out reads past the end, which stops the program, and one
+-- that adds some does not visit them.
+local function countedLoop(c: state.Checker, stat: any, source: any, t: T.Type): nil
     local at = firstToken(c.view, source)
     local names: {any}, body = stat.names, stat.body
     if #names > 2 then
         c.diag("NUPP2002", names[3], "a loop over an array has an index and an element")
     end
-    local position = nameNode(at, POSITION)
-    local index = nameNode(at, POSITION)
-    index.counted = true
-    local values = {position, bracket(at, nameNode(at, ITERATOR), index)}
+    local suffix = tostring(at.offset)
+    local iterator, counter = ITERATOR .. suffix, POSITION .. suffix
+    local stats: {any} = {localStatement(at, iterator, source)}
+    local one = syntax.numberNode(at, 1)
+    local index = nameNode(at, counter)
+    local values: {any}, start: any, stop: any
+    local count = editioncollections.length(at, nameNode(at, iterator))
+    if editioncollections.isFilled(t) then
+        -- The list's own positions, so an element's needs no arithmetic.
+        local items = ITEMS .. suffix
+        local held = nameNode(at, iterator)
+        stats[2] = localStatement(at, items, editioncollections.list(at, held))
+        local element = editioncollections.listed(at, nameNode(at, items), index)
+        element.editionElement = {obj = held, expr = index}
+        values = {syntax.binop(nameNode(at, counter), "-", one, at), element}
+        start, stop = syntax.numberNode(at, 1), count
+    else
+        index.counted = true
+        values = {nameNode(at, counter), bracket(at, nameNode(at, iterator), index)}
+        start, stop = syntax.numberNode(at, 0), syntax.binop(count, "-", one, at)
+    end
     -- What the body names, each a local of its own that it may assign.
     local bindings: {any} = {}
     for index = 1, math.min(#names, 2) do
@@ -391,10 +561,7 @@ local function countedLoop(c: state.Checker, stat: any, source: any): nil
         table.insert(body.stats, index, binding)
         table.insert(body, index, binding)
     end
-    local variable = tokenAt(at, "name", POSITION)
-    local start = syntax.numberNode(at, 0)
-    local count = editioncollections.length(at, nameNode(at, ITERATOR))
-    local stop = syntax.binop(count, "-", syntax.numberNode(at, 1), at)
+    local variable = tokenAt(at, "name", counter)
     local counted: any = {
         tokenAt(at, "for", "for"),
         variable,
@@ -409,10 +576,20 @@ local function countedLoop(c: state.Checker, stat: any, source: any): nil
         var = variable,
         start = start,
         stop = stop,
-        body = body
+        body = body,
+        -- The name the loop wrote for the index, for a rule that reads what it keys.
+        editionIndex = names[1].text ~= "_" and names[1] or nil
     }
     syntaxview.detach(c.view, body)
-    becomeBlock(c.view, stat, firstToken(c.view, stat), {localStatement(at, ITERATOR, source), counted})
+    stats[#stats + 1] = counted
+    becomeBlock(c.view, stat, firstToken(c.view, stat), stats)
+end
+
+-- Whether `node` is a view of a struct's columns.
+local function columnar(c: state.Checker, node: any): boolean
+    local view = indexedviews.describe(c.refType(node) or repeated.peek(c, node))
+
+    return view ~= nil and view.adapter == "soa"
 end
 
 --- Rewrites `t op= v` into the assignment `t = t op v`, with what `t` is stored in
@@ -423,7 +600,16 @@ export function expanded(c: state.Checker, stat: any): nil
     local stats: {any} = {}
     local place = target
     if target.kind == "dotIndex" then
-        local receiver = hold(c, target.obj, RECEIVER, stats, {})
+        local inner = target.obj
+        local receiver: any
+        if inner.kind == "bracketIndex" and columnar(c, inner.obj) then
+            -- A row of columns has no place of its own to hold.
+            local rows, key = hold(c, inner.obj, RECEIVER, stats, {}), hold(c, inner.expr, KEY, stats, {})
+            receiver = bracket(at, rows, key)
+            receiver.editionShifted = inner.editionShifted
+        else
+            receiver = hold(c, inner, RECEIVER, stats, {})
+        end
         local name = target.name
         place = {receiver, tokenAt(at, ".", "."), name, kind = "dotIndex", obj = receiver, name = name}
     elseif target.kind == "bracketIndex" then
@@ -472,23 +658,24 @@ export function loop(c: state.Checker, stat: any, gradual: boolean): boolean
         end
         stat.protocolLoop = true
         return false
-    elseif editioncollections.isArray(inferred) then
-        countedLoop(c, stat, source)
+    elseif editioncollections.isArray(inferred) or c.edition == 2 and editioncolumns.isColumns(inferred) then
+        countedLoop(c, stat, source, inferred)
 
         return true
     elseif methodOf(inferred, "__iter") == nil then
         return false
     end
 
-    local iterator = nameNode(at, ITERATOR)
+    local held = ITERATOR .. tostring(at.offset)
+    local iterator = nameNode(at, held)
     local member = tokenAt(at, "name", "__next")
     local step: any = {iterator, tokenAt(at, ".", "."), member, kind = "dotIndex", obj = iterator, name = member}
-    local held = localStatement(at, ITERATOR, methodCall(at, source, "__iter", {}))
+    local opened = localStatement(at, held, methodCall(at, source, "__iter", {}))
     local walked: any = {}
     for key, value in pairs(stat) do
         walked[key] = value
     end
-    local header: {any} = {step, nameNode(at, ITERATOR)}
+    local header: {any} = {step, nameNode(at, held)}
     walked.exprs, walked.protocolLoop, walked.protocolStep = header, true, true
     local children: {any} = {}
     for _, child in ipairs(walked) do
@@ -503,7 +690,7 @@ export function loop(c: state.Checker, stat: any, gradual: boolean): boolean
     for index, child in ipairs(children) do
         walked[index] = child
     end
-    becomeBlock(c.view, stat, firstToken(c.view, stat), {held, walked})
+    becomeBlock(c.view, stat, firstToken(c.view, stat), {opened, walked})
 
     return true
 end
@@ -765,6 +952,127 @@ local function settle(value: any, wanted: T.Type): nil
     end
 end
 
+-- The elements of the shared span type `t`, side by side, or nil for another type.
+local function spanOf(t: T.Type): T.Type?
+    local bare: any = T.unwrapOwnership(t)
+    local origin = bare.tag == "nominal" and (bare.origin or bare) or nil
+
+    return origin ~= nil and origin.name == "Span" and indexedviews.spanElement(bare as T.Type) or nil
+end
+
+-- C storage of one struct `declared`, which tells the library what an array's are.
+local function one(c: state.Checker, at: any, declared: T.Nominal): any
+    local allocate = nameNode(at, "carray")
+    local args = syntax.argsNode(at, {ownerNode(c, at, declared), syntax.numberNode(at, 1)})
+
+    return {allocate, args, kind = "call", obj = allocate, args = args}
+end
+
+-- Whether `receiver`, of type `array`, is an array a call just gave, which has no name
+-- for a span to borrow it by.
+local function unnamed(receiver: any, array: T.Type): boolean
+    return (receiver.kind == "call" or receiver.kind == "methodCall") and array.tag ~= "borrowed"
+end
+
+-- Writes `node` as a span of the array `receiver`, of type `array`, and answers whether
+-- its elements are something a span reads. Those of a type variable are read as the
+-- array keeps them, and one that keeps them in no way a span reads stops the program.
+local function lend(c: state.Checker, node: any, receiver: any, array: T.Type): boolean
+    local at = firstToken(c.view, node)
+    local declared = editioncollections.structOf(c, array)
+    local kind = declared == nil and editioncollections.storageKind(array) or nil
+    local element: any = (T.unwrapOwnership(array) as any).typeArgs[1]
+    if declared == nil and kind == nil and element.tag ~= "typevar" then
+        return false
+    end
+    local absent = tokenAt(at, "nil", "nil")
+    local args: {
+        any
+    } = {receiver, kind and syntax.numberNode(at, kind as integer) or {absent, kind = "nilExpr", token = absent}}
+    if declared ~= nil then
+        args[3] = one(c, at, declared as T.Nominal)
+    end
+    become(
+        c.view,
+        node,
+        libraryCall(at, editioncollections.SPAN_LIBRARY, unnamed(receiver, array) and "give" or "lend", args)
+    )
+
+    return true
+end
+
+--- Writes `a:span()` on an `Array` of type `receiver` as the call that lends it, and
+--- answers whether it did.
+export function span(c: state.Checker, node: any, receiver: T.Type): boolean
+    local args = node.args and node.args.kind == "args" and node.args.exprs or nil
+    if c.edition ~= 2
+        or node.name.text ~= "span"
+        or node.safeObj
+        or node.safeMethod
+        or args == nil
+        or #args > 0
+        or not editioncollections.isArray(receiver)
+    then
+        return false
+    end
+
+    return lend(c, node, node.obj, receiver)
+end
+
+--- Lends each array among the arguments `nodes`, of types `given`, that a parameter of
+--- `callee` borrows as a span of its elements. Answers whether it did, with the types
+--- of those arguments now.
+export function lendArguments(c: state.Checker, callee: T.Func, nodes: {any}, given: {T.Type}): boolean
+    if c.edition ~= 2 then
+        return false
+    end
+    local lent = false
+    for index, expected in ipairs(callee.params) do
+        local node = nodes[index]
+        local wanted = (callee.paramModes or {})[index] == "borrows" and given[index] ~= nil and spanOf(expected) or nil
+        local bare: any = wanted and editioncollections.isArray(given[index]) and T.unwrapOwnership(given[index]) or nil
+        if bare ~= nil and node ~= nil and node ~= nodes[index + 1] and not syntaxview.isToken(node) then
+            local element: T.Type = bare.typeArgs[1]
+            local array: any = {}
+            for key, value in pairs(node) do
+                array[key] = value
+            end
+            if ((wanted as T.Type).tag == "typevar" or T.tostring(wanted as T.Type) == T.tostring(element))
+                and lend(c, node, array, given[index])
+            then
+                lent = true
+                given[index] = repeated.keeping(c, {array}, function(): T.Type
+                    return c.infer(node)
+                end)
+            end
+        end
+    end
+
+    return lent
+end
+
+-- Makes the literal `node`, whose entries were checked, the array `built` whose structs
+-- `declared` are side by side, starting with those of the list it wrote.
+local function structList(c: state.Checker, node: any, built: any, declared: T.Nominal, entries: {any}): nil
+    local at = firstToken(c.view, node)
+    local args: {any} = {one(c, at, declared)}
+    local list: any = nil
+    if #(node.fields or {}) > 0 then
+        list = {}
+        for key, value in pairs(node) do
+            list[key] = value
+        end
+        args[2] = list
+    end
+    become(c.view, node, libraryCall(at, editioncollections.LIBRARY, "structs", args))
+    repeated.keeping(c, entries, function(): T.Type
+        return c.infer(node)
+    end)
+    if list ~= nil then
+        list.inferredType = T.array(built.typeArgs[1])
+    end
+end
+
 -- Makes the literal `node`, whose entries were checked, the array `built` over the
 -- list it wrote, or the set `built` of that list's elements. An array's list has the
 -- type of its elements, so that numbers stay unboxed.
@@ -909,10 +1217,16 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
             end
         end
     end
-    if fine and (array and not shape:find("r", 1, true) or set and long) then
+    local declared = array and editioncollections.structOf(c, built) or nil
+    if fine and declared ~= nil then
+        structList(c, node, built, declared as T.Nominal, entries)
+        node.editionFields = fields
+    elseif fine and (array and not shape:find("r", 1, true) or set and long) then
         adoptList(c, node, built, entries)
+        node.editionFields = fields
     elseif fine and long then
         mapOfLists(c, node, args, entries)
+        node.editionFields = fields
     elseif fine then
         local letters = tokenAt(at, "string", ("%q"):format(shape))
         table.insert(args, 1, {letters, kind = "string", token = letters})
@@ -921,7 +1235,90 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
         repeated.keeping(c, entries, function(): T.Type
             return c.infer(node)
         end)
+        node.editionFields = fields
     end
 
     return fine
+end
+
+-- The literal of the constant `value`, placed at `at`, with its keys in order.
+local function constantNode(at: any, value: any): any
+    if type(value) ~= "table" then
+        local kind = type(value) == "string" and "string" or type(value) == "number" and "number" or nil
+        if kind == nil then
+            local word = tokenAt(at, tostring(value), tostring(value))
+
+            return {word, kind = value == nil and "nilExpr" or value and "trueExpr" or "falseExpr"}
+        end
+        local text = kind == "string" and ("%q"):format(value)
+            or math.type(value) == "integer" and tostring(value)
+            or ("%.17g"):format(value)
+        if kind == "number" and math.type(value) == "float" and not text:find("[%.eni]") then
+            text = text .. ".0"
+        end
+        local token = tokenAt(at, kind, text)
+
+        return {token, kind = kind, token = token}
+    end
+    local fields: {any} = {}
+    local node: any = {tokenAt(at, "{", "{"), kind = "tableExpr", fields = fields}
+
+    local function add(field: any): nil
+        fields[#fields + 1] = field
+        node[#node + 1] = field
+    end
+
+    local count = #value
+    for index = 1, count do
+        local held = constantNode(at, value[index])
+        add({held, kind = "fieldItem", value = held})
+    end
+    local keys: {any} = {}
+    for key in pairs(value) do
+        if not (math.type(key) == "integer" and key >= 1 and key <= count) then
+            keys[#keys + 1] = key
+        end
+    end
+    table.sort(keys, function(a: any, b: any): boolean
+        if type(a) == type(b) and (type(a) == "number" or type(a) == "string") then
+            return a < b
+        end
+        return tostring(a) < tostring(b)
+    end)
+    for _, key in ipairs(keys) do
+        local named, held = constantNode(at, key), constantNode(at, value[key])
+        add({
+            tokenAt(at, "[", "["),
+            named,
+            tokenAt(at, "]", "]"),
+            tokenAt(at, "=", "="),
+            held,
+            kind = "fieldBracket",
+            key = named,
+            value = held
+        })
+    end
+    node[#node + 1] = tokenAt(at, "}", "}")
+
+    return node
+end
+
+--- Whether a literal where `t` is expected is built by method, so that a constant table
+--- is no value of it.
+export function builds(t: T.Type): boolean
+    return literalType(t) ~= nil
+end
+
+--- Writes a field's constant default `value` as the named argument `name` of a
+--- construction's `args`, so that it is built as one the program wrote is, and answers
+--- it.
+export function writeDefault(c: state.Checker, args: any, name: string, value: any): any
+    local at = firstToken(c.view, args)
+    local field, written = tokenAt(at, "name", name), constantNode(at, value)
+    local argument: any = {field, tokenAt(at, "=", "="), written, kind = "namedArg", name = field, value = written}
+    syntaxview.detach(c.view, args)
+    args.exprs[#args.exprs + 1] = argument
+    table.insert(args, #args, argument)
+
+    return argument
 end

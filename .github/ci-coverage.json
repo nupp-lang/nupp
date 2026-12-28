@@ -94,9 +94,9 @@
       "selectedBy": "compiler-checks",
       "steps": [
         {
-          "name": "Run the compiler check within 60 seconds",
+          "name": "Run the compiler check within its limit",
           "guarantees": [
-            "each check under tests/compiler/checks/ that the change selects runs in a leg of its own, is killed at 60 s and fails below its floor of cases, listing the cases it did not reach"
+            "each check under tests/compiler/checks/ that the change selects runs in a leg of its own, is killed at 60 s, or at the limit its file gives, and fails below its floor of cases, listing the cases it did not reach"
           ]
         }
       ]

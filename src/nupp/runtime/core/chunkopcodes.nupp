@@ -292,36 +292,10 @@ export function shape(op: uint64): uint64
         return 0x47002ULL
     elseif op == 82ULL then -- TYPED_STOREF_F64_OWNED
         return 0x4007002ULL
-    elseif op == 83ULL then -- TYPED_SPANLEN
-        return 0x27004ULL
-    elseif op == 84ULL then -- TYPED_SPANGET_I64_BOUNDS
-        return 0xA7004ULL
-    elseif op == 85ULL then -- TYPED_SPANGET_F64_BOUNDS
-        return 0x2087004ULL
     elseif op == NOT then
         return 0x3006ULL
-    elseif op == 87ULL then -- TYPED_SPANGET_V_BOUNDS
-        return 0x87006ULL
     elseif op == LEN then
         return 0x3006ULL
-    elseif op == 89ULL then -- TYPED_SPANSET_I64_BOUNDS
-        return 0xC7002ULL
-    elseif op == 90ULL then -- TYPED_SPANSET_F64_BOUNDS
-        return 0x8047002ULL
-    elseif op == 91ULL then -- TYPED_SPANSET_V_BOUNDS
-        return 0x4700AULL
-    elseif op == 92ULL then -- TYPED_SPANGET_I64_CITED
-        return 0xA7004ULL
-    elseif op == 93ULL then -- TYPED_SPANGET_F64_CITED
-        return 0x2087004ULL
-    elseif op == 94ULL then -- TYPED_SPANGET_V_CITED
-        return 0x87006ULL
-    elseif op == 95ULL then -- TYPED_SPANSET_I64_CITED
-        return 0xC7002ULL
-    elseif op == 96ULL then -- TYPED_SPANSET_F64_CITED
-        return 0x8047002ULL
-    elseif op == 97ULL then -- TYPED_SPANSET_V_CITED
-        return 0x4700AULL
     elseif op == 98ULL then -- TYPED_NEW_FRAME
         return 0x40000007002ULL
     elseif op == 99ULL then -- TYPED_NEW_REGION
@@ -582,6 +556,14 @@ export function shape(op: uint64): uint64
         return 0xE7000ULL
     elseif op == 227ULL then -- TYPED_BNOT_I64
         return 0x67000ULL
+    elseif op == 228ULL then -- TYPED_LOADE_I64
+        return 0xA7804ULL
+    elseif op == 229ULL then -- TYPED_LOADE_F64
+        return 0x2087804ULL
+    elseif op == 230ULL then -- TYPED_STOREE_I64
+        return 0xC7802ULL
+    elseif op == 231ULL then -- TYPED_STOREE_F64
+        return 0x8047802ULL
     elseif op == DATA_GET then
         return 0x300EULL
     elseif op == DATA_PUT then
@@ -780,36 +762,10 @@ export function objects(op: uint64): uint64
         return 0x11ULL
     elseif op == 82ULL then -- TYPED_STOREF_F64_OWNED
         return 0x11ULL
-    elseif op == 83ULL then -- TYPED_SPANLEN
-        return 0x20000000011ULL
-    elseif op == 84ULL then -- TYPED_SPANGET_I64_BOUNDS
-        return 0x20000000011ULL
-    elseif op == 85ULL then -- TYPED_SPANGET_F64_BOUNDS
-        return 0x11ULL
     elseif op == NOT then
         return 0x200000001ULL
-    elseif op == 87ULL then -- TYPED_SPANGET_V_BOUNDS
-        return 0x200000011ULL
     elseif op == LEN then
         return 0x200000202ULL
-    elseif op == 89ULL then -- TYPED_SPANSET_I64_BOUNDS
-        return 0x11ULL
-    elseif op == 90ULL then -- TYPED_SPANSET_F64_BOUNDS
-        return 0x11ULL
-    elseif op == 91ULL then -- TYPED_SPANSET_V_BOUNDS
-        return 0x11ULL
-    elseif op == 92ULL then -- TYPED_SPANGET_I64_CITED
-        return 0x20000000011ULL
-    elseif op == 93ULL then -- TYPED_SPANGET_F64_CITED
-        return 0x11ULL
-    elseif op == 94ULL then -- TYPED_SPANGET_V_CITED
-        return 0x200000011ULL
-    elseif op == 95ULL then -- TYPED_SPANSET_I64_CITED
-        return 0x11ULL
-    elseif op == 96ULL then -- TYPED_SPANSET_F64_CITED
-        return 0x11ULL
-    elseif op == 97ULL then -- TYPED_SPANSET_V_CITED
-        return 0x11ULL
     elseif op == 98ULL then -- TYPED_NEW_FRAME
         return 0x20001000CULL
     elseif op == 99ULL then -- TYPED_NEW_REGION
@@ -1070,6 +1026,14 @@ export function objects(op: uint64): uint64
         return 0x20000000001ULL
     elseif op == 227ULL then -- TYPED_BNOT_I64
         return 0x20000000001ULL
+    elseif op == 228ULL then -- TYPED_LOADE_I64
+        return 0x20000000202ULL
+    elseif op == 229ULL then -- TYPED_LOADE_F64
+        return 0x202ULL
+    elseif op == 230ULL then -- TYPED_STOREE_I64
+        return 0x102ULL
+    elseif op == 231ULL then -- TYPED_STOREE_F64
+        return 0x102ULL
     elseif op == DATA_GET then
         return 0x200000001ULL
     elseif op == DATA_PUT then
@@ -1120,10 +1084,11 @@ export function borrows(id: uint64): boolean
         or id == 257ULL
         or id == 258ULL
         or id == 277ULL
+        or id == 283ULL
 end
 
 -- Whether opcode `op` stores a raw word into an object that may be collected, whose
 -- value slot is its first byte (nupp.core.stencils.variants).
 export function storesRaw(op: uint64): boolean
-    return op == 72ULL or op == 73ULL or op == 89ULL or op == 90ULL or op == 95ULL or op == 96ULL
+    return op == 72ULL or op == 73ULL
 end

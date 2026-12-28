@@ -35,6 +35,7 @@ local code: any = loader("nupp.compiler.backend.x64.code")
 local context: any = loader("nupp.runtime.core.context")
 local coretarget: any = loader("nupp.compiler.vm.coretarget")
 local entrycode: any = loader("nupp.core.optimize.entries")
+local flatgraph: any = loader("nupp.compiler.backend.flatgraph")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local graphstage: any = loader("nupp.compiler.pe.graphstage")
 local lower: any = loader("nupp.core.optimize.lower")
@@ -672,10 +673,7 @@ end
 export function machineOf(live: Live, made: Function): any
     local _, graph = placed(live, made)
 
-    return graphstage.machineOf(flatverify.nested(graph, "handler"), {
-        machine = live.machine,
-        dispatch = context.DISPATCH_TABLE
-    })
+    return flatgraph.lower(graph, "compiled", true)
 end
 
 --- Compiles `made` for this processor and enters it from now on wherever its
@@ -683,7 +681,7 @@ end
 --- @raises string when a check refuses the code
 export function install(live: Live, made: Function): integer
     local place, graph = placed(live, made)
-    local emitted = graphstage.emit(flatverify.nested(graph, "handler"), {
+    local emitted = graphstage.emitFlat(graph, {
         machine = live.machine,
         dispatch = context.DISPATCH_TABLE,
         check = true,
