@@ -1,0 +1,193 @@
+From f3bbc932f002d206d4e604e141a4a1c8e63aea01 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 15:28:17 +0000
+Subject: [PATCH] Stop where a live object holds a freed one
+
+For finding a fault only, not for main. Marking refuses a reference to a
+freed object, and freed objects, lists and hash parts are filled with a
+value that faults when read. A third stress word of 3 also never uses
+freed memory again, with collections at their usual times.
+---
+ src/nupp/runtime/core/guestscope.nupp |  5 +++--
+ src/nupp/runtime/vm/backing.nupp      | 13 +++++++++++++
+ src/nupp/runtime/vm/heap.nupp         | 14 ++++++++++++++
+ src/nupp/runtime/vm/marking.nupp      | 19 +++++++++++++++++++
+ src/nupp/runtime/vm/objecttable.nupp  |  7 +++++--
+ src/nupp/runtime/vm/valuearray.nupp   |  7 +++++--
+ 6 files changed, 59 insertions(+), 6 deletions(-)
+
+diff --git a/src/nupp/runtime/core/guestscope.nupp b/src/nupp/runtime/core/guestscope.nupp
+index a8db77914e..5d41249f4a 100644
+--- a/src/nupp/runtime/core/guestscope.nupp
++++ b/src/nupp/runtime/core/guestscope.nupp
+@@ -582,11 +582,12 @@ local function initializeHeap(
+         -- Collect-at-every-allocation (1): a whole cycle at every safepoint;
+         -- interleaved (2): a small incremental step at every safepoint, the
+         -- oracle checking each cycle's survivors. Both keep freed objects as
+-        -- tombstones never reused.
++        -- tombstones never reused, as (3) does with collections when they
++        -- would run anyway.
+         h.stress = stress == 1ULL
+         h.interleave = stress == 2ULL
+         h.oracle = stress == 2ULL
+-        h.quarantine = stress == 2ULL
++        h.quarantine = stress == 2ULL or stress == 3ULL
+         native.store64(services, native.fieldOffset<Services>("oraclefailures"), 0ULL)
+         native.store64(services, native.fieldOffset<Services>("heap"), native.address(h))
+         native.store64(services, native.fieldOffset<Services>("arena"), native.address(a))
+diff --git a/src/nupp/runtime/vm/backing.nupp b/src/nupp/runtime/vm/backing.nupp
+index 432f3d8152..cadc49c261 100644
+--- a/src/nupp/runtime/vm/backing.nupp
++++ b/src/nupp/runtime/vm/backing.nupp
+@@ -24,6 +24,19 @@ export function wordBackingRelease(base: uint64): nil
+     arena.releaseWordBacking(base)
+ end
+ 
++--- Releases backing that held `words` values for `owner`, filled first with what
++--- faults when read. Under quarantine the memory is never used again.
++export function wordBackingRetire(owner: heap.Heap*, base: uint64, words: uint64): nil
++    if framedbacking.framed(native.address(owner as voidptr)) then
++        wordBackingRelease(base)
++        return
++    end
++    heap.poison(base, words)
++    if not (@unsafe owner.quarantine) then
++        wordBackingRelease(base)
++    end
++end
++
+ export function wordBackingTake(owner: heap.Heap*, capacity: uint64): uint64
+     if capacity > wordBackingMaximum() then
+         return 0ULL
+diff --git a/src/nupp/runtime/vm/heap.nupp b/src/nupp/runtime/vm/heap.nupp
+index 16a6a7e441..0a81d71e38 100644
+--- a/src/nupp/runtime/vm/heap.nupp
++++ b/src/nupp/runtime/vm/heap.nupp
+@@ -1686,6 +1686,19 @@ export function retire(h: Heap*, o: Header*): nil
+     end
+ end
+ 
++--- What freed memory is filled with: an object value at an address no process
++--- maps, so whatever still reads the memory faults at this address.
++export const POISON: uint64 = 0x7ffd00000000dea0ULL
++
++--- Fills the `words` words at `base`, which nothing should read again.
++export function poison(base: uint64, words: uint64): nil
++    local i: uint64 = 0
++    while i < words do
++        native.store64(native.pointer(base), native.index(i * 8), POISON)
++        i = i + 1
++    end
++end
++
+ --- Returns a retired object's memory: to its class's free list, or its
+ --- mapping to the system, or, under stress and quarantine, keeps it as a
+ --- tombstone that is never reused.
+@@ -1693,6 +1706,7 @@ export function recycle(h: Heap*, o: Header*): nil
+     @unsafe do
+         local address = native.address(o as voidptr)
+         o.auxLen = 0
++        poison(address + HEADER_BYTES, ((o.size as uint64) - HEADER_BYTES) // 8)
+         if h.stress or h.quarantine then
+             o.flags = F_TOMBSTONE
+             o.auxPtr = 0
+diff --git a/src/nupp/runtime/vm/marking.nupp b/src/nupp/runtime/vm/marking.nupp
+index fc57058bae..1d0441a8b2 100644
+--- a/src/nupp/runtime/vm/marking.nupp
++++ b/src/nupp/runtime/vm/marking.nupp
+@@ -12,6 +12,9 @@ const chunkmap = require("nupp.runtime.vm.chunkmap")
+ local function markState(h: heap.Heap*, state: uint64): boolean
+     @unsafe do
+         local bits = chunkmap.load(state)
++        if bits & chunkmap.LIVE == 0ULL then
++            error("collector: a live object holds a freed string, integer or storage")
++        end
+         if bits & chunkmap.MARKED ~= 0ULL then
+             return false
+         end
+@@ -28,6 +31,19 @@ local function markState(h: heap.Heap*, state: uint64): boolean
+     end
+ end
+ 
++-- Stops at an object that was freed while something still held it, before its slot
++-- is taken again and the program reads another object through the reference.
++local function refuseFreed(former: uint64): nil
++    if former == heap.KIND_TABLE then
++        error("collector: a live object holds a freed table")
++    elseif former == heap.KIND_CLOSURE then
++        error("collector: a live object holds a freed closure")
++    elseif former == heap.KIND_CELL then
++        error("collector: a live object holds a freed cell")
++    end
++    error("collector: a live object holds a freed object")
++end
++
+ -- The candidate header stays owned while these operations run. Queue growth
+ -- maps native backing but never collects, parks, or calls guest code.
+ export function shadeValue(h: heap.Heap*, value: uint64): boolean
+@@ -44,6 +60,9 @@ export function shadeValue(h: heap.Heap*, value: uint64): boolean
+         if metrics ~= nil then
+             metrics.headerVisits = metrics.headerVisits + 1ULL
+         end
++        if o.kind as uint64 == heap.KIND_FREED then
++            refuseFreed(o.aux as uint64)
++        end
+         if o.color as uint64 ~= heap.COLOR_WHITE then
+             return false
+         end
+diff --git a/src/nupp/runtime/vm/objecttable.nupp b/src/nupp/runtime/vm/objecttable.nupp
+index 6d0bd8db11..941bf16b8c 100644
+--- a/src/nupp/runtime/vm/objecttable.nupp
++++ b/src/nupp/runtime/vm/objecttable.nupp
+@@ -543,7 +543,7 @@ end
+ 
+ local function tableOwnedGive(owner: uint64, capacity: uint64, base: uint64): nil
+     if base ~= 0ULL then
+-        backing.wordBackingRelease(base)
++        backing.wordBackingRetire(native.pointer(owner) as heap.Heap*, base, capacity * 3ULL)
+         heap.accountResize(native.pointer(owner) as heap.Heap*, capacity * 24ULL, 0ULL)
+     end
+ end
+@@ -738,7 +738,10 @@ local function listedGive(owner: uint64, entries: uint64, base: uint64): nil
+     if pool ~= 0ULL then
+         @unsafe do
+             local currentPool = native.pointer(pool) as arena.Pool*
+-            arena.give(currentPool, native.pointer(base))
++            heap.poison(base, entries * 2ULL)
++            if not (native.pointer(owner) as heap.Heap*).quarantine then
++                arena.give(currentPool, native.pointer(base))
++            end
+             heap.accountResize(native.pointer(owner) as heap.Heap*, entries * 16ULL, 0ULL)
+         end
+     end
+diff --git a/src/nupp/runtime/vm/valuearray.nupp b/src/nupp/runtime/vm/valuearray.nupp
+index 839a020cc4..b5536e8268 100644
+--- a/src/nupp/runtime/vm/valuearray.nupp
++++ b/src/nupp/runtime/vm/valuearray.nupp
+@@ -42,10 +42,13 @@ local function arrayReserveTo(a: heap.ValueArray*, wanted: uint64, exact: boolea
+             i = i + 1ULL
+         end
+         local before = a.base
++        local room = a.capacity
+         a.base = fresh
+         heap.accountResize(owner, a.capacity * 8ULL, capacity * 8ULL)
+         a.capacity = capacity
+-        backing.wordBackingRelease(before)
++        if before ~= 0ULL then
++            backing.wordBackingRetire(owner, before, room)
++        end
+         return 0ULL
+     end
+ end
+@@ -164,7 +167,7 @@ end
+ export function arrayRelease(a: heap.ValueArray*): nil
+     @unsafe do
+         if a.base ~= 0ULL then
+-            backing.wordBackingRelease(a.base)
++            backing.wordBackingRetire(native.pointer(a.owner) as heap.Heap*, a.base, a.capacity)
+             heap.accountResize(native.pointer(a.owner) as heap.Heap*, a.capacity * 8ULL, 0ULL)
+         end
+         a.base = 0ULL
+-- 
+2.43.0
+

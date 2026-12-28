@@ -1,0 +1,48 @@
+local loader: any = require
+local cache: any = loader("nupp.tools.build.cache")
+local args: any = {...}
+local checkstate: any = loader("nupp.tools.build.checkstate")
+local fingerprint: any = loader("nupp.compiler.project.fingerprint")
+local function opened(directory: string): any
+    local stamp = cache.moduleRecordFingerprint(directory, fingerprint.contentDigest(true))
+    local state = checkstate.open(directory, stamp)
+    print(directory, "names", #state.names)
+    return state
+end
+local a, b = opened(args[1]), opened(args[2])
+local total: integer, differ: integer, reads: integer = 0, 0, 0
+local function flat(record: any): string
+    local lines: {string} = {}
+    for _, each in ipairs(record.projectDependencies or {}) do
+        lines[#lines + 1] = tostring(each.name) .. ":" .. tostring(each.key):gsub("split%d", "split") .. "=" .. tostring(each.fingerprint)
+    end
+    for _, each in ipairs(record.interfaceModules or {}) do
+        lines[#lines + 1] = "reads " .. tostring(each)
+    end
+    table.sort(lines)
+
+    return table.concat(lines, "\n")
+end
+for _, name in ipairs(a.names) do
+    local record: any = a.state.modules[name]
+    local other: any = b.state.modules[name]
+    total = total + 1
+    if other == nil or other.interfaceHash ~= record.interfaceHash then
+        differ = differ + 1
+        print("DIGEST", name, record.interfaceHash, other and other.interfaceHash)
+    elseif flat(record) ~= flat(other) then
+        reads = reads + 1
+        if reads < 6 then
+            local seen: {[string]: boolean} = {}
+            for line in flat(record):gmatch("[^\n]+") do seen[line] = true end
+            local extra: {string} = {}
+            for line in flat(other):gmatch("[^\n]+") do
+                if not seen[line] then extra[#extra + 1] = "+" .. line end
+                seen[line] = nil
+            end
+            for line in pairs(seen) do extra[#extra + 1] = "-" .. line end
+            print("READS", name, table.concat(extra, " "):sub(1, 400))
+        end
+    end
+end
+print("modules", total, "digests differ", differ, "reads differ", reads)

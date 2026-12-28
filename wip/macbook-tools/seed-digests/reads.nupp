@@ -1,0 +1,39 @@
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local root = os.getenv("PWD") as string
+local inc: any = incremental.new(root, {memoryOnly = true, cache = false, config = {include = {"src"}}})
+for _, path in ipairs({"src/nupp/compiler/syntax/parser.nupp", "src/nupp/compiler/pe/evaluate.nupp", "src/nupp/compiler/types/generics.nupp", "src/io/cli.nupp", "src/nupp/compiler/hash.nupp"}) do
+    local full = root .. "/" .. path
+    local names: any = {}
+    for _, each in ipairs(inc.projectDependencies(full)) do
+        if each.name == "carriedLibrary" or each.name == "bundledInternal" then
+            names[#names + 1] = each.name .. ":" .. tostring(each.key)
+        end
+    end
+    print(path, table.concat(names, " "):sub(1, 300))
+end
+local q: any = inc.q
+local carried: any = loader("nupp.compiler.project.carried")
+local views: any = loader("nupp.compiler.project.views")
+for _, path in ipairs({"src/nupp/compiler/syntax/parser.nupp", "src/nupp/compiler/hash.nupp", "src/io/cli.nupp"}) do
+    local seen: any = {}
+    local waiting: any = {}
+    local function add(dep: any, how: string): nil
+        local id = dep.name .. "\0" .. tostring(dep.key)
+        if not seen[id] and dep.name ~= "typedModule" and dep.name ~= "checkModule" and dep.name ~= "fileText" and dep.name ~= "externalFile" and not views.PROJECT_QUERY[dep.name] then
+            seen[id] = true
+            waiting[#waiting + 1] = {dep = dep, how = how}
+        end
+    end
+    for _, dep in ipairs(views.checkDeps(q, root .. "/" .. path)) do add(dep, "") end
+    while #waiting > 0 do
+        local at: any = table.remove(waiting)
+        local dep, how = at.dep, at.how .. ">" .. at.dep.name .. ":" .. tostring(at.dep.key):gsub("%z", "|")
+        if dep.name == "bundledModule" then
+            if dep.key == "ffi" or carried.implementations[dep.key] ~= nil then print("LIB", path, how) end
+        else
+            local memo: any = q.memo[dep.name] and q.memo[dep.name][dep.key]
+            for _, below in ipairs(memo and memo.deps or {}) do add(below, how) end
+        end
+    end
+end

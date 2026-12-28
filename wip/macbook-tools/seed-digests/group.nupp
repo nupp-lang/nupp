@@ -1,0 +1,46 @@
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local root = os.getenv("PWD") as string
+local args: any = {...}
+local allowed: {[string]: boolean} = {}
+for at = 1, #args - 1 do allowed[root .. "/" .. args[at]] = true end
+local late = false
+local inc0: any = nil
+local inc: any = incremental.new(root, {cache = true, cacheReadOnly = true, settleCycles = true, nativeCompilerServices = false, observe = {
+    checking = function(path: string): nil
+        const full = path:sub(1, 1) == "/" and path or root .. "/" .. path
+        if late and allowed[full] then
+            for _, kind in ipairs({"typedModule", "checkModule"}) do
+                const entry: any = inc0.q.memo[kind] and inc0.q.memo[kind][path]
+                if entry then
+                    print(kind, path, "verified", entry.verifiedAt, "changed", entry.changedAt, "stale", entry.stale, "partial", entry.value and type(entry.value) == "table" and entry.value.partial ~= nil, "now", inc0.q.revision)
+                    for _, dep in ipairs(entry.deps) do
+                        const input: any = inc0.q.inputs[dep.name] and inc0.q.inputs[dep.name][dep.key]
+                        const memo: any = input or inc0.q.memo[dep.name] and inc0.q.memo[dep.name][dep.key]
+                        if memo == nil or memo.changedAt > entry.verifiedAt or memo.stale then
+                            print("  moved", dep.name, (tostring(dep.key):gsub("%z", "|")), memo and memo.changedAt, memo and memo.stale)
+                        end
+                    end
+                end
+            end
+            error("RECHECK " .. path, 0)
+        end
+    end,
+    checked = function(_: string): nil end,
+}})
+if os.getenv("FIX") then
+    for round = 1, 6 do
+        local before: integer = inc.q.stats.checkModule or 0
+        for at = 1, #args - 1 do inc.checkReadyFile(root .. "/" .. args[at]) end
+        print("round", round, (inc.q.stats.checkModule or 0) - before)
+        if (inc.q.stats.checkModule or 0) == before then break end
+    end
+end
+for at = 1, #args - 1 do inc.checkReadyFile(root .. "/" .. args[at]) end
+collectgarbage("collect")
+print("group", inc.q.stats.checkModule, ("%.0fs %.0fMB"):format(os.clock(), collectgarbage("count") / 1024))
+inc0 = inc
+inc.q.revision = inc.q.revision + 1
+late = true
+local ok, why = pcall(function(): any return inc.checkReadyFile(root .. "/" .. args[#args]) end)
+print(args[#args], ok and "ok" or tostring(why))

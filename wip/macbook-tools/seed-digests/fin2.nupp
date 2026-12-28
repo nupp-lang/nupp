@@ -1,0 +1,29 @@
+local loader: any = require
+local mapped: any = loader("nupp.compiler.project.mappedfile")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local envMod: any = loader("nupp.compiler.project.env")
+local each: integer = math.tointeger(tonumber(os.getenv("EACH") or "0")) or 0
+local limit = tonumber(os.getenv("SECS") or "100") as number
+local names = {"src/nupp/compiler/project/entryfile.nupp", "src/io/internal/boundedcache.nupp", "src/nupp/runtime/reactor.nupp", "src/nupp/compiler/project/store.nupp"}
+local texts: any = {}
+for i, n in ipairs(names) do local f = assert(io.open(n, "rb")) texts[i] = f:read("*a") f:close() end
+local first: any = {}
+local started, round, bad = os.clock(), 0, 0
+local function once(i: integer): string
+    local parsed = parser.parse(texts[i], names[i])
+    local out: any = {}
+    for _, d in ipairs(check.check(parsed, names[i], envMod.new(".", {cache = false}), {moduleName = "m" .. i})) do out[#out + 1] = d.code .. ":" .. tostring(d.line) .. ":" .. d.message end
+    return table.concat(out, "\n")
+end
+while os.clock() - started < limit and bad < 5 do
+    round = round + 1
+    for i = 1, #names do
+        for n = 1, each do local f = mapped.open("package.nupp") local _ = f:read(n, 50) end
+        local ok, said = pcall(once, i)
+        if not ok then bad = bad + 1 print("RAISED", round, names[i], tostring(said):sub(1, 300))
+        elseif first[i] == nil then first[i] = said
+        elseif first[i] ~= said then bad = bad + 1 print("DIFFERS", round, names[i], said:sub(1, 300)) end
+    end
+end
+print("each", each, "rounds", round, "bad", bad)

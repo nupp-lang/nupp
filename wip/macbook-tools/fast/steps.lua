@@ -1,0 +1,12 @@
+local function at(name, fn) local t = os.monotonic(); local ok, r = pcall(fn); print(("%8.0f ms  %s %s"):format(os.monotonic() - t, name, ok and "" or tostring(r))); return r end
+local codec = at("codec module", function() return require("nupp.compiler.project.nativeplaincodec") end)
+local text = at("read facts", function() local f = assert(io.open(arg[1], "rb")); local t = f:read("*a"); f:close(); return t end)
+local facts = at("decode", function() return codec.decode(text) end)
+local out = at("encode in order", function() return codec.encode(facts, true) end)
+print("same bytes", out == text)
+local ga = at("guestartifact module", function() return require("nupp.core.guestartifact") end)
+at("check facts", function() ga.checkCatalogFacts(facts.facts) end)
+local bytes = at("bytes module", function() return require("bytes") end)
+at("zstd", function() local z = bytes.compress("zstd"); assert(z:decompress(z:compress("probe")) == "probe") end)
+at("guestbuild module", function() return require("nupp.core.guestbuild") end)
+at("producer module", function() return require("nupp.core.guestprogramproducer") end)

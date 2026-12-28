@@ -1,0 +1,44 @@
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local interfaceimage: any = loader("nupp.compiler.project.interfaceimage")
+local fingerprint: any = loader("nupp.compiler.project.fingerprint")
+local root = os.getenv("PWD") as string
+local late = false
+local shown: integer = 0
+local function open(nominals: any): any
+    return incremental.new(root, {config = {include = {"src"}}, cache = false, settleCycles = true, nativeCompilerServices = false, projectNominals = nominals, observe = {
+        checking = function(path: string): nil
+            if late and not path:match("functioncleanup") and shown < 3 then
+                shown = shown + 1
+                print("CHECKS", path, debug.traceback("", 11):sub(1, 2600))
+            end
+        end,
+        checked = function(_: string): nil end,
+    }})
+end
+local bytes: any = nil
+do
+    const one: any = open({})
+    const semantics: any = {}
+    const paths: any = {}
+    for _, name in ipairs({"nupp.compiler.vm.construction"}) do
+        const path = one.modulePath(name)
+        one.checkReadyFile(path)
+        const semantic: any = one.moduleSemantic(name, path)
+        semantic.path = path
+        semantics[name] = semantic
+    end
+    bytes = assert(interfaceimage.encode(semantics, {contentDigest = fingerprint.contentDigest(true)}))
+end
+collectgarbage("collect")
+const nominals: any = {}
+const two: any = open(nominals)
+const got: any, why: any = interfaceimage.decode(bytes, {nominals = nominals, arenas = {}, origins = {}, carried = two.env.carriedDeclaration})
+assert(got, tostring(why))
+two.importModules(got)
+late = true
+const path = two.modulePath("nupp.compiler.vm.functioncleanup")
+const result: any = two.checkReadyFile(path)
+print("checked", #result.diags, "asking for its records")
+for _, d in ipairs(two.projectDependencies(path) or {}) do print(d.name, (tostring(d.key):gsub("%z", "|")):sub(1, 150)) end
+print("done", shown)

@@ -1,0 +1,34 @@
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local ih: any = loader("nupp.compiler.project.interfacehash")
+local fingerprint: any = loader("nupp.compiler.project.fingerprint")
+local digest: any = fingerprint.contentDigest(true)
+local root = os.getenv("PWD") as string
+local args: any = {...}
+local function textOf(settle: boolean, first: {string}, name: string): (string, string)
+    local inc: any = incremental.new(root, {cache = true, cacheReadOnly = true, settleCycles = settle, nativeCompilerServices = true})
+    for _, before in ipairs(first) do
+        inc.checkFile(inc.modulePath(before))
+    end
+    local path = inc.modulePath(name)
+    local r: any = settle and inc.checkReadyFile(path) or inc.checkFile(path)
+    local said: {string} = {}
+    local hash = ih.interfaceHash(r.moduleType, r.exports, nil, function(text: string): string
+        said[#said + 1] = text
+        return digest(text)
+    end, name)
+    return hash, table.concat(said, "\n====\n")
+end
+local n = 0
+for _, name in ipairs({"own", "nupp.gpu.types"}) do
+    for _, settle in ipairs({false, true}) do
+        for label, first in pairs({alone = {}, after = {name == "own" and "nupp.gpu.types" or "nupp.gpu.api"}} as {[string]: {string}}) do
+            local hash, text = textOf(settle, first, name)
+            n = n + 1
+            local out = assert(io.open(args[1] .. "/" .. name .. "-" .. label .. "-" .. tostring(settle) .. ".txt", "wb"))
+            out:write(text)
+            out:close()
+            print(name, label, "settle", settle, hash)
+        end
+    end
+end

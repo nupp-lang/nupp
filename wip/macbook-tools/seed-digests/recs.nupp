@@ -1,0 +1,34 @@
+local loader: any = require
+local args: any = {...}
+local cache: any = loader("nupp.tools.build.cache")
+local checkstate: any = loader("nupp.tools.build.checkstate")
+local fingerprint: any = loader("nupp.compiler.project.fingerprint")
+local store: any = loader("nupp.compiler.project.store")
+local stable: any = loader("nupp.compiler.stable")
+local function open(dir: string): any
+    local c = fingerprint.sharedCacheDir(dir .. "/build/cache")
+    local saved = checkstate.open(dir .. "/build/cache", cache.moduleRecordFingerprint(c, fingerprint.contentDigest(true)))
+    local out: any = {}
+    for _, name in ipairs(saved.names) do
+        local r = saved.state.modules[name]
+        local b = r.sourcePath and saved.bodiesOf(r.sourcePath, saved.state.configHash)
+        out[name] = {record = r, bodies = b and store.plain.decode(b) or false}
+    end
+    return out
+end
+local a, b = open(args[1]), open(args[2])
+local shown = 0
+local function walk(x: any, y: any, at: string): nil
+    if stable(x) == stable(y) then return end
+    if type(x) == "table" and type(y) == "table" then
+        local keys: any = {}
+        for k in pairs(x) do keys[k] = true end
+        for k in pairs(y) do keys[k] = true end
+        for k in pairs(keys) do walk(x[k], y[k], at .. "." .. tostring(k)) end
+        return
+    end
+    shown = shown + 1
+    if shown < 60 then print(at, stable(x):sub(1, 160), stable(y):sub(1, 160)) end
+end
+walk(a, b, "")
+print("differences", shown)

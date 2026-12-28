@@ -1,0 +1,33 @@
+local loader: any = require
+local args: any = {...}
+local loaded: any = (dofile as any)("/Volumes/bigbertha/nupp-wt/tmp/incr-declarations/loaded.lua")
+local ih: any = loader("nupp.compiler.project.interfacehash")
+local want: any = {["own"] = true, ["nupp.gpu.types"] = true}
+local count: any = {}
+local was: any = ih.moduleInterface
+ih.moduleInterface = function(t: any, exports: any, source: any, digest: any, name: any): any
+    if not want[name] then
+        return was(t, exports, source, digest, name)
+    end
+    local said: {string} = {}
+    local out: any = was(t, exports, source, function(text: string): string
+        said[#said + 1] = text
+        return digest(text)
+    end, name)
+    count[name] = (count[name] or 0) + 1
+    local file = assert(io.open(args[1] .. "/" .. name .. "-serial-" .. tostring(count[name]) .. ".txt", "wb"))
+    file:write(table.concat(said, "\n====\n"))
+    file:close()
+    io.stderr:write("CAPTURED ", name, " ", tostring(out.hash), " ", debug.traceback("", 2):gsub("\n", " | "):sub(1, 500), "\n")
+    return out
+end
+local gone = 0
+for name in pairs(loaded) do
+    if type(name) == "string" and name:match("^nupp%.tools%.build%.") then
+        loaded[name] = nil
+        gone = gone + 1
+    end
+end
+print("reloading", gone)
+local project: any = loader("nupp.tools.build.project")
+print("code", project.check(".", {progress = "never"}))

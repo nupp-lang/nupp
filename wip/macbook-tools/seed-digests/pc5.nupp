@@ -1,0 +1,1978 @@
+@!internal
+
+--[[
+Cold whole-project checking across worker processes.
+
+The coordinator hashes every source once, has the workers parse them into module
+objects, links those into strongly connected components, and hands each worker a
+component whose dependencies are already checked. A worker returns check records
+and the component's interface image, encoded once and carried back as opaque
+bytes; the coordinator forwards those bytes to whichever worker next needs them
+and never decodes one itself. In cold compiler discovery a component's catalog
+records follow in a second answer, so its readers start once its interface is back.
+
+The records are only a cache candidate. The ordinary build driver validates and
+reuses them as it would records from an earlier run, so anything this checker gets
+wrong is caught there or rechecked serially, and any failure here returns the whole
+check to the serial checker before a partial record is published.
+]]
+
+const arg2 = io.cli.args
+
+local envMod = require("nupp.compiler.project.env")
+local fingerprint = require("nupp.compiler.project.fingerprint")
+local fs = require("nupp.compiler.fs")
+local moduleTargets = require("nupp.compiler.standardsurface")
+local protocol = require("nupp.tools.build.parallelcheckprotocol")
+
+local join = fs.join
+
+const MIN_MODULES = 64
+const MIN_BYTES = 262144
+const MAX_AUTOMATIC_WORKERS = 6
+const MAX_REQUESTED_WORKERS = 8
+const WORKER_TIMEOUT_MS = 120000
+const COLD_LOWERING_TIMEOUT_MS = 600000
+const SCAN_BATCH_FILES = 32
+const SCAN_BATCH_BYTES = 262144
+const CORE_BATCH_FILES = 8
+const CORE_BATCH_BYTES = 262144
+
+-- Both passes over a lane keep module order and count a large module as
+-- one request. Give each bounded amount of work its own worker deadline.
+export function coreBatch(names: {string}, at: integer, records: any, sources: any): ({string}, integer)
+    local batch: {string} = {}
+    local bytes: integer = 0
+    while at <= #names and #batch < CORE_BATCH_FILES and bytes < CORE_BATCH_BYTES do
+        local name = names[at]
+        batch[#batch + 1] = name
+        bytes += sources[records[name].path].bytes as integer
+        at += 1
+    end
+
+    return batch, at
+end
+
+--- Selects the semantic worker count for a cold project check.
+---
+--- An explicit count bypasses the workload floor. One worker selects the ordinary
+--- serial checker, which keeps `NUPP_CHECK_JOBS=1` as the recovery control.
+local function planLanes(
+    moduleCount: integer,
+    sourceBytes: integer,
+    available: integer,
+    requested: number?,
+    coreBuild: boolean?
+): any
+    if requested ~= nil then
+        local limit = coreBuild and available or MAX_REQUESTED_WORKERS
+        local workers = math.max(1, math.min(math.floor(requested), limit, moduleCount))
+
+        return {workers = workers, reason = workers == 1 and "requested serial checking" or nil, requested = true,}
+    end
+    if moduleCount < MIN_MODULES or sourceBytes < MIN_BYTES then
+        return {workers = 1, reason = "the project is below the parallel workload floor", requested = false,}
+    end
+    local workers = math.max(1, math.min(available, MAX_AUTOMATIC_WORKERS, moduleCount))
+
+    return {workers = workers, reason = workers == 1 and "the host has one available worker" or nil, requested = false,}
+end
+
+local function tracing(): boolean
+    return os.getenv("NUPP_PARALLEL_CHECK_TRACE") ~= nil
+end
+
+local function serialFacts(reason: string?): any
+    return {mode = "serial", workers = 1, retries = 0, batches = 0, reason = reason}
+end
+
+-- What lowering a module costs on a lane that must check it again first,
+-- relative to lowering it where it was checked.
+local MOVED_COST = 1.5
+
+--- The lane that lowers each module of a cold program. A module is lowered
+--- where it was checked (`owner`) unless that leaves its lane the busiest: then
+--- it moves to the least loaded lane it may move to (`movable[lane]`), which
+--- checks it again there and so pays `MOVED_COST` times its `cost`. A move is
+--- made only when it lowers the busiest lane's load. `modules` holds
+--- `{name, owner, cost, movable}`; the answer maps each name to its lane.
+export function balanceLowering(modules: {any}, lanes: integer): {[string]: integer}
+    local place: {[string]: integer} = {}
+    local loads: {number} = {}
+    for lane = 1, lanes do
+        loads[lane] = 0
+    end
+    local byLane: {[integer]: {any}} = {}
+    for _, module in ipairs(modules) do
+        place[module.name] = module.owner
+        loads[module.owner] += module.cost
+        local own = byLane[module.owner] or {}
+        own[#own + 1] = module
+        byLane[module.owner] = own
+    end
+    -- Largest first, then by name, so the answer is the same on every run.
+    for _, own in pairs(byLane) do
+        table.sort(own, function(left: any, right: any): boolean
+            if left.cost ~= right.cost then
+                return left.cost > right.cost
+            end
+
+            return left.name < right.name
+        end)
+    end
+    for _ = 1, #modules do
+        local heavy: integer = 1
+        for lane = 2, lanes do
+            if loads[lane] > loads[heavy] then
+                heavy = lane
+            end
+        end
+        local moved = false
+        for _, module in ipairs(byLane[heavy] or {}) do
+            if place[module.name] == heavy and module.cost > 0 then
+                local target: integer? = nil
+                for lane = 1, lanes do
+                    if lane ~= heavy
+                        and module.movable[lane]
+                        and (target == nil or loads[lane] < loads[target as integer])
+                    then
+                        target = lane
+                    end
+                end
+                if target ~= nil and loads[target as integer] + module.cost * MOVED_COST < loads[heavy] then
+                    place[module.name] = target as integer
+                    loads[heavy] -= module.cost
+                    loads[target as integer] += module.cost * MOVED_COST
+                    moved = true
+                    break
+                end
+            end
+        end
+        if not moved then
+            break
+        end
+    end
+
+    return place
+end
+
+-- Equal lists of names.
+local function sameNames(left: {string}?, right: {string}?): boolean
+    if left == nil or right == nil then
+        return left == right
+    end
+    if #left ~= #right then
+        return false
+    end
+    for index, name in ipairs(left) do
+        if right[index] ~= name then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- The piece-key facts (`piecestore.checkedFacts`) of what the checks of
+--- `modules` read that `modules` does not carry, by name, so the coordinator
+--- keys their pieces without checking those modules itself. `records` holds
+--- each carried module's record, `owners` the lane that checked it, and
+--- `request` sends `read-facts` requests by lane. A name a lane checked is
+--- asked of that lane, and any other of the lane that read it, so its digest
+--- is the one its checking session made. A name two lanes give different
+--- interface digests or reads is left out, for the coordinator to check. Their
+--- image keys may differ: each lane mints its own type identities, which the
+--- image carries and the digest does not.
+export function readFacts(
+    modules: {any},
+    records: {[string]: any},
+    owners: {[string]: integer},
+    request: function(requests: {[integer]: any}): {[integer]: any}
+): {[string]: any}
+    local carried: {[string]: boolean} = {}
+    for _, module in ipairs(modules) do
+        carried[module.name] = true
+    end
+    local asked: {[string]: boolean} = {}
+    local pending: {[integer]: {string}} = {}
+
+    local function want(name: string, reader: integer): nil
+        if carried[name] then
+            return
+        end
+        local lane = owners[name] or reader
+        local key = tostring(lane) .. "\0" .. name
+        if not asked[key] then
+            asked[key] = true
+            local names = pending[lane] or {}
+            names[#names + 1] = name
+            pending[lane] = names
+        end
+    end
+
+    for _, module in ipairs(modules) do
+        local record = records[module.name]
+        local facts = record and record.keyFacts
+        local lane = owners[module.name]
+        if facts ~= nil and lane ~= nil then
+            for _, name in ipairs(facts.reads or {}) do
+                want(name, lane)
+            end
+        end
+    end
+    local found: {[string]: any} = {}
+    local refused: {[string]: boolean} = {}
+    while next(pending) ~= nil do
+        local requests: {[integer]: any} = {}
+        for lane, names in pairs(pending) do
+            table.sort(names)
+            requests[lane] = {kind = "read-facts", names = names}
+        end
+        pending = {}
+        for lane, answer in pairs(request(requests)) do
+            for name, facts in pairs(answer.facts) do
+                local seen = found[name]
+                if seen == nil then
+                    found[name] = facts
+                elseif seen["interface"] ~= facts["interface"] or not sameNames(seen.reads, facts.reads) then
+                    refused[name] = true
+                end
+                for _, read in ipairs(facts.reads or {}) do
+                    want(read, lane)
+                end
+            end
+        end
+    end
+    local left: integer = 0
+    for name in pairs(refused) do
+        found[name] = nil
+        left += 1
+    end
+    if tracing() then
+        local taken: integer = 0
+        for _ in pairs(found) do
+            taken += 1
+        end
+        io.stderr:write(
+            ("cold piece keys: %d read facts from workers, %d left to the coordinator\n"):format(taken, left)
+        )
+    end
+
+    return found
+end
+
+-- The backend uses the checked trees on their own lanes. It shares only
+-- the ordered module summaries and the kinds their initializers answer.
+-- A module with a kept piece (`kept`, by name) is neither prepared nor
+-- emitted: its piece answers its initializer's kind. A module `place` puts
+-- on another lane than its owner's is checked again there and lowered there.
+local function lowerColdProgram(
+    program: any,
+    owners: {[string]: integer},
+    request: function(requests: {[integer]: any}): {[integer]: any},
+    emit: function(assigned: {[integer]: {string}}, kinds: {[string]: string}): nil,
+    kept: {[string]: string},
+    place: {[string]: integer}
+): nil
+    local assigned: {[integer]: {string}} = {}
+    local placed: {[integer]: {string}} = {}
+    local moved: {[integer]: {string}} = {}
+    local lowered: {[integer]: {string}} = {}
+    local order: {[string]: integer} = {}
+    for index, module in ipairs(program.modules) do
+        local name = module.name as string
+        local owner = assert(owners[name], "cold catalog has no owner for " .. name)
+        local lane = place[name] or owner
+        local names = assigned[owner] or {}
+        names[#names + 1] = name
+        assigned[owner], order[name] = names, index
+        local here = placed[lane] or {}
+        here[#here + 1] = name
+        placed[lane] = here
+        if lane ~= owner then
+            local away = moved[lane] or {}
+            away[#away + 1] = name
+            moved[lane] = away
+        end
+        if kept[name] == nil then
+            local emitted = lowered[lane] or {}
+            emitted[#emitted + 1] = name
+            lowered[lane] = emitted
+        end
+    end
+    if tracing() then
+        local count: integer = 0
+        for _, names in pairs(moved) do
+            count += #names
+        end
+        io.stderr:write(("cold catalog lowering moved %d modules off the lane that checked them\n"):format(count))
+    end
+    local started = os.monotonic()
+    local describe: {[integer]: any} = {}
+    for lane, names in pairs(assigned) do
+        describe[
+            lane
+        ] = {
+            kind = "describe-core",
+            modules = program.modules,
+            entry = program.entry,
+            assigned = names,
+            moved = moved[lane] or {},
+        }
+    end
+    for lane, names in pairs(moved) do
+        describe[lane] = describe[lane]
+            or {kind = "describe-core", modules = program.modules, entry = program.entry, assigned = {}, moved = names}
+    end
+    local dynamic = false
+    program.dynamicModules = {}
+    for lane, answer in pairs(request(describe)) do
+        for _, name in ipairs(placed[lane] or {}) do
+            program.dynamicModules[name] = answer.dynamicModules[name]
+        end
+        dynamic = dynamic or answer.dynamic == true
+        if answer.heap ~= nil then
+            io.stderr:write(
+                (
+                    "guest memory worker %d checker %.0f MiB catalog %.0f MiB\n"
+                ):format(lane, answer.heap, answer.catalogHeap)
+            )
+        end
+        if tracing() then
+            io.stderr:write(
+                (
+                    "cold catalog worker %d described %d module trees in %d passes\n"
+                ):format(lane, #(assigned[lane] or {}) + answer.support, answer.descriptions)
+            )
+        end
+    end
+    local described = os.monotonic()
+    local prepare: {[integer]: any} = {}
+    for lane in pairs(describe) do
+        prepare[lane] = {kind = "prepare-core", dynamic = dynamic, lowered = lowered[lane] or {}}
+    end
+    local dependencies: {[string]: {string}} = {}
+    for lane, answer in pairs(request(prepare)) do
+        for name, names in pairs(answer.dependencies) do
+            dependencies[name] = names
+        end
+        if answer.heap ~= nil then
+            io.stderr:write(
+                (
+                    "guest memory worker %d prepared %.0f MiB emission %.0f MiB\n"
+                ):format(lane, answer.heap, answer.emissionHeap)
+            )
+        end
+    end
+    local prepared = os.monotonic()
+    local settled: {[string]: string} = {}
+    local waiting: {string} = {}
+    for _, module in ipairs(program.modules) do
+        local kind = kept[module.name]
+        if kind ~= nil then
+            settled[module.name] = kind
+        else
+            waiting[#waiting + 1] = module.name
+        end
+    end
+    while #waiting ~= 0 do
+        local nextWave: {string} = {}
+        local requests: {[integer]: any} = {}
+        for _, name in ipairs(waiting) do
+            local index = assert(order[name])
+            local before: {[string]: string} = {}
+            local ready = true
+            for _, dependency in ipairs(assert(dependencies[name])) do
+                local earlier = assert(order[dependency], "initializer names an uncarried module")
+                if earlier < index then
+                    local kind = settled[dependency]
+                    if kind == nil then
+                        ready = false
+                        break
+                    end
+                    before[dependency] = kind
+                end
+            end
+            if ready then
+                local lane = place[name] or assert(owners[name])
+                local work = requests[lane] or {kind = "settle-core", modules = {}}
+                work.modules[#work.modules + 1] = {name = name, results = before}
+                requests[lane] = work
+            else
+                nextWave[#nextWave + 1] = name
+            end
+        end
+        assert(#nextWave < #waiting, "cold initializer order cannot advance")
+        for lane, answer in pairs(request(requests)) do
+            for _, module in ipairs(requests[lane].modules) do
+                settled[module.name] = assert(answer.kinds[module.name], "initializer produced no kind")
+            end
+        end
+        waiting = nextWave
+    end
+    local initialized = os.monotonic()
+    emit(lowered, settled)
+    if tracing() then
+        io.stderr:write(
+            (
+                "cold catalog wall time: describe=%.0fms prepare=%.0fms initialize=%.0fms emit=%.0fms\n"
+            ):format(described - started, prepared - described, initialized - prepared, os.monotonic() - initialized)
+        )
+    end
+end
+
+--- Checks, or builds, a cold project in dependency-ready components.
+---
+--- `input` carries `queue` (the build's `{name, path}` work list), `inc` (the
+--- coordinator's session), `root`, `outDir`, `config`, `target`,
+--- `state` (the new build state) and `reporter`. A build also sets `build`, the
+--- `constSelection` its modules generate against, and the `linked` dependency
+--- modules it compiles from source. Returns `{records, codes}` -- the records
+--- by module name and, for a build, the Lua each generated -- or nil and why
+--- this process should do the work instead. Either way the reporter is told how
+--- the run used its workers.
+export function run(input: any): (any?, string?)
+    local report = input.reporter
+    local inc = input.inc
+    local target = input.target or {}
+    local root, outDir = input.root as string, input.outDir as string
+    local onlyHeaders = input.onlyHeaders == true
+    local coreProgram = input.coreProgram
+    local discovering = coreProgram ~= nil and coreProgram.discovery == true
+    local coldLowering = discovering and input.assembleCoreProgram ~= nil
+    local keptcatalog: any = coreProgram and require("nupp.core.keptcatalog") or nil
+    -- Queued modules a retained build checks that the program does not carry.
+    local coreOutside: {[string]: boolean} = input.coreOutside or {}
+    -- Queued modules a retained build checks only when a module they read,
+    -- transitively, changed its interface or callable facts in this run.
+    local coreConditional: {[string]: boolean} = input.coreConditional or {}
+
+    local function declined(reason: string): (any?, string?)
+        report:parallelCounted(serialFacts(reason))
+
+        return nil, reason
+    end
+
+    if not protocol.available then
+        return declined("this host has no plain-data encoding for worker payloads")
+    end
+
+    local sources: {[string]: any} = {}
+    local declaredModules: {[string]: boolean} = {}
+    local supportedModules: {[string]: boolean} = {}
+    local ordered: {any} = {}
+    local totalBytes: integer = 0
+    local cacheHits: integer = 0
+    for _, item in ipairs(input.queue) do
+        -- Two paths can name one module; the build checks the first, and so do we.
+        if sources[item.path] == nil and (onlyHeaders or not declaredModules[item.name]) then
+            if onlyHeaders and inc.cachedHeader(item.path) ~= nil then
+                cacheHits += 1
+            else
+                local kind, bytes = os.stat(item.path, true)
+                if kind ~= "file" or bytes == nil then
+                    return declined("a project source could not be read: " .. tostring(item.path))
+                end
+                local source = {
+                    name = item.name,
+                    path = item.path,
+                    headerModule = envMod.moduleNameForPath(inc.env, item.path),
+                    bytes = bytes,
+                }
+                sources[item.path] = source
+                if not onlyHeaders then
+                    declaredModules[item.name] = true
+                    supportedModules[item.name] = moduleTargets.supports(item.name, target.host)
+                end
+                ordered[#ordered + 1] = source
+                totalBytes += bytes
+            end
+        end
+    end
+    if onlyHeaders and #ordered == 0 then
+        return {headers = 0, cached = cacheHits, workers = 0}
+    end
+    local plan = planLanes(
+        #ordered,
+        totalBytes,
+        os.info().parallelism,
+        input.jobs or tonumber(os.getenv("NUPP_CHECK_JOBS") or ""),
+        coldLowering
+    )
+    local jobCount = plan.workers as integer
+    -- A retained core catalog can benefit from importing checked interfaces
+    -- even when its only missing piece needs just one worker.
+    if jobCount == 1 and coreProgram == nil then
+        return declined(plan.reason)
+    end
+
+    local workerchannel = require("nupp.compiler.workerchannel")
+    report:at(onlyHeaders and "parallel scan" or input.build and "parallel build" or "parallel check")
+    local tasks = require("coroutine")
+    local suspension = require("nupp.suspension")
+    local process = require("nupp.compiler.process")
+    local moduleobject = require("nupp.tools.build.moduleobject")
+    local compilerRoot = envMod.compilerRoot()
+    local hosted: any = rawget(_G, "__NUPP_EXECUTABLE")
+    local executable = compilerRoot and join(compilerRoot, "bin/nupp")
+        or type(hosted) == "string" and hosted
+        or tostring(arg2 and arg2[0] or "nupp")
+    -- A cold worker can spend several minutes checking a dependency cycle on
+    -- a bootstrap compiler. Losing that worker discards its checked trees.
+    local timeoutMs = coldLowering and COLD_LOWERING_TIMEOUT_MS or WORKER_TIMEOUT_MS
+    if os.getenv("NUPP_TEST_PARALLEL_CHECK_FAILURE") == "hang" then
+        timeoutMs = 100
+    end
+
+    -- What the run shares between its lanes.
+    local state = {
+        channels = {} as {any},
+        -- Interface bundles, by fingerprint, already decoded in each worker's session.
+        resident = {} as {{[string]: boolean}},
+        initialized = {} as {[integer]: boolean},
+        requestIds = {} as {[integer]: integer},
+        lanes = {} as {[integer]: any},
+        spawned = 0,
+        retries = 0,
+        batches = 0,
+        stats = {} as {[string]: number},
+    }
+
+    local function closeChildren(force: boolean?): nil
+        for _, channel in pairs(state.channels) do
+            workerchannel.close(channel, force)
+        end
+        state.channels = {}
+    end
+
+    local function abandon(reason: any): (any?, string?)
+        closeChildren(true)
+        -- LuaJIT delivers SIGINT as this error at the interrupted instruction.
+        -- Protected worker scopes must not turn Ctrl-C into a successful serial
+        -- retry after the user asked the whole command to stop.
+        if tasks.iscancelled(reason) or tostring(reason):match("interrupted!$") ~= nil then
+            error(reason, 0)
+        end
+        report:parallelCounted({
+            mode = "serial-fallback",
+            workers = jobCount,
+            retries = state.retries,
+            batches = state.batches,
+            reason = tostring(reason),
+        })
+        report:at("resolve")
+        -- One process gives the same answers and can take several times as long, so a
+        -- run that ends up there says why. What a worker printed is for a trace.
+        if tracing() then
+            io.stderr:write("parallel cold check fell back: " .. tostring(reason) .. "\n")
+        end
+        local why = tostring(reason):gsub("; worker said .*$", "]")
+        report:warn("continuing in one process, workers stopped: " .. why)
+
+        return nil, tostring(reason)
+    end
+
+    local function startChild(index: integer): nil
+        local previous = state.channels[index]
+        if previous ~= nil then
+            workerchannel.close(previous, true)
+        end
+        local child, problem = process.startIsolated({executable, "__parallel-check-service"})
+        if child == nil or child.stdin == nil or child.stdout == nil then
+            if child ~= nil then
+                child:close()
+            end
+            error(problem or "parallel check worker has no protocol streams", 0)
+        end
+        state.channels[index] = workerchannel.open(@unsafe own.release(child), {maxFrame = protocol.MAX_FRAME})
+        state.resident[index] = {}
+        state.initialized[index] = nil
+        -- A restarted lane gets a namespace no earlier process used.
+        state.spawned = state.spawned + 1
+        state.lanes[index] = state.lanes[index] or {batches = 0, totalMs = 0, semanticMs = 0, decodeMs = 0}
+        state.lanes[index].initializer = state.spawned
+    end
+
+    local function requestDescription(request: any, encodedBytes: integer?): string
+        local paths: {string} = {}
+        local sourceBytes, importBytes = 0, 0
+        for _, source in ipairs(request.sources or {}) do
+            if #paths < 8 then
+                paths[#paths + 1] = source.path
+            end
+            local known = sources[source.path]
+            sourceBytes = sourceBytes + (known and known.bytes or 0)
+        end
+        for _, name in ipairs(request.names or {}) do
+            if #paths < 8 then
+                paths[#paths + 1] = name
+            end
+        end
+        for _, import in ipairs(request.imports or {}) do
+            importBytes = importBytes + #(import.bytes or "")
+        end
+
+        return "kind=" .. tostring(
+            request.kind
+        ) .. " sources=" .. tostring(
+            #(request.sources or request.names or {})
+        ) .. " sourceBytes=" .. tostring(
+            sourceBytes
+        ) .. " imports=" .. tostring(
+            #(request.imports or {})
+        ) .. " importBytes=" .. tostring(
+            importBytes
+        ) .. " encodedBytes=" .. tostring(encodedBytes) .. " paths=" .. table.concat(paths, ",")
+    end
+
+    local function requestWorker(index: integer, request: any): any
+        local channel = state.channels[index]
+        state.requestIds[index] = (state.requestIds[index] or 0) + 1
+        request.schema = 1
+        request.requestId = state.requestIds[index]
+        request.initializer = state.lanes[index].initializer
+        local trace = tracing()
+        local encodeStarted = trace and os.monotonic() or 0.0
+        local encoded, payload = pcall(protocol.encode, request)
+        if not encoded then
+            error(
+                "parallel check request encoding failed [" .. requestDescription(
+                    request,
+                    nil
+                ) .. "]: " .. tostring(payload),
+                0
+            )
+        end
+        local requestStarted = os.monotonic()
+        if trace then
+            state.stats.requestEncodeMs = (state.stats.requestEncodeMs or 0) + requestStarted - encodeStarted
+            -- Retain this request's phase diagnostics within the bounded stderr
+            -- capture.
+            channel.said = ""
+            io.stderr:write(
+                "parallel request begin worker=" .. tostring(
+                    index
+                ) .. " request=" .. tostring(request.requestId) .. " " .. requestDescription(request, #payload) .. "\n"
+            )
+        end
+        local text, stopped = workerchannel.request(channel, payload, requestStarted + timeoutMs)
+        local elapsed = os.monotonic() - requestStarted
+        if trace then
+            io.stderr:write(
+                "parallel request end worker=" .. tostring(
+                    index
+                ) .. " request=" .. tostring(request.requestId) .. " elapsedMs=" .. tostring(elapsed) .. "\n"
+            )
+            for line in channel.said:gmatch("parallel worker checked [^\n]*") do
+                io.stderr:write(line, "\n")
+            end
+        end
+        if text == nil then
+            local kind = stopped and stopped.kind or "ended"
+            local said = stopped and stopped.said or ""
+            local reason = kind == "timeout" and "parallel check worker timed out"
+                or kind == "stopped" and "parallel check worker stopped accepting requests"
+                or kind == "ended" and "parallel check worker stopped before answering"
+                or "parallel check worker returned an invalid frame (" .. kind .. ")"
+            error(
+                reason .. " [" .. requestDescription(
+                    request,
+                    #payload
+                ) .. " elapsedMs=" .. tostring(elapsed) .. "]" .. (said ~= "" and (": " .. said) or ""),
+                0
+            )
+        end
+        local decodeStarted = trace and os.monotonic() or 0.0
+        local answer, problem = protocol.decode(text as string)
+        if trace then
+            state.stats.responseDecodeMs = (state.stats.responseDecodeMs or 0) + os.monotonic() - decodeStarted
+        end
+        if answer == nil then
+            error(
+                "parallel check worker returned an invalid response: " .. tostring(
+                    problem
+                ) .. " (" .. tostring(#(text as string)) .. " bytes; worker said " .. channel.said .. ")",
+                0
+            )
+        end
+        if answer.schema ~= 1 or answer.requestId ~= request.requestId then
+            error("parallel check worker returned a mismatched response", 0)
+        end
+        -- A compiler started without its launcher reaches its workers through the
+        -- checkout's, which runs the compiler kept there. What that one finds would be
+        -- recorded as this one's.
+        if answer.compiler ~= fingerprint.runningCompiler() then
+            error(
+                "parallel check worker runs another compiler; start this one through bin/nupp, "
+                .. "or set NUPP_CORE_RUNTIME and NUPP_CORE_COMPILER to it",
+                0
+            )
+        end
+
+        return answer
+    end
+
+    local started, startProblem = pcall(function(): nil
+        for index = 1, jobCount do
+            startChild(index)
+        end
+    end)
+    if not started then
+        return abandon(startProblem)
+    end
+
+    -- Workers pull bounded batches, with the largest sources offered first.
+    local scanStarted = os.monotonic()
+    local objects: {any} = {}
+    local declarations: {[string]: boolean} = {}
+    local scanBatchLimit = math.min(SCAN_BATCH_FILES, math.ceil(#ordered / jobCount))
+    table.sort(ordered, function(left, right)
+        if left.bytes ~= right.bytes then
+            return left.bytes > right.bytes
+        end
+
+        return left.path < right.path
+    end)
+    local nextSource: integer = 1
+    local scannedBy: {[string]: integer} = {}
+
+    local function scanWorker(index: integer): nil
+        while nextSource <= #ordered do
+            local batch: {any} = {}
+            local bytes: integer = 0
+            repeat
+                local source = ordered[nextSource]
+                batch[#batch + 1] = source
+                bytes += source.bytes as integer
+                nextSource += 1
+            until nextSource > #ordered or #batch >= scanBatchLimit or bytes >= SCAN_BATCH_BYTES
+            local answer = requestWorker(index, {
+                kind = "scan",
+                sources = batch,
+                declaredModules = declaredModules,
+                supportedModules = supportedModules,
+                retainParses = not onlyHeaders,
+                headersOnly = onlyHeaders,
+                coreVersion = coreProgram and coreProgram.version or nil,
+                coreRoot = coreProgram and root or nil,
+            })
+            if not answer.ok then
+                error(answer.problem or "parallel graph scan failed", 0)
+            end
+            for _, object in ipairs(answer.objects or {}) do
+                local path = object.path
+                if type(path) ~= "string" or scannedBy[path] ~= nil or sources[path] == nil then
+                    error("parallel scan returned an unexpected source", 0)
+                end
+                objects[#objects + 1] = object
+                scannedBy[path] = index
+            end
+        end
+    end
+
+    local scanned, scanProblem = pcall(function(): nil
+        do
+            local scope = tasks.scope(jobCount)
+            for worker = 1, jobCount do
+                scope:spawn(worker, scanWorker)
+            end
+        end
+    end)
+    if not scanned then
+        return abandon(scanProblem)
+    end
+    local sourceCount = #ordered
+    if #objects ~= sourceCount then
+        return abandon("parallel graph scan did not return every module")
+    end
+    table.sort(objects, function(left, right): boolean
+        return left.path < right.path
+    end)
+    local headers, changed = moduleobject.prepareHeaders(inc, objects, sources, input.coreCatalog ~= nil)
+    if headers == nil then
+        return abandon(changed)
+    end
+    if onlyHeaders then
+        closeChildren(false)
+
+        return {headers = #headers, cached = cacheHits, workers = jobCount}
+    end
+    local encodedHeaders, headerBytes = pcall(protocol.encode, {headers = headers})
+    if not encodedHeaders then
+        return abandon(headerBytes)
+    end
+
+    if input.coreCatalog ~= nil then
+        keptcatalog.addCheckedDependencies(input.coreCatalog, objects, declarations, coreProgram.savedInitializers)
+    end
+
+    -- Linking is plain data, but a malformed object must still end in the serial
+    -- checker rather than the end of the command.
+    local linkedOk, linked = pcall(moduleobject.link, objects, declarations)
+    if not linkedOk then
+        return abandon(linked)
+    end
+    if input.build and input.constSelection ~= nil then
+        for _, object in ipairs(objects) do
+            if object.constGenerics and not declarations[object.path] then
+                closeChildren(true)
+
+                return declined(
+                    object.path .. " declares a const-generic function, which a build specializes across modules"
+                )
+            end
+        end
+    end
+    local components = linked.components as {{string}}
+    local componentDependencies = linked.dependencies as {{integer}}
+    local componentDependents = linked.dependents as {{integer}}
+    if os.getenv("NUPP_TEST_PARALLEL_CHECK_FAILURE") == "unplanned" then
+        for index = 1, #components do
+            componentDependencies[index], componentDependents[index] = {}, {}
+        end
+    end
+    -- With retained initializer kinds, checking no longer needs to wait for
+    -- a dependency's piece. Its interface can unblock another lane first.
+    local deferCoreLower = coreProgram ~= nil and coreProgram.savedInitializers == true and jobCount > 1
+    -- The paths a worker may check only when assigned. Plain Lua is left out: it
+    -- is checked wherever a dependent needs it, as it is in a serial check.
+    local projectPaths: {string} = {}
+    for path in pairs(sources) do
+        if not path:match("%.lua$") then
+            projectPaths[#projectPaths + 1] = path
+        end
+    end
+    table.sort(projectPaths)
+    local weights: {integer} = {}
+    local localWeights: {{[integer]: integer}} = {}
+    for index, component in ipairs(components) do
+        local weight: integer = 0
+        local present: {[integer]: integer} = {}
+        for _, path in ipairs(component) do
+            local bytes = math.max(1, sources[path].bytes as integer) as integer
+            weight += bytes
+            local worker = scannedBy[path] as integer
+            present[worker] = (present[worker] or 0) + bytes
+        end
+        weights[index] = weight
+        localWeights[index] = present
+    end
+    local priority = weights
+    if coreProgram ~= nil and jobCount > 1 then
+        -- Start chains that gate the most remaining code early. As with the
+        -- locality score, source bytes approximate the work in a component.
+        priority = {}
+        local unranked: {integer} = {}
+        local sinks: {integer} = {}
+        for index = 1, #components do
+            priority[index] = weights[index]
+            unranked[index] = #componentDependents[index]
+            if unranked[index] == 0 then
+                sinks[#sinks + 1] = index
+            end
+        end
+        for at = 1, #components do
+            local index = sinks[at]
+            for _, dependency in ipairs(componentDependencies[index]) do
+                priority[dependency] = math.max(priority[dependency], weights[dependency] + priority[index])
+                unranked[dependency] -= 1
+                if unranked[dependency] == 0 then
+                    sinks[#sinks + 1] = dependency
+                end
+            end
+        end
+    end
+    local scanMs = os.monotonic() - scanStarted
+
+    local remaining: integer = discovering and 0 or #components
+    local waiting: {integer} = {}
+    local ready: {integer} = {}
+    local componentForPath: {[string]: integer} = {}
+    local neededComponents: {[integer]: boolean} = {}
+    local carriedPaths: {[string]: boolean} = {}
+    local discoveryRecords: {[string]: any} = {}
+    local busy: {[integer]: boolean} = {}
+    local loweringWeights: {[integer]: integer} = {}
+    local queueWaiters: {function(boolean)} = {}
+    local queueEpoch: integer = 0
+    local randomSeed = tonumber(os.getenv("NUPP_TEST_PARALLEL_CHECK_RANDOM_SEED") or "")
+    local randomState = randomSeed and math.tointeger(randomSeed) or nil
+    for index = 1, #components do
+        waiting[index] = #componentDependencies[index]
+        if discovering then
+            for _, path in ipairs(components[index]) do
+                componentForPath[path] = index
+            end
+        elseif waiting[index] == 0 then
+            ready[#ready + 1] = index
+        end
+    end
+
+    -- Cold discovery asks for sources as the running program reaches them.
+    -- The component graph has already accounted for their type dependencies.
+    local function needPath(path: string): nil
+        local component = assert(componentForPath[path], "cold catalog source was not scanned: " .. path)
+        local pending = {component}
+        while #pending ~= 0 do
+            local index = table.remove(pending) as integer
+            if not neededComponents[index] then
+                neededComponents[index] = true
+                remaining += 1
+                if waiting[index] == 0 then
+                    ready[#ready + 1] = index
+                end
+                for _, dependency in ipairs(componentDependencies[index]) do
+                    pending[#pending + 1] = dependency
+                end
+            end
+        end
+    end
+
+    local function reachRequests(requests: {string}): nil
+        local pending: {string} = {}
+        for _, request in ipairs(requests) do
+            pending[#pending + 1] = input.coreSourcePath(request)
+        end
+        while #pending ~= 0 do
+            local path = table.remove(pending) as string
+            if not carriedPaths[path] then
+                carriedPaths[path] = true
+                local record = discoveryRecords[path]
+                if record == nil then
+                    needPath(path)
+                else
+                    for _, request in ipairs(record.reached) do
+                        pending[#pending + 1] = input.coreSourcePath(request)
+                    end
+                end
+            end
+        end
+    end
+
+    local retainedParses: {[string]: boolean}? = nil
+    if discovering then
+        local seeded, why = pcall(reachRequests, coreProgram.roots)
+        if not seeded then
+            return abandon(why)
+        end
+        -- Scanning sees sources that are outside the compiler's program.
+        -- Keep the trees the initial closure can use; a later computed
+        -- require can still read and parse any newly reached source.
+        local reachable: {[string]: boolean} = {}
+        for component in pairs(neededComponents) do
+            for _, path in ipairs(components[component]) do
+                reachable[path] = true
+            end
+        end
+        for path in pairs(declarations) do
+            reachable[path] = true
+        end
+        retainedParses = reachable
+    end
+
+    local function wakeQueue(): nil
+        queueEpoch += 1
+        local waking = queueWaiters
+        queueWaiters = {}
+        for _, wake in ipairs(waking) do
+            wake(true)
+        end
+    end
+
+    local function waitForQueue(epoch: integer): nil
+        suspension.suspend("parallel check ready queue", function(resume: function(boolean)): function()
+            if queueEpoch ~= epoch or remaining == 0 then
+                resume(true)
+
+                return function(): nil
+                end
+            end
+            queueWaiters[#queueWaiters + 1] = resume
+
+            return function(): nil
+                for index = #queueWaiters, 1, -1 do
+                    if queueWaiters[index] == resume then
+                        table.remove(queueWaiters, index)
+                        break
+                    end
+                end
+            end
+        end)
+    end
+
+    -- Prefer an idle lane with the parsed tree. In a cold compiler build the
+    -- same lane will lower it, so also account for the work it already holds.
+    local function pickReady(worker: integer): integer?
+        if #ready == 0 then
+            return nil
+        end
+        if randomState ~= nil then
+            randomState = (randomState % 2147483647 * 48271) % 2147483647
+
+            return randomState % #ready + 1
+        end
+        local selected: integer? = nil
+        local highest: integer = 0
+        local assigned = loweringWeights[worker] or 0
+        local lightest = assigned
+        if coldLowering then
+            for lane = 1, jobCount do
+                if not busy[lane] then
+                    lightest = math.min(lightest, loweringWeights[lane] or 0)
+                end
+            end
+        end
+        for position, component in ipairs(ready) do
+            local present = localWeights[component]
+            local here = present[worker] or 0
+            local preference = here - assigned
+            local reserved = -lightest > preference
+            if not reserved then
+                for owner, weight in pairs(present) do
+                    if not busy[owner] and weight - (loweringWeights[owner] or 0) > preference then
+                        reserved = true
+                        break
+                    end
+                end
+            end
+            local score = priority[component] + here
+            if not reserved
+                and (selected == nil or score > highest or score == highest and component < ready[selected])
+            then
+                selected, highest = position, score
+            end
+        end
+
+        return selected
+    end
+
+    local function takeComponent(worker: integer): integer?
+        while remaining > 0 do
+            local epoch = queueEpoch
+            local selected = pickReady(worker)
+            if selected ~= nil then
+                local component = table.remove(ready, selected)
+                busy[worker] = true
+                if coldLowering then
+                    loweringWeights[worker] = (loweringWeights[worker] or 0) + weights[component]
+                end
+                wakeQueue()
+
+                return component
+            end
+            waitForQueue(epoch)
+        end
+
+        return nil
+    end
+
+    -- Completed interface bundles: by the component that produced them, and by
+    -- fingerprint for the prerequisites one image names in another.
+    local bundleOf: {[integer]: any} = {}
+    local bundleByFingerprint: {[string]: any} = {}
+    local initializerKinds: {[string]: string} = {}
+    local compatibleInterfaces: {[string]: boolean} = {}
+    -- Whether a module's interface, or the closure of interfaces it read,
+    -- changed in this run: its readers' pieces' keys change with it.
+    local tainted: {[string]: boolean} = {}
+    -- Modules checked again whose callable facts another observed changed.
+    local factsChanged: {[string]: boolean} = {}
+    -- Components whose modules are checked or kept.
+    local completed: {[integer]: boolean} = {}
+    -- By component, the modules it was found to need beyond its record's.
+    local neededNames: {[integer]: {string}} = {}
+    -- Conditional modules left as the record holds them.
+    local skipped: {[string]: boolean} = {}
+    -- The kept record's modules by name, carried or not.
+    local catalogEntries: {[string]: any} = {}
+    if input.coreCatalog ~= nil then
+        for _, entry in ipairs(input.coreCatalog.modules) do
+            catalogEntries[entry.name] = entry
+        end
+        for name, entry in pairs(input.coreCatalog.outside) do
+            catalogEntries[name] = entry
+        end
+    end
+
+    local function requestFor(worker: integer, component: integer): any
+        local resident = state.resident[worker]
+        local imports: {any} = {}
+        local included: {[string]: boolean} = {}
+
+        -- Delivers a bundle after every bundle its image refers to, depth first.
+        local function includeBundle(first: any): nil
+            local stack: {any} = {{bundle = first, expanded = false}}
+            while #stack > 0 do
+                local top = stack[#stack]
+                local bundle = top.bundle
+                local key = bundle.fingerprint as string
+                if resident[key] or included[key] then
+                    stack[#stack] = nil
+                elseif not top.expanded then
+                    top.expanded = true
+                    for _, arena in ipairs(bundle.prerequisites) do
+                        local prerequisite = bundleByFingerprint[arena]
+                        if prerequisite == nil then
+                            if not resident[arena] then
+                                error("parallel interface prerequisite is unavailable: " .. tostring(arena), 0)
+                            end
+                        elseif not resident[arena] and not included[arena] then
+                            stack[#stack + 1] = {bundle = prerequisite, expanded = false}
+                        end
+                    end
+                else
+                    stack[#stack] = nil
+                    included[key] = true
+                    imports[#imports + 1] = {fingerprint = key, bytes = bundle.bytes}
+                end
+            end
+        end
+
+        -- Every component this one reaches has completed; deliver what the worker
+        -- does not already hold, dependencies before dependents.
+        local reached: {[integer]: boolean} = {[component] = true}
+        local walk: {integer} = {component}
+        local needed: {integer} = {}
+        while #walk > 0 do
+            local current = table.remove(walk) as integer
+            for _, dependency in ipairs(componentDependencies[current]) do
+                if not reached[dependency] then
+                    reached[dependency] = true
+                    if bundleOf[dependency] ~= nil then
+                        needed[#needed + 1] = dependency
+                    end
+                    walk[#walk + 1] = dependency
+                end
+            end
+        end
+        table.sort(needed, function(left, right)
+            return bundleOf[left].order < bundleOf[right].order
+        end)
+        for _, dependency in ipairs(needed) do
+            includeBundle(bundleOf[dependency])
+        end
+
+        local paths = components[component]
+        local checkSources: {any} = {}
+        local cached: {any} = {}
+        local considered: {[string]: boolean} = {}
+        local pending: {string} = {}
+        local direct: {[string]: boolean} = {}
+
+        local function consider(name: string): nil
+            if not considered[name] then
+                considered[name] = true
+                pending[#pending + 1] = name
+            end
+        end
+
+        for _, path in ipairs(paths) do
+            local source = sources[path]
+            local assigned: any = {
+                path = path,
+                name = source.name,
+                hash = source.hash,
+                syntaxRequests = source.syntaxRequests
+            }
+            if coreProgram ~= nil and not discovering then
+                assigned.previous = input.coreRecords[source.name]
+                assigned.facts = input.coreFacts[source.name]
+                assigned.outside = coreOutside[source.name] == true
+                keptcatalog.inputModules(assigned.previous, function(name: string): nil
+                    direct[name] = true
+                    consider(name)
+                end)
+            end
+            checkSources[#checkSources + 1] = assigned
+        end
+        for _, name in ipairs(neededNames[component] or {}) do
+            direct[name] = true
+            consider(name)
+        end
+        -- A kept image names the declarations of the modules its interface
+        -- reaches, which the worker imports before it. Offer the images of
+        -- every module the sources' checks read, transitively; the worker
+        -- decodes only those its direct imports need.
+        local at: integer = 1
+        while at <= #pending do
+            local name = pending[at]
+            at += 1
+            local saved = input.coreInterfaceFor(name, compatibleInterfaces, skipped)
+            if saved ~= nil then
+                saved.direct = direct[name] == true
+                cached[#cached + 1] = saved
+            end
+            local entry = catalogEntries[name]
+            if entry ~= nil then
+                keptcatalog.inputModules(entry, consider)
+            end
+        end
+        local request = {kind = "check", sources = checkSources, imports = imports,}
+        request.deferRecords = discovering
+        if coreProgram ~= nil and not discovering then
+            if tracing() then
+                local names: {string} = {}
+                for _, saved in ipairs(cached) do
+                    names[#names + 1] = saved.name
+                end
+                io.stderr:write("parallel retained offers ", tostring(#names), ": ", table.concat(names, ","), "\n")
+            end
+            request.coreInterfaces = cached
+            request.deferCoreLower = deferCoreLower
+            if not deferCoreLower then
+                local kinds: {[string]: string} = {}
+                for dependency in pairs(reached) do
+                    if dependency ~= component then
+                        for _, path in ipairs(components[dependency]) do
+                            local name = sources[path].name
+                            if not coreOutside[name] then
+                                kinds[name] = assert(initializerKinds[name], "missing initializer for " .. name)
+                            end
+                        end
+                    end
+                end
+                request.coreDependencies = kinds
+            end
+        end
+        if not state.initialized[worker] then
+            request.init = {
+                root = root,
+                outDir = outDir,
+                config = input.config,
+                target = target,
+                state = {
+                    dependencies = input.state.dependencies,
+                    moduleCompilerHash = input.state.moduleCompilerHash,
+                    configHash = input.state.configHash,
+                    modules = {},
+                },
+                projectPaths = projectPaths,
+                headerBytes = headerBytes,
+                retainedParses = retainedParses,
+                staged = input.staged,
+                build = input.build == true,
+                constSelection = input.constSelection,
+                linked = input.linked,
+                coreProgram = coreProgram,
+            }
+        end
+
+        return request
+    end
+
+    local checked: {[string]: any} = {}
+    local codes: {[string]: string} = {}
+    local corePieces: {[string]: any} = {}
+    local coreBodies: {[string]: string} = {}
+    local coreRecords: {[string]: any} = {}
+    local coreOwners: {[string]: integer} = {}
+    -- What the workers found of the queued modules the program does not
+    -- carry (`input.coreOutside`), which are checked and never lowered.
+    local outsideFacts: {[string]: any} = {}
+    local completedBundles: integer = 0
+
+    local function admitAnswer(worker: integer, component: integer, answer: any): nil
+        if not answer.ok or #(answer.unchecked or {}) > 0 then
+            local reason = tostring(answer.problem or "incomplete batch")
+            local diagnostic = answer.diagnostics and answer.diagnostics[1]
+            if diagnostic ~= nil then
+                reason = reason .. ": " .. require(
+                    "nupp.compiler.diagnostics"
+                ).where(diagnostic) .. " " .. diagnostic.code .. " " .. diagnostic.message
+            end
+            error(
+                reason .. " [paths " .. table.concat(
+                    components[component],
+                    ", "
+                ) .. "; worker said " .. state.channels[worker].said .. "]",
+                0
+            )
+        end
+    end
+
+    local function acceptCorePiece(name: string, path: string, body: any): any
+        local corepiece = require("nupp.compiler.vm.corepiece")
+        local piecestore = require("nupp.core.piecestore")
+        assert(type(body) == "string", "the worker did not return its module piece")
+        local piece = piecestore.decodePiece(body)
+        assert(
+            type(piece) == "table"
+            and piece.format == corepiece.FORMAT
+            and type(piece.module) == "table"
+            and piece.module.name == name
+            and piece.module.path == path,
+            "the worker returned another module's piece"
+        )
+        corePieces[name], coreBodies[name] = piece, body
+
+        return piece
+    end
+
+    -- Admits the piece and record of each module of `request` the program
+    -- carries. A module it does not carry answered its facts instead.
+    local function acceptCorePieces(request: any, answer: any): nil
+        local corepiece = require("nupp.compiler.vm.corepiece")
+        for _, source in ipairs(request.sources) do
+            local name = source.name
+            if not coreOutside[name] then
+                local piece = acceptCorePiece(name, source.path, answer.pieces and answer.pieces[name])
+                local record = assert(
+                    answer.coreRecords and answer.coreRecords[name],
+                    "the worker did not return its module record"
+                )
+                local compatible = record.cacheCompatible == true
+                assert(
+                    not deferCoreLower or compatibleInterfaces[name] == compatible,
+                    "interface compatibility changed while lowering core module " .. name
+                )
+                compatibleInterfaces[name] = compatible
+                record.cacheCompatible = nil
+                coreRecords[name] = record
+                local result = corepiece.initializerResult(piece)
+                assert(
+                    not coreProgram.savedInitializers
+                    or corepiece.initializerKind(coreProgram.ready[name]) == corepiece.initializerKind(result),
+                    "initializer result changed for core module " .. name
+                )
+                initializerKinds[name] = result
+            end
+        end
+    end
+
+    local function release(component: integer): nil
+        completed[component] = true
+        for _, dependent in ipairs(componentDependents[component]) do
+            waiting[dependent] = waiting[dependent] - 1
+            if waiting[dependent] == 0 and (not discovering or neededComponents[dependent]) then
+                ready[#ready + 1] = dependent
+            end
+        end
+        wakeQueue()
+    end
+
+    -- Whether a module of `component` reads, outside it, a tainted module
+    -- (or, with `facts`, one whose callable facts it observed changed). A
+    -- module never queued is neither: it reads nothing that changed.
+    local function readsTainted(component: integer, facts: boolean): boolean
+        local members: {[string]: boolean} = {}
+        for _, path in ipairs(components[component]) do
+            members[sources[path].name] = true
+        end
+        for name in pairs(members) do
+            local entry = catalogEntries[name]
+            if entry == nil then
+                return true
+            end
+            for _, read in ipairs(entry.reads or {}) do
+                if not members[read] and tainted[read] == true then
+                    return true
+                end
+            end
+            local found = false
+            if facts then
+                keptcatalog.inputModules(entry, function(read: string): nil
+                    found = found or not members[read] and factsChanged[read] == true
+                end)
+            end
+            if found then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    local function accept(worker: integer, component: integer, request: any, answer: any): nil
+        admitAnswer(worker, component, answer)
+        state.initialized[worker] = true
+        local resident = state.resident[worker]
+        for _, import in ipairs(request.imports) do
+            resident[import.fingerprint] = true
+        end
+        local batchStats = answer.stats or {}
+        local lane = state.lanes[worker]
+        lane.batches = lane.batches + 1
+        for _, name in ipairs({"totalMs", "semanticMs", "decodeMs"}) do
+            lane[name] = lane[name] + (batchStats[name] or 0)
+        end
+        state.batches = state.batches + 1
+        for name, value in pairs(batchStats) do
+            if type(value) == "number" then
+                state.stats[name] = (state.stats[name] or 0) + value
+            end
+        end
+        for name, record in pairs(answer.modules or {}) do
+            checked[name] = record
+        end
+        for name, code in pairs(answer.codes or {}) do
+            codes[name] = code
+        end
+        for name, facts in pairs(answer.coreOutside or {}) do
+            assert(coreOutside[name], "the worker checked a module it was not asked to: " .. name)
+            outsideFacts[name] = facts
+            compatibleInterfaces[name] = facts.compatible == true
+        end
+        if discovering then
+            -- The records follow in their own answer (`acceptRecords`).
+        elseif deferCoreLower then
+            for _, source in ipairs(request.sources) do
+                local compatible = answer.coreCompatibility and answer.coreCompatibility[source.name]
+                assert(type(compatible) == "boolean", "the worker did not check interface compatibility")
+                compatibleInterfaces[source.name] = compatible
+            end
+        elseif coreProgram ~= nil then
+            acceptCorePieces(request, answer)
+        end
+        local produced = answer["interface"]
+        if produced ~= nil then
+            completedBundles = completedBundles + 1
+            produced.order = completedBundles
+            bundleOf[component] = produced
+            bundleByFingerprint[produced.fingerprint] = produced
+            resident[produced.fingerprint] = true
+        end
+        if coreProgram ~= nil and not discovering then
+            local changed = readsTainted(component, false)
+            for _, path in ipairs(components[component]) do
+                local name = sources[path].name
+                local found = answer.coreChanges and answer.coreChanges[name]
+                factsChanged[name] = found == nil or found.facts
+                changed = changed or found == nil or found["interface"]
+            end
+            for _, path in ipairs(components[component]) do
+                tainted[sources[path].name] = changed
+            end
+        end
+        -- A discovery component stays remaining until its records are in:
+        -- what they reach can still need another component checked.
+        if not discovering then
+            remaining = remaining - 1
+        end
+        if not deferCoreLower and not discovering then
+            busy[worker] = nil
+        end
+        release(component)
+    end
+
+    -- Admits the discovery records of the component `request` checked, which
+    -- its lane sends after the component's interface.
+    -- A lane that stops here is not restarted: its interface is already out,
+    -- and a fresh worker would hold neither these trees nor a bundle its
+    -- readers imported. The cold check is abandoned to the serial compiler.
+    local function acceptRecords(worker: integer, component: integer, request: any): nil
+        local answered, answer = pcall(requestWorker, worker, {kind = "records"})
+        if not answered and (tasks.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
+            error(answer, 0)
+        end
+        if not answered then
+            error("cold compiler worker lost its checked modules before their records: " .. tostring(answer), 0)
+        end
+        admitAnswer(worker, component, answer)
+        state.stats.recordMs = (state.stats.recordMs or 0) + (answer.recordMs or 0)
+        state.stats.totalMs = (state.stats.totalMs or 0) + (answer.recordMs or 0)
+        state.lanes[worker].totalMs += answer.recordMs or 0
+        for _, source in ipairs(request.sources) do
+            local record = assert(
+                answer.coreRecords and answer.coreRecords[source.name],
+                "the worker did not return a checked discovery record"
+            )
+            assert(record.path == source.path and record.source == source.hash, "the worker described another module")
+            coreRecords[source.name] = record
+            coreOwners[source.name] = worker
+            discoveryRecords[source.path] = record
+            if carriedPaths[source.path] then
+                reachRequests(record.reached)
+            end
+        end
+        remaining = remaining - 1
+        busy[worker] = nil
+        wakeQueue()
+    end
+
+    -- Whether every module of conditional `component` may stand as the
+    -- record holds it: nothing it reads changed, and its initializer kind is
+    -- kept for the modules lowered after it.
+    local function skippable(component: integer): boolean
+        if coreProgram == nil or discovering then
+            return false
+        end
+        for _, path in ipairs(components[component]) do
+            local name = sources[path].name
+            if not coreConditional[name] or coreProgram.ready[name] == nil then
+                return false
+            end
+        end
+
+        return not readsTainted(component, true)
+    end
+
+    local function skip(worker: integer, component: integer): nil
+        for _, path in ipairs(components[component]) do
+            local name = sources[path].name
+            skipped[name], tainted[name] = true, false
+            compatibleInterfaces[name] = true
+            initializerKinds[name] = coreProgram.ready[name]
+        end
+        remaining = remaining - 1
+        busy[worker] = nil
+        release(component)
+    end
+
+    local critical: any = coldLowering and tracing() and {costs = {}, parents = {}, longest = 0} or nil
+
+    local function recordCriticalPath(component: integer, duration: number): nil
+        local previous: integer? = nil
+        local prior = 0.0
+        for _, dependency in ipairs(componentDependencies[component]) do
+            local cost = critical.costs[dependency] as number
+            if cost > prior then
+                prior, previous = cost, dependency
+            end
+        end
+        local cost = prior + duration
+        critical.costs[component], critical.parents[component] = cost, previous
+        if cost > critical.longest then
+            critical.longest, critical.last = cost, component
+        end
+    end
+
+    local runComponent: function(integer, integer): nil
+    -- By lane, the checked requests it lowers once every lane has checked.
+    local lateRequests: {[integer]: {any}} = {}
+    -- The component of each scheduled path, and how often each component
+    -- waited on one it was not known to read.
+    local componentOfPath: {[string]: integer} = {}
+    for index, members in ipairs(components) do
+        for _, path in ipairs(members) do
+            componentOfPath[path] = index
+        end
+    end
+    local waits: {[integer]: integer} = {}
+    local maxWaits: integer = 8
+
+    -- Whether `component` waits, through others, for `target`.
+    local function waitsFor(component: integer, target: integer): boolean
+        local seen: {[integer]: boolean} = {[component] = true}
+        local pending: {integer} = {component}
+        while #pending > 0 do
+            for _, dependency in ipairs(componentDependencies[table.remove(pending) as integer]) do
+                if dependency == target then
+                    return true
+                elseif not seen[dependency] and not completed[dependency] then
+                    seen[dependency] = true
+                    pending[#pending + 1] = dependency
+                end
+            end
+        end
+
+        return false
+    end
+
+    -- A module can need a queued one that nothing said it reads: the graph missed it,
+    -- or a retained build's record says what it read when it was last checked, and
+    -- checked again it reads another, from source or as the owner of a declaration an
+    -- image names. Its component then waits for that module's, on a fresh worker.
+    local function waitForNeeded(worker: integer, component: integer, answer: any): boolean
+        if discovering or answer.ok then
+            return false
+        end
+        local text = tostring(answer.problem)
+        local path = text:match("recursively checked (%S+)")
+            or text:match("recursive check of (%S+)")
+            or text:match("unavailable declaration [^(]*%(([^%z]+)%z")
+        local needed = path and componentOfPath[fs.normalize(path)]
+        local known = false
+        for _, dependency in ipairs(coreProgram == nil and componentDependencies[component] or {}) do
+            known = known or dependency == needed
+        end
+        -- Waiting is no help for one it had already, or one that waits for it.
+        if needed == nil
+            or needed == component
+            or known
+            or (waits[component] or 0) >= maxWaits
+            or not completed[needed] and waitsFor(needed, component)
+        then
+            if tracing() then
+                io.stderr:write("parallel wait declined for ", tostring(path), "\n")
+            end
+
+            return false
+        end
+        if tracing() then
+            io.stderr:write(
+                "parallel wait of " .. components[component][1] .. " for unplanned " .. tostring(path) .. "\n"
+            )
+        end
+        -- The lane restarts, so it lowers what it held back first: no later
+        -- bundle of its process can name what that lowering checks.
+        local held = lateRequests[worker]
+        if held ~= nil then
+            local lowered = requestWorker(worker, {kind = "lower-late"})
+            admitAnswer(worker, component, lowered)
+            for _, request in ipairs(held) do
+                acceptCorePieces(request, lowered)
+            end
+            lateRequests[worker] = nil
+        end
+        waits[component] = (waits[component] or 0) + 1
+        state.retries = state.retries + 1
+        if coreProgram ~= nil then
+            local names = neededNames[component] or {} as {string}
+            for _, member in ipairs(components[needed]) do
+                names[#names + 1] = sources[member].name
+            end
+            neededNames[component] = names
+        end
+        local dependencies = componentDependencies[component]
+        dependencies[#dependencies + 1] = needed
+        busy[worker] = nil
+        startChild(worker)
+        for _, present in ipairs(localWeights) do
+            present[worker] = nil
+        end
+        if completed[needed] then
+            ready[#ready + 1] = component
+        else
+            local dependents = componentDependents[needed]
+            dependents[#dependents + 1] = component
+            waiting[component] = waiting[component] + 1
+        end
+        wakeQueue()
+
+        return true
+    end
+
+    local function runWorker(worker: integer): nil
+        while true do
+            local component = takeComponent(worker)
+            if component == nil then
+                return
+            end
+            if skippable(component) then
+                skip(worker, component)
+            else
+                runComponent(worker, component)
+            end
+        end
+    end
+
+    runComponent = function(worker: integer, component: integer): nil
+        local began = critical ~= nil and os.monotonic() or 0.0
+        local request = requestFor(worker, component)
+        local answered, answer = pcall(requestWorker, worker, request)
+        if not answered and (tasks.iscancelled(answer) or tostring(answer):match("interrupted!$") ~= nil) then
+            error(answer, 0)
+        end
+        if not answered then
+            -- A cold lowering lane keeps the checked bodies it has returned
+            -- records for. Restarting it would lose the bodies at emission.
+            if coldLowering and state.lanes[worker].batches > 0 then
+                error("cold compiler worker lost its checked modules: " .. tostring(answer), 0)
+            end
+            if tracing() then
+                io.stderr:write("parallel worker retry: " .. tostring(answer) .. "\n")
+            end
+            -- A worker that stopped is restarted once. Its session is gone, so
+            -- the request is rebuilt for a worker holding nothing.
+            state.retries = state.retries + 1
+            startChild(worker)
+            for _, present in ipairs(localWeights) do
+                present[worker] = nil
+            end
+            request = requestFor(worker, component)
+            answered, answer = pcall(requestWorker, worker, request)
+        end
+        if not answered then
+            error(answer, 0)
+        end
+        if waitForNeeded(worker, component, answer) then
+            return
+        end
+        if critical ~= nil then
+            recordCriticalPath(component, os.monotonic() - began)
+        end
+        accept(worker, component, request, answer)
+        if discovering then
+            acceptRecords(worker, component, request)
+        end
+        if deferCoreLower then
+            local lowered = requestWorker(worker, {kind = "lower"})
+            admitAnswer(worker, component, lowered)
+            if lowered.late then
+                local held = lateRequests[worker] or {} as {any}
+                held[#held + 1] = request
+                lateRequests[worker] = held
+            else
+                acceptCorePieces(request, lowered)
+            end
+            local elapsed = lowered.lowerMs or 0
+            state.stats.lowerMs = (state.stats.lowerMs or 0) + elapsed
+            state.stats.totalMs = (state.stats.totalMs or 0) + elapsed
+            state.lanes[worker].totalMs += elapsed
+            busy[worker] = nil
+            wakeQueue()
+        end
+    end
+
+    local function visitLanes(lanes: {[integer]: any}, visit: function(integer): nil): nil
+        local scope = tasks.scope(jobCount)
+        for lane in pairs(lanes) do
+            scope:spawn(lane, visit)
+        end
+    end
+
+    -- A worker holds its catalog until the final batch. Even a lane
+    -- with only kept pieces receives that last request to release it.
+    local function prepareLane(lane: integer, request: any): any
+        local names = request.lowered
+        local at: integer = 1
+        repeat
+            local batch, nextAt = coreBatch(names, at, coreRecords, sources)
+            local last = nextAt > #names
+            local answer = requestWorker(lane, {
+                kind = "prepare-core",
+                names = batch,
+                dynamic = request.dynamic,
+                last = last
+            })
+            assert(answer.ok, "cold catalog prepare-core failed: " .. tostring(answer.problem))
+            if last then
+                return answer
+            end
+            at = nextAt
+        until false
+    end
+
+    local function requestLanes(requests: {[integer]: any}): {[integer]: any}
+        local answers: {[integer]: any} = {}
+
+        local function send(lane: integer): nil
+            local request = requests[lane]
+            if request.kind == "prepare-core" then
+                answers[lane] = prepareLane(lane, request)
+                return
+            end
+            local answer = requestWorker(lane, request)
+            while answer.ok and answer.moreSupport do
+                answer = requestWorker(lane, {kind = "continue-core"})
+            end
+            assert(answer.ok, "cold catalog " .. request.kind .. " failed: " .. tostring(answer.problem))
+            answers[lane] = answer
+        end
+
+        visitLanes(requests, send)
+
+        return answers
+    end
+
+    -- Each lane owns its graphs. Admit each bounded emission batch as it
+    -- arrives while the other lanes keep lowering their next pieces.
+    local function emitColdPieces(assigned: {[integer]: {string}}, kinds: {[string]: string}): nil
+        local corepiece = require("nupp.compiler.vm.corepiece")
+
+        local function emitLane(lane: integer): nil
+            local names = assert(assigned[lane])
+            local at: integer = 1
+            while at <= #names do
+                local first = at == 1
+                local batch, nextAt = coreBatch(names, at, coreRecords, sources)
+                at = nextAt
+                local answer = requestWorker(lane, {kind = "emit-core", names = batch, kinds = first and kinds or nil,})
+                assert(answer.ok, "cold catalog emit-core failed: " .. tostring(answer.problem))
+                for _, name in ipairs(batch) do
+                    local elapsed = answer.durations and answer.durations[name]
+                    if elapsed ~= nil and elapsed >= 1000 then
+                        io.stderr:write(("cold piece %s emission %.0fms on worker %d\n"):format(name, elapsed, lane))
+                    end
+                    local piece = acceptCorePiece(name, coreRecords[name].path, answer.pieces[name])
+                    assert(
+                        corepiece.initializerResult(piece) == kinds[name],
+                        "cold initializer changed while emitting " .. name
+                    )
+                end
+            end
+        end
+
+        visitLanes(assigned, emitLane)
+    end
+
+    local checkStarted = os.monotonic()
+    local ran, problem = pcall(function(): nil
+        do
+            local scope = tasks.scope(jobCount)
+            for worker = 1, jobCount do
+                scope:spawn(worker, runWorker)
+            end
+        end
+    end)
+    if not ran then
+        return abandon(problem)
+    end
+    if next(lateRequests) ~= nil then
+        local lowered, lateProblem = pcall(function(): nil
+            local lanes: {[integer]: any} = {}
+            for lane in pairs(lateRequests) do
+                lanes[lane] = {kind = "lower-late"}
+            end
+            for lane, answer in pairs(requestLanes(lanes)) do
+                for _, request in ipairs(lateRequests[lane] or {}) do
+                    acceptCorePieces(request, answer)
+                end
+            end
+        end)
+        if not lowered then
+            return abandon(lateProblem)
+        end
+    end
+    if critical ~= nil then
+        local names: {string} = {}
+        local at = critical.last
+        while at ~= nil do
+            local component = components[at as integer]
+            names[#names + 1] = fs.basename(component[1])
+            at = critical.parents[at]
+        end
+        io.stderr:write(
+            (
+                "cold check wall %.0fms, longest dependency chain %.0fms across %d components (last first: %s)\n"
+            ):format(os.monotonic() - checkStarted, critical.longest, #names, table.concat(names, ", "))
+        )
+    end
+    for path, source in pairs(sources) do
+        local component = componentForPath[path]
+        if not discovering or component ~= nil and neededComponents[component] then
+            local produced = discovering and coreRecords[source.name]
+                or skipped[source.name]
+                or coreOutside[source.name] and outsideFacts[source.name]
+                or (coreProgram ~= nil and corePieces[source.name] or checked[source.name])
+            if produced == nil then
+                return abandon("parallel check did not return " .. path)
+            end
+        end
+    end
+    local coldProgram = nil
+    if discovering and input.assembleCoreProgram ~= nil then
+        local worked, program = pcall(function(): any
+            local ordered = input.assembleCoreProgram(coreRecords)
+            local kept: {[string]: string} = {}
+            if input.keptCorePieces ~= nil then
+                -- Without them the coordinator checks what they cover.
+                local asked, read = pcall(readFacts, ordered.modules, coreRecords, coreOwners, requestLanes)
+                kept = input.keptCorePieces(ordered, asked and read or {})
+            end
+            -- A one-module component may be lowered on a lane that holds the
+            -- interfaces of all it reads, so checking it again there checks
+            -- nothing else. Source bytes approximate the lowering work.
+            local balance: {any} = {}
+            for _, module in ipairs(ordered.modules) do
+                local name = module.name as string
+                local path = coreRecords[name].path as string
+                local component = componentForPath[path]
+                local movable: {[integer]: boolean} = {}
+                if component ~= nil and #components[component] == 1 and not path:match("%.lua$") then
+                    for lane = 1, jobCount do
+                        local reads = true
+                        for _, dependency in ipairs(componentDependencies[component]) do
+                            local bundle = bundleOf[dependency]
+                            if bundle == nil or not state.resident[lane][bundle.fingerprint] then
+                                reads = false
+                                break
+                            end
+                        end
+                        movable[lane] = reads
+                    end
+                end
+                balance[
+                    #balance + 1
+                ] = {
+                    name = name,
+                    owner = assert(coreOwners[name], "cold catalog has no owner for " .. name),
+                    cost = kept[name] == nil and math.max(1, sources[path] and sources[path].bytes or 1) or 0,
+                    movable = movable,
+                }
+            end
+            local place = balanceLowering(balance, jobCount)
+            lowerColdProgram(ordered, coreOwners, requestLanes, emitColdPieces, kept, place)
+
+            return ordered
+        end)
+        if not worked then
+            return abandon(program)
+        end
+        coldProgram = program
+    end
+    if tracing() then
+        local stats = state.stats
+        local lanes: {string} = {}
+        for worker = 1, jobCount do
+            local lane = state.lanes[worker]
+            lanes[
+                #lanes + 1
+            ] = ("%d:%d/%.0f/%.0f/%.0f"):format(worker, lane.batches, lane.totalMs, lane.semanticMs, lane.decodeMs)
+        end
+        local sent, received = 0, 0
+        for _, channel in pairs(state.channels) do
+            sent = sent + channel.sent
+            received = received + channel.received
+        end
+        io.stderr:write(
+            (
+                "parallel cold check: batches=%d modules=%d interfaces=%d imports=%d "
+                .. "scan=%.0fms reusedParses=%d cachedInterfaces=%d setup=%.0fms decode=%.0fms semantic=%.0fms record=%.0fms "
+                .. "interface=%.0fms encode=%.0fms lower=%.0fms worker=%.0fms coordinatorCodec=%.0f+%.0fms "
+                .. "sent=%d received=%d retries=%d lanes=%s\n"
+            ):format(
+                state.batches,
+                stats.checkedModules or sourceCount,
+                stats.interfaceNodes or 0,
+                stats.importedModules or 0,
+                scanMs,
+                stats.reusedParses or 0,
+                stats.cachedInterfaces or 0,
+                stats.setupMs or 0,
+                stats.decodeMs or 0,
+                stats.semanticMs or 0,
+                stats.recordMs or 0,
+                stats.interfaceMs or 0,
+                stats.encodeMs or 0,
+                stats.lowerMs or 0,
+                stats.totalMs or 0,
+                stats.requestEncodeMs or 0,
+                stats.responseDecodeMs or 0,
+                sent,
+                received,
+                state.retries,
+                table.concat(lanes, ",")
+            )
+        )
+    end
+    closeChildren()
+    report:parallelCounted({mode = "parallel", workers = jobCount, retries = state.retries, batches = state.batches,})
+    report:at("resolve")
+
+    return {
+        records = checked,
+        codes = codes,
+        corePieces = corePieces,
+        coreBodies = coreBodies,
+        coreRecords = coreRecords,
+        coreOutside = outsideFacts,
+        coreSkipped = skipped,
+        coldProgram = coldProgram,
+        workers = jobCount
+    }, nil
+end
+
+-- Fills the same header store for a build that needs its checked trees locally.
+export function scanHeaders(inc: any, root: string, jobs: number): (any?, string?)
+    local queue: {any} = {}
+    for _, path in ipairs(inc.projectFiles()) do
+        local name = envMod.moduleNameForPath(inc.env, path)
+        queue[#queue + 1] = {name = name or path, path = path}
+    end
+    local report = require("nupp.tools.build.progress").new("never")
+
+    return run({onlyHeaders = true, inc = inc, root = root, queue = queue, jobs = jobs, reporter = report})
+end
+
+export const plan = planLanes

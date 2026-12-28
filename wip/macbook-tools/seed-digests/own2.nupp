@@ -1,0 +1,20 @@
+local loader: any = require
+local envMod: any = loader("nupp.compiler.project.env")
+local projects: any = loader("tests.helpers.tempproject")
+for _, how in ipairs({"alone", "imported"}) do
+    local source = how == "alone" and "export const x = 1\n" or "local {range} = require(\"bytes.span\")\nexport function count(): integer return range(1, 2) end\n"
+    local dir = projects.create({
+        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        ["src/bytes/span.nupp"] = "export nupp.mem.span.{fromString}\nexport function range(a: integer, b: integer): integer return b - a end\n",
+        ["src/main.nupp"] = source,
+    })
+    local env = envMod.new(dir, {cache = false})
+    local _, ds = envMod.checkModuleSource(env, dir .. "/src/main.nupp", source)
+    print(how, "diags", #ds, ds[1] and ds[1].message)
+    local e: any = env.resolveModuleExports(env, "bytes.span")
+    for k, d in pairs(e and e.valueDefs or {}) do
+        print(how, "def", k, d.filename, envMod.moduleNameForPath and envMod.moduleNameForPath(env, d.filename), pcall(env.shadowsLibrary, "nupp.mem.span", d.filename))
+    end
+    print(how, env.findModulePath(env, "nupp.mem.span"), env.ownsExport(env, "bytes.span", "fromString"))
+    os.remove(dir, true)
+end

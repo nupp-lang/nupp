@@ -1,0 +1,56 @@
+local loader: any = require
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local loaded: any = (dofile as any)("/Volumes/bigbertha/nupp-wt/tmp/incr-declarations/loaded.lua")
+local loads: any = load
+local function swap(name: string, at: string): any
+    local file = assert(io.open(at, "rb"))
+    local text = file:read("a") as string
+    file:close()
+    local bytes: any = assert(corechunk.compileModule(text, at, "@" .. at))
+    local chunk: any = assert(loads(bytes, "@" .. at, "b"))
+    loaded[name] = type(chunk) == "table" and chunk or chunk()
+
+    return loaded[name]
+end
+for _, name in ipairs({"interfacehash", "libraryimages", "env", "views", "bodyrecords", "incremental"}) do
+    swap("nupp.compiler.project." .. name, "/Volumes/bigbertha/nupp-wt/digest-fix/src/nupp/compiler/project/" .. name .. ".nupp")
+end
+local incremental: any = loader("nupp.compiler.project.incremental")
+local root = os.getenv("PWD") as string
+local args: any = {...}
+local guard = false
+local function session(): any
+    return incremental.new(root, {cache = true, cacheReadOnly = true, bodies = true, settleCycles = true, nativeCompilerServices = false, observe = {
+        checking = function(path: string): nil
+            if guard and path:match("host/internal/ffi%.nupp$") then
+                error("GUARD " .. debug.traceback("", 2), 0)
+            end
+        end,
+        checked = function(_: string): nil
+        end,
+    }})
+end
+local function try(inc: any, name: string): nil
+    local ok, why = pcall(function(): any
+        return inc.checkReadyFile(inc.modulePath(name))
+    end)
+    print(name, ok and "ok" or tostring(why):sub(1, 1800))
+end
+guard = true
+do
+local inc = session()
+for _, name in ipairs({"nupp.suspension.contracts", "io.internal.pathtypes", "nupp.tools.doc.lexers", "nupp.compression.deflate.wrapper", "nupp.runtime.browser.hostwire", "nupp.runtime.native", "nupp.compiler.nativehash"}) do
+    try(inc, name)
+    local memos = inc.q.memo.checkModule or {}
+    for path in pairs(memos) do
+        if path:match("internal/ffi") then print("held", path) end
+    end
+    local ok, why = pcall(function(): any
+        local semantic = inc.moduleSemantic(name, inc.modulePath(name))
+        local h = inc.q:get("moduleInterface", name)
+        print("  reaches", table.concat(h.reaches or {}, " "))
+        return semantic
+    end)
+    if not ok then print("  semantic", tostring(why):sub(1, 1500)) end
+end
+end

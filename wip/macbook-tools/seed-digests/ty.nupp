@@ -1,0 +1,5041 @@
+--[[
+Type representation, with content-addressed interning.
+
+Structural types are hash-consed. Each is built bottom-up into a canonical string
+key, where children are interned first so a key embeds its children's keys, and
+identical structure yields the same Lua object. Type equality is therefore object
+identity, and the relation caches can key on identity pairs.
+
+Nominal types, meaning record, interface, and struct declarations,
+deliberately get a fresh identity per declaration; their fields may be populated
+after creation, while the declaration is still being processed.
+
+The recursion discipline follows from the keying: a structural type cannot be
+recursive, and recursion must pass through a nominal declaration, so building a
+key bottom-up never cycles.
+]]
+
+local numbertext = require("nupp.compiler.numbertext")
+local metatables = require("nupp.internal.metatable")
+
+-- These constructors refer to one another before their definitions.
+local constructors = {}
+
+--- A type.
+---
+--- One record per tag, and `Type` is their union. `tag` is a literal type on each, so
+--- testing it says which record is in hand and therefore which fields are there,
+--- including through a copy, which is how the checker and the subtyping relation are
+--- written.
+---
+--- Structural types are interned, so `id` doubles as identity: two types with the same
+--- `id` are the same Lua object. Nominal types get a fresh `id` per declaration, which
+--- is what makes them nominal. The empty initial id stays private to the factory;
+--- interning or nominal allocation replaces it before publishing the type.
+
+--- Which primitive: the tags that carry no parts.
+export type PrimTag = "any"
+    | "unknown"
+    | "never"
+    | "open"
+    | "nil"
+    | "boolean"
+    | "string"
+    | "number"
+    | "integer"
+    | "table"
+    | "thread"
+    | "userdata"
+    | "float32"
+    | "float64"
+    | "cdata"
+    | "cstring"
+    | "voidptr"
+    | "int8"
+    | "int16"
+    | "int32"
+    | "int64"
+    | "uint8"
+    | "uint16"
+    | "uint32"
+    | "uint64"
+    | "type"
+    | "typepack"
+    | "functionconst"
+
+--- A type with no parts: the primitives and the C-boundary scalars.
+export record Prim
+    id: string = ""
+    tag: PrimTag
+end
+
+--- A Lua array: one-based and dense.
+export record Array
+    id: string = ""
+    tag: "array"
+    elem: Type
+
+    --- A positional table literal being contextually checked, with the type each
+    --- position was written with. Elementwise, that is a tuple the literal may still
+    --- be checked as; once bound without an annotation it settles to the plain array,
+    --- so the positions cannot vouch for a stored value that may since have changed.
+    fresh: boolean?
+
+    elems: {Type}?
+end
+
+--- A table from one type to another.
+export record Map
+    id: string = ""
+    tag: "map"
+    key: Type
+    value: Type
+
+    --- Whether indexing may read `value`; a write-only indexer keeps its accepted pair
+    --- in `key`/`value` for identity and rendering.
+    readable: boolean
+
+    --- The key and value accepted by writes. Absent together for a read-only indexer.
+    writeKey: Type?
+
+    writeValue: Type?
+end
+
+--- A fixed sequence, one type per position.
+export record Tuple
+    id: string = ""
+    tag: "tuple"
+    elems: {Type}
+end
+
+--- A table known by the fields it has.
+export record Shape
+    id: string = ""
+    tag: "shape"
+
+    --- In canonical (name) order, so one shape has one identity.
+    fields: {Field}
+
+    byname: {[string]: Type}
+
+    writeByname: {[string]: Type}
+
+    indexReadKey: Type?
+    indexReadValue: Type?
+    indexWriteKey: Type?
+    indexWriteValue: Type?
+
+    --- A table literal being contextually checked. Once bound without an annotation it
+    --- widens to `table`, so this marker cannot grant writes through a stored view.
+    fresh: boolean?
+
+    --- Every member the value carries is listed: a module table built from its
+    --- exports, which has nothing else. Only such a shape, a fresh literal or a
+    --- record may omit an optional member the target asks for.
+    closed: boolean?
+end
+
+--- Any one of several types.
+export record Union
+    id: string = ""
+    tag: "union"
+
+    --- Deduplicated and sorted by id.
+    members: {Type}
+
+    --- Whether nil is among them, which is what makes a field optional and a pointer
+    --- nullable.
+    hasNil: boolean
+end
+
+--- Values satisfying every member type.
+export record Intersection
+    id: string = ""
+    tag: "intersection"
+
+    --- Deduplicated and sorted by id.
+    members: {Type}
+end
+
+--- A pointer to a value in C memory.
+export record Ptr
+    id: string = ""
+    tag: "ptr"
+    elem: Type
+end
+
+--- A contiguous C array; `count` is nil for a variable-length one.
+export record CArray
+    id: string = ""
+    tag: "carray"
+    elem: Type
+    count: integer?
+    countTerm: ConstTerm?
+end
+
+--- A value admitted in a closed const domain.
+export record ConstLiteral
+    id: string = ""
+    tag: "constLiteral"
+    domain: string
+    value: string | boolean | integer
+end
+
+--- A compile-time value binder.
+export record ConstVar
+    id: string = ""
+    tag: "constVar"
+    name: string
+    domain: string
+    identity: string?
+end
+
+--- An operation in the deliberately closed const expression grammar.
+export record ConstOp
+    id: string = ""
+    tag: "constOp"
+    operation: string
+    operands: {ConstTerm}
+end
+
+export type ConstTerm = ConstLiteral | ConstVar | ConstOp
+
+export record ComptimeTypeArgument
+    kind: "type"
+    value: Type
+end
+
+export record ComptimePackArgument
+    kind: "typepack"
+    value: Pack
+end
+
+export record ComptimeConstArgument
+    kind: "const"
+    value: ConstTerm
+end
+
+export type ComptimeArgument = ComptimeTypeArgument | ComptimePackArgument | ComptimeConstArgument
+
+export type TemplatePart = string | Type
+
+--- An operation that can discharge an owned value. Function references carry the
+--- binding resolved where the contract was declared; the other forms reach through
+--- the owned value itself and therefore need no module linkage.
+export record Cleanup
+    id: string = ""
+    kind: "function" | "closure" | "method" | "field" | "dropfield"
+    key: string?
+    name: string?
+    functionType: Type?
+    token: any
+    visibleBody: boolean?
+    validated: boolean?
+    field: string?
+    cleanup: Cleanup?
+
+    --- The const-function declaration term carried by a generic affine type. It is a
+    --- binder while the type is open and the registry key once substitution closes it.
+    constTerm: ConstTerm?
+end
+
+--- An owned value: affine, and released by its cleanups.
+export record Affine
+    id: string = ""
+    tag: "affine"
+    inner: Type
+    cleanups: {Cleanup}
+
+    --- Whether carrying no cleanup was asked for rather than arrived at.
+    transferOnly: boolean?
+
+    --- Canonical obligation shape. `cleanups` remains the lowering order, while this
+    --- tree retains transfer-only aggregate children and component identity.
+    obligation: Obligation?
+end
+
+--- A borrowed value, which may not escape its lexical owner.
+export record Borrowed
+    id: string = ""
+    tag: "borrowed"
+    inner: Type
+end
+
+-- A value whose dependencies are owned by the value rather than a caller's loan.
+export record SelfContained
+    id: string = ""
+    tag: "selfcontained"
+    inner: Type
+end
+
+--- A pinned pointer, paired with a strong Lua anchor at run time.
+export record Pinned
+    id: string = ""
+    tag: "pinned"
+    inner: Type
+end
+
+--- A statically accountable resource obligation. Aggregate children retain their
+--- component path so a partial move removes one subtree rather than flattening away a
+--- transfer-only leaf.
+export record Obligation
+    kind: "cleanup" | "transfer-only" | "aggregate"
+    cleanup: Cleanup?
+    children: {Obligation}?
+    component: string?
+end
+
+--- A rooted access relation carried by a flow value.
+export record Loan
+    roots: {any}
+    access: "shared" | "exclusive"
+    regionRoot: any?
+    regionPath: string
+    component: string?
+end
+
+--- A strong Lua root paired with a pinned pointer component.
+export record PinnedAnchor
+    root: any
+    component: string?
+end
+
+--- An outstanding foreign retain/release contract.
+export record ForeignRetention
+    identity: any
+    component: string?
+end
+
+--- Flow facts supplied when the checker projects a canonical capability from
+--- its current state. Every field is optional so type-only callers pay for no
+--- fabricated flow identity.
+export record CapabilityFacts
+    --- Flow identity from which a preserved result moved its obligation.
+    origin: any?
+
+    loans: {Loan}?
+    roots: {any}?
+    inputDependencies: {any}?
+
+    --- Roots read by a named local function. They are checked afresh at each direct
+    --- call rather than held as a lexical loan, because the function may be called
+    --- before its owner is discharged and must be refused afterward.
+    capturedBorrowRoots: boolean?
+
+    --- The `Region<T>` this value lives in, as `nupp.compiler.check.regions` places it.
+    region: any?
+
+    exclusive: boolean?
+    regionRoot: any
+    regionPath: string?
+    component: string?
+    anchors: {PinnedAnchor}?
+    anchor: any?
+    retentions: {ForeignRetention}?
+    retention: any?
+end
+
+--- The non-forgettable facts carried beside one payload. This is flow data, not a
+--- runtime wrapper. Wrapper types remain only as the allocation-free encoding from
+--- which the type-level part of this record is derived.
+export record Capability
+    id: string = ""
+    obligation: Obligation?
+    loans: {Loan}
+    anchors: {PinnedAnchor}
+    retentions: {ForeignRetention}
+end
+
+--- A value slot, independent of whether it came from a scalar expression or pack.
+export record ValueSlot
+    payload: Type
+    capability: Capability
+end
+
+--- A read-only view.
+export record Const
+    id: string = ""
+    tag: "const"
+    inner: Type
+end
+
+--- The runtime ctype object standing for a type.
+export record CType
+    id: string = ""
+    tag: "ctype"
+    of: Type
+end
+
+--- A generic binder standing for zero or more heterogeneous values.
+export record PackVar
+    id: string = ""
+    tag: "packvar"
+    name: string
+    identity: string?
+end
+
+--- How the rest of a value sequence is described. `kind` says which field beside it
+--- carries the answer: "homogeneous" reads `type` and its `mode`, "generic" reads
+--- `var`, "computed" reads a tuple/array `type`, and "unknown" is gradual.
+export type PackTail = {
+    kind: string,
+    type: Type?,
+    var: PackVar?,
+    mode: string?,
+    id: string?
+}
+
+--- A Lua value sequence. `tail` is homogeneous, generic, symbolic or unknown.
+export record Pack
+    id: string = ""
+    tag: "pack"
+    head: {Type}
+    modes: {string}
+    tail: any
+    alternatives: {Pack}?
+
+    --- The parameter name each head slot binds under, when the pack came from a
+    --- declaration's construction contract and a call may name its arguments.
+    names: {string}?
+end
+
+--- A coroutine protocol. Bare `thread` remains its gradual erased supertype.
+export record ProtocolThread
+    id: string = ""
+    tag: "protocolThread"
+    startPack: Pack
+    resumePack: Pack
+    yieldPack: Pack
+    returnPack: Pack
+end
+
+--- A structural generic alias awaiting explicit type and pack arguments.
+export record GenericAlias
+    id: string = ""
+    tag: "genericAlias"
+    name: string
+    body: Type
+    typeParams: {Type}
+    typeBounds: {Type}
+    packParams: {PackVar}
+    constParams: {ConstVar}
+    paramKinds: {string}
+    paramDefaults: {any}
+end
+
+--- A projection equality required by a generic function.
+export type TypeEquality = {
+    left: Type,
+    right: Type
+}
+
+--- A function.
+export record Func
+    id: string = ""
+    tag: "func"
+
+    --- Whether this callable has no runtime representation and may only be reached
+    --- while checking or evaluating comptime code.
+    comptimeOnly: boolean?
+
+    params: {Type}
+    rets: {Type}
+
+    --- Whether it accepts extra arguments.
+    vararg: boolean
+
+    --- What each extra argument must be, when the signature said. `...: T` keeps `T`
+    --- here, so a call can check the arguments beyond the declared parameters and bind
+    --- a type parameter from them; an untyped `...` leaves it nil.
+    varargType: Type?
+
+    --- Whether calling it never comes back: it raises, exits, or loops forever. A call
+    --- to one leaves the block it stands in, which is what keeps a guard clause written
+    --- as a helper narrowing the way `error` does inline.
+    noreturn: boolean?
+
+    --- Whether calling it provably cannot suspend the current coroutine.
+    ---
+    --- A positive guarantee rather than a negative one, so that omitting it is the
+    --- conservative answer: every constructor call that has not been taught about
+    --- effects produces a may-yield function, and a path nobody converted cannot become
+    --- unsound by being forgotten. The fact is established by the boundary finalization
+    --- in `check`, from a body's inferred summary or its `@effects` contract, and it
+    --- rides on the type so that `local f = M.safe` carries it too.
+    ---
+    --- Distinct from `yieldPack`, which says what a coroutine body yields rather than
+    --- whether calling this may suspend.
+    noYield: boolean?
+
+    --- Whether calling it provably allocates nothing on the collected heap, written
+    --- `@nogc` (nupp.compiler.check.nogc). A positive guarantee like `noYield`. A
+    --- collection it is given may still grow, wherever its caller keeps that.
+    noGc: boolean?
+
+    --- Whether another isolated Lua state can reproduce this callable.
+    ---
+    --- A positive guarantee like `noYield`: omitting it is the conservative answer, so
+    --- a callable nobody proved reproducible stays local. A module member has an empty
+    --- capture environment. An eligible literal is outlined into its declared module
+    --- and carries copied, effectively-final captures. The fact rides on the type, so
+    --- a binding, field, or parameter can state the same promise.
+    sendable: boolean?
+
+    --- Whether calling this needs `@unsafe` at the call.
+    ---
+    --- A negative capability rather than a guarantee: the caller must uphold a
+    --- contract the checker cannot see, as `unsafe fn` says in Rust. It rides on the
+    --- type, so `local f = M.raw` still needs `@unsafe` to call, and a slot that does
+    --- not say `@unsafe function(...)` refuses it.
+    unsafeCall: boolean?
+
+    --- Per-parameter ownership mode, "plain" unless stated otherwise.
+    paramModes: {string}
+
+    --- External parameter labels, aligned with `params`. An empty string is an
+    --- unlabeled slot. Labels erase at generation but let calls bind `name = value`.
+    paramNames: {string}
+
+    --- Interning identity of the callable contract with labels removed. Used to join
+    --- control-flow alternatives conservatively when only their external names differ.
+    unlabeledId: string
+
+    --- What calling it proves about one of its arguments.
+    predicate: {
+        param: integer,
+        type: Type
+    }?
+
+    --- Generic binders and their aligned upper bounds.
+    typeParams: {TypeVar}?
+
+    typeBounds: {Type}?
+
+    --- Projection equalities checked after substituting the inferred arguments.
+    equalities: {TypeEquality}?
+
+    --- The 1-based parameter its result borrows from. The result stays valid only while
+    --- that argument does, so the argument cannot move, be dropped, or be consumed
+    --- while the borrow is live.
+    borrowsParam: integer?
+
+    --- Every 1-based parameter a multi-source borrowed result depends on.
+    borrowsParams: {integer}?
+
+    --- The 1-based result slot the borrow relation lands on, 1 when absent. Zero
+    --- applies the same source set to every fixed result. Such a signature has no
+    --- variadic result tail.
+    borrowsResult: integer?
+
+    --- For each fixed result slot, the 1-based parameter whose complete capability
+    --- that result transports. A nil entry is a fresh or unrestricted result.
+    preservesResults: {integer}?
+
+    --- Result relations written in source rather than inferred from a visible private
+    --- body. Public capability APIs require these relations to be explicit.
+    explicitPreserves: {[integer]: boolean}?
+
+    --- The result-shape path selected by each preservation relation. An empty path is
+    --- scalar transport. Keeping the path on the callable contract makes aggregate
+    --- preservation deterministic across imports and prevents a repeated `T` field
+    --- from being guessed at the call site.
+    preservesPaths: {[integer]: {string}}?
+
+    --- Aggregate field region suffixes proven for each fixed result slot.
+    partitionResults: {[integer]: {[string]: string}}?
+
+    --- Whether this callable crosses the C boundary, including indirect pointers and
+    --- aliases whose declaration token is no longer available at the call site.
+    foreign: boolean?
+
+    --- Logical C output parameters appended to the Lua return list.
+    ffiOut: any
+
+    --- Whether its result borrows the receiver of a method call.
+    borrowsSelf: boolean?
+
+    --- First-class parameter and result sequences. The arrays above are compatibility
+    --- views during the migration and are derived from these packs.
+    paramPack: Pack
+
+    retPack: Pack
+
+    packParams: {PackVar}?
+    constParams: {ConstVar}?
+    paramKinds: {string}?
+    yieldPack: Pack?
+    resumePack: Pack?
+end
+
+--- The type containing exactly one value.
+export record Literal
+    id: string = ""
+    tag: "literal"
+
+    --- The value it admits.
+    constant: any
+
+    --- What it behaves as wherever its exact value does not matter.
+    base: Type
+end
+
+--- A base type narrowed by a refinement predicate: a scalar that admits only some of
+--- the values its base admits.
+---
+--- Structurally this is `Literal`'s neighbor -- a base plus the thing that narrows it
+--- -- and it behaves the same way: a subtype of its base, transparent wherever the
+--- narrowing does not matter, and its own type wherever it does. What narrows it is a
+--- `predicate.Node`, the same data a `satisfies` refinement compiles to, so nothing
+--- here has to know how a constraint was spelled.
+---
+--- An alias is not a brand. Two constrained types with the same base and the same
+--- normalized predicate are one interned type however they were declared.
+export record Constrained
+    id: string = ""
+    tag: "constrained"
+
+    --- What it behaves as wherever the constraint does not matter.
+    base: Type
+
+    --- The refinement, as `predicate.Node` data. Typed `any` because `types` is
+    --- beneath `predicate` in the require order and the node is opaque here: this
+    --- module stores and compares it, and never reads inside it.
+    predicate: any
+
+    --- The normalized spelling the predicate interned under, which is what decides
+    --- identity and what a fingerprint carries.
+    constraintKey: string
+
+    --- The alias name to show, when one was written. Display only: it is not part of
+    --- identity, so two spellings of one constraint stay one type.
+    label: string?
+end
+
+--- A generic parameter, gradual until it is substituted.
+export record TypeVar
+    id: string = ""
+    tag: "typevar"
+    name: string
+    identity: string?
+
+    --- Upper bound declared with `T is Bound`, when one exists.
+    bound: Type?
+
+    --- What `T = Default` declared, resolved where it was written. An application
+    --- that leaves the position out, or a call or construction whose inference never
+    --- reaches the binder, materializes this rather than `any`.
+    default: Type?
+end
+
+--- A compiler-only type handle carrying the facts an open generated result promises.
+export record TypeHandle
+    id: string = ""
+    tag: "typeHandle"
+    bound: Type
+end
+
+--- A generated pack carried through a type position until `unpackof` consumes it.
+export record PackResult
+    id: string = ""
+    tag: "packResult"
+    pack: Pack
+end
+
+--- A type-level operation blocked on an unresolved binder.  All operations share one
+--- type tag; `op` is reducer-owned and never dispatched by runtime code generation.
+export record Neutral
+    id: string = ""
+    tag: "neutral"
+    op: string
+    capability: string?
+    subject: Type?
+    key: Type?
+    binder: TypeVar?
+    keys: Type?
+    value: Type?
+    remap: Type?
+    constTerm: ConstTerm?
+    templateParts: {TemplatePart}?
+    comptimeIdentity: string?
+    comptimeHelper: any
+    comptimeArguments: {ComptimeArgument}?
+    comptimeBound: Type?
+    comptimeResultPack: boolean?
+end
+
+--- The metatable a receiver type carries, which is a record's own runtime table: the
+--- value its name holds, and what `R(...)` stamps on the instances it builds.
+--- Reaching a member through it reaches the receiver's. It erases to an ordinary Lua
+--- table.
+export record Metatable
+    id: string = ""
+    tag: "metatable"
+    of: Type
+end
+
+--- A visible nominal declaration witness. Records use their existing declaration
+--- table at runtime, but its source type is deliberately distinct from both an
+--- instance and `metatable<T>`.
+export record TypeObject
+    id: string = ""
+    tag: "typeobject"
+    of: Type
+end
+
+--- A type reached through another: `T.Item` is the associated type `Item` as whatever
+--- `T` answers it with.
+---
+--- This constructor only builds and interns. Reducing it is `generics.normalize`, which
+--- runs to a fixed point and reports a cycle rather than looping -- a constructor that
+--- reduced one hop would look like normalization and quietly not be it.
+---
+--- Its identity embeds the head's, so two spellings of one projection are one type and
+--- two binders that share a name are not.
+export record Projection
+    id: string = ""
+    tag: "projection"
+
+    --- What it is reached through.
+    of: Type
+
+    --- The associated member's name.
+    name: string
+end
+
+--- An associated type a declaration states as a requirement.
+---
+--- An identity rather than a name. Two contracts may choose the same name without
+--- meaning the same thing, and one contract reached twice through a diamond is one
+--- requirement -- neither of which a name can tell apart, and both of which change
+--- whether an answer is owed once or twice.
+export record AssociatedRequirement
+    --- What the member is called.
+    name: string
+
+    --- What may answer it, when the requirement said.
+    bound: Type?
+
+    --- The `self` binder the bound was written under, when it mentions one.
+    selfBinder: Type?
+
+    --- Where it was stated, for saying which contract is owed an answer.
+    definition: any
+end
+
+--- How firmly an associated answer is held.
+export type AssociatedKind = "default" | "fixed" | "answer"
+
+--- An answer to an associated type: what it stands for, and enough about where it was
+--- written to rebind it later.
+---
+--- An answer is not just a type, because `= self` means whatever answered rather than
+--- whatever declared. An interface's default is copied to every implementor, and each
+--- of them has to read it as itself, so the binder travels with the answer and is
+--- rebound where the projection is reduced.
+export record AssociatedAnswer
+    --- What the declaration answered with.
+    type: Type
+
+    --- The `self` binder the answer was written under, when it mentions one.
+    selfBinder: Type?
+
+    --- Where it stands on being replaced. A `default` is a fallback an implementor may
+    --- answer otherwise, so it stays opaque through the interface that states it. A
+    --- `fixed` equality is a promise the contract makes, so it resolves through the
+    --- interface and every implementor answers exactly it. An `answer` is a concrete
+    --- declaration saying what it is.
+    kind: AssociatedKind
+
+    --- Where it was written, for go-to-definition and for saying where a conflicting
+    --- answer came from.
+    definition: any
+end
+
+--- A requirement a head reaches, with the contract that stated it.
+export record AssociatedReached
+    requirement: AssociatedRequirement
+
+    --- The declaration the requirement was found on.
+    from: Type
+end
+
+--- Why a projection is not usable. Absent when it is.
+---
+--- `unprojectable` -- the head carries no contracts to project through: an unbounded
+--- binder, a shape, a primitive. `unknown` -- it carries some, and none states this
+--- name. `incomplete` -- a union alternative does not state it. `missing` -- the
+--- requirement is there and nothing answers it. `conflict` -- several contracts
+--- default it differently, so the answer has to be written. `unfit` -- the answer
+--- does not satisfy every bound, which only a caller holding the subtyping relation
+--- can decide, so nothing here ever sets it.
+export type AssociatedReason = "unprojectable"
+    | "unknown"
+    | "incomplete"
+    | "missing"
+    | "conflict"
+    | "unfit"
+    | "contradicted"
+
+--- What a projection through a head, for a name, resolves to.
+export record AssociatedLookup
+    --- Every distinct requirement of that name, deduplicated by identity.
+    requirements: {AssociatedReached}
+
+    --- What a
+    --- across the alternatives of a union head. Absent when nothing constrained it.
+    bound: Type?
+
+    --- What answers it, once explicit answers and defaults have been settled.
+    answer: AssociatedAnswer?
+
+    --- Fixed equalities the contracts promise. A concrete answer has to be exactly
+    --- these, and two that differ are a contradiction no implementor can satisfy.
+    fixed: {AssociatedAnswer}
+
+    --- The distinct defaults in play, when no explicit answer settled it. More than
+    --- one is a conflict rather than a choice.
+    defaults: {AssociatedAnswer}
+
+    --- The answer's type with its own `self` rebound to this head, which is the type
+    --- a projection reduces to. Absent when nothing answers.
+    resolved: Type?
+
+    --- Set when the head was gradual. A projection only reaches that state by having
+    --- been valid and then materialized, so it is not a reason -- it is the feature
+    --- declining to say anything.
+    gradual: boolean?
+
+    reason: AssociatedReason?
+end
+
+--- A declared type: record, interface or struct. One identity per declaration, never
+--- shared with another declaration of the same shape.
+export record Nominal
+    id: string = ""
+    tag: "nominal"
+    name: string
+    declKind: string
+
+    --- Where the declaration sits, spelled the same in every process that reads the
+    --- same sources. It is not an identity -- `id` is, and is unique per process --
+    --- but the key a worker finds its own copy of a transported declaration by.
+    declarationKey: string?
+
+    --- Identifies the runtime declaration without depending on erased source.
+    runtimeDeclarationKey: string?
+
+    --- The source file whose header declared this nominal, set only on the ones the
+    --- project index allocates, which every process indexing the project shares.
+    indexedPath: string?
+
+    --- Resolved typed metadata attached to this declaration. The values remain
+    --- semantic annotation applications rather than source text so reflection and
+    --- future derives consume the same checked representation.
+    annotations: {any}?
+
+    --- Name to type, populated while the declaration is checked.
+    byname: {[string]: Type}
+
+    --- Member types accepted by assignment. A missing entry is read-only; a member
+    --- present only here is write-only.
+    writeByname: {[string]: Type}
+
+    --- Members carried by the declaration's runtime table rather than its instances.
+    --- Inline functions without a leading `self` parameter live here.
+    staticByname: {[string]: Type}
+
+    staticWriteByname: {[string]: Type}
+
+    --- Generated declaration members and the provider requests that own them.
+    derivedByname: {[string]: Type}?
+
+    derivedStaticByname: {[string]: Type}?
+    derivedDefinitions: {[string]: any}?
+    derivedStaticDefinitions: {[string]: any}?
+    derivedContracts: {[any]: boolean}?
+    deriveKey: string?
+    deriveRecipe: any
+
+    --- The source declaration and whether its provider contracts were planned.
+    --- Kept on a hoisted nominal so a mutually recursive derive may inspect the
+    --- other declaration's claims before that declaration's body is checked.
+    deriveDeclaration: any?
+
+    deriveClaimsComplete: boolean?
+
+    --- Interfaces introduced by derive providers before declaration bodies are
+    --- checked. They participate in inheritance exactly like written supertypes.
+    deriveClaimedContracts: {Nominal}?
+
+    --- Set when emitted runtime code needs this declaration's lazy descriptor.
+    runtimeReflectionNeeded: boolean?
+
+    indexReadKey: Type?
+    indexReadValue: Type?
+    indexWriteKey: Type?
+    indexWriteValue: Type?
+
+    --- Metamethod protocol contracts, deliberately separate from value members.
+    metamethods: {[string]: Type}
+
+    --- Nested declarations reachable through this nominal namespace. A plain nested
+    --- alias lives here and answers no contract, so a projection never reduces through
+    --- it: the two are separate storage precisely so a private alias sharing a name
+    --- with somebody's associated type cannot be mistaken for an answer.
+    nestedTypes: {[string]: Type}
+
+    --- What this declaration answers each associated type with. Populated by
+    --- declaration checking once that lands; until then only tests write it.
+    associatedAnswers: {[string]: AssociatedAnswer}?
+
+    --- Associated types stated as requirements here, in declaration order. Each entry
+    --- is its own identity, so a diamond deduplicates by requirement rather than by
+    --- name and two contracts choosing one name stay two requirements.
+    associatedRequirements: {AssociatedRequirement}?
+
+    --- Declared contract parents from `is`, in source order.
+    supertypes: {Type}?
+
+    --- The runtime test a `where` refinement named, as data. It is what `is` compiles
+    --- to for a declaration whose values need not have been stamped here, and for an
+    --- interface, which has no table to stamp at all. Its shape belongs to
+    --- `nupp.compiler.types.predicate`.
+    predicate: any
+
+    --- Member names this interface implements rather than only declaring, so a
+    --- declaration taking the contract takes the behavior with it.
+    defaults: {[string]: boolean}?
+
+    --- The interface each inherited default came from, so the generator knows which
+    --- table to reference it out of.
+    inheritedDefaults: {[string]: Nominal}?
+
+    --- Declared fields that carry affine values, in declaration order.
+    affineFields: {string}?
+
+    --- Borrowed field to the sibling field that roots it. These are declaration
+    --- relations, not structural members, and therefore do not participate in
+    --- ordinary subtype elimination.
+    fieldBorrowSources: {[string]: string}?
+
+    borrowedRootFields: {[string]: boolean}?
+
+    --- Fields visible only while checking the canonical declaring module.
+    privateFields: {[string]: boolean}?
+
+    --- A struct holding a vector, a mask, or another such struct: a value that
+    --- exists inside `@gpu` functions only, never in storage or in Lua.
+    nativeOnly: boolean?
+
+    --- Canonical module that may access private fields.
+    moduleName: string?
+
+    --- The module a hoisted declaration belongs to, known before its body is
+    --- installed. Overload members mint their names from it for a declaration
+    --- that `moduleName` does not yet name.
+    hoistedModule: string?
+
+    --- Canonical module allowed to declare implementations of this interface.
+    --- A sealed interface is nominal at conformance sites rather than structural.
+    sealedModule: string?
+
+    --- This interface changes conforming values into inherent affine owners.
+
+    --- The prelude interface whose declared `is` edge grants affine ownership.
+    intrinsicAffine: boolean?
+
+    intrinsicCopyable: boolean?
+
+    intrinsicAffineClaim: boolean?
+
+    --- Hoisted and bound, with its body not yet filled. Set only between a block's
+    --- hoisting and the declaration's own statement.
+    awaitingBody: boolean?
+
+    --- The single consuming method inherited as the inherent cleanup policy.
+    terminalMethod: string?
+
+    --- Cleanup carried by bare values of this declaration.
+    inherentCleanup: Cleanup?
+
+    --- Core managed-cell nominal whose payload argument includes its exact ownership.
+    managedCell: boolean?
+
+    --- Core checked-alias nominal.
+    managedAlias: boolean?
+
+    --- Element type of a record's array part, when it declared one.
+    arrayOf: Type?
+
+    --- Type arguments a generic application was instantiated with, and the declaration
+    --- every instantiation shares.
+    typeArgs: {Type}?
+
+    packArgs: {Pack}?
+
+    constArgs: {ConstTerm}?
+
+    origin: Type?
+
+    --- Declaration sites of the fields, for go-to-definition.
+    fieldDefs: any
+
+    writeFieldDefs: any
+
+    staticFieldDefs: any
+
+    staticWriteFieldDefs: any
+
+    --- The fields in declaration order, which is the order a struct's positional
+    --- construction fills them.
+    fieldOrder: {string}?
+
+    --- Explicit construction defaults, indexed by stored field name. Each entry wraps
+    --- its value so `nil` remains distinguishable from no default.
+    fieldDefaults: {[string]: any}?
+
+    --- The C name a cdef gave it.
+    cdefName: string?
+
+    --- The C tag namespace used by this nominal: `struct` or `union`.
+    cdefKind: string?
+
+    --- Stable identity of the checked C declaration that introduced this nominal.
+    cdefIdentity: string?
+
+    --- Parameters of a generic declaration, and what it has been instantiated as so
+    --- far.
+    typeParams: {Type}?
+
+    typeBounds: {Type}?
+
+    packParams: {PackVar}?
+
+    constParams: {ConstVar}?
+
+    paramKinds: {string}?
+
+    --- Declared defaults as written, indexed by parameter position. An application
+    --- that leaves a position out reads the node here in place of the argument, so a
+    --- const default reaches const evaluation and a type default the type path.
+    paramDefaults: {any}?
+
+    --- The declaration-scoped binder used by the `self` type.
+    selfType: Type?
+
+    --- Constructor call contracts and their source/runtime provenance, kept aligned in
+    --- declaration order. Each entry also carries the result policy introduced by
+    --- successful construction. Generic instantiation substitutes the signatures and
+    --- policy while preserving each entry's declaration and generated member index.
+    constructors: {Func}?
+
+    constructorEntries: {any}?
+
+    --- Overloaded method contracts and their body/runtime provenance, by source member
+    --- name. The visible member type is still an intersection; these entries retain the
+    --- slot and declaration that an interned type cannot carry.
+    methodEntries: {[string]: {any}}?
+
+    methodDispatchEntries: {[string]: {any}}?
+
+    overloadedMethods: {[string]: boolean}?
+
+    staticEntries: {[string]: {any}}?
+    overloadedStatics: {[string]: boolean}?
+
+    defaultEntries: {[string]: any}?
+
+    --- Where the declaration's runtime table lives, when that is not simply its name: a
+    --- qualified declaration hangs off the table it was attached to, and a nested one
+    --- off its owner's. `is` compares against it, and the generator stamps it.
+    runtimePath: string?
+
+    instantiations: any
+end
+
+--- Any type.
+export type Type = Prim
+    | Constrained
+    | Array
+    | Map
+    | Tuple
+    | Shape
+    | Union
+    | Intersection
+    | Ptr
+    | CArray
+    | Affine
+    | Borrowed
+    | Pinned
+    | SelfContained
+    | Const
+    | CType
+    | Func
+    | Literal
+    | TypeVar
+    | TypeHandle
+    | PackResult
+    | Neutral
+    | Metatable
+    | TypeObject
+    | Projection
+    | Nominal
+    | ProtocolThread
+    | GenericAlias
+
+--- A field of a structural shape. `type` is shorthand for `read = write = type`,
+--- an ordinary read-write property.
+export type Field = {
+    name: string,
+    type: Type?,
+    read: Type?,
+    write: Type?,
+    capability: string?
+}
+
+export type Indexer = {
+    readKey: Type?,
+    readValue: Type?,
+    writeKey: Type?,
+    writeValue: Type?
+}
+
+--- What a predicate function asserts: that its parameter at 1-based index `param` holds
+--- `type`. Carried on a function type and part of its interning key.
+export type Predicate = {
+    param: integer,
+    type: Type
+}
+
+--- Every structural type built so far, keyed by its canonical string.
+local arena: {[string]: Type} = {}
+
+local packArena: {[string]: Pack} = {}
+local packVarArena: {[string]: PackVar} = {}
+local capabilityArena: {[string]: Capability} = {}
+local capabilityIdentity = metatables.weak("k")
+local nextCapabilityIdentity: integer = 0
+local identityNamespace = ""
+local constArena: {[string]: ConstTerm} = {}
+
+local function flowIdentity(value: any): integer
+    if value == nil then
+        return 0
+    end
+    local found = capabilityIdentity[value]
+    if found then
+        return found
+    end
+    nextCapabilityIdentity = nextCapabilityIdentity + 1
+    capabilityIdentity[value] = nextCapabilityIdentity
+
+    return nextCapabilityIdentity
+end
+
+--- The serial an interned thing is known by.
+---
+--- An arena key still spells the structure, but it spells it with its parts' serials
+--- rather than with their keys, so a key is proportional to what it was built from
+--- rather than to the size of everything beneath it. Spelling it the other way made a
+--- key as long as the type was deep: checking one 791-line module built 527 MB of key
+--- bytes, and its longest single key ran to 132 KB.
+---
+--- Which means an `id` identifies and does not describe. Nothing may read structure
+--- back out of one, and nothing may keep one past the process that issued it: the
+--- number says only which thing this is, and only here. The build cache's structural
+--- digest is `typeFingerprint` in `nupp.tools.build.modules`, which is computed from
+--- the type itself and is the same in every process.
+local nextSerial: integer = 0
+
+local function serial(prefix: string): string
+    nextSerial = nextSerial + 1
+
+    return prefix .. identityNamespace .. nextSerial
+end
+
+--- Marks a serial carries, so the questions that used to be asked of a structural id
+--- can still be asked of a short one.
+---
+--- `hasTypevar` and `hasProjection` read their answer off the id rather than walking
+--- the
+--- type, and an id that spells nothing would answer no to both. So a type variable, a
+--- pack variable, a const variable and a projection each stamp a mark, and anything
+--- interned from a part that carries one carries it too. The question stays a search of
+--- a short string; what changed is that the string is a summary rather than the
+--- structure itself.
+---
+--- Adding a mark means adding it here and giving its constructor's key the same prefix.
+local MARK_TYPEVAR = "!t"
+
+local MARK_PACKVAR = "!p"
+local MARK_CONSTVAR = "!c"
+local MARK_PROJECTION = "!j"
+local MARKS = {MARK_TYPEVAR, MARK_PACKVAR, MARK_CONSTVAR, MARK_PROJECTION}
+
+--- The marks `key`'s parts carry, which is what the thing built from them inherits.
+local function inheritedMarks(key: string): string
+    -- Every mark begins with `!`, so a key without one carries none.
+    if not key:find("!", 1, true) then
+        return ""
+    end
+    local marks = ""
+    for _, mark in ipairs(MARKS) do
+        if key:find(mark, 1, true) then
+            marks = marks .. mark
+        end
+    end
+
+    return marks
+end
+
+local EMPTY: {any} = {}
+
+-- The first difference between two values a type is made of: numbers, strings and
+-- flags, where a missing one comes first.
+local function compareText(a: any, b: any): integer
+    if a == b then
+        return 0
+    end
+
+    local left, right = tostring(a), tostring(b)
+    if left == right then
+        -- The string "1" and the number 1.
+        left, right = type(a), type(b)
+    end
+
+    return left == right and 0 or left < right and -1 or 1
+end
+
+-- Pairs of parts one comparison found alike although they are not the same object, so
+-- a part many others share is compared once.
+local alike: {[string]: boolean}? = nil
+
+local comparePart: function(a: any, b: any): integer
+
+local function compareList(a: any, b: any): integer
+    local left, right = a or EMPTY, b or EMPTY
+    if left == right then
+        return 0
+    end
+    if #left ~= #right then
+        return #left < #right and -1 or 1
+    end
+    for j = 1, #left do
+        local x, y = left[j], right[j]
+        local order = type(x) == "table" and type(y) == "table" and comparePart(x, y) or compareText(x, y)
+        if order ~= 0 then
+            return order
+        end
+    end
+
+    return 0
+end
+
+-- What each tag is made of, in the order two of one tag are compared by: its texts,
+-- its parts, then its lists of either.
+local TEXTS: {
+    [string]: {string}
+} = {
+    literal = {"constant"},
+    nominal = {"name", "declarationKey"},
+    constrained = {"constraintKey", "label"},
+    typevar = {"name", "identity"},
+    packvar = {"name", "identity"},
+    constVar = {"name", "domain", "identity"},
+    constLiteral = {"domain", "value"},
+    constOp = {"operation"},
+    carray = {"count"},
+    array = {"fresh"},
+    map = {"readable"},
+    shape = {"closed", "fresh"},
+    affine = {"transferOnly"},
+    genericAlias = {"name"},
+    projection = {"name"},
+    neutral = {"op", "capability", "comptimeIdentity", "comptimeResultPack"},
+    func = {
+        "noreturn",
+        "noYield",
+        "noGc",
+        "sendable",
+        "unsafeCall",
+        "comptimeOnly",
+        "foreign",
+        "borrowsParam",
+        "borrowsResult",
+        "borrowsSelf",
+    },
+}
+local PARTS: {
+    [string]: {string}
+} = {
+    array = {"elem"},
+    map = {"key", "value", "writeKey", "writeValue"},
+    shape = {"indexReadKey", "indexReadValue", "indexWriteKey", "indexWriteValue"},
+    ptr = {"elem"},
+    carray = {"elem", "countTerm"},
+    affine = {"inner"},
+    borrowed = {"inner"},
+    selfcontained = {"inner"},
+    pinned = {"inner"},
+    const = {"inner"},
+    ctype = {"of"},
+    metatable = {"of"},
+    typeobject = {"of"},
+    projection = {"of"},
+    literal = {"base"},
+    constrained = {"base"},
+    typeHandle = {"bound"},
+    packResult = {"pack"},
+    protocolThread = {"startPack", "resumePack", "yieldPack", "returnPack"},
+    genericAlias = {"body"},
+    neutral = {"subject", "key", "binder", "keys", "value", "remap", "constTerm", "comptimeBound"},
+    func = {"paramPack", "retPack", "yieldPack", "resumePack"},
+}
+local LISTS: {
+    [string]: {string}
+} = {
+    array = {"elems"},
+    tuple = {"elems"},
+    union = {"members"},
+    intersection = {"members"},
+    nominal = {"typeArgs", "packArgs", "constArgs"},
+    pack = {"head", "modes", "names", "alternatives"},
+    constOp = {"operands"},
+    genericAlias = {"typeParams", "typeBounds", "packParams", "constParams", "paramKinds"},
+    neutral = {"templateParts"},
+    func = {
+        "rets",
+        "typeParams",
+        "typeBounds",
+        "packParams",
+        "constParams",
+        "paramKinds",
+        "paramModes",
+        "paramNames",
+        "borrowsParams",
+    },
+}
+
+-- What else a function says of itself, each a table of texts, numbers, flags and types.
+local DETAILS: {
+    string
+} = {"predicate", "equalities", "preservesResults", "explicitPreserves", "preservesPaths", "partitionResults", "ffiOut"}
+
+local function keysOf(value: any): {any}
+    local keys: {any} = {}
+    for key in pairs(value) do
+        keys[#keys + 1] = key
+    end
+    table.sort(keys, function(a: any, b: any): boolean
+        return compareText(a, b) < 0
+    end)
+
+    return keys
+end
+
+-- The first difference between two of a function's details.
+local function compareDetail(a: any, b: any): integer
+    if a == b then
+        return 0
+    elseif type(a) ~= "table" or type(b) ~= "table" then
+        return compareText(type(a) == "table" and "" or a, type(b) == "table" and "" or b)
+    elseif a.tag ~= nil and b.tag ~= nil then
+        return comparePart(a, b)
+    end
+    local left, right = keysOf(a), keysOf(b)
+    if #left ~= #right then
+        return #left < #right and -1 or 1
+    end
+    for j, key in ipairs(left) do
+        local order = compareText(key, right[j])
+        if order == 0 then
+            order = compareDetail(a[key], b[key])
+        end
+        if order ~= 0 then
+            return order
+        end
+    end
+
+    return 0
+end
+
+-- The first difference between two cleanups. One an open const parameter names has the
+-- parameter's id in its own, which says when it was built.
+local function compareCleanup(a: Cleanup?, b: Cleanup?): integer
+    if a == nil or b == nil then
+        return a == b and 0 or a == nil and -1 or 1
+    end
+    local order = compareText(a.kind, b.kind)
+    if order == 0 and a.constTerm ~= nil and b.constTerm ~= nil then
+        return comparePart(a.constTerm, b.constTerm)
+    elseif order == 0 then
+        order = compareText(a.field, b.field)
+    end
+    if order == 0 and (a.cleanup ~= nil or b.cleanup ~= nil) then
+        return compareCleanup(a.cleanup, b.cleanup)
+    end
+
+    return order == 0 and compareText(a.id, b.id) or order
+end
+
+-- The first difference in what the owners of two types owe.
+local function compareObligation(a: Obligation?, b: Obligation?): integer
+    if a == nil or b == nil then
+        return a == b and 0 or a == nil and -1 or 1
+    end
+    local order = compareText(a.kind, b.kind)
+    if order == 0 then
+        order = compareText(a.component, b.component)
+    end
+    if order == 0 then
+        order = compareCleanup(a.cleanup, b.cleanup)
+    end
+    local left, right = a.children or {}, b.children or {}
+    if order == 0 and #left ~= #right then
+        order = #left < #right and -1 or 1
+    end
+    for j = 1, order == 0 and #left or 0 do
+        order = compareObligation(left[j], right[j])
+        if order ~= 0 then
+            break
+        end
+    end
+
+    return order
+end
+
+-- The first difference between two types, packs or const terms, or 0 when they are
+-- alike in everything looked at. Interning makes parts that are the same the same
+-- object, so this follows one difference down and never writes a type out: a type
+-- that shares its parts can be exponentially longer written than it is held.
+comparePart = function(a: any, b: any): integer
+    if a == b then
+        return 0
+    end
+    if a == nil or b == nil then
+        return a == nil and -1 or 1
+    end
+    if a.tag ~= b.tag then
+        return a.tag < b.tag and -1 or 1
+    end
+    local pair = a.id .. "|" .. b.id
+    if alike and alike[pair] then
+        return 0
+    end
+    for _, name in ipairs(TEXTS[a.tag] or EMPTY) do
+        local order = compareText(a[name], b[name])
+        if order ~= 0 then
+            return order
+        end
+    end
+    if a.tag == "shape" then
+        if #a.fields ~= #b.fields then
+            return #a.fields < #b.fields and -1 or 1
+        end
+        for j, field in ipairs(a.fields) do
+            local other = b.fields[j]
+            local order = compareText(field.name, other.name)
+            if order == 0 then
+                order = comparePart(field.read, other.read)
+            end
+            if order == 0 then
+                order = comparePart(field.write, other.write)
+            end
+            if order ~= 0 then
+                return order
+            end
+        end
+    elseif a.tag == "pack" and a.tail ~= b.tail then
+        local left, right = a.tail or EMPTY, b.tail or EMPTY
+        local order = compareText(left.kind, right.kind)
+        if order == 0 then
+            order = compareText(left.mode, right.mode)
+        end
+        if order == 0 then
+            order = comparePart(left.type, right.type)
+        end
+        if order == 0 then
+            order = comparePart(left.var, right.var)
+        end
+        if order ~= 0 then
+            return order
+        end
+    end
+    for _, name in ipairs(PARTS[a.tag] or EMPTY) do
+        local order = comparePart(a[name], b[name])
+        if order ~= 0 then
+            return order
+        end
+    end
+    for _, name in ipairs(LISTS[a.tag] or EMPTY) do
+        local order = compareList(a[name], b[name])
+        if order ~= 0 then
+            return order
+        end
+    end
+    if a.tag == "func" then
+        for _, name in ipairs(DETAILS) do
+            local order = compareDetail(a[name], b[name])
+            if order ~= 0 then
+                return order
+            end
+        end
+    elseif a.tag == "affine" then
+        local order: integer = #a.cleanups - #b.cleanups
+        for j = 1, order == 0 and #a.cleanups or 0 do
+            order = compareCleanup(a.cleanups[j], b.cleanups[j])
+            if order ~= 0 then
+                break
+            end
+        end
+        if order == 0 then
+            order = compareObligation(a.obligation, b.obligation)
+        end
+        if order ~= 0 then
+            return order
+        end
+    end
+    local known: {[string]: boolean} = alike or {}
+    alike = known
+    known[pair] = true
+
+    return 0
+end
+
+--- Orders the members of a union or an intersection.
+---
+--- Canonical order is what makes `string | integer` and `integer | string` the same
+--- interned type, and it is also the order the type renders in, so it has to be a
+--- property of the members rather than of this process. Serials are not: they say when
+--- a type was built, so ordering by one would render a union differently depending on
+--- what the compiler happened to construct first.
+---
+--- Tag first, which for a primitive is its name and for everything else groups by
+--- constructor -- the same first-level order the old structural ids gave, since those
+--- began with the constructor too. Then what each is made of, a leaf's spelling and a
+--- nominal's name first. Then the serial, so that two members that are alike this far
+--- still have some total order to fall into.
+local function canonicalOrder(a: Type, b: Type): boolean
+    if a.tag ~= b.tag then
+        return a.tag < b.tag
+    end
+    alike = nil
+    local order = comparePart(a, b)
+    if order ~= 0 then
+        return order < 0
+    end
+
+    return a.id < b.id
+end
+
+--- Orders the alternatives of a pack union the same way: by what they are made of. An
+--- id says when a pack was built, so another session would write another interface.
+local function packOrder(a: Pack, b: Pack): boolean
+    alike = nil
+    local order = comparePart(a, b)
+    if order ~= 0 then
+        return order < 0
+    end
+
+    return a.id < b.id
+end
+
+--- Records `made` under `key` and gives it an id, unless the key is already taken.
+---
+--- @param key the canonical key; identical structure gives identical keys
+--- @param made the type to keep when the key is not there yet
+local function intern(key: string, made: Type): Type
+    local found = arena[key]
+    if found then
+        return found
+    end
+    made.id = inheritedMarks(key) .. serial("t")
+    arena[key] = made
+
+    return made
+end
+
+--- The type already interned under `key`, if there is one.
+---
+--- Every constructor asks this first and returns early, so the type it would build is
+--- built only on a miss. Almost every call is a hit: checking one 791-line module
+--- interned 1,335,624 times and hit 1,317,356 of those.
+---
+--- The early return is what the shape is for, and it is not only about the wasted
+--- work. `intern` took a closure once, and a constructor that mentions one anywhere in
+--- its body is a constructor LuaJIT will not record: building it is `FNEW` and leaving
+--- its scope is `UCLO`, both NYI, and the abort throws away the whole trace whether or
+--- not the branch that builds the closure was taken. Type construction is on every hot
+--- path in the checker, so those aborts were 27% of the ones a cold self-build
+--- recorded. Keep this file's constructors closure-free.
+local function internedType(key: string): Type?
+    return arena[key]
+end
+
+--- A primitive type, interned under its own tag.
+local function prim(tag: PrimTag): Type
+    local existing = internedType(tag)
+    if existing then
+        return existing
+    end
+
+    return intern(tag, Prim(tag = tag))
+end
+
+export const any = prim("any")
+-- The top type: every value fits it, but (unlike `any`) it does not fit anywhere else
+-- without narrowing or an explicit `as`. `any` is the gradual opt-out; `unknown` is the
+-- sound one, for genuinely untyped input such as a JSON decode.
+export const unknown = prim("unknown")
+-- The bottom type: uninhabited, so it fits anywhere any type is wanted, and nothing but
+-- itself fits it. It is what a function that never returns returns.
+export const never = prim("never")
+-- The member that says a union may grow. Nothing inhabits it and it fits nowhere but
+-- itself, so a union carrying it can never be shown to be covered: a switch over one
+-- keeps needing its `else`, and the union does not fit the closed union of the members
+-- actually written. `types.nonexhaustive()` is the only way to obtain it, since no
+-- name resolves to it.
+export const open = prim("open")
+export const nil_ = prim("nil")
+export const boolean = prim("boolean")
+local stringType = prim("string")
+export const number = prim("number") -- integer or binary64 float
+export const integer = prim("int64") -- signed 64-bit integer
+export const table_ = prim("table") -- any table shape
+export const thread = prim("thread")
+export const userdata = prim("userdata")
+
+-- cdata numeric tower (reified milestones give these real semantics; for checking they
+-- are numeric subtypes).
+export const float = prim("float64")
+export const float64 = float
+export const float32 = prim("float32")
+-- Every cdata value: what a dynamically-typed FFI operation yields, so leaving the
+-- typed path is visible rather than silent.
+export const cdata = prim("cdata")
+-- C-boundary types: cstring is "const char *" (Lua strings convert on the way in; use
+-- ffi.string coming back), voidptr is an opaque "void *".
+export const cstring = prim("cstring")
+export const voidptr = prim("voidptr")
+-- written out rather than looped, so each tag keeps its literal type
+export const int8 = prim("int8")
+export const int16 = prim("int16")
+export const int32 = prim("int32")
+export const int64 = integer
+export const uint8 = prim("uint8")
+export const uint16 = prim("uint16")
+export const uint32 = prim("uint32")
+export const uint64 = prim("uint64")
+-- Compiler-only handles admitted only while checking and evaluating `@comptime
+-- function` functions. They have no runtime value or code-generation representation.
+export const type_ = prim("type")
+export const typepack = prim("typepack")
+export const functionConst = prim("functionconst")
+
+-- The structures `table` is gradual toward, which is what makes it redundant beside one
+-- in a union. Kept in step with the pair of gradual rules in `relations.isA`.
+local TABLE_SHAPED: {
+    [string]: boolean
+} = {array = true, map = true, tuple = true, shape = true, metatable = true, typeobject = true, nominal = true,}
+
+--- Name to type, for resolving an annotation that names a builtin.
+export const builtins: {
+    [string]: Type
+} = {
+    any = any,
+    unknown = unknown,
+    never = never,
+    boolean = boolean,
+    string = stringType,
+    number = number,
+    integer = integer,
+    table = table_,
+    thread = thread,
+    userdata = userdata,
+    float = float,
+    float64 = float64,
+    float32 = float32,
+    int8 = int8,
+    int16 = int16,
+    int32 = int32,
+    int64 = int64,
+    uint8 = uint8,
+    uint16 = uint16,
+    uint32 = uint32,
+    uint64 = uint64,
+    cstring = cstring,
+    voidptr = voidptr,
+    cdata = cdata,
+    type = type_,
+    typepack = typepack,
+    ["nil"] = nil_,
+}
+
+---------------------------------------------------------------------------
+-- Structural constructors
+---------------------------------------------------------------------------
+
+--- A Lua array of `elem`: one-based and dense, unlike the C array a reified struct
+--- uses.
+---
+--- @param elems the type at each position of a positional literal, which marks the
+--- array fresh
+export function array(elem: Type, elems: {Type}?, fresh: boolean?): Type
+    local internKey = "{" .. elem.id .. "}"
+    if elems then
+        local ids: {string} = {}
+        for j, e in ipairs(elems) do
+            ids[j] = e.id
+        end
+        internKey = internKey .. "!fresh(" .. table.concat(ids, ",") .. ")"
+    elseif fresh then
+        internKey = internKey .. "!fresh"
+    end
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(internKey, Array(tag = "array", elem = elem, fresh = (elems or fresh) and true or nil, elems = elems))
+end
+
+--- A table from `key` to `value`. Reading one yields an optional, since an absent key
+--- is the normal case for a map.
+export function map(key: Type, value: Type): Type
+    return constructors.indexer(key, value, key, value)
+end
+
+--- An indexer with independently granted read and write capabilities.
+function constructors.indexer(readKey: Type?, readValue: Type?, writeKey: Type?, writeValue: Type?): Type
+    local key = readKey or writeKey or never
+    local value = readValue or writeValue or never
+    local id = "index(" .. (
+        readKey and readKey.id or "-"
+    ) .. ":" .. (
+        readValue and readValue.id or "-"
+    ) .. "," .. (writeKey and writeKey.id or "-") .. ":" .. (writeValue and writeValue.id or "-") .. ")"
+
+    local existing = internedType(id)
+    if existing then
+        return existing
+    end
+
+    return intern(
+        id,
+        Map(
+            tag = "map",
+            key = key,
+            value = value,
+            readable = readValue ~= nil,
+            writeKey = writeKey,
+            writeValue = writeValue
+        )
+    )
+end
+
+--- A fixed sequence of types, one per position.
+export function tuple(elems: {Type}): Type
+    local ids: {string} = {}
+    for j, e in ipairs(elems) do
+        ids[j] = e.id
+    end
+
+    local internKey = "tuple(" .. table.concat(ids, ",") .. ")"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(internKey, Tuple(tag = "tuple", elems = elems))
+end
+
+--- A structural shape: a table known by the fields it has.
+---
+--- Fields are sorted by name, so the same shape written two ways interns to one type.
+---
+--- @param fields the fields, in any order
+--- @param closed whether the value carries no member beyond these
+export function shape(fields: {Field}, indexer: Indexer?, fresh: boolean?, closed: boolean?): Type
+    local sorted: {Field} = {}
+    for j, f in ipairs(fields) do
+        sorted[j] = f
+    end
+    table.sort(sorted, function(a, b)
+        return a.name < b.name
+    end)
+    local parts: {string} = {}
+    local byname: {[string]: Type} = {}
+    local writeByname: {[string]: Type} = {}
+    for _, f in ipairs(sorted) do
+        local read = f.read
+        local write = f.write
+        if f.type then
+            if f.capability == "read" then
+                read = f.type
+            elseif f.capability == "write" then
+                write = f.type
+            else
+                read, write = f.type, f.type
+            end
+        end
+        f.read, f.write = read, write
+        parts[#parts + 1] = f.name .. ":r=" .. (read and read.id or "-") .. ":w=" .. (write and write.id or "-")
+        if read then
+            byname[f.name] = read
+        end
+        if write then
+            writeByname[f.name] = write
+        end
+    end
+    local irk = indexer and indexer.readKey or nil
+    local irv = indexer and indexer.readValue or nil
+    local iwk = indexer and indexer.writeKey or nil
+    local iwv = indexer and indexer.writeValue or nil
+    parts[
+        #parts + 1
+    ] = "[r=" .. (
+        irk and irk.id or "-"
+    ) .. ":" .. (irv and irv.id or "-") .. ":w=" .. (iwk and iwk.id or "-") .. ":" .. (iwv and iwv.id or "-") .. "]"
+    local key = "shape(" .. table.concat(
+        parts,
+        ","
+    ) .. ")" .. (fresh and "!fresh" or "") .. (closed and "!closed" or "")
+
+    local existing = internedType(key)
+    if existing then
+        return existing
+    end
+
+    return intern(
+        key,
+        Shape(
+            tag = "shape",
+            fields = sorted,
+            byname = byname,
+            writeByname = writeByname,
+            indexReadKey = irk,
+            indexReadValue = irv,
+            indexWriteKey = iwk,
+            indexWriteValue = iwv,
+            fresh = fresh or nil,
+            closed = closed or nil
+        )
+    )
+end
+
+--- What `type()` returns for a primitive, or nothing for a type Lua's `type`
+--- cannot decide. The sized numerics all answer `number`, which is why this is
+--- the base membership test and not the whole answer for one of them.
+---
+--- An alias is transparent, so the caller asks the resolved type rather than the
+--- spelling: `local type Count = integer` resolves to the interned `integer` and is
+--- testable for exactly the reason `integer` is.
+local LUA_TYPE_NAME: {
+    [string]: string
+} = {
+    string = "string",
+    number = "number",
+    boolean = "boolean",
+    table = "table",
+    thread = "thread",
+    userdata = "userdata",
+    integer = "number",
+    float32 = "number",
+    float64 = "number",
+    int8 = "number",
+    int16 = "number",
+    int32 = "number",
+    int64 = "number",
+    uint8 = "number",
+    uint16 = "number",
+    uint32 = "number",
+    uint64 = "number",
+}
+
+export function luaTypeName(t: Type?): string?
+    if not t then
+        return nil
+    end
+    return LUA_TYPE_NAME[t.tag]
+end
+
+--- Once a literal is stored, neither it nor a nested literal is a new allocation
+--- at a later use. Clear their contextual conversion privilege together, so reading
+--- an inner array cannot widen a writable alias to an already stored value.
+export function settled(t: Type): Type
+    if t.tag == "array" and t.fresh then
+        return array(settled(t.elem))
+    elseif t.tag == "union" then
+        local members, changed = {}, false
+        for j, member in ipairs(t.members) do
+            members[j] = settled(member)
+            changed = changed or members[j] ~= member
+        end
+        return changed and constructors.union(members) or t
+    end
+    if t.tag ~= "shape" or not t.fresh then
+        return t
+    end
+    local fields: {Field} = {}
+    for j, f in ipairs(t.fields) do
+        fields[
+            j
+        ] = {name = f.name, read = f.read and settled(f.read) or nil, write = f.write and settled(f.write) or nil,}
+    end
+
+    return shape(fields, {
+        readKey = t.indexReadKey,
+        readValue = t.indexReadValue and settled(t.indexReadValue) or nil,
+        writeKey = t.indexWriteKey,
+        writeValue = t.indexWriteValue and settled(t.indexWriteValue) or nil,
+    })
+end
+
+--- Adds `t` to a union under construction, flattening nested unions and merging two
+--- functions that differ only in their labels.
+---
+--- The three tables it works on are arguments rather than upvalues, and this sits
+--- beside
+--- `types.union` rather than inside it, because a closure in a constructor costs the
+--- whole trace through it. See `internedType`.
+local function pushUnionMember(t: Type, seen: {[Type]: boolean}, flat: {Type}, functionByContract: {[string]: integer})
+    if t.tag == "union" then
+        for _, m in ipairs(t.members) do
+            pushUnionMember(m, seen, flat, functionByContract)
+        end
+    elseif t == never then
+        -- `never` has no values, so a union gains nothing from it: `x or error(...)`
+        -- is the type of `x`.
+        return
+    elseif t.tag == "func" and functionByContract[t.unlabeledId] then
+        local at = functionByContract[t.unlabeledId] as integer
+        local prior = flat[at] as Func
+        if prior ~= t then
+            -- A value selected from differently labeled functions can still be
+            -- called positionally, but no label is guaranteed by both branches. A
+            -- guarantee neither branch promised alone is not promised by the choice
+            -- between them, so sendability survives only when both readings carried it.
+            local sendable = prior.sendable and (t as Func).sendable or nil
+            local merged = constructors.funcWith(prior, {paramNames = false, sendable = sendable or false})
+            seen[prior] = nil
+            seen[merged] = true
+            flat[at] = merged
+        end
+    elseif not seen[t] then
+        seen[t] = true
+        flat[#flat + 1] = t
+        if t.tag == "func" then
+            functionByContract[t.unlabeledId] = #flat
+        end
+    end
+end
+
+--- A union of types.
+---
+--- Nested unions flatten, duplicates drop by identity, and members sort by id, so any
+--- way of writing the same union reaches one type. `never` contributes nothing, a
+--- single surviving member is returned unwrapped and none at all is `never`, `any`
+--- swallows the rest, and `table` drops beside a structure it is already gradual
+--- toward.
+local function unionOf(members: {Type}): Type
+    local seen: {[Type]: boolean} = {}
+    local flat: {Type} = {}
+    local functionByContract: {[string]: integer} = {}
+
+    for _, m in ipairs(members) do
+        pushUnionMember(m, seen, flat, functionByContract)
+    end
+    if #flat == 0 then
+        return never
+    end
+    if #flat == 1 then
+        return flat[1]
+    end
+    if #flat == 2 then
+        local other = flat[1] == nil_ and flat[2] or flat[2] == nil_ and flat[1] or nil
+        if other and other.tag == "selfcontained" then
+            return constructors.optional(other)
+        end
+    end
+    -- any swallows the union entirely
+    for _, m in ipairs(flat) do
+        if m == any then
+            return any
+        end
+    end
+    -- `table` is gradual toward every table-shaped type, so beside one it says nothing
+    -- that member does not already say, while leaving a union no field can be read
+    -- from. `x = x or {}` on a declared shape is the idiom that reaches here: the empty
+    -- literal is `table`, and without this the write hands the variable back a type its
+    -- own fields are missing from.
+    local structured = false
+    for _, m in ipairs(flat) do
+        if TABLE_SHAPED[m.tag] then
+            structured = true
+        end
+    end
+    if structured then
+        local kept: {Type} = {}
+        for _, m in ipairs(flat) do
+            if m ~= table_ then
+                kept[#kept + 1] = m
+            end
+        end
+        flat = kept
+        if #flat == 1 then
+            return flat[1]
+        end
+    end
+    table.sort(flat, canonicalOrder)
+    local ids: {string} = {}
+    for j, m in ipairs(flat) do
+        ids[j] = m.id
+    end
+
+    local internKey = "union(" .. table.concat(ids, "|") .. ")"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    local hasNil = false
+    for _, m in ipairs(flat) do
+        if m == nil_ then
+            hasNil = true
+        end
+    end
+
+    return intern(internKey, Union(tag = "union", members = flat, hasNil = hasNil))
+end
+
+--- Unions of two members already built, by the members in the order they were given.
+---
+--- Most unions are two members, and most of those are something or nil, asked for over
+--- and over. What a union of two is depends only on their identities, ids and names,
+--- none of which change once a type exists, and on the arena, which only grows, so the
+--- same two give the same union for the life of the process.
+local unionPairs: {[Type]: {[Type]: Type}} = metatables.weak("k") as {[Type]: {[Type]: Type}}
+
+function constructors.union(members: {Type}): Type
+    if #members ~= 2 then
+        return unionOf(members)
+    end
+    local first, second = members[1], members[2]
+    if not first or not second then
+        return unionOf(members)
+    end
+    local known = unionPairs[first]
+    local cached = known and known[second]
+    if cached then
+        return cached
+    end
+    local made = unionOf(members)
+    if not known then
+        known = metatables.weak("k") as {[Type]: Type}
+        unionPairs[first] = known
+    end
+    known[second] = made
+
+    return made
+end
+
+export const union = constructors.union
+
+--- Adds `t` to an intersection under construction, flattening nested intersections.
+---
+--- `never` annihilates what came before, and does it by emptying the two tables rather
+--- than replacing them: they are arguments here, for the reason `pushUnionMember`
+--- gives,
+--- so the caller keeps whichever tables it passed.
+local function pushIntersectionMember(t: Type, seen: {[Type]: boolean}, flat: {Type})
+    if t == any then
+        seen[any] = true
+    elseif t == never then
+        for index = #flat, 1, -1 do
+            flat[index] = nil
+        end
+        for member in pairs(seen) do
+            seen[member] = nil
+        end
+        flat[1] = never
+        seen[never] = true
+    elseif t.tag == "intersection" then
+        for _, m in ipairs(t.members) do
+            pushIntersectionMember(m, seen, flat)
+        end
+    elseif t ~= unknown and not seen[t] and not seen[never] then
+        seen[t] = true
+        flat[#flat + 1] = t
+    end
+end
+
+--- An intersection of types.
+---
+--- Nested intersections flatten, duplicates drop by identity, and members sort by id.
+--- `never` annihilates the intersection; `unknown` and gradual `any` add no contract.
+--- An intersection nothing else survives is `any` when a member was `any`, so a
+--- gradual field stays gradual through the merge, and `unknown` otherwise.
+export function intersection(members: {Type}): Type
+    local seen: {[Type]: boolean} = {}
+    local flat: {Type} = {}
+
+    for _, m in ipairs(members) do
+        pushIntersectionMember(m, seen, flat)
+    end
+    if #flat == 0 then
+        if seen[any] then
+            return any
+        end
+        return unknown
+    end
+    if #flat == 1 then
+        return flat[1]
+    end
+    table.sort(flat, canonicalOrder)
+    local ids: {string} = {}
+    for j, m in ipairs(flat) do
+        ids[j] = m.id
+    end
+
+    local internKey = "intersection(" .. table.concat(ids, "&") .. ")"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(internKey, Intersection(tag = "intersection", members = flat))
+end
+
+--- `t` or nil: what an annotation writes `T?`.
+function constructors.optional(t: Type): Type
+    if t.tag == "selfcontained" then
+        return constructors.selfContained(constructors.optional(t.inner))
+    end
+    if t.tag == "affine" and #(t.cleanups or {}) > 0 then
+        local payload = constructors.union({constructors.unwrapOwnership(t), nil_})
+        return constructors.withOwnershipPayload(t, payload, {})
+    end
+
+    return constructors.union({t, nil_})
+end
+
+export const optional = constructors.optional
+
+--- A pointer to `t`. Non-null unless wrapped in an optional.
+export function ptr(t: Type): Type
+    local internKey = t.id .. "*"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(internKey, Ptr(tag = "ptr", elem = t))
+end
+
+--- A free cleanup binding resolved in its declaring module.
+export function functionCleanup(key: string, name: string, functionType: Type?): Cleanup
+    return Cleanup(
+        id = "function:" .. key,
+        kind = "function",
+        key = key,
+        name = name,
+        functionType = functionType,
+        constTerm = constructors.constLiteral("function", key)
+    )
+end
+
+--- A free cleanup represented by the same const-function term a generic type carries.
+export function constFunctionCleanup(term: ConstTerm, name: string?, functionType: Type?): Cleanup
+    local key = term.tag == "constLiteral" and term.domain == "function" and term.value as string or nil
+    return Cleanup(
+        id = key and "function:" .. key or "functionconst:" .. term.id,
+        kind = "function",
+        key = key,
+        name = name or key and (key:match("#(.*)$") or key) or constructors.tostringConst(term),
+        functionType = functionType,
+        constTerm = term
+    )
+end
+
+--- The generated terminal for a closure that owns captured affine values.
+export function closureCleanup(): Cleanup
+    return Cleanup(id = "generated:closure", kind = "closure")
+end
+
+--- A terminal reached through the owned value itself.
+export function methodCleanup(name: string): Cleanup
+    return Cleanup(id = "method:" .. name, kind = "method", name = name)
+end
+
+--- A cleanup applied to one affine field of an owning record.
+export function fieldCleanup(field: string, cleanup: Cleanup): Cleanup
+    return Cleanup(id = "field:" .. field .. ":" .. cleanup.id, kind = "field", field = field, cleanup = cleanup)
+end
+
+--- Dropping a pinned field's strong Lua anchor needs no call.
+export function dropFieldCleanup(field: string): Cleanup
+    return Cleanup(id = "dropfield:" .. field, kind = "dropfield", field = field)
+end
+
+--- Ownership qualifiers exist only in the static model. Both erase to the wrapped
+--- value, but owned values are affine and borrowed values may not escape their lexical
+--- owner. An empty cleanup list carries no cleanup, and `opaque` says that is what the
+--- author asked for rather than what resolution was left with -- a distinction a
+--- producer's result is held to, and one the interning key has to carry or the two
+--- would be one type.
+local function obligationId(obligation: Obligation?): string
+    if not obligation then
+        return "none"
+    end
+    if obligation.kind == "cleanup" then
+        return "cleanup(" .. (
+            obligation.cleanup and obligation.cleanup.id or "?"
+        ) .. ")@" .. (obligation.component or "")
+    elseif obligation.kind == "transfer-only" then
+        return "transfer@" .. (obligation.component or "")
+    elseif obligation.kind ~= "aggregate" then
+        return "none"
+    end
+    local children = {}
+    for j, child in ipairs(obligation.children or {}) do
+        children[j] = obligationId(child)
+    end
+
+    return "aggregate(" .. table.concat(children, ",") .. ")@" .. (obligation.component or "")
+end
+
+export function cleanupObligation(cleanup: Cleanup, component: string?): Obligation
+    return Obligation(kind = "cleanup", cleanup = cleanup, component = component)
+end
+
+export function transferObligation(component: string?): Obligation
+    return Obligation(kind = "transfer-only", component = component)
+end
+
+export function aggregateObligation(children: {Obligation}, component: string?): Obligation
+    return Obligation(kind = "aggregate", children = children, component = component)
+end
+
+local function obligationFrom(cleanups: {Cleanup}, transferOnly: boolean?): Obligation
+    local children = {}
+    for _, cleanup in ipairs(cleanups) do
+        children[#children + 1] = cleanupObligation(cleanup, cleanup.field)
+    end
+    if transferOnly or #children == 0 then
+        children[#children + 1] = transferObligation()
+    end
+    if #children == 1 and not children[1].component then
+        return children[1]
+    end
+
+    return aggregateObligation(children)
+end
+
+function constructors.selfContained(t: Type): Type
+    if t.tag == "const" and t.inner.tag == "affine" then
+        local owner = t.inner as Affine
+        t = constructors.affine(constructors.constOf(owner.inner), owner.cleanups, owner.transferOnly, owner.obligation)
+    end
+    if t == never then
+        return t
+    end
+    if t.tag == "selfcontained" then
+        return t
+    end
+    local key = "selfcontained(" .. t.id .. ")"
+
+    return internedType(key) or intern(key, SelfContained(tag = "selfcontained", inner = t))
+end
+
+export const selfContained = constructors.selfContained
+
+export function requiresSelfContained(t: Type): boolean
+    if t.tag == "selfcontained" then
+        return true
+    elseif t.tag == "affine" or t.tag == "const" or t.tag == "borrowed" or t.tag == "pinned" then
+        return requiresSelfContained(t.inner)
+    end
+
+    return false
+end
+
+export function withoutSelfContained(t: Type): Type
+    if not requiresSelfContained(t) then
+        return t
+    end
+    if t.tag == "selfcontained" then
+        return withoutSelfContained(t.inner)
+    elseif t.tag == "affine" then
+        return constructors.affine(withoutSelfContained(t.inner), t.cleanups, t.transferOnly, t.obligation)
+    elseif t.tag == "const" then
+        return constructors.constOf(withoutSelfContained(t.inner))
+    elseif t.tag == "borrowed" then
+        return constructors.borrowed(withoutSelfContained(t.inner))
+    elseif t.tag == "pinned" then
+        return constructors.pinned(withoutSelfContained(t.inner))
+    end
+
+    return t
+end
+
+-- Whether erasing this value's type could hide a callable input requirement.
+export function hasSelfContainedInput(t: Type, seen: {[Type]: boolean}?): boolean
+    seen = seen or {}
+    if seen[t] then
+        return false
+    end
+    seen[t] = true
+    if t.tag == "func" then
+        for _, parameter in ipairs(t.params) do
+            if requiresSelfContained(parameter) or hasSelfContainedInput(parameter, seen) then
+                return true
+            end
+        end
+        for _, result in ipairs(t.rets) do
+            if hasSelfContainedInput(result, seen) then
+                return true
+            end
+        end
+    elseif t.tag == "selfcontained"
+        or t.tag == "affine"
+        or t.tag == "borrowed"
+        or t.tag == "pinned"
+        or t.tag == "const"
+    then
+        return hasSelfContainedInput(t.inner, seen)
+    elseif t.tag == "union" or t.tag == "intersection" then
+        for _, member in ipairs(t.members) do
+            if hasSelfContainedInput(member, seen) then
+                return true
+            end
+        end
+    elseif t.tag == "shape" or t.tag == "nominal" then
+        for _, member in pairs(t.byname or {}) do
+            if hasSelfContainedInput(member, seen) then
+                return true
+            end
+        end
+    elseif t.tag == "array" then
+        return hasSelfContainedInput(t.elem, seen)
+    elseif t.tag == "map" then
+        return hasSelfContainedInput(t.value, seen)
+    elseif t.tag == "tuple" then
+        for _, member in ipairs(t.elems) do
+            if hasSelfContainedInput(member, seen) then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+function constructors.affine(t: Type, cleanups: {Cleanup}?, transferOnly: boolean?, obligation: Obligation?): Type
+    if t.tag == "selfcontained" then
+        return constructors.selfContained(constructors.affine(t.inner, cleanups, transferOnly, obligation))
+    end
+    local list: {Cleanup} = {}
+    local ids = {}
+    for j, cleanup in ipairs(cleanups or {}) do
+        list[j] = cleanup
+        ids[j] = cleanup.id
+    end
+
+    obligation = obligation or obligationFrom(list, transferOnly)
+    if t.tag == "affine" and obligationId(t.obligation) == obligationId(obligation) then
+        return t
+    end
+    local internKey = "affine(" .. table.concat(
+        ids,
+        ","
+    ) .. ":" .. t.id .. (transferOnly and ":transfer" or "") .. ":" .. obligationId(obligation) .. ")"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(
+        internKey,
+        Affine(tag = "affine", inner = t, cleanups = list, transferOnly = transferOnly == true, obligation = obligation)
+    )
+end
+
+export const affine = constructors.affine
+
+--- Applies the ownership policy declared by an Affine claim, if any.
+export function inherentOwner(t: Type): Type
+    if t.tag == "selfcontained" then
+        return constructors.selfContained(inherentOwner(t.inner))
+    end
+    local raw = constructors.unwrapOwnership(t)
+    local representation = raw
+    if representation.tag == "typevar" then
+        local seen = {}
+        while representation.tag == "typevar" and representation.bound and not seen[representation] do
+            seen[representation] = true
+            representation = constructors.unwrapOwnership(representation.bound)
+        end
+    end
+    local nominal = representation.tag == "nominal" and representation as Nominal or nil
+    if not nominal and raw.tag == "union" and raw.hasNil then
+        for _, member in ipairs(raw.members) do
+            if member ~= nil_ then
+                if nominal or member.tag ~= "nominal" then
+                    nominal = nil
+                    break
+                end
+                nominal = member as Nominal
+            end
+        end
+    end
+    -- The declaration's self binder is its receiver representation. Its method
+    -- mode supplies ownership; an ordinary bounded parameter denotes a value.
+    if nominal and nominal.selfType == raw then
+        return t
+    end
+    local cleanup = nominal and nominal.inherentCleanup or nil
+    if cleanup then
+        return constructors.affine(raw, {cleanup})
+    end
+    if raw.tag == "typevar" then
+        return t
+    end
+    if nominal and nominal.affineFields and #nominal.affineFields > 0 then
+        local cleanups, obligations, transferOnly = {}, {}, false
+        for j = #nominal.affineFields, 1, -1 do
+            local name = nominal.affineFields[j]
+            local field = nominal.byname[name]
+            local capability = field and constructors.capability(field) or nil
+            if capability and capability.obligation then
+                transferOnly = transferOnly or constructors.capabilityTransferOnly(capability)
+                obligations[#obligations + 1] = aggregateObligation({capability.obligation}, name)
+                for _, cleanupForField in ipairs(constructors.capabilityCleanups(capability)) do
+                    cleanups[#cleanups + 1] = fieldCleanup(name, cleanupForField)
+                end
+            end
+        end
+        if #obligations > 0 then
+            return constructors.affine(raw, cleanups, transferOnly, aggregateObligation(obligations))
+        end
+    end
+
+    return t
+end
+
+export function obligationFor(t: Type): Obligation?
+    if t.tag == "selfcontained" then
+        return obligationFor(t.inner)
+    end
+    return t.tag == "affine" and t.obligation or nil
+end
+
+function constructors.borrowed(t: Type): Type
+    local internKey = "borrowed(" .. t.id .. ")"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(internKey, Borrowed(tag = "borrowed", inner = t))
+end
+
+export const borrowed = constructors.borrowed
+
+-- A pinned pointer is paired with a strong Lua anchor at runtime. It may be handed to C
+-- functions declared `retains`; the handle itself remains affine so the checker can
+-- account for every outstanding retained reference.
+function constructors.pinned(t: Type): Type
+    local internKey = "pinned(" .. t.id .. ")"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(internKey, Pinned(tag = "pinned", inner = t))
+end
+
+export const pinned = constructors.pinned
+
+--- The value type inside an ownership qualifier, or `t` itself.
+function constructors.unwrapOwnership(t: Type): Type
+    if t.tag == "selfcontained" then
+        return constructors.unwrapOwnership(t.inner)
+    end
+    if t.tag == "affine" or t.tag == "borrowed" or t.tag == "pinned" then
+        return t.inner
+    end
+
+    return t
+end
+
+export const unwrapOwnership = constructors.unwrapOwnership
+
+local function sortedFlowValues(values: {any}?): {any}
+    local result, seen = {}, {}
+    for _, value in ipairs(values or {}) do
+        if value ~= nil and not seen[value] then
+            seen[value] = true
+            result[#result + 1] = value
+        end
+    end
+    table.sort(result, function(left: any, right: any): boolean
+        return flowIdentity(left) < flowIdentity(right)
+    end)
+
+    return result
+end
+
+local function loanId(loan: Loan): string
+    local roots = {}
+    for j, root in ipairs(loan.roots) do
+        roots[j] = tostring(flowIdentity(root))
+    end
+
+    return loan.access .. ":" .. tostring(
+        flowIdentity(loan.regionRoot)
+    ) .. ":" .. loan.regionPath .. ":" .. table.concat(roots, ",") .. "@" .. (loan.component or "")
+end
+
+local function anchorId(anchor: PinnedAnchor): string
+    return tostring(flowIdentity(anchor.root)) .. "@" .. (anchor.component or "")
+end
+
+local function retentionId(retention: ForeignRetention): string
+    return tostring(flowIdentity(retention.identity)) .. "@" .. (retention.component or "")
+end
+
+--- Insertion-sorts `list` into canonical id order. Top-level rather than nested in
+--- `types.capability`, and its id functions are top-level too, so this file's
+--- constructors stay closure-free.
+local function insertById<T>(list: {T}, idOf: function(value: T): string): nil
+    for j = 2, #list do
+        local value, k = list[j], j - 1
+        local id = idOf(value)
+        while k > 0 and id < idOf(list[k]) do
+            list[k + 1] = list[k]
+            k = k - 1
+        end
+        list[k + 1] = value
+    end
+end
+
+--- Whether a bound contains the canonical copyability constraint.
+export function hasCopyableBound(t: Type, seen: {[Type]: boolean}?): boolean
+    if t.tag == "nominal" then
+        if ((t.origin or t) as Nominal).intrinsicCopyable then
+            return true
+        end
+        if not t.supertypes or #t.supertypes == 0 then
+            return false
+        end
+    end
+    seen = seen or {}
+    if seen[t] then
+        return false
+    end
+    seen[t] = true
+    if t.tag == "nominal" then
+        for _, parent in ipairs(t.supertypes or {}) do
+            if hasCopyableBound(parent, seen) then
+                return true
+            end
+        end
+    elseif t.tag == "typevar" and t.bound then
+        return hasCopyableBound(t.bound, seen)
+    elseif t.tag == "intersection" or t.tag == "union" then
+        for _, member in ipairs(t.members) do
+            if hasCopyableBound(member, seen) then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+--- Exposes one canonical capability view over the existing erased wrapper encoding
+--- plus flow facts supplied by the checker. An empty loan set is ordinary access.
+function constructors.capability(t: Type, facts: CapabilityFacts?): Capability
+    if t.tag == "selfcontained" then
+        return constructors.capability(t.inner, facts)
+    end
+    -- Ordinary values share one capability. Check the fields that contribute flow
+    -- identity before allocating the temporary lists used by qualified values.
+    -- Read the fields rather than caching by facts identity: a checker extends the
+    -- same facts table as ownership moves through the program.
+    if t.tag ~= "affine"
+        and t.tag ~= "borrowed"
+        and t.tag ~= "pinned"
+        and (
+            not facts
+            or facts.loans == nil
+            and facts.roots == nil
+            and facts.regionRoot == nil
+            and facts.anchors == nil
+            and facts.retentions == nil
+            and facts.retention == nil
+        )
+    then
+        local id = "none:loans=:anchors=:retentions="
+        local found = capabilityArena[id]
+        if not found then
+            found = Capability(id = id, loans = {}, anchors = {}, retentions = {})
+            capabilityArena[id] = found
+        end
+        return found
+    end
+    facts = facts or CapabilityFacts()
+    local obligation = obligationFor(t)
+    local loans: {Loan} = {}
+    for _, loan in ipairs(facts.loans or {}) do
+        loans[#loans + 1] = loan
+    end
+    local roots = sortedFlowValues(facts.roots)
+    if #loans == 0 and (t.tag == "borrowed" or #roots > 0 or facts.regionRoot) then
+        loans[
+            #loans + 1
+        ] = Loan(
+            roots = roots,
+            access = facts.exclusive and "exclusive" or "shared",
+            regionRoot = facts.regionRoot or roots[1],
+            regionPath = facts.regionPath or "",
+            component = facts.component
+        )
+    end
+    insertById(loans, loanId)
+
+    local anchors: {PinnedAnchor} = {}
+    for _, anchor in ipairs(facts.anchors or {}) do
+        anchors[#anchors + 1] = anchor
+    end
+    if t.tag == "pinned" and #anchors == 0 then
+        anchors[1] = PinnedAnchor(root = facts.anchor or t, component = facts.component)
+    end
+    insertById(anchors, anchorId)
+
+    local retentions: {ForeignRetention} = {}
+    for _, retention in ipairs(facts.retentions or {}) do
+        retentions[#retentions + 1] = retention
+    end
+    if facts.retention then
+        retentions[#retentions + 1] = ForeignRetention(identity = facts.retention, component = facts.component)
+    end
+    insertById(retentions, retentionId)
+
+    local loanIds, anchorIds, retentionIds = {}, {}, {}
+    for j, loan in ipairs(loans) do
+        loanIds[j] = loanId(loan)
+    end
+    for j, anchor in ipairs(anchors) do
+        anchorIds[j] = anchorId(anchor)
+    end
+    for j, retention in ipairs(retentions) do
+        retentionIds[j] = retentionId(retention)
+    end
+    local id = obligationId(
+        obligation
+    ) .. ":loans=" .. table.concat(
+        loanIds,
+        ";"
+    ) .. ":anchors=" .. table.concat(anchorIds, ";") .. ":retentions=" .. table.concat(retentionIds, ";")
+    local found = capabilityArena[id]
+    if found then
+        return found
+    end
+    local made = Capability(id = id, obligation = obligation, loans = loans, anchors = anchors, retentions = retentions)
+    capabilityArena[id] = made
+
+    return made
+end
+
+export function capabilityKind(capability: Capability): string?
+    if capability.obligation then
+        return "affine"
+    elseif #capability.anchors > 0 or #capability.retentions > 0 then
+        return "pinned"
+    elseif #capability.loans > 0 then
+        return "borrowed"
+    end
+
+    return nil
+end
+
+--- The capability a value may carry inside a sum type. This is used while laying out
+--- aggregate fields: the aggregate owns whichever member was actually placed there,
+--- even though the union itself has no unconditional cleanup to run.
+export function containedOwnershipKind(t: Type): string?
+    local direct = capabilityKind(constructors.capability(t))
+    if direct then
+        return direct
+    end
+    if t.tag == "union" or t.tag == "intersection" then
+        local found: string? = nil
+        for _, member in ipairs(t.members) do
+            local kind = containedOwnershipKind(member)
+            if kind == "affine" then
+                return kind
+            elseif kind then
+                found = found or kind
+            end
+        end
+        return found
+    end
+
+    return nil
+end
+
+--- Erases ownership qualifiers at every arm of a sum type. Aggregate construction
+--- checks physical field values through this view after transferring their capability
+--- to the aggregate itself.
+export function containedOwnershipPayload(t: Type): Type
+    if t.tag == "affine" or t.tag == "borrowed" or t.tag == "pinned" or t.tag == "selfcontained" then
+        return containedOwnershipPayload(t.inner)
+    end
+    if t.tag == "union" then
+        local members = {}
+        for j, member in ipairs(t.members) do
+            members[j] = containedOwnershipPayload(member)
+        end
+        return constructors.union(members)
+    end
+
+    return t
+end
+
+export function capabilityHasMovable(capability: Capability): boolean
+    return capability.obligation ~= nil or #capability.anchors > 0 or #capability.retentions > 0
+end
+
+local function collectObligationCleanups(obligation: Obligation?, into: {Cleanup}): nil
+    if not obligation then
+        return
+    end
+    if obligation.kind == "cleanup" and obligation.cleanup then
+        into[#into + 1] = obligation.cleanup
+    else
+        for _, child in ipairs(obligation.children or {}) do
+            collectObligationCleanups(child, into)
+        end
+    end
+end
+
+function constructors.capabilityCleanups(capability: Capability): {Cleanup}
+    local cleanups: {Cleanup} = {}
+    collectObligationCleanups(capability.obligation, cleanups)
+    return cleanups
+end
+
+export const capabilityCleanups = constructors.capabilityCleanups
+
+local function obligationHasTransfer(obligation: Obligation?): boolean
+    if not obligation then
+        return false
+    end
+    if obligation.kind == "transfer-only" then
+        return true
+    elseif obligation.kind == "cleanup" then
+        return false
+    elseif obligation.kind ~= "aggregate" then
+        return false
+    end
+    for _, child in ipairs(obligation.children or {}) do
+        if obligationHasTransfer(child) then
+            return true
+        end
+    end
+
+    return false
+end
+
+function constructors.capabilityTransferOnly(capability: Capability): boolean
+    return obligationHasTransfer(capability.obligation)
+end
+
+export const capabilityTransferOnly = constructors.capabilityTransferOnly
+
+export function valueSlot(t: Type, facts: CapabilityFacts?): ValueSlot
+    return ValueSlot(payload = constructors.unwrapOwnership(t), capability = constructors.capability(t, facts))
+end
+
+-- Region paths are stable length-prefixed segments. Their representation is compact
+-- enough for flow-map keys and module summaries, while all overlap decisions go
+-- through the segment algebra below rather than string-prefix guesses.
+local function regionAppend(path: string?, kind: string, value: string): string
+    return (path or "") .. "/" .. kind .. tostring(#value) .. ":" .. value
+end
+
+export function regionField(path: string?, name: string): string
+    return regionAppend(path, "F", name)
+end
+
+export function regionTupleSlot(path: string?, slot: integer): string
+    return regionAppend(path, "T", tostring(slot))
+end
+
+export function regionDeref(path: string?): string
+    return regionAppend(path, "D", "")
+end
+
+export function regionIndex(path: string?, index: integer?): string
+    return regionAppend(path, index and "I" or "U", index and tostring(index) or "")
+end
+
+--- A checked inclusive integer interval below a rooted allocation. Unknown bounds
+--- widen to the same conservative segment as a dynamic index.
+export function regionRange(path: string?, first: integer?, last: integer?): string
+    if not first or not last then
+        return regionAppend(path, "U", "")
+    end
+
+    return regionAppend(path, "R", tostring(first) .. ":" .. tostring(last))
+end
+
+export function regionPartition(path: string?, side: "left" | "right"): string
+    return regionAppend(path, "P", side)
+end
+
+local function regionSegments(path: string?): {{
+    kind: string,
+    value: string
+}}
+    local result = {}
+    path = path or ""
+    local at = 1
+    while at <= #path do
+        if path:sub(at, at) ~= "/" then
+            return {{kind = "U", value = ""}}
+        else
+            local kind = path:sub(at + 1, at + 1)
+            local colon = path:find(":", at + 2, true)
+            if not colon then
+                return {{kind = "U", value = ""}}
+            end
+            local length = tonumber(path:sub(at + 2, colon - 1))
+            if not length then
+                return {{kind = "U", value = ""}}
+            end
+            local value = path:sub(colon + 1, colon + length)
+            result[#result + 1] = {kind = kind, value = value}
+            at = colon + length + 1
+        end
+    end
+
+    return result
+end
+
+export function regionsOverlap(left: string?, right: string?): boolean
+    local a, b = regionSegments(left), regionSegments(right)
+    local common = math.min(#a, #b)
+    for j = 1, common do
+        local x, y = a[j], b[j]
+        if x.kind == "U" or y.kind == "U" then
+            return true
+        end
+        if x.kind == "R" and y.kind == "R" then
+            local xf, xl = x.value:match("^(-?%d+):(-?%d+)$")
+            local yf, yl = y.value:match("^(-?%d+):(-?%d+)$")
+            if not xf or not yf then
+                return true
+            end
+            if tonumber(xl) < tonumber(yf) or tonumber(yl) < tonumber(xf) then
+                return false
+            end
+        elseif x.kind == "R" and y.kind == "I" or x.kind == "I" and y.kind == "R" then
+            local range, index = x.kind == "R" and x or y, x.kind == "I" and x or y
+            local first, last = range.value:match("^(-?%d+):(-?%d+)$")
+            local at = tonumber(index.value)
+            if not first or not at then
+                return true
+            end
+            if at < tonumber(first) or at > tonumber(last) then
+                return false
+            end
+        elseif x.kind ~= y.kind or x.value ~= y.value then
+            return false
+        end
+    end
+
+    return true
+end
+
+export function regionContains(parent: string?, child: string?): boolean
+    local a, b = regionSegments(parent), regionSegments(child)
+    if #a > #b then
+        return false
+    end
+    for j = 1, #a do
+        if a[j].kind ~= b[j].kind or a[j].value ~= b[j].value then
+            return false
+        end
+    end
+
+    return true
+end
+
+export function regionLastPartition(path: string?): string?
+    local segments = regionSegments(path)
+    local last = segments[#segments]
+    return last and last.kind == "P" and last.value or nil
+end
+
+local function preservedPath(t: Type, target: Type, seen: {[any]: boolean}?): {string}?
+    if constructors.unwrapOwnership(t).id == target.id then
+        return {}
+    end
+    t = constructors.unwrapOwnership(t)
+    seen = seen or {}
+    if seen[t] then
+        return nil
+    end
+    seen[t] = true
+    local found: {string}? = nil
+
+    local function consider(name: string, child: Type)
+        local suffix = preservedPath(child, target, seen)
+        if suffix then
+            local path = {name}
+            for _, segment in ipairs(suffix) do
+                path[#path + 1] = segment
+            end
+            if found then
+                found = nil
+                return false
+            end
+            found = path
+        end
+
+        return true
+    end
+
+    if t.tag == "nominal" then
+        for name in pairs(t.fieldDefs or {}) do
+            local child = t.byname[name]
+            if child and not consider(name, child) then
+                return nil
+            end
+        end
+    elseif t.tag == "shape" then
+        for _, field in ipairs(t.fields) do
+            local child = field.type or field.read or field.write
+            if child and not consider(field.name, child) then
+                return nil
+            end
+        end
+    elseif t.tag == "tuple" then
+        for j, child in ipairs(t.elems) do
+            if not consider(tostring(j), child) then
+                return nil
+            end
+        end
+    elseif t.tag == "union" or t.tag == "intersection" then
+        -- A union chooses one representation arm and an intersection describes one
+        -- value through several views. Neither introduces a runtime component of its
+        -- own, so every arm that carries the source must agree on the path beneath it.
+        -- Arms that do not mention a generic source are harmless widenings: the
+        -- preserving implementation still returns the actual source value.
+        for _, member in ipairs(t.members) do
+            if member ~= nil_ then
+                local path = preservedPath(member, target, seen)
+                if path then
+                    if found and table.concat(found, ".") ~= table.concat(path, ".") then
+                        return nil
+                    end
+                    found = path
+                end
+            end
+        end
+    elseif t.tag == "neutral" and t.op == "mapped" and not t.remap then
+        -- Preserve through the still-symbolic identity mapped form
+        -- `{@readonly [K in keyof S]: S.[K]}`. Its keys and member projection are
+        -- structurally known even when a field value still mentions a binder, so
+        -- waiting for call-site reduction would wrongly reject the declaration.
+        local keys = t.keys
+        local value = t.value
+        local subject = keys and keys.tag == "neutral" and keys.op == "keyof" and keys.subject or nil
+        if subject
+            and value
+            and value.tag == "neutral"
+            and value.op == "member"
+            and value.subject == subject
+            and value.key == t.binder
+        then
+            found = preservedPath(subject, target, seen)
+        end
+    end
+    seen[t] = nil
+
+    return found
+end
+
+local function cleanupAtPath(cleanup: Cleanup, path: {string}): Cleanup
+    for j = #path, 1, -1 do
+        cleanup = fieldCleanup(path[j], cleanup)
+    end
+    return cleanup
+end
+
+local function obligationAtPath(obligation: Obligation, path: {string}): Obligation
+    local component = table.concat(path, ".")
+    if obligation.kind == "cleanup" and obligation.cleanup then
+        return cleanupObligation(cleanupAtPath(obligation.cleanup, path), component)
+    elseif obligation.kind == "transfer-only" then
+        return transferObligation(component)
+    end
+    local children = {}
+    for j, child in ipairs(obligation.children or {}) do
+        children[j] = obligationAtPath(child, path)
+    end
+
+    return aggregateObligation(children, component)
+end
+
+--- Replaces only the payload of `source`, retaining its complete static capability.
+--- When generic substitution placed the payload in an aggregate field, moves the
+--- capability into that field instead of pretending its cleanup accepts the outer
+--- record. Ambiguous or absent placements remain a scalar result and are rejected by
+--- the ordinary return check.
+function constructors.withOwnershipPayload(source: Type, payload: Type, selectedPath: {string}?): Type
+    local slot = valueSlot(source)
+    if slot.capability.obligation then
+        -- The owner's own list when there is one: an aggregate's cleanups are its
+        -- fields', and the obligation tree keeps which field only as a component.
+        local owned = source.tag == "affine" and (source as Affine).cleanups
+            or constructors.capabilityCleanups(slot.capability)
+        local path = selectedPath or preservedPath(payload, slot.payload)
+        if path and #path > 0 then
+            local cleanups = {}
+            for j, cleanup in ipairs(owned) do
+                cleanups[j] = cleanupAtPath(cleanup, path)
+            end
+            return constructors.affine(
+                payload,
+                cleanups,
+                constructors.capabilityTransferOnly(slot.capability),
+                obligationAtPath(slot.capability.obligation, path)
+            )
+        end
+        return constructors.affine(
+            payload,
+            owned,
+            constructors.capabilityTransferOnly(slot.capability),
+            slot.capability.obligation
+        )
+    elseif #slot.capability.loans > 0 then
+        return constructors.borrowed(payload)
+    elseif #slot.capability.anchors > 0 then
+        return constructors.pinned(payload)
+    end
+
+    return payload
+end
+
+export const withOwnershipPayload = constructors.withOwnershipPayload
+
+--- The unique path at which `source` occurs in `payload`, including an empty scalar
+--- path. Nil means the shape contains no such component or contains it ambiguously.
+export function preservationPath(payload: Type, source: Type): {string}?
+    return preservedPath(payload, constructors.unwrapOwnership(source))
+end
+
+local function packTailId(tail: any): string
+    if not tail then
+        return ""
+    end
+    if tail.kind == "homogeneous" then
+        return "..." .. (tail.mode or "plain") .. ":" .. tail.type.id
+    end
+    if tail.kind == "generic" then
+        return tail.var.id .. "..."
+    end
+    if tail.kind == "computed" then
+        return "unpackof(" .. tail.type.id .. ")"
+    end
+    if tail.kind == "slice" then
+        return "slice(" .. tostring(tail.id) .. ")"
+    end
+
+    return "...unknown"
+end
+
+--- Interns a fixed-head pack with an optional tail.
+function constructors.pack(head: {Type}?, tail: PackTail?, modes: {string}?, names: {string}?): Pack
+    -- The key is built straight from the arguments, and the pack's own copies only
+    -- when the arena has not seen it: most packs asked for already exist.
+    local keyParts: {string} = {}
+    local named = false
+    if head then
+        for j, t in ipairs(head) do
+            local mode = modes and modes[j] or "plain"
+            local name = names and names[j] or ""
+            if name ~= "" then
+                named = true
+                keyParts[j] = mode .. ":" .. t.id .. "=" .. name
+            else
+                keyParts[j] = mode .. ":" .. t.id
+            end
+        end
+    end
+    local key = "pack(" .. table.concat(keyParts, ",") .. packTailId(tail) .. ")"
+    local found = packArena[key]
+    if found then
+        return found
+    end
+    local copied: {Type}, ms: {string}, copiedNames: {string} = {}, {}, {}
+    if head then
+        for j = 1, #keyParts do
+            copied[j] = head[j]
+            ms[j] = modes and modes[j] or "plain"
+            copiedNames[j] = names and names[j] or ""
+        end
+    end
+    local made = Pack(tag = "pack", head = copied, modes = ms, tail = tail)
+    if named then
+        made.names = copiedNames
+    end
+    made.id = inheritedMarks(key) .. serial("p")
+    packArena[key] = made
+
+    return made
+end
+
+export function packvar(name: string, identity: string?): PackVar
+    local key = "pv(" .. (identity or name) .. ")"
+    local found = packVarArena[key]
+    if found then
+        return found
+    end
+    local made = PackVar(tag = "packvar", name = name, identity = identity)
+    made.id = "!p" .. serial("pv")
+    packVarArena[key] = made
+
+    return made
+end
+
+-- Literal identities preserve integer bits and round-trip floating text.
+local function literalText(value: string | number | boolean): string
+    if type(value) == "number" then
+        return numbertext.literal(value as number)
+    end
+
+    return tostring(value)
+end
+
+function constructors.constLiteral(domain: string, value: string | boolean | integer): ConstLiteral
+    local key = "cl(" .. domain .. ":" .. literalText(value) .. ")"
+    local found = constArena[key]
+    if found then
+        return found as ConstLiteral
+    end
+    local made = ConstLiteral(tag = "constLiteral", domain = domain, value = value)
+    made.id = serial("c")
+    constArena[key] = made
+
+    return made
+end
+
+export const constLiteral = constructors.constLiteral
+
+export function constvar(name: string, domain: string, identity: string?): ConstVar
+    local key = "cv(" .. (identity or name) .. ":" .. domain .. ")"
+    local found = constArena[key]
+    if found then
+        return found as ConstVar
+    end
+    local made = ConstVar(tag = "constVar", name = name, domain = domain, identity = identity)
+    made.id = "!c" .. serial("c")
+    constArena[key] = made
+
+    return made
+end
+
+export function constOp(operation: string, operands: {ConstTerm}): ConstOp
+    local ids = {}
+    for j, operand in ipairs(operands) do
+        ids[j] = operand.id
+    end
+    local key = "co(" .. operation .. ":" .. table.concat(ids, ",") .. ")"
+    local found = constArena[key]
+    if found then
+        return found as ConstOp
+    end
+    local made = ConstOp(tag = "constOp", operation = operation, operands = operands)
+    made.id = inheritedMarks(key) .. serial("c")
+    constArena[key] = made
+
+    return made
+end
+
+-- The bytes a string constant is printed with rather than escaped by number.
+const ESCAPES: {
+    [integer]: string
+} = {
+    [7] = "\\a",
+    [8] = "\\b",
+    [9] = "\\t",
+    [10] = "\\n",
+    [11] = "\\v",
+    [12] = "\\f",
+    [13] = "\\r",
+    [34] = "\\\"",
+    [92] = "\\\\",
+}
+
+--- A string constant as the source that would spell it, on one line and in ASCII.
+---
+--- A literal's constant is bytes rather than text, so it can hold a NUL, a raw
+--- newline or a byte no encoding will read back -- and a type is printed into
+--- diagnostics, JSON output and editor hovers, none of which can carry those.
+--- `%q` is not the answer: it renders a newline as a real newline and passes the
+--- high bytes through. The short escape is used where the next character cannot
+--- extend it into a different one.
+local function quoteConstant(value: any): string
+    if value == true then
+        return "true"
+    elseif value == false then
+        return "false"
+    end
+    local out: {string} = {"\""}
+    for index = 1, #value do
+        local code = (value:byte(index) or 0) as integer
+        local escape = ESCAPES[code]
+        if escape then
+            out[#out + 1] = escape
+        elseif code < 32 or code >= 127 then
+            local following = (value:byte(index + 1) or 0) as integer
+            local digits = following >= 48 and following <= 57 and "\\%03d" or "\\%d"
+            out[#out + 1] = (digits):format(code)
+        else
+            out[#out + 1] = string.char(code)
+        end
+    end
+    out[#out + 1] = "\""
+
+    return table.concat(out)
+end
+
+function constructors.tostringConst(term: ConstTerm): string
+    if term.tag == "constLiteral" then
+        -- A function term carries the key its cleanup is registered under, and that
+        -- names the declaring module first. A reader wants the name they wrote, so
+        -- the module is dropped and any disambiguating suffix is kept.
+        if term.domain == "function" then
+            local value = term.value as string
+
+            return value:match("#(.*)$") or value
+        end
+
+        return term.domain == "string" and quoteConstant(term.value) or tostring(term.value)
+    elseif term.tag == "constVar" then
+        return term.name
+    end
+    if #term.operands == 1 then
+        return term.operation .. constructors.tostringConst(term.operands[1])
+    end
+
+    return "(" .. constructors.tostringConst(
+        term.operands[1]
+    ) .. " " .. term.operation .. " " .. constructors.tostringConst(term.operands[2]) .. ")"
+end
+
+export const tostringConst = constructors.tostringConst
+
+export function packUnion(alternatives: {Pack}): Pack
+    local flat: {Pack} = {}
+    local seen, ids = {}, {}
+    for _, p in ipairs(alternatives) do
+        for _, q in ipairs(p.alternatives or {p}) do
+            if not seen[q.id] then
+                seen[q.id] = true;
+                flat[#flat + 1] = q
+            end
+        end
+    end
+    table.sort(flat, packOrder)
+    if #flat == 1 then
+        return flat[1]
+    end
+    for j, p in ipairs(flat) do
+        ids[j] = p.id
+    end
+    local key = "packunion(" .. table.concat(ids, "|") .. ")"
+    local found = packArena[key]
+    if found then
+        return found
+    end
+    local made = Pack(tag = "pack", head = {}, modes = {}, alternatives = flat)
+    made.id = key
+    packArena[key] = made
+
+    return made
+end
+
+function constructors.packAt(pack: Pack, index: integer): Type?
+    if pack.alternatives then
+        local members = {}
+        for _, arm in ipairs(pack.alternatives) do
+            members[#members + 1] = constructors.packAt(arm, index) or nil_
+        end
+        return constructors.union(members)
+    end
+    if pack.head[index] then
+        return pack.head[index]
+    end
+    local tail = pack.tail
+    if tail and (tail.kind == "homogeneous" or tail.kind == "unknown") then
+        return tail.type or any
+    end
+
+    return nil
+end
+
+export function protocolThread(startPack: Pack, resumePack: Pack, yieldPack: Pack, returnPack: Pack): Type
+    local key = "thread<" .. startPack.id .. "," .. resumePack.id .. "," .. yieldPack.id .. "," .. returnPack.id .. ">"
+    local existing = internedType(key)
+    if existing then
+        return existing
+    end
+
+    return intern(
+        key,
+        ProtocolThread(
+            tag = "protocolThread",
+            startPack = startPack,
+            resumePack = resumePack,
+            yieldPack = yieldPack,
+            returnPack = returnPack
+        )
+    )
+end
+
+export function genericAlias(
+    name: string,
+    body: Type,
+    typeParams: {Type}?,
+    typeBounds: {Type}?,
+    packParams: {PackVar}?,
+    constParams: {ConstVar}?,
+    paramKinds: {string}?,
+    paramDefaults: {any}?
+): Type
+    local parts = {"alias(" .. name, body.id}
+    for _, tv in ipairs(typeParams or {}) do
+        parts[#parts + 1] = tv.id
+    end
+    for _, pv in ipairs(packParams or {}) do
+        parts[#parts + 1] = pv.id
+    end
+    for _, cv in ipairs(constParams or {}) do
+        parts[#parts + 1] = cv.id
+    end
+    local key = table.concat(parts, "|") .. ")"
+
+    local existing = internedType(key)
+    if existing then
+        -- Binder identity and body identity make this the same declaration across an
+        -- incremental recheck. Its bounds and defaults are declaration metadata, so
+        -- refresh them from the new syntax instead of retaining the previous check's
+        -- nodes on the shared alias object.
+        local alias = existing as GenericAlias
+        alias.typeBounds = typeBounds or {}
+        alias.paramKinds = paramKinds or {}
+        alias.paramDefaults = paramDefaults or {}
+        return alias
+    end
+
+    return intern(
+        key,
+        GenericAlias(
+            tag = "genericAlias",
+            name = name,
+            body = body,
+            typeParams = typeParams or {},
+            typeBounds = typeBounds or {},
+            packParams = packParams or {},
+            constParams = constParams or {},
+            paramKinds = paramKinds or {},
+            paramDefaults = paramDefaults or {}
+        )
+    )
+end
+
+export function tostringPack(pack: Pack): string
+    if pack.alternatives then
+        local arms = {}
+        for j, arm in ipairs(pack.alternatives) do
+            arms[j] = tostringPack(arm)
+        end
+        return "(" .. table.concat(arms, " | ") .. ")"
+    end
+    local parts = {}
+    for j, t in ipairs(pack.head) do
+        parts[j] = constructors.tostring(t)
+    end
+    if pack.tail then
+        if pack.tail.kind == "homogeneous" then
+            parts[#parts + 1] = "..." .. constructors.tostring(pack.tail.type)
+        elseif pack.tail.kind == "generic" then
+            parts[#parts + 1] = pack.tail.var.name .. "..."
+        elseif pack.tail.kind == "computed" then
+            parts[#parts + 1] = "unpackof " .. constructors.tostring(pack.tail.type)
+        else
+            -- A tail nothing declared: what an untyped function answers, which is
+            -- any number of `any`. Spelled as what each value is, because a written
+            -- `...unknown` is a different tail whose values fit nowhere unnarrowed.
+            parts[#parts + 1] = "..." .. constructors.tostring(pack.tail.type or any)
+        end
+    end
+
+    return "(" .. table.concat(parts, ", ") .. ")"
+end
+
+-- params/rets: arrays of types; vararg: boolean (params accept extra values).
+
+--- `predicate`, when present, marks this function as answering whether its parameter
+--- `param` (a 1-based index) holds a `type`. It is part of the interning key: two
+--- signatures that narrow differently are different types, even where their parameters
+--- and returns agree.
+--- Each parameter's mode, `plain` where none was given.
+local function parameterModes(params: {Type}, paramModes: {string}?): {string}
+    local modes: {string} = {}
+    for j = 1, #params do
+        modes[j] = paramModes and paramModes[j] or "plain"
+    end
+
+    return modes
+end
+
+--- Each parameter's name, empty where none was given.
+local function parameterNames(params: {Type}, paramNames: {string}?): {string}
+    local names: {string} = {}
+    for j = 1, #params do
+        names[j] = paramNames and paramNames[j] or ""
+    end
+
+    return names
+end
+
+--- Nothing, for iterating an absent list without making one.
+
+-- `part`, or nil when it says nothing.
+local function stated<T>(part: T?): T?
+    if part == nil or next(part as any) == nil then
+        return nil
+    end
+
+    return part
+end
+
+export function func(
+    params: {Type},
+    rets: {Type},
+    vararg: boolean?,
+    paramModes: {string}?,
+    predicate: Predicate?,
+    typeParams: {TypeVar}?,
+    typeBounds: {Type}?,
+    borrowsParam: integer?,
+    borrowsSelf: boolean?,
+    borrowsParams: {integer}?,
+    ffiOut: {any}?,
+    varargType: Type?,
+    noreturn: boolean?,
+    paramPack: Pack?,
+    retPack: Pack?,
+    packParams: {PackVar}?,
+    yieldPack: Pack?,
+    resumePack: Pack?,
+    noYield: boolean?,
+    paramNames: {string}?,
+    preservesResults: {integer}?,
+    foreign: boolean?,
+    constParams: {ConstVar}?,
+    paramKinds: {string}?,
+    partitionResults: {[integer]: {[string]: string}}?,
+    comptimeOnly: boolean?,
+    explicitPreserves: {[integer]: boolean}?,
+    sendable: boolean?,
+    borrowsResult: integer?,
+    equalities: {TypeEquality}?,
+    unsafeCall: boolean?,
+    noGc: boolean?,
+    knownPaths: {[integer]: {string}}?
+): Type
+    -- A single declared result of `never` is a promise the call never comes back, the
+    -- same promise `noreturn` records; deriving it here means a signature only has to
+    -- say `never` once; it does not also carry a parallel boolean.
+    if #rets == 1 and rets[1] == never then
+        noreturn = true
+    end
+    -- An empty part says what a missing one does, and the key reads both alike, so
+    -- each is spelled one way. Otherwise a process that made the empty spelling
+    -- first would write another interface image than one that made the missing one.
+    typeParams = stated(typeParams)
+    typeBounds = typeParams and stated(typeBounds) or nil
+    borrowsParams = stated(borrowsParams)
+    packParams = stated(packParams)
+    constParams = stated(constParams)
+    paramKinds = stated(paramKinds)
+    preservesResults = stated(preservesResults)
+    explicitPreserves = stated(explicitPreserves)
+    partitionResults = stated(partitionResults)
+    equalities = stated(equalities)
+    -- What the function keeps of its modes and names is built when the key needs it
+    -- or the arena misses, not on every call: most functions asked for exist.
+    local modes: {string}? = nil
+    local names: {string}? = nil
+    local preservesPaths: {[integer]: {string}}? = nil
+    if not paramPack then
+        modes = parameterModes(params, paramModes)
+    end
+    paramPack = paramPack
+        or constructors.pack(
+            params,
+            vararg and {kind = varargType and "homogeneous" or "unknown", type = varargType or any} or nil,
+            modes
+        )
+    retPack = retPack or constructors.pack(rets)
+    -- Whether a function takes extra arguments is what its parameter pack says. A
+    -- caller handing in a pack can disagree with its own `vararg` -- a substitution
+    -- that binds `P...` to a fixed list leaves the flag set and the tail gone -- and
+    -- the flag is not part of the key, so the first spelling interned used to decide
+    -- it for every later one. Read from the pack, one pack is one function.
+    vararg = paramPack.tail ~= nil
+    local key = "fn" .. paramPack.id .. ":" .. retPack.id
+    -- `rets` can say more than the pack's head, and callers do disagree: an
+    -- unannotated body is `rets = {any}` over `(...any)`, a declared
+    -- `function(): (...any)` is `rets = {}` over the same pack. With only the
+    -- pack in the key, the first spelling interned decided `rets` for the other,
+    -- so a module's checked interface depended on what had been checked before.
+    -- A spelling that differs from the head is its own function.
+    local head = retPack.head or EMPTY
+    local sameHead = #rets == #head
+    for j = 1, #rets do
+        sameHead = sameHead and rets[j] == head[j]
+    end
+    if not sameHead then
+        local ids: {string} = {}
+        for j, result in ipairs(rets) do
+            ids[j] = result.id
+        end
+        key = key .. "|rets(" .. table.concat(ids, ",") .. ")"
+    end
+    if predicate then
+        key = key .. "|is" .. predicate.param .. ":" .. predicate.type.id
+    end
+    if typeParams and #typeParams > 0 then
+        local genericParts: {string} = {}
+        for j, tv in ipairs(typeParams) do
+            genericParts[j] = tv.id .. "<:" .. ((typeBounds and typeBounds[j]) and typeBounds[j].id or "any")
+        end
+        key = key .. "|<" .. table.concat(genericParts, ",") .. ">"
+    end
+    if packParams and #packParams > 0 then
+        local pp = {}
+        for j, pv in ipairs(packParams) do
+            pp[j] = pv.id
+        end
+        key = key .. "|<" .. table.concat(pp, ",") .. ">"
+    end
+    if constParams and #constParams > 0 then
+        local cp = {}
+        for j, cv in ipairs(constParams) do
+            cp[j] = cv.id
+        end
+        key = key .. "|<const " .. table.concat(cp, ",") .. ">"
+    end
+    if paramKinds and #paramKinds > 0 then
+        key = key .. "|kinds(" .. table.concat(paramKinds, ",") .. ")"
+    end
+    if yieldPack then
+        key = key .. "|yields" .. yieldPack.id
+    end
+    if resumePack then
+        key = key .. "|resumes" .. resumePack.id
+    end
+    if borrowsParam then
+        key = key .. "|borrows" .. borrowsParam
+    end
+    if borrowsParams and #borrowsParams > 0 then
+        key = key .. "|borrows(" .. table.concat(borrowsParams, ",") .. ")"
+    end
+    if borrowsResult and borrowsResult ~= 1 then
+        key = key .. "|borrowsinto" .. borrowsResult
+    end
+    for _, output in ipairs(ffiOut or EMPTY) do
+        local cleanupIds = {}
+        for j, cleanup in ipairs(output.cleanups or {}) do
+            cleanupIds[j] = cleanup.id
+        end
+        local sourceIds = {}
+        for j, sourceParam in ipairs(output.sourceParams or {}) do
+            sourceIds[j] = tostring(sourceParam)
+        end
+        key = key .. "|out:" .. (
+            output.kind or "affine"
+        ) .. ":" .. output.name .. ":" .. table.concat(
+            cleanupIds,
+            ","
+        ) .. ":" .. (output.success or "always") .. ":" .. table.concat(sourceIds, ",")
+    end
+    if borrowsSelf then
+        key = key .. "|borrowsself"
+    end
+    if preservesResults then
+        for result = 1, #rets do
+            local source = preservesResults[result]
+            if source then
+                key = key .. "|preserves" .. tostring(result) .. ":" .. tostring(source)
+                -- An interface read back says its paths: a result that is an applied
+                -- generic has no fields to look through until the whole of it is read.
+                local path: {string}? = nil
+                if knownPaths then
+                    path = knownPaths[result]
+                elseif params[source] then
+                    path = preservationPath(rets[result], params[source])
+                end
+                if path then
+                    preservesPaths = preservesPaths or {}
+                    preservesPaths[result] = path
+                    key = key .. "@" .. table.concat(path, ".")
+                else
+                    key = key .. "@ambiguous"
+                end
+            end
+        end
+    end
+    if partitionResults then
+        for result = 1, #rets do
+            local fields = partitionResults[result]
+            if fields then
+                local fieldNames: {string} = {}
+                for name in pairs(fields) do
+                    fieldNames[#fieldNames + 1] = name
+                end
+                table.sort(fieldNames)
+                for _, name in ipairs(fieldNames) do
+                    key = key .. "|partition" .. tostring(result) .. ":" .. name .. "=" .. tostring(fields[name])
+                end
+            end
+        end
+    end
+    if noreturn then
+        key = key .. "|noreturn"
+    end
+    if noYield then
+        key = key .. "|noyield"
+    end
+    if noGc then
+        key = key .. "|nogc"
+    end
+    if foreign then
+        key = key .. "|foreign"
+    end
+    if comptimeOnly then
+        key = key .. "|comptime"
+    end
+    if unsafeCall then
+        key = key .. "|unsafe"
+    end
+    if equalities ~= nil and #equalities > 0 then
+        local terms: {string} = {}
+        for index, equality in ipairs(equalities) do
+            const left, right = equality.left.id, equality.right.id
+            terms[index] = tostring(#left) .. ":" .. left .. tostring(#right) .. ":" .. right
+        end
+        key = key .. "|where(" .. table.concat(terms, ",") .. ")"
+    end
+    local unlabeledId = key
+    -- After `unlabeledId`, so that sendable and local-only readings of one function
+    -- still merge into a single callable rather than an uncallable union of contracts.
+    if sendable then
+        key = key .. "|sendable"
+    end
+    if explicitPreserves then
+        local written = {}
+        for result = 1, #rets do
+            if explicitPreserves[result] then
+                written[#written + 1] = tostring(result)
+            end
+        end
+        if #written > 0 then
+            key = key .. "|written-preserves(" .. table.concat(written, ",") .. ")"
+        end
+    end
+    if paramNames then
+        names = parameterNames(params, paramNames)
+        key = key .. "|names(" .. table.concat(names, ",") .. ")"
+    end
+
+    local existing = internedType(key)
+    if existing then
+        return existing
+    end
+    modes = modes or parameterModes(params, paramModes)
+    names = names or parameterNames(params, paramNames)
+
+    return intern(
+        key,
+        Func(
+            tag = "func",
+            params = params,
+            rets = rets,
+            vararg = vararg or false,
+            varargType = vararg and varargType or nil,
+            paramModes = modes,
+            paramNames = names,
+            unlabeledId = unlabeledId,
+            predicate = predicate,
+            typeParams = typeParams,
+            typeBounds = typeBounds,
+            equalities = equalities,
+            borrowsParam = borrowsParam,
+            borrowsSelf = borrowsSelf,
+            borrowsParams = borrowsParams,
+            borrowsResult = borrowsResult,
+            preservesResults = preservesResults,
+            explicitPreserves = explicitPreserves,
+            preservesPaths = preservesPaths,
+            partitionResults = partitionResults,
+            foreign = foreign or nil,
+            ffiOut = ffiOut,
+            noreturn = noreturn or nil,
+            noYield = noYield or nil,
+            paramPack = paramPack,
+            retPack = retPack,
+            packParams = packParams,
+            constParams = constParams,
+            paramKinds = paramKinds,
+            yieldPack = yieldPack,
+            resumePack = resumePack,
+            comptimeOnly = comptimeOnly or nil,
+            sendable = sendable or nil,
+            unsafeCall = unsafeCall or nil,
+            noGc = noGc or nil
+        )
+    )
+end
+
+--- The field names `types.func` takes, in the order it takes them. `types.funcWith`
+--- reads a function's fields by these names, so a field added to `types.func` is added
+--- here and nowhere else.
+local FUNC_FIELDS: {
+    string
+} = {
+    "params",
+    "rets",
+    "vararg",
+    "paramModes",
+    "predicate",
+    "typeParams",
+    "typeBounds",
+    "borrowsParam",
+    "borrowsSelf",
+    "borrowsParams",
+    "ffiOut",
+    "varargType",
+    "noreturn",
+    "paramPack",
+    "retPack",
+    "packParams",
+    "yieldPack",
+    "resumePack",
+    "noYield",
+    "paramNames",
+    "preservesResults",
+    "foreign",
+    "constParams",
+    "paramKinds",
+    "partitionResults",
+    "comptimeOnly",
+    "explicitPreserves",
+    "sendable",
+    "borrowsResult",
+    "equalities",
+    "unsafeCall",
+    "noGc",
+}
+
+--- The same names as a set, for refusing a misspelled override.
+local FUNC_FIELD_SET: {[string]: boolean} = {}
+
+for _, name in ipairs(FUNC_FIELDS) do
+    FUNC_FIELD_SET[name] = true
+end
+
+--- A field of the copy `types.funcWith` makes: the override when one is given, where
+--- `false` clears the field, and otherwise what the original holds.
+local function pick(overrides: {[string]: any}, name: string, value: any): any
+    local override = overrides[name]
+    if override ~= nil then
+        return override or nil
+    end
+
+    return value
+end
+
+--- The same function with some of its fields replaced, interned as `types.func` would
+--- intern it.
+---
+--- Every field `fn` carries -- packs, ownership modes, predicates, generics, coroutine
+--- protocols, the sendable and no-yield guarantees -- is copied by name unless
+--- `overrides` names it. A rebuild that spelled the whole argument list out instead
+--- would silently drop whatever `types.func` learned to carry next, which is how the
+--- sendable guarantee went missing from every substituted signature. An override of
+--- `false` clears the field; `types.func` reads a boolean's `false` as absent already,
+--- so the spelling is one for every field.
+---
+--- @param fn the function to copy
+--- @param overrides the fields to replace, by the names `types.Func` declares
+--- @return the interned function
+--- @raises string when `overrides` names a field no function has, which is a
+---     misspelling
+function constructors.funcWith(fn: Func, overrides: {[string]: any}): Type
+    for name in pairs(overrides) do
+        if not FUNC_FIELD_SET[name] then
+            error("funcWith: a function has no field " .. tostring(name))
+        end
+    end
+
+    return func(
+        pick(overrides, "params", fn.params),
+        pick(overrides, "rets", fn.rets),
+        pick(overrides, "vararg", fn.vararg),
+        pick(overrides, "paramModes", fn.paramModes),
+        pick(overrides, "predicate", fn.predicate),
+        pick(overrides, "typeParams", fn.typeParams),
+        pick(overrides, "typeBounds", fn.typeBounds),
+        pick(overrides, "borrowsParam", fn.borrowsParam),
+        pick(overrides, "borrowsSelf", fn.borrowsSelf),
+        pick(overrides, "borrowsParams", fn.borrowsParams),
+        pick(overrides, "ffiOut", fn.ffiOut),
+        pick(overrides, "varargType", fn.varargType),
+        pick(overrides, "noreturn", fn.noreturn),
+        pick(overrides, "paramPack", fn.paramPack),
+        pick(overrides, "retPack", fn.retPack),
+        pick(overrides, "packParams", fn.packParams),
+        pick(overrides, "yieldPack", fn.yieldPack),
+        pick(overrides, "resumePack", fn.resumePack),
+        pick(overrides, "noYield", fn.noYield),
+        pick(overrides, "paramNames", fn.paramNames),
+        pick(overrides, "preservesResults", fn.preservesResults),
+        pick(overrides, "foreign", fn.foreign),
+        pick(overrides, "constParams", fn.constParams),
+        pick(overrides, "paramKinds", fn.paramKinds),
+        pick(overrides, "partitionResults", fn.partitionResults),
+        pick(overrides, "comptimeOnly", fn.comptimeOnly),
+        pick(overrides, "explicitPreserves", fn.explicitPreserves),
+        pick(overrides, "sendable", fn.sendable),
+        pick(overrides, "borrowsResult", fn.borrowsResult),
+        pick(overrides, "equalities", fn.equalities),
+        pick(overrides, "unsafeCall", fn.unsafeCall),
+        pick(overrides, "noGc", fn.noGc)
+    )
+end
+
+export const funcWith = constructors.funcWith
+
+--- The same function, with its suspension guarantee set.
+---
+--- @param ft the function type
+--- @param mayYield whether calling it may suspend
+--- @return the same type when nothing changes, otherwise its interned variant
+export function withYields(ft: Type, mayYield: boolean): Type
+    if ft.tag ~= "func" then
+        return ft
+    end
+    local fn = ft as Func
+    local want = not mayYield or nil
+    if (fn.noYield or nil) == want then
+        return ft
+    end
+
+    return constructors.funcWith(fn, {noYield = not mayYield})
+end
+
+--- The same function, marked reproducible in another isolated Lua state.
+---
+--- Minted for module members and eligible outlined literals, so local-only functions
+--- and functions a lane can reconstruct differ in their types before submission.
+---
+--- @param ft the callable
+--- @return the same type when it already says this, otherwise its interned variant
+export function withSendable(ft: Type): Type
+    if ft.tag ~= "func" then
+        return ft
+    end
+    local fn = ft as Func
+    if fn.sendable then
+        return ft
+    end
+
+    return constructors.funcWith(fn, {sendable = true})
+end
+
+--- Marks a callable as originating at the C boundary without dropping any other
+--- contract fact. C function-pointer parameters use this qualifier so a call site can
+--- distinguish a Lua closure that will become an FFI callback from an ordinary Lua
+--- callback with the same signature.
+export function foreignFunction(ft: Type): Type
+    if ft.tag ~= "func" or ft.foreign then
+        return ft
+    end
+    local fn = ft as Func
+
+    return constructors.funcWith(fn, {foreign = true})
+end
+
+--- Replaces a callable's first fixed result without dropping any other contract fact.
+export function withFirstResult(ft: Type, first: Type): Type
+    if ft.tag ~= "func" or not ft.rets[1] or ft.retPack.alternatives then
+        return ft
+    end
+    local fn = ft as Func
+    local rets = {}
+    for j, result in ipairs(fn.rets) do
+        rets[j] = j == 1 and first or result
+    end
+    local retPack = constructors.pack(rets, fn.retPack.tail, fn.retPack.modes)
+
+    return constructors.funcWith(fn, {rets = rets, retPack = retPack})
+end
+
+--- Adds trusted sibling-region metadata to a callable result without changing any
+--- other part of its contract. Sealed interface methods use this to publish the same
+--- partition fact an implementation body derives from `own.partition`.
+export function withPartitionResults(ft: Type, partitionResults: {[integer]: {[string]: string}}): Type
+    if ft.tag ~= "func" then
+        return ft
+    end
+    local fn = ft as Func
+
+    return constructors.funcWith(fn, {partitionResults = partitionResults})
+end
+
+-- A string literal's own type: a subtype of string, and the bridge that lets a bare
+-- 'red' land in a union that lists it. `base` is the type the literal behaves as
+-- everywhere except where its exact value matters: a member of a union of literals, or
+-- a discriminant comparison.
+export function literal(value: string | number | boolean, base: Type?): Type
+    local of = base or stringType
+    local internKey = "lit(" .. of.id .. ":" .. literalText(value) .. ")"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(internKey, Literal(tag = "literal", constant = value, base = of))
+end
+
+-- A base narrowed by a refinement. `key` is the predicate's canonical spelling, which
+-- is what decides identity: two aliases that normalize to one constraint over one base
+-- are one type, whatever they were named. The node travels beside it because the
+-- checker proves against it and the generator emits from it, and neither should have
+-- to parse the key back.
+--
+-- `label` is display only. Interning on the key alone is what keeps an alias from
+-- being a brand; the first spelling to reach here supplies the name the rest show.
+export function constrained(base: Type, node: any, key: string, label: string?): Type
+    local internKey = "con(" .. base.id .. ":" .. key .. ")"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(
+        internKey,
+        Constrained(tag = "constrained", base = base, predicate = node, constraintKey = key, label = label)
+    )
+end
+
+--- The refinement narrowing `t`, or nothing when it is not constrained.
+export function constraintOf(t: Type?): any
+    if t and t.tag == "constrained" then
+        return (t as Constrained).predicate
+    end
+
+    return nil
+end
+
+--- `t` with any constraint taken off, which is the type it behaves as everywhere the
+--- constraint does not decide the answer.
+---
+--- A level: a constrained type's base is never itself constrained, because narrowing
+--- one conjoins into a single predicate rather than stacking a second wrapper.
+export function unconstrained(t: Type): Type
+    if t.tag == "constrained" then
+        return (t as Constrained).base
+    end
+
+    return t
+end
+
+-- A contiguous FFI array of `elem`: the layout that makes a struct worth reifying.
+-- Zero-indexed, like the C array it is, and distinct from a Lua table so the two
+-- indexing conventions never blur together. `count` is nil for a variable-length array
+-- (T[?]) and a number for a fixed one (T[N]); the two are different types.
+export function carray(elem: Type, count: integer?, countTerm: ConstTerm?): Type
+    local term = countTerm or (count and constructors.constLiteral("integer", count) or nil)
+    local internKey = "carray(" .. elem.id .. "," .. (term and term.id or "?") .. ")"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(internKey, CArray(tag = "carray", elem = elem, count = count, countTerm = term))
+end
+
+-- A read-only view of T. Const is carried so an imported signature keeps what the
+-- header said; it does not change the representation.
+function constructors.constOf(t: Type): Type
+    if t.tag == "selfcontained" then
+        local inner = t.inner
+        if inner.tag == "affine" then
+            return constructors.selfContained(
+                constructors.affine(
+                    constructors.constOf(inner.inner),
+                    inner.cleanups,
+                    inner.transferOnly,
+                    inner.obligation
+                )
+            )
+        end
+        return constructors.selfContained(constructors.constOf(inner))
+    end
+    if t.tag == "const" then
+        return t
+    end
+    local internKey = "const(" .. t.id .. ")"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(internKey, Const(tag = "const", inner = t))
+end
+
+export const constOf = constructors.constOf
+
+-- The runtime ctype object standing for T, as ffi.typeof returns.
+export function ctype(t: Type): Type
+    local internKey = "ctype(" .. t.id .. ")"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(internKey, CType(tag = "ctype", of = t))
+end
+
+-- Generic type parameters. A declaration-derived identity keeps shadowed T binders
+-- distinct while occurrences within one signature share an object; substitution maps
+-- are built per call site.
+export function typevar(name: string, identity: string?): Type
+    -- The mark is in the key so the interned id inherits it, and so everything built
+    -- from this one inherits it in turn. See `inheritedMarks`.
+    local internKey = "!ttv(" .. (identity or name) .. ")"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(internKey, TypeVar(tag = "typevar", name = name, identity = identity))
+end
+
+export function typeHandle(bound: Type): Type
+    local key = "type<" .. bound.id .. ">"
+    local existing = internedType(key)
+    if existing then
+        return existing
+    end
+
+    return intern(key, TypeHandle(tag = "typeHandle", bound = bound))
+end
+
+export function packResult(pack: Pack): Type
+    local key = "packResult(" .. pack.id .. ")"
+    local existing = internedType(key)
+    if existing then
+        return existing
+    end
+
+    return intern(key, PackResult(tag = "packResult", pack = pack))
+end
+
+--- Interns a blocked type-level operation.  The reducer decides whether a
+--- constructor is closed before calling this; this function only gives identical
+--- symbolic terms identical object identity.
+export function neutral(
+    op: string,
+    subject: Type?,
+    key: Type?,
+    capability: string?,
+    binder: TypeVar?,
+    keys: Type?,
+    value: Type?,
+    remap: Type?,
+    constTerm: ConstTerm?,
+    templateParts: {TemplatePart}?
+): Type
+    -- A literal part is written with its length in front, because the parts are joined
+    -- with a separator that a literal is free to contain. Without the length, the two
+    -- parts `"a,t:5"` and `"a"`, `t5` both spell "s:a,t:t5", and the arena hands the
+    -- second template the first one's type. Long structural ids used to make that
+    -- collision unreachable in practice rather than impossible.
+    local templateIds = {}
+    for j, part in ipairs(templateParts or {}) do
+        templateIds[j] = type(part) == "string" and "s" .. #(part as string) .. ":" .. (part as string)
+            or "t:" .. (part as Type).id
+    end
+    local id = "neutral(" .. op .. ":" .. (
+        capability or "-"
+    ) .. ":" .. (
+        subject and subject.id or "-"
+    ) .. ":" .. (
+        key and key.id or "-"
+    ) .. ":" .. (
+        binder and binder.id or "-"
+    ) .. ":" .. (
+        keys and keys.id or "-"
+    ) .. ":" .. (
+        value and value.id or "-"
+    ) .. ":" .. (
+        remap and remap.id or "-"
+    ) .. ":" .. (constTerm and constTerm.id or "-") .. ":" .. table.concat(templateIds, ",") .. ")"
+
+    local existing = internedType(id)
+    if existing then
+        return existing
+    end
+
+    return intern(
+        id,
+        Neutral(
+            tag = "neutral",
+            op = op,
+            capability = capability,
+            subject = subject,
+            key = key,
+            binder = binder,
+            keys = keys,
+            value = value,
+            remap = remap,
+            constTerm = constTerm,
+            templateParts = templateParts
+        )
+    )
+end
+
+--- Derives a coroutine protocol from its body's function type.
+export function threadOf(body: Type): Type
+    if body.tag ~= "func" then
+        return neutral("threadOf", body)
+    end
+    local unknownPack = constructors.pack({}, {kind = "unknown", type = any})
+
+    return protocolThread(body.paramPack, body.resumePack or unknownPack, body.yieldPack or unknownPack, body.retPack)
+end
+
+--- Interns a deferred comptime type-function application. The helper descriptor is
+--- transport data, not part of identity; its stable program identity and canonical
+--- arguments are. Closed calls never need this term.
+export function comptimeCall(
+    identity: string,
+    helper: unknown,
+    arguments: {ComptimeArgument},
+    bound: Type?,
+    resultPack: boolean?
+): Type
+    local ids = {identity, bound and bound.id or unknown.id, resultPack and "pack" or "type"}
+    for _, argument in ipairs(arguments) do
+        if argument.kind == "type" then
+            ids[#ids + 1] = "t:" .. argument.value.id
+        elseif argument.kind == "typepack" then
+            ids[#ids + 1] = "p:" .. argument.value.id
+        else
+            ids[#ids + 1] = "c:" .. argument.value.id
+        end
+    end
+    local id = "neutral(comptime:" .. table.concat(ids, ",") .. ")"
+
+    local existing = internedType(id)
+    if existing then
+        local application = existing as Neutral
+        if helper ~= nil and application.comptimeHelper == nil then
+            application.comptimeHelper = helper
+        end
+        return existing
+    end
+
+    return intern(
+        id,
+        Neutral(
+            tag = "neutral",
+            op = "comptimeCall",
+            comptimeIdentity = identity,
+            comptimeHelper = helper,
+            comptimeArguments = arguments,
+            comptimeBound = bound or unknown,
+            comptimeResultPack = resultPack
+        )
+    )
+end
+
+export function metatable(t: Type): Type
+    local internKey = "metatable(" .. t.id .. ")"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(internKey, Metatable(tag = "metatable", of = t))
+end
+
+--- The first-class declaration witness `Type<T>`.
+export function typeObject(t: Type): Type
+    local internKey = "Type(" .. t.id .. ")"
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(internKey, TypeObject(tag = "typeobject", of = t))
+end
+
+--- `of.name`, built and interned. It reduces nowhere: see `generics.normalize`.
+export function projection(of: Type, name: string): Type
+    local internKey = "!jproj(" .. of.id .. "," .. name .. ")"
+
+    local existing = internedType(internKey)
+    if existing then
+        return existing
+    end
+
+    return intern(internKey, Projection(tag = "projection", of = of, name = name))
+end
+
+--- Whether `t` has a projection anywhere inside it. Read off the id's marks, as
+--- `hasTypevar` is, so normalization can decline to walk what cannot contain one.
+export function hasProjection(t: Type): boolean
+    return t.id:find(MARK_PROJECTION, 1, true) ~= nil
+end
+
+--- Whether a pack mentions a binder: in its head, its tail, or any alternative.
+local function packHasTypevar(pack: Pack): boolean
+    if pack.id:find(MARK_TYPEVAR, 1, true)
+        or pack.id:find(MARK_PACKVAR, 1, true)
+        or pack.id:find(MARK_CONSTVAR, 1, true)
+    then
+        return true
+    end
+    for _, member in ipairs(pack.head) do
+        if constructors.hasTypevar(member) then
+            return true
+        end
+    end
+    local tail = pack.tail
+    if tail and tail.type and constructors.hasTypevar(tail.type as Type) then
+        return true
+    end
+    for _, alternative in ipairs(pack.alternatives or {}) do
+        if packHasTypevar(alternative) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Cheap containment test used to decide whether instantiation is needed.
+function constructors.hasTypevar(t: Type): boolean
+    if t.tag == "nominal" and t.origin then
+        for _, argument in ipairs(t.typeArgs or {}) do
+            if constructors.hasTypevar(argument) then
+                return true
+            end
+        end
+        for _, argument in ipairs(t.packArgs or {}) do
+            if argument.id:find(MARK_TYPEVAR, 1, true)
+                or argument.id:find(MARK_PACKVAR, 1, true)
+                or argument.id:find(MARK_CONSTVAR, 1, true)
+            then
+                return true
+            end
+        end
+        for _, argument in ipairs(t.constArgs or {}) do
+            if argument.id:find(MARK_CONSTVAR, 1, true) then
+                return true
+            end
+        end
+    end
+
+    -- A nominal is not interned, so it inherits no mark and the arguments above are
+    -- where its variables show. An interned wrapper normally carries its parts' marks;
+    -- see `inheritedMarks`. A wrapper around an instantiated nominal is the exception:
+    -- the nominal's identity is intentionally opaque, so its type arguments are not in
+    -- its id and the wrapper cannot inherit their marks. Fall back to its structural
+    -- parts only when the fast summary did not answer.
+    local id = t.id
+    -- Every mark begins with `!`, so an id without one carries none.
+    local marked = id:find("!", 1, true) ~= nil
+        and (
+            id:find(MARK_TYPEVAR, 1, true) ~= nil
+            or id:find(MARK_PACKVAR, 1, true) ~= nil
+            or id:find(MARK_CONSTVAR, 1, true) ~= nil
+        )
+    if marked then
+        return true
+    end
+
+    local tag = t.tag
+    if tag == "affine" or tag == "borrowed" or tag == "pinned" or tag == "const" or tag == "selfcontained" then
+        return constructors.hasTypevar(t.inner)
+    elseif tag == "ctype" or tag == "metatable" then
+        return constructors.hasTypevar(t.of)
+    elseif tag == "ptr" or tag == "carray" or tag == "array" then
+        return constructors.hasTypevar(t.elem)
+    elseif tag == "typeHandle" then
+        return constructors.hasTypevar(t.bound)
+    elseif tag == "map" then
+        return (t.key and constructors.hasTypevar(t.key))
+            or (t.value and constructors.hasTypevar(t.value))
+            or (t.writeKey and constructors.hasTypevar(t.writeKey))
+            or (t.writeValue and constructors.hasTypevar(t.writeValue))
+            or false
+    elseif tag == "tuple" then
+        for _, member in ipairs(t.elems) do
+            if constructors.hasTypevar(member) then
+                return true
+            end
+        end
+    elseif tag == "shape" then
+        for _, field in ipairs(t.fields) do
+            if field.read and constructors.hasTypevar(field.read) then
+                return true
+            end
+            if field.write and constructors.hasTypevar(field.write) then
+                return true
+            end
+        end
+    elseif tag == "union" or tag == "intersection" then
+        for _, member in ipairs(t.members) do
+            if constructors.hasTypevar(member) then
+                return true
+            end
+        end
+    elseif tag == "func" then
+        for _, member in ipairs(t.params) do
+            if constructors.hasTypevar(member) then
+                return true
+            end
+        end
+        for _, member in ipairs(t.rets) do
+            if constructors.hasTypevar(member) then
+                return true
+            end
+        end
+    elseif tag == "projection" then
+        return constructors.hasTypevar(t.of)
+    elseif tag == "packResult" then
+        return packHasTypevar(t.pack)
+    elseif tag == "protocolThread" then
+        return packHasTypevar(t.startPack)
+            or packHasTypevar(t.resumePack)
+            or packHasTypevar(t.yieldPack)
+            or packHasTypevar(t.returnPack)
+    elseif tag == "neutral" then
+        -- A type-level operation over an instantiated nominal is where the fast
+        -- summary most often falls short: `Box<T>.["value"]` and `keyof Box<T>` carry
+        -- no mark, because the nominal's id carries none, and a substitution that
+        -- trusted the id would leave the operation blocked at every call site.
+        if (t.subject and constructors.hasTypevar(t.subject))
+            or (t.key and constructors.hasTypevar(t.key))
+            or (t.keys and constructors.hasTypevar(t.keys))
+            or (t.value and constructors.hasTypevar(t.value))
+            or (t.remap and constructors.hasTypevar(t.remap))
+            or (t.comptimeBound and constructors.hasTypevar(t.comptimeBound))
+        then
+            return true
+        end
+        if t.constTerm and t.constTerm.id:find(MARK_CONSTVAR, 1, true) then
+            return true
+        end
+        for _, part in ipairs(t.templateParts or {}) do
+            if type(part) == "table" and constructors.hasTypevar(part as Type) then
+                return true
+            end
+        end
+        for _, argument in ipairs(t.comptimeArguments or {}) do
+            if argument.kind == "type" then
+                if constructors.hasTypevar(argument.value) then
+                    return true
+                end
+            elseif argument.kind == "typepack" then
+                if packHasTypevar(argument.value) then
+                    return true
+                end
+            elseif argument.value.id:find(MARK_CONSTVAR, 1, true) then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+export const hasTypevar = constructors.hasTypevar
+
+---------------------------------------------------------------------------
+-- Nominal constructors (fresh identity per declaration)
+---------------------------------------------------------------------------
+
+local nominalCounter: integer = 0
+
+-- Keyed declarations by key, kept only once `setIdentityNamespace` has made this
+-- process a worker.
+local declaredNominals: {[string]: Nominal} = {}
+
+--- A nominal type: one identity per declaration, never shared with another declaration
+--- of the same shape. That is what makes it nominal.
+---
+--- In a worker, that is one per declaration key as well. A worker both reads
+--- declarations other workers checked and checks files every worker checks for
+--- itself, such as dependency declaration files, and meeting one declaration
+--- both ways must give the one nominal, whichever way came first. So a key
+--- already allocated returns with the nominal it was allocated for.
+---
+--- @param name what the declaration called it
+--- @param declKind "record", "interface" or "struct"
+--- @param declarationKey where the declaration sits; see `Nominal.declarationKey`
+export function nominal(name: string, declKind: string, declarationKey: string?): Nominal
+    local shared = declarationKey ~= nil and identityNamespace ~= ""
+    if shared then
+        local known = declaredNominals[declarationKey as string]
+        if known ~= nil then
+            return known
+        end
+    end
+    nominalCounter = nominalCounter + 1
+    local t = Nominal(
+        tag = "nominal",
+        declKind = declKind,
+        name = name,
+        byname = {}, -- populated while the declaration is checked
+        writeByname = {},
+        staticByname = {},
+        staticWriteByname = {},
+        metamethods = {},
+        nestedTypes = {},
+        declarationKey = declarationKey
+    )
+    t.id = "nominal#" .. identityNamespace .. nominalCounter .. "(" .. name .. ")"
+    if shared then
+        declaredNominals[declarationKey as string] = t
+    end
+
+    return t
+end
+
+--- The nominal this process already allocated for `declarationKey`, or nil when it
+--- has none. Only a worker keeps keyed declarations, so outside one this is nil.
+export function declaredNominal(declarationKey: string): Nominal?
+    return declaredNominals[declarationKey]
+end
+
+--- The declaration key of a record declared inside `owner`'s body, at `offset` in
+--- the owner's source, or nil when the owner has no key to extend.
+export function nestedDeclarationKey(owner: Nominal, offset: integer?): string?
+    local key = owner.declarationKey
+    if key == nil then
+        return nil
+    end
+
+    return key .. "\0nested\0" .. tostring(offset or 0)
+end
+
+--- The key a snapshot finds record `declared` by, once its module is checked. A
+--- module and those that import it can hold different declaration keys for one
+--- record: one spells the path otherwise, or names the record where the other
+--- gives its offset. So a module's record goes by its runtime key, and only one
+--- of a file that is no module by its declaration key.
+export function snapshotKey(declared: Nominal): string?
+    if declared.moduleName ~= nil and declared.runtimeDeclarationKey ~= nil then
+        return declared.runtimeDeclarationKey
+    end
+
+    return declared.declarationKey
+end
+
+---------------------------------------------------------------------------
+-- Rendering for diagnostics
+---------------------------------------------------------------------------
+
+--- Renders a type the way a diagnostic should show it.
+function constructors.tostring(t: Type): string
+    local tag = t.tag
+    if tag == "int64" then
+        return "integer"
+    elseif tag == "float64" then
+        return "float"
+    elseif tag == "constrained" then
+        -- The alias name, because the interval it stands for is longer than it is and
+        -- says less. Without one, the base and a mark that it is narrowed: a reader
+        -- who needs the bounds asks the declaration, which is where they are written.
+        return (t as Constrained).label or constructors.tostring((t as Constrained).base) .. " (constrained)"
+    elseif tag == "nominal" then
+        if #(t.typeArgs or {}) > 0 or #(t.packArgs or {}) > 0 or #(t.constArgs or {}) > 0 then
+            local parts: {string} = {}
+            local typeAt: integer, packAt: integer, constAt: integer = 1, 1, 1
+            for _, kind in ipairs(t.paramKinds or {}) do
+                if kind == "type" then
+                    parts[#parts + 1] = constructors.tostring((t.typeArgs as {Type})[typeAt])
+                    typeAt = typeAt + 1
+                elseif kind == "pack" then
+                    parts[#parts + 1] = tostringPack((t.packArgs as {Pack})[packAt])
+                    packAt = packAt + 1
+                elseif kind == "const" then
+                    parts[#parts + 1] = constructors.tostringConst((t.constArgs as {ConstTerm})[constAt])
+                    constAt = constAt + 1
+                end
+            end
+            if #parts == 0 then
+                for _, argument in ipairs(t.typeArgs or {}) do
+                    parts[#parts + 1] = constructors.tostring(argument)
+                end
+                for _, argument in ipairs(t.packArgs or {}) do
+                    parts[#parts + 1] = tostringPack(argument)
+                end
+                for _, argument in ipairs(t.constArgs or {}) do
+                    parts[#parts + 1] = constructors.tostringConst(argument)
+                end
+            end
+            return t.name .. "<" .. table.concat(parts, ", ") .. ">"
+        end
+        return t.name
+    elseif tag == "array" then
+        return "{" .. constructors.tostring(t.elem) .. "}"
+    elseif tag == "map" then
+        if t.readable and t.writeKey == t.key and t.writeValue == t.value then
+            return "{[" .. constructors.tostring(t.key) .. "]: " .. constructors.tostring(t.value) .. "}"
+        end
+        local parts = {}
+        if t.readable then
+            parts[#parts + 1] = "@readonly [" .. constructors.tostring(t.key) .. "]: " .. constructors.tostring(t.value)
+        end
+        if t.writeKey and t.writeValue then
+            parts[
+                #parts + 1
+            ] = "@writeonly [" .. constructors.tostring(t.writeKey) .. "]: " .. constructors.tostring(t.writeValue)
+        end
+        return "{" .. table.concat(parts, ", ") .. "}"
+    elseif tag == "tuple" then
+        local parts = {}
+        for j, e in ipairs(t.elems) do
+            parts[j] = constructors.tostring(e)
+        end
+        if #parts == 1 then
+            parts[1] = parts[1] .. ","
+        end
+        return "{" .. table.concat(parts, ", ") .. "}"
+    elseif tag == "shape" then
+        local parts = {}
+        for j, f in ipairs(t.fields) do
+            if f.read and f.write and f.read == f.write then
+                parts[#parts + 1] = f.name .. ": " .. constructors.tostring(f.read)
+            else
+                if f.read then
+                    parts[#parts + 1] = "@readonly " .. f.name .. ": " .. constructors.tostring(f.read)
+                end
+                if f.write then
+                    parts[#parts + 1] = "@writeonly " .. f.name .. ": " .. constructors.tostring(f.write)
+                end
+            end
+        end
+        if t.indexReadKey and t.indexReadValue then
+            parts[
+                #parts + 1
+            ] = "@readonly [" .. constructors.tostring(
+                t.indexReadKey
+            ) .. "]: " .. constructors.tostring(t.indexReadValue)
+        end
+        if t.indexWriteKey and t.indexWriteValue then
+            parts[
+                #parts + 1
+            ] = "@writeonly [" .. constructors.tostring(
+                t.indexWriteKey
+            ) .. "]: " .. constructors.tostring(t.indexWriteValue)
+        end
+        return "{" .. table.concat(parts, ", ") .. "}"
+    elseif tag == "union" then
+        -- render "T | nil" as "T?" when it is a simple optional
+        if t.hasNil and #t.members == 2 then
+            local other = t.members[1] == nil_ and t.members[2] or t.members[1]
+            local rendered = constructors.tostring(other)
+            if other.tag == "intersection" then
+                rendered = "(" .. rendered .. ")"
+            end
+            return rendered .. "?"
+        end
+        local parts = {}
+        for j, m in ipairs(t.members) do
+            parts[j] = constructors.tostring(m)
+        end
+        return table.concat(parts, " | ")
+    elseif tag == "intersection" then
+        local parts = {}
+        for j, m in ipairs(t.members) do
+            local rendered = constructors.tostring(m)
+            if m.tag == "union" then
+                rendered = "(" .. rendered .. ")"
+            end
+            parts[j] = rendered
+        end
+        return table.concat(parts, " & ")
+    elseif tag == "selfcontained" then
+        return "own.SelfContained<" .. constructors.tostring(t.inner) .. ">"
+    elseif tag == "const" then
+        return "const " .. constructors.tostring(t.inner)
+    elseif tag == "ctype" then
+        return "ctype<" .. constructors.tostring(t.of) .. ">"
+    elseif tag == "carray" then
+        local elem = constructors.tostring(t.elem)
+        if t.elem.tag == "union" or t.elem.tag == "intersection" then
+            elem = "(" .. elem .. ")"
+        end
+        return elem .. "[" .. (t.countTerm and constructors.tostringConst(t.countTerm) or "?") .. "]"
+    elseif tag == "ptr" then
+        local elem = constructors.tostring(t.elem)
+        if t.elem.tag == "union" or t.elem.tag == "intersection" then
+            elem = "(" .. elem .. ")"
+        end
+        return elem .. "*"
+    elseif tag == "affine" then
+        local terminal = t.cleanups and t.cleanups[1]
+        return "affine(" .. constructors.tostring(
+            t.inner
+        ) .. (terminal and ", " .. (terminal.name or terminal.id) or "") .. ")"
+    elseif tag == "borrowed" then
+        return constructors.tostring(t.inner)
+    elseif tag == "pinned" then
+        return "pinned(" .. constructors.tostring(t.inner) .. ")"
+    elseif tag == "typevar" then
+        return t.name
+    elseif tag == "typeHandle" then
+        return "type<" .. constructors.tostring(t.bound) .. ">"
+    elseif tag == "packResult" then
+        return "typepack(" .. tostringPack(t.pack) .. ")"
+    elseif tag == "neutral" then
+        if t.op == "comptimeCall" then
+            local arguments = {}
+            for _, argument in ipairs(t.comptimeArguments or {}) do
+                if argument.kind == "type" then
+                    arguments[#arguments + 1] = constructors.tostring(argument.value)
+                elseif argument.kind == "typepack" then
+                    arguments[#arguments + 1] = tostringPack(argument.value)
+                else
+                    arguments[#arguments + 1] = constructors.tostringConst(argument.value)
+                end
+            end
+            local helper = t.comptimeHelper
+            local name = helper and helper.name and helper.name.text or "<type function>"
+            return name .. "(" .. table.concat(arguments, ", ") .. ")"
+        elseif t.op == "threadOf" then
+            return "thread<" .. constructors.tostring(t.subject as Type) .. ">"
+        elseif t.op == "singleton" then
+            return constructors.tostringConst(t.constTerm as ConstTerm)
+        elseif t.op == "keyof" then
+            return (t.capability == "write" and "writekeyof " or "keyof ") .. constructors.tostring(t.subject as Type)
+        elseif t.op == "member" then
+            return (
+                t.capability == "write" and "writeof " or ""
+            ) .. constructors.tostring(t.subject as Type) .. ".[" .. constructors.tostring(t.key as Type) .. "]"
+        elseif t.op == "mapped" then
+            return "{" .. (
+                t.capability == "write" and "@writeonly" or "@readonly"
+            ) .. " [" .. (
+                t.binder and t.binder.name or "K"
+            ) .. " in " .. constructors.tostring(
+                t.keys as Type
+            ) .. "]: " .. constructors.tostring(t.value as Type) .. "}"
+        elseif t.op == "template" then
+            local parts = {}
+            for j, part in ipairs(t.templateParts or {}) do
+                parts[j] = type(part) == "string" and part or "${" .. constructors.tostring(part as Type) .. "}"
+            end
+            return "`" .. table.concat(parts) .. "`"
+        elseif t.op == "tupleConcat" then
+            local prefix = t.subject as Tuple
+            local parts = {}
+            for j, elem in ipairs(prefix.elems) do
+                parts[j] = constructors.tostring(elem)
+            end
+            parts[#parts + 1] = "unpackof " .. constructors.tostring(t.key as Type)
+            return "{" .. table.concat(parts, ", ") .. "}"
+        end
+        return "<" .. t.op .. ">"
+    elseif tag == "metatable" then
+        return "metatable<" .. constructors.tostring(t.of) .. ">"
+    elseif tag == "typeobject" then
+        return "Type<" .. constructors.tostring(t.of) .. ">"
+    elseif tag == "projection" then
+        return constructors.tostring(t.of) .. "." .. t.name
+    elseif tag == "literal" then
+        if t.base == stringType then
+            return quoteConstant(t.constant)
+        end
+        return tostring(t.constant)
+    elseif tag == "func" then
+        local ps: {string} = {}
+        for j, p in ipairs(t.params) do
+            local mode = t.paramModes and t.paramModes[j]
+            local label = t.paramNames and t.paramNames[j]
+            ps[
+                j
+            ] = (
+                mode and mode ~= "plain" and mode .. " " or ""
+            ) .. (label and label ~= "" and label .. ": " or "") .. constructors.tostring(p)
+        end
+        local paramTail = t.paramPack.tail
+        if paramTail then
+            if paramTail.kind == "homogeneous" then
+                ps[
+                    #ps + 1
+                ] = (
+                    paramTail.mode and paramTail.mode ~= "plain" and paramTail.mode .. " " or ""
+                ) .. "...: " .. constructors.tostring(paramTail.type)
+            elseif paramTail.kind == "generic" then
+                ps[#ps + 1] = paramTail.var.name .. "..."
+            elseif paramTail.kind == "computed" then
+                ps[#ps + 1] = "...: unpackof " .. constructors.tostring(paramTail.type)
+            else
+                ps[#ps + 1] = "..."
+            end
+        end
+        local renderedResults = {}
+        for j, result in ipairs(t.retPack.head) do
+            local rendered = constructors.tostring(result)
+            local source = t.preservesResults and t.preservesResults[j]
+            if source then
+                local name = t.paramNames and t.paramNames[source]
+                rendered = rendered .. " preserves " .. (name and name ~= "" and name or ("#" .. tostring(source)))
+            end
+            renderedResults[j] = rendered
+        end
+        local hasRet = #t.retPack.head > 0 or t.retPack.tail ~= nil or t.retPack.alternatives ~= nil
+        local ret = ""
+        if hasRet then
+            ret = ": " .. (
+                #t.retPack.head == 1 and not t.retPack.tail and not t.retPack.alternatives and renderedResults[1]
+                or (t.retPack.alternatives or t.retPack.tail) and tostringPack(t.retPack)
+                or "(" .. table.concat(renderedResults, ", ") .. ")"
+            )
+        end
+        local protocol = t.yieldPack
+            and (
+                " yields " .. tostringPack(
+                    t.yieldPack
+                ) .. " resumes " .. tostringPack(t.resumePack or constructors.pack({}, {kind = "unknown", type = any}))
+            )
+            or ""
+        local binders: {string} = {}
+        local typeParams: {TypeVar} = t.typeParams or {}
+        local packParams: {PackVar} = t.packParams or {}
+        local constParams: {ConstVar} = t.constParams or {}
+        local typeAt: integer = 1
+        local packAt: integer = 1
+        local constAt: integer = 1
+        for _, kind in ipairs(t.paramKinds or {}) do
+            if kind == "type" then
+                binders[#binders + 1] = typeParams[typeAt].name
+                typeAt = typeAt + 1
+            elseif kind == "pack" then
+                binders[#binders + 1] = packParams[packAt].name .. "..."
+                packAt = packAt + 1
+            elseif kind == "const" then
+                local cv = constParams[constAt]
+                binders[#binders + 1] = "const " .. cv.name .. ": " .. cv.domain
+                constAt = constAt + 1
+            end
+        end
+        if #binders == 0 then
+            for _, tv in ipairs(typeParams) do
+                binders[#binders + 1] = tv.name
+            end
+            for _, pv in ipairs(packParams) do
+                binders[#binders + 1] = pv.name .. "..."
+            end
+            for _, cv in ipairs(constParams) do
+                binders[#binders + 1] = "const " .. cv.name .. ": " .. cv.domain
+            end
+        end
+        local generic = #binders > 0 and "<" .. table.concat(binders, ", ") .. ">" or ""
+        -- Printed, where the suspension guarantee is not, because this one is the whole
+        -- subject of the message that reports it: two functions of the same shape
+        -- differ only in whether another state can reconstruct the value.
+        local sendable = (
+            t.unsafeCall and "@unsafe " or ""
+        ) .. (t.noGc and "@nogc " or "") .. (t.sendable and "sendable " or "")
+
+        local constraints = ""
+        if t.equalities ~= nil and #t.equalities > 0 then
+            local terms: {string} = {}
+            for index, equality in ipairs(t.equalities) do
+                terms[index] = tostring(equality.left) .. " == " .. tostring(equality.right)
+            end
+            constraints = " where " .. table.concat(terms, ", ")
+        end
+
+        return sendable .. "function" .. generic .. "(" .. table.concat(
+            ps,
+            ", "
+        ) .. ")" .. protocol .. ret .. constraints
+    elseif tag == "protocolThread" then
+        return "thread<" .. tostringPack(
+            t.startPack
+        ) .. ", " .. tostringPack(
+            t.resumePack
+        ) .. ", " .. tostringPack(t.yieldPack) .. ", " .. tostringPack(t.returnPack) .. ">"
+    elseif tag == "genericAlias" then
+        return t.name
+    elseif tag == "open" then
+        -- No name resolves to it, so it prints as the only thing it means: there may be
+        -- more here than the members beside it.
+        return "..."
+    end
+
+    return tag
+end
+
+-- How each reifiable primitive is spelled in C. The same set `reifiableField` admits,
+-- and the same spellings codegen writes into the `ffi.typeof` string -- kept here
+-- because two places now need the answer and a second copy would be a second answer.
+local C_NAME: {
+    [string]: string
+} = {
+    float32 = "float",
+    float64 = "double",
+    boolean = "bool",
+    integer = "int32_t",
+    int8 = "int8_t",
+    int16 = "int16_t",
+    int32 = "int32_t",
+    int64 = "int64_t",
+    uint8 = "uint8_t",
+    uint16 = "uint16_t",
+    uint32 = "uint32_t",
+    uint64 = "uint64_t",
+    cstring = "const char *",
+    voidptr = "void *",
+}
+
+--- How a type is spelled in C, or nil when it has no spelling.
+---
+--- A nested struct returns `"$"`. Nupp emits anonymous struct ctypes, so
+--- `ffi.sizeof("Inner")` cannot resolve one by name -- the ctype itself has to
+--- be handed over, the way `ffi.typeof("struct { $ inner; }", Inner)` already
+--- does. The caller collects those in order and passes them alongside.
+---
+--- @param t the type to spell
+--- @return the C spelling, or nil
+export function cName(t: Type): string?
+    if not t then
+        return nil
+    end
+    local tag = t.tag
+    if C_NAME[tag] then
+        return C_NAME[tag]
+    end
+    if tag == "literal" and type(t.constant) == "number" then
+        -- A tag field: one integer value, stored at the width of a C enumerator.
+        return C_NAME.int32
+    end
+    if tag == "nominal" and t.declKind == "struct" then
+        -- Its own name, so a fingerprint distinguishes two structs of one shape and a
+        -- reader sees the declaration rather than an encoding. Sizing it needs the
+        -- ctype instead, which the caller passes alongside.
+        return t.name
+    end
+    if tag == "ptr" then
+        -- A pointer is a pointer whatever it points at, and its size does not depend on
+        -- the pointee -- but the pointee is what tells two layouts apart, so it is kept
+        -- in the spelling and the size comes from the star.
+        local inner = cName(t.elem)
+        return (inner or "void") .. " *"
+
+    elseif tag == "carray" then
+        local elem = cName(t.elem)
+        if elem and t.count then
+            return elem .. "[" .. tostring(t.count) .. "]"
+        end
+        return nil
+    end
+    if tag == "union" and #t.members == 2 and t.hasNil then
+        -- The nullable spelling of a pointer: `T*?` is the same pointer, and NULL is
+        -- one of its values.
+        local other = t.members[1] == nil_ and t.members[2] or t.members[1]
+        if other.tag == "ptr" or other == cstring or other == voidptr then
+            return cName(other)
+        end
+    end
+    if tag == "union" then
+        -- A union of struct pointers is one pointer whichever member it holds,
+        -- and names no single pointee.
+        for _, member in ipairs(t.members) do
+            if member ~= nil_ and member.tag ~= "ptr" then
+                return nil
+            end
+        end
+        return "void *"
+    elseif tag == "nominal" then
+        -- A stored `Fixed<N>` vector is its element's C array, aligned as the
+        -- target layout model lays it out, which is more than the array's own
+        -- alignment and what makes the spelling measure the field it names.
+        local targetLayout = require("nupp.compiler.targetlayout")
+        local element, lanes = targetLayout.storageVector(t)
+        if element ~= nil and C_NAME[element as string] ~= nil then
+            local bytes = targetLayout.VECTOR_ELEMENT_BYTES[element as string] as integer
+            local count = lanes as integer
+            local alignment = targetLayout.luaVectorAlignment(bytes, count)
+
+            return ("__attribute__((aligned(%d))) %s[%d]"):format(alignment, C_NAME[element as string], count)
+        end
+    end
+
+    return nil
+end
+
+---------------------------------------------------------------------------
+-- Identity, for the one caller that has to restore it
+---------------------------------------------------------------------------
+
+--- Everything above that decides whether two types are the same one.
+---
+--- Five arenas and three counters, and that is the whole of it. A type is the
+--- object its arena holds under its key, and an `id` is the serial it was stamped
+--- with when it went in.
+---
+--- This exists for `nupp.compiler.project.preludecache`, which keeps the checked
+--- prelude between commands. Keeping a graph of types is keeping their identity, so a
+--- reader has to be given the arenas that hold them and the counters that will number
+--- what comes next -- restore the objects without the counters and the next type this
+--- process interns is stamped with a serial one of them already has.
+---
+--- Which is the same rule `serial` states, read the other way round. An id may
+--- not be carried into a process that would issue it again; it may be carried
+--- into one that has been told not to.
+export type Identity = {
+    --- Each arena by name, holding its live contents.
+    arenas: {[string]: {[string]: any}},
+
+    --- What `serial`, `flowIdentity` and `types.nominal` will issue next.
+    serial: integer,
+    capability: integer,
+    nominal: integer
+}
+
+local ARENAS: {
+    [string]: any
+} = {types = arena, packs = packArena, packVars = packVarArena, capabilities = capabilityArena, consts = constArena,}
+
+--- Gives newly allocated checker identities a worker-specific namespace.
+---
+--- Compiler-owned types allocated before this call keep their shared identities.
+--- A worker calls this once before it opens a project environment, so a serial or a
+--- nominal id it issues can never be mistaken for one another worker issued.
+---
+--- @raises string when the namespace is invalid or changes after being set
+export function setIdentityNamespace(namespace: string, lane: integer): nil
+    if namespace == "" or lane < 1 or lane > 1000 then
+        error("invalid type identity namespace", 2)
+    end
+    local wanted = "@" .. namespace .. ":" .. tostring(lane) .. ":"
+    if identityNamespace ~= "" and identityNamespace ~= wanted then
+        error("type identity namespace already set", 2)
+    end
+    identityNamespace = wanted
+end
+
+--- Puts a type into the arena named `bucket` under `key`, unless one is already
+--- there.
+---
+--- Already there wins, because that one is the type every other reference in this
+--- process is already using. A caller restoring a graph asks first with
+--- `types.interned` and only adopts what it finds nothing for.
+export function adopt(bucket: string, key: string, value: any): any
+    local into = ARENAS[bucket]
+    if into == nil then
+        return nil
+    end
+    local found = into[key]
+    if found ~= nil then
+        return found
+    end
+    into[key] = value
+
+    return value
+end
+
+--- What `bucket` holds under `key`, if anything.
+function constructors.interned(bucket: string, key: string): any
+    local from = ARENAS[bucket]
+
+    return from ~= nil and from[key] or nil
+end
+
+--- Moves the counters forward to `identity`, never back.
+---
+--- Never back, because a serial this process has already handed out is spoken for
+--- whatever an image says. That keeps what this process issues next clear of the
+--- image; it does nothing for what it issued before, whose serials the image may
+--- use for other types. So an image is only restored into an arena that issued
+--- the same ones -- see "Origin" in `nupp.compiler.project.preludecache`.
+export function resumeIdentity(identity: any): nil
+    if type(identity) ~= "table" then
+        return
+    end
+    local serialAt = tonumber(identity.serial) or 0
+    if serialAt > nextSerial then
+        nextSerial = serialAt as integer
+    end
+    local capabilityAt = tonumber(identity.capability) or 0
+    if capabilityAt > nextCapabilityIdentity then
+        nextCapabilityIdentity = capabilityAt as integer
+    end
+    local nominalAt = tonumber(identity.nominal) or 0
+    if nominalAt > nominalCounter then
+        nominalCounter = nominalAt as integer
+    end
+end
+
+--- The arenas and counters as they stand.
+export function identity(): Identity
+    return {
+        arenas = ARENAS as {[string]: {[string]: any}},
+        serial = nextSerial,
+        capability = nextCapabilityIdentity,
+        nominal = nominalCounter,
+    }
+end
+
+-- Publish these names after the last binding they would shadow.
+export const indexer = constructors.indexer
+export const capability = constructors.capability
+export const pack = constructors.pack
+export const packAt = constructors.packAt
+export const tostring = constructors.tostring
+export const interned = constructors.interned
+export const string = stringType

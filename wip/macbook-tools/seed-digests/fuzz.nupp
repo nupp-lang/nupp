@@ -1,0 +1,78 @@
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local fs: any = loader("nupp.compiler.fs")
+local args: any = {...}
+const SEEDS: integer = math.tointeger(tonumber(args[1]) as number) as integer
+local state: integer = 1
+local function roll(n: integer): integer
+    state = (state * 16807) % 2147483647
+    return state % n + 1
+end
+local function write(path: string, text: string): nil
+    local file = assert(io.open(path, "wb"))
+    file:write(text)
+    file:close()
+end
+const base = (os.getenv("TMPDIR") as string) .. "/fuzz"
+local worst: {[string]: integer} = {plain = 0, settled = 0, unconverged = 0}
+local shown: integer = 0
+for seed = 1, SEEDS do
+    state = seed * 7919 + 13
+    for _ = 1, 5 do roll(10) end
+    const dir = base .. "/s" .. tostring(seed)
+    fs.mkdir(base)
+    fs.mkdir(dir)
+    const n: integer = 2 + roll(4)
+    local texts: {string} = {}
+    for i = 1, n do
+        local needs: {[integer]: boolean} = {[i % n + 1] = true}
+        if roll(2) == 1 then local o = roll(n); if o ~= i then needs[o] = true end end
+        local lines: {string} = {}
+        for j = 1, n do if needs[j] then lines[#lines + 1] = ("const m%d = require(\"m%d\")"):format(j, j) end end
+        for j = 1, n do
+            if needs[j] then
+                const kind = roll(3)
+                if kind == 1 then lines[#lines + 1] = ("export const K%d = m%d.R"):format(j, j)
+                elseif kind == 2 then lines[#lines + 1] = ("export function f%d(): m%d.R?\n    return nil\nend"):format(j, j)
+                else lines[#lines + 1] = ("export type T%d = {x: m%d.R}"):format(j, j) end
+            end
+        end
+        const at = roll(2)
+        const decl = ("export record R\n    v%d: integer\n    drop: boolean\nend"):format(i)
+        if at == 1 then table.insert(lines, decl) else table.insert(lines, #lines, decl) end
+        lines[#lines + 1] = "export function g(): integer\n    return 1\nend"
+        texts[i] = table.concat(lines, "\n") .. "\n"
+        write(dir .. "/m" .. i .. ".nupp", texts[i])
+        write(dir .. "/u" .. i .. ".nupp", ("const m = require(\"m%d\")\nconst v = m\nreturn v\n"):format(i))
+    end
+    for _, mode in ipairs({"plain", "settled"}) do
+        local late = false
+        local inc: any = incremental.new(dir, {cache = false, settleCycles = true, observe = {
+            checking = function(path: string): nil
+                if late and path:match("/m%d%.nupp$") then error("RECHECK " .. path, 0) end
+            end,
+            checked = function(_: string): nil end,
+        }})
+        if mode == "settled" then
+            local done = false
+            for _ = 1, 6 do
+                local before: integer = inc.q.stats.checkModule or 0
+                for i = 1, n do inc.checkReadyFile(dir .. "/m" .. i .. ".nupp") end
+                if (inc.q.stats.checkModule or 0) == before then done = true; break end
+            end
+            if not done then worst.unconverged = assert(worst.unconverged) + 1 end
+        end
+        for i = 1, n do inc.checkReadyFile(dir .. "/m" .. i .. ".nupp") end
+        inc.q.revision = inc.q.revision + 1
+        late = true
+        for i = 1, n do
+            local ok, why = pcall(function(): any return inc.checkReadyFile(dir .. "/u" .. i .. ".nupp") end)
+            if not ok then
+                worst[mode] = assert(worst[mode]) + 1
+                if shown < 6 then shown = shown + 1; print(seed, mode, "u" .. i, tostring(why):sub(1, 200)) end
+                break
+            end
+        end
+    end
+end
+print("projects", SEEDS, "plain fails", worst.plain, "settled fails", worst.settled, "unconverged", worst.unconverged)

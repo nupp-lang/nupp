@@ -1,0 +1,34 @@
+local loader: any = require
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local loaded: any = (dofile as any)("/Volumes/bigbertha/nupp-wt/tmp/incr-declarations/loaded.lua")
+local loads: any = load
+local function swap(name: string, at: string): any
+    local file = assert(io.open(at, "rb"))
+    local text = file:read("a") as string
+    file:close()
+    local bytes: any = assert(corechunk.compileModule(text, at, "@" .. at))
+    local chunk: any = assert(loads(bytes, "@" .. at, "b"))
+    loaded[name] = type(chunk) == "table" and chunk or chunk()
+
+    return loaded[name]
+end
+if not os.getenv("OLD") then
+    swap("nupp.compiler.project.interfacehash", "src/nupp/compiler/project/interfacehash.nupp")
+    swap("nupp.compiler.project.env", "src/nupp/compiler/project/env.nupp")
+    -- The checker holds the module's table, so the changed functions go into it.
+    const held: any = loader("nupp.compiler.comptime")
+    const changed: any = swap("nupp.compiler.comptime", "src/nupp/compiler/comptime/init.nupp")
+    for name, value in pairs(changed) do held[name] = value end
+    loaded["nupp.compiler.comptime"] = held
+    swap("nupp.compiler.project.views", "src/nupp/compiler/project/views.nupp")
+    swap("nupp.compiler.project.bodyrecords", "src/nupp/compiler/project/bodyrecords.nupp")
+    swap("nupp.compiler.project.incremental", "src/nupp/compiler/project/incremental.nupp")
+end
+const suite: any = swap("suite", "tests/compiler/project/cachestamptest.nupp")
+suite.unused = nil
+for name, case in pairs(suite) do
+    if type(case) == "function" and name:match("aLibraryType") then
+        local ok, why = pcall(case)
+        print(ok and "ok  " or "FAIL", name, ok and "" or tostring(why):sub(1, 400))
+    end
+end

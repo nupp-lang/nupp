@@ -1,0 +1,7 @@
+local loader: any = require
+local carried: any = loader("nupp.compiler.project.carried")
+carried.implementations["nupp.runtime.snapshotchain"] = "/nupp/runtime/snapshotchain.nupp"
+local envMod = loader("nupp.compiler.project.env")
+local T = loader("nupp.compiler.types")
+local env = envMod.new("/private/tmp/nupp-vm-service-consumer", {cache = false, typeRoots = {}})
+for _, n in ipairs({"nupp.runtime.snapshotchain", "nupp.runtime.provider.coregames", "nupp.runtime.provider.coresnapshot", "nupp.vm"}) do print(n, env.resolveModule(env, n) ~= nil) end

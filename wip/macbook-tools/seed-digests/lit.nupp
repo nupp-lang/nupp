@@ -1,0 +1,15 @@
+local loader: any = require
+local parser = loader("nupp.compiler.syntax.parser")
+local check = loader("nupp.compiler.check")
+local envMod = loader("nupp.compiler.project.env")
+local lexer = loader("nupp.compiler.syntax.lexer")
+print("len", utf8.len("\xff"), utf8.len("a"), #"\xff")
+local parsed = parser.parse("local broken = \"\\xff\"\nreturn broken\n", "test.nupp")
+print("tokens", #parsed.tokens)
+for _, t in ipairs(parsed.tokens) do print(t.kind, t.text, t.kind == "string" and #lexer.stringValue(t.text) or "") end
+for _, d in ipairs(check.check(parsed, "test.nupp", envMod.new(".", {cache = false}), {edition = 2})) do print(d.code, d.message) end
+local env = envMod.new("/private/tmp/nupp-vm-service-consumer", {cache = false, typeRoots = {}})
+for service, provider in pairs({clock = "coreclock", files = "corefiles", http = "corehttp", net = "corenethost", process = "coreprocesshost", uri = "coreuri"}) do
+  print(service, env.resolveModule(env, "nupp.runtime.provider." .. provider) ~= nil, env.resolveModule(env, "nupp.vm." .. service) ~= nil)
+end
+for _, n in ipairs({"nupp.vm", "nupp.runtime.provider.coregames", "nupp.vm.snapshot", "nupp.runtime.provider.coresnapshot", "nupp.runtime.snapshotchain"}) do print(n, env.resolveModule(env, n) ~= nil) end

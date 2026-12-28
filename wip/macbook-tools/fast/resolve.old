@@ -1,0 +1,2 @@
+        if scope.types[name] or (scope.pending and scope.pending[name]) then
+            return true

@@ -1,0 +1,85 @@
+local loader: any = require
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local loaded: any = (dofile as any)("/Volumes/bigbertha/nupp-wt/tmp/incr-declarations/loaded.lua")
+local loads: any = load
+local function swap(name: string, at: string): any
+    local file = assert(io.open(at, "rb"))
+    local text = file:read("a") as string
+    file:close()
+    local bytes: any = assert(corechunk.compileModule(text, at, "@" .. at))
+    local chunk: any = assert(loads(bytes, "@" .. at, "b"))
+    loaded[name] = type(chunk) == "table" and chunk or chunk()
+
+    return loaded[name]
+end
+if not os.getenv("OLD") then
+    swap("nupp.compiler.project.interfacehash", "src/nupp/compiler/project/interfacehash.nupp")
+    swap("nupp.compiler.project.env", "src/nupp/compiler/project/env.nupp")
+    swap("nupp.compiler.project.views", "src/nupp/compiler/project/views.nupp")
+    swap("nupp.compiler.project.bodyrecords", "src/nupp/compiler/project/bodyrecords.nupp")
+    swap("nupp.compiler.project.incremental", "src/nupp/compiler/project/incremental.nupp")
+end
+local incremental: any = loader("nupp.compiler.project.incremental")
+local interfaceimage: any = loader("nupp.compiler.project.interfaceimage")
+local fingerprint: any = loader("nupp.compiler.project.fingerprint")
+local root = os.getenv("PWD") as string
+local late = false
+local shown: integer = 0
+local function open(nominals: any): any
+    return incremental.new(root, {config = {include = {"src"}}, cache = false, settleCycles = true, nativeCompilerServices = false, projectNominals = nominals, observe = {
+        checking = function(path: string): nil
+            if late and not path:match("nativehash") and shown < 3 then
+                shown = shown + 1
+                print("CHECKS", path, debug.traceback("", 11):sub(1, 2600))
+            end
+        end,
+        checked = function(_: string): nil end,
+    }})
+end
+const protocol: any = loader("nupp.tools.build.parallelcheckprotocol")
+const CACHE = "/Volumes/bigbertha/nupp-wt/tmp/seed-digests/ffi-image" .. (os.getenv("SENT") and "2" or "1")
+local text: any = nil
+do
+    const f: any = (io as any).open(CACHE, "rb")
+    if f then text = f:read("a"); f:close() end
+end
+if text == nil then
+    const one: any = open({})
+    const projectPaths: any = {}
+    for _, p in pairs(one.projectIndex().modules or {}) do projectPaths[#projectPaths + 1] = p end
+    table.sort(projectPaths)
+    const semantics: any = {}
+    for _, name in ipairs(os.getenv("SENT") and {"nupp.host.internal.ffi", "nupp.runtime.native"} or {"nupp.runtime.native"}) do
+        const path = one.modulePath(name)
+        one.checkReadyFile(path)
+        const semantic: any = one.moduleSemantic(name, path)
+        semantics[name] = {["interface"] = semantic["interface"], exports = semantic.exports, diags = {}, annotations = semantic.annotations, path = path}
+    end
+    text = protocol.encode(assert(interfaceimage.encode(semantics, {projectPaths = projectPaths, origins = {}, arenas = {}})))
+    const w: any = (io as any).open(CACHE, "wb"); w:write(text); w:close()
+    print("encoded", #text)
+end
+const bytes: any = assert(protocol.decode(text))
+collectgarbage("collect")
+const nominals: any = {}
+const two: any = open(nominals)
+const got: any, why: any = interfaceimage.decode(bytes, {nominals = nominals, carried = two.env.carriedDeclaration})
+assert(got, tostring(why))
+two.importModules(got)
+const env: any = two.env
+const inner: any = env.ownsExport
+env.ownsExport = function(e: any, name: string, member: string?): any
+    const at = two.modulePath(name)
+    const before = at and env.shadowsLibrary(name, at)
+    const answer: any = inner(e, name, member)
+    if name == "nupp" or answer then
+        print("OWNS", name, member, "path", at, "shadows", before, "answer", answer, "after", at and env.shadowsLibrary(name, at))
+    end
+    return answer
+end
+late = true
+const path = two.modulePath("nupp.compiler.nativehash")
+const result: any = two.checkReadyFile(path)
+print("checked", #result.diags, "asking for its records")
+for _, d in ipairs(two.projectDependencies(path) or {}) do print(d.name, (tostring(d.key):gsub("%z", "|")):sub(1, 150)) end
+print("done", shown)

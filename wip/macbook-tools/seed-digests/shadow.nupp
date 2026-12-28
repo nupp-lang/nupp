@@ -1,0 +1,19 @@
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local root = os.getenv("PWD") as string
+const inc: any = incremental.new(root, {config = {include = {"src"}}, cache = false, nativeCompilerServices = false})
+for _, name in ipairs({"nupp", "nupp.time", "nupp.runtime.set", "nupp.host.internal.ffi", "nupp.vm"}) do
+    const path = inc.modulePath(name)
+    print(name, path, "shadows", path and inc.env.shadowsLibrary(name, path))
+end
+const p = root .. "/src/nupp/init.nupp"
+local written = "/" .. p:gsub("%.%w+$", "")
+print("written", written)
+written = written:gsub("/init$", "")
+print("then", written, written:sub(-5))
+const f = io.open(root .. "/src/nupp/compiler/project/env.nupp", "rb")
+print("opens", f ~= nil)
+for _, root in ipairs(inc.env.roots) do print("root", root) end
+for _, name in ipairs({"nupp", "nupp.time"}) do
+    print(name, "findModulePath", inc.env.findModulePath(inc.env, name), "owns", inc.env.ownsExport(inc.env, name, nil))
+end

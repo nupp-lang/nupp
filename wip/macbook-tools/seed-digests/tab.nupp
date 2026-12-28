@@ -1,0 +1,41 @@
+local loader: any = require
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local loaded: any = (dofile as any)("/Volumes/bigbertha/nupp-wt/tmp/incr-declarations/loaded.lua")
+local loads: any = load
+local function swap(name: string, at: string): any
+    local file = assert(io.open(at, "rb"))
+    local text = file:read("a") as string
+    file:close()
+    local bytes: any = assert(corechunk.compileModule(text, at, "@" .. at))
+    local chunk: any = assert(loads(bytes, "@" .. at, "b"))
+    loaded[name] = type(chunk) == "table" and chunk or chunk()
+
+    return loaded[name]
+end
+if not os.getenv("OLD") then
+    swap("nupp.compiler.project.env", "src/nupp/compiler/project/env.nupp")
+    -- The checker holds the module's table, so the changed functions go into it.
+    const held: any = loader("nupp.compiler.comptime")
+    const changed: any = swap("nupp.compiler.comptime", "src/nupp/compiler/comptime/init.nupp")
+    for name, value in pairs(changed) do held[name] = value end
+    loaded["nupp.compiler.comptime"] = held
+    swap("nupp.compiler.project.views", "src/nupp/compiler/project/views.nupp")
+    swap("nupp.compiler.project.bodyrecords", "src/nupp/compiler/project/bodyrecords.nupp")
+    swap("nupp.compiler.project.incremental", "src/nupp/compiler/project/incremental.nupp")
+end
+const envMod: any = loader("nupp.compiler.project.env")
+const incremental: any = loader("nupp.compiler.project.incremental")
+const projects: any = loader("tests.helpers.tempproject")
+for _, mod in ipairs({"own", "mine"}) do
+for i, f in ipairs({{".lua", "local M = {}\nfunction M.drop(count) return count end\nreturn M\n"}, {".nupp", "local M = {}\nfunction M.drop(count: integer): integer return count end\nreturn M\n"}, {".nupp", "return {drop = function(count: integer): integer return count end}\n"}}) do
+    const src = "local own = require(\"" .. mod .. "\")\nexport function twice(count: integer): nil\n    handles.drop(count)\n    handles.drop(count)\nend\n"
+    const dir = projects.create({["nupp.lua"] = "return {include = {\"src\"}}\n", ["src/" .. mod .. f[1]] = f[2], ["src/main.nupp"] = src})
+    const env: any = envMod.new(dir, {cache = false})
+    const _a, ds: any = envMod.checkModuleSource(env, dir .. "/src/main.nupp", src)
+    const v: any = env.resolveModule(env, mod)
+    print(mod, i, "plain", #ds, ds[1] and ds[1].message, "tag", v and v.tag, v and v.closed, "owns", env.ownsExport(env, mod, "drop"))
+    const r: any = incremental.new(dir, {cache = false}).checkFile(dir .. "/src/main.nupp")
+    print(mod, i, "inc", #r.diags, r.diags[1] and r.diags[1].message)
+    os.remove(dir, true)
+end
+end

@@ -1,0 +1,33 @@
+local loader: any = require
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local loaded: any = (dofile as any)("/Volumes/bigbertha/nupp-wt/tmp/incr-declarations/loaded.lua")
+local loads: any = load
+local function swap(name: string, at: string): any
+    local file = assert(io.open(at, "rb"))
+    local text = file:read("a") as string
+    file:close()
+    local bytes: any = assert(corechunk.compileModule(text, at, "@" .. at))
+    local chunk: any = assert(loads(bytes, "@" .. at, "b"))
+    loaded[name] = type(chunk) == "table" and chunk or chunk()
+
+    return loaded[name]
+end
+if os.getenv("OLD") ~= "1" then
+    swap("nupp.compiler.project.interfacehash", "src/nupp/compiler/project/interfacehash.nupp")
+end
+for _, name in ipairs({"views", "bodyrecords", "incremental"}) do
+    swap("nupp.compiler.project." .. name, "src/nupp/compiler/project/" .. name .. ".nupp")
+end
+loaded["assert"] = {eq = function(got: any, want: any, why: any): nil
+    if got ~= want then
+        error(tostring(why) .. ": got [" .. tostring(got) .. "] want [" .. tostring(want) .. "]", 0)
+    end
+end}
+local suite: any = swap("suite", "tests/compiler/project/interfacehashtest.nupp")
+local names: any = {}
+for name in pairs(suite) do names[#names + 1] = name end
+table.sort(names)
+for _, name in ipairs(names) do
+    local ok, why = pcall(suite[name])
+    print(ok and "ok  " or "FAIL", name, ok and "" or tostring(why):sub(1, 500))
+end

@@ -1,0 +1,25 @@
+local loader: any = require
+local project: any = loader("nupp.tools.build.project")
+local fs: any = loader("nupp.compiler.fs")
+local root = assert(os.getenv("EDITROOT"))
+local variant = os.getenv("VARIANT") or ""
+local ps: any = loader("nupp.core.piecestore")
+local corepiece: any = loader("nupp.compiler.vm.corepiece")
+local function write(p: string, t: string): nil local f = assert(io.open(root .. "/" .. p, "wb")) f:write(t) f:close() end
+for _, d in ipairs({"app/src", "bridge/src", "model/src"}) do os.execute("mkdir -p '" .. root .. "/" .. d .. "'") end
+write("app/nupp.lua", [[return { include = {"src"}, build = {kind = "binary", stub = "nupp", entries = {"main"}}, dependencies = {bridge = {kind = "project", path = "../bridge"}}, }]])
+write("bridge/nupp.lua", [[return { include = {"src"}, dependencies = {model = {kind = "project", path = "../model"}}, }]])
+write("model/nupp.lua", [[return { include = {"src"} }]])
+write("app/src/main.nupp", "const bridge = require(\"bridge\")\nprint(bridge.answer())\n")
+write("bridge/src/bridge.nupp", "const model = require(\"model\")\nexport function answer(): integer\n    return model.answer() + 2\nend\n")
+local bad = 0
+local started = os.clock()
+local rounds: integer = 0
+while os.clock() - started < (tonumber(os.getenv("SECS") or "300") as number) and bad < 6 do
+    rounds = rounds + 1
+    write("model/src/model.nupp", "export function other(): integer\n    return 1\nend\nexport function answer(): integer\n    return " .. (100 + rounds) .. "\nend\n")
+    local diagnostics: any = {}
+    local ok, code = pcall(project.build, root .. "/app", {produced = {}, diagnostics = diagnostics})
+    if not ok or code ~= 0 then bad = bad + 1 print("BAD", rounds, ok, tostring(code):sub(1, 300), diagnostics[1] and tostring(diagnostics[1].message):sub(1, 400)) end
+end
+print(variant, "rounds", rounds, "bad", bad, "secs", os.clock() - started)

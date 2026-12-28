@@ -1,0 +1,35 @@
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local checkstate: any = loader("nupp.tools.build.checkstate")
+local cache: any = loader("nupp.tools.build.cache")
+local fingerprint: any = loader("nupp.compiler.project.fingerprint")
+local args: any = {...}
+local root = os.getenv("PWD") as string
+local directory = args[1] as string
+local state = checkstate.open(directory, cache.moduleRecordFingerprint(root .. "/build/cache", fingerprint.contentDigest(true)))
+print("names", #state.names, "config", state.state.configHash)
+local target = "src/nupp/tools/lsp/init.nupp"
+local offered: {string} = {}
+local function run(allow: (function(string, integer): boolean)?): integer
+    offered = {}
+    local inc: any = incremental.new(root, {cache = false, bodies = allow ~= nil})
+    if allow ~= nil then
+        inc.bodies.from(function(path: string): string?
+            local short = path:gsub("^" .. root:gsub("%p", "%%%0") .. "/", "")
+            local text = state.bodiesOf(path, state.state.configHash) or state.bodiesOf(short, state.state.configHash)
+            if text == nil then return nil end
+            offered[#offered + 1] = short
+            return allow(short, #offered) and text or nil
+        end)
+    end
+    local errors: integer = 0
+    for _, d in ipairs(inc.checkFile(args[2] and target or target).diags) do
+        if d.severity == "error" then errors = errors + 1 end
+    end
+    return errors
+end
+print("no records", run(nil))
+print("all records", run(|_, _| -> true), #offered)
+local all = offered
+print("only its own", run(|path, _| -> path == target))
+print("all but its own", run(|path, _| -> path ~= target))

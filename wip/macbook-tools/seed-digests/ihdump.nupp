@@ -1,0 +1,23 @@
+local loader: any = require
+local analysis: any = loader("nupp.compiler.analysis")
+local incremental: any = loader("nupp.compiler.project.incremental")
+local ih: any = loader("nupp.compiler.project.interfacehash")
+for _, d in ipairs({"cmp-b4-1-drop", "cmp-b4-1-add"}) do
+    local root = "/Volumes/bigbertha/nupp-wt/tmp/seed-digests/own/" .. d
+    local s: any = incremental.new(root, {cache = false, config = {include = {"src"}}})
+    local r: any = s.checkFile(root .. "/src/lib.nupp")
+    local t: any = r.moduleType
+    print(d, "tag", t and t.tag, "name", t and t.name, "moduleName", t and t.moduleName, "hoisted", t and t.hoistedModule, "result.moduleName", r.moduleName)
+    print("  text", ih.typeText(t))
+    for key, value in pairs(t or {}) do
+        if type(value) == "table" then
+            local names: any = {}
+            for k in pairs(value) do names[#names + 1] = tostring(k):sub(1, 40) end
+            print("   ", key, table.concat(names, " "):sub(1, 200))
+        else
+            print("   ", key, tostring(value):sub(1, 100))
+        end
+    end
+    print("  hash", ih.interfaceHash(t, r.exports, nil, nil, "lib"))
+    print("  members", ih.typeMembers(t, r.exports, "lib").hash, table.concat(ih.typeMembers(t, r.exports, "lib").modules, ","))
+end

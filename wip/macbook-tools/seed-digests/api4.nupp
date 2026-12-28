@@ -1,0 +1,40 @@
+local loader: any = require
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local loaded: any = (dofile as any)("/Volumes/bigbertha/nupp-wt/tmp/incr-declarations/loaded.lua")
+local loads: any = load
+local function swap(name: string, at: string): any
+    local file = assert(io.open(at, "rb"))
+    local text = file:read("a") as string
+    file:close()
+    local bytes: any = assert(corechunk.compileModule(text, at, "@" .. at))
+    local chunk: any = assert(loads(bytes, "@" .. at, "b"))
+    loaded[name] = type(chunk) == "table" and chunk or chunk()
+
+    return loaded[name]
+end
+if not os.getenv("OLD") then
+    swap("nupp.compiler.project.env", "src/nupp/compiler/project/env.nupp")
+    swap("nupp.compiler.project.views", "src/nupp/compiler/project/views.nupp")
+    swap("nupp.compiler.project.bodyrecords", "src/nupp/compiler/project/bodyrecords.nupp")
+    swap("nupp.compiler.project.incremental", "src/nupp/compiler/project/incremental.nupp")
+end
+const suite: any = swap("suite", "tests/compiler/check/apiidentitytest.nupp")
+const em: any = loader("nupp.compiler.project.env")
+const make: any = em.new
+em.new = function(dir: any, o: any): any
+    const env: any = make(dir, o)
+    const inner: any = env.ownsExport
+    env.ownsExport = function(e: any, n: string, m: string?): any
+        const a: any = inner(e, n, m)
+        if n == "bytes.span" then
+            const x: any = e.resolveModuleExports(e, n)
+            const d: any = x and x.valueDefs and x.valueDefs[m]
+            print("OWNS", n, m, a, "exports", x ~= nil, "def", d and d.filename)
+            if x then for k in pairs(x.valueDefs) do print("   has", k) end end
+        end
+        return a
+    end
+    return env
+end
+local ok, why = pcall(suite.aProgramsOwnFunctionIsNotTheLibrarys)
+print(ok, tostring(why):sub(1, 300))

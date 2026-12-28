@@ -1,0 +1,8 @@
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local root = os.getenv("PWD") as string
+local inc: any = incremental.new(root, {cache = false})
+for _, name in ipairs({"nupp.runtime.native", "nupp.compiler.nativehash"}) do
+    local path = root .. "/src/" .. name:gsub("%.", "/") .. ".nupp"
+    print(name, #inc.checkFile(path).diags, table.concat(inc.q:get("moduleInterface", name).reaches or {"none"}, " "), tostring(inc.modulePath(name)))
+end

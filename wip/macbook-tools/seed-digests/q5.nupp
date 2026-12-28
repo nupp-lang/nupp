@@ -1,0 +1,460 @@
+--[[
+The incremental computation core.
+
+A small library, not a framework. An input carries a revision stamp; a derived
+query memoizes its value along with when that value last changed, when it was
+last verified, and what it depended on. A read first tries cheap validation,
+meaning no dependency has changed since the last verify, and a recomputation compares
+the new value against the old and backdates the change stamp when they are equal.
+That backdating is the early cutoff, and it is what stops an edit from cascading.
+
+Because Nupp types are content-address interned, plain equality on a module
+interface is the interface-hash comparison, for free.
+
+A cycle resolves to nil for the re-entrant edge, which is how a `require` cycle
+between modules terminates. A lookup answered over that edge is used by whoever
+asked and worked out again on the next read: kept, it would tell a reader outside
+the cycle that a module checked long since has nothing to say, or not, by which
+module the cycle was entered at.
+]]
+
+--- A query a computation depended on, recorded while it ran.
+export record Dep
+    --- The query's name.
+    name: string
+
+    --- The key it was asked for.
+    key: any
+end
+
+--- A value set from outside, with the revision at which it last changed.
+export record Input
+    value: any
+    changedAt: integer
+end
+
+--- What a derived query left behind.
+export record Memo
+    --- What it computed.
+    value: any
+
+    --- The revision at which that value last actually changed, which the early cutoff
+    --- backdates when a recomputation lands on the same value.
+    changedAt: integer
+
+    --- The revision at which it was last known to be up to date.
+    verifiedAt: integer
+
+    --- Everything it read while computing, in order.
+    deps: {Dep}
+
+    --- Set by `Q:recompute`: the next read computes again rather than trusting the
+    --- value, while a re-entrant edge still sees it.
+    stale: boolean?
+end
+
+--- A running query. Computation frames collect their reads.
+export record Frame
+    deps: {Dep}?
+
+    -- Large computations track the first observation of each dependency.
+    seen: {[string]: {[any]: boolean}}?
+
+    --- The query being computed or validated, or nil for a frame that does neither.
+    name: string?
+
+    --- Set when what this computes read the re-entrant edge of a cycle.
+    open: boolean?
+end
+
+--- How to compute one query.
+---
+--- `q` is the query object, passed so a definition can read other queries; it is
+--- untyped here because Q is declared below in terms of this.
+export record Def
+    --- Computes the value for a key.
+    fn: function(q: any, key: any): any
+
+    --- Decides whether a recomputed value counts as unchanged. Optional: plain equality
+    --- is right for interned types and scalars.
+    eq: (function(a: any, b: any): boolean)?
+
+    --- Whether its answer is kept even when it read the re-entrant edge of a cycle.
+    --- For a computation too large to repeat, whose caller settles it afterwards.
+    keepsOpen: boolean?
+end
+
+--- A query database: definitions, inputs, and everything memoized so far.
+export record Q
+    --- Bumped by every input change; the clock everything else is stamped against.
+    revision: integer
+
+    --- Values set from outside, by query name and key.
+    inputs: {[string]: {[any]: Input}}
+
+    --- How to compute each derived query.
+    defs: {[string]: Def}
+
+    --- What each derived query last produced, by name and key.
+    memo: {[string]: {[any]: Memo}}
+
+    --- Computations currently running, innermost last. Reading a query records it as a
+    --- dependency of the frame on top.
+    stack: {Frame}
+
+    --- Guards against a query re-entering itself, by query name and exact key.
+    active: {[string]: {[any]: boolean}}
+
+    --- How many times each query actually computed, for tests and tooling.
+    stats: {[string]: integer}
+
+    --- Memo results and equal-result early cutoffs, kept separately from
+    --- executions.
+    hits: {[string]: integer}
+
+    cutoffs: {[string]: integer}
+end
+
+--- A new, empty query database.
+export function new(): Q
+    return Q(
+        revision = 1,
+        inputs = {},
+        defs = {},
+        memo = {},
+        stack = {},
+        active = {},
+        stats = {},
+        hits = {},
+        cutoffs = {}
+    )
+end
+
+--- Registers how to compute a derived query.
+---
+--- @param name what to call it
+--- @param fn computes the value for a key
+--- @param eq decides "did the value really change", for the early cutoff
+function Q:define(name: string, fn: function(q: any, key: any): any, eq: (function(a: any, b: any): boolean)?): nil
+    self.defs[name] = Def(fn = fn, eq = eq)
+end
+
+--- Registers a query whose answer is kept even when it read the re-entrant edge of a
+--- cycle: a whole module checked, which whoever asked for it settles afterwards. Not
+--- kept, a set of modules that require one another would be checked over and over.
+---
+--- @param name what to call it
+--- @param fn computes the value for a key
+function Q:defineKept(name: string, fn: function(q: any, key: any): any): nil
+    self.defs[name] = Def(fn = fn, keepsOpen = true)
+end
+
+--- Sets an input, which bumps the revision and so invalidates whatever depended on it.
+function Q:setInput(name: string, key: any, value: any): nil
+    self.revision = self.revision + 1
+    local byName = self.inputs[name] or {}
+    self.inputs[name] = byName
+    byName[key] = Input(value = value, changedAt = self.revision)
+end
+
+--- Sets an input that may never have been read. One nobody has read yet can have
+--- changed no answer, so the revision stays where it is and every answer verified at
+--- it stays verified. An answer worked out inside an import cycle holds lookups that
+--- would come out differently now, and a new revision would throw it away for them.
+function Q:supplyInput(name: string, key: any, value: any): nil
+    local byInput, byMemo = self.inputs[name], self.memo[name]
+    if (byInput and byInput[key] or byMemo and byMemo[key]) ~= nil then
+        self:setInput(name, key, value)
+
+        return
+    end
+    byInput = byInput or {}
+    self.inputs[name] = byInput
+    byInput[key] = Input(value = value, changedAt = self.revision)
+end
+
+--- Removes an overlay, so a derived definition (a disk read, say) takes over again.
+function Q:clearInput(name: string, key: any): nil
+    self.revision = self.revision + 1
+    local byName = self.inputs[name]
+    if byName then
+        byName[key] = nil
+    end
+    -- invalidate any memoized fallback so it recomputes fresh
+    local m = self.memo[name]
+    if m then
+        m[key] = nil
+    end
+end
+
+--- The revision at which a dependency last changed. Defined after Q:get, which it
+--- calls; declared here, which Q:get needs.
+local depChangedAt: function(self: Q, name: string, key: any): integer
+
+-- Records an observation and answers whether it is the first for this key.
+local function firstRead(seen: {[string]: {[any]: boolean}}, name: string, key: any): boolean
+    local keys = seen[name]
+    if keys == nil then
+        keys = {}
+        seen[name] = keys
+    end
+    if keys[key] then
+        return false
+    end
+    keys[key] = true
+
+    return true
+end
+
+--- Records that the running computation read `name`/`key`.
+local function record(self: Q, name: string, key: any)
+    local top = self.stack[#self.stack]
+    local deps = top and top.deps
+    if deps == nil then
+        return
+    end
+    local seen = top.seen
+    if seen == nil and #deps == 8 then
+        seen = {}
+        top.seen = seen
+        local distinct: {Dep} = {}
+        for _, dep in ipairs(deps) do
+            if firstRead(seen, dep.name, dep.key) then
+                distinct[#distinct + 1] = dep
+            end
+        end
+        deps, top.deps = distinct, distinct
+    end
+    if seen == nil or firstRead(seen, name, key) then
+        deps[#deps + 1] = Dep(name = name, key = key)
+    end
+end
+
+-- Marks the lookups being computed over a cycle's re-entrant edge, up to the
+-- computation that keeps its answer whatever it read.
+local function markOpen(self: Q): nil
+    for at = #self.stack, 1, -1 do
+        local frame = self.stack[at]
+        local def = frame.name and self.defs[frame.name as string] or nil
+        if def and def.keepsOpen then
+            return
+        end
+        frame.open = true
+    end
+end
+
+-- Validating an old answer reads its dependencies without recording those
+-- reads as observations of the caller.
+local function dependenciesHeld(self: Q, entry: Memo): boolean
+    for _, dependency in ipairs(entry.deps) do
+        if depChangedAt(self, dependency.name, dependency.key) > entry.verifiedAt then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- The value of a query, computing it only if it has to.
+---
+--- Three cheaper results come first: an input is returned outright, a memo
+--- verified at the current revision is current by definition, and a memo whose
+--- dependencies have all held still is revalidated without running anything.
+--- Only then does the definition run.
+---
+--- @param name which query
+--- @param key what to compute it for
+--- @raises any whatever the definition raised, rethrown with its own message, since a
+---     query that could not be computed has no value to hand back
+function Q:get(name: string, key: any): any
+    local byInput = self.inputs[name]
+    local inp = byInput and byInput[key]
+    if inp then
+        record(self, name, key)
+        return inp.value
+    end
+
+    local def = self.defs[name]
+    if def == nil then
+        error("unknown query: " .. tostring(name), 2)
+    end
+    local m = self.memo[name]
+    local entry = m and m[key]
+
+    if entry and entry.verifiedAt == self.revision then
+        self.hits[name] = (self.hits[name] or 0) + 1
+        record(self, name, key)
+        return entry.value
+    end
+
+    local active = self.active[name]
+    if active and active[key] then
+        -- cycle: the re-entrant edge observes the previous value (or nil)
+        record(self, name, key)
+        markOpen(self)
+        return entry and entry.value or nil
+    end
+
+    if entry and not entry.stale then
+        -- Validation is an implementation detail of the query being read, not a set
+        -- of dependencies its caller read directly. A discard frame keeps validation
+        -- reads from leaking into an outer computation while preserving the real
+        -- dependency frames of any query that has to recompute underneath it.
+        --
+        -- Marked active for the same reason a computation is: validating a query
+        -- brings each of its dependencies up to date, and a `require` cycle makes
+        -- one of those lead back here. Without the mark, that edge validates this
+        -- entry again, and again, until the stack runs out. With it, the re-entrant
+        -- edge reports what this entry last changed at, which is the same rule the
+        -- computation path resolves a cycle by.
+        local frame = Frame(deps = nil, name = name)
+        self.stack[#self.stack + 1] = frame
+        active = active or {}
+        self.active[name] = active
+        active[key] = true
+        local validated, clean = pcall(dependenciesHeld, self, entry)
+        active[key] = nil
+        self.stack[#self.stack] = nil
+        if not validated then
+            error(clean, 0)
+        end
+        if clean then
+            -- Held only as far as an open cycle could say, it is asked again.
+            if not frame.open then
+                entry.verifiedAt = self.revision
+            end
+            self.hits[name] = (self.hits[name] or 0) + 1
+            record(self, name, key)
+            return entry.value
+        end
+    end
+
+    if m == nil then
+        m = {}
+        self.memo[name] = m
+    end
+    self.stats[name] = (self.stats[name] or 0) + 1
+    active = active or {}
+    self.active[name] = active
+    active[key] = true
+    self.stack[#self.stack + 1] = Frame(deps = {}, name = name)
+    local ok, value = pcall(def.fn, self, key)
+    local frame = self.stack[#self.stack]
+    self.stack[#self.stack] = nil
+    active[key] = nil
+    if not ok then
+        error(value, 0)
+    end
+
+    local changedAt = self.revision
+    if entry then
+        local same
+        if def.eq then
+            same = def.eq(entry.value, value)
+        else
+            same = entry.value == value
+        end
+        if same then
+            self.cutoffs[name] = (self.cutoffs[name] or 0) + 1
+            changedAt = entry.changedAt -- early cutoff: not really a change
+            value = entry.value
+        end
+    end
+    -- No revision is 0, so an open answer is computed again when next read.
+    local made = Memo(
+        value = value,
+        changedAt = changedAt,
+        verifiedAt = frame.open and 0 or self.revision,
+        deps = assert(frame.deps),
+        stale = frame.open
+    )
+    m[key] = made
+    record(self, name, key)
+
+    return value
+end
+
+--- The value of a query, read without the running computation depending on it.
+---
+--- For a computation that records something narrower in its place, once it knows
+--- what it used. Whatever it reads this way and does not stand in for is a stale
+--- answer waiting to happen.
+---
+--- @raises any whatever the definition raised
+function Q:unrecorded(name: string, key: any): any
+    self.stack[#self.stack + 1] = Frame(deps = nil)
+    local ok, value = pcall(self.get, self, name, key)
+    self.stack[#self.stack] = nil
+    if not ok then
+        error(value, 0)
+    end
+
+    return value
+end
+
+--- Runs `fn` as a computation of its own and answers the queries it read, then what
+--- it returned. Nothing is memoized: this is for a caller that keeps what `fn`
+--- worked out somewhere else and needs to know what it depended on.
+---
+--- @raises any whatever `fn` raised
+function Q:observe(fn: function(): any): ({Dep}, any)
+    self.stack[#self.stack + 1] = Frame(deps = {})
+    local ok, value = pcall(fn)
+    local frame = self.stack[#self.stack]
+    self.stack[#self.stack] = nil
+    if not ok then
+        error(value, 0)
+    end
+
+    return assert(frame.deps), value
+end
+
+--- Brings a dependency up to date, then reports when it last changed, so a stale answer
+--- never passes for a fresh one.
+depChangedAt = function(self: Q, name: string, key: any): integer
+    local byName = self.inputs[name]
+    local inp = byName and byName[key]
+    if inp then
+        return inp.changedAt
+    end
+    self:get(name, key)
+    local m = self.memo[name]
+    local entry = m and m[key]
+
+    return entry and entry.changedAt or self.revision
+end
+
+--- Computes a query again although its memo is current, and returns the new value.
+---
+--- For a value worked out against an answer that was still being computed: the
+--- re-entrant edge of a cycle. Validation cannot see that, because the edge's answer
+--- has since settled under the same revision. Reads made while recomputing are
+--- stamped one revision, and the result is published at the next, so anything that
+--- read the old value -- before or during the recomputation -- is validated against
+--- it rather than keeping what it saw. The re-entrant edge of the recomputation
+--- itself still sees the old value, as a cycle's edge always does.
+---
+--- @param name which query
+--- @param key what to compute it for
+--- @raises any whatever the definition raised
+function Q:recompute(name: string, key: any): any
+    assert(#self.stack == 0, "recompute runs outside any computation")
+    self.revision = self.revision + 1
+    local m = self.memo[name]
+    local entry = m and m[key]
+    if entry then
+        entry.stale = true
+    end
+    local value = self:get(name, key)
+    self.revision = self.revision + 1
+    local after = self.memo[name]
+    local fresh = after and after[key]
+    if fresh then
+        if fresh.changedAt == self.revision - 1 then
+            fresh.changedAt = self.revision
+        end
+        fresh.verifiedAt = self.revision
+    end
+
+    return value
+end

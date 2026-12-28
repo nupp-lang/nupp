@@ -1,0 +1,15 @@
+local loader: any = require
+local envMod: any = loader("nupp.compiler.project.env")
+local projects: any = loader("tests.helpers.tempproject")
+for _, spelling in ipairs({"fromString", "fromstring"}) do
+    local dir = projects.create({
+        ["nupp.lua"] = "return {include = {\"src\"}}\n",
+        ["src/bytes/span.nupp"] = "export nupp.mem.span.{" .. spelling .. "}\nexport function range(a: integer, b: integer): integer return b - a end\n",
+    })
+    local env = envMod.new(dir, {cache = false})
+    local e: any = env.resolveModuleExports(env, "bytes.span")
+    for k, d in pairs(e and e.valueDefs or {}) do print(spelling, "def", k, d.filename, d.requiredModule) end
+    for k in pairs(e and e.values or {}) do print(spelling, "value", k) end
+    print(spelling, env.ownsExport(env, "bytes.span", spelling))
+    os.remove(dir, true)
+end

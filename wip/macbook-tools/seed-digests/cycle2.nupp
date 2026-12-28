@@ -1,0 +1,32 @@
+local loader: any = require
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local loaded: any = (dofile as any)("/Volumes/bigbertha/nupp-wt/tmp/incr-declarations/loaded.lua")
+local loads: any = load
+local function swap(name: string, at: string): any
+    local file = assert(io.open(at, "rb"))
+    local text = file:read("a") as string
+    file:close()
+    local bytes: any = assert(corechunk.compileModule(text, at, "@" .. at))
+    local chunk: any = assert(loads(bytes, "@" .. at, "b"))
+    loaded[name] = type(chunk) == "table" and chunk or chunk()
+
+    return loaded[name]
+end
+for _, name in ipairs({"interfacehash", "libraryimages", "env", "views", "bodyrecords", "incremental"}) do
+    swap("nupp.compiler.project." .. name, "src/nupp/compiler/project/" .. name .. ".nupp")
+end
+local incremental: any = loader("nupp.compiler.project.incremental")
+local root = os.getenv("PWD") as string
+local args: any = {...}
+local inc: any = incremental.new(root, {cache = false, bodies = true})
+for _, path in ipairs(args) do
+    local before = os.clock()
+    local errors: {string} = {}
+    local result: any = inc.checkFile(root .. "/" .. (path as string))
+    for _, d in ipairs(result.diags) do
+        if d.severity == "error" then errors[#errors + 1] = tostring(d.code) .. " " .. tostring(d.message):sub(1, 60) end
+    end
+    print(path, result.partial ~= nil and "partial" or "whole", ("%.0fs"):format(os.clock() - before), table.concat(errors, "; "))
+end
+
+print("checks", inc.q.stats.checkModule, "typed", inc.q.stats.typedModule)

@@ -1,0 +1,61 @@
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local checkstate: any = loader("nupp.tools.build.checkstate")
+local cache: any = loader("nupp.tools.build.cache")
+local fingerprint: any = loader("nupp.compiler.project.fingerprint")
+local args: any = {...}
+local root = os.getenv("PWD") as string
+local state = checkstate.open(args[1], cache.moduleRecordFingerprint(root .. "/build/cache", fingerprint.contentDigest(true)))
+local stale: {[string]: boolean} = {["nupp.cli.internal.terminal"] = true}
+local count: integer = 1
+for _, name in ipairs(state.names) do
+    for _, dep in ipairs(state.state.modules[name].projectDependencies or {}) do
+        if dep.name == "carriedModule" and dep.key == "nupp.cli.internal.terminal" and not stale[name] then
+            stale[name] = true
+            count = count + 1
+        end
+    end
+end
+local order: {string} = {}
+for _, name in ipairs(state.names) do
+    if stale[name] then order[#order + 1] = name end
+end
+print("stale", count, table.concat(order, " "))
+local readers: {[string]: boolean} = {}
+for line in io.lines("/Volumes/bigbertha/nupp-wt/tmp/seed-digests/readers.txt") do
+    for name in line:gmatch("%S+") do readers[name] = true end
+end
+const FACT: {[string]: boolean} = {moduleCallGuarantees = true, moduleCallGuarantee = true, moduleCallableFact = true}
+local inc: any = incremental.new(root, {cache = false, bodies = true, settleCycles = os.getenv("SETTLE") ~= nil})
+local function errorsOf(path: string): string
+    local errors: {string} = {}
+    for _, d in ipairs(inc.checkFile(path).diags) do
+        if d.severity == "error" then errors[#errors + 1] = tostring(d.line) .. " " .. tostring(d.code) end
+    end
+    return table.concat(errors, "; ")
+end
+local seen: {[string]: boolean} = {}
+local function watch(why: string): nil
+    for path in pairs(inc.q.memo.checkModule or {}) do
+        if not seen[path] and path:match("runtime/standardio") or not seen[path] and path:match("io/internal/process") then
+            seen[path] = true
+            print("checked", path, "during", why)
+        end
+    end
+end
+print("terminal", errorsOf(inc.modulePath("nupp.cli.internal.terminal")))
+watch("terminal")
+for _, name in ipairs(state.names) do
+    if readers[name] then
+        print(name, errorsOf(inc.modulePath(name)))
+        watch(name)
+        if name == "nupp.tools.lsp" then break end
+    else
+        for _, dep in ipairs(state.state.modules[name].projectDependencies or {}) do
+            if FACT[dep.name] then
+                inc.projectDependencyStands(dep.name, dep.key, dep.fingerprint)
+                watch("facts of " .. name .. " " .. (tostring(dep.key):gsub("%z", "|")))
+            end
+        end
+    end
+end

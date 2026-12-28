@@ -1,0 +1,37 @@
+local loader: any = require
+local mapped: any = loader("nupp.compiler.project.mappedfile")
+local path = "/Volumes/bigbertha/nupp-wt/seed-digests/package.nupp"
+local interned: any = {}
+local made = 0
+local function intern(key: any): any
+    local held = interned[key]
+    if held ~= nil then return held end
+    local value = {key = key, inner = {tostring(key)}, tag = "t"}
+    interned[key] = value
+    return value
+end
+local function pair(a: any, b: any): (any, any) return {a, b}, {b, a} end
+local bad = 0
+local started = os.clock()
+local round = 0
+while os.clock() - started < 60 do
+    round = round + 1
+    if round % 5000 == 0 then interned = {} end
+    if round % 3 == 0 then
+        local f = mapped.open(path)
+        local text = f:read(round % 1000, 100 + round % 3000)
+        if text == nil or #text ~= 100 + round % 3000 then bad = bad + 1 print("read", round) end
+        made = made + 1
+    end
+    for i = 1, 40 do
+        local key = "k" .. ((round * 7 + i) % 3000)
+        local t = intern(key) or intern(key .. "x")
+        if t == nil or t.key ~= key or t.tag ~= "t" or t.inner == nil or t.inner[1] ~= key then bad = bad + 1 print("intern", round, i, key, t) end
+        local x, y = pair(t, i)
+        if x == nil or y == nil or x[1] ~= t or x[2] ~= i or y[1] ~= i or y[2] ~= t then bad = bad + 1 print("pair", round, i) end
+        local s = table.concat({key, tostring(i), "z"}, ",")
+        if s ~= key .. "," .. i .. ",z" then bad = bad + 1 print("text", round, i, s) end
+    end
+    if bad > 20 then break end
+end
+print("rounds", round, "files", made, "bad", bad, "kb", collectgarbage("count"))

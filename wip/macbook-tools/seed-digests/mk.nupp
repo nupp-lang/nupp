@@ -1,0 +1,15 @@
+local loader: any = require
+local args: any = {...}
+local file = assert(io.open("tests/compiler/project/parallelchecktest.nupp", "rb"))
+local text = file:read("a") as string
+file:close()
+text = text:gsub("\nreturn M%s*$", "\nreturn {projectFiles = projectFiles}\n")
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local loads: any = load
+local chunk: any = assert(loads(assert(corechunk.compileModule(text, "t.nupp", "@t.nupp")) as any, "@t.nupp", "b"))
+local m: any = type(chunk) == "table" and chunk or chunk()
+for name, body in pairs(m.projectFiles(false)) do
+    local out = assert(io.open(args[1] .. "/" .. name:gsub("/", "__"), "wb"))
+    out:write(body)
+    out:close()
+end

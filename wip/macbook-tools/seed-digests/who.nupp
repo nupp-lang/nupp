@@ -1,0 +1,44 @@
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local root = os.getenv("PWD") as string
+local args: any = {...}
+local guard = false
+local function session(): any
+    return incremental.new(root, {cache = true, cacheReadOnly = true, bodies = true, settleCycles = true, nativeCompilerServices = false, observe = {
+        checking = function(path: string): nil
+            if guard and path:match("host/internal/ffi%.nupp$") then
+                error("GUARD " .. debug.traceback("", 2), 0)
+            end
+        end,
+        checked = function(_: string): nil
+        end,
+    }})
+end
+local function try(inc: any, name: string): nil
+    local ok, why = pcall(function(): any
+        return inc.checkReadyFile(inc.modulePath(name))
+    end)
+    print(name, ok and "ok" or tostring(why):sub(1, 1800))
+end
+print("== alone")
+guard = true
+local first = session()
+try(first, "nupp.runtime.browser.hostwire")
+print("== native, then ffi for lowering, then an edit of what ffi reads, then nativehash")
+guard = false
+local second = session()
+try(second, "nupp.runtime.native")
+try(second, "nupp.host.internal.ffi")
+local deps: {string} = {}
+for _, dep in ipairs(second.moduleReads(second.modulePath("nupp.host.internal.ffi"))) do deps[#deps + 1] = tostring(dep) end
+print("ffi reads", table.concat(deps, " "))
+guard = true
+try(second, "nupp.compiler.nativehash")
+if deps[1] ~= nil then
+    local path = second.modulePath(deps[1])
+    if path ~= nil then
+        second.openDocument(path, second.fileText(path) .. "\nexport const ADDED = 1\n")
+        try(second, "nupp.runtime.browser.hostwire")
+        try(second, "nupp.compiler.nativehash")
+    end
+end

@@ -1,0 +1,4 @@
+local loader: any = require
+local parser = loader("nupp.compiler.syntax.parser")
+local s = "module app.world\n\nrecord Box\n    size: integer\nend\n\nexport function box(size: integer): any\n    return Box(size = size)\nend\n"
+for _, n in ipairs({"taken.nupp", "taken"}) do for _, e in ipairs(parser.parse(s, n).errors) do print(n, e.code, e.line, e.message) end end

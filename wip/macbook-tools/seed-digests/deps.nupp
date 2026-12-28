@@ -1,0 +1,34 @@
+local loader: any = require
+local checkstate: any = loader("nupp.tools.build.checkstate")
+local cache: any = loader("nupp.tools.build.cache")
+local fingerprint: any = loader("nupp.compiler.project.fingerprint")
+local args: any = {...}
+local root = os.getenv("PWD") as string
+local state = checkstate.open(args[1], cache.moduleRecordFingerprint(root .. "/build/cache", fingerprint.contentDigest(true)))
+local kinds: {[string]: integer} = {}
+local reach: {[string]: string} = {["nupp.cli.internal.terminal"] = "itself"}
+for _, name in ipairs(state.names) do
+    local r: any = state.state.modules[name]
+    for _, dep in ipairs(r.projectDependencies or {}) do
+        kinds[dep.name] = (kinds[dep.name] or 0) + 1
+    end
+end
+for k, n in pairs(kinds) do print(k, n) end
+local direct: integer = 0
+local listed: {string} = {}
+local lib: {string} = {}
+for _, name in ipairs(state.names) do
+    local r: any = state.state.modules[name]
+    for _, dep in ipairs(r.dependencies or {}) do
+        if dep == "nupp.cli.internal.terminal" then listed[#listed + 1] = name end
+    end
+    for _, dep in ipairs(r.projectDependencies or {}) do
+        if dep.name == "carriedModule" and tostring(dep.key):match("^nupp%.cli%.internal") then lib[#lib + 1] = name .. "<" .. dep.key end
+    end
+end
+print("require it", #listed, table.concat(listed, " "))
+print("library cli", #lib, table.concat(lib, " "):sub(1, 600))
+for _, name in ipairs({"io.cli", "nupp.tools.lsp"}) do
+    local r: any = state.state.modules[name]
+    print(name, r.sourcePath, table.concat(r.dependencies or {}, " "):sub(1, 1500))
+end
