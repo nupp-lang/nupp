@@ -15,6 +15,10 @@ tag itself, so a mistake here raises an error and never misreads a value.
 ]]
 
 local corelibrary = require("nupp.compiler.vm.corelibrary")
+local metatable = require("nupp.internal.metatable")
+
+const TYPE = corelibrary.id("TYPE")
+const MATH_TYPE = corelibrary.id("MATH_TYPE")
 
 -- What a value may still be, one bit each: 4 is anything but a number.
 const INTEGER = 1
@@ -35,41 +39,24 @@ local type Test = {
     kinds: integer
 }
 
---- A call that answers what `value` is, and what each of its answers says.
-local type Question = {
-    value: integer,
-    texts: {[string]: integer}
-}
-
 -- By library call and the text it is compared with, what an equal answer says.
 const ANSWERS: {
-    [string]: {[string]: integer}
-} = {MATH_TYPE = {integer = INTEGER, float = FLOAT}, TYPE = {number = NUMBER}}
+    [integer]: {[string]: integer}
+} = {[MATH_TYPE] = {integer = INTEGER, float = FLOAT}, [TYPE] = {number = NUMBER}}
 
 -- The tests of `g`, by the value each makes.
 local function testsOf(g: any): {[integer]: Test}
+    -- By a call that answers what a value is, that value and what its answers say.
+    local asked: {[integer]: integer} = {}
     local answers: {[integer]: {[string]: integer}} = {}
-    for name, texts in pairs(ANSWERS) do
-        answers[corelibrary.id(name)] = texts
-    end
-    local constants: {[integer]: string} = {}
-    local asked: {[integer]: {
-        value: integer,
-        texts: {[string]: integer}
-    }} = {}
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
-            local dst, args = block.dst[at], block.args[at]
-            if op == "K" then
-                local constant = g.constants[(args[1] as integer) + 1]
-                if constant ~= nil and constant.kind == "str" then
-                    constants[dst] = constant.value as string
-                end
-            elseif op == "LibCall" and #args == 2 then
+            local args = block.args[at]
+            if op == "LibCall" and #args == 2 then
                 local id, method, forward = corelibrary.split(args[1])
-                local texts = answers[id as integer]
+                local texts = ANSWERS[id as integer]
                 if texts ~= nil and not method and not forward then
-                    asked[dst] = {value = args[2] as integer, texts = texts as {[string]: integer}}
+                    asked[block.dst[at]], answers[block.dst[at]] = args[2] as integer, texts
                 end
             end
         end
@@ -78,17 +65,26 @@ local function testsOf(g: any): {[integer]: Test}
     if next(asked) == nil then
         return tests
     end
+    local constants: {[integer]: string} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "K" then
+                local constant = g.constants[(block.args[at][1] as integer) + 1]
+                if constant ~= nil and constant.kind == "str" then
+                    constants[block.dst[at]] = constant.value as string
+                end
+            end
+        end
+    end
     for _, block in ipairs(g.blocks) do
         for at, op in ipairs(block.op) do
             if op == "Eq" then
                 local args = block.args[at]
                 for side = 1, 2 do
-                    local question, text = asked[args[side]], constants[args[3 - side]]
-                    if question ~= nil and text ~= nil then
-                        local kinds = question.texts[text]
-                        if kinds ~= nil then
-                            tests[block.dst[at]] = {value = question.value, kinds = kinds}
-                        end
+                    local value, text = asked[args[side]], constants[args[3 - side]]
+                    local kinds = value ~= nil and text ~= nil and answers[args[side]][text] or nil
+                    if kinds ~= nil then
+                        tests[block.dst[at]] = {value = value as integer, kinds = kinds as integer}
                     end
                 end
             end
@@ -98,9 +94,8 @@ local function testsOf(g: any): {[integer]: Test}
     return tests
 end
 
---- By block of `g`, the class (`i` or `f`) of each value the tests before it have
---- proved a number of that kind. Empty where the graph tests none.
-export function of(g: any): {[integer]: {[integer]: string}}
+-- What `of` answers for `g`, worked out.
+local function prove(g: any): {[integer]: {[integer]: string}}
     local proved: {[integer]: {[integer]: string}} = {}
     local tests = testsOf(g)
     if next(tests) == nil then
@@ -120,75 +115,91 @@ export function of(g: any): {[integer]: {[integer]: string}}
     -- those it knows nothing of. A block no edge has reached has no entry.
     local known: {[integer]: {[integer]: integer}} = {{}}
 
-    -- What `term` proves on its edge `which`: the value and its kinds.
-    local function proves(term: any, which: integer): (integer?, integer)
+    -- What `term` proves on its edge `which`: the value, 0 for none, and its kinds.
+    local function proves(term: any, which: integer): (integer, integer)
         if term.kind ~= "branch" then
-            return nil, ANYTHING
+            return 0, ANYTHING
         end
         local holds = which == 1
         local value = term.value as integer
         while negated[value] ~= nil do
-            value, holds = negated[value], not holds
+            value, holds = negated[value] as integer, not holds
         end
         local test = tests[value]
         if test == nil then
-            return nil, ANYTHING
+            return 0, ANYTHING
         end
 
         return test.value, holds and test.kinds or ANYTHING & ~test.kinds
     end
 
-    -- Joins what block `target` knows with `facts`, answering whether it now knows
-    -- less.
-    local function join(target: integer, facts: {[integer]: integer}): boolean
+    -- Takes what block `index` knows along its edge `which`, answering whether the
+    -- block there now knows less. What a block knows only shrinks, so a value it knows
+    -- nothing of is never looked at again.
+    local function pass(index: integer, which: integer): boolean
+        local term = g.blocks[index].term
+        local target = term.edges[which].target as integer
+        local args = term.edges[which].args as {integer}
+        local facts = known[index] as {[integer]: integer}
         local held = known[target]
+        if held ~= nil and next(held as {[integer]: integer}) == nil then
+            return false
+        end
+        local value, kinds = proves(term, which)
+
+        -- What `each` may be on this edge.
+        local function carried(each: integer): integer
+            local may = facts[each] or ANYTHING
+
+            return each == value and may & kinds or may
+        end
+
+        local params = g.blocks[target].params as {integer}
+        local offset = #params - #args
         if held == nil then
-            known[target] = facts
+            local first: {[integer]: integer} = {}
+            for each in pairs(facts) do
+                first[each] = carried(each as integer)
+            end
+            if value ~= 0 then
+                first[value] = carried(value)
+            end
+            for at, param in ipairs(params) do
+                local may = at > offset and carried(args[at - offset]) or ANYTHING
+                first[param] = may ~= ANYTHING and may or nil
+            end
+            known[target] = first
+
             return true
         end
-        local changed = false
-        local next: {[integer]: integer} = {}
-        for value, kinds in pairs(held as {[integer]: integer}) do
-            local both = kinds | (facts[value] or ANYTHING)
-            if both ~= ANYTHING then
-                next[value] = both
-            end
-            changed = changed or both ~= kinds
+        -- What each parameter is given, 0 for what a call answers.
+        local given: {[integer]: integer} = {}
+        for at, param in ipairs(params) do
+            given[param] = at > offset and args[at - offset] or 0
         end
-        known[target] = next
+        local changed = false
+        for each, now in pairs(held as {[integer]: integer}) do
+            local both = now | carried(given[each] or each)
+            if both ~= now then
+                (held as {[integer]: integer})[each] = both ~= ANYTHING and both or nil
+                changed = true
+            end
+        end
 
         return changed
     end
 
-    local changed = true
-    while changed do
-        changed = false
+    -- The blocks that know less than when their edges were last taken.
+    local stale: {[integer]: boolean} = {true}
+    while next(stale) ~= nil do
         for index, block in ipairs(g.blocks) do
-            local facts = known[index]
-            for which, edge in ipairs(facts ~= nil and block.term.edges or {}) do
-                local value, kinds = proves(block.term, which)
-                local passed: {[integer]: integer} = {}
-                for each, held in pairs(facts as {[integer]: integer}) do
-                    passed[each] = held
-                end
-                if value ~= nil then
-                    passed[value] = (passed[value] or ANYTHING) & kinds
-                end
-                local params = g.blocks[edge.target].params
-                local offset = #params - #edge.args
-                local taken: {[integer]: integer} = {}
-                for at, each in ipairs(edge.args) do
-                    taken[params[at + offset]] = passed[each] or ANYTHING
-                end
-                for _, param in ipairs(params) do
-                    local held = taken[param] or ANYTHING
-                    if held ~= ANYTHING then
-                        passed[param] = held
-                    else
-                        passed[param] = nil
+            if stale[index] then
+                stale[index] = nil
+                for which, edge in ipairs(block.term.edges or {}) do
+                    if pass(index as integer, which as integer) then
+                        stale[edge.target as integer] = true
                     end
                 end
-                changed = join(edge.target, passed) or changed
             end
         end
     end
@@ -208,11 +219,28 @@ export function of(g: any): {[integer]: {[integer]: string}}
     return proved
 end
 
+-- By graph, what `of` answers. Weak in the graph, which nothing changes once it is
+-- typed: a generic's graph is typed for each of its versions, and lowering asks again.
+const answered: {[any]: {[integer]: {[integer]: string}}} = metatable.weak("k")
+
+--- By block of `g`, the class (`i` or `f`) of each value the tests before it have
+--- proved a number of that kind. Empty where the graph tests none. The answer is kept,
+--- so a caller changes neither it nor the graph.
+export function of(g: any): {[integer]: {[integer]: string}}
+    local kept = answered[g]
+    if kept ~= nil then
+        return kept
+    end
+    local proved = prove(g)
+    answered[g] = proved
+
+    return proved
+end
+
 -- What a value that is no number may be, one shift each: nil, false or something else.
 const NIL = 0
 const FALSE = 2
 const OTHER = 4
-const OTHERWISE: {integer} = {NIL, FALSE, OTHER}
 const EACH = 21
 
 --- What a condition asks about, and the ways it can go, shifted, when that is no
@@ -252,6 +280,13 @@ local function turned(ways: integer): integer
     return (ways & EACH * HOLDS) << 1 | (ways & EACH * FAILS) >> 1
 end
 
+-- Those of shifted ways `ways` that can go `way`, each going any way.
+local function going(ways: integer, way: integer): integer
+    local can = ways & EACH * way
+
+    return ((can | can >> 1) & EACH) * EITHER
+end
+
 -- The operations a value may be unboxed ahead of when one after them computes with it:
 -- none changes anything the program could see before the operation raises.
 const PLAIN: {
@@ -266,6 +301,27 @@ const PLAIN: {
     GetCell = true,
     GetUpval = true,
     Len = true
+}
+
+--- One edge of a graph, and what goes along it.
+local type Passage = {
+    target: integer,
+
+    --- The way its block's branch goes to take it.
+    way: integer,
+
+    --- The value that branch asks about, 0 for none, and what it may still be here.
+    about: integer,
+    left: integer,
+
+    --- The ways the target's branch can go when this edge reaches it, the value that
+    --- branch asks about, 0 for none, and the ways it can go when that is no number.
+    ways: integer,
+    next: integer,
+    nextWays: integer,
+
+    --- By value, the parameters it goes to.
+    gives: {[integer]: {integer}}
 }
 
 --- What the caller knows of a graph's values and operations.
@@ -304,14 +360,34 @@ export type Known = {
 --- than a number it may be, the ways the block's own branch can then go. A test takes
 --- away what it rules out on each of its edges, and a value with nothing left is a
 --- number. `proved` is what `of` answers.
+---
+--- What an edge does to a value depends on no other value. So each is followed alone,
+--- only from a block where more has come to be possible for it, and only to blocks that
+--- pass it on or copy it, or lead to one that does.
 export function missed(g: any, proved: {[integer]: {[integer]: string}}, known: Known): {[integer]: boolean}
     local numbers = known.numbers
+    local blocks = g.blocks as {any}
     local copied: {[integer]: integer} = {}
     local negated: {[integer]: integer} = {}
     local constants: {[integer]: any} = {}
-    for _, block in ipairs(g.blocks) do
+    -- The block that makes each value.
+    local made: {[integer]: integer} = {}
+    -- What each call that answers what a value is asks about, and whether it is
+    -- `math.type`.
+    local typed: {[integer]: integer} = {}
+    local maths: {[integer]: boolean} = {}
+    for value = 1, g.nparams as integer do
+        made[value] = 1
+    end
+    for index, block in ipairs(blocks) do
+        for _, param in ipairs(block.params) do
+            made[param] = index as integer
+        end
         for at, op in ipairs(block.op) do
             local dst, args = block.dst[at], block.args[at]
+            if dst ~= nil then
+                made[dst] = index as integer
+            end
             if op == "Move" then
                 copied[dst] = args[1]
             elseif op == "Not" then
@@ -320,6 +396,11 @@ export function missed(g: any, proved: {[integer]: {[integer]: string}}, known: 
                 constants[dst] = {kind = "nil"}
             elseif op == "K" then
                 constants[dst] = g.constants[(args[1] as integer) + 1]
+            elseif op == "LibCall" and #args == 2 then
+                local id, method, forward = corelibrary.split(args[1])
+                if (id == TYPE or id == MATH_TYPE) and not method and not forward then
+                    typed[dst], maths[dst] = args[2], id == MATH_TYPE
+                end
             end
         end
     end
@@ -356,29 +437,9 @@ export function missed(g: any, proved: {[integer]: {[integer]: string}}, known: 
 
     -- What each comparison asks, and the values asked about: what a comparison names,
     -- what a branch goes by, and what flows into either.
-    local typed: {[integer]: {
-        value: integer,
-        math: boolean
-    }} = {}
     local compares: {[integer]: Asked} = {}
     local asks: {[integer]: boolean} = {}
-    for _, block in ipairs(g.blocks) do
-        for at, op in ipairs(block.op) do
-            local args = block.args[at]
-            if op == "LibCall" and #args == 2 then
-                local id, method, forward = corelibrary.split(args[1])
-                if (id == corelibrary.id("TYPE") or id == corelibrary.id("MATH_TYPE"))
-                    and not method
-                    and not forward
-                then
-                    typed[
-                        block.dst[at]
-                    ] = {value = source(args[2] as integer), math = id == corelibrary.id("MATH_TYPE")}
-                end
-            end
-        end
-    end
-    for _, block in ipairs(g.blocks) do
+    for _, block in ipairs(blocks) do
         for at, op in ipairs(block.op) do
             for side = 1, op == "Eq" and 2 or 0 do
                 local args = block.args[at]
@@ -387,12 +448,14 @@ export function missed(g: any, proved: {[integer]: {[integer]: string}}, known: 
                 if constant == nil then
                     continue
                 elseif question ~= nil and constant.kind == "str" then
-                    local named = question.math and NAMED.number or NAMED[constant.value as string]
-                    compares[block.dst[at]] = {value = question.value, ways = (named or EQUALS.str) as integer}
-                    asks[question.value] = true
-                elseif question ~= nil and question.math and constant.kind == "nil" then
-                    compares[block.dst[at]] = {value = question.value, ways = EACH * HOLDS}
-                    asks[question.value] = true
+                    local named = maths[value] and NAMED.number or NAMED[constant.value as string]
+                    local about = source(question as integer)
+                    compares[block.dst[at]] = {value = about, ways = (named or EQUALS.str) as integer}
+                    asks[about] = true
+                elseif question ~= nil and maths[value] and constant.kind == "nil" then
+                    local about = source(question as integer)
+                    compares[block.dst[at]] = {value = about, ways = EACH * HOLDS}
+                    asks[about] = true
                 elseif constants[value] == nil and EQUALS[constant.kind as string] ~= nil then
                     compares[block.dst[at]] = {value = value, ways = EQUALS[constant.kind as string] as integer}
                     -- A number compared with a number isn't asked what it is.
@@ -400,6 +463,46 @@ export function missed(g: any, proved: {[integer]: {[integer]: string}}, known: 
                         asks[value] = true
                     end
                 end
+            end
+        end
+    end
+
+    -- Each value an edge passes, with the one before it that the same parameter is
+    -- given. And each block that passes on or copies a value, with the one before it
+    -- for the same value. Both share their numbers.
+    local passed: {[integer]: integer} = {}
+    local passedBefore: {[integer]: integer} = {}
+    local lastPassed: {[integer]: integer} = {}
+    local readIn: {integer} = {}
+    local readBefore: {[integer]: integer} = {}
+    local lastRead: {[integer]: integer} = {}
+
+    local function read(value: integer, index: integer): integer
+        local at = #readIn + 1
+        readIn[at], readBefore[at], lastRead[value] = index, lastRead[value], at
+
+        return at
+    end
+
+    -- The blocks with an edge to each.
+    local before: {{integer}} = {}
+    for index in ipairs(blocks) do
+        before[index] = {}
+    end
+    for index, block in ipairs(blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "Move" then
+                read(source(block.dst[at]), index as integer)
+            end
+        end
+        for _, edge in ipairs(block.term.edges or {}) do
+            table.insert(before[edge.target as integer], index as integer)
+            local params = blocks[edge.target].params
+            local offset = #params - #edge.args
+            for each, value in ipairs(edge.args) do
+                local param = params[each + offset] as integer
+                local at = read(source(value as integer), index as integer)
+                passed[at], passedBefore[at], lastPassed[param] = value as integer, lastPassed[param], at
             end
         end
     end
@@ -416,30 +519,18 @@ export function missed(g: any, proved: {[integer]: {[integer]: string}}, known: 
     for value in pairs(asks) do
         waiting[#waiting + 1] = value
     end
-    for _, block in ipairs(g.blocks) do
+    for _, block in ipairs(blocks) do
         if block.term.kind == "branch" then
             ask(block.term.value as integer)
-        end
-    end
-    -- What each parameter is given.
-    local given: {[integer]: {integer}} = {}
-    for _, block in ipairs(g.blocks) do
-        for _, edge in ipairs(block.term.edges or {}) do
-            local params = g.blocks[edge.target].params
-            local offset = #params - #edge.args
-            for at, value in ipairs(edge.args) do
-                local param = params[at + offset] as integer
-                local values = given[param] or {}
-                values[#values + 1] = value as integer
-                given[param] = values
-            end
         end
     end
     while #waiting > 0 do
         local value = waiting[#waiting] as integer
         waiting[#waiting] = nil
-        for _, each in ipairs(given[value] or {}) do
-            ask(each)
+        local at = lastPassed[value]
+        while at ~= nil do
+            ask(passed[at] as integer)
+            at = passedBefore[at as integer]
         end
     end
 
@@ -454,33 +545,57 @@ export function missed(g: any, proved: {[integer]: {[integer]: string}}, known: 
         return (asks[value] or not sure or number == false) and EITHER << NIL or 0
     end
 
-    -- By block, the values it computes with, and those it does before anything else the
-    -- program could see.
-    local computed: {[integer]: {[integer]: boolean}} = {}
-    local early: {[integer]: {[integer]: boolean}} = {}
-    -- By block, what each value in doubt there may be and the ways the block's branch
+    -- By value in doubt and block, what it may be there and the ways the block's branch
     -- can then go.
     local held: {[integer]: {[integer]: integer}} = {}
-    for index, block in ipairs(g.blocks) do
-        local facts: {[integer]: integer} = {}
+    -- The values and blocks whose edges have yet to pass on what `held` gained.
+    local values: {integer}, places: {integer} = {}, {}
+
+    -- Adds `ways` to what `value` may be in block `index`.
+    local function add(value: integer, index: integer, ways: integer): nil
+        if ways == 0 then
+            return
+        end
+        local facts = held[value]
+        if facts == nil then
+            facts = {}
+            held[value] = facts
+        end
+        local now = (facts as {[integer]: integer})[index] or 0
+        if now | ways ~= now then
+            (facts as {[integer]: integer})[index] = now | ways
+            if lastRead[value] ~= nil then
+                values[#values + 1], places[#places + 1] = value, index
+            end
+        end
+    end
+
+    -- By block, the values it computes with, and those it does before anything else the
+    -- program could see.
+    local computed: {{[integer]: boolean}} = {}
+    local early: {{[integer]: boolean}} = {}
+    for index, block in ipairs(blocks) do
         local all: {[integer]: boolean}, soon: {[integer]: boolean} = {}, {}
         for at = #block.op, 1, -1 do
             local op, args, dst = block.op[at] as string, block.args[at], block.dst[at]
             local first = known.computes(op, args)
             local constant = constants[dst]
             if constant ~= nil then
-                facts[dst] = constant.kind == "nil" and EITHER << NIL
+                add(
+                    dst,
+                    index as integer,
+                    constant.kind == "nil" and EITHER << NIL
                     or constant.kind == "false" and EITHER << FALSE
                     or (constant.kind == "true" or constant.kind == "str") and EITHER << OTHER
                     or 0
+                )
             elseif op == "Move" then
                 soon[source(dst)] = soon[source(dst)] == true or soon[dst] == true
             elseif dst ~= nil and dst ~= 0 and not soon[dst] and not known.makes(op, args) then
-                facts[
-                    dst
-                ] = origin(dst, op ~= "GetIdx" or constants[args[2]] ~= nil and constants[args[2]].kind == "str")
+                local key = op == "GetIdx" and constants[args[2]] or nil
+                add(dst, index as integer, origin(dst, op ~= "GetIdx" or key ~= nil and key.kind == "str"))
             end
-            if first == nil and not PLAIN[op] then
+            if first == nil and not PLAIN[op] and next(soon) ~= nil then
                 soon = {}
             end
             for each = first or #args + 1, #args do
@@ -488,11 +603,10 @@ export function missed(g: any, proved: {[integer]: {[integer]: string}}, known: 
                 all[value], soon[value] = true, true
             end
         end
-        held[index], computed[index], early[index] = facts, all, soon
+        computed[index], early[index] = all, soon
     end
-    local opening = held[1] as {[integer]: integer}
     for value = 1, g.nparams as integer do
-        opening[value] = origin(value, true)
+        add(value, 1, origin(value, true))
     end
 
     -- What is left of what `value` may be once an operation has computed with it: two
@@ -506,125 +620,192 @@ export function missed(g: any, proved: {[integer]: {[integer]: string}}, known: 
         return compares[asked] or {value = asked, ways = TRUTH}
     end
 
-    -- What the values in doubt may still be on edge `which` of block `index`, each
-    -- going any way, and the value its branch goes by with the way that turned out.
-    local function leaving(index: integer, which: integer): ({[integer]: integer}, integer?, integer)
-        local used = computed[index] as {[integer]: boolean}
-        local term = g.blocks[index].term
-        local branches = term.kind == "branch"
-        local way = not branches and EITHER or which == 1 and HOLDS or FAILS
-        local values: {[integer]: integer} = {}
-        for value, ways in pairs(held[index] as {[integer]: integer}) do
-            local left: integer = 0
-            for _, shift in ipairs(OTHERWISE) do
-                if ways >> shift & way ~= 0 then
-                    left = left | EITHER << shift
-                end
-            end
-            values[value] = used[value] and settled(value, left) or left
+    -- `value`, which may be `ways` as `passage` is taken, arrives as `into`.
+    local function arrive(passage: Passage, value: integer, ways: integer, into: integer): nil
+        local after = ways & passage.ways
+        if value == passage.next or into == passage.next then
+            after = after & passage.nextWays
         end
-        if not branches then
-            return values, nil, EITHER
+        if early[passage.target][into] then
+            after = settled(into, after)
         end
-        local asked, same = truthOf(term.value as integer)
-        local answer = (way == HOLDS) == same and HOLDS or FAILS
-        local about = question(asked)
-        local left: integer = 0
-        for _, shift in ipairs(OTHERWISE) do
-            if about.ways >> shift & answer ~= 0 then
-                left = left | EITHER << shift
-            end
-        end
-        values[about.value] = (values[about.value] or 0) & left
-
-        return values, asked, answer
+        add(into, passage.target, after)
     end
 
-    local changed = true
-    while changed do
-        changed = false
-        for index, block in ipairs(g.blocks) do
-            for which, edge in ipairs(block.term.edges or {}) do
-                local values, asked, answer = leaving(index, which)
-                local target = g.blocks[edge.target]
-                local offset = #target.params - #edge.args
-                local taken: {[integer]: integer} = {}
-                for at, value in ipairs(edge.args) do
-                    taken[target.params[at + offset]] = source(value)
+    -- Edge `which` of block `index`. What a call answers arrives as this is made.
+    local function passageOf(index: integer, which: integer): Passage
+        local term = blocks[index].term
+        local edge = term.edges[which]
+        local target = blocks[edge.target]
+        local params = target.params as {integer}
+        local offset = #params - #edge.args
+        local passage: Passage = {
+            target = edge.target as integer,
+            way = EITHER,
+            about = 0,
+            left = 0,
+            ways = EACH * EITHER,
+            next = 0,
+            nextWays = 0,
+            gives = {}
+        }
+        -- The value its branch goes by, and the way that turned out.
+        local asked, answer = 0, EITHER
+        if term.kind == "branch" then
+            local root, same = truthOf(term.value as integer)
+            asked = root
+            passage.way = which == 1 and HOLDS or FAILS
+            answer = (which == 1) == same and HOLDS or FAILS
+            local about = question(asked)
+            passage.about, passage.left = about.value, going(about.ways, answer)
+        end
+        if target.term.kind == "branch" then
+            local decides, kept = truthOf(target.term.value as integer)
+            local arrived = decides
+            for at = offset + 1, #params do
+                if params[at] == decides then
+                    arrived = edge.args[at - offset] as integer
                 end
-                -- The ways the target's branch can go when this edge reaches it, and
-                -- those it can when what it asks about is no number.
-                local ways, about = EACH * EITHER, {value = 0, ways = 0}
-                if target.term.kind == "branch" then
-                    local decides, kept = truthOf(target.term.value as integer)
-                    local condition, same = truthOf(taken[decides] or decides)
-                    local truth = constantWay(condition)
-                    if truth == nil and condition == asked then
-                        truth = answer
+            end
+            local condition, same = truthOf(arrived)
+            local truth = constantWay(condition)
+            if truth == nil and condition == asked then
+                truth = answer
+            end
+            if truth ~= nil then
+                passage.ways = EACH * (truth as integer)
+            end
+            local asking = question(condition)
+            passage.next, passage.nextWays = asking.value, asking.ways
+            if kept ~= same then
+                passage.ways, passage.nextWays = turned(passage.ways), turned(passage.nextWays)
+            end
+        end
+        local numbered = proved[passage.target]
+        -- What a call answers, by the parameter that takes it.
+        local results: {[integer]: integer} = {}
+        for at, param in ipairs(params) do
+            if numbered ~= nil and numbered[param] ~= nil then
+                continue
+            elseif at <= offset then
+                local ways = origin(param, known.lands(term))
+                results[param] = ways
+                arrive(passage, param, ways, param)
+            else
+                local value = source(edge.args[at - offset] as integer)
+                if results[value] ~= nil then
+                    arrive(passage, value, results[value] as integer, param)
+                else
+                    local into = passage.gives[value]
+                    if into == nil then
+                        into = {}
+                        passage.gives[value] = into
                     end
-                    if truth ~= nil then
-                        ways = EACH * (truth as integer)
-                    end
-                    local asking = question(condition)
-                    about = {value = asking.value, ways = asking.ways}
-                    if kept ~= same then
-                        ways, about.ways = turned(ways), turned(about.ways)
-                    end
+                    table.insert(into as {integer}, param)
                 end
-                local facts = held[edge.target] as {[integer]: integer}
-                local numbered = proved[edge.target]
-                local soon = early[edge.target] as {[integer]: boolean}
+            end
+        end
 
-                -- `value` arrives as what it is there, `into`.
-                local function arrive(value: integer, into: integer): nil
-                    local after = (values[value] or 0) & ways
-                    if value == about.value or into == about.value then
-                        after = after & about.ways
-                    end
-                    if soon[into] then
-                        after = settled(into, after)
-                    end
-                    after = after | (facts[into] or 0)
-                    if after ~= (facts[into] or 0) then
-                        facts[into], changed = after, true
-                    end
-                end
+        return passage
+    end
 
-                local own: {[integer]: boolean} = {}
-                for _, param in ipairs(target.params) do
-                    own[param] = true
-                    local value = taken[param]
-                    if numbered ~= nil and numbered[param] ~= nil then
-                        continue
-                    elseif value ~= nil then
-                        arrive(value as integer, param)
-                    else
-                        -- What a call answers.
-                        values[param] = origin(param, known.lands(block.term))
-                        arrive(param, param)
-                    end
-                end
-                for value in pairs(values) do
-                    if not own[value] then
-                        arrive(value, value)
-                    end
-                end
+    local passages: {{[integer]: Passage}} = {}
+    for index, block in ipairs(blocks) do
+        passages[index] = {}
+        for which, edge in ipairs(block.term.edges or {}) do
+            if #edge.args < #blocks[edge.target].params then
+                passages[index][which as integer] = passageOf(index as integer, which as integer)
             end
         end
     end
+
+    -- By value, the blocks that pass it on or copy it, or lead to one that does before
+    -- one makes it again.
+    local wanted: {[integer]: {[integer]: boolean}} = {}
+
+    local function wantedIn(value: integer): {[integer]: boolean}
+        local found = wanted[value]
+        if found ~= nil then
+            return found
+        end
+        local reached: {[integer]: boolean} = {}
+        local list: {integer} = {}
+
+        local function reach(index: integer): nil
+            if not reached[index] then
+                reached[index] = true
+                list[#list + 1] = index
+            end
+        end
+
+        local at = lastRead[value]
+        while at ~= nil do
+            reach(readIn[at as integer])
+            at = readBefore[at as integer]
+        end
+        while #list > 0 do
+            local index = list[#list] as integer
+            list[#list] = nil
+            if index ~= made[value] then
+                for _, from in ipairs(before[index]) do
+                    reach(from)
+                end
+            end
+        end
+        wanted[value] = reached
+
+        return reached
+    end
+
+    while #values > 0 do
+        local value, index = values[#values] as integer, places[#places] as integer
+        values[#values], places[#places] = nil, nil
+        local ways = (held[value] as {[integer]: integer})[index] as integer
+        local used = computed[index][value] == true
+        for which in ipairs(blocks[index].term.edges or {}) do
+            local passage = passages[index][which as integer]
+            if passage == nil then
+                passage = passageOf(index, which as integer)
+                passages[index][which as integer] = passage as Passage
+            end
+            local along = passage as Passage
+            local left = going(ways, along.way)
+            if used then
+                left = settled(value, left)
+            end
+            if value == along.about then
+                left = left & along.left
+            end
+            if left ~= 0 then
+                if made[value] ~= along.target and wantedIn(value)[along.target] then
+                    arrive(along, value, left, value)
+                end
+                for _, param in ipairs(along.gives[value] or {}) do
+                    arrive(along, value, left, param)
+                end
+            end
+        end
+    end
+
     local out: {[integer]: boolean} = {}
-    for value = 1, g.nparams as integer do
-        if (opening[value] or 0) ~= 0 then
+
+    -- Notes `value` where it is in doubt in block `index`.
+    local function note(value: integer, index: integer): nil
+        local facts = held[source(value)]
+        if facts ~= nil and facts[index] ~= nil then
             out[value] = true
         end
     end
-    for index, block in ipairs(g.blocks) do
-        for _, values in ipairs({block.params, block.dst}) do
-            for _, value in ipairs(values) do
-                if ((held[index] as {[integer]: integer})[source(value)] or 0) ~= 0 then
-                    out[value] = true
-                end
-            end
+
+    for value = 1, g.nparams as integer do
+        note(value, 1)
+    end
+    for index, block in ipairs(blocks) do
+        for _, value in ipairs(block.params) do
+            note(value as integer, index as integer)
+        end
+        for _, value in ipairs(block.dst) do
+            note(value as integer, index as integer)
         end
     end
 
