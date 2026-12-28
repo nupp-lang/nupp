@@ -18,12 +18,13 @@ A back edge does the same.
 
 A typed call enters its function past the first instruction, so it is the call
 that has the function stitched, from the caller's frame, before it is made.
-Stitched code calls the runtime at a typed call, a back edge, and an instruction it
-has no stencil for (nuppstitchstep in native/corec/stitchhandlers.c). `within`
-makes the typed call. It goes on at the loop's header when the interpreter has
-nothing to do at the back edge: stop a cancelled program, charge a budget or run
-finalizers (gueststep). Otherwise the interpreter's handler runs the one
-instruction. The code goes on after it, or in the code of the function called or
+Stitched code calls the runtime at a typed call and an instruction it has no stencil
+for (nuppstitchstep in native/corec/stitchhandlers.c). At a back edge it does when
+one of the words `nuppstencilquiet` in native/corec/nuppstencil.h reads says that
+there is something to do. `within` makes the typed call. It goes on at the loop's
+header when the interpreter has nothing to do at the back edge: stop a cancelled
+program, charge a budget or run finalizers (gueststep). Otherwise the interpreter's
+handler runs the one instruction. The code goes on after it, or in the code of the function called or
 returned to. After a yield or an error, or where there is no code, the interpreter
 goes on from wherever the program is then.
 

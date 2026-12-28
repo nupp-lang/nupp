@@ -256,11 +256,14 @@ An instruction with no stencil, such as an untyped call, is stitched as
 `STEP`, which calls the runtime without leaving stitched code. The runtime has
 the interpreter's handler run that one instruction, by giving the context a
 dispatch table whose every handler returns, and the code goes on after it. A
-backward jump and a `CALLT` are `STEP` too: the runtime goes on at the loop's
-header when the interpreter has nothing to do at a back edge, and makes the
-typed call itself. An untyped instruction that means what a typed one does,
-such as a copy, a forward jump or an index, is stitched as the typed one
-instead.
+`CALLT` is `STEP` too: the runtime makes the typed call itself. A backward jump
+tests inline that the runtime has nothing to do there, charges the budget if
+there is one, and jumps to the loop's header. It does what `STEP` does when the
+program is stopped or out of budget, a finalizer waits, back edges are counted,
+there is a breakpoint, or the function has other code by now. A string's length
+is read inline too, and any other value's is a `STEP`. An untyped instruction
+that means what a typed one does, such as a copy, a forward jump or an index, is
+stitched as the typed one instead.
 
 After a call or a return, the runtime answers the address of the code of the
 function it reached, and the stencil jumps there. It answers the way out to
