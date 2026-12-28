@@ -257,6 +257,71 @@ function M.numberAndSizedNamesTakeTheTypesEditionTwoNames()
     testAssert.eq(rules(plan.flagged), "constant@5", "a constant no edition 2 type holds is flagged")
 end
 
+-- Reads, stores and loops the compiler writes against an array's list say what its
+-- numbers are as the ones it writes through the array's methods do.
+function M.numbersAreInferredThroughAnArraysElements()
+    local plan = planned(
+        table.concat(
+            {
+                "local function sum(): number",
+                "    local values: {number} = {1, 2, 3}",
+                "    local total: number = 0",
+                "    for i = 1, #values do",
+                "        total = total + values[i]",
+                "    end",
+                "    for _, value in ipairs(values) do",
+                "        total = total + value",
+                "    end",
+                "    values[1] = 4",
+                "    return total + values[2]",
+                "end",
+                "local halves: {number} = {}",
+                "halves[1] = 0.5",
+                "local first: number = halves[1]",
+                "local kept: number = 0",
+                "for _, half in ipairs(halves) do",
+                "    kept = half",
+                "end",
+                "local grown: {number} = {1}",
+                "for i = 1, #grown do",
+                "    grown[i] = grown[i] / 4",
+                "end",
+                "return sum(), first, kept, grown",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(plan.text, "sum(): i64", "a result added from elements")
+    contains(plan.text, "values: Array<i64>", "whole elements")
+    contains(plan.text, "total: i64", "a total of elements")
+    contains(plan.text, "halves: Array<f64>", "a fraction stored in an element")
+    contains(plan.text, "first: f64", "a read of that element")
+    contains(plan.text, "kept: f64", "a loop over those elements")
+    contains(plan.text, "grown: Array<f64>", "a fraction stored in a loop")
+end
+
+function M.aStoreToSeveralElementsMigrates()
+    local plan = planned(
+        table.concat(
+            {
+                "local lists: {[string]: {integer}} = {}",
+                "local counts: {[string]: integer} = {}",
+                "lists.a, counts.a = {}, 0",
+                "local names = {\"a\", \"b\"}",
+                "for index = 1, #names do",
+                "    lists[names[index]], counts[names[index]] = {}, index",
+                "end",
+                "return lists, counts",
+                "",
+            },
+            "\n"
+        )
+    )
+    contains(plan.text, "= {}, 0", "the tables stored take the type of their place")
+    contains(plan.text, "]] = {}, index", "in a loop too")
+end
+
 function M.aDeclaredTypeNamedLikeASizedOneIsFlagged()
     local plan = planned("local type int32 = string\nlocal name: int32 = \"x\"\nreturn name\n")
     contains(plan.text, "local name: int32 = \"x\"", "a package's own int32 is not renamed")

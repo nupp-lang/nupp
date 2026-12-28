@@ -276,9 +276,15 @@ export function install(c: state.Checker): state.StatHandlers
         end
         -- By name, because a name with no annotation leaves its slot absent.
         local written = S.field(view, stat, "types") or {}
+        -- The types of what the locals of a rewritten assignment are stored in.
+        local wanted: any = (stat as any).wantedTypes
         for index = 1, #S.field(view, stat, "names") do
             local typeNode = written[index]
             if not typeNode then
+                if wanted ~= nil and wanted[index] ~= nil then
+                    annotations[index] = wanted[index]
+                    initializers[index].expectedResult = wanted[index]
+                end
                 continue
             end
             local annotation = c.resolveType(typeNode)
@@ -413,6 +419,7 @@ export function install(c: state.Checker): state.StatHandlers
             if not ann then
                 local initNode = initializers[j]
                 if c.edition == 2
+                    and wanted == nil
                     and initNode
                     and S.kind(view, initNode) == "tableExpr"
                     and #(S.field(view, initNode, "fields") or {}) == 0
@@ -1799,6 +1806,11 @@ export function install(c: state.Checker): state.StatHandlers
             token.kind, token.text = op, op
             -- Its operands are its children too, so it has a source position.
             local operation: any = {kind = "binop", op = token, lhs = assignTarget, rhs = value, assignTarget, value}
+            -- No fix converts what is read here: it is written as the place to store
+            -- in.
+            for _, node in ipairs({operation, assignTarget, stat} as {any}) do
+                node.unwritten = true
+            end
             resultT = repeated.keeping(c, {assignTarget, value}, function(): Type
                 return c.infer(operation)
             end)
