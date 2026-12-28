@@ -115,6 +115,15 @@ function M.theRunnerFailsAKilledFailedOrOverlongCommand(): nil
     test(table.concat(lines, "\n"):find("failed: a", 1, true))
 end
 
+function M.aCheckMayTakeTheLimitItsFileGives(): nil
+    local check = {name = "example", floor = 1, limit = 600}
+    local done = "started\ta\npassed\ta\nexit\t"
+    test(runner().verdict(check, done .. "0\n", 599000))
+    local passed, lines = runner().verdict(check, done .. "0\n", 600001)
+    test(not passed, "it took longer than its own limit")
+    test(table.concat(lines, "\n"):find("took more than 600 s", 1, true))
+end
+
 function M.aCheckLoadsBeforeItsClockStarts(): nil
     local check = runner()
     local commands: {string} = {}
@@ -189,6 +198,10 @@ function M.aCheckFileSaysWhatSelectsIt(): nil
         {text = [[{"about": "a", "command": [], "floor": 1, "paths": ["a"]}]], problem = "has no command"},
         {text = [[{"about": "a", "command": ["x"], "floor": 0, "paths": ["a"]}]], problem = "has no floor"},
         {text = [[{"about": "a", "command": ["x"], "floor": 1, "paths": []}]], problem = "names no path"},
+        {
+            text = [[{"about": "a", "command": ["x"], "floor": 1, "limit": "x", "paths": ["a"]}]],
+            problem = "has a limit that is not whole seconds"
+        },
     }) do
         local ok, failure = (pcall as any)(ci.compilerCheck, "broken", case.text)
         test(not ok, case.problem)
