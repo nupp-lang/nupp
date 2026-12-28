@@ -199,7 +199,7 @@ end
         [
             "src/bytes/span.nupp"
         ] = [[
-export nupp.mem.span.{fromString}
+export nupp.mem.span.{fromstring}
 export function range(first: integer, last: integer): integer
     return last - first
 end
@@ -210,7 +210,7 @@ end
     local _, diagnostics = envMod.checkModuleSource(env, dir .. "/src/main.nupp", source)
     test.eq(env.ownsExport(env, "own", "drop"), true)
     test.eq(env.ownsExport(env, "bytes.span", "range"), true)
-    test.eq(env.ownsExport(env, "bytes.span", "fromString"), false, "a published library function is the library's")
+    test.eq(env.ownsExport(env, "bytes.span", "fromstring"), false, "a published library function is the library's")
     test.eq(env.ownsExport(env, "simd", "load"), false, "the program has no such module")
     test.eq(env.ownsExport(env, "main"), nil, "the library has no such module")
     os.remove(dir, true)
