@@ -143,24 +143,33 @@ export function children(view: View, record: any): {any}
     return out
 end
 
+--- Keeps with `record`, which the checker is about to rewrite, the first and last
+--- tokens it was written with. What it becomes holds tokens placed where it stood,
+--- which say nothing of how much source it covers.
+export function keepWritten(record: any, first: lexer.Token?, last: lexer.Token?): nil
+    rawset(record, "writtenFirst", first)
+    rawset(record, "writtenLast", last)
+end
+
 --- The first token under `item`, descending through first items as
---- `cst.firstToken` does.
+--- `cst.firstToken` does. A node the checker rewrote answers the one it was written
+--- with.
 export function firstToken(view: View, item: any): lexer.Token?
     local cursor = item
     while cursor and not isToken(cursor) do
-        cursor = items(view, cursor)[1]
+        cursor = cursor.writtenFirst or items(view, cursor)[1]
     end
 
     return cursor as lexer.Token?
 end
 
 --- The last token under `item`, descending through last items as `cst.lastToken`
---- does.
+--- does. A node the checker rewrote answers the one it was written with.
 export function lastToken(view: View, item: any): lexer.Token?
     local cursor = item
     while cursor and not isToken(cursor) do
         local list = items(view, cursor)
-        cursor = list[#list]
+        cursor = cursor.writtenLast or list[#list]
     end
 
     return cursor as lexer.Token?

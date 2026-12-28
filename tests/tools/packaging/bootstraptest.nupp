@@ -395,11 +395,10 @@ function M.aCoreSeedCarriesTheLibrariesBesideItsCompiler(): nil
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
--- scripts/core-cli keeps its generations in a store worktrees share, by the
--- compiler sources each was built from: a checkout with the same sources
--- selects one with no build, and only sources no generation was built from
--- build. The build here is a stand-in that counts itself.
-function M.coreCompilerGenerationsAreSharedBySources(): nil
+-- Two checkouts, `a` and `b`, that share a store, whose build is a stand-in that counts
+-- itself: their directory, what plants a file there, what runs their scripts/core-cli,
+-- how many builds there were, the stand-in and the bridge it installs.
+local function sharedCheckouts(): (any, any, any, any, string, any)
     coreHost()
     local dir = os.tmpname()
     os.remove(dir)
@@ -482,6 +481,15 @@ function M.coreCompilerGenerationsAreSharedBySources(): nil
         return tonumber(readFile(dir .. "/builds") or "0")
     end
 
+    return dir, plant, cli, builds, selfBuild, runtime
+end
+
+-- scripts/core-cli keeps its generations in a store worktrees share, by the
+-- compiler sources each was built from: a checkout with the same sources
+-- selects one with no build, and only sources no generation was built from
+-- build. The build here is a stand-in that counts itself.
+function M.coreCompilerGenerationsAreSharedBySources(): nil
+    local dir, plant, cli, builds, selfBuild, runtime = sharedCheckouts()
     local ok, problem = pcall(function()
         -- A library next to both inputs contributes once as a compiler
         -- library and once with its runtime path. Keep existing store keys.
@@ -654,6 +662,97 @@ function M.coreCompilerGenerationsAreSharedBySources(): nil
         local roomier = cli("b", "run version")
         assert(roomier:find("no room for these sources' opcodes; building with the pinned core seed", 1, true), roomier)
         assert(builds() == 17, "the builder fails, the seed builds and its builder builds")
+    end)
+    loader("tests.helpers.scratchdir").remove(dir)
+    assert(ok, problem)
+end
+
+-- The same sources build another compiler with other settings, so a generation is
+-- selected only for the settings it was built with, in its checkout and from the store.
+function M.aCoreCompilerIsReusedOnlyWithItsSettings(): nil
+    local dir, plant, cli, builds, selfBuild, runtime = sharedCheckouts()
+    const TYPED = "NUPP_CORE_TYPED=1"
+
+    local function held(path: string): string
+        local text = assert(readFile(dir .. "/" .. path), path) as string
+
+        return (text:gsub("%s+$", ""))
+    end
+
+    local function selected(checkout: string): string
+        return held(checkout .. "/.nupp/core-cli/current")
+    end
+
+    local ok, problem = pcall(function()
+        cli("a", ("install '%s' '%s/seed.bundle'"):format(runtime, dir))
+        assert(select(2, cli("a", "current", TYPED)), "a pair installed by hand is run as it is")
+        local output, built = cli("a", "build")
+        assert(built and builds() == 1, output)
+        local plain = selected("a")
+        assert(held("a/.nupp/core-cli/" .. plain .. "/settings") == "end", "a build says it had no settings")
+
+        assert(not select(2, cli("b", "select", TYPED)), "the store has no typed compiler to select")
+        assert(select(2, cli("b", "select")) and selected("b") == plain, "but it has the ordinary one")
+        output, built = cli("b", "run version", TYPED)
+        assert(built and builds() == 2, output)
+        local typed = selected("b")
+        assert(typed ~= plain, "a typed compiler is another generation")
+        assert(held("b/.nupp/core-cli/" .. typed .. "/settings") == "typed=1 end", "and says it is typed")
+
+        assert(not select(2, cli("b", "current")), "it is not the ordinary compiler")
+        cli("b", "run version", TYPED .. " NUPP_CORE_AUTO_REBUILD=0")
+        cli("b", "run version", "NUPP_CORE_AUTO_REBUILD=0")
+        assert(selected("b") == typed, "a command told not to rebuild runs what is selected")
+        cli("b", "run version")
+        assert(selected("b") == plain, "an ordinary command goes back to the ordinary compiler")
+        cli("b", "run version", TYPED)
+        assert(selected("b") == typed, "and a typed one to the typed compiler")
+        assert(builds() == 2, "neither builds again")
+
+        for _, setting in ipairs({
+            TYPED,
+            "NUPP_CORE_RELEASE=1",
+            "NUPP_FRAME_ARRAYS=0",
+            "NUPP_TASK_STACKS=0",
+            "NUPP_CORE_GUEST_AOT_OWNERS=",
+            "NUPP_CORE_C_FLAGS=-O1",
+        }) do
+            assert(not select(2, cli("a", "current", setting)), setting .. " builds another compiler")
+        end
+        for _, setting in ipairs({
+            "NUPP_CORE_TYPED=0",
+            "NUPP_CORE_RELEASE=",
+            "NUPP_FRAME_ARRAYS=1",
+            "NUPP_CORE_C_FLAGS=' '",
+            "NUPP_CORE_BRIDGE_SANITIZE=1",
+        }) do
+            assert(select(2, cli("a", "current", setting)), setting .. " builds the same compiler")
+        end
+
+        -- A failure is of the settings it was tried with too.
+        plant(
+            "a/scripts/core-self-build",
+            (selfBuild:gsub("set %-eu", "set -eu\n[ -z \"${NUPP_CORE_RELEASE:-}\" ] || exit 1", 1)),
+            "755"
+        )
+        os.execute("sleep 1")
+        plant("a/src/a.nupp", "two\n")
+        assert(not select(2, cli("a", "run version", "NUPP_CORE_RELEASE=1")), "the release does not build")
+        output, built = cli("a", "run version")
+        assert(built and builds() == 3, "the ordinary compiler still does: " .. output)
+
+        -- What the store kept before it kept settings: the sources alone name it,
+        -- and it says nothing of how it was built.
+        local store = dir .. "/store/"
+        assert(os.remove(store .. plain .. "/settings"))
+        assert(not select(2, cli("b", "select")), "a stored compiler without settings was selected")
+        plant("store/sources/" .. held("store/" .. plain .. "/source"), plain .. "\n")
+        assert(not select(2, cli("b", "select")), "nor by its sources alone")
+        assert(selected("b") == typed, "a refused compiler changes no selection")
+        output, built = cli("b", "run version")
+        assert(built and builds() == 4, "it is built again: " .. output)
+        assert(os.remove(dir .. "/b/.nupp/core-cli/" .. selected("b") .. "/settings"))
+        assert(not select(2, cli("b", "current")), "nor is one selected before now current")
     end)
     loader("tests.helpers.scratchdir").remove(dir)
     assert(ok, problem)
