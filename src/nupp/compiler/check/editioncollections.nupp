@@ -70,6 +70,7 @@ const MODULES: {
     HashSet = SETS,
     SortedMap = SORTED,
     SortedSet = SORTED,
+    Columns = "nupp.runtime.columns",
 }
 
 --- Whether the type `found` for `name` in the file `c` checks gives way to the

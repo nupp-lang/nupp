@@ -35,6 +35,7 @@ local S = require("nupp.compiler.check.syntaxreads")
 local syntax = require("nupp.compiler.check.editionsyntax")
 local luaformat = require("nupp.compiler.check.luaformat")
 local editioncollections = require("nupp.compiler.check.editioncollections")
+local editioncolumns = require("nupp.compiler.check.editioncolumns")
 local structvalues = require("nupp.compiler.check.structvalues")
 local indexedviews = require("nupp.compiler.types.indexedviews")
 
@@ -346,6 +347,9 @@ end
 --- Rewrites a read `x[k]`, whose `x` is of type `receiver`, into the call of its
 --- `__index` method or the element of an array's list, and answers whether it did.
 export function read(c: state.Checker, node: any, receiver: T.Type): boolean
+    if editioncolumns.read(c, node, receiver) then
+        return true
+    end
     if node.writeContext or methodOf(receiver, "__index") == nil then
         return false
     end
@@ -387,11 +391,14 @@ end
 --- Rewrites an assignment with a target that stores through `__newindex`, and
 --- answers whether it did. The values are evaluated before any store.
 export function assign(c: state.Checker, stat: any): boolean
+    if editioncolumns.assign(c, stat) then
+        return true
+    end
     local targets, values = stat.targets, stat.exprs or {}
     local found = false
     local assigned: {[string]: boolean} = {}
     for _, target in ipairs(targets) do
-        found = storesByMethod(c, target) or found
+        found = storesByMethod(c, target) or editioncolumns.writes(c, target) or found
         if target.kind == "name" then
             assigned[target.token.text] = true
         end
@@ -468,14 +475,14 @@ export function assign(c: state.Checker, stat: any): boolean
     return true
 end
 
---- Rewrites `#x`, whose `x` is an array of type `t`, into its count, or a `Map` into
---- the call of its `__len`, and answers whether it did.
+--- Rewrites `#x`, whose `x` is an array or columns of type `t`, into its count, or a
+--- `Map` into the call of its `__len`, and answers whether it did.
 export function length(c: state.Checker, node: any, t: T.Type): boolean
     if editioncollections.isMap(t) then
         become(c.view, node, methodCall(firstToken(c.view, node), node.operand, "__len", {}))
 
         return true
-    elseif not editioncollections.isArray(t) then
+    elseif not editioncollections.isArray(t) and not (c.edition == 2 and editioncolumns.isColumns(t)) then
         return false
     end
     become(c.view, node, editioncollections.length(firstToken(c.view, node), node.operand))
@@ -487,6 +494,9 @@ end
 --- assignment `x[k] = x[k] op v` with `x` and `k` evaluated once, and answers
 --- whether it did.
 export function compound(c: state.Checker, stat: any): boolean
+    if editioncolumns.compound(c, stat) then
+        return true
+    end
     local target = stat.target
     if not storesByMethod(c, target) then
         return false
@@ -507,10 +517,10 @@ export function compound(c: state.Checker, stat: any): boolean
     return true
 end
 
--- Rewrites the loop `stat` over the array `source`, of type `t`, as one that counts the
--- indexes the array has when it starts, so its bounds are a numeric loop's. A body that
--- takes elements out reads past the end, which stops the program, and one that adds
--- some does not visit them.
+-- Rewrites the loop `stat` over the array or columns `source`, of type `t`, as one that
+-- counts the indexes the array has when it starts, so its bounds are a numeric loop's.
+-- A body that takes elements out reads past the end, which stops the program, and one
+-- that adds some does not visit them.
 local function countedLoop(c: state.Checker, stat: any, source: any, t: T.Type): nil
     local at = firstToken(c.view, source)
     local names: {any}, body = stat.names, stat.body
@@ -574,6 +584,13 @@ local function countedLoop(c: state.Checker, stat: any, source: any, t: T.Type):
     becomeBlock(c.view, stat, firstToken(c.view, stat), stats)
 end
 
+-- Whether `node` is a view of a struct's columns.
+local function columnar(c: state.Checker, node: any): boolean
+    local view = indexedviews.describe(c.refType(node) or repeated.peek(c, node))
+
+    return view ~= nil and view.adapter == "soa"
+end
+
 --- Rewrites `t op= v` into the assignment `t = t op v`, with what `t` is stored in
 --- evaluated once, for an operation that is a call.
 export function expanded(c: state.Checker, stat: any): nil
@@ -582,7 +599,16 @@ export function expanded(c: state.Checker, stat: any): nil
     local stats: {any} = {}
     local place = target
     if target.kind == "dotIndex" then
-        local receiver = hold(c, target.obj, RECEIVER, stats, {})
+        local inner = target.obj
+        local receiver: any
+        if inner.kind == "bracketIndex" and columnar(c, inner.obj) then
+            -- A row of columns has no place of its own to hold.
+            local rows, key = hold(c, inner.obj, RECEIVER, stats, {}), hold(c, inner.expr, KEY, stats, {})
+            receiver = bracket(at, rows, key)
+            receiver.editionShifted = inner.editionShifted
+        else
+            receiver = hold(c, inner, RECEIVER, stats, {})
+        end
         local name = target.name
         place = {receiver, tokenAt(at, ".", "."), name, kind = "dotIndex", obj = receiver, name = name}
     elseif target.kind == "bracketIndex" then
@@ -631,7 +657,7 @@ export function loop(c: state.Checker, stat: any, gradual: boolean): boolean
         end
         stat.protocolLoop = true
         return false
-    elseif editioncollections.isArray(inferred) then
+    elseif editioncollections.isArray(inferred) or c.edition == 2 and editioncolumns.isColumns(inferred) then
         countedLoop(c, stat, source, inferred)
 
         return true

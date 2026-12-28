@@ -1,0 +1,284 @@
+--[[
+Edition 2's `Columns<T>` (specs/todo/language/edition-two-types.md#arrays), written as
+the columnar `table.Array` of nupp.runtime.columns:
+
+- `Columns<T>(count = n)` is the allocation main's columnar arrays have, which the
+  collector then frees;
+- a read of `c[i]` is one of `c:read()[i]`, so `c[i].x` reads one column;
+- an assignment to `c[i]` or a field of it is one through `c:write()`, in a block that
+  ends the loan. The value and the index are found before the loan starts, since either
+  may read the columns.
+
+A loop counts the elements as one over an `Array` does
+(nupp.compiler.check.protocolrewrite).
+
+`table.Array` itself is refused, with what replaces its layout.
+]]
+
+local T = require("nupp.compiler.types")
+local cst = require("nupp.compiler.syntax.cst")
+local repeated = require("nupp.compiler.check.repeated")
+local state = require("nupp.compiler.check.state")
+local syntax = require("nupp.compiler.check.editionsyntax")
+
+const NAME = "Columns"
+const LIBRARY = "\"nupp.runtime.columns\""
+const ARRAYS = "nupp.array"
+const LAYOUT = "\"columnar\""
+
+--- The locals a rewritten assignment holds its parts in.
+const ROWS, KEY, VALUE = "__columnsRows", "__columnsKey", "__columnsValue"
+
+local tokenAt = syntax.tokenAt
+local nameNode = syntax.nameNode
+
+--- Whether `t` is a `Columns<T>`, whatever its ownership.
+export function isColumns(t: T.Type?): boolean
+    if t == nil then
+        return false
+    end
+    local bare: any = T.unwrapOwnership(t as T.Type)
+    local origin = bare.tag == "nominal" and (bare.origin or bare) or nil
+    local layout = bare.constArgs and bare.constArgs[1] or nil
+
+    return origin ~= nil
+        and origin.name == "Array"
+        and origin.moduleName == ARRAYS
+        and layout ~= nil
+        and layout.tag == "constLiteral"
+        and layout.value == "columnar"
+end
+
+-- The view of `receiver` that its method `name` lends.
+local function lent(at: any, receiver: any, name: string): any
+    local member, args = tokenAt(at, "name", name), syntax.argsNode(at, {})
+
+    return {
+        receiver,
+        tokenAt(at, ":", ":"),
+        member,
+        args,
+        kind = "methodCall",
+        obj = receiver,
+        name = member,
+        args = args
+    }
+end
+
+-- The expression `receiver[key]`.
+local function bracket(at: any, receiver: any, key: any): any
+    return {
+        receiver,
+        tokenAt(at, "[", "["),
+        key,
+        tokenAt(at, "]", "]"),
+        kind = "bracketIndex",
+        obj = receiver,
+        expr = key
+    }
+end
+
+local function localStatement(at: any, name: string, value: any, constant: boolean): any
+    local declared = tokenAt(at, "name", name)
+
+    return {declared, value, kind = "localStmt", isConst = constant, names = {declared}, types = {}, exprs = {value}}
+end
+
+-- Makes `stat` the statement `do stats end`.
+local function becomeBlock(c: state.Checker, stat: any, at: any, stats: {any}): nil
+    local block: any = {kind = "block", stats = stats}
+    for index, child in ipairs(stats) do
+        block[index] = child
+    end
+    syntax.become(c.view, stat, {
+        tokenAt(at, "do", "do"),
+        block,
+        tokenAt(at, "end", "end"),
+        kind = "doStmt",
+        body = block
+    })
+end
+
+--- Rewrites a read `c[i]`, whose `c` is of type `receiver`, into one of a view, and
+--- answers whether it did.
+export function read(c: state.Checker, node: any, receiver: T.Type): boolean
+    if c.edition ~= 2 or node.kind ~= "bracketIndex" or node.writeContext or not isColumns(receiver) then
+        return false
+    end
+    local at = syntax.firstToken(c.view, node)
+    syntax.become(c.view, node, bracket(at, lent(at, node.obj, "read"), node.expr))
+
+    return true
+end
+
+-- The element `c[i]` of columns that assigning `target` writes, or nil.
+local function written(c: state.Checker, target: any): any
+    local node = target
+    while node ~= nil and (node.kind == "dotIndex" or node.kind == "bracketIndex") do
+        if node.kind == "bracketIndex" and isColumns(c.refType(node.obj) or repeated.peek(c, node.obj)) then
+            return node
+        end
+        node = node.obj
+    end
+
+    return nil
+end
+
+--- Whether assigning `target` writes an element of columns.
+export function writes(c: state.Checker, target: any): boolean
+    return c.edition == 2 and written(c, target) ~= nil
+end
+
+-- Whether `node` holds anything but numbers, strings and operators, so that what it
+-- gives may depend on the columns.
+local function reads(node: any): boolean
+    local kind = node.kind
+    if kind == "number" or kind == "string" or kind == "trueExpr" or kind == "falseExpr" then
+        return false
+    elseif kind == "paren" then
+        return reads(node.expr)
+    elseif kind == "unop" then
+        return reads(node.operand)
+    elseif kind == "binop" then
+        return reads(node.lhs) or reads(node.rhs)
+    end
+
+    return true
+end
+
+-- `node`, or a local that holds its value from before the loan.
+local function before(at: any, node: any, name: string, stats: {any}): any
+    if node.kind == "name" or not reads(node) then
+        return node
+    end
+    stats[#stats + 1] = localStatement(at, name, node, true)
+
+    return nameNode(at, name)
+end
+
+-- `target` with its element `element` found in the view the local `ROWS` holds.
+local function through(at: any, target: any, element: any, key: any): any
+    if target == element then
+        return bracket(at, nameNode(at, ROWS), key)
+    end
+    local receiver = through(at, target.obj, element, key)
+    if target.kind == "bracketIndex" then
+        return bracket(at, receiver, target.expr)
+    end
+
+    return {receiver, tokenAt(at, ".", "."), target.name, kind = "dotIndex", obj = receiver, name = target.name}
+end
+
+-- Makes `stat` a block that finds `value`, then writes `target`, whose element is
+-- `element`, through a view. `store` answers the statement that does, given the two.
+local function store(
+    c: state.Checker,
+    stat: any,
+    target: any,
+    element: any,
+    value: any,
+    made: function(place: any, value: any): any
+): nil
+    local at = syntax.firstToken(c.view, target)
+    local stats: {any} = {}
+    local held = before(at, value, VALUE, stats)
+    local key = before(at, element.expr, KEY, stats)
+    stats[#stats + 1] = localStatement(at, ROWS, lent(at, element.obj, "write"), false)
+    stats[#stats + 1] = made(through(at, target, element, key), held)
+    becomeBlock(c, stat, at, stats)
+end
+
+--- Rewrites the assignment `stat` of one value to an element of columns or a field of
+--- one, and answers whether it did.
+export function assign(c: state.Checker, stat: any): boolean
+    local targets, values = stat.targets, stat.exprs or {}
+    local element = c.edition == 2 and #targets == 1 and #values == 1 and written(c, targets[1]) or nil
+    if element == nil then
+        return false
+    end
+    store(c, stat, targets[1], element, values[1], function(place: any, value: any): any
+        local equals = tokenAt(syntax.firstToken(c.view, place), "=", "=")
+
+        return {place, equals, value, kind = "assignStmt", targets = {place}, exprs = {value}}
+    end)
+
+    return true
+end
+
+--- Rewrites `c[i].x op= v` likewise.
+export function compound(c: state.Checker, stat: any): boolean
+    local element = c.edition == 2 and written(c, stat.target) or nil
+    if element == nil then
+        return false
+    end
+    local op = stat.op
+    store(c, stat, stat.target, element, stat.value, function(place: any, value: any): any
+        return {place, op, value, kind = "compoundAssign", target = place, op = op, value = value}
+    end)
+
+    return true
+end
+
+-- The number of elements the arguments `args` of `Columns<T>(…)` ask for, or nil.
+local function counted(args: any): any
+    local exprs = args ~= nil and args.kind == "args" and args.exprs or {}
+    local given = exprs[1]
+    if #exprs ~= 1 or given.kind ~= "namedArg" or given.name.text ~= "count" then
+        return nil
+    end
+
+    return given.value
+end
+
+--- Rewrites `Columns<T>(count = n)` into the allocation it is, and answers whether it
+--- did. A file's own `Columns` is left alone.
+export function call(c: state.Checker, node: any): boolean
+    local callee = node.obj
+    if c.edition ~= 2
+        or node.kind ~= "call"
+        or cst.isToken(callee)
+        or callee.kind ~= "name"
+        or callee.token.text ~= NAME
+        or c.lookupEntry(NAME) ~= nil
+    then
+        return false
+    end
+    local count = counted(node.args)
+    if count == nil or #(node.typeArgs or {}) ~= 1 then
+        c.diag("NUPP2006", node, "columns are made with their struct and count, as in `Columns<Point>(count = 100)`")
+        return false
+    end
+    local at = syntax.firstToken(c.view, node)
+    local ffi, member = nameNode(at, "ffi"), tokenAt(at, "name", "typeof")
+    local witness: any = {
+        ffi,
+        tokenAt(at, ".", "."),
+        member,
+        node.typeArgs[1],
+        kind = "dotIndex",
+        obj = ffi,
+        name = member,
+        ffiTypeArg = node.typeArgs[1]
+    }
+    local none = syntax.argsNode(at, {})
+    local layout = tokenAt(at, "string", LAYOUT)
+    local allocated = syntax.libraryCall(at, ("%q"):format(ARRAYS), "alloc", {
+        {witness, none, kind = "call", obj = witness, args = none},
+        count,
+        {layout, kind = "string", token = layout}
+    })
+    -- What tells the checker to measure the columns, which it reads off an import.
+    allocated.obj.exactCallExport = {module = ARRAYS, member = "alloc", identity = ARRAYS .. ".alloc"}
+    syntax.become(c.view, node, syntax.libraryCall(at, LIBRARY, "managed", {allocated}))
+
+    return true
+end
+
+--- Reports `table.Array`, which edition 2 has under other names, at `node`.
+export function refuse(c: state.Checker, node: any): nil
+    if c.edition == 2 and not c.standardLibrary then
+        c.diag("NUPP2173", node, "edition 2 has no table.Array", nil, {
+            help = "keep elements side by side in an `Array<T>`, and a struct's fields in columns in a `Columns<T>`"
+        })
+    end
+end

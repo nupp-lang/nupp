@@ -195,6 +195,7 @@ durabletypestest              | keep        | -                     | the checke
 edgestest                     | keep        | -                     | the project model: What a check read (nupp.compiler.project.edges): a record holds in a later session exactly while the module and everything it read are unchanged
 editionmigratetest            | retire-with | editions-and-migration | the tools: nupp migrate --edition 2 rewrites each site the design lists and flags the rest; a package migrated twice changes nothing the second time
 editionarraytest              | keep        | -                     | the checker and library: edition 2's Array<T> as a program uses it, its bounds, loops, literals and methods, plain and typed
+editioncolumnstest            | keep        | -                     | the checker and library: edition 2's Columns<T>, its elements, fields, loops and views, plain and typed, and the refusal of table.Array
 editionmaptest                | keep        | -                     | the checker and library: edition 2's maps and sets, hashed and sorted, their literals, order, loops and operators, plain and typed
 editionstructstest            | keep        | -                     | nupp migrate --edition 2: the struct bindings, arguments, stores and returns it flags
 editiontest                   | keep        | -                     | the checker: one source checks differently under editions 1 and 2; zero-based indexing, literals and sized names in edition 2

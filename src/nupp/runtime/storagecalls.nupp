@@ -65,8 +65,9 @@ local record storagecalls
 
     --- The elements of `list`, made by `list` or a table, as storage of `kind` to read,
     --- counted from 0: a view of them, or a copy where they aren't side by side. `kind`
-    --- is nil for structs, and where the program doesn't say what they are.
-    lend: function(borrows list: any, kind: integer?): any borrows (list)
+    --- is nil for structs, and where the program doesn't say what they are. The view
+    --- keeps the memory it reads alive, so it may outlast `list`.
+    lend: function(borrows list: any, kind: integer?): any
 
     --- Gives every struct of the declaration `key` names `metatable`, which
     --- a field of one is read and written through by name.
