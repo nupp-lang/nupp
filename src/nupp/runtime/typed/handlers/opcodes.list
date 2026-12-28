@@ -5,8 +5,9 @@
 format 1 sealed 0 digest -
 # Today's step function's opcodes (nupp.compiler.vm.corebytecode), which share
 # the dispatch table until the old route is deleted, and 83 to 97, which the span
-# instructions had.
-reserved 0-2 8-11 36 50 56 59-60 83-87 89-97 102-104 244-255
+# instructions had. 232 to 243 are free: a new opcode takes the first, on the line
+# before the one numbered 244, and leaves the range below.
+reserved 0-2 8-11 36 50 56 59-60 83-87 89-97 102-104 232-243 248-255
 ADD.V
 SUB.V
 MUL.V
@@ -210,3 +211,7 @@ LOADE.I64
 LOADE.F64
 STOREE.I64
 STOREE.F64
+DATAGET
+DATAPUT
+DATANEW
+FRAMEGET

@@ -3230,6 +3230,71 @@ export const LIST: {
         suspends = false,
         role = "plain",
         pool = ""
+    },
+    {
+        name = "DATAGET",
+        constant = "DATAGET",
+        number = 244,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "v", mode = "use", offset = 3, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "DATAPUT",
+        constant = "DATAPUT",
+        number = 245,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = true,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "DATANEW",
+        constant = "DATANEW",
+        number = 246,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "n", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = true,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "FRAMEGET",
+        constant = "FRAMEGET",
+        number = 247,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "n", mode = "use", offset = 3, bytes = 1},
+            {class = "n", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
     }
 }
 

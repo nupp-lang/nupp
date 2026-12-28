@@ -1,0 +1,159 @@
+--[[
+Arrays no table is made for: `DATANEW`'s, on the task's data stack, and `FRAMEGET`'s, a
+run of the frame's own value slots. Only the compiler proves an array never outlives its
+frame, so in a loaded chunk `DATANEW` makes a table.
+
+| Opcode | Operands |
+| --- | --- |
+| `DATANEW` | `a` defined as an array of `b` elements |
+| `DATAPUT` | element `c` of the array in slot `a` set to slot `b` |
+| `DATAGET` | `a` defined as the element slot `c` names of the array of `d` & 255 elements in slot `b`, which is dropped where `d`'s next byte isn't zero |
+| `FRAMEGET` | `a` defined as the element slot `b` names of the `d` & 255 value slots from `c`, which are cleared where `d`'s next byte isn't zero |
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+const ops = require("nupp.runtime.core.guestops")
+const guestindex = require("nupp.runtime.core.guestindex")
+const stackarrays = require("nupp.runtime.core.stackarrays")
+local {fieldA, fieldB, fieldC, fieldD, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+
+-- What `DATAGET`'s `d` is at least where this is the array's last read.
+const LAST_READ: int64 = 256
+
+--- Value slot `a` holding a new array of `b` elements.
+export const DATANEW = declare.family({
+    name = "DATANEW",
+    operands = {a = "out v", b = "n"},
+    allocates = true,
+    suspends = false
+})
+
+--- Element `c` of the array in value slot `a` set to value slot `b`.
+export const DATAPUT = declare.family({
+    name = "DATAPUT",
+    operands = {a = "v", b = "v", c = "n"},
+    allocates = true,
+    suspends = false
+})
+
+--- Value slot `a` holding the element value slot `c` names of the array in value slot
+--- `b`.
+export const DATAGET = declare.family({
+    name = "DATAGET",
+    operands = {a = "out v", b = "v", c = "v", d = "n"},
+    allocates = false,
+    suspends = false
+})
+
+--- Value slot `a` holding the element value slot `b` names of the value slots from `c`.
+export const FRAMEGET = declare.family({
+    name = "FRAMEGET",
+    operands = {a = "out v", b = "v", c = "n", d = "n"},
+    allocates = false,
+    suspends = false
+})
+
+export function datanew(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    slots.writeValue(frame, regs, fieldA(pc), stackarrays.create(ctx, frame, native.word(fieldB(pc))))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function dataput(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local stored = stackarrays.put(
+        ctx,
+        frame,
+        pc,
+        slots.readValue(frame, regs, fieldA(pc)),
+        native.word(fieldC(pc)),
+        slots.readValue(frame, regs, fieldB(pc))
+    )
+    if not stored then
+        return native.fail()
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function dataget(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    local result = stackarrays.get(
+        ctx,
+        frame,
+        pc,
+        slots.readValue(frame, regs, fieldB(pc)),
+        slots.readValue(frame, regs, fieldC(pc)),
+        native.word(fieldD(pc))
+    )
+    if result == guestindex.FAILED then
+        return native.fail()
+    end
+    if fieldD(pc) >= LAST_READ then
+        -- No frame word may name storage past the stack's cursor.
+        slots.writeValue(frame, regs, fieldB(pc), values.NIL)
+    end
+    slots.writeValue(frame, regs, fieldA(pc), result)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function frameget(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    local result = stackarrays.slot(
+        ctx,
+        frame,
+        pc,
+        native.word(fieldA(pc)),
+        native.word(fieldB(pc)),
+        slots.readValue(frame, regs, fieldB(pc)),
+        native.word(fieldC(pc)),
+        native.word(fieldD(pc))
+    )
+    if result == guestindex.FAILED then
+        return native.fail()
+    end
+    slots.writeValue(frame, regs, fieldA(pc), result)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
