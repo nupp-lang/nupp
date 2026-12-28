@@ -65,7 +65,9 @@ const MAX_INITIAL_ELEMENTS: uint64 = 0x1000000ULL
 export const FORM_SET: uint64 = 12ULL
 
 const KIND_SHIFT: uint64 = 2ULL
-const KIND_BITS: uint64 = 0x3cULL
+
+--- The bits of a table header's `aux` that hold a packed table's kind.
+export const KIND_BITS: uint64 = 0x3cULL
 
 local function arrayOf(o: heap.Header*): heap.ValueArray*
     @unsafe do
