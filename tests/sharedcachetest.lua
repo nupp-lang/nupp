@@ -85,6 +85,32 @@ function M.test_a_selection_answers_only_for_the_libraries_it_was_made_with()
     os.remove(home, true)
 end
 
+-- One compiler makes typed code, a release or neither from the same case.
+function M.test_a_selection_answers_only_for_the_kind_of_build_it_was_made_by()
+    local home = os.tmpname()
+    os.remove(home)
+    assert(fs.mkdir(home))
+    local parts = {"case", "mode", "0", "units"}
+    withVariables({NUPP_CACHE_HOME = home, NUPP_CORE_TYPED = false, NUPP_CORE_RELEASE = false}, function()
+        if not selectioncache.keep(paths.root, parts, {programs = {{code = "\0"}}}, {version = 8}) then
+            test.suite.skip("needs a compiler that can name itself")
+        end
+        withVariables({NUPP_CORE_TYPED = "0"}, function()
+            test.eq(selectioncache.lookup(paths.root, parts).programs[1].code, "\0", "0 asks for nothing")
+        end)
+        withVariables({NUPP_CORE_TYPED = "1"}, function()
+            test.eq(selectioncache.lookup(paths.root, parts), nil, "typed code misses")
+            assert(selectioncache.keep(paths.root, parts, {programs = {{code = "\1"}}}, {version = 8}))
+            test.eq(selectioncache.lookup(paths.root, parts).programs[1].code, "\1")
+        end)
+        withVariables({NUPP_CORE_RELEASE = "1"}, function()
+            test.eq(selectioncache.lookup(paths.root, parts), nil, "a release misses")
+        end)
+        test.eq(selectioncache.lookup(paths.root, parts).programs[1].code, "\0", "each has its own")
+    end)
+    os.remove(home, true)
+end
+
 -- A piece's key names its runtime as the derivation reads it: as it is when it
 -- is asked for, not as it was when the process first asked.
 function M.test_kept_pieces_follow_the_runtime_they_are_derived_for()
