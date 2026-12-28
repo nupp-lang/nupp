@@ -201,6 +201,20 @@ function M.theOldUsesAreRefusedWithAFix(): nil
     test.eq(codes("local a: Array<i64?> = {1, 2}\na[0] = nil\nreturn a\n", 2), "", "an element may be nil")
 end
 
+-- A fix covers what the source wrote, not what the checker made of it.
+function M.aFixCoversAnExpressionTheCheckerRewrote(): nil
+    local opening = "local a: Array<i32> = {1}\nlocal n: i64 = 0\n"
+    test.eq(fixed(opening .. "n = a[#a - 1]\nreturn n\n"), opening .. "n = i64(a[#a - 1])\nreturn n\n")
+    test.eq(
+        fixed(opening .. "for index = 0, #a - 1 do\n    n = a[index]\nend\nreturn n\n"),
+        opening .. "for index = 0, #a - 1 do\n    n = i64(a[index])\nend\nreturn n\n"
+    )
+end
+
+function M.aRecordKeepsItsArrayPart(): nil
+    test.eq(codes("local record Node\n    {string}\n    kind: string\nend\nreturn Node\n", 2), "")
+end
+
 function M.aProblemInAnExpressionReadTwiceIsReportedOnce(): nil
     test.eq(codes("local a: Array<Array<i64>> = {{1}}\ntable.remove(a, 0)[0] += 1\nreturn a\n", 2), "NUPP2174")
 end

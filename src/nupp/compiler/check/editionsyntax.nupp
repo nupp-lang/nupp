@@ -139,8 +139,18 @@ export function libraryMember(at: any, module: string, name: string): any
     return {loader, tokenAt(at, ".", "."), member, kind = "dotIndex", obj = loader, name = member}
 end
 
+-- The first and last tokens `node` was written with.
+local function writtenEnds(view: View?, node: any): (any, any)
+    if view == nil then
+        return node.writtenFirst or cst.firstToken(node), node.writtenLast or cst.lastToken(node)
+    end
+
+    return syntaxview.firstToken(view, node), syntaxview.lastToken(view, node)
+end
+
 --- Makes `node` the tree `made` is.
 export function become(view: syntaxview.View?, node: any, made: any): nil
+    local first, last = writtenEnds(view, node)
     syntaxview.detach(view, node)
     -- The node is a record of the production it was, and changes kind.
     for key in pairs(node) do
@@ -149,6 +159,7 @@ export function become(view: syntaxview.View?, node: any, made: any): nil
     for key, value in pairs(made) do
         rawset(node, key, value)
     end
+    syntaxview.keepWritten(node, first, last)
 end
 
 --- The call `require(module).name(args)`, placed at `at`.
@@ -165,6 +176,7 @@ end
 --- indexes, so it is read from its own fields.
 export function wrap(view: View?, node: any, module: string, name: string, marker: string): nil
     local at = firstToken(view, node)
+    local first, last = writtenEnds(view, node)
     syntaxview.detach(view, node)
     local made: any = {}
     for key, value in pairs(node) do
@@ -186,4 +198,5 @@ export function wrap(view: View?, node: any, module: string, name: string, marke
     rawset(node, 1, callee)
     rawset(node, 2, args)
     rawset(node, marker, true)
+    syntaxview.keepWritten(node, first, last)
 end
