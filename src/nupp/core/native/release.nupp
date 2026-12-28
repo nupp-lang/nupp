@@ -64,7 +64,7 @@ export type Report = {
     lanes: integer,
     failed: {string},
 
-    --- The processor seconds each step took, over every thread.
+    --- The seconds each step took, over every thread.
     phases: Phases
 }
 

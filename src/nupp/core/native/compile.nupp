@@ -150,7 +150,7 @@ local function emit(kit: Kit, opcodes: {integer}, built: Result, guarded: boolea
         entry = built.entry,
         resumes = built.resumes
     }
-    local started = os.clock()
+    local started = phases.now()
     local graph = lower.run(built.graph, where)
     started = phases.lap(spent, "lower", started)
     flatverify.verify(graph)
