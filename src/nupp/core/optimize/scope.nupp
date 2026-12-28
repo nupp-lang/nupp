@@ -95,45 +95,51 @@ export function dropUnreached(g: Graph, flow: Flow): nil
     end
 end
 
--- The one value each parameter always carries, itself where it is any of
--- several. Each round works them out afresh from the last, so what a loop
+-- An edge that reaches block `at` from a block ahead of it in the flow's order.
+local function forward(flow: Flow, at: integer): integer
+    for index, from in ipairs(flow.sources[at]) do
+        if flow.places[from] < flow.places[at] then
+            return flow.edges[at][index]
+        end
+    end
+
+    return 0
+end
+
+-- The one value each parameter always carries, and nothing for one that carries any of
+-- several. Each is taken for what an edge from ahead brings it until another edge
+-- brings something else. It is itself from then on, so this ends, and what a loop
 -- passes around to itself is seen through.
 local function carriedValues(g: Graph, flow: Flow): {[integer]: integer}
     local known: {[integer]: integer} = {}
+    local itself: {[integer]: boolean} = {}
+
+    local function valueOf(id: integer): integer
+        return known[id] or id
+    end
+
     local settled = false
     while not settled do
         settled = true
         for _, at in ipairs(flow.order) do
+            local edge = flow.resumed[at] and 0 or forward(flow, at)
             for index = 1, g.parameterCounts[at] do
                 local id = flat.parameterOf(g, at, index)
-                local carried: integer? = nil
-                if flow.resumed[at] then
-                    carried = id
-                end
-                for _, edge in ipairs(flow.resumed[at] and {} or flow.edges[at]) do
-                    local passed = flat.carriedOf(g, edge, index)
-                    local value = passed
-                    local unknown = false
-                    if passed > g.parameterCount and g.definitions[passed] == 0 then
-                        value, unknown = known[passed] or 0, known[passed] == nil
-                    end
-                    if not unknown and carried == nil then
-                        carried = value
-                    elseif not unknown and carried ~= value then
-                        carried = id
-                    end
-                end
-                if known[id] ~= carried then
-                    known[id], settled = carried as integer, false
+                if edge == 0 or itself[id] then
+                    known[id] = nil
+                else
+                    known[id] = valueOf(flat.carriedOf(g, edge, index))
                 end
             end
         end
-    end
-    for _, at in ipairs(flow.order) do
-        for index = 1, g.parameterCounts[at] do
-            local id = flat.parameterOf(g, at, index)
-            if known[id] == id then
-                known[id] = nil
+        for _, at in ipairs(flow.order) do
+            for _, edge in ipairs(flow.resumed[at] and {} or flow.edges[at]) do
+                for index = 1, g.parameterCounts[at] do
+                    local id = flat.parameterOf(g, at, index)
+                    if not itself[id] and valueOf(flat.carriedOf(g, edge, index)) ~= valueOf(id) then
+                        itself[id], settled = true, false
+                    end
+                end
             end
         end
     end

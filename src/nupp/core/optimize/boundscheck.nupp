@@ -48,32 +48,58 @@ local function operand(p: Proof, instruction: integer, index: integer): integer
     return alwaysOf(p, flat.argument(p.g, instruction, index) as integer)
 end
 
--- Finds what each parameter always is, from every one being unknown.
+-- Finds what each parameter always is. Each is first taken for what the edge that led
+-- to its block brings it, and is itself once another edge brings anything else. Being
+-- itself is for good, so this ends. It loses nothing by that: two values that differ
+-- here differ however many more parameters are found to be themselves.
 local function settle(p: Proof): nil
     local g = p.g
-    local entered: {[integer]: boolean} = {}
-    for _, at in ipairs(p.entries) do
-        entered[at] = true
-    end
     for id = 1, #g.kinds do
         if id <= g.parameterCount or g.definitions[id] ~= 0 then
             p.same[id] = id
         end
     end
+    -- The reached blocks, each after the one that led to it, and the edge that did, 0
+    -- for one that control enters from outside.
+    local order: {integer} = {}
+    local led: {[integer]: integer} = {}
+    for _, at in ipairs(p.entries) do
+        if led[at] == nil then
+            order[#order + 1], led[at] = at, 0
+        end
+    end
+    local next_: integer = 1
+    while next_ <= #order do
+        local from = order[next_]
+        next_ += 1
+        for index = 1, g.edgeCounts[from] do
+            local edge = flat.edgeOf(g, from, index)
+            local target = g.targets[edge]
+            if led[target] == nil then
+                order[#order + 1], led[target] = target, edge
+            end
+        end
+    end
+    local itself: {[integer]: boolean} = {}
     repeat
         local changed = false
-        for at = 1, #g.heads do
+        for _, at in ipairs(order) do
             for index = 1, g.parameterCounts[at] do
                 local id = flat.parameterOf(g, at, index)
-                local only: integer? = entered[at] and id or nil
-                for _, edge in ipairs(p.into[at]) do
-                    local given = not entered[at] and p.same[flat.carriedOf(g, edge, index)] or nil
-                    if given ~= nil then
-                        only = (only == nil or only == given) and given or id
-                    end
+                if led[at] == 0 or itself[id] then
+                    p.same[id] = id
+                else
+                    p.same[id] = alwaysOf(p, flat.carriedOf(g, led[at] as integer, index))
                 end
-                if only ~= p.same[id] then
-                    p.same[id], changed = only as integer, true
+            end
+        end
+        for _, at in ipairs(order) do
+            for _, edge in ipairs(led[at] ~= 0 and p.into[at] or {}) do
+                for index = 1, led[p.leaves[edge] as integer] ~= nil and g.parameterCounts[at] or 0 do
+                    local id = flat.parameterOf(g, at, index)
+                    if not itself[id] and alwaysOf(p, flat.carriedOf(g, edge, index)) ~= p.same[id] then
+                        itself[id], changed = true, true
+                    end
                 end
             end
         end
