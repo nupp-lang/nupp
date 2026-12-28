@@ -222,8 +222,45 @@ export record Placed
     subtracts: boolean
 end
 
+-- The sum of a value and a small constant that operation `op` of `args` gives, if it
+-- does.
+local function constantSum(g: any, folds: Folded, op: string, args: {integer}): Placed?
+    if op ~= "Add" and op ~= "Sub" then
+        return nil
+    end
+    local base, amount = args[1], smallConstant(g, folds, args[2])
+    if amount == nil and op == "Add" then
+        base, amount = args[2], smallConstant(g, folds, args[1])
+    end
+    -- The least integer has no opposite in 32 bits, and a sum of two constants has no
+    -- base to read.
+    if amount == nil or amount == SMALLEST or folds.numbers[base] ~= nil then
+        return nil
+    end
+
+    return Placed(base = base, amount = amount as integer, subtracts = op == "Sub")
+end
+
+-- The operations that change nothing a program can see, and the arithmetic that only a
+-- typed result keeps from calling a metamethod.
+const QUIET: {[string]: boolean} = {K = true, Nil = true, Move = true, GetCell = true, GetUpval = true}
+const COMPUTES: {[string]: boolean} = {Add = true, Sub = true, Mul = true, Mod = true}
+
+-- Whether a sum may be worked out after operation `op` of `args`, whose result has
+-- class `class`, as well as before it: a sum that overflows stops the program, which
+-- nothing the operation does may show.
+local function quiet(op: string, args: {integer}, class: string?): boolean
+    if op == "LibCall" then
+        local call = corelibrary.split(args[1])
+
+        return call == LIST_ELEMENT or call == ELEMENT_LOAD
+    end
+
+    return QUIET[op] == true or COMPUTES[op] == true and class ~= nil
+end
+
 --- The integers of `g` that only one list instruction reads, as its index, and that a
---- sum with a small constant in the same block gives, by value. `reads` counts what
+--- sum with a small constant just before it gives, by value. `reads` counts what
 --- reads each value and `registers` is each integer's register: the base's still holds
 --- it where the list is read.
 export function placed(
@@ -247,26 +284,24 @@ export function placed(
             for before = at - 1, 1, -1 do
                 local made = block.dst[before] as integer?
                 if made == value then
-                    local sum, terms = block.op[before], block.args[before]
-                    local base, amount = terms[1], smallConstant(g, folds, terms[2])
-                    if sum == "Add" and amount == nil then
-                        base, amount = terms[2], smallConstant(g, folds, terms[1])
-                    end
-                    if (sum == "Add" or sum == "Sub")
-                        and amount ~= nil
-                        and amount ~= SMALLEST
-                        and folds.numbers[base] == nil
-                        and classes[base] == "i"
-                        and not written[registers[base] as integer]
+                    local sum = constantSum(g, folds, block.op[before], block.args[before])
+                    if sum ~= nil
+                        and classes[sum.base] == "i"
+                        and registers[sum.base] ~= nil
+                        and not written[registers[sum.base] as integer]
                     then
-                        found[
-                            value as integer
-                        ] = Placed(base = base, amount = amount as integer, subtracts = sum == "Sub")
+                        found[value as integer] = sum
                     end
                     break
                 end
-                if made ~= nil and classes[made as integer] == "i" then
-                    written[registers[made as integer] as integer] = true
+
+                if made == nil or not quiet(block.op[before], block.args[before], classes[made as integer]) then
+                    break
+                end
+
+                local register = registers[made as integer] as integer?
+                if register ~= nil then
+                    written[register as integer] = true
                 end
             end
         end
