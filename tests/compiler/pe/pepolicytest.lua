@@ -11,6 +11,7 @@ local checker = require("tests.helpers.fragment")
 local environment = require("nupp.compiler.project.env")
 local paths = require("tests.helpers.paths")
 local program = require("tests.program")
+local untyped = require("tests.helpers.untyped")
 local graph = require("nupp.compiler.vm.graph")
 local coreform = require("nupp.compiler.pe.coreform")
 local evaluate = require("nupp.compiler.pe.evaluate")
@@ -305,7 +306,10 @@ local function safepoints(g, kind, removed)
     return n
 end
 
-local shipped = program.run(corpus.parsed, "pepolicy")
+-- Untyped, since the evaluator's integers wrap and typed code raises on overflow.
+local shipped = untyped(function()
+    return program.run(corpus.parsed, "pepolicy")
+end)
 
 -- What the program itself answers.
 local function ran(name, full)

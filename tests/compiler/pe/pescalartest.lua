@@ -9,6 +9,7 @@ local checker = require("tests.helpers.fragment")
 local environment = require("nupp.compiler.project.env")
 local paths = require("tests.helpers.paths")
 local program = require("tests.program")
+local untyped = require("tests.helpers.untyped")
 local graph = require("nupp.compiler.vm.graph")
 local coreform = require("nupp.compiler.pe.coreform")
 local evaluate = require("nupp.compiler.pe.evaluate")
@@ -45,10 +46,15 @@ local function load(file, name)
         end
     end
 
+    -- Untyped, since the evaluator's integers wrap and typed code raises on overflow.
+    local shipped = untyped(function()
+        return program.run(parsed, name)
+    end)
+
     return {
         parsed = parsed,
         core = coreform.desugar(parsed.root, name .. ".nupp"),
-        shipped = program.run(parsed, name),
+        shipped = shipped,
         order = order,
         options = {module = name, path = name .. ".nupp"}
     }

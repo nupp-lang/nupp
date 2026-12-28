@@ -8,6 +8,7 @@ local writer = require("nupp.compiler.vm.coreartifact")
 local localrecord = require("nupp.compiler.vm.localrecord")
 local recordfactory = require("tests.helpers.recordfactory")
 local checkedProgram = require("tests.helpers.checkedprogram")
+local untyped = require("tests.helpers.untyped")
 local M = {}
 
 local ALPHA = [[
@@ -144,16 +145,6 @@ end
 
 local function pieces(alpha)
     return corepiece.compile(checkedProgram(sources(alpha)))
-end
-
--- What `action` answers with programs compiled for today's interpreter.
-local function untyped(action)
-    executable.useTyped(false)
-    local ok, answer = pcall(action)
-    executable.useTyped(nil)
-    assert(ok, answer)
-
-    return answer
 end
 
 local function copyPieces(original, first)
