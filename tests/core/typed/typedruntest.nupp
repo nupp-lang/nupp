@@ -945,9 +945,7 @@ function M.unsignedChainsWrap(): nil
                     "    put(sum)",
                     "    put((" .. expression .. " < y and x - 1ULL or x + 1ULL) as uint64)",
                     "end",
-                    (
-                        "f%d(-3, 7, 3) f%d(math.mininteger, -1, 5) f%d(1, 3, 100)"
-                    ):format(index, index, index)
+                    ("f%d(-3, 7, 3) f%d(math.mininteger, -1, 5) f%d(1, 3, 100)"):format(index, index, index)
                 },
                 1,
                 10,
