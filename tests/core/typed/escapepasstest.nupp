@@ -1,0 +1,177 @@
+-- The pass that removes allocations (nupp.core.optimize.escape), on functions small
+-- enough to read: which objects are made, and on which way. Each is also held to what
+-- the same function does without passes, by an interpreter that frees what no slot
+-- leads to (tests/compiler/checks/passobjects.nupp), which the random check runs on
+-- many more.
+local test = require("assert")
+
+-- The compiler is internal to the `nupp` namespace, so it is reached by name.
+local loader: any = require
+local liveness: any = loader("nupp.core.optimize.liveness")
+local graphs = require("tests.compiler.checks.passgraphs")
+local objects = require("tests.compiler.checks.passobjects")
+const {type Checked, type Instruction} = require("tests.compiler.checks.passobjects")
+
+local M = {}
+
+-- A function's value slots hold nil when it starts, and its integer slots 0.
+const SEED = 1
+
+-- The functions of each run of random ones.
+const FUNCTIONS = 40
+
+local function check(code: {Instruction}): Checked
+    code[#code + 1] = {"RET.V", 0}
+    local checked = objects.check(code, SEED)
+    test.eq(checked.refused, nil)
+
+    return checked
+end
+
+local function requireMade(code: {Instruction}, before: integer, after: integer): nil
+    local checked = check(code)
+    test.eq(checked.before, before)
+    test.eq(checked.after, after)
+end
+
+function M.anObjectOnlyItsFieldsAreReadOfIsNotMade(): nil
+    requireMade(
+        {
+            {"KINT", 1, 7},
+            {"NEW.GC", 1, 2, 2, 0},
+            {"STOREF.I64.GC", 1, 1, 2},
+            {"LOADF.I64", 2, 1, 2},
+            {"LOADF.I64", 3, 1, 3},
+            {"KSTR", 0, 0}
+        },
+        1,
+        0
+    )
+end
+
+function M.objectsThatHoldEachOtherAreNotMade(): nil
+    requireMade(
+        {
+            {"NEW.GC", 1, 2, 2, 0},
+            {"NEW.GC", 2, 2, 2, 0},
+            {"STOREF.V.GC", 1, 2, 0},
+            {"STOREF.V.GC", 2, 1, 0},
+            {"LOADF.V", 3, 1, 0},
+            {"LOADF.V", 3, 3, 0},
+            {"LOADF.I64", 1, 3, 2}
+        },
+        2,
+        0
+    )
+end
+
+-- A function whose object goes to a call on one way on alone. Nothing reads it where
+-- the ways meet: an object made on one of them would be made on both.
+local function givenAway(limit: integer): {Instruction}
+    return {
+        {"KINT", 1, 7},
+        {"KINT", 2, limit},
+        {"NEW.GC", 1, 2, 2, 0},
+        {"STOREF.I64.GC", 1, 1, 2},
+        {"LOADF.I64", 3, 1, 2},
+        {"JLT.I64", 1, 2, 1},
+        {"GETIDX.V", 2, 1, 1}
+    }
+end
+
+function M.anObjectIsMadeOnlyOnTheWayThatNeedsIt(): nil
+    requireMade(givenAway(8), 1, 0)
+    local checked = check(givenAway(3))
+    test.eq(checked.after, checked.before)
+end
+
+-- `take` notes whether it was given one object twice, and changes what it was given.
+function M.twoNamesOfAnObjectStayOneObject(): nil
+    local checked = check({
+        {"NEW.GC", 1, 2, 2, 0},
+        {"NEW.GC", 2, 2, 2, 0},
+        {"STOREF.V.GC", 2, 1, 1},
+        {"MOV.V", 3, 1},
+        {"LOADF.V", 4, 2, 1},
+        {"GETIDX.V", 5, 3, 4},
+        {"LOADF.I64", 1, 1, 2},
+        {"LOADF.I64", 2, 4, 3}
+    })
+    test.eq(checked.after, checked.before - 1)
+end
+
+function M.aLoopsObjectsAreNotMade(): nil
+    requireMade(
+        {
+            {"KINT", 1, 0},
+            {"KINT", 2, 3},
+            {"KINT", 3, 1},
+            {"NEW.GC", 1, 2, 2, 0},
+            {"STOREF.I64.GC", 1, 1, 3},
+            {"LOADF.I64", 1, 1, 3},
+            {"ADD.I64", 1, 1, 3},
+            {"JLT.I64", 1, 2, -5}
+        },
+        3,
+        0
+    )
+end
+
+-- The slot of the object that is not made keeps the one it leads to.
+function M.aCollectionFindsWhatAnObjectNotMadeHolds(): nil
+    requireMade(
+        {
+            {"KINT", 1, 5},
+            {"GETIDX.V", 1, 2, 2},
+            {"NEW.GC", 2, 2, 2, 0},
+            {"STOREF.V.GC", 2, 1, 0},
+            {"STOREF.I64.GC", 2, 1, 2},
+            {"MOV.V", 1, 3},
+            {"KSTR", 0, 0},
+            {"LOADF.V", 3, 2, 0},
+            {"LOADF.I64", 2, 3, 2}
+        },
+        2,
+        1
+    )
+end
+
+function M.aFailedGuessFindsTheObjectMade(): nil
+    local checked = check({
+        {"KINT", 1, 6},
+        {"NEW.GC", 1, 2, 2, 0},
+        {"STOREF.I64.GC", 1, 1, 2},
+        {"KV", 0, 1},
+        {"LOADF.I64", 2, 1, 2}
+    })
+    test.eq(checked.after, 1)
+end
+
+-- A closure in frame storage reads its captures from slots its operands only count.
+function M.aFramedClosureReadsItsCaptures(): nil
+    local living = liveness.of({{"NEWCLOSURE.FRAME", 0, 1, 2, 0, 7}, {"RET.V", 0}})
+    test.eq(living(1, 1, true), false)
+    test.eq(living(1, 2, true), true)
+    test.eq(living(1, 3, true), true)
+    test.eq(living(1, 4, true), false)
+end
+
+-- Loops in loops that carry an object beside its bits, which a collection has to take
+-- for one: each has a slot for the object and none for the bits.
+function M.anObjectAndItsBitsAreOneThroughLoops(): nil
+    for _, seed in ipairs({10402, 10457, 10727, 10946, 11404, 11451}) do
+        test.eq(objects.check(objects.generate(graphs.random(seed)), seed).refused, nil)
+    end
+end
+
+function M.randomFunctionsMeanTheSameWithFewerObjects(): nil
+    local before, after = 0, 0
+    for seed = 1, FUNCTIONS do
+        local checked = objects.check(objects.generate(graphs.random(seed)), seed)
+        before += checked.before
+        after += checked.after
+    end
+    assert(after * 5 <= before * 4, ("%d objects of %d are still made"):format(after, before))
+end
+
+return M

@@ -224,7 +224,8 @@ end
 -- Bits: a large buffer is taken whole, then not at all, then as the pages written, up
 -- to its last byte; a range given back is taken again; a write while marking is off is
 -- not marked; one whose address C was given is taken whole each time, card and all; and
--- storage under 64 KiB has no ranges.
+-- storage under 64 KiB has no ranges. A large buffer made before marking starts is
+-- taken as the pages written since.
 export function ranges(): uint64
     local answer: uint64 = 0ULL
     do
@@ -256,7 +257,7 @@ export function ranges(): uint64
             answer = answer | bit(whole and takesOne(h, out, buffer, 0ULL, BYTES), 5ULL)
             out.count = 0ULL
             local _ = cards.take(h, out)
-            storagepages.listExposed(h)
+            storagepages.start(h)
             storagepages.markExposed(h)
             out.count = 0ULL
             _ = cards.take(h, out)
@@ -265,6 +266,14 @@ export function ranges(): uint64
             local narrow = corestorage.newstorage(h, corestorage.UINT8, 1000ULL)
             collector.scopePush(h, values.TAG_OBJ | narrow)
             answer = answer | bit(takes(h, out, narrow, 0ULL), 7ULL)
+
+            cards.trackStores(h, a, false)
+            local before = corestorage.newstorage(h, corestorage.UINT8, BYTES)
+            collector.scopePush(h, values.TAG_OBJ | before)
+            cards.trackStores(h, a, true)
+            storagepages.start(h)
+            corestorage.written(h, before, corestorage.storagebase(before) + 8192ULL, 1ULL)
+            answer = answer | bit(takesOne(h, out, before, 8192ULL, 4096ULL), 8ULL)
             collector.scopeClose(h, mark)
             heap.wordsRelease(out)
             heap.destroy(h)

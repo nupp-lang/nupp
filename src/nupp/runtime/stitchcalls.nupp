@@ -11,12 +11,22 @@ local record stitchcalls
     --- function hot.
     install: function(stitch: ((function(): any) | integer)?): boolean
 
-    --- What the function being stitched has: 0 asks for the address of its
-    --- first instruction, 1 for how many it has, 2 for its frame's value
-    --- slots and 3 for its integer slots. 4 asks for the address of the
-    --- instruction the running call was made from, 5 for a closure of the
-    --- function, 6 for the newest pages of stitched code, or 0, and 7 for
-    --- whether stores mark snapshot cards, 1 or 0.
+    --- What the function being stitched has: 0 asks for the address of its first
+    --- instruction, 1 for how many it has, 2 for its frame's value slots and 3 for its
+    --- integer slots. 4 asks for the address of the instruction the running call was
+    --- made from, 5 for a closure of the function, 6 for the newest pages of stitched
+    --- code, or 0, and 7 for whether stores mark snapshot cards, 1 or 0. For a function
+    --- that turned hot, 15 asks for the index of the loop header it is wanted from, or
+    --- 0 for its typed entry, 8 for the address of its profile, or 0, and 9 for its id.
+    --- 14 asks for the address of its lines, a word for each instruction, or 0. 13
+    --- asks, at any time, how many functions have the code the program's image carries
+    --- for them.
+    ---
+    --- Sixty-four times a function's id plus one, added to `which`, asks it of the body
+    --- that function has now in place of the one being stitched: 0, 1 and 8 as above, 9
+    --- for the body's own id, 10 and 11 for the classes of its parameters and results
+    --- (nupp.runtime.core.frames's FunctionInfo), 12 for the bytes of its frame, and 16
+    --- for how many arguments it takes, 1 << 32 more when it takes any number.
     request: function(which: integer): any
 
     --- Makes `stop` the function the runtime calls before it runs an
@@ -28,6 +38,30 @@ local record stitchcalls
     --- `fn`, or clears it. Answers the instruction's address, or nil when it
     --- has no such instruction.
     breakpoint: function(fn: any, index: integer, set: boolean): integer?
+
+    --- Has the runtime record what typed functions do from now on
+    --- (nupp.runtime.core.profiles), or stop, which keeps what it recorded. Answers
+    --- false, and changes nothing, where the runtime cannot.
+    profile: function(on: boolean): boolean
+
+    --- What function `id` of the program, from zero, is known by in another build of
+    --- it: its symbol for `part` 0, or nil for one without, and the digest of its
+    --- opcodes for 1. Nil past the last function.
+    described: function(id: integer, part: integer): any
+
+    --- Word `index`, from zero, of what was recorded of the function `fn`, or its id:
+    --- how often it was entered, how many loops and how many sites it has, then two
+    --- words for each loop and five for each site. Nil past the last, or when nothing
+    --- was. With nil for `fn`, of the function the running call is for.
+    profiled: function(fn: any, index: integer): integer?
+
+    --- Makes `ask` the function the runtime calls for each function that turns hot
+    --- while profiles are recorded, or none for nil. It answers the address of a
+    --- word that a compiler will leave the address of the function's code in, or 1
+    --- there when it will not compile it; 0 to be asked again later, or anything
+    --- else to never be. Answers false, and changes nothing, where nothing is
+    --- stitched.
+    requester: function(ask: (function(): any)?): boolean
 end
 
 return stitchcalls

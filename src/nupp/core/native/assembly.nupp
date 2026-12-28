@@ -1,0 +1,75 @@
+--[[
+An image's compiled code as assembler text, for a program that may map nothing
+executable, as on consoles and iOS (specs/todo/compiler/optimizing-tier.md,
+"Ahead-of-time code"). It is the piece its section holds (nupp.core.native.section), byte
+for byte but for what calls the runtime: the addresses that reads are in the program's
+data, since its code cannot be written.
+
+`scripts/core-bridge` links it when NUPP_CORE_NATIVE_CODE names the file, and the
+runtime runs it in place of a copy when the image's section is the one it was written
+for (native/corec/nativelinked.h).
+]]
+
+const section = require("nupp.core.native.section")
+const stubs = require("nupp.core.native.stubs")
+const {type Piece} = require("nupp.core.native.section")
+
+-- The symbol the runtime finds the code by.
+const SYMBOL = "nuppnativelinked"
+
+-- The symbol of the addresses it calls the runtime through.
+const SLOTS = "nuppnativelinkedslots"
+
+const WORD: integer = 8
+
+-- How many bytes one line writes.
+const ROW: integer = 16
+
+-- The object formats, by platform: how a C symbol is written, and what comes last.
+const PREFIXES: {[string]: string} = {macos = "_"}
+const FOOTERS: {[string]: string} = {linux = ".section .note.GNU-stack,\"\",%progbits\n"}
+
+-- `text` as data.
+local function data(text: string): string
+    local lines: {string} = {}
+    for at = 1, #text, ROW do
+        local bytes: {string} = {}
+        for index = at, math.min(at + ROW - 1, #text) do
+            bytes[#bytes + 1] = tostring(text:byte(index))
+        end
+        lines[#lines + 1] = "  .byte " .. table.concat(bytes, ",")
+    end
+
+    return table.concat(lines, "\n") .. (#lines > 0 and "\n" or "")
+end
+
+--- `piece` for the assembler of `platform`: linux, macos or windows.
+export function text(piece: Piece, platform: string): string
+    local prefix = PREFIXES[platform] or ""
+    local symbol = prefix .. SYMBOL
+    local machine = piece.target.machine
+    local out: {
+        string
+    } = {
+        ".text\n.p2align 4\n.globl ",
+        symbol,
+        "\n",
+        symbol,
+        ":\n  .quad ",
+        tostring(section.identity(piece)),
+        ",0\n",
+        data(piece.code:sub(1, piece.stubs[1] or piece.slots))
+    }
+    for index, name in ipairs(piece.names) do
+        local cell = ("%s%s+%d"):format(prefix, SLOTS, (index - 1) * WORD)
+        out[#out + 1] = stubs.linked(machine, platform, cell, piece.booleans[name] == true)
+        out[#out + 1] = ".p2align 4\n"
+    end
+    local slots = prefix .. SLOTS
+    out[
+        #out + 1
+    ] = (".data\n.p2align 3\n.globl %s\n%s:\n  .space %d\n"):format(slots, slots, #piece.names * WORD + WORD)
+    out[#out + 1] = FOOTERS[platform] or ""
+
+    return table.concat(out)
+end

@@ -34,7 +34,8 @@ It checks:
 - operand kinds against the frame layout table, and the windows' kinds;
 - that every jump lands on an instruction of the function;
 - that the last instruction does not run off the end of the function;
-- that `JT.V` and `JF.V` jump forward, and that `KV` names nil, false or true;
+- that `JT.V`, `JF.V` and the list instructions jump forward, and that `KV`
+  names nil, false or true;
 - that each constant index names an entry of the pool, of the kind its
   opcode's `pool` declares;
 - that every instruction whose opcode allocates, suspends or calls has a
@@ -221,6 +222,19 @@ const SHORTER: {
 -- The kinds of slot that name a region the program holds: its handle, or an object in
 -- it.
 const NAMES_REGION: {[string]: boolean} = {["ref.owned"] = true, ["ref.held"] = true}
+
+-- The instructions that do a list's plain case and jump past the ones for the rest.
+const LIST: {
+    [string]: boolean
+} = {
+    LISTLEN = true,
+    ["LISTGET.I64"] = true,
+    ["LISTGET.F64"] = true,
+    ["LISTGET.V"] = true,
+    ["LISTSET.I64"] = true,
+    ["LISTSET.F64"] = true,
+    ["LISTSET.V"] = true
+}
 
 -- The kinds a slot of the value window may have.
 local function valueKind(kind: string): boolean
@@ -1141,7 +1155,7 @@ export function verify(codes: words.Table, fn: Function, image: Image?): nil
         end
         -- A jump back is where a budget is charged, which these do not do.
         local name = jump.source.opcode.name
-        if (name == "JT.V" or name == "JF.V") and jump.target <= jump.source.at then
+        if (name == "JT.V" or name == "JF.V" or LIST[name] ~= nil) and jump.target <= jump.source.at then
             refuse(fn, jump.source.at, name .. " jumps back")
         end
     end

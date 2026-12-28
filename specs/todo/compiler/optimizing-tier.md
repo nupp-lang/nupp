@@ -37,13 +37,13 @@ typed bytecode, profiles
   budget decides termination.
 - R2. A runtime value becomes static only through `assume`. Every guard
   carries the frame state at its bytecode position, and a failed guard writes
-  the canonical frame and resumes in tier 1, or in the interpreter where no
-  tier 1 exists, following every recovery contract. A guard that fails three
+  the canonical frame and resumes in a lower tier, following every
+  [recovery contract](#leaving-compiled-code). A guard that fails three
   times is recompiled without its assumption, and no function recompiles in a
   loop.
-- R3. Calls are resolved from types first and profiles second, and inlined
-  through every resolved call. Code loaded at run time, hot reload and plugins
-  invalidate exactly the compiled code whose assumptions they break.
+- R3. Calls are resolved from the function they name first and profiles second,
+  and inlined through every resolved call. Code loaded at run time, hot reload
+  and plugins never have compiled code run a function they replaced.
 - R4. Tier 2 runs global value numbering and code motion, loop-invariant
   hoisting, range-check elimination, partial escape analysis with scalar
   replacement, and superword vectorization. With each pass on or off, tier 2
@@ -56,7 +56,7 @@ typed bytecode, profiles
 - R6. Release builds compile with types as the only facts and contain no
   guards. Profile-guided builds speculate from recorded profiles, and their
   exits resume in existing code and generate none. Both store their code in
-  the image's native code section, keyed by function identity and backend
+  the image's native code section, by function id and for one runtime and backend
   version, and both run where executable mappings are denied.
 - R7. A runtime function called with static arguments is specialized by its
   builders, with results cached by the hash of the static values and a fuel
@@ -69,8 +69,8 @@ typed bytecode, profiles
   [performance tuning](../performance/performance-tuning.md#design), and no task
   here waits on a number.
 - R9. Compiled code is visible to `perf` through its map and jitdump
-  interfaces on Linux, and a tier 2 frame being debugged deoptimizes to tier 1
-  first.
+  interfaces on Linux. A debugger stops a tier 2 frame where it already leaves
+  compiled code, and changes nothing about how a function is compiled.
 - R10. The last phase deletes the core-form route and generated C, and the
   owned backends then build the runtime on every CI target.
 - R11. Everything this spec adds to `src/` uses only what the pinned seed
@@ -148,7 +148,14 @@ at an exit, a safepoint or a call that reads it.
 ### Speculation and recovery
 
 `assume(value, profile)` returns its value in tiers 0 and 1 and records what
-it saw in the site's profile, which the frame layout table names. In tier 2 it
+it saw in the site's profile, which the frame layout table names. A handler
+spells it `ops.assume(ctx, frame, pc, fact)`, and its family declares the operand
+the site is of as `profile`. `CALLF` and `CALLI` have the first two, whose fact
+is the function called. The profile hangs from the function's window plan, which
+is its frame layout table at run time, and is made when something is first
+recorded (`src/nupp/runtime/core/profiles.nupp`). The handlers that find
+stitched code count entries and back edges, so a program that records nothing
+runs the interpreter as it was. In tier 2 it
 emits a guard against the profile's answer, and the continuation treats the
 value as static. A guard carries its frame state: the bytecode position, and
 for each live slot the graph value that holds it, through every inlined frame.
@@ -158,39 +165,91 @@ live value from the register or spill slot the exit map names, writes it to its
 canonical slot by kind, roots every live reference before a recipe allocates,
 materializes each virtual object once so every alias names it, rebuilds every
 inlined frame from innermost to outermost, and resumes at the bytecode position
-in tier 1 or the interpreter. The guard sits before any store, barrier, call or
+in a lower tier. The guard sits before any store, barrier, call or
 allocation of its operation, so resuming repeats nothing. These are the
 [recovery contracts](../../design/planning/rewrite-core/handlers-and-staging.md#deopt-and-recovery).
 
 Each guard counts its failures. At the third, the function is recompiled
 without that assumption and the site is marked so it is not assumed again.
 
-A safepoint in tier 2 code lists the spill slots of its live references. The
-collector does not move objects, so it reads these slots as roots and never
-updates them. Spill slots are frame slots in the arena frame, so a reference
-held only by a scalar-replaced object is still found. Scalars stay where the
-allocator put them, and an exit reads them there.
+The collector does not move objects and reads the frame, never a register or a
+spill slot. The builders write the slots changed since the last safepoint ahead of
+the next, so today every live reference is in a slot of the frame's value window.
+A pass may keep a value longer than its slot does, so
+`core/optimize/safepoints.nupp` finds the slot of each live reference again from
+the finished graph, and refuses a graph that has one in none. An object that is
+not made leaves references in its fields that no slot has held. The pass writes
+them ahead of a safepoint in the slots the bytecode keeps the object in, which
+hold nil otherwise, and the collector reads those as it reads any slot. When the
+fields hold more references than there are such slots, the object is made there
+instead. Scalars stay where the allocator put them, and an exit reads them there.
+
+### Leaving compiled code
+
+The canonical frame, the one the interpreter and tier 1 share, is the only thing
+compiled code hands over. Code leaves at these places and no others:
+
+| Where | What the frame holds | What happens next |
+| --- | --- | --- |
+| A guard on an `assume` | Every slot the guard's state lists, written by its exit block | The instruction runs again from its start in a lower tier |
+| A check that raises, such as an overflow | Every slot, written in the block that raises | The error is raised there, and nothing runs again |
+| A call, or a runtime function that may call, allocate or raise | Every slot, written ahead of it | It returns by dispatch to the instruction that waits on it, or lands its error there |
+| A poll that has something to do | Every slot, written in the block that serves the request | As for a call |
+
+- **What runs again.** Only a failed guard runs an instruction again, and a guard
+  comes before anything its instruction does. An instruction that has stored,
+  called or allocated can still raise, but it raises where it stands, so no store
+  or call is repeated.
+- **Runtime functions.** One that writes nothing back first is listed as pure or
+  as a read in `build/declarations/builders.nupp`, and may not raise. Every other
+  one may do anything.
+- **Which tier.** Leaving code does not choose one. The runtime goes on at the
+  instruction in tier 1 when the function has code that can be entered there and
+  no breakpoint is set, and otherwise in the interpreter, whose dispatch table is
+  what a breakpoint changes.
+- **Invalidation.** Code can lose an assumption only while a call or a poll of its
+  own runs something else, and its frame is whole then. Invalidating a function
+  sends the instructions that wait on calls and polls to a lower tier, so it needs
+  no state besides what they write already.
+- **Dead slots.** A slot no path reads again needs no value, so a guard and a poll
+  do not keep one alive once liveness over the bytecode is known. Its
+  memory may hold an old value, so liveness, which is the same in every tier, says
+  what a capture or the collector reads there, and a debugger says that such a
+  variable is gone.
+- **Budgets.** Every tier charges where the bytecode does, at calls and polls, and
+  an inlined call still charges, so a budget runs out at the same instruction
+  in all of them.
+- **The debugger.** Compiling a function takes nothing that says whether one is
+  attached, so ordinary code has no spill, poll or charge for it. A stop is a
+  poll's request or a breakpoint, and a counted loop with no poll finishes first.
+
+The frame is written in the cold block of a guard, a check or a poll, so what
+those cost the path beside them is the registers that hold its values until then.
+`opt-deopt` measures it before anything is said of it.
 
 ### Devirtualization and inlining
 
 A generic function is compiled per instantiation, so a call on a type
-parameter's method is direct. In a closed program rapid type analysis over the
-types the program constructs, refined by class hierarchy analysis, turns a call
-through a structural interface with one possible receiver into a direct call
-and one with up to four into a type switch, with no guard and no profile.
-Release builds rely on this alone.
+parameter's method is direct, and a typed call names its function. Every other
+call takes a function from a value or a method table.
 
-A profile covers what the proof leaves: code loaded at run time, hot reload,
-plugins and a call more than four types reach. It picks the receivers to
-inline behind a type-id guard, and the rest go through the interface method
-table. Tier 2 inlines through every resolved call, and termination comes from
-the fact-set cap, not a budget.
+What types a program constructs does not settle those. A cast through `any`, a
+method that is replaced and code that is loaded each bring a receiver no
+analysis of the program's types saw, so a call resolved that way without a test
+is unsound. A call's profile site counts the first four functions it runs, and
+tier 2 builds in each that it runs at least once in sixteen times, the most
+usual first. Ahead of each copy, one test holds the closure's identity, the body
+that function has now, the breakpoints, the budget and the room for its frames.
+Where it fails, the next copy's test runs, and then the ordinary call. So the
+test is not a guard: another receiver costs a call and never leaves tier 2.
+Tier 2 inlines through every resolved call, and termination comes from the
+fact-set cap, not a budget.
 
-Each compiled function records the assumptions it was built on: the receiver
-sets its resolutions used and the functions it inlined. Loading a module that
-adds a receiver type, replacing a function by hot reload, or loading a plugin
-invalidates exactly the functions whose records name what changed, and a frame
-running one deoptimizes at its next safepoint.
+Since each call tests what it goes into, nothing records what a function was
+built on, and a replaced function needs no search for the code that has a copy
+of it. A frame inside a copy goes on in the body it entered, as a frame in the
+interpreter does. A release build has the typed calls, and the counts of a
+recorded profile (`opt-profile-guided`).
 
 ### Passes
 
@@ -208,6 +267,15 @@ Partial escape analysis places more objects than the bytecode's static
 placement does, and the fallback report says which sites it moved off the
 collected heap. A materialized object takes the class placement gave its site.
 
+The pass (`core/optimize/escape.nupp`) makes an object, with those it leads to,
+where something else may see it: a call that is given it or may read the frame, a
+store of it into an object that is made, a guard whose frame state lists a slot
+that would hold it, and an exit. Where two ways meet with different objects in
+one value, or with one of them made, each is made on the way in. A slot that is
+not read again keeps no object. An object is made without collecting, since the
+frame may not be current there, and the collection its allocation would have paid
+for runs where the bytecode allocates it.
+
 Vectorization never reassociates or contracts a float operation unless a
 named relaxation contract permits it, and no pass fuses a multiply and an add
 that the source did not write as `fma`. A vector's float lanes keep the order of
@@ -223,7 +291,8 @@ may refuse correct code, and it never accepts a fact it cannot re-derive.
 
 | Checks | Starts from | Adds |
 | --- | --- | --- |
-| Register allocation | `backend/allocationcheck.nupp`, which replays an allocation and proves that each use and edge reads the value it names | Exit maps and safepoint maps: each location a frame state names holds that value, and every live reference is listed. Save slots, which it trusts today |
+| Register allocation | `backend/allocationcheck.nupp`, which replays an allocation and proves that each use and edge reads the value it names | Save slots: each holds the value a use after a call reads from it. An exit writes its slots in a block of its own, so each value a frame state names is a use the replay proves |
+| Safepoints | `core/optimize/safepoints.nupp`, which follows each value slot through the final graph | Every reference live across a call that may collect is in a slot of the frame there |
 | Removed bounds checks | The bytecode verifier's re-derivation of fact citations, [runtime contracts 3.4](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#3-bytecode-and-the-verifier) | The facts range-check elimination uses, checked on the final graph |
 
 An access with no bounds check cites the fact that proves it: the bytecode's
@@ -239,9 +308,7 @@ the interpreter and is not requested again until its code changes. In a
 release build it stays bytecode. Both count refusals and name the function and
 the rule, so a refusal is not mistaken for slow code.
 
-Each part takes one pass over the function with bit sets for liveness.
-Today's allocation check scans every value at every edge, which is too slow to
-run on each compile. If checking stays above its 10% bar, code compiled at run
+Each part takes one pass over the function. If checking stays above its 10% bar, code compiled at run
 time skips it by default, and tests and release builds keep it.
 
 It does not check selection, encoding or value numbering. Per-operation tests,
@@ -267,6 +334,24 @@ background worker compiles each request, and the bridge publishes the code.
 A loop past its threshold enters tier 2 at its header by on-stack
 replacement, reading the canonical frame it was running in.
 
+Tier 2 code is published where tier 1's is, so nothing else has to learn of it. A
+function's word in the stitcher's table (`runtime/core/stitching.nupp`) names the
+newest code it has, and each piece's `older` names the one before.
+
+- **Entries.** The code's header gives an offset for each instruction it can be
+  entered at: the first one, each loop header, and each instruction that waits on a
+  call or a poll. The dispatch handlers that find tier 1 code find this the same
+  way, so entering at a loop header needs no path of its own.
+- **Falling back.** Where the newest code has no entry at an instruction, the
+  runtime takes the entry of the code before it, and interprets when none has one.
+- **A failed guard.** Its exit says so. The runtime then passes over the code it
+  left for that one instruction, since entering it there would fail the same guard
+  again.
+- **Leaving.** Code fills the exit record its caller passed, as stitched code does.
+  A record at a fixed address would be shared by every thread.
+- **Replacing.** Recompiled code goes in front, and the code it replaces stays
+  mapped for the frames in it, as a function stitched again does today.
+
 ### Ahead-of-time code
 
 A release build runs tier 2 with types as the only facts, so its code has no
@@ -279,17 +364,32 @@ resume in the interpreter, or in stencils where they exist, so profile-guided
 code generates no code at run time.
 
 Both store their code in the image's
-[native code section](../../design/planning/rewrite-core/typed-bytecode.md#image-format),
-keyed by function identity and backend version, with each function's
-relocations, safepoint maps and exit maps. A loader finding another backend
-version ignores the entry and runs the bytecode. Where executable mappings
-are allowed, the loader maps the section and enters it like code compiled at
-run time. Where they are denied, as on consoles and iOS, the backend's object
-writer emits the section as assembler data for the platform linker, and the
-loader binds each function to its linked symbol by function identity. The
-VM-free job entries `partition-worker-lane-jobs` in
+[native code section](../../design/planning/rewrite-core/typed-bytecode.md#image-format).
+It is one piece that holds no address: a function reads where its bytecode is from
+its frame, leaves the byte of the instruction it stops at, and calls the runtime
+through a table of addresses at the piece's end. The section's other table says,
+by the image's function id, where each function's code is, and each function's
+header the offsets it can be entered at. Code leaves by filling the exit record its
+caller passed, so there is no exit map. The section names its machine, the
+version of its backend and the digest of its runtime: the layouts of the
+runtime's structs and what each handler does. Where any of them is another, the
+image's bytecode runs. The section lies in the image beside the bytecode it was
+compiled from, so no function's body is checked again, and the section of a chunk
+`load` read, which nothing can check, never runs.
+
+Loading takes no JIT. The runtime maps the piece once, fills in the addresses and notes
+where each function's code is. Code that guesses has the mark tier 2's has, so where a
+guess is wrong the interpreter goes on. Where executable mappings are denied, as on
+consoles and iOS, the build writes the same piece as assembler data for the platform
+linker, with its addresses in the program's data, and the runtime runs that when the
+image's section is the one it was written for. The VM-free job entries
+`partition-worker-lane-jobs` in
 [parallel game storage](../runtime/parallel-game-storage.md#tasks) runs are
 release-built functions entered this way.
+
+A build keeps each function's code by the digest of its bytecode, of the functions that
+may be built into it and of what it guesses, so the next compiles only what changed. A profile names a function by its
+symbol and the digest of its opcodes.
 
 ### Static arguments
 
@@ -309,10 +409,12 @@ specialized at run time are text matching's `text-regex-specialized`.
 
 ### Debugging and profiling
 
-A tier 2 frame being debugged deoptimizes to tier 1 first, so stepping and
-breakpoints keep tier 1's one-to-one map to bytecode. With `NUPP_PERF=map`
+A function with a breakpoint is not entered in tier 2, and a frame already in its
+code [leaves](#leaving-compiled-code) at its next call or poll. Stepping and
+breakpoints then keep the one-to-one map to bytecode that tier 1 and the
+interpreter have. With `NUPP_PERF=map`
 the runtime appends each function it publishes to `/tmp/perf-PID.map`, and
-with `NUPP_PERF=jitdump` it writes a jitdump file with code bytes and line
+with `NUPP_CORE_PERF=jitdump` it writes a jitdump file with code bytes and line
 tables. Neither is written by default.
 
 ### Vectorization and register allocation
@@ -389,16 +491,16 @@ graph TD
     opt_allocation_check["opt-allocation-check Check every allocation before publishing it (R12)"]
   end
   subgraph phase_opt_calls["opt-calls Devirtualize and inline"]
-    opt_type_analysis["opt-type-analysis Resolve interface calls by rapid type analysis (R3)"]
+    opt_type_analysis["opt-type-analysis Build in the few functions a call usually runs (R3)"]
     opt_profile_inlining["opt-profile-inlining Inline the receivers a profile names (R3)"]
-    opt_invalidation["opt-invalidation Invalidate code that loaded code breaks (R3)"]
+    opt_invalidation["opt-invalidation Never run a function that loaded code replaced (R3)"]
     opt_hot_reload["opt-hot-reload Extend safe-point hot reload to tier 2 (R3)"]
     opt_result_destinations["opt-result-destinations Write returned records into the caller's destination"]
   end
   subgraph phase_opt_tier_up["opt-tier-up Tier up at run time"]
     opt_background_compile["opt-background-compile Compile hot functions on a background worker (R5)"]
     opt_osr["opt-osr Enter tier 2 at a loop header (R5)"]
-    opt_perf["opt-perf Publish compiled code to perf and deoptimize for the debugger (R9)"]
+    opt_perf["opt-perf Publish compiled code to perf and stop for the debugger (R9)"]
   end
   subgraph phase_opt_scalar_passes["opt-scalar-passes Number values, hoist and remove range checks"]
     opt_pass_check["opt-pass-check Check each pass on random graphs (R4)"]
@@ -416,6 +518,7 @@ graph TD
     opt_retarget_specs["opt-retarget-specs Rewrite the vectorization and register allocation specs against tier 2's graph"]
   end
   subgraph phase_opt_aot["opt-aot Build ahead of time"]
+    opt_native_format["opt-native-format Define and load the native code section (R6)"]
     opt_native_section["opt-native-section Store release code in the image's native code section (R6)"]
     opt_profile_guided["opt-profile-guided Build ahead of time from recorded profiles (R6)"]
     opt_jit_free["opt-jit-free Run release code with executable mappings denied (R6)"]
@@ -426,6 +529,7 @@ graph TD
   end
   subgraph phase_opt_deletions["opt-deletions Delete the core-form route and generated C"]
     opt_runtime_owned["opt-runtime-owned Build the runtime with the owned backends alone (R10)"]
+    opt_scalar_differential["opt-scalar-differential Run the f32, sized and fma cases through tier 2 (R1, R4)"]
     opt_delete_route["opt-delete-route Delete the core-form route (R10)"]
     opt_delete_cemit["opt-delete-cemit Delete generated C (R10)"]
   end
@@ -458,16 +562,18 @@ graph TD
   opt_check_cost --> opt_slp
   opt_check_cost --> opt_loop_vectorize
   opt_check_cost --> opt_retarget_specs
-  opt_escape --> opt_native_section
-  opt_slp --> opt_native_section
-  opt_loop_vectorize --> opt_native_section
-  opt_retarget_specs --> opt_native_section
+  opt_escape --> opt_native_format
+  opt_slp --> opt_native_format
+  opt_loop_vectorize --> opt_native_format
+  opt_retarget_specs --> opt_native_format
+  opt_native_format --> opt_native_section
   opt_native_section --> opt_profile_guided
   opt_profile_guided --> opt_jit_free
   opt_jit_free --> opt_static_parameters
   opt_static_parameters --> opt_regex_constant
   opt_regex_constant --> opt_runtime_owned
-  opt_runtime_owned --> opt_delete_route
+  opt_runtime_owned --> opt_scalar_differential
+  opt_scalar_differential --> opt_delete_route
   opt_delete_route --> opt_delete_cemit
   spec_owned_backend_arm64 --> opt_guards
 ```
@@ -484,7 +590,7 @@ graph TD
     - The generator writes a builder for every handler into `build/generated/`, and an in-process test builds the graph of every conformance function with one builder call per instruction per fact set.
     - A position reached with a fifth fact set takes the generic path, and a loop over dynamic data is never unrolled, each shown by an in-process test.
   - [ ] `opt-graph-differential` Run tier 2 graphs against the interpreter (R1, R4)
-    - Every conformance case compiled through tier 2 with no passes gives the interpreter's result, including the f32, sized integer and `fma` rounding cases.
+    - Every conformance case compiled through tier 2 with no passes gives the interpreter's result.
     - The collected-heap fallback report (`nupp bc --fallbacks`) is the same with tier 2 on and off, by an in-process test.
 - [ ] `opt-speculation` Speculate with guards and recover at exits (**PHASE**)
   - [ ] `opt-profiles` Record profiles at every `assume` site (R2)
@@ -495,20 +601,22 @@ graph TD
   - [ ] `opt-deopt` Resume in tier 1 or the interpreter at a failed guard (R2)
     - An in-process test fails every guard of the conformance functions in turn, with inlined frames live, and each run gives the interpreter's result, resuming in tier 1 and, with stencils off, in the interpreter.
     - A site whose type alternates is recompiled once, at its third failure, and never assumed again, shown by an in-process test.
+    - An in-process test makes every check of the conformance functions raise in turn, and each run repeats no store or call, runs each cleanup once and gives the interpreter's error.
+    - The conformance functions' spills, code size and run time are recorded with and without guards, and with dead slots kept and dropped.
   - [ ] `opt-safepoint-maps` Root tier 2's live references at safepoints
-    - Each tier 2 safepoint lists the spill slots of its live references, and a test that collects at every allocation during tier 2 code holding frame, region, owned and collected references gives the interpreter's result.
+    - Every reference live across a tier 2 safepoint is found in a value slot of the frame from the final graph, a graph with one in none is refused, and a test that collects at every allocation during tier 2 code holding frame, region, owned and collected references gives the interpreter's result.
   - [ ] `opt-allocation-check` Check every allocation before publishing it (R12)
-    - The allocation checker covers save slots, exit maps and safepoint maps, runs on every tier 2 compile in one pass over the function, and accepts every conformance function on both backends.
-    - In-process tests alter one location, save slot, exit map entry and safepoint entry of a valid allocation in turn, and the checker refuses each. A refused function runs in tier 1 or the interpreter to the interpreter's result, is not requested again, and is counted with its name and rule.
+    - The allocation checker covers save slots and the values an exit writes, runs on every tier 2 compile in one pass over the function, and accepts every conformance function on both backends.
+    - In-process tests alter one location, save slot and edge move of a valid allocation in turn, and the checker refuses each. A refused function runs in tier 1 or the interpreter to the interpreter's result, is not requested again, and is counted with its name and rule.
 - [ ] `opt-calls` Devirtualize and inline (**PHASE**)
-  - [ ] `opt-type-analysis` Resolve interface calls by rapid type analysis (R3)
-    - In a closed program a structural interface call with one constructed receiver type compiles to a direct call and one with up to four to a type switch, with no guard, each read from the graph by an in-process test.
+  - [ ] `opt-type-analysis` Build in the few functions a call usually runs (R3)
+    - A call that runs one function, and one that runs up to four in turn, goes into a copy of each behind a test of the closure's identity, and one of a function it rarely runs is made as any call is without leaving tier 2, each in an in-process test.
   - [ ] `opt-profile-inlining` Inline the receivers a profile names (R3)
-    - A call more than four types reach inlines its profiled receivers behind a type-id guard and dispatches the rest through the interface method table, and an exit inside an inlined body recovers every logical frame.
-  - [ ] `opt-invalidation` Invalidate code that loaded code breaks (R3)
-    - Loading a module that adds a receiver type of a devirtualized interface invalidates exactly the tier 2 functions whose resolution it changes, and a frame running one deoptimizes at its next safepoint, each in an in-process test.
+    - A call more functions reach goes into those its profile saw most and makes the rest, and an exit inside an inlined body recovers every logical frame.
+  - [ ] `opt-invalidation` Never run a function that loaded code replaced (R3)
+    - A receiver a module brings after a caller was compiled gets its own method, and after a function is replaced the next call from compiled code runs the new one, each in an in-process test.
   - [ ] `opt-hot-reload` Extend safe-point hot reload to tier 2 (R3)
-    - Replacing a function invalidates every tier 2 body that inlined it, a layout change is refused or migrated as safe-point replacement does today, and a pending task and a schema keep their behavior across the replacement, each in an in-process test.
+    - After a function is replaced no tier 2 body that inlined it runs its copy, a layout change is refused or migrated as safe-point replacement does today, and a pending task and a schema keep their behavior across the replacement, each in an in-process test.
   - [ ] `opt-result-destinations` Write returned records into the caller's destination
     - The bytecode names a storage class for the result, not an address: a `CALLT` says whether the caller keeps it collected, in its own frame, in its region or wherever its own result goes, as [caller-chosen storage](nogc.md#caller-chosen-storage) defines. `NEW.RESULT` is an allocation, a call and a safepoint, and its result aliases nothing.
     - A function that returns a record it built has two bodies in one code array, one per calling convention, and a graph is built from its typed entry alone.
@@ -518,10 +626,11 @@ graph TD
     - A function past its entry threshold runs on in tier 0 or 1 while the background worker compiles it by linear scan, and its next call enters the published tier 2 code, shown by an in-process test.
   - [ ] `opt-osr` Enter tier 2 at a loop header (R5)
     - A loop past its threshold moves from a tier 1 frame and from an interpreter frame into tier 2 at its header and finishes with the interpreter's result, each in an in-process test.
-  - [ ] `opt-perf` Publish compiled code to `perf` and deoptimize for the debugger (R9)
+  - [ ] `opt-perf` Publish compiled code to `perf` and stop for the debugger (R9)
     - Door: one-way: `NUPP_PERF` is a new environment variable that profiling scripts will set.
     - With `NUPP_PERF=map` each published function appears in the perf map with its address and size, and with `NUPP_PERF=jitdump` in a jitdump file with its line table, each read back by an in-process test.
-    - A breakpoint set in a function running in tier 2 deoptimizes its frame to tier 1 before stopping, and stepping from there follows tier 1's bytecode map.
+    - A breakpoint set in a function running in tier 2 has its frame leave at the next call or poll, and stepping from there follows the bytecode.
+    - The conformance functions compile to the same bytes with a debugger attached and with none, shown by an in-process test.
 - [ ] `opt-scalar-passes` Number values, hoist and remove range checks (**PHASE**) (**PARALLEL**)
   - [x] `opt-pass-check` Check each pass on random graphs (R4)
     - The check makes small random tier 2 graphs, including blocks that branch to themselves, a store after a load a pass carries and words with bits set above a mask, and runs each before and after every pass tier 2 runs, applied alone, and after each backend's lowering, comparing the answer and the memory.
@@ -539,6 +648,7 @@ graph TD
     - Checking is a pass of its own in the compile latency report. Over the Are We Fast Yet functions it takes at most 10% of tier 2's compile time on both machines, or code compiled at run time skips it by default and the PR body says so with the numbers. No function in the fixtures is refused.
 - [ ] `opt-escape-and-vectors` Remove allocations and vectorize (**PHASE**) (**PARALLEL**)
   - [ ] `opt-escape` Analyze escape partially and replace scalars (R4)
+    - Each reference in the fields of an object that is not made is in a frame slot at every safepoint, and the safepoint check refuses a graph that has one in none.
     - An object that escapes on one path is allocated only on that path, one that never escapes has no allocation in the graph, after a deopt two aliases of a materialized object compare equal by identity, and a test that collects at every allocation while references live only in scalar-replaced objects gives the interpreter's result, each in an in-process test.
     - The fallback report for the Are We Fast Yet fixture lists fewer collected-heap sites with tier 2 than with the bytecode's placement alone.
   - [x] `opt-slp` Vectorize straight-line code by superwords (R4)
@@ -548,10 +658,15 @@ graph TD
   - [x] `opt-retarget-specs` Rewrite the vectorization and register allocation specs against tier 2's graph
     - Vectorization's `vector-loop-shapes` and `simd-native-route` and every open phase of x64-register-allocation name tier 2's graph operations and the `Backend` record's selection files, x64-register-allocation is re-scoped as the release allocator on both architectures, compared with `clang -O2` on the same graph, and the graph lint passes on both specs.
 - [ ] `opt-aot` Build ahead of time (**PHASE**)
-  - [ ] `opt-native-section` Store release code in the image's native code section (R6)
+  - [x] `opt-native-format` Define and load the native code section (R6)
     - Door: one-way: images persist the section's layout, and the runtime keeps decoding it until the pin moves past it.
-    - A release build's tier 2 code has no guard, is stored keyed by function identity and backend version with its relocations, safepoint maps and exit maps, and is entered on load, and a loader given another backend version's entry runs the bytecode instead, each in an in-process test.
-    - In-process tests cover code identity, source positions and plugin loading at the loader's boundary, and the loader still reads the pinned image's format.
+    - The runtime admits an image with a native code section and still reads one without. Compiled code in it is found by its module's digest and its symbol, takes its relocations, and is entered where the first compiled tier's code is.
+    - The section's code runs its bytecode instead where it was compiled for another machine, runtime or backend version, from another body, or on a body or type nothing has checked, and a chunk `load` reads never runs its own section, each in an in-process test.
+    - No build writes a section.
+  - [ ] `opt-native-section` Store release code in the image's native code section (R6)
+    - A release build's tier 2 code has no guard and holds no address, is stored by function id for one runtime and backend version, and runs from the program's start without the JIT, in a test of a built program.
+    - After one function changes, a build compiles it and those it is built into, and one this compiler refuses stays bytecode and is named with the reason.
+    - Tests cover a section for another runtime, machine or backend version, and one a loaded chunk carries, and the loader still reads the pinned image's format.
   - [ ] `opt-profile-guided` Build ahead of time from recorded profiles (R6)
     - Door: one-way: `nupp run --write-profile`, `nupp build --profile` and the profile file's layout are new public surfaces.
     - Code built with a profile speculates on it, its exits resume in the interpreter or stencils without generating code, and a profile naming a function that has since changed drops that entry and leaves results unchanged, each in an in-process test.
@@ -567,6 +682,8 @@ graph TD
   - [ ] `opt-runtime-owned` Build the runtime with the owned backends alone (R10)
     - With generated C absent, the runtime and every bundle build through release code on the owned backends for Linux x64, Linux arm64, macOS arm64, Windows x64 and Windows arm64, and `nupp fixpoint --runtime core` passes.
     - Every library a Linux bundle ships needs no glibc newer than 2.34, as the core's own do. `libnupp_sqlite.so` built on a newer system still asks for glibc 2.38's `fmod`; `native/corebridge/glibcfloor.c` shows the redirect the core uses.
+  - [ ] `opt-scalar-differential` Run the f32, sized and fma cases through tier 2 (R1, R4)
+    - Once typed bytecode has f32, sized integer and `fma` operations, the conformance cases of each, `fma` rounding included, give the interpreter's result through tier 2.
   - [ ] `opt-delete-route` Delete the core-form route (R10)
     - The per-construct rules of `pe/evaluate.nupp`, `pe/coreform.nupp`, `pe/coreformtypes.nupp`, `pe/policy.nupp` and `pe/route.nupp` are gone, and the conformance suite passes.
   - [ ] `opt-delete-cemit` Delete generated C (R10)

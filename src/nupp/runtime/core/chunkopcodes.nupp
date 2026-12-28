@@ -20,6 +20,8 @@ export const TYPED: uint64 = 16384ULL
 export const INTEGER_REGISTERS: uint64 = 16ULL
 export const FLOAT_REGISTERS: uint64 = 24ULL
 export const VECTOR_REGISTERS: uint64 = 32ULL
+-- A typed opcode with a profile site (nupp.runtime.core.profiles).
+export const PROFILED: uint64 = 32768ULL
 -- The kind of typed pool entry a typed opcode's signed word names, by its
 -- code from this bit; 0 for none.
 export const POOL_SHIFT: uint64 = 40ULL
@@ -251,9 +253,9 @@ export function shape(op: uint64): uint64
     elseif op == TYPED_CALLIMPORT then
         return 0x7102ULL
     elseif op == TYPED_CALLF then
-        return 0x7002ULL
+        return 0xF002ULL
     elseif op == TYPED_CALLI then
-        return 0x7002ULL
+        return 0xF002ULL
     elseif op == TYPED_CALLC then
         return 0x60000007002ULL
     elseif op == 66ULL then -- TYPED_PANIC
@@ -550,6 +552,20 @@ export function shape(op: uint64): uint64
         return 0x7102ULL
     elseif op == 212ULL then -- TYPED_NEWCELL_FRAME
         return 0x7006ULL
+    elseif op == 213ULL then -- TYPED_LISTLEN
+        return 0x27804ULL
+    elseif op == 214ULL then -- TYPED_LISTGET_I64
+        return 0xA7804ULL
+    elseif op == 215ULL then -- TYPED_LISTGET_F64
+        return 0x2087804ULL
+    elseif op == 216ULL then -- TYPED_LISTGET_V
+        return 0x87806ULL
+    elseif op == 217ULL then -- TYPED_LISTSET_I64
+        return 0xC7802ULL
+    elseif op == 218ULL then -- TYPED_LISTSET_F64
+        return 0x8047802ULL
+    elseif op == 219ULL then -- TYPED_LISTSET_V
+        return 0x4780AULL
     elseif op == DATA_GET then
         return 0x300EULL
     elseif op == DATA_PUT then
@@ -1008,6 +1024,20 @@ export function objects(op: uint64): uint64
         return 0x20000000AULL
     elseif op == 212ULL then -- TYPED_NEWCELL_FRAME
         return 0x20000000BULL
+    elseif op == 213ULL then -- TYPED_LISTLEN
+        return 0x20000000202ULL
+    elseif op == 214ULL then -- TYPED_LISTGET_I64
+        return 0x20000000202ULL
+    elseif op == 215ULL then -- TYPED_LISTGET_F64
+        return 0x202ULL
+    elseif op == 216ULL then -- TYPED_LISTGET_V
+        return 0x200000001ULL
+    elseif op == 217ULL then -- TYPED_LISTSET_I64
+        return 0x102ULL
+    elseif op == 218ULL then -- TYPED_LISTSET_F64
+        return 0x102ULL
+    elseif op == 219ULL then -- TYPED_LISTSET_V
+        return 0x102ULL
     elseif op == DATA_GET then
         return 0x200000001ULL
     elseif op == DATA_PUT then

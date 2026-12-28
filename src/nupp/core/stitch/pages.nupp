@@ -1,0 +1,103 @@
+--[[
+Pages of code a running program makes, over the bridge's code operations
+(native/corebridge/main.c). They answer 0 unless the process was started with
+NUPP_CORE_JIT=1. An address is the word it is.
+]]
+const codebytes = require("nupp.core.stitch.codebytes")
+const program = require("nupp.core.stitch.program")
+
+cdef function nupp_core_code(operation: uint64, code: uint64, bytes: uint64): uint64
+
+-- nupp_core_code's operations (`enum codeoperation` in main.c).
+const MAP = 0
+const PROTECT = 1
+const FREE = 3
+const LOAD = 7
+const STORE64 = 9
+
+const WORD_BYTES: integer = program.WORD_BYTES
+
+-- Where compiled code reaches each function of the runtime it calls.
+local addresses: {[string]: integer} = {}
+
+--- Forgets what `resolve` found, which a program restored in another process looks for
+--- again.
+export function begin(): nil
+    addresses = {}
+end
+
+--- The word at `at`.
+export function load(at: integer): integer
+    return nupp_core_code(LOAD, at, WORD_BYTES) as integer
+end
+
+--- The address of `bytes` new bytes, zeroed and writable.
+--- @raises string when there are none
+export function map(bytes: integer): integer
+    local at = nupp_core_code(MAP, 0, bytes) as integer
+    if at == 0 then
+        error("the bridge mapped no pages", 0)
+    end
+
+    return at
+end
+
+--- Unmaps the `bytes` mapped at `at`.
+export function free(at: integer, bytes: integer): nil
+    nupp_core_code(FREE, at, bytes)
+end
+
+--- Stores the word `value` at `at`, in pages that are writable. What this thread
+--- stored before is seen by any that sees this.
+--- @raises string when they are not
+export function storeWord(at: integer, value: integer): nil
+    if nupp_core_code(STORE64, at, value) ~= 1 then
+        error("the bridge refused a store", 0)
+    end
+end
+
+--- Stores `text` at `at`, in whole words.
+--- @raises string when the pages there are not writable
+export function store(at: integer, text: string): nil
+    local padded = text .. ("\0"):rep(-#text % WORD_BYTES)
+    for offset = 0, #padded - 1, WORD_BYTES do
+        local word: integer = 0
+        for place = WORD_BYTES, 1, -1 do
+            word = word << 8 | (padded:byte(offset + place) as integer)
+        end
+        storeWord(at + offset, word)
+    end
+end
+
+--- Makes the `bytes` mapped at `at` executable and no longer writable.
+--- @raises string when the bridge refuses
+export function seal(at: integer, bytes: integer): nil
+    if nupp_core_code(PROTECT, at, bytes) ~= 1 then
+        error("the bridge sealed no pages", 0)
+    end
+end
+
+--- Puts more code in sealed pages: `staged` is the address it goes at and then the
+--- code, in whole words.
+--- @raises string when the bridge refuses
+export function add(staged: string): nil
+    if not codebytes.add(staged) then
+        error("the bridge added no code", 0)
+    end
+end
+
+--- The address compiled code reaches the runtime's function `name` at, given by its
+--- Nupp name.
+--- @raises string when this runtime has none
+export function resolve(name: string): integer
+    local found = addresses[name]
+    if found == nil then
+        found = codebytes.address(name)
+        if found == 0 then
+            error("the runtime has no " .. name, 0)
+        end
+        addresses[name] = found
+    end
+
+    return found
+end

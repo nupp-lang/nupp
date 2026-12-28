@@ -480,7 +480,13 @@ export function compile(source: Source): Compiled
     local found: {Diagnostic} = tree.errors
     local value: any = nil
     if #found == 0 then
-        found, value = corechunk.checkUnit(tree, filename, declared or MODULE, types)
+        found, value = corechunk.checkUnit(
+            tree,
+            filename,
+            declared or MODULE,
+            types,
+            table.concat({path, source.imports or "", source.text}, "\0")
+        )
     end
 
     local diagnostics: {Diagnostic} = {}

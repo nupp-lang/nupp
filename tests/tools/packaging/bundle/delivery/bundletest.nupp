@@ -763,6 +763,44 @@ do
         return game:poll(current)
     end) == 60045)
 end
+
+-- `counter`, beside rows it never changes.
+local function holding(start: integer, rows: {string}): integer
+    local total = counter(start)
+    return total + #rows - 400
+end
+
+-- What changed since the last capture, put together, resumes as a capture would. The
+-- first capture finds the game before it runs, so without the rows it would hold less
+-- than a later one, which always has the running coroutine.
+do
+    local rows: {string} = {}
+    for index = 1, 400 do
+        rows[index] = "row " .. tostring(index)
+    end
+    local game = vm.spawn(holding, 40, rows)
+    local token = game:generation()
+    local recording = vm.Recording.empty()
+    local whole = game:record()
+    recording:add(whole)
+    local changed = ""
+    for _ = 1, 3 do
+        game:step(token, 0)
+        changed = game:record()
+        assert(game:poll(token) == "active")
+        recording:add(changed)
+    end
+    assert(#changed < #whole, tostring(#changed) .. " bytes after " .. tostring(#whole))
+    assert(not pcall(function(): nil
+        vm.Recording.empty():add(changed)
+    end))
+    local fork = game:fork(recording:checkpoint())
+    local forkToken = fork:generation()
+    assert(finish(function(): (string?, string?)
+        fork:step(forkToken, 0)
+        return fork:poll(forkToken)
+    end) == 60045)
+end
 print("supervised core checkpoint")
 ]]
     )

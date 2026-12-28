@@ -638,6 +638,18 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         return into
     end
 
+    -- Emits the list instruction operation `op` has (`typedvalues.listAccess`), and
+    -- answers which one it is, whose jump past the ones for every other case is still
+    -- to be set. Nil, with nothing emitted, when `op` has none.
+    local function listAccess(op: string, args: {integer}, dst: integer?, position: integer): integer?
+        -- An element whose checked kind is a number and which stays tagged
+        -- (coretyping's `doubtful`) is in a packed list, which `LISTGET.V` never reads.
+        local plain = op == "GetIdx" and expected[dst as integer] == nil and not typedPlan.tabled[args[1]]
+        local access = typedvalues.listAccess(op, args, dst, plain, typedClass, register, physical)
+
+        return access ~= nil and emit(access, position) or nil
+    end
+
     -- Emits operation `op` of typed form when it has one, answering whether
     -- it did. `known` holds the numbers a test has proved in its block
     -- (coretyping.narrowing).
@@ -1174,6 +1186,13 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 if typedOperation(op, args, dst, position, known) then
                     continue
                 end
+                local held = objects ~= nil and (objects.reads[at] ~= nil or objects.stores[at] ~= nil)
+                    or data ~= nil and (data.reads[at] ~= nil or data.stores[at] ~= nil)
+                local guard: integer? = nil
+                -- A store at a constant key is a table being built.
+                if typedValues and not held and not (op == "SetIdx" and folded.numbers[args[2]]) then
+                    guard = listAccess(op, args, dst, position)
+                end
                 -- An operation without a typed form reads its typed operands boxed.
                 if typedValues then
                     for index = (immediateOperands[op] or 0) + 1, #args do
@@ -1378,6 +1397,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 end
                 if dst ~= nil and dst ~= 0 then
                     unboxMade(dst as integer, position)
+                end
+                if guard ~= nil then
+                    local jump = instructions[guard as integer]
+                    jump[#jump] = #instructions - (guard as integer)
                 end
             end
             if track ~= nil and track.stops[#block.op] == nil then
@@ -1774,9 +1797,10 @@ export function useTyped(chosen: boolean): nil
 end
 
 --- Whether a build is for the typed interpreter: `--core typed`, or
---- NUPP_CORE_TYPED=1 in the environment.
+--- NUPP_CORE_TYPED=1 in the environment. A release build is too
+--- (nupp.core.native.release), since only typed functions compile ahead of time.
 export function typedRequested(): boolean
-    return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1"
+    return typedChosen or os.getenv("NUPP_CORE_TYPED") == "1" or os.getenv("NUPP_CORE_RELEASE") == "1"
 end
 
 --- Whether a build for runtime `target` lowers for the typed interpreter: this process

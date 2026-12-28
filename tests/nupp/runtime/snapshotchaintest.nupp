@@ -1,0 +1,299 @@
+-- Putting recorded captures together (nupp.runtime.snapshotchain), apart from the
+-- runtime that records them: each case takes a whole checkpoint apart into the captures
+-- a recording would have made of it, its objects under other numbers, and the chain has
+-- to give back the checkpoint's bytes.
+local loader: any = require
+local coresnapshot = loader("nupp.runtime.provider.coresnapshot")
+local chains = loader("nupp.runtime.snapshotchain")
+local yield = coroutine.yield
+local M = {}
+
+const FRAME = 21
+const DIGEST = 32
+
+local record Point
+    x: number
+    label: string
+end
+
+local function u32(n: integer): string
+    return string.char(n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >> 24) & 255)
+end
+
+local function at32(text: string, at: integer): integer
+    local a, b, c, d = text:byte(at, at + 3)
+
+    return (a as integer) | (b as integer) << 8 | (c as integer) << 16 | (d as integer) << 24
+end
+
+-- A checkpoint taken apart: what stands before its objects, and their bytes.
+local type Parts = {
+    digest: string,
+    schemas: {string},
+    root: string,
+    bodies: {string}
+}
+
+-- The object at `at` of `text`, with each reference in it as `renumber` says.
+local function object(text: string, at: integer, renumber: function(integer): integer): (string, integer)
+    local parts: {string} = {}
+
+    local function copy(count: integer): nil
+        parts[#parts + 1] = text:sub(at, at + count - 1)
+        at += count
+    end
+
+    local function ref(): nil
+        if text:byte(at) == 0 then
+            copy(9)
+        else
+            parts[#parts + 1] = "\1" .. u32(renumber(at32(text, at + 1)))
+            at += 5
+        end
+    end
+
+    local function refs(): nil
+        local count = at32(text, at)
+        copy(4)
+        for _ = 1, count do
+            ref()
+        end
+    end
+
+    local kind = text:byte(at)
+    copy(1)
+    if kind == 1 then
+        -- A recording never says that a string is a key.
+        parts[#parts + 1] = "\0"
+        at += 1
+        copy(4 + at32(text, at))
+    elseif kind == 2 or kind == 20 then
+        refs()
+        refs()
+        ref()
+    elseif kind == 3 then
+        copy(4)
+        refs()
+        refs()
+        refs()
+    elseif kind == 5 then
+        copy(4)
+        refs()
+    elseif kind == 6 or kind == 18 then
+        ref()
+    elseif kind == 10 then
+        copy(4 + at32(text, at))
+        copy(4 + at32(text, at))
+    elseif kind == 12 then
+        copy(9)
+    elseif kind == 16 then
+        copy(5 + at32(text, at + 1))
+    elseif kind == 17 then
+        copy(1)
+        ref()
+        copy(8)
+    elseif kind == 21 then
+        refs()
+        copy(4 + at32(text, at))
+    end
+
+    return table.concat(parts), at
+end
+
+local function apart(bytes: string, renumber: function(integer): integer): Parts
+    local at = FRAME + 1 + DIGEST + 1
+    local schemas: {string} = {}
+    local count = at32(bytes, at)
+    at += 4
+    for index = 1, count do
+        local start = at
+        at += 4 + at32(bytes, at) + 1
+        local fields = at32(bytes, at)
+        at += 4
+        for _ = 1, 2 * fields do
+            at += 4 + at32(bytes, at)
+        end
+        schemas[index] = bytes:sub(start, at - 1)
+    end
+    at += 4
+    assert(bytes:byte(at) == 1, "the root is an object")
+    local root = u32(renumber(at32(bytes, at + 1)))
+    local objects = at32(bytes, at + 5)
+    at += 9
+    local bodies: {string} = {}
+    for index = 1, objects do
+        bodies[index], at = object(bytes, at, renumber)
+    end
+    assert(at == #bytes + 1, "every byte is an object's")
+
+    return {digest = bytes:sub(FRAME + 2, FRAME + 1 + DIGEST), schemas = schemas, root = root, bodies = bodies}
+end
+
+local function capture(parts: Parts, full: boolean, entries: {string}): any
+    local flags = u32((full and 1 or 0) | 2) .. u32(0)
+
+    return {
+        digest = parts.digest,
+        schemas = parts.schemas,
+        written = flags .. parts.root .. u32(0) .. table.concat(entries)
+    }
+end
+
+local function identity(id: integer): string
+    return u32(id * 32) .. u32(7) .. u32(id) .. u32(0)
+end
+
+local function made(id: integer, body: string): string
+    return u32(id) .. u32(1) .. identity(id) .. u32(#body) .. body
+end
+
+local function suspended(graph: any): thread
+    local thread = coroutine.create(function(): any
+        local held = graph
+        yield()
+
+        return held
+    end)
+    assert(coroutine.resume(thread))
+
+    return thread
+end
+
+local function graph(): any
+    local origin = Point(x = 0.5, label = "origin")
+    local count: integer = 0
+
+    return {
+        origin = origin,
+        points = {origin, Point(x = 1.5, label = "other")},
+        members = table.createset(1, "two", origin),
+        long = string.rep("a long text ", 30),
+        [string.rep("a long text ", 30)] = "origin",
+        boxed = math.maxinteger,
+        step = function(): integer
+            count = count + 1
+
+            return count
+        end,
+        list = {1, 2.5, "three", {true, false}}
+    }
+end
+
+-- The checksum the checkpoint was written with, whatever makes it.
+local function sameChecksum(bytes: string): function(string): integer
+    return function(_: string): integer
+        return at32(bytes, 18)
+    end
+end
+
+function M.objectsUnderOtherNumbersMakeTheSameCheckpoint(): nil
+    local bytes = coresnapshot.saveThread(suspended(graph()))
+    local count = #apart(bytes, function(id: integer): integer
+        return id
+    end).bodies
+
+    -- Odd numbers from the end, so that none is its place.
+    local function number(id: integer): integer
+        return (count - id) * 2 + 1
+    end
+
+    local parts = apart(bytes, number)
+    local entries: {string} = {}
+    for index, body in ipairs(parts.bodies) do
+        entries[index] = made(number(index - 1), body)
+    end
+    -- What no reference names is left out.
+    entries[#entries + 1] = made(2, "\2" .. u32(0) .. u32(0) .. "\0" .. string.rep("\0", 8))
+    local chain = chains.Chain.empty()
+    chain:add(chains.unpack(chains.pack(capture(parts, true, entries))))
+    local built, identities = chain:checkpoint(sameChecksum(bytes))
+    assert(built == bytes, "the chain writes the checkpoint's bytes")
+    assert(#identities == count * 16)
+    for index = 1, count do
+        assert(identities:sub(index * 16 - 15, index * 16) == identity(number(index - 1)))
+    end
+end
+
+function M.laterCapturesReplacePatchAndFreeObjects(): nil
+    local bytes = coresnapshot.saveThread(suspended(graph()))
+
+    local function number(id: integer): integer
+        return id + 5
+    end
+
+    local parts = apart(bytes, number)
+    local first: {string} = {}
+    local second: {string} = {}
+    for index, body in ipairs(parts.bodies) do
+        local id = number(index - 1)
+        if index % 3 == 0 then
+            -- Other bytes first, then all of them.
+            first[#first + 1] = made(id, "\1\0" .. u32(3) .. "old")
+            second[#second + 1] = u32(id) .. u32(0) .. u32(#body) .. body
+        elseif index % 3 == 1 and #body > 8 then
+            -- The object's last bytes come in two patches.
+            first[#first + 1] = made(id, body:sub(1, #body - 5) .. "?????")
+            second[#second + 1] = u32(id) .. u32(2) .. u32(#body - 5) .. u32(2) .. body:sub(-5, -4)
+            second[#second + 1] = u32(id) .. u32(2) .. u32(#body - 3) .. u32(3) .. body:sub(-3)
+        else
+            first[#first + 1] = made(id, body)
+        end
+    end
+    first[#first + 1] = made(1, "\1\0" .. u32(4) .. "gone")
+    second[#second + 1] = u32(1) .. u32(3)
+    local chain = chains.Chain.empty()
+    local changes = capture(parts, false, second)
+    assert(not chains.Chain.starts(changes))
+    assert(not pcall(chain.add, chain, changes), "changes need what they change")
+    chain:add(capture(parts, true, first))
+    chain:add(changes)
+    local built = chain:checkpoint(sameChecksum(bytes))
+    assert(built == bytes, "the changes make the later checkpoint")
+end
+
+function M.aWholeCheckpointStandsAlone(): nil
+    local bytes = coresnapshot.saveThread(suspended({1, 2, 3}))
+    local whole = chains.unpack(chains.pack({graph = bytes}))
+    local chain = chains.Chain.empty()
+    chain:add(whole)
+    local built, identities = chain:checkpoint(sameChecksum(bytes))
+    assert(built == bytes and identities == "" and chains.Chain.starts(whole))
+    assert(not pcall(chains.unpack, bytes), "a checkpoint is not a capture")
+end
+
+-- A program of one resource: a worker task under `number`.
+local function taskCapture(number: integer, workers: {[integer]: string}): any
+    local kind, descriptor = chains.RECORDED_TASK, u32(number) .. "running"
+    local body = "\10" .. u32(#kind) .. kind .. u32(#descriptor) .. descriptor
+    local entry = u32(0) .. u32(1) .. string.rep("i", 16) .. u32(#body) .. body
+
+    return chains.unpack(
+        chains.pack({
+            digest = string.rep("d", DIGEST),
+            schemas = {},
+            written = u32(3) .. u32(0) .. u32(0) .. u32(0) .. entry,
+            workers = workers
+        })
+    )
+end
+
+function M.aWorkersCapturesMakeItsTasksContinuation(): nil
+    local bytes = coresnapshot.saveThread(suspended({"a worker's"}))
+
+    local function join(state: string, continuation: string, identities: string): (string, string)
+        assert(continuation == bytes and identities == "")
+
+        return "task", state .. " again"
+    end
+
+    local worker = chains.pack({graph = bytes})
+    local chain = chains.Chain.empty()
+    chain:add(taskCapture(7, {[7] = worker}))
+    local built = chain:checkpoint(sameChecksum(bytes), join)
+    assert(built:find("\10" .. u32(4) .. "task" .. u32(13) .. "running again", 1, true), "the task is joined")
+
+    chain:add(taskCapture(7, {[8] = worker}))
+    assert(not pcall(chain.checkpoint, chain, sameChecksum(bytes), join), "each task needs its worker's")
+end
+
+return M
