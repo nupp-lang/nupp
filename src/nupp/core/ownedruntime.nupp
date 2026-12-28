@@ -237,7 +237,7 @@ local function build(root: string, target: string): (any, any, {string}, {[strin
     local place = runner.placeOf(target)
     place.inlines = true
     local built = service.buildUnits(fixtures, roots, handlers, place.checked)
-    local dispatched = guestbuild.dispatchedHandlers()
+    local dispatched = guestbuild.dispatchedHandlers(built)
     local typed = stepHandlers.typedDispatch({catalog = built.catalog, session = built.session})
     local typedNames: {string} = {}
     for name in pairs(typed) do
