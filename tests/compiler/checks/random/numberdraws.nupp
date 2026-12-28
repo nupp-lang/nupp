@@ -505,8 +505,10 @@ expressionOf = function(names: Names, of: Kind, depth: integer): Expression
         names.strict = strict
         local one = knowing(names, asked.holds, || -> expressionOf(names, of, depth + 1))
         -- The compiler knows the test failed only where it sees the first value can't
-        -- be false, as it does of a constant with no sign.
-        local shown = one.kind == "literal" and numbers.unsigned(one) and asked.fails or NOTHING
+        -- be false. A constant with no sign is such a value; of others it may be, so
+        -- nothing asks again about what would then be nil, or takes a number for one.
+        local certain = one.kind == "literal" and numbers.unsigned(one)
+        local shown = certain and asked.fails or Shown(numbers = {}, nils = asked.fails.nils)
         local other = knowing(names, shown, || -> expressionOf(names, of, depth + 1))
 
         return expression("pick", of, {asked.given, one, other})

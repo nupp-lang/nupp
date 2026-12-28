@@ -1,0 +1,12 @@
+-- > 1
+-- The first value a chain of tests asks about is nil, so nothing compares the second.
+local function kept(first: integer, most: integer, text: string): integer
+    local a: integer? = text:byte(1)
+    local b: integer? = (text:byte(2))
+    if ((a == nil) or (b <= most)) then
+    end
+
+    return first
+end
+
+return tostring(kept(1, 129, ""))
