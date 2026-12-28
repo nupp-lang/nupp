@@ -416,6 +416,9 @@ function M.projectPiecesTravelAcrossRootsAndFollowTheCurrentProgram()
         keep = function(key, piece)
             entries[key] = codec.encodePiece(piece)
         end,
+        -- It keeps nothing of a module's last build, so each piece is whole or new.
+        reuse = function()
+        end,
         close = function()
         end,
     }

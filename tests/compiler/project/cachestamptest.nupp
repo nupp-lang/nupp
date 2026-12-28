@@ -127,9 +127,11 @@ function M.aStoreWhoseBodyWasDamagedAnswersNothing(): nil
         local flipped = string.char(byte % 2 == 0 and byte + 1 or byte - 1)
         text = text:sub(1, at + 6) .. flipped .. text:sub(at + 8)
         -- The binary codec still decodes this, which is what the seal is for; the VM's
-        -- plain codec checks its own payload and refuses it outright. Either way
-        -- the store has to answer nothing.
-        assert(text:sub(1, 8) == "NUPPSAV1" or pcall(codec.decode, text), "the damage still decodes")
+        -- plain codec checks its own payload and refuses it outright, and a file of
+        -- many entries is no one value to decode. Either way the store has to answer
+        -- nothing.
+        local magic = text:sub(1, 8)
+        assert(magic == "NUPPSAV1" or magic == "NUPPIDX1" or pcall(codec.decode, text), "the damage still decodes")
         local damaged = assert(io.open(path, "wb"))
         damaged:write(text)
         damaged:close()

@@ -139,10 +139,28 @@ local function timed(at: integer, session: any, path: string): any
     return answers(result, path)
 end
 
+-- Offers the third session what the second has recorded since the last time. Checking a
+-- module checks what it imports first, so an import's records can't wait for its turn.
+local offered: {[string]: boolean} = {}
+
+local function offerRecorded(): nil
+    local paths: {string} = {}
+    for path in pairs(recording.bodies.counts) do
+        if not offered[path] then
+            paths[#paths + 1] = path
+        end
+    end
+    table.sort(paths)
+    for _, path in ipairs(paths) do
+        offered[path] = true
+        restoring.bodies.offer(path, thinned(recording.bodies.text(path)))
+    end
+end
+
 local function run(path: string): nil
     local want = timed(1, plain, path)
     local problem = difference(path, "a recording check", timed(2, recording, path), want)
-    restoring.bodies.offer(path, thinned(recording.bodies.text(path)))
+    offerRecorded()
     problem = problem or difference(path, "a restored check", timed(3, restoring, path), want)
     local counts = restoring.bodies.counts[path] as any
     local found: integer = counts and counts.functions or 0
