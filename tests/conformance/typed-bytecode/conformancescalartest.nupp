@@ -347,6 +347,40 @@ return text(41)
 
 conformance.case(
     "typed-bytecode#typed-opcodes",
+    "KBOX a small integer constant is a value where an untyped operation reads it",
+    function(): nil
+        conformance.lowersTo(
+            "KBOX",
+            [[
+local function text(): string
+    return tostring(-41) .. tostring(2147483647) .. tostring(-2147483648) .. tostring(2147483648)
+end
+return text()
+]],
+            "-412147483647-21474836482147483648"
+        )
+    end
+)
+
+conformance.case("typed-bytecode#typed-opcodes", "KBOX a constant read boxed and unboxed is the same number", function(): nil
+    conformance.lowersTo(
+        "KBOX",
+        [[
+local function put(list: {any}, at: int64, by: int64): string
+    list[at] = 7
+    local far = by * 7
+    list[at + 1] = 9007199254740993
+    local sum = by + 9007199254740993
+    return tostring(list[at]) .. " " .. tostring(list[at + 1]) .. " " .. tostring(far) .. " " .. tostring(sum)
+end
+return put({1, 2}, 1, -3) .. " " .. put({}, 5, -3)
+]],
+        "7 9007199254740993 -21 9007199254740990 7 9007199254740993 -21 9007199254740990"
+    )
+end)
+
+conformance.case(
+    "typed-bytecode#typed-opcodes",
     "BOX.F a typed float is boxed where an untyped operation reads it",
     function(): nil
         conformance.lowersTo(

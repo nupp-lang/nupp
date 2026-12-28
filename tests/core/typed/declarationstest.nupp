@@ -356,6 +356,7 @@ function M.valueInstructionsNameTheirHandlers(): nil
         ["JF.V"] = "jfV",
         ["NOT.V"] = "notV",
         ["ISNIL.V"] = "isnilV",
+        ["KBOX"] = "kbox",
         ["LISTLEN"] = "listlen",
         ["LISTGET.I64"] = "listgetI64",
         ["LISTGET.F64"] = "listgetF64",

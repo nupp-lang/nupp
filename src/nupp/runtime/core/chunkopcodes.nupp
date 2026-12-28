@@ -566,6 +566,8 @@ export function shape(op: uint64): uint64
         return 0x8047802ULL
     elseif op == 219ULL then -- TYPED_LISTSET_V
         return 0x4780AULL
+    elseif op == 220ULL then -- TYPED_KBOX
+        return 0x7002ULL
     elseif op == DATA_GET then
         return 0x300EULL
     elseif op == DATA_PUT then
@@ -1038,6 +1040,8 @@ export function objects(op: uint64): uint64
         return 0x102ULL
     elseif op == 219ULL then -- TYPED_LISTSET_V
         return 0x102ULL
+    elseif op == 220ULL then -- TYPED_KBOX
+        return 0x200000001ULL
     elseif op == DATA_GET then
         return 0x200000001ULL
     elseif op == DATA_PUT then
