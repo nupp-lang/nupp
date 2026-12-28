@@ -354,6 +354,69 @@ end
     assert(#worker.checkReadyFile("reader.nupp").diags > 0, "an import that changed is read again")
 end
 
+-- Lowering checks a module for its tree in a worker that nothing assigned it to. A
+-- reader of a type it declares leaves that check alone, however out of date.
+function M.aReaderLeavesABorrowedCheckAlone(): nil
+    local borrowed = false
+    local worker = incremental.new(".", {
+        memoryOnly = true,
+        cache = false,
+        observe = {
+            checking = function(path: string): nil
+                assert(not (borrowed and path:match("shape%.nupp$")), "the borrowed module was checked again")
+            end,
+            checked = function(_: string): nil
+            end,
+            borrowed = function(path: string): boolean
+                return borrowed and path:match("shape%.nupp$") ~= nil
+            end,
+        },
+    })
+    worker.openDocument("unit.nupp", "export function one(): integer\n    return 1\nend\n")
+    worker.openDocument(
+        "shape.nupp",
+        [[
+local unit = require("unit")
+
+export record Point
+    x: integer
+end
+
+export function origin(): Point
+    return Point(x = unit.one())
+end
+]]
+    )
+    worker.openDocument(
+        "maker.nupp",
+        [[
+local shape = require("shape")
+
+export function make(): shape.Point
+    return shape.origin()
+end
+]]
+    )
+    testAssert.eq(#worker.checkReadyFile("maker.nupp").diags, 0)
+    local maker = worker.moduleSemantic("maker", "maker.nupp")
+    maker.path = "maker.nupp"
+    worker.importModules({maker = maker})
+    -- What `shape` reads has changed, so asking for its interface would check it.
+    worker.openDocument("unit.nupp", "export function one(): integer\n    return 2\nend\n\nexport const TWO = 2\n")
+    borrowed = true
+    worker.openDocument(
+        "reader.nupp",
+        [[
+local maker = require("maker")
+
+export function read(): integer
+    return maker.make().x
+end
+]]
+    )
+    testAssert.eq(#worker.checkReadyFile("reader.nupp").diags, 0)
+end
+
 function M.importingAnInterfaceKeepsItsRecordDependencies(): nil
     local producer = pointProject()
     testAssert.eq(#producer.checkFile("main.nupp").diags, 0)

@@ -220,7 +220,11 @@ end
 --- announces nothing, because nothing was checked.
 export type Observer = {
     checking: function(path: string): nil,
-    checked: function(path: string): nil
+    checked: function(path: string): nil,
+
+    --- Whether a check held of the module at `path` was made for its tree alone, by a
+    --- session that may not check it again for a reader.
+    borrowed: (function(path: string): boolean)?
 }
 
 --- Builds a query graph rooted at `rootDir`.
@@ -235,6 +239,7 @@ export function new(rootDir: string, opts: table?): Inc
     opts.compilerServices = opts.compilerServices or hostServices()
     local env = envMod.new(rootDir, opts)
     local functionInspection = opts.functionInspection == true
+    local observer = opts.observe as Observer?
     local q = query.new()
     local activeModules = {}
     -- The innermost running module check; each links to the check that reached it.
@@ -774,10 +779,16 @@ export function new(rootDir: string, opts: table?): Inc
                 local target = not seen[owner] and self:get("projectModulePath", owner) or nil
                 seen[owner] = true
                 local checks = self.memo.checkModule
+                local held = target ~= nil and checks ~= nil and checks[target] ~= nil
+                -- Reading a check that an import has since put out of date makes it
+                -- again. One borrowed is as good as not held.
+                if held and observer ~= nil and observer.borrowed ~= nil then
+                    held = not observer.borrowed(target as string)
+                end
                 -- A worker can know this interface through another lane
                 -- without checking the declaring source itself.
                 if target ~= nil
-                    and ((checks ~= nil and checks[target] ~= nil) or self:get("importedModule", owner) ~= nil)
+                    and (held or self:get("importedModule", owner) ~= nil)
                     and envMod.moduleNameForPath(env, target) == owner
                 then
                     local reached = readModule("moduleInterface", owner, from)
@@ -1015,7 +1026,6 @@ export function new(rootDir: string, opts: table?): Inc
     -- out of a check -- a missing file, a syntax error, the ordinary end -- is
     -- bracketed by one pair, and a run with no observer defines exactly what it always
     -- did.
-    local observer = opts.observe as Observer?
     if observer then
         q:defineKept("checkModule", function(self: any, path: any): CheckResult
             observer.checking(path)

@@ -83,6 +83,8 @@ local function openContext(init: any): any
     local context = {
         declared = declared,
         assigned = {} as {[string]: boolean},
+        -- Every path a request has assigned, this one's and those before it.
+        asked = {} as {[string]: boolean},
         nominals = {},
         interfaceArenas = {},
         interfaceOrigins = {},
@@ -133,7 +135,14 @@ local function openContext(init: any): any
             observe = {
                 checking = checkGuard,
                 checked = function(_: string): nil
-                end
+                end,
+                -- Lowering may check a module no request assigned, for its tree
+                -- (`startDescription`). `checkGuard` refuses it to a reader.
+                borrowed = function(path: string): boolean
+                    local normalized = normalize(path)
+
+                    return context.declared[normalized] and not context.asked[normalized] or false
+                end,
             },
         })
         context.session = {inc = inc}
@@ -482,7 +491,8 @@ local function checkBatch(request: any): any
     -- would call the path.
     local assigned: {[string]: boolean} = {}
     for _, source in ipairs(request.sources or {}) do
-        assigned[normalize(source.path)] = true
+        local path = normalize(source.path)
+        assigned[path], context.asked[path] = true, true
     end
     context.assigned = assigned
     context.checkedOutside = nil
