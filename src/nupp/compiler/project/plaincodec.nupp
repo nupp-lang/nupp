@@ -914,6 +914,219 @@ local type Ref = {
     bits: uint64?
 }
 
+-- The eight bytes of an immediate nil.
+const NIL_WORD = u64bytes(NIL_BITS)
+
+-- The root of plain graph `payload`, the bytes after a frame's header. It answers as
+-- `decode` below does for one, which reads every kind of graph through a node for
+-- each object and one for each reference. The compiler reads hundreds of megabytes of
+-- plain graphs in a build, so here the first pass makes each object and the second
+-- fills the tables from the bytes.
+local function decodePlain(payload: string): any
+    const size = #payload
+    local at: integer = 1
+
+    local function u32(): integer
+        const a, b, c, d = string.byte(payload, at, at + WORD_BYTES - 1)
+        if d == nil then
+            error("truncated persistence data", 0)
+        end
+        at += WORD_BYTES
+
+        return (a as integer) + (b as integer) * 256 + (c as integer) * 65536 + (d as integer) * 16777216
+    end
+
+    local function count(): integer
+        const n = u32()
+        if n > ITEMS or n > size - at + 1 then
+            error("collection length exceeds limit or input", 0)
+        end
+
+        return n
+    end
+
+    local function text(): string
+        const n = u32()
+        if n > size - at + 1 then
+            error("truncated persistence data", 0)
+        end
+        const found = string.sub(payload, at, at + n - 1)
+        at += n
+
+        return found
+    end
+
+    local function skipRefs(): nil
+        const n = count()
+        local next = at
+        for _ = 1, n do
+            const tag = string.byte(payload, next)
+            if tag == REF_OBJ then
+                next += 1 + WORD_BYTES
+            elseif tag == REF_BITS then
+                next += 1 + WIDE_BYTES
+            else
+                error(tag == nil and "truncated persistence data" or "plain data cannot contain callable values", 0)
+            end
+        end
+        at = next
+    end
+
+    if string.byte(payload, 1) ~= 0 then
+        error("plain data must contain one non-executable root", 0)
+    end
+    at += 1 + CODE_DIGEST_BYTES
+    const shapes: {{string}} = {}
+    for shape = 1, count() do
+        u32()
+        const name = text()
+        const structural = string.byte(payload, at)
+        if structural == nil or structural > 1 then
+            error("invalid structural flag", 0)
+        elseif structural == 0 then
+            error("plain data with a nominal record has no table form here: " .. name, 0)
+        end
+        at += 1
+        const fields: {string} = {}
+        for field = 1, count() do
+            fields[field] = text()
+            text()
+        end
+        shapes[shape] = fields
+    end
+    const rootAt = at
+    skipRefs()
+
+    const total = count()
+    const values: {[integer]: any} = {}
+    -- Where each table's references begin, and the shape of each that is a record.
+    const starts: {[integer]: integer} = {}
+    const shaped: {[integer]: {string}} = {}
+    const slices: {integer} = {}
+    for i = 1, total do
+        const kind = string.byte(payload, at)
+        at += 1
+        if kind == KIND_STR then
+            const flag = string.byte(payload, at)
+            if flag == nil or flag > 1 then
+                error("invalid string flag", 0)
+            end
+            at += 1
+            values[i] = text()
+        elseif kind == KIND_TABLE then
+            values[i], starts[i] = {}, at
+            skipRefs()
+            skipRefs()
+            if string.byte(payload, at) ~= REF_BITS or string.sub(payload, at + 1, at + WIDE_BYTES) ~= NIL_WORD then
+                error("plain data cannot contain resources, closures, or metatables", 0)
+            end
+            at += 1 + WIDE_BYTES
+        elseif kind == KIND_RECORD then
+            const fields = shapes[u32() + 1]
+            if fields == nil then
+                error("unknown shape in plain data", 0)
+            end
+            values[i], starts[i], shaped[i] = {}, at, fields
+            skipRefs()
+            skipRefs()
+            skipRefs()
+        elseif kind == KIND_INTEGER then
+            if string.byte(payload, at) ~= 0 then
+                error("invalid integer kind", 0)
+            end
+            values[i] = u64at(payload, at + 1) as integer
+            at += 1 + WIDE_BYTES
+        elseif kind == KIND_SLICE then
+            starts[i] = at
+            slices[#slices + 1] = i
+            const tag = string.byte(payload, at)
+            at += (tag == REF_OBJ and WORD_BYTES or WIDE_BYTES) + 1 + 2 * WORD_BYTES
+        else
+            error("plain data cannot contain resources, closures, or metatables", 0)
+        end
+    end
+    if at ~= size + 1 then
+        error("trailing persistence data", 0)
+    end
+
+    -- Immediates repeat, so each is worked out once.
+    const immediates: {[string]: any} = {}
+
+    local function ref(): any
+        const tag, a, b, c, d = string.byte(payload, at, at + WORD_BYTES)
+        if tag == REF_OBJ then
+            at += 1 + WORD_BYTES
+            const index = (a as integer) + (b as integer) * 256 + (c as integer) * 65536 + (d as integer) * 16777216 + 1
+            if index > total then
+                error("reference to a missing object", 0)
+            end
+
+            return values[index]
+        elseif tag ~= REF_BITS then
+            error("plain data cannot contain callable values", 0)
+        end
+        const word = string.sub(payload, at + 1, at + WIDE_BYTES)
+        at += 1 + WIDE_BYTES
+        local value = immediates[word]
+        if value == nil and word ~= NIL_WORD then
+            value = bitsValue(u64at(word, 1))
+            immediates[word] = value
+        end
+
+        return value
+    end
+
+    for _, i in ipairs(slices) do
+        at = starts[i] as integer
+        const source = ref()
+        if type(source) ~= "string" then
+            error("slice of something other than a string", 0)
+        end
+        const offset, length = u32(), u32()
+        if offset > #source or length > #source - offset then
+            error("slice exceeds its source", 0)
+        end
+        values[i], starts[i] = string.sub(source as string, offset + 1, offset + length), nil
+    end
+    for i = 1, total do
+        const start = starts[i]
+        if start ~= nil then
+            at = start
+            const target = values[i] as {[any]: any}
+            const fields = shaped[i]
+            if fields ~= nil then
+                if u32() ~= #fields then
+                    error("record slots do not match their shape", 0)
+                end
+                for _, name in ipairs(fields) do
+                    target[name] = ref()
+                end
+            end
+            for index = 1, u32() do
+                target[index] = ref()
+            end
+            const listed = u32()
+            if listed % 2 ~= 0 then
+                error("unpaired table entry", 0)
+            end
+            for _ = 1, listed, 2 do
+                const key = ref()
+                const item = ref()
+                if key == nil or key ~= key then
+                    error("plain data has an invalid table key", 0)
+                end
+                target[key] = item
+            end
+        end
+    end
+    at = rootAt
+    if u32() ~= 1 then
+        error("plain data must contain one non-executable root", 0)
+    end
+
+    return ref()
+end
+
 --- Decodes `bytes`, which `encode` or the VM's plain codec wrote, into plain
 --- tables and scalars.
 --- @raises string when the bytes are not an intact plain graph.
@@ -939,6 +1152,9 @@ export function decode(bytes: string, options: Options?): any
     local checksum = options and options.checksum or crc32
     if checksum(payload) ~= u32at(bytes, #MAGIC + 2 + WIDE_BYTES) then
         error("persistence checksum mismatch", 0)
+    end
+    if kind == PLAIN_GRAPH and (options == nil or not options.strict) then
+        return decodePlain(payload)
     end
 
     local at: integer = 1

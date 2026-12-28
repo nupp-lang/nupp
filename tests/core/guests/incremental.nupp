@@ -5,19 +5,19 @@
 --
 -- The nightly run does so through projectfixpointtest.
 --
--- The program is four modules staged under the guest project, beside a
--- fifth its checks read for a type that the program does not carry. It is
--- built cold by the parallel workers, then again unchanged, after an edit to
--- one module's body, and after an edit to another's exported interface. The
--- workers then rebuild the kept catalog after a second interface edit, after
--- an edit that moves the declaration in the module the program does not
--- carry, after one that changes that module's interface, and after one that
--- changes a callable fact its caller observed, and their cold
--- catalog after an edit that makes a module read another. Each rebuild must
--- reuse exactly the pieces its edit leaves standing -- every one, all but the
--- edited module, and all but the edited module and the modules that read its
--- interface -- and its bundle must be byte for byte the bundle of a build
--- that reuses no piece (NUPP_GUEST_PIECE_STORE=0) of the same sources.
+-- The program is six modules staged under the guest project, two of which import each
+-- other, beside one more its checks read for a type that the program does not carry. It
+-- is built cold by the parallel workers, then again unchanged, after an edit to one
+-- module's body, and after an edit to another's exported interface. The workers then
+-- rebuild the kept catalog after a second interface edit, after an edit that moves the
+-- declaration in the module the program does not carry, after one that changes that
+-- module's interface, and after one that changes a callable fact its caller observed,
+-- after a body edit and an interface edit to one of the two that import each other, and
+-- their cold catalog after an edit that makes a module read another. Each rebuild must
+-- reuse exactly the pieces its edit leaves standing -- every one, all but the edited
+-- module, and all but the edited module and the modules that read its interface -- and
+-- its bundle must be byte for byte the bundle of a build that reuses no piece
+-- (NUPP_GUEST_PIECE_STORE=0) of the same sources.
 --
 -- The runtime's kernels are kept in the same store on the core, so the
 -- unchanged rebuild also holds a bundle selected from kept kernels to the one
@@ -159,11 +159,53 @@ export function diagonal(width: integer, height: integer): integer
 end
 ]]
 
+-- Two modules that import each other, so one can't be checked without the other.
+local NEAR: any = [[
+local far = require("incrementalcase.far")
+
+export type Step = integer
+
+export function walk(steps: Step): integer
+    return far.stride(steps) + 1
+end
+]]
+
+local FAR: any = [[
+const {type Step} = require("incrementalcase.near")
+
+export function stride(steps: Step): integer
+    return steps * 2
+end
+]]
+
+-- The same function with its operands the other way round.
+local FAR_EDITED: any = [[
+const {type Step} = require("incrementalcase.near")
+
+export function stride(steps: Step): integer
+    return 2 * steps
+end
+]]
+
+-- The same function with another name beside it, which changes the interface.
+local FAR_WIDER: any = [[
+const {type Step} = require("incrementalcase.near")
+
+export function stride(steps: Step): integer
+    return 2 * steps
+end
+
+export function leap(steps: Step): integer
+    return 3 * steps
+end
+]]
+
 local MAIN: any = [[
 local counts = require("incrementalcase.counts")
+local near = require("incrementalcase.near")
 local plan = require("incrementalcase.plan")
 
-export const result = counts.total(10) + plan.floor(2)
+export const result = counts.total(10) + plan.floor(2) + near.walk(3)
 ]]
 
 local function stage(name: any, text: any): nil
@@ -232,6 +274,8 @@ stage("shapes", SHAPES)
 stage("counts", COUNTS)
 stage("plan", PLAN)
 stage("units", UNITS)
+stage("near", NEAR)
+stage("far", FAR)
 stage("main", MAIN)
 
 local first: any, reused: any, count: any = build("parallel first build", OUT .. "/first", {
@@ -240,7 +284,7 @@ local first: any, reused: any, count: any = build("parallel first build", OUT ..
 })
 check(reused == 0, "a build with an empty store reuses no piece")
 local modules: any = count or 0
-check(modules >= 4, "the program carries its four modules")
+check(modules >= 6, "the program carries its six modules")
 
 local again: any
 again, reused = build("unchanged", OUT .. "/unchanged")
@@ -290,6 +334,21 @@ raising, reused, _, path = build("callable fact edit", OUT .. "/callable-fact", 
 check(path == "kept", "the workers rebuild the kept catalog after a callable fact changed")
 check(reused == modules - 2, "a changed callable fact lowers the module and the one that observed it")
 check(raising == cold("raising"), "the callable-fact rebuild emits what a cold build of it emits")
+
+stage("far", FAR_EDITED)
+local cycled: any
+cycled, reused, _, path = build("body edit in a cycle", OUT .. "/cycle-body", WORKERS)
+check(path == "kept", "the workers rebuild the kept catalog after a body edit in an import cycle")
+check(reused == modules - 1, "a body edit in an import cycle lowers only the edited module")
+check(cycled ~= raising, "the body edit in a cycle changes the bundle")
+check(cycled == cold("cycle-body"), "the cycle's body-edit rebuild emits what a cold build of it emits")
+
+stage("far", FAR_WIDER)
+local ringed: any
+ringed, reused, _, path = build("interface edit in a cycle", OUT .. "/cycle-interface", WORKERS)
+check(path == "kept", "the workers rebuild the kept catalog after an interface edit in an import cycle")
+check(reused < modules - 1, "an interface edit in an import cycle lowers what reads it too")
+check(ringed == cold("cycle-interface"), "the cycle's interface-edit rebuild emits what a cold build of it emits")
 
 stage("plan", PLAN_COUNTING)
 local counting: any

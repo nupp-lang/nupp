@@ -40,3 +40,36 @@ export function decode(text: string): (any?, string?)
 
     return envelope.value, nil
 end
+
+--- What a trace and a failure say of `request`, whose `sources` are known by path.
+export function describe(request: any, sources: {[string]: any}, encodedBytes: integer?): string
+    local paths: {string} = {}
+    local sourceBytes, importBytes = 0, 0
+    for _, source in ipairs(request.sources or {}) do
+        if #paths < 8 then
+            paths[#paths + 1] = source.path
+        end
+        local known = sources[source.path]
+        sourceBytes = sourceBytes + (known and known.bytes or 0)
+    end
+    for _, name in ipairs(request.names or {}) do
+        if #paths < 8 then
+            paths[#paths + 1] = name
+        end
+    end
+    for _, import in ipairs(request.imports or {}) do
+        importBytes = importBytes + #(import.bytes or "")
+    end
+
+    return "kind=" .. tostring(
+        request.kind
+    ) .. " sources=" .. tostring(
+        #(request.sources or request.names or {})
+    ) .. " sourceBytes=" .. tostring(
+        sourceBytes
+    ) .. " imports=" .. tostring(
+        #(request.imports or {})
+    ) .. " importBytes=" .. tostring(
+        importBytes
+    ) .. " encodedBytes=" .. tostring(encodedBytes) .. " paths=" .. table.concat(paths, ",")
+end

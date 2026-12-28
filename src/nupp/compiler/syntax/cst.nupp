@@ -327,11 +327,6 @@ export interface Hints
     --- The same rewrite plan when the formatting belongs inside a logging guard.
     logFormatIntrinsic: any
 
-    --- True when the call is `keep` on a name statically known to hold the module
-    --- `debug.bench` returns, with a positional argument. Lowering additionally needs
-    --- statement position, which is the only position the sink is ever written in.
-    keepIntrinsic: boolean?
-
     constantBranchNone: boolean?
 
     --- A loop whose constant bounds the optimizer proved admit no first iteration.
