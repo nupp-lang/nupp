@@ -7,12 +7,16 @@ format 1 sealed 0 digest -
 # the dispatch table until the old route is deleted, and 83 to 97, which the span
 # instructions had. 232 to 243 are free: a new opcode takes the first, on the line
 # before the one numbered 244, and leaves the range below.
-reserved 0-2 8-11 50 56 59-60 83-87 89-97 102-104 232-243 249 251-255
+reserved 1-2 8 59-60 83-87 89-97 102-104 232-243
+KCONST.V
 ADD.V
 SUB.V
 MUL.V
 LT.V
 LE.V
+LOOP
+LOOPT.V
+LOOPF.V
 ENTER
 MOV.I
 MOV.F
@@ -51,11 +55,13 @@ LT.I64
 LE.I64
 EQ.I64
 LT.F64
+CALLB
 LE.F64
 EQ.F64
 WADD.I64
 SADD.I64
 POPCNT.I32
+RETB.ONE
 POPCNT.I64
 NEWTABLE.GC
 CALL
@@ -217,4 +223,10 @@ DATAPUT
 DATANEW
 FRAMEGET
 DESTROY
+HANDLE
 FLOOR.V
+CALLLIB
+RETB.MANY
+CALLB.SPREAD
+RETB.SPREAD
+CALLB.PROTECTED

@@ -1148,6 +1148,38 @@ export function integerConstant(ctx: voidptr, owner: uint64, word: uint64): uint
     end
 end
 
+--- Constant `index` of `frame`'s function, a string made the first time it is read.
+export function constantValue(ctx: voidptr, frame: voidptr, index: uint64): uint64
+    local fn = native.pointer(native.load64(frame, native.fieldOffset<frames.Frame>("bodyOwner")))
+    local data = native.loadPointer(
+        native.loadPointer(ctx, context.CATALOG),
+        native.fieldOffset<catalog.Catalog>("data")
+    )
+    local offset = native.load64(fn, native.fieldOffset<catalog.Function>("constants"))
+    local value = native.load64(data, native.index(offset + index * 8ULL))
+    local owner = native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))
+    if value & 0xffff000000000000ULL == catalog.STRING_CONSTANT then
+        -- A string made already is in the scope's constant cache, kept by
+        -- where its bytes are (stringConstant, which makes one).
+        local at = catalog.base(native.loadPointer(ctx, context.CATALOG), owner) + (value & values.PAYLOAD)
+        local constants = native.load64(
+            native.loadPointer(ctx, context.SERVICE_SCOPE),
+            native.fieldOffset<Services>("constants")
+        )
+        local slot = (at >> 3ULL) & (CONSTANT_SLOTS - 1ULL)
+        if constants ~= 0ULL and native.load64(native.pointer(constants), native.index(slot * 8ULL)) == at then
+            value = native.load64(native.pointer(constants), native.index((CONSTANT_SLOTS + slot) * 8ULL))
+        else
+            value = values.TAG_OBJ | stringConstant(ctx, owner, value)
+        end
+    end
+    if value & 0xffff000000000000ULL == catalog.INTEGER_CONSTANT then
+        value = integerConstant(ctx, owner, value)
+    end
+
+    return value
+end
+
 export function integer(ctx: voidptr, bits: uint64): uint64
     @unsafe do
         local h = native.pointer(guestHeap(ctx)) as heap.Heap*

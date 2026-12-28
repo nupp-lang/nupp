@@ -1,0 +1,411 @@
+--[[
+Calls of boxed values and returns of boxed results, the convention of every function
+whose signature its caller does not know, and the calls of the runtime's own libraries.
+What a call enters is the frame the program goes on in, and may suspend in.
+
+| Opcode | Operands |
+| --- | --- |
+| `KCONST.V` | `a` defined as constant `d` of the function's untyped constants |
+| `CALLB` | calls slot `a`, which is `b`, with the `c` arguments after it |
+| `CALLB.SPREAD` | does with the values of the pack in slot `d` >> 8 & 255 after them |
+| `CALLB.PROTECTED` | does with the pack in the slot before that, or none for 0; the first result says whether it raised |
+| `HANDLE` | xpcall's handler in slot `b` called for the protected call whose `c` results are at slot `a`, if it raised |
+| `RETB.ONE` | returns slot `a` |
+| `RETB.MANY` | returns the `b` slots from `a` |
+| `RETB.SPREAD` | returns those, then the values of the pack in slot `c` |
+| `CALLLIB` | `a` defined as library function `d` of the arguments after slot `b`, `c` & 63 of them |
+
+A call wants `d` & 255 results, from the slot after what it calls, and zero for all of
+them in a pack; `w` is the function the compiler knows it calls, or none.
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const ops = require("nupp.runtime.core.guestops")
+const access = require("nupp.runtime.core.frameaccess")
+const guestcalls = require("nupp.runtime.core.guestcalls")
+const guestindex = require("nupp.runtime.core.guestindex")
+const guestlibcall = require("nupp.runtime.core.guestlibcall")
+const guestreturns = require("nupp.runtime.core.guestreturns")
+const guestscope = require("nupp.runtime.core.guestscope")
+local {fieldA, fieldB, fieldC, fieldD, fieldWInteger, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+
+const BYTE: int64 = 255
+const BYTE_BITS: int64 = 8
+
+--- Value slot `a` holding constant `d` of the function's untyped constants.
+export const KCONST = declare.family({
+    name = "KCONST",
+    types = {"V"},
+    operands = {a = "out v", d = "n"},
+    allocates = true,
+    suspends = false
+})
+
+--- A call of value slot `a`.
+export const CALLB = declare.family({
+    name = "CALLB",
+    operands = {a = "v", b = "n", c = "n", d = "n", w = "n"},
+    allocates = true,
+    suspends = true,
+    target = "w"
+})
+
+--- A call of value slot `a` whose last arguments are a pack's.
+export const CALLB_SPREAD = declare.family({
+    name = "CALLB",
+    suffix = "SPREAD",
+    operands = {a = "v", b = "n", c = "n", d = "n", w = "n"},
+    allocates = true,
+    suspends = true,
+    target = "w"
+})
+
+--- A protected call of value slot `a`.
+export const CALLB_PROTECTED = declare.family({
+    name = "CALLB",
+    suffix = "PROTECTED",
+    operands = {a = "v", b = "n", c = "n", d = "n", w = "n"},
+    allocates = true,
+    suspends = true,
+    target = "w"
+})
+
+--- A call of xpcall's message handler in value slot `b`.
+export const HANDLE = declare.family({
+    name = "HANDLE",
+    operands = {a = "v", b = "v", c = "n"},
+    allocates = true,
+    suspends = true
+})
+
+--- The return of value slot `a`.
+export const RETB_ONE = declare.family({
+    name = "RETB",
+    suffix = "ONE",
+    operands = {a = "v"},
+    flow = "stop",
+    allocates = true,
+    suspends = true
+})
+
+--- The return of the `b` value slots from `a`.
+export const RETB_MANY = declare.family({
+    name = "RETB",
+    suffix = "MANY",
+    operands = {a = "v", b = "n"},
+    flow = "stop",
+    allocates = true,
+    suspends = true
+})
+
+--- The return of the `b` value slots from `a` and a pack's values.
+export const RETB_SPREAD = declare.family({
+    name = "RETB",
+    suffix = "SPREAD",
+    operands = {a = "v", b = "n", c = "v"},
+    flow = "stop",
+    allocates = true,
+    suspends = true
+})
+
+--- A call of library function `d`.
+export const CALLLIB = declare.family({
+    name = "CALLLIB",
+    operands = {a = "out v", b = "n", c = "n", d = "n"},
+    allocates = true,
+    suspends = true
+})
+
+export function kconstV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    slots.writeValue(frame, regs, fieldA(pc), guestscope.constantValue(ctx, frame, native.word(fieldD(pc))))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function callb(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    if fieldA(pc) ~= fieldB(pc) then
+        ops.fail(ctx, frame, pc, ops.INVALID)
+
+        return native.fail()
+    end
+    local answer = guestcalls.enter(
+        ctx,
+        frame,
+        pc,
+        native.word(fieldA(pc)),
+        native.word(fieldC(pc)),
+        native.word(fieldD(pc) & BYTE),
+        0ULL,
+        false,
+        native.word(fieldWInteger(pc))
+    )
+    if answer == guestindex.FAILED then
+        return native.fail()
+    elseif answer == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function callbSpread(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    if fieldA(pc) ~= fieldB(pc) then
+        ops.fail(ctx, frame, pc, ops.INVALID)
+
+        return native.fail()
+    end
+    local answer = guestcalls.enter(
+        ctx,
+        frame,
+        pc,
+        native.word(fieldA(pc)),
+        native.word(fieldC(pc)),
+        native.word(fieldD(pc) & BYTE),
+        native.word((fieldD(pc) >> BYTE_BITS & BYTE) + 1),
+        false,
+        native.word(fieldWInteger(pc))
+    )
+    if answer == guestindex.FAILED then
+        return native.fail()
+    elseif answer == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function callbProtected(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    if fieldA(pc) ~= fieldB(pc) then
+        ops.fail(ctx, frame, pc, ops.INVALID)
+
+        return native.fail()
+    end
+    local answer = guestcalls.enter(
+        ctx,
+        frame,
+        pc,
+        native.word(fieldA(pc)),
+        native.word(fieldC(pc)),
+        native.word(fieldD(pc) & BYTE),
+        native.word(fieldD(pc) >> BYTE_BITS & BYTE),
+        true,
+        native.word(fieldWInteger(pc))
+    )
+    if answer == guestindex.FAILED then
+        return native.fail()
+    elseif answer == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function handle(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local answer = guestcalls.handle(ctx, frame, pc, fieldA(pc), fieldB(pc), fieldC(pc))
+    if answer == guestindex.FAILED then
+        return native.fail()
+    elseif answer == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function retbOne(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if guestreturns.leave(ctx, frame, pc, native.word(fieldA(pc)), 1ULL, 0ULL) == guestindex.FAILED then
+        return native.fail()
+    end
+    local s = native.pointer(ops.state(ctx))
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end
+
+export function retbMany(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if guestreturns.leave(
+        ctx,
+        frame,
+        pc,
+        native.word(fieldA(pc)),
+        native.word(fieldB(pc)),
+        0ULL
+    ) == guestindex.FAILED then
+        return native.fail()
+    end
+    local s = native.pointer(ops.state(ctx))
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end
+
+export function retbSpread(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if guestreturns.leave(
+        ctx,
+        frame,
+        pc,
+        native.word(fieldA(pc)),
+        native.word(fieldB(pc)),
+        native.word(fieldC(pc)) + 1ULL
+    ) == guestindex.FAILED then
+        return native.fail()
+    end
+    local s = native.pointer(ops.state(ctx))
+    local current = native.pointer(access.active(s))
+    local currentValues = native.pointer(access.values(s, current))
+    local currentIntegers = native.pointer(access.integers(s, current))
+    local currentFloats = native.pointer(access.floats(s, current))
+    local currentPC = native.pointer(access.pc(s, current))
+    access.refresh(s, current, ctx)
+
+    return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+end
+
+export function calllib(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    local answer = guestlibcall.call(
+        ctx,
+        frame,
+        pc,
+        fieldA(pc),
+        fieldB(pc),
+        native.word(fieldC(pc)),
+        native.word(fieldD(pc))
+    )
+    if answer == guestindex.FAILED then
+        return native.fail()
+    elseif answer == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

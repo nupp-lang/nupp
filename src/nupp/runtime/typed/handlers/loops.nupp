@@ -1,0 +1,158 @@
+--[[
+Jumps that may go back, each a loop's: it charges the program's budget, and is where a
+cancelled program stops and a hot loop goes on in native code. `LOOP` also runs the
+finalizers that are due, one at a time, running again as each returns. One that goes
+forward is `JMP`, `JT.V` or `JF.V`.
+
+| Opcode | Operands |
+| --- | --- |
+| `LOOP` | goes on `d` instructions after the next |
+| `LOOPT.V` | does where slot `a` is neither false nor nil |
+| `LOOPF.V` | does where slot `a` is false or nil |
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
+const ops = require("nupp.runtime.core.guestops")
+const access = require("nupp.runtime.core.frameaccess")
+const finalizers = require("nupp.runtime.core.guestfinalizers")
+const tiering = require("nupp.runtime.core.tiering")
+local {fieldA, fieldD, jumpTarget, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+
+--- A jump of `d` instructions, which may go back.
+export const LOOP = declare.family({
+    name = "LOOP",
+    operands = {d = "j"},
+    flow = "jump",
+    allocates = true,
+    suspends = true
+})
+
+--- A jump of `d` instructions, which may go back, where value slot `a` is true.
+export const LOOPT = declare.family({
+    name = "LOOPT",
+    types = {"V"},
+    operands = {a = "v", d = "j"},
+    flow = "branch",
+    allocates = true,
+    suspends = true
+})
+
+--- A jump of `d` instructions, which may go back, where value slot `a` is false or nil.
+export const LOOPF = declare.family({
+    name = "LOOPF",
+    types = {"V"},
+    operands = {a = "v", d = "j"},
+    flow = "branch",
+    allocates = true,
+    suspends = true
+})
+
+export function loop(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if fieldD(pc) >= 0 then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    local started = finalizers.NONE
+    if not finalizers.idle(ctx) and finalizers.due(ctx, frame, pc) then
+        started = finalizers.step(ctx, frame, pc)
+    end
+    if started == finalizers.FAILED then
+        return native.fail()
+    elseif started ~= finalizers.NONE then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+    -- Count this loop and enter its native code if it has any.
+    local templates = native.load64(ctx, context.TEMPLATES)
+    if templates ~= 0ULL and templates ~= native.address(jumpTarget(pc, fieldD(pc))) then
+        local code = tiering.backEdge(ctx, frame, jumpTarget(pc, fieldD(pc)))
+        if code ~= 0ULL then
+            return native.enter(native.pointer(code), jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+        end
+    end
+
+    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+end
+
+export function looptV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local value = slots.readValue(frame, regs, fieldA(pc))
+    if value == values.FALSE or value == values.NIL then
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    end
+    if fieldD(pc) >= 0 then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    -- Count this loop and enter its native code if it has any.
+    local templates = native.load64(ctx, context.TEMPLATES)
+    if templates ~= 0ULL and templates ~= native.address(jumpTarget(pc, fieldD(pc))) then
+        local code = tiering.backEdge(ctx, frame, jumpTarget(pc, fieldD(pc)))
+        if code ~= 0ULL then
+            return native.enter(native.pointer(code), jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+        end
+    end
+
+    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+end
+
+export function loopfV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local value = slots.readValue(frame, regs, fieldA(pc))
+    if value ~= values.FALSE and value ~= values.NIL then
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    end
+    if fieldD(pc) >= 0 then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    -- Count this loop and enter its native code if it has any.
+    local templates = native.load64(ctx, context.TEMPLATES)
+    if templates ~= 0ULL and templates ~= native.address(jumpTarget(pc, fieldD(pc))) then
+        local code = tiering.backEdge(ctx, frame, jumpTarget(pc, fieldD(pc)))
+        if code ~= 0ULL then
+            return native.enter(native.pointer(code), jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+        end
+    end
+
+    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+end
