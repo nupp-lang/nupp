@@ -81,6 +81,46 @@ export const MARK: any = {
     role = "plain"
 }
 
+-- What the stitcher takes for one of today's jumps that goes back. Without a value to
+-- test in slot `a` it always does.
+local function back(name: string, constant: string, tests: boolean): any
+    local fields: {any} = {{offset = 4, class = "j", mode = "use"}}
+    if tests then
+        table.insert(fields, 1, {offset = 1, class = "v", mode = "use"})
+    end
+
+    return {
+        name = name,
+        constant = constant,
+        flow = tests and "branch" or "jump",
+        fields = fields,
+        allocates = true,
+        suspends = true,
+        role = "plain"
+    }
+end
+
+--- What the stitcher takes for today's `Jmp`, `JmpIf` and `JmpIfNot` that close a
+--- loop. The code itself jumps while the runtime has nothing to do there, and does
+--- what `STEP` does otherwise. They are no typed opcodes.
+export const BACK: any = back("Jmp", "BACK", false)
+
+export const BACK_IF: any = back("JmpIf", "BACK_IF", true)
+
+export const BACK_IF_NOT: any = back("JmpIfNot", "BACK_IF_NOT", true)
+
+--- What the stitcher takes for today's `Len`, value slot `a` holding the length of what
+--- is in `b`: the code reads a string's itself, and does what `STEP` does for the rest.
+export const LENGTH: any = {
+    name = "Len",
+    constant = "LENGTH",
+    flow = "next",
+    fields = {{offset = 1, class = "v", mode = "def"}, {offset = 2, class = "v", mode = "use"}},
+    allocates = true,
+    suspends = true,
+    role = "plain"
+}
+
 --- Whether `opcode` stores a raw word into an object that may be collected, whose
 --- value slot is `a`: such a store has no barrier to mark a snapshot card.
 export function storesRaw(opcode: any): boolean

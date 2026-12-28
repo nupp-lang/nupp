@@ -95,6 +95,7 @@ const CONSTANTS: {
         VM_MODULES .. "heap",
         "HEAP",
         "KIND_CELL",
+        "KIND_STR",
         "CLASS_LARGE",
         "CLASS_STACKED",
         "LARGE_PREFIX",
@@ -109,7 +110,7 @@ const CONSTANTS: {
 const RECORDS: {
     {string}
 } = {
-    {"frames", "Frame", "previous", "code", "values", "integers", "floats"},
+    {"frames", "Frame", "previous", "functionId", "code", "values", "integers", "floats"},
     {"frames", "State", "active"},
     {"frames", "RootControl", "value"},
     {"guestcatalog", "Descriptor", "version", "records", "ownerCount", "moduleCount", "frameDepth", "instanceBound"},
@@ -132,8 +133,22 @@ const RECORDS: {
         "helper",
         "helperBytes"
     },
-    {"guestscope", "Services", "storage", "pool", "poolbytes", "allocationSites"},
-    {"heap", "Header", "sizeClass"},
+    {
+        "guestscope",
+        "Services",
+        "heap",
+        "storage",
+        "pool",
+        "poolbytes",
+        "allocationSites",
+        "finalframe",
+        "stitched",
+        "breakpointcount",
+        "profiling"
+    },
+    {"heap", "Header", "sizeClass", "auxLen"},
+    {"heap", "Heap", "pending", "pendinghead"},
+    {"heap", "Words", "count"},
     {"heap", "ChunkHeader", "cards"},
     {"servicescope", "ServiceScope", "error"},
     {"instances", "World"}

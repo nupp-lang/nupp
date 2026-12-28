@@ -4,9 +4,10 @@ its 16-byte instructions, where the runtime has them. Typed instructions
 interleave with today's there, and stitched code has the interpreter's handler run
 one that is not typed (`STEP`). Those that mean the same as a typed one are the
 exception (`TODAYS`), and so are forward jumps, `Jmp` as `JMP`; one that tests what
-a typed comparison left is stitched as the comparison that jumps. The runtime
-makes a jump back, since that is where it stops a cancelled program and runs
-finalizers, and a typed call, since that is where the function it calls is
+a typed comparison left is stitched as the comparison that jumps. A jump back is
+where the runtime stops a cancelled program and runs finalizers, so the code looks
+whether there is any of that to do before it jumps (`variants.BACK`). The runtime
+makes a typed call, since that is where the function it calls is
 stitched (nupp.runtime.core.stitching).
 ]]
 
@@ -45,6 +46,7 @@ for _, name in ipairs({
     "BNOT",
     "EXACT_INTEGER_CHAIN",
     "LANDED",
+    "STORAGE_LOAD",
     "STRING_BYTE",
     "STRING_SUB",
     "TYPE"
@@ -53,9 +55,13 @@ for _, name in ipairs({
 end
 
 const CONSTANT: integer = bytecode.describe("K").id as integer
+const LENGTH: integer = bytecode.describe("Len").id as integer
 const JMP: integer = bytecode.describe("Jmp").id as integer
 const JMP_IF: integer = bytecode.describe("JmpIf").id as integer
 const JMP_IF_NOT: integer = bytecode.describe("JmpIfNot").id as integer
+
+-- What today's jumps are when they go back.
+const BACK: {[integer]: any} = {[JMP] = variants.BACK, [JMP_IF] = variants.BACK_IF, [JMP_IF_NOT] = variants.BACK_IF_NOT}
 
 -- Today's instructions with a typed one of the same operands and meaning. `Nil` reads
 -- as `KV`'s nil, since the bytes it does not use are zero.
@@ -214,8 +220,12 @@ export function read(
             opcode = byName[TODAYS[number] as string]
         elseif (number == JMP_IF or number == JMP_IF_NOT) and onward > index then
             opcode = byName[number == JMP_IF and "JT.V" or "JF.V"]
+        elseif BACK[number] ~= nil then
+            opcode = BACK[number]
         elseif number == CONSTANT then
             opcode = variants.CONSTANT
+        elseif number == LENGTH then
+            opcode = variants.LENGTH
         elseif number == LIBRARY_CALL and DIRECT[signed(low)] then
             opcode = variants.LIBRARY
         elseif opcode == byName.CALLT then
