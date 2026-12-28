@@ -126,10 +126,11 @@ take keys out, and stops the program when it adds one. Any key type
 that satisfies `Hash` works, and `NaN` is refused where it is inserted. The
 operators `Set` has today keep their meaning.
 
-Lists of numbers and booleans keep them unboxed, so a collection reads none of
-a map's keys and values of those types. It still reads the table of places,
-except where the keys count up from 1. An index written in Nupp would not be
-read either, but it finds a key two to three times slower.
+Lists of numbers and booleans keep them unboxed, and so does the index that
+says where each such key is, a packed list of integers that two library calls
+read and make (`keyindex.nupp`). So a collection reads nothing of a map of
+numbers but its record. Any other key is found through a table, which a
+collection does read.
 
 ### Until the flip
 
@@ -257,7 +258,7 @@ graph TD
       - Door: one-way: edition 2 programs that name `table.Array` stop compiling.
       - `Columns<T>` shares the indexing and iteration interfaces, the tests of `table.Array`'s columnar layout pass on it, and `table.Array` in edition 2 is an error that names the replacement for its layout.
 - [ ] `values-maps` Give maps and sets types of their own (**PHASE**)
-  - [ ] `values-map-hash` Build hashed maps and sets (R4)
+  - [x] `values-map-hash` Build hashed maps and sets (R4)
     - Door: one-way: `Map`, `Set`, `HashMap` and `HashSet` become root names of edition 2.
     - `HashMap` and `HashSet` are Nupp code over the method protocol, keep insertion order across removal and growth, give `nil` for a missing key, refuse `NaN`, and iterate in the same order after a snapshot is restored.
     - Their storage is arrays, so a full collection never reads a map or set of scalars, counted by `gcstats`.

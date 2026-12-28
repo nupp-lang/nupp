@@ -2,23 +2,30 @@
 The entries of edition 2's `HashMap` and `HashSet`, in the order their keys were added
 (specs/todo/language/edition-two-types.md#maps-and-sets).
 
-They are lists side by side, and a table that says where a key's entry is. Taking an
-entry out leaves a gap, which a later addition closes once gaps outnumber entries. A
-key whose type has a `__hash` method is found by that hash and `==`; every other key is
-one a table compares as `==` does.
+They are lists side by side. Taking an entry out leaves a gap, which a later addition
+closes once gaps outnumber entries. A number or boolean is found by an index, itself a
+list of integers (nupp.runtime.core.keyindex), a key whose type has a `__hash` method by
+that hash and `==`, and every other key by a table, which compares it as `==` does.
 
 A list of numbers or booleans keeps them unboxed in one block, which a collection never
-reads. It does read the table, unless its keys are 1, 2, 3 and so on in that order.
+reads, so of a map of numbers it reads only this record.
 ]]
 
 const protocol = require("nupp.protocol")
 const methods = require("nupp.runtime.protocol")
+const hostcalls = require("nupp.runtime.hostcalls")
 
 -- The bits of a hash a table's integer key holds exactly as a float.
 const HASH_BITS: uint64 = 0x1fffffffffffffULL
 
 -- The fewest gaps worth closing up.
 const FEWEST_GAPS = 16
+
+-- The most entries looked through one by one, with no index.
+const MOST_UNINDEXED = 8
+
+-- What a slot of the index holds whose key was taken out.
+const REMOVED = -1
 
 --- The entries, in the order their keys were added.
 export record Slots
@@ -29,16 +36,20 @@ export record Slots
     used: integer
     count: integer
 
-    -- Where the entry of a key is, by the key, or for one with a `__hash` method the
-    -- entries of every key of that hash.
+    -- Where the entries of numbers and booleans are: a power of two of slots, or none
+    -- while there are few entries. And how many such keys were added since it was made.
+    index: {integer}
+    scalars: integer
+
+    -- Where the entry of any other key is, by the key, or for one with a `__hash`
+    -- method the entries of every key of that hash.
     places: {[any]: integer}
     chains: {[integer]: {integer}}
 end
 
 --- Entries with no key.
 export function empty(): Slots
-    -- As a list of integers, it keeps the places of the keys 1, 2, 3 unboxed.
-    local places: {integer} = {}
+    local index: {integer} = {}
     local live: {boolean} = {}
 
     return Slots(
@@ -47,7 +58,9 @@ export function empty(): Slots
         live = live,
         used = 0,
         count = 0,
-        places = places as any as {[any]: integer},
+        index = index,
+        scalars = 0,
+        places = {},
         chains = {}
     )
 end
@@ -72,10 +85,35 @@ local function listFor(first: any): {any}
     return {}
 end
 
+-- Whether the index holds `key`, not a table.
+local function indexed(key: any): boolean
+    local kind = type(key)
+
+    return kind == "number" or kind == "boolean"
+end
+
+-- Makes a new index of the entries, with room for as many again.
+local function reindex(slots: Slots): nil
+    local count = slots.scalars
+    if slots.count < slots.used then
+        count = 0
+        for at = 1, slots.used do
+            if slots.live[at] and indexed(slots.keys[at]) then
+                count = count + 1
+            end
+        end
+    end
+    local size = 16
+    while size < count * 2 do
+        size = size * 2
+    end
+    slots.index = hostcalls.keyindex(slots.keys, slots.live, size)
+    slots.scalars = count
+end
+
 -- The entries of the keys that hash as `key` does, or nil for a key the table compares.
 local function chainOf(slots: Slots, key: any): {integer}?
-    local kind = type(key)
-    if kind == "string" or kind == "number" or key == nil or methods.methodOf(key, "__hash") == nil then
+    if type(key) == "string" or key == nil or methods.methodOf(key, "__hash") == nil then
         return nil
     end
     local hash = math.tointeger(tonumber(protocol.hash(key) & HASH_BITS)) as integer
@@ -90,6 +128,19 @@ end
 
 --- Where the entry of `key` is, or nil when there is none.
 export function place(slots: Slots, key: any): integer?
+    if indexed(key) then
+        if slots.scalars == 0 then
+            return nil
+        end
+        local at = hostcalls.keyplace(slots.index, slots.keys, key)
+        if at <= 0 then
+            return nil
+        elseif #slots.index > 0 then
+            return slots.index[at]
+        end
+
+        return slots.live[at] and at or nil
+    end
     local chain = chainOf(slots, key)
     if chain == nil then
         if key == nil then
@@ -115,6 +166,26 @@ local function append(slots: Slots, key: any, value: any): nil
     end
     slots.keys[at], slots.values[at], slots.live[at] = key, value, true
     slots.used, slots.count = at, slots.count + 1
+    local scalar = indexed(key)
+    if scalar then
+        slots.scalars = slots.scalars + 1
+    end
+    local size = #slots.index
+    if size == 0 then
+        if at > MOST_UNINDEXED and slots.scalars > 0 then
+            reindex(slots)
+        end
+    elseif scalar then
+        if slots.scalars * 4 > size * 3 then
+            reindex(slots)
+        else
+            local free: integer = hostcalls.keyplace(slots.index, slots.keys, key)
+            slots.index[0 - free] = at
+        end
+    end
+    if scalar then
+        return
+    end
     local chain = chainOf(slots, key)
     if chain == nil then
         slots.places[key] = at
@@ -127,6 +198,7 @@ end
 local function become(slots: Slots, from: Slots): nil
     slots.keys, slots.values, slots.live = from.keys, from.values, from.live
     slots.used, slots.count = from.used, from.count
+    slots.index, slots.scalars = from.index, from.scalars
     slots.places, slots.chains = from.places, from.chains
 end
 
@@ -162,6 +234,24 @@ export function put(slots: Slots, key: any, value: any, what: string): nil
     append(slots, key, value)
 end
 
+-- Takes the entry at `at` of `key`, which the index doesn't hold, from where it is
+-- found.
+local function forget(slots: Slots, key: any, at: integer): nil
+    local chain = chainOf(slots, key)
+    if chain == nil then
+        slots.places[key] = nil
+
+        return
+    end
+    for position, entry in ipairs(chain) do
+        if entry == at then
+            table.remove(chain, position)
+
+            return
+        end
+    end
+end
+
 --- Takes the entry of `key` out and answers its value.
 export function take(slots: Slots, key: any): any
     local at = place(slots, key)
@@ -169,16 +259,10 @@ export function take(slots: Slots, key: any): any
         return nil
     end
     local value = slots.values[at]
-    local chain = chainOf(slots, key)
-    if chain == nil then
-        slots.places[key] = nil
-    else
-        for position, entry in ipairs(chain) do
-            if entry == at then
-                table.remove(chain, position)
-                break
-            end
-        end
+    if not indexed(key) then
+        forget(slots, key, at)
+    elseif #slots.index > 0 then
+        slots.index[hostcalls.keyplace(slots.index, slots.keys, key)] = REMOVED
     end
     if type(value) ~= "number" then
         -- A number stays, so that a list of them does.

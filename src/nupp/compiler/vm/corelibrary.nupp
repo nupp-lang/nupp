@@ -289,6 +289,10 @@ local subjectrows: {Subject} = {
             -- and an index the list doesn't reach raises.
             {name = "LIST_ELEMENT", id = 283, min = 2, max = 2, borrows = true},
             {name = "LIST_STORE", id = 284, min = 3, max = 3},
+            -- Where an edition 2 map or set has a key by its index: keyplace(index,
+            -- keys, key), and keyindex(keys, live, slots), a new index (keyindex.nupp).
+            {name = "KEY_PLACE", id = 290, call = "hostcalls.keyplace", min = 3, max = 3, borrows = true},
+            {name = "KEY_INDEX", id = 291, call = "hostcalls.keyindex", min = 3, max = 3, borrows = true},
             {name = "TABLE_NEWSET", id = 210},
             {name = "SET_BITWISE", id = 212, meta = true},
             {name = "TABLE_SETUNION", id = 213, call = "table.setunion", min = 2, max = 2, meta = true},
