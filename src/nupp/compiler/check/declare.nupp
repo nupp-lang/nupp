@@ -2123,8 +2123,11 @@ export function install(
                 local item = T.pack({element, T.literal(true, T.boolean)})
                 local results = T.packUnion({item, T.pack({T.nil_})})
                 local step = T.funcWith(T.func({T.any, T.any}, {}) as T.Func, {retPack = results})
-                n.metamethods.__contains = T.func({selfBinder, element}, {T.boolean})
-                n.metamethods.__pairs = T.func({selfBinder}, {step, T.any, T.any})
+                local contains = T.func({selfBinder, element}, {T.boolean}) as T.Func
+                local pairsOf = T.func({selfBinder}, {step, T.any, T.any}) as T.Func
+                -- The names mark the receiver, which a set's own method replaces.
+                n.metamethods.__contains = T.funcWith(contains, {paramNames = {"self", "element"}})
+                n.metamethods.__pairs = T.funcWith(pairsOf, {paramNames = {"self"}})
             end
             if n.declKind == "interface" and F.RecordDecl.sealedTok(view, stat) then
                 n.sealedModule = n.moduleName or c.filename
@@ -3306,7 +3309,9 @@ export function install(
                         local signatures = inlineSignatures[name]
                         setOwned[name] = true
                         if n.metamethods[name] == nil and signatures and #signatures == 1 then
-                            n.metamethods[name] = signatures[1]
+                            n.metamethods[
+                                name
+                            ] = protocolmethods.received(signatures[1] as any, generics.ownInstance(n))
                         end
                     end
                 end

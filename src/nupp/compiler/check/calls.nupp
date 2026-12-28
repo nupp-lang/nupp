@@ -17,10 +17,10 @@ local builtinExtensions = require("nupp.compiler.builtinextensions")
 local relations = require("nupp.compiler.types.relations")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local generics = require("nupp.compiler.types.generics")
-local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
+local structvalues = require("nupp.compiler.check.structvalues")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local F = require("nupp.compiler.syntax.syntaxfields")
 
@@ -822,11 +822,11 @@ export function install(c: state.Checker): Ops
                 and owner.fieldDefs
                 and owner.fieldDefs[name]
             then
-                ft = fixedWidth.loaded(ft)
+                ft = c.fixedWidth.loaded(ft)
             end
             local element = owner and indexedViews.spanElement(owner) or nil
             if element and name == "get" then
-                ft = T.withFirstResult(ft, fixedWidth.loaded(element))
+                ft = T.withFirstResult(ft, c.fixedWidth.loaded(element))
             end
             return ft, entry.definition, entry.definitions
         end
@@ -2004,7 +2004,7 @@ export function install(c: state.Checker): Ops
                 elseif F.NamedArg.is(c.view, arg) then
                     local fname = F.NamedArg.name(c.view, arg) and F.NamedArg.name(c.view, arg).text or nil
                     namedStarted = true
-                    if not isRecord then
+                    if not isRecord and c.edition ~= 2 then
                         -- A struct is its C layout, and the ctype takes its values in
                         -- the order that layout has. Naming them would read as though
                         -- the order were the program's to choose.
@@ -3122,6 +3122,9 @@ export function install(c: state.Checker): Ops
                 and parameterTail.kind == "homogeneous"
                 and (parameterTail.mode or (varargType == T.any and "plain" or nil))
                 or (not tailSlot and (paramModes[j] or "plain") or nil)
+            if argNodes[j] ~= nil and not syntaxview.isToken(argNodes[j]) then
+                structvalues.pass(argNodes[j], mode, tailSlot and varargType or params[j], node.cdefCall == true)
+            end
             local actualForCheck = ats[j]
             local preservationResult = preservedByParam[j]
             if preservationResult then

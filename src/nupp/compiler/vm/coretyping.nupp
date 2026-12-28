@@ -38,8 +38,10 @@ local provednumbers = require("nupp.compiler.vm.provednumbers")
 -- The library calls arithmetic on operands not known to be numbers makes.
 const DIVIDE = 6
 const FLOOR_DIVIDE = 7
+-- Edition 2's `+`, `-` and `*` of two int64s, which are the typed operations that
+-- trap on overflow.
+const CHECKED: {[integer]: string} = {[280] = "ADD.I64", [281] = "SUB.I64", [282] = "MUL.I64"}
 const UNM = 33
-
 -- The typed form of each bitwise library call. None traps, so what wraps in untyped
 -- code answers the same here.
 const BITWISE: {
@@ -121,6 +123,8 @@ export function rule(op: string, args: {integer}, classes: {string?}): (string?,
                 return "DIV.F64", "f", x == "i" or y == "i"
             elseif id == FLOOR_DIVIDE and count == 2 and x == "i" and y == "i" then
                 return "IDIV.I64", "i", false
+            elseif CHECKED[id] ~= nil and count == 2 and x == "i" and y == "i" then
+                return CHECKED[id], "i", false
             elseif id == UNM and count == 1 and x ~= nil then
                 return x == "i" and "NEG.I64" or "NEG.F64", x, false
             elseif id == U32_POPCOUNT and count == 1 and x == "i" then
@@ -138,6 +142,9 @@ end
 
 -- The library calls whose operands `rule` may type.
 const ARITHMETIC_CALLS: {[integer]: boolean} = {[DIVIDE] = true, [FLOOR_DIVIDE] = true, [UNM] = true}
+for id in pairs(CHECKED) do
+    ARITHMETIC_CALLS[id] = true
+end
 for id in pairs(BITWISE) do
     ARITHMETIC_CALLS[id] = true
 end
@@ -675,13 +682,14 @@ export function classes(
                             end
                             operandClasses[index] = held
                         end
-                        -- `//` and negation have no form that wraps.
+                        -- `//`, negation and edition 2's arithmetic have no form that
+                        -- wraps.
                         if wrapped and op == "LibCall" then
                             local id = corelibrary.split(args[1])
                             if id ~= DIVIDE and BITWISE[id] == nil then
                                 operandClasses = {}
                             end
-                            if id == FLOOR_DIVIDE or id == UNM or BITWISE[id] ~= nil then
+                            if id == FLOOR_DIVIDE or id == UNM or BITWISE[id] ~= nil or CHECKED[id] ~= nil then
                                 loosen(dst as integer)
                             end
                         end

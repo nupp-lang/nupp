@@ -19,6 +19,7 @@ local apiidentity = require("nupp.compiler.apiidentity")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local T = require("nupp.compiler.types")
 local editiontypes = require("nupp.compiler.check.editiontypes")
+local editioncollections = require("nupp.compiler.check.editioncollections")
 local borrowResults = require("nupp.compiler.check.borrowresults")
 local typeEqualities = require("nupp.compiler.check.typeequalities")
 local generics = require("nupp.compiler.types.generics")
@@ -1582,6 +1583,12 @@ export function install(c: state.Checker): nil
             end
             if not t then
                 t, def = c.lookupType(name)
+            end
+            if editioncollections.yields(c, name, t) then
+                local collection, declared = editioncollections.named(c, name)
+                if collection then
+                    t, def = collection, declared
+                end
             end
             c.markToken(base, def, t, def and def.kind or "type")
             if t and not compilerOnlyAliasAvailable(def, node, name) then

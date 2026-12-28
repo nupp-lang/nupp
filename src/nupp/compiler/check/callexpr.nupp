@@ -108,6 +108,7 @@ local specializeReceiver = generics.specializeReceiver
 
 local editionindex = require("nupp.compiler.check.editionindex")
 local editionutf8 = require("nupp.compiler.check.editionutf8")
+local editionwidths = require("nupp.compiler.check.editionwidths")
 local COMPILER_SURFACES = require("nupp.compiler.check.surfaces").COMPILER_SURFACES
 local RECEIVER_INTRINSICS = require("nupp.compiler.check.receiverintrinsics")
 
@@ -522,6 +523,11 @@ export function install(c: state.Checker): state.ExprHandlers
     handlers.call = function(node: cst.Call | cst.SafeCall): Type
         local compilerCall = compilercalls.redirect(c, node)
         if c.edition == 2 then
+            -- `i8(x)` converts, and is written as the calls that do.
+            local converted = editionwidths.call(c, node as any)
+            if converted then
+                return converted
+            end
             -- A library position is 1-based; edition 2's are shifted or refused.
             editionindex.rewriteCall(c, node)
             -- A string made from bytes, a file or C is checked where it is made.

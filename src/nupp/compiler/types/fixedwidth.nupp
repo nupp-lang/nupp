@@ -1,8 +1,9 @@
 --[[
 The fixed-width vocabulary has two roles that must not be conflated.
 
-`float`, `int32`, and `uint32` are unboxed value refinements. The narrower
-integer names describe physical storage only. This module owns that division,
+`float`, `int32`, and `uint32` are unboxed value refinements. In edition 1 the
+narrower integer names describe physical storage only; in edition 2 every width
+is a value (`nupp.compiler.check.editionwidths`). This module owns that division,
 the projection from a storage load to a value type, and the literal membership
 test used by the checker. It deliberately owns no flow state: establishment is
 a fact about one expression or binding, recorded by the checking run.
@@ -33,6 +34,15 @@ end
 
 export function isStorageOnly(t: T.Type?): boolean
     return t ~= nil and STORAGE_ONLY[T.unwrapOwnership(t).tag] == true
+end
+
+--- Every type `isTracked` answers for.
+export const TRACKED: {T.Type} = {T.int8, T.int16, T.int32, T.uint8, T.uint16, T.uint32, T.float32}
+
+--- Whether a value of type `t` carries the fact that it is in its width's range:
+--- the value refinements, and the widths that are values only in edition 2.
+export function isTracked(t: T.Type?): boolean
+    return isValue(t) or isStorageOnly(t)
 end
 
 --- The tags `fixed.storageOnlyValue` looks inside.
@@ -158,7 +168,7 @@ export function requiresTrust(t: T.Type?, seen: {[string]: boolean}?): boolean
     seen[raw.id] = true
     for _, name in ipairs(raw.fieldOrder or {}) do
         local field = raw.byname and raw.byname[name] or nil
-        if isValue(field) or requiresTrust(field, seen) then
+        if isTracked(field) or requiresTrust(field, seen) then
             return true
         end
     end

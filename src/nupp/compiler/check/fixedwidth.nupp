@@ -12,6 +12,7 @@ local relations = require("nupp.compiler.types.relations")
 local fixed = require("nupp.compiler.types.fixedwidth")
 local state = require("nupp.compiler.check.state")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local editionwidths = require("nupp.compiler.check.editionwidths")
 local F = require("nupp.compiler.syntax.syntaxfields")
 
 local isA = relations.isA
@@ -27,6 +28,7 @@ local type Ops = {
     copyBinding: function(node: any, entry: state.Binding?),
     established: function(node: any, target: T.Type): boolean,
     fits: function(source: T.Type, target: T.Type, node: any, physical: boolean?): (boolean, string?, boolean),
+    loaded: function(storage: T.Type): T.Type,
     storageOnly: function(node: any, t: T.Type, context: string)
 }
 
@@ -52,11 +54,16 @@ export function install(c: state.Checker): Ops
                 facts[target.tag] = true
             end
         end
+        if c.edition == 2 and math.type(value) == "integer" then
+            for _, target in ipairs({T.int8, T.int16, T.uint8, T.uint16}) do
+                facts[target.tag] = fixed.physicalLiteralFits(value, target) or nil
+            end
+        end
         node.fixedWidthEstablished = next(facts) and facts or nil
     end
 
     ops.mark = function(node, t)
-        if node and fixed.isValue(t) then
+        if node and fixed.isTracked(t) then
             node.fixedWidthEstablished = {[T.unwrapOwnership(t).tag] = true}
         end
     end
@@ -67,12 +74,22 @@ export function install(c: state.Checker): Ops
     --- it holds a `uint32`. That is what lets an `int32` accumulator take a
     --- byte read as the signed wrapping add.
     ops.markLoaded = function(node, storage)
-        local loaded = fixed.loaded(storage)
+        local loaded = ops.loaded(storage)
         ops.mark(node, loaded)
         local raw = T.unwrapOwnership(storage)
         if node and node.fixedWidthEstablished and (raw.tag == "uint8" or raw.tag == "uint16") then
             node.fixedWidthEstablished.int32 = true
         end
+    end
+
+    --- The type a read of physical storage of type `storage` gives: its own in
+    --- edition 2, where every width is a value.
+    ops.loaded = function(storage)
+        if c.edition == 2 then
+            return T.unwrapOwnership(storage)
+        end
+
+        return fixed.loaded(storage)
     end
 
     ops.trust = function(node, t)
@@ -138,7 +155,7 @@ export function install(c: state.Checker): Ops
     end
 
     ops.established = function(node, target)
-        if not fixed.isValue(target) then
+        if not fixed.isTracked(target) then
             return true
         end
         local tag = T.unwrapOwnership(target).tag
@@ -150,7 +167,9 @@ export function install(c: state.Checker): Ops
 
     local function conversionFor(source, target): string?
         local tag = T.unwrapOwnership(target).tag
-        if tag == "float32" then
+        if c.edition == 2 then
+            return editionwidths.conversionName(target)
+        elseif tag == "float32" then
             return fixed.conversionPath(target)
         elseif tag == "int32" or tag == "uint32" then
             local raw = T.unwrapOwnership(source)
@@ -165,7 +184,7 @@ export function install(c: state.Checker): Ops
     end
 
     local function fixes(node, source, target, conversion)
-        local out = conversion and c.edits.refinementFix(node, target) or {}
+        local out = conversion and c.edits.refinementFix(node, conversion as string) or {}
         local typeNode = node and node.fixedWidthTargetTypeNode or nil
         local widened = fixed.widenedName(target)
         if widened == "integer" and not isA(source, T.integer) then
@@ -186,6 +205,12 @@ export function install(c: state.Checker): Ops
         local built = protocolrewrite.literal(c, node, target)
         if built ~= nil then
             return built, nil, not built
+        end
+        if c.edition == 2 then
+            local fits, problem, reported = editionwidths.fits(c, source, target, node)
+            if fits ~= nil then
+                return fits, problem, reported
+            end
         end
         if physical then
             -- A Lua string converts to `const char *` for the length of a call. A
@@ -280,7 +305,7 @@ export function install(c: state.Checker): Ops
             )
             return false, nil, true
         end
-        if not fixed.isValue(target) then
+        if not fixed.isValue(target) and not (c.edition == 2 and fixed.isTracked(target)) then
             return ok, why, false
         end
         if ok and ops.established(node, target) and not (node and node.fixedWidthUntrusted == true) then
@@ -309,7 +334,7 @@ export function install(c: state.Checker): Ops
     end
 
     ops.storageOnly = function(node, t, context)
-        local found = fixed.storageOnlyValue(t)
+        local found = c.edition ~= 2 and fixed.storageOnlyValue(t) or nil
         if not found then
             return
         end

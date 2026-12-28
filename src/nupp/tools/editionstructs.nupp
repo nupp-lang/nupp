@@ -1,0 +1,87 @@
+--[[
+What `nupp migrate --edition 2` says about structs.
+
+Edition 1 holds a struct by reference and edition 2 copies it at each binding,
+argument, return and store, so a program that changes one side and reads the other
+means something else, with no error. This pass finds those sites from the checker's
+types and edition 2's own rule for where a copy goes
+(`nupp.compiler.check.structvalues`). It rewrites none of them, since only a person
+knows whether the two sides were meant to be one struct.
+
+A binding, an argument or a store is flagged when either side is written after it: a
+field assigned, a method called that writes its receiver, or an `exclusive` argument.
+A write in the same loop or in another function counts as after. A function that
+writes a struct it takes, or returns one that outlives the call, is flagged where it
+does so, since its callers may be in other files.
+]]
+
+local syntaxview = require("nupp.compiler.syntax.syntaxview")
+local structvalues = require("nupp.compiler.check.structvalues")
+local structwrites = require("nupp.compiler.check.structwrites")
+
+--- The rule each site is flagged under.
+export const RULE = "struct"
+
+--- Reports the source a flagged site stands at, its rule and its reason.
+export type Report = function(any, string, string): nil
+
+-- Why a site of each kind is flagged, by what gives the struct its new place.
+const REASONS: {
+    binding: string,
+    argument: string,
+    store: string
+} = {
+    binding = "`%s` is copied here in edition 2, and one of the two is changed afterward",
+    argument = "`%s` is copied for the call in edition 2, and one of the two is changed afterward",
+    store = "`%s` is copied when it is stored in edition 2, and one of the two is changed afterward"
+}
+
+--- Flags through `report` each site of `parsed`, checked as edition 1, that edition 2
+--- gives another meaning. `textOf` answers a node's source.
+export function flag(parsed: any, textOf: function(any): string, report: Report): nil
+    local facts = structwrites.read(parsed.root)
+    structvalues.each(syntaxview.begin(parsed), parsed.root, function(node: any, use: structvalues.Use): nil
+        local source = facts.placeOf(node)
+        if source == nil then
+            return
+        elseif use == "return" then
+            local declared = facts.declared(node)
+            local ownLocal = node.kind == "name"
+                and declared ~= nil
+                and not declared.parameter
+                and declared.holder == facts.holder(node)
+            if not ownLocal then
+                report(
+                    node,
+                    RULE,
+                    (
+                        "a caller gets a copy of `%s` in edition 2, so one that changes the result no longer changes it"
+                    ):format(textOf(node))
+                )
+            end
+            return
+        end
+        local param = use == "argument" and facts.parameter(node) or nil
+        if facts.after(source, node)
+            or facts.after(facts.destination(node), node)
+            or param and param.name and facts.ever(facts.nameOf(param.name))
+        then
+            local reason = use == "argument" and REASONS.argument or use == "store" and REASONS.store or REASONS.binding
+            report(node, RULE, reason:format(textOf(node)))
+        end
+    end)
+
+    for _, node in ipairs(facts.nodes) do
+        if node.kind == "param" and node.name and node.name.definition and not node.modeTok then
+            if facts.ever(facts.nameOf(node.name)) then
+                report(
+                    node,
+                    RULE,
+                    (
+                        "the function changes `%s`, which is a copy of the caller's struct in edition 2; mark it `exclusive` to change the caller's"
+                    ):format(node.name.text)
+                )
+            end
+        end
+    end
+end

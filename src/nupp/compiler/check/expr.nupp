@@ -1941,7 +1941,7 @@ export function install(c: state.Checker): nil
                     rets = retPack.head
                     for index, result in ipairs(rets) do
                         syntaxview.read(c.view, node, "expr").fixedWidthResultIndex = index
-                        if fixedWidth.isValue(result)
+                        if fixedWidth.isTracked(result)
                             and not c.fixedWidth.established(syntaxview.read(c.view, node, "expr"), result)
                         then
                             node.fixedWidthCallableUntrusted = true
@@ -2442,6 +2442,8 @@ export function install(c: state.Checker): nil
         if called then
             markCallMutation(node)
         end
+        -- A call that computes in a narrow width gives a value of it.
+        inferred = (node as any).widthResult or inferred;
         (node as any).inferredType = inferred
         local constant: any = node
         if c.edition == 2
@@ -2479,7 +2481,7 @@ export function install(c: state.Checker): nil
             node.automaticOwnerMoves = nil
         end
         local first = recordInferredValue(node, inferExpr(node))
-        if fixedWidth.isValue(first) and not node.fixedWidthUntrustedResult then
+        if fixedWidth.isTracked(first) and not node.fixedWidthUntrustedResult then
             c.fixedWidth.mark(node, first)
         end
         if not node.fixedWidthUntrustedResult then
@@ -2490,12 +2492,12 @@ export function install(c: state.Checker): nil
         -- nothing, as an unresolvable method, an intrinsic or a resolved `require` can,
         -- and without a pack of their own the reader would take whichever call ran last
         -- while the arguments were inferred, which is one of this call's own arguments.
-        node.valuePack = node.valuePack or T.pack({first})
+        node.valuePack = not (node as any).widthResult and node.valuePack or T.pack({first})
         for index, result in ipairs(node.valuePack.head or {}) do
             for _, root in ipairs(c.own.capabilityFacts(node, index, false).roots or {}) do
                 retainInputs(node, c.own.inputDependenciesOf(root), index)
             end
-            if fixedWidth.isValue(result) and not node.fixedWidthUntrustedResult then
+            if fixedWidth.isTracked(result) and not node.fixedWidthUntrustedResult then
                 node.fixedWidthResultEstablished = node.fixedWidthResultEstablished or {}
                 node.fixedWidthResultEstablished[index] = {[T.unwrapOwnership(result).tag] = true}
             end
