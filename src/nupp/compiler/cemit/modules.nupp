@@ -447,7 +447,7 @@ export function dispatch(state: any): {string}
     lines[#lines + 1] = ""
     lines[#lines + 1] = "const nupp_handler nupp_dispatch[256] = {"
     for index = 1, 256 do
-        lines[#lines + 1] = "    " .. cnames[state.dispatch[index] as string] .. ","
+        lines[#lines + 1] = "    " .. (cnames[state.dispatch[index] as string] as string) .. ","
     end
     lines[#lines + 1] = "};"
 
