@@ -3,8 +3,9 @@
 # there is one. A new opcode appends a line.
 format 1 sealed 0 digest -
 # Today's step function's opcodes (nupp.compiler.vm.corebytecode), which share
-# the dispatch table until the old route is deleted.
-reserved 0-11 32 36 50 56 58-60 86 88 100-104 244-255
+# the dispatch table until the old route is deleted, and 83 to 97, which the span
+# instructions had.
+reserved 0-11 32 36 50 56 58-60 83-97 100-104 244-255
 ENTER
 MOV.I
 MOV.F
@@ -69,19 +70,6 @@ STOREF.F64.REGION
 STOREF.V.REGION
 STOREF.I64.OWNED
 STOREF.F64.OWNED
-SPANLEN
-SPANGET.I64.BOUNDS
-SPANGET.F64.BOUNDS
-SPANGET.V.BOUNDS
-SPANSET.I64.BOUNDS
-SPANSET.F64.BOUNDS
-SPANSET.V.BOUNDS
-SPANGET.I64.CITED
-SPANGET.F64.CITED
-SPANGET.V.CITED
-SPANSET.I64.CITED
-SPANSET.F64.CITED
-SPANSET.V.CITED
 NEW.FRAME
 NEW.REGION
 NEW.OWNED

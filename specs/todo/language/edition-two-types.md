@@ -103,8 +103,9 @@ compiled tiers already handle them, so the array adds only its bounds, its
 0-based index and its count of elements that may be `nil`. A literal makes the
 list with its elements' type and hands it over. The typed code reads and
 writes the list with `LISTGET` and `LISTSET` once `Array`'s index methods are
-written in place. `SPANLEN`, `SPANGET` and `SPANSET` are left for a block that
-isn't a list, which structs stored inline need.
+written in place. An array of structs keeps their bytes side by side in the
+storage a C array has, whose own calls read and write it, so `SPANLEN`,
+`SPANGET` and `SPANSET`, which nothing emitted, are deleted.
 
 A loop over an array counts the indexes it has when the loop starts.
 

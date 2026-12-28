@@ -152,7 +152,6 @@ plus `control` for moves, constants, jumps and returns:
 | `convert.nupp` | Width and integer-float conversions |
 | `vector.nupp` | Vector arithmetic, loads, shuffles, masks and reductions |
 | `field.nupp` | Field loads and stores by storage class |
-| `element.nupp` | Span element access with a bounds check or a fact citation |
 | `list.nupp` | `LISTLEN`, `LISTGET.*` and `LISTSET.*`, a list's length and elements |
 | `call.nupp` | `CALL`, `CALLI`, `CALLF`, `CALLIMPORT`, `CALLC` |
 | `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.HELD`, `NEW.OWNED`, `NEW.GC`, `NEWTABLE.*`, `NEWCLOSURE.FRAME`, `NEWCELL.FRAME` |
