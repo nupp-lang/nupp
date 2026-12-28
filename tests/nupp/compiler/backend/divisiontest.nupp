@@ -1,0 +1,168 @@
+-- Division by a constant without a divide instruction
+-- (nupp.compiler.backend.division): what the operations it writes give, worked out
+-- here, is what the division gives.
+
+const division = require("nupp.compiler.backend.division")
+const ir = require("nupp.compiler.backend.ir")
+
+local function lessUnsigned(a: integer, b: integer): boolean
+    return a ~ math.mininteger < b ~ math.mininteger
+end
+
+-- Unsigned `a // b`, by halves.
+local function divide(a: integer, b: integer): integer
+    if b < 0 then
+        return lessUnsigned(a, b) and 0 or 1
+    end
+    local quotient = (a >> 1) // b << 1
+
+    return lessUnsigned(a - quotient * b, b) and quotient or quotient + 1
+end
+
+-- The high word of an unsigned product, from the halves of each word.
+local function high(a: integer, b: integer): integer
+    const LOW = 0xffffffff
+    local lows = (a & LOW) * (b & LOW)
+    local first = (a >> 32) * (b & LOW) + (lows >> 32)
+    local second = (a & LOW) * (b >> 32) + (first & LOW)
+
+    return (a >> 32) * (b >> 32) + (first >> 32) + (second >> 32)
+end
+
+local function arithmeticShift(a: integer, by: integer): integer
+    return a >= 0 and a >> by or ~(~a >> by)
+end
+
+-- What `op` gives, or an error for one a division may not use.
+local function run(op: integer, a: integer, b: integer): integer
+    if op == ir.OP_IADD then
+        return a + b
+    elseif op == ir.OP_ISUB then
+        return a - b
+    elseif op == ir.OP_IMUL then
+        return a * b
+    elseif op == ir.OP_BAND then
+        return a & b
+    elseif op == ir.OP_USHR then
+        assert(b >= 0 and b < 64, "a processor takes a shift by its low bits")
+        return a >> b
+    elseif op == ir.OP_SSHR then
+        assert(b >= 0 and b < 64, "a processor takes a shift by its low bits")
+        return arithmeticShift(a, b)
+    elseif op == ir.OP_UMULHI then
+        return high(a, b)
+    elseif op == ir.OP_SMULHI then
+        return high(a, b) - (a < 0 and b or 0) - (b < 0 and a or 0)
+    end
+    error("a division by a constant uses " .. tostring(ir.opNames[op]), 0)
+end
+
+-- What the operations written for `op` give, or nil where there are none.
+local function written(op: integer, value: integer, divisor: integer): integer?
+    local last: integer = 0
+    local ended = false
+    local made = division.byConstant(
+        {
+            emit = function(operation: integer, a: integer, b: integer, final: boolean): integer
+                assert(not ended, "something follows the last operation")
+                last, ended = run(operation, a, b), final
+
+                return last
+            end,
+            constant = function(constant: integer): integer
+                return constant
+            end
+        },
+        op,
+        value,
+        divisor
+    )
+    assert(made == nil or ended and made == last, "the answer is not the last operation's")
+
+    return made
+end
+
+-- Words where rounding and wrapping show: around zero, around each power of two, and
+-- some with no pattern.
+local function words(): {integer}
+    local found: {integer} = {0, math.mininteger, math.maxinteger}
+    for shift = 0, 62 do
+        for near = -1, 1 do
+            found[#found + 1] = (1 << shift) + near
+            found[#found + 1] = -(1 << shift) + near
+        end
+    end
+    local bits: integer = 0x9e3779b97f4a7c15
+    for _ = 1, 40 do
+        bits = bits * 0x5851f42d4c957f2d + 0x14057b7ef767814f
+        found[#found + 1] = bits
+    end
+
+    return found
+end
+
+local function divisors(): {integer}
+    local found = words()
+    for small = 3, 130 do
+        found[#found + 1] = small
+        found[#found + 1] = -small
+    end
+
+    return found
+end
+
+export function unsignedDivisionsAreExact(): string
+    local values = words()
+    for _, divisor in ipairs(divisors()) do
+        for _, value in ipairs(divisor == 0 and {} or values) do
+            local quotient = divide(value, divisor)
+            local made = written(ir.OP_UDIV, value, divisor)
+            assert(made == nil or made == quotient, ("%d // %d"):format(value, divisor))
+            made = written(ir.OP_UREM, value, divisor)
+            assert(made == nil or made == value - quotient * divisor, ("%d %% %d"):format(value, divisor))
+        end
+    end
+
+    return "every quotient and remainder is the division's"
+end
+
+export function signedDivisionsRoundTowardZero(): string
+    local values = words()
+    for _, divisor in ipairs(divisors()) do
+        for _, value in ipairs((divisor == 0 or divisor == -1) and {} or values) do
+            local quotient = value // divisor
+            if quotient * divisor ~= value and (value < 0) ~= (divisor < 0) then
+                quotient += 1
+            end
+            local made = written(ir.OP_SDIV, value, divisor)
+            assert(made == nil or made == quotient, ("%d // %d"):format(value, divisor))
+            made = written(ir.OP_SREM, value, divisor)
+            assert(made == nil or made == value - quotient * divisor, ("%d %% %d"):format(value, divisor))
+        end
+    end
+
+    return "every quotient and remainder is the division's"
+end
+
+export function powersOfTwoAreOneOperation(): string
+    local count: integer = 0
+    local sink: division.Sink = {
+        emit = function(_: integer, _: integer, _: integer, _: boolean): integer
+            count += 1
+
+            return 0
+        end,
+        constant = function(value: integer): integer
+            return value
+        end
+    }
+    division.byConstant(sink, ir.OP_UDIV, 0, 8)
+    division.byConstant(sink, ir.OP_UREM, 0, 8)
+    assert(count == 2, "a shift and a mask")
+    for divisor = -1, 1 do
+        assert(division.byConstant(sink, ir.OP_SDIV, 0, divisor) == nil, "a divisor that is not worth it is written")
+    end
+    assert(division.byConstant(sink, ir.OP_IADD, 0, 8) == nil, "an addition is taken for a division")
+
+    return "an unsigned one is a shift or a mask"
+end

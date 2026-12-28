@@ -306,10 +306,13 @@ export struct Services
     requests: uint64
     requestbytes: uint64
     tierregion: uint64
-    -- 1 while what functions do is recorded (`profiles`), and the newest of the
-    -- mappings that holds what was, which close unmaps, or 0.
+    -- 1 while stitched code has the runtime make and count its jumps back, and the
+    -- newest of the mappings that holds what was recorded of functions, which close
+    -- unmaps, or 0.
     profiling: uint64
     profiles: uint64
+    -- 1 while what functions do is recorded (`profiles`).
+    recording: uint64
 end
 
 --- Services.jit before tier-up asks the bridge for the JIT, and once it
@@ -445,6 +448,7 @@ export function prepare(base: voidptr, bytes: uint64): uint64
     native.store64(services, native.fieldOffset<Services>("tierregion"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("profiling"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("profiles"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("recording"), 0ULL)
 
     return native.address(services)
 end
@@ -701,6 +705,7 @@ local function releaseProfiles(services: voidptr): nil
     end
     native.store64(services, native.fieldOffset<Services>("profiles"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("profiling"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("recording"), 0ULL)
 end
 
 -- Unmaps the chunks the initializers' frame stacks grew into past the pool and

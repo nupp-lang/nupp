@@ -529,6 +529,7 @@ local function instruction(l: Lowering, at: integer, id: integer, last: {[intege
             local offset = word(l, at, slot * WORD)
             yield load(l, at, loweredKind(g.kinds[result]), operand(1), offset, WORD)
         end
+        case "Poll" -> load(l, at, "uint64", operand(1), operand(2), WORD)
         case "SlotStore" -> do
             local slot = (flat.argument(g, id, 3) as integer) % staged.SCOPE_SLOTS
             store(l, at, operand(1), slot * WORD, operand(2))

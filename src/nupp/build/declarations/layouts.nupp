@@ -9,8 +9,8 @@ Each field is aligned to its size, as the C the runtime is emitted as lays it ou
 
 const WORD = 8
 
--- The bytes of each type a field may have. One of another type leaves those after it
--- unknown.
+-- The bytes of each type a field may have but a struct. One of another type leaves
+-- those after it unknown.
 const BYTES: {
     [string]: integer
 } = {
@@ -28,31 +28,72 @@ const BYTES: {
     voidptr = WORD
 }
 
---- The byte of field `field` in struct `name`, which the module text `source` exports,
---- or the bytes of the whole struct without `field`, or nil when it can't tell.
-export function offsetOf(source: string, name: string, field: string?): integer?
+-- What a struct whose fields are being placed holds so far: its bytes and the most any
+-- field of it is aligned to.
+local type Extent = {
+    bytes: integer,
+    alignment: integer
+}
+
+--- The text of a module by its name, or nil for one there is no text of.
+export type Modules = function(string): string?
+
+-- Places the fields of struct `name`, which the module text `source` exports, up to
+-- `field` or all of them without one. Answers the byte `field` is at, if it is there,
+-- and what the fields take, or nil when it can't tell.
+local function place(source: string, name: string, field: string?, modules: Modules?): (integer?, Extent?)
     local body = source:match("\nexport struct " .. name .. "\n(.-)\nend\n")
     if body == nil then
-        return nil
+        return nil, nil
     end
-    local offset: integer = 0
-    local alignment: integer = 1
+    local extent: Extent = {bytes = 0, alignment = 1}
+
+    -- What a field of type `kind` takes.
+    local function taken(kind: string): Extent?
+        local bytes = kind:sub(-1) == "*" and WORD or BYTES[kind]
+        if bytes ~= nil then
+            return {bytes = bytes as integer, alignment = bytes as integer}
+        end
+        -- A struct of another module is held in place.
+        local alias, struct_ = kind:match("^([%w_]+)%.([%w_]+)$")
+        local module = alias ~= nil and source:match("\nconst " .. alias .. " = require%(\"([%w_.]+)\"%)") or nil
+        local text = module ~= nil and modules ~= nil and modules(module as string) or nil
+        if text == nil then
+            return nil
+        end
+        local _, held = place(text as string, struct_ as string, nil, modules)
+
+        return held
+    end
+
     for line in ((body as string) .. "\n"):gmatch("([^\n]*)\n") do
         local declared, kind = line:match("^    ([%w_]+): ([%w_.]+%*?)%??$")
         if declared ~= nil then
-            local pointer = (kind as string):sub(-1) == "*"
-            local bytes = pointer and WORD or BYTES[kind as string]
-            if bytes == nil then
-                return nil
+            local held = taken(kind as string)
+            if held == nil then
+                return nil, nil
             end
-            offset += -offset % (bytes as integer)
-            alignment = math.max(alignment, bytes as integer)
+            extent.bytes += -extent.bytes % held.alignment
+            extent.alignment = math.max(extent.alignment, held.alignment)
             if declared == field then
-                return offset
+                return extent.bytes, extent
             end
-            offset += bytes as integer
+            extent.bytes += held.bytes
         end
     end
+    extent.bytes += -extent.bytes % extent.alignment
 
-    return field == nil and offset + -offset % alignment or nil
+    return nil, extent
+end
+
+--- The byte of field `field` in struct `name`, which the module text `source` exports,
+--- or the bytes of the whole struct without `field`, or nil when it can't tell.
+--- `modules` answers the text of a module whose structs are held in place in others.
+export function offsetOf(source: string, name: string, field: string?, modules: Modules?): integer?
+    local offset, extent = place(source, name, field, modules)
+    if field == nil and extent ~= nil then
+        return extent.bytes
+    end
+
+    return offset
 end

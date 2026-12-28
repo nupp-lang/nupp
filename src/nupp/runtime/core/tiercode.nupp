@@ -223,6 +223,26 @@ local function asks(services: voidptr): boolean
         and field(services, native.fieldOffset<guestscope.Services>("breakpointcount")) == 0ULL
 end
 
+-- Says whether stitched code has the runtime make its jumps back, and count them.
+local function listen(services: voidptr, counts: uint64): nil
+    native.store64(services, native.fieldOffset<guestscope.Services>("profiling"), counts)
+end
+
+--- Has the runtime make every jump back while what functions do is recorded, as a
+--- function is entered or called.
+export function attend(services: voidptr): nil
+    listen(services, field(services, native.fieldOffset<guestscope.Services>("recording")))
+end
+
+--- Lets the loops of function `id`, which is in one, go round without the runtime if
+--- tier 2 refused the function: nothing counts for it, until something calls `attend`.
+export function leaveBe(services: voidptr, id: uint64): nil
+    local request = requestAt(services, id)
+    if request ~= 0ULL and native.load64(native.pointer(request), 0) == REFUSED then
+        listen(services, 0ULL)
+    end
+end
+
 --- Drops the code of function `id`, which has changed: it has `state` from now on, and
 --- what was asked for of it is not published. What it had stays mapped, for whoever is
 --- in it.

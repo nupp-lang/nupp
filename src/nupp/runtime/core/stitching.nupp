@@ -347,6 +347,7 @@ end
 
 -- Counts an entry of function `id`.
 local function countEntry(ctx: voidptr, id: uint64): nil
+    tiercode.attend(native.loadPointer(ctx, context.SERVICE_SCOPE))
     local count = profiles.entered(ctx, id)
     if tiercode.turnsHot(count) then
         local info = infoOf(native.loadPointer(ctx, context.CATALOG), id)
@@ -362,6 +363,7 @@ local function countLoop(ctx: voidptr, frame: voidptr, header: voidptr): nil
         local index = indexOf(frame, header)
         tiercode.heat(native.loadPointer(ctx, context.SERVICE_SCOPE), functionOf(frame), index, index)
     end
+    tiercode.leaveBe(native.loadPointer(ctx, context.SERVICE_SCOPE), functionOf(frame))
 end
 
 -- What `enter` answers.

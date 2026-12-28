@@ -1,0 +1,277 @@
+--[[
+Gives each loop a first turn of its own, and code for the turns that write nothing,
+so that what such a turn reads and checks is read and checked once.
+
+A loop over a list reads the list's header, tests its form and goes to the runtime
+where the plain case doesn't hold. That call may change anything, so with it in the
+loop every turn reads and tests all of it again. Here a loop with some way around that
+writes nothing is copied twice, without the blocks that write: the first turn, and every
+turn after it. Both leave for the loop as it was at a block that writes, and that goes
+back to the first turn. So the first turn dominates those after it, with nothing written
+between them, and numbering and `ranges` find what each of them need not do again.
+
+Loops are copied from the inside alone: one with another in it that writes nothing stays
+as it is.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const flows = require("nupp.core.optimize.flow")
+const numbering = require("nupp.core.optimize.numbering")
+const {type Flow} = require("nupp.core.optimize.flow")
+const {type FrameState, type Graph} = require("nupp.compiler.vm.graphflat")
+
+-- The most instructions a copied loop has, and all of them that a graph has.
+const LOOP_INSTRUCTIONS = 400
+const GRAPH_INSTRUCTIONS = 4000
+
+-- A way around a loop that writes nothing: the block each turn starts at, the blocks
+-- it may pass, and how many instructions they hold.
+local type Quiet = {
+    header: integer,
+    blocks: {integer},
+    size: integer
+}
+
+-- By block, whether a turn that passes it writes nothing, and goes on as it came: a
+-- dispatch may resume at a block, whatever ran before.
+local function quietBlocks(g: Graph, flow: Flow): {[integer]: boolean}
+    local quiet: {[integer]: boolean} = {}
+    for _, at in ipairs(flow.order) do
+        local writes = flow.resumed[at] or #flow.sources[at] == 0
+        local id = g.heads[at]
+        while id ~= 0 and not writes do
+            local effect = numbering.effectOf(g, id)
+            writes = effect == "write" or effect == "call"
+            id = g.nexts[id]
+        end
+        quiet[at] = not writes
+    end
+
+    return quiet
+end
+
+-- The blocks of `quiet` that `next` leads to from `from`, without going past `header`.
+local function reach(
+    quiet: {[integer]: boolean},
+    header: integer,
+    from: {integer},
+    next: function(integer): {integer}
+): {[integer]: boolean}
+    local seen: {[integer]: boolean} = {[header] = true}
+    local work: {integer} = {}
+    for _, at in ipairs(from) do
+        work[#work + 1] = at
+    end
+    while #work > 0 do
+        local at = table.remove(work) as integer
+        if quiet[at] and not seen[at] then
+            seen[at] = true
+            for _, other in ipairs(next(at)) do
+                work[#work + 1] = other
+            end
+        end
+    end
+
+    return seen
+end
+
+-- The quiet way around from `header`, which the quiet blocks `latches` go back to, or
+-- nil when there is another inside it or nothing in it reads.
+local function wayAround(
+    g: Graph,
+    flow: Flow,
+    quiet: {[integer]: boolean},
+    latches: {[integer]: {integer}},
+    header: integer
+): Quiet?
+    local function targets(at: integer): {integer}
+        local found: {integer} = {}
+        for index = 1, g.edgeCounts[at] do
+            found[index] = g.targets[flat.edgeOf(g, at, index)]
+        end
+
+        return found
+    end
+
+    local back = reach(quiet, header, latches[header] as {integer}, function(at: integer): {integer}
+        return flow.sources[at]
+    end)
+    local onward = reach(quiet, header, targets(header), targets)
+    local found: Quiet = {header = header, blocks = {}, size = 0}
+    local reads = false
+    for _, at in ipairs(flow.order) do
+        if back[at] and onward[at] then
+            if at ~= header and latches[at] ~= nil then
+                return nil
+            end
+            found.blocks[#found.blocks + 1] = at
+            local id = g.heads[at]
+            while id ~= 0 do
+                found.size += 1
+                reads = reads or numbering.effectOf(g, id) == "read"
+                id = g.nexts[id]
+            end
+        end
+    end
+
+    return reads and found or nil
+end
+
+-- A turn's copies: by block, its copy.
+local type Turn = {[integer]: integer}
+
+-- Copies the instructions of block `from` into `to`. `named` gives each value of
+-- `from` the one it is there.
+local function copyInstructions(g: Graph, from: integer, to: integer, named: {[integer]: integer}): nil
+    local copies: {[integer]: integer} = {}
+    local id = g.heads[from]
+    while id ~= 0 do
+        local operation = flat.operationNamed(g.operations[id])
+        local operands: {any} = {}
+        for index = 1, g.argumentCounts[id] do
+            local operand = flat.argument(g, id, index)
+            if flat.isValueClass(flat.operandClass(operation, index)) then
+                operand = named[operand as integer] or operand
+            end
+            operands[index] = operand
+        end
+        if g.operations[id] == "Guard" then
+            -- A pass may add to what one says.
+            local state = operands[2] as FrameState
+            operands[
+                2
+            ] = {
+                pc = state.pc,
+                slots = table.move(state.slots, 1, #state.slots, 1, {}),
+                bases = table.move(state.bases, 1, #state.bases, 1, {})
+            }
+        end
+        local result = g.results[id]
+        local kind = result ~= 0 and g.kinds[result] or nil
+        local made = flat.appendList(g, to, g.operations[id], kind, g.positions[id], operands)
+        g.states[made] = g.states[id]
+        copies[id] = made
+        if g.facts[id] ~= 0 then
+            flat.cite(g, made, copies[g.facts[id]] or g.facts[id])
+        end
+        if result ~= 0 then
+            named[result] = g.results[made]
+        end
+        id = g.nexts[id]
+    end
+end
+
+-- Makes a block for each of `blocks`, with its parameters. `named` is by block what
+-- each of its values is in its copy.
+local function copyBlocks(g: Graph, blocks: {integer}, named: {[integer]: {[integer]: integer}}): Turn
+    local turn: Turn = {}
+    for _, at in ipairs(blocks) do
+        local made = flat.block(g)
+        turn[at] = made
+        local names: {[integer]: integer} = {}
+        for index = 1, g.parameterCounts[at] do
+            local id = flat.parameterOf(g, at, index)
+            names[id] = flat.parameter(g, made, g.kinds[id])
+        end
+        named[at] = names
+        copyInstructions(g, at, made, names)
+    end
+
+    return turn
+end
+
+-- Ends the copies in `turn` of the blocks of `around` as those end. One that goes back
+-- goes to block `again`.
+local function copyEnds(
+    g: Graph,
+    around: Quiet,
+    turn: Turn,
+    named: {[integer]: {[integer]: integer}},
+    again: integer
+): nil
+    for _, at in ipairs(around.blocks) do
+        local made, names = turn[at] as integer, named[at] as {[integer]: integer}
+        local values: {any} = {}
+        for index = 1, g.terminatorCounts[at] do
+            local value = g.arguments[g.terminatorStarts[at] + index - 1] as integer
+            values[index] = names[value] or value
+        end
+        local targets: {integer} = {}
+        for index = 1, g.edgeCounts[at] do
+            local target = g.targets[flat.edgeOf(g, at, index)]
+            targets[index] = target == around.header and again or turn[target] or target
+        end
+        flat.terminate(g, made, g.terminators[at], values, targets, g.terminatorPositions[at])
+        for index = 1, g.edgeCounts[at] do
+            local edge = flat.edgeOf(g, at, index)
+            for place = 1, g.carriedCounts[edge] do
+                local id = flat.carriedOf(g, edge, place)
+                flat.carry(g, flat.edgeOf(g, made, index), names[id] or id)
+            end
+        end
+    end
+end
+
+-- Gives the loop `around` goes around its first turn and the turns after it.
+local function split(g: Graph, flow: Flow, around: Quiet): nil
+    local header = around.header
+    local firstNames: {[integer]: {[integer]: integer}} = {}
+    local laterNames: {[integer]: {[integer]: integer}} = {}
+    local first = copyBlocks(g, around.blocks, firstNames)
+    local later = copyBlocks(g, around.blocks, laterNames)
+    copyEnds(g, around, first, firstNames, later[header] as integer)
+    copyEnds(g, around, later, laterNames, later[header] as integer)
+    for _, edge in ipairs(flow.edges[header]) do
+        g.targets[edge] = first[header] as integer
+    end
+end
+
+--- Splits off the turns that write nothing. Answers whether there were any.
+export function run(g: Graph): boolean
+    local flow = flows.of(g)
+    local quiet = quietBlocks(g, flow)
+    -- By block, the quiet blocks that go back to it.
+    local latches: {[integer]: {integer}} = {}
+    local headers: {integer} = {}
+    for _, at in ipairs(flow.order) do
+        for _, from in ipairs(quiet[at] and flow.sources[at] or {}) do
+            if quiet[from] and flow.places[from] >= flow.places[at] then
+                if latches[at] == nil then
+                    latches[at] = {}
+                    headers[#headers + 1] = at
+                end
+                local known = latches[at] as {integer}
+                known[#known + 1] = from
+            end
+        end
+    end
+    local copied: {[integer]: boolean} = {}
+    local size: integer = 0
+    for _, header in ipairs(headers) do
+        local around = wayAround(g, flow, quiet, latches, header)
+        if around ~= nil and around.size <= LOOP_INSTRUCTIONS and size + around.size <= GRAPH_INSTRUCTIONS then
+            local apart = true
+            for _, at in ipairs(around.blocks) do
+                apart = apart and not copied[at]
+            end
+            if apart then
+                for _, at in ipairs(around.blocks) do
+                    copied[at] = true
+                end
+                size += around.size
+                split(g, flow, around)
+            end
+        end
+    end
+    if size > 0 then
+        -- The header is reached no more, and what only it led to.
+        flow = flows.of(g)
+        for at = 1, #g.heads do
+            if flow.places[at] == 0 then
+                flat.empty(g, at)
+            end
+        end
+    end
+
+    return size > 0
+end

@@ -67,7 +67,7 @@ end
 -- there.
 local function invariant(g: Graph, turns: Turns, id: integer): boolean
     local result = g.results[id]
-    if result == 0 or g.facts[id] ~= 0 or scope.isConstant(g, result) then
+    if result == 0 or g.facts[id] ~= 0 or g.operations[id] == "Poll" or scope.isConstant(g, result) then
         return false
     end
     local effect = numbering.effectOf(g, id)
