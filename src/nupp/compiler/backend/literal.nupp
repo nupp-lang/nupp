@@ -1,3 +1,20 @@
+--- `a + b` as a machine word: past the largest integer it wraps, where `+` on
+--- integers raises in typed code.
+export function add(a: integer, b: integer): integer
+    return ((a as uint64) + (b as uint64)) as integer
+end
+
+--- `a - b` as a machine word, which wraps as `add` does.
+export function subtract(a: integer, b: integer): integer
+    return ((a as uint64) - (b as uint64)) as integer
+end
+
+--- Whether the bits set in `value` are a run from the lowest one up, as in a
+--- mask of low bits. No bits set is such a run too.
+export function lowBits(value: integer): boolean
+    return value & add(value, 1) == 0
+end
+
 -- Parse as integer arithmetic, retaining all bits above binary64 precision. The digits
 -- add up as a `uint64`, whose arithmetic wraps, since a literal may set the top bit.
 export function integer(text: string): int64

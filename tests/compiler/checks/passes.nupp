@@ -32,6 +32,7 @@ local budget = require("tests.compiler.checks.budget")
 local boundscheck: any = loader("nupp.core.optimize.boundscheck")
 local flatgraph: any = loader("nupp.compiler.backend.flatgraph")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
+local fs: any = loader("nupp.compiler.fs")
 local graphs = require("tests.compiler.checks.passgraphs")
 local native = require("tests.compiler.checks.passnative")
 local objects = require("tests.compiler.checks.passobjects")
@@ -90,6 +91,8 @@ local type Compiled = {
 }
 
 local host = targetlayout.hostKey() as string
+
+assert(fs.mkdir(STAGE), "cannot make " .. STAGE)
 
 local function inputsOf(next_: graphs.Random, bytes: integer): {Input}
     local inputs: {Input} = {}
