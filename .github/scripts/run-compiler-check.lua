@@ -1,4 +1,4 @@
--- Run compiler checks, each within 60 seconds of wall time unless it says otherwise.
+-- Run compiler checks, each with 60 seconds for its cases unless it says otherwise.
 --
 -- ./bin/nupp run .github/scripts/run-compiler-check.lua NAME...
 -- ./bin/nupp run .github/scripts/run-compiler-check.lua --changed FILE
@@ -6,22 +6,26 @@
 -- A check is a file, `tests/compiler/checks/NAME.json`, naming its command, the floor
 -- of cases it must complete and the paths whose change selects it
 -- (`classify-changes.lua` reads and selects them). This starts the command with the
--- time it started and a journal to write, kills it 60 s later, or after the `limit` of
--- seconds its file gives, and fails it when it was killed, exited non-zero, took longer
--- than that or completed fewer cases than its floor. Either way it lists the cases the
--- command planned and did not reach. `tests/compiler/checks/budget.nupp` is the side
--- inside the command: it stops starting cases before the kill, so a check that slowed
--- down ends on its own and names what it left out.
+-- time it started and a journal to write, and gives it 60 s from when it has loaded, or
+-- the `limit` of seconds its file gives. It fails the check when it was killed, exited
+-- non-zero, took longer than that or completed fewer cases than its floor. Either way
+-- it lists the cases the command planned and did not reach.
+-- `tests/compiler/checks/budget.nupp` is the side inside the command: it stops starting
+-- cases before the kill, so a check that slowed down ends on its own and names what it
+-- left out.
 --
 -- `--changed FILE` runs the checks that the paths listed in FILE select.
 
 local runner = {}
 
--- The whole wall time a check's command has, from its start to its exit, when its
--- file gives no `limit`.
+-- The wall time a check's command has, from when it opens its budget to its exit, when
+-- its file gives no `limit`.
 runner.LIMIT = 60000
 
--- The wall time `check`'s command has, in milliseconds.
+-- The wall time it may take to load before that. A hosted runner took 45 s.
+runner.LOAD = 300000
+
+-- The wall time `check`'s command has once it has loaded, in milliseconds.
 local function limitOf(check)
     return check.limit and check.limit * 1000 or runner.LIMIT
 end
@@ -36,12 +40,16 @@ end
 --- What a run of `check` came to: whether it passed and the lines that say so.
 --- `journal` is the text the command and its wrapper wrote: one `EVENT\tCASE`
 --- line per case event and the `exit\tSTATUS` line the wrapper appends.
---- `elapsed` is the command's wall time in milliseconds.
+--- `elapsed` is the command's wall time in milliseconds, of which what it took to load
+--- is not held against it.
 function runner.verdict(check, journal, elapsed)
     local planned, started, unreached, failed = {}, {}, {}, {}
-    local completed, status = 0, nil
+    local completed, status, loaded = 0, nil, 0
     for event, case in journal:gmatch("([%a]+)\t([^\n]*)\n") do
-        if event == "planned" then
+        if event == "opened" then
+            -- A command of several processes has loaded when the last of them has.
+            loaded = math.max(loaded, tonumber(case) or 0)
+        elseif event == "planned" then
             planned[#planned + 1] = case
         elseif event == "started" then
             started[case] = true
@@ -56,9 +64,13 @@ function runner.verdict(check, journal, elapsed)
         end
     end
 
+    elapsed = elapsed - loaded
     local lines = {
         ("%s: %d cases completed in %.1f s (floor %d)"):format(check.name, completed, elapsed / 1000, check.floor),
     }
+    if loaded > 0 then
+        lines[1] = lines[1] .. (", after %.1f s to load"):format(loaded / 1000)
+    end
     local listed = {}
 
     local function notReached(case)
@@ -83,7 +95,7 @@ function runner.verdict(check, journal, elapsed)
     if status == nil then
         problems[#problems + 1] = "the command reported no exit status"
     elseif status == KILLED then
-        problems[#problems + 1] = ("the command was killed at %d s"):format(limit / 1000)
+        problems[#problems + 1] = ("the command was killed, %d s after it loaded"):format(elapsed / 1000)
     elseif status ~= 0 then
         problems[#problems + 1] = ("the command exited with status %d"):format(status)
     end
@@ -134,10 +146,10 @@ function runner.run(check)
     os.execute(
         (
             "limit=; if command -v timeout >/dev/null 2>&1; then limit='timeout --signal=KILL %d'; fi\n"
-            .. "NUPP_CHECK_PREPARE=1 $limit %s >/dev/null 2>&1"
+            .. "mkdir -p build/compiler-checks\nNUPP_CHECK_PREPARE=1 $limit %s >/dev/null 2>&1"
         ):format(runner.PREPARE, table.concat(words, " "))
     )
-    local seconds = limitOf(check) / 1000
+    local seconds = (runner.LOAD + limitOf(check)) / 1000
     local started = clock()
     -- Without `timeout`, as on a Mac by default, the elapsed time still fails a
     -- check that overran; only the kill is lost.
@@ -149,8 +161,8 @@ function runner.run(check)
                 "kill=",
                 ("if command -v timeout >/dev/null 2>&1; then kill='timeout --signal=KILL %d'; fi"):format(seconds),
                 (
-                    "NUPP_CHECK_STARTED=%.0f NUPP_CHECK_JOURNAL=%s $kill %s"
-                ):format(started, quote(journal), table.concat(words, " ")),
+                    "NUPP_CHECK_STARTED=%.0f NUPP_CHECK_LIMIT=%.0f NUPP_CHECK_JOURNAL=%s $kill %s"
+                ):format(started, limitOf(check), quote(journal), table.concat(words, " ")),
                 ("printf 'exit\\t%%s\\n' \"$?\" >> %s"):format(quote(journal)),
             },
             "\n"
