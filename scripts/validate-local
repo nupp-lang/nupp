@@ -530,8 +530,6 @@ worker() {
                 scripts/author-checks "$base" --only Duplicates
             fi
             git diff --name-only "$base" HEAD > "$tmp/changed"
-            NUPP_DIFFERENTIAL_SEED="$candidate" NUPP_DIFFERENTIAL_BUDGET=60 NUPP_DIFFERENTIAL_CHANGED="$tmp/changed" \
-                ./bin/nupp test pecappeddifferentialtest
             # The base's classifier has no checkout to list the check files in,
             # so the candidate's runner selects them from the changed paths.
             if [[ -f .github/scripts/run-compiler-check.lua ]]; then

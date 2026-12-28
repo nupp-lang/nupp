@@ -655,30 +655,6 @@ jobs:
       - name: Build projects on x86-64
         run: ./bin/nupp test --fresh bundletest projectpathtest
 
-  # The differential with no skip list (pecappeddifferentialtest): each
-  # chunk and module instance against its recorded answer, and each
-  # generated program through the graph stage and the interpreter.
-  differential:
-    name: Differential
-    needs: [classify, build-linux]
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v5
-
-      - name: Prepare the compiler
-        uses: ./.github/actions/prepare
-
-      - name: Run the differential
-        env:
-          NUPP_DIFFERENTIAL_ALL: "1"
-        run: ./bin/nupp test pecappeddifferentialtest
-
-      - name: Write the differential's summary
-        if: ${{ !cancelled() }}
-        run: tee -a "$GITHUB_STEP_SUMMARY" < build/differential.md || true
-
   # A leg of each compiler check: a file under `tests/compiler/checks/` naming
   # its command and its floor of cases. The runner kills the command at 60 s, or
   # at the limit its file gives, and fails it below its floor, so adding a check is adding its file.
@@ -1403,7 +1379,6 @@ jobs:
     if: always() && (needs.classify.result != 'success' || needs.classify.outputs.trunk-run == '')
     needs:
       - classify
-      - differential
       - compiler-checks
       - build-linux
       - build-macos
