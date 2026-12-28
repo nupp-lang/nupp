@@ -1,5 +1,4 @@
--- The cases the differential (pecappeddifferentialtest) and the tests that
--- own them read, so a case is never in one and not the other.
+-- The cases two suites of the tagged route read.
 --
 -- `pechunktest`'s runtime `load` chunks and module instances, each with what
 -- running it gives; and `pegraphstagetest`'s generated programs: the seed, how
