@@ -8,7 +8,7 @@ local writer = require("nupp.compiler.vm.coreartifact")
 local localrecord = require("nupp.compiler.vm.localrecord")
 local recordfactory = require("tests.helpers.recordfactory")
 local checkedProgram = require("tests.helpers.checkedprogram")
-local untyped = require("tests.helpers.untyped")
+local untyped = require("tests.helpers.untyped").untyped
 local M = {}
 
 local ALPHA = [[

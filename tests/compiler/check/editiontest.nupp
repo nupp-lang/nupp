@@ -424,7 +424,7 @@ function M.ipairsAsAValueCountsFromZeroInEditionTwo(): nil
             local a, b = run(src, 2)
             return a, b, run(older, 1)
         end)
-        executable.useTyped(false)
+        executable.useTyped(nil)
         assert(ok, a)
         testAssert.eq(a, 5, "the iterator starts at position 0")
         testAssert.eq(b, 16, "and then 1")

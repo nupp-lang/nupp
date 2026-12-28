@@ -5,7 +5,7 @@
 -- however consistently the encoder, admission and dispatch move with it.
 local test = require("assert")
 local paths = require("tests.helpers.paths")
-local untyped = require("tests.helpers.untyped")
+local untyped = require("tests.helpers.untyped").untyped
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local guestlayout = require("nupp.core.guestlayout")
