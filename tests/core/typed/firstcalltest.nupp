@@ -1194,26 +1194,27 @@ end
 local function negated(n: int64): int64
     return -n
 end
-if not service.record(true) then
-    return nil
-end
-local picked: {function(n: int64): int64} = {same, negated}
-local answers: {any} = {thrice(picked[1]), thrice(picked[1])}
-local function read(fn: any): {any}
-    local words: {any} = {}
-    while true do
-        local word = service.recorded(fn, #words)
-        if word == nil then
-            return words
+local recorded: {[string]: any}? = nil
+if service.record(true) then
+    local picked: {function(n: int64): int64} = {same, negated}
+    local answers: {any} = {thrice(picked[1]), thrice(picked[1])}
+    local function read(fn: any): {any}
+        local words: {any} = {}
+        while true do
+            local word = service.recorded(fn, #words)
+            if word == nil then
+                return words
+            end
+            words[#words + 1] = word
         end
-        words[#words + 1] = word
     end
+    local once = read(thrice)
+    answers[3] = thrice(picked[2])
+    service.record(false)
+    answers[4] = thrice(picked[1])
+    recorded = {answers = answers, once = once, words = read(thrice)}
 end
-local once = read(thrice)
-answers[3] = thrice(picked[2])
-service.record(false)
-answers[4] = thrice(picked[1])
-return {answers = answers, once = once, words = read(thrice)}
+return recorded
 ]]
 
 -- What the program above recorded with NUPP_CORE_JIT as `jit`, checked. Nil when this
