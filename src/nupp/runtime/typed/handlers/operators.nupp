@@ -12,12 +12,14 @@ metamethod's frame, and may suspend there.
 | `ADD.V`, `SUB.V`, `MUL.V`, `MOD.V` | `a` defined as slot `b` and slot `c` under the operator |
 | `LT.V`, `LE.V` | `a` defined as whether slot `b` comes before slot `c`, or is equal to it for `LE.V` |
 | `LEN.V` | `a` defined as the length of slot `b` |
+| `FLOOR.V` | `a` defined as `math.floor` of the number in slot `b` |
 ]]
 
 const declare = require("nupp.runtime.typed.declare")
 const native = require("nupp.runtime.vm.intrinsics")
 const slots = require("nupp.runtime.vm.slots")
 const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
 const ops = require("nupp.runtime.core.guestops")
 const access = require("nupp.runtime.core.frameaccess")
 const guestarith = require("nupp.runtime.core.guestarith")
@@ -87,6 +89,15 @@ export const LEN = declare.family({
     operands = {a = "out v", b = "v"},
     allocates = true,
     suspends = true
+})
+
+--- Value slot `a` holding slot `b` rounded down, an integer where one holds it.
+export const FLOOR = declare.family({
+    name = "FLOOR",
+    types = {"V"},
+    operands = {a = "out v", b = "v"},
+    allocates = false,
+    suspends = false
 })
 
 export function addV(
@@ -345,6 +356,25 @@ export function lenV(
         access.refresh(s, current, ctx)
 
         return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+    slots.writeValue(frame, regs, fieldA(pc), result)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function floorV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local result = guestoperators.floor(slots.readValue(frame, regs, fieldB(pc)))
+    if result == guestindex.FAILED then
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+        return native.fail()
     end
     slots.writeValue(frame, regs, fieldA(pc), result)
 

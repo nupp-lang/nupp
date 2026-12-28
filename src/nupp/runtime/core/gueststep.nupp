@@ -77,12 +77,10 @@ export const RET = 56
 export const NOT = 86
 export const GET_CELL = 102
 export const EQ = 8
-export const REQUIRE = 36
 export const SET_CELL = 103
 export const GET_UPVAL = 104
 export const GET_IDX = 59
 export const SET_IDX = 60
-export const MATH_FLOOR = 250
 export const LIB_CALL = 251
 export const CALL_K = 50
 export const RET_N = 252
@@ -90,7 +88,6 @@ export const CALL_V = 253
 export const RET_V = 254
 export const PCALL = 255
 export const XP_HANDLE = 249
-export const DESTROY = 248
 
 -- The largest argument position and level a library call admits, as the
 -- library call reads them.
@@ -148,18 +145,6 @@ local function tableHeader(value: uint64): uint64
     end
 
     return value & values.PAYLOAD
-end
-
--- math.floor of a float's bits: an integer immediate when the floor is in the
--- 48-bit range (as Lua answers an integer when it fits), else the float.
-local function floorBits(bits: uint64): uint64
-    local floored = native.floor(native.fromBits(bits))
-    local limit = native.fromBits(0x42e0000000000000ULL)
-    if floored >= -limit and floored < limit then
-        return values.TAG_INTEGER | (native.word(native.toInt(floored)) & values.PAYLOAD)
-    end
-
-    return native.chooseWord(floored ~= floored, values.QNAN, native.bits(floored))
 end
 
 -- A handler for every opcode below, dispatching on the instruction's opcode
@@ -442,65 +427,6 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
         end
         slots.writeValue(frame, regs, dst, result)
-    elseif opcode == REQUIRE then
-        -- guestops.charge records why.
-        if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
-            return native.fail()
-        end
-        local dst = program.readByte(pc, 1)
-        local target = program.readSigned32(pc, 4)
-        -- Admission keeps every register operand in the window (chunkadmission).
-        if target < 0 then
-            ops.fail(ctx, frame, pc, ops.INVALID)
-            return native.fail()
-        end
-        -- From v8 a module's chunk runs when first required, as a call; later
-        -- requires take the value it answered.
-        if modules.lazy(ctx) == 1ULL then
-            local loaded = modules.cached(ctx, native.word(target))
-            if loaded == 0ULL then
-                ops.checkpoint(ctx, frame, pc)
-                if modules.begin(ctx, frame, pc, native.word(target), native.word(dst)) ~= 1ULL then
-                    -- A require cycle runs out of frames as Lua's does.
-                    if texts.overflow(ctx) == 1ULL then
-                        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
-                    else
-                        ops.failure(ctx, ops.INVALID)
-                    end
-                    return native.fail()
-                end
-                local s = native.pointer(ops.state(ctx))
-                local current = native.pointer(access.active(s))
-                local currentValues = native.pointer(access.values(s, current))
-                local currentIntegers = native.pointer(access.integers(s, current))
-                local currentFloats = native.pointer(access.floats(s, current))
-                local currentPC = native.pointer(access.pc(s, current))
-                access.refresh(s, current, ctx)
-                return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
-            end
-            slots.writeValue(frame, regs, dst, loaded)
-            local after = native.address(pc) + ops.INSTRUCTION_BYTES
-            local codeBytes = native.load64(
-                frame,
-                native.fieldOffset<frames.Frame>("instructionCount")
-            ) << ops.INSTRUCTION_SHIFT
-            if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
-                ops.fail(ctx, frame, pc, ops.INVALID)
-                return native.fail()
-            end
-            return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
-        end
-        local value = ops.moduleValue(ctx, frame, pc, native.word(target))
-        if value == 0ULL then
-            ops.fail(ctx, frame, pc, ops.INVALID)
-            return native.fail()
-        end
-        slots.writeValue(frame, regs, dst, value)
-        -- Admission keeps an instruction that falls through off its function's
-        -- last (chunkadmission): the next one is there.
-        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
-
-        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == SET_CELL then
         local cell = program.readByte(pc, 1)
         local src = program.readByte(pc, 2)
@@ -602,25 +528,6 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             access.refresh(s, current, ctx)
             return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
         end
-    elseif opcode == MATH_FLOOR then
-        local dst = program.readByte(pc, 1)
-        local src = program.readByte(pc, 2)
-        -- Admission keeps every register operand in the window (chunkadmission).
-        local value = slots.readValue(frame, regs, src)
-        local result = value
-        if value & 0xffff000000000000ULL ~= values.TAG_INTEGER and not wide.boxed(value) then
-            if value & values.QNAN == values.QNAN and value ~= values.QNAN then
-                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
-                return native.fail()
-            end
-            result = floorBits(value)
-        end
-        slots.writeValue(frame, regs, dst, result)
-        -- Admission keeps an instruction that falls through off its function's
-        -- last (chunkadmission): the next one is there.
-        local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
-
-        return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
     elseif opcode == LIB_CALL then
         -- guestops.charge records why.
         if pending(ctx) and ops.charge(ctx, frame, pc) ~= 1ULL then
@@ -2207,43 +2114,6 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES
 
         return native.dispatch(native.pointer(nextPC), regs, ints, floats, ctx, frame)
-    elseif opcode == DESTROY then
-        local callee, value = program.readByte(pc, 1), program.readByte(pc, 2)
-        local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
-        if native.word(callee) >= count or native.word(value) >= count or count < 5ULL then
-            ops.fail(ctx, frame, pc, ops.INVALID)
-            return native.fail()
-        end
-        local owned = slots.readValue(frame, regs, value)
-        -- An optional owner holding nil has nothing to destroy.
-        if owned == values.NIL then
-            local after = native.address(pc) + ops.INSTRUCTION_BYTES
-            local codeBytes = native.load64(
-                frame,
-                native.fieldOffset<frames.Frame>("instructionCount")
-            ) << ops.INSTRUCTION_SHIFT
-            if after >= native.load64(frame, native.fieldOffset<frames.Frame>("code")) + codeBytes then
-                ops.fail(ctx, frame, pc, ops.INVALID)
-                return native.fail()
-            end
-            return native.dispatch(native.pointer(after), regs, ints, floats, ctx, frame)
-        end
-        local top = native.index(count - 4ULL)
-        local destructor = slots.readValue(frame, regs, callee)
-        slots.writeValue(frame, regs, top, destructor)
-        slots.writeValue(frame, regs, top + 1, owned)
-        if ops.metaCall(ctx, frame, pc, 1ULL, count - 1ULL, 0ULL) ~= 1ULL then
-            return native.fail()
-        end
-        local s = native.pointer(ops.state(ctx))
-        local current = native.pointer(access.active(s))
-        local currentValues = native.pointer(access.values(s, current))
-        local currentIntegers = native.pointer(access.integers(s, current))
-        local currentFloats = native.pointer(access.floats(s, current))
-        local currentPC = native.pointer(access.pc(s, current))
-        access.refresh(s, current, ctx)
-
-        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
     else
         -- A byte no arm takes: Invalid's handler, which records the
         -- invalid instruction.

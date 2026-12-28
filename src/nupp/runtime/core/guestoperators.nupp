@@ -13,6 +13,7 @@ const context = require("nupp.runtime.core.context")
 const corestorage = require("nupp.runtime.core.corestorage")
 const gueststorage = require("nupp.runtime.core.gueststorage")
 const strings = require("nupp.runtime.core.corestrings")
+const wide = require("nupp.runtime.core.coreintegers")
 const tables = require("nupp.runtime.core.coretables")
 const guestscope = require("nupp.runtime.core.guestscope")
 const guestarith = require("nupp.runtime.core.guestarith")
@@ -145,4 +146,22 @@ export function length(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64,
     end
 
     return values.TAG_INTEGER | strings.length(text)
+end
+
+--- `math.floor` of `value`: an integer when the floor is one an integer word holds (as
+--- Lua answers an integer when it fits), else the float; `guestindex.FAILED`, with
+--- nothing recorded, for what is no number.
+export function floor(value: uint64): uint64
+    if value & 0xffff000000000000ULL == values.TAG_INTEGER or wide.boxed(value) then
+        return value
+    elseif value & values.QNAN == values.QNAN and value ~= values.QNAN then
+        return guestindex.FAILED
+    end
+    local floored = native.floor(native.fromBits(value))
+    local limit = native.fromBits(0x42e0000000000000ULL)
+    if floored >= -limit and floored < limit then
+        return values.TAG_INTEGER | (native.word(native.toInt(floored)) & values.PAYLOAD)
+    end
+
+    return native.chooseWord(floored ~= floored, values.QNAN, native.bits(floored))
 end

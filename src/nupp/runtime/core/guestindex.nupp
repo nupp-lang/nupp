@@ -107,6 +107,20 @@ export function called(
     return started(ctx, frame, pc, 2ULL, into, truth)
 end
 
+--- Calls `callee` with `argument` alone; what it returns lands in slot `into`.
+export function calledOnce(
+    ctx: voidptr,
+    frame: voidptr,
+    pc: voidptr,
+    callee: uint64,
+    argument: uint64,
+    into: uint64
+): uint64
+    local _ = staged(frame, callee, argument, values.NIL)
+
+    return started(ctx, frame, pc, 1ULL, into, 0ULL)
+end
+
 --- Calls `route`, which a Set's metatable gives for Set operation `operation`
 --- (nupp.runtime.setoperations), with that operation and both operands.
 export function routed(
