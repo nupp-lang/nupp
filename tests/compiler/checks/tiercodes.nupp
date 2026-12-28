@@ -239,6 +239,18 @@ return answers
     }
 end
 
+--- The opcode that the calling function of the program named `name` is guessed at, or
+--- nil for a program that counts no calls.
+export function opcodeGuessed(name: string): string?
+    for _, own in ipairs(programs()) do
+        if own.name == name then
+            return own.opcode
+        end
+    end
+
+    return nil
+end
+
 --- A function whose one call is of the same function long enough to be guessed at,
 --- and then of two in turn, so the guess is wrong every other time.
 export const ALTERNATES: Program = {

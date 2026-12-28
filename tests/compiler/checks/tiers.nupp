@@ -349,9 +349,12 @@ end
 local guessedAt: integer, guessedEnd: integer = 0, 0
 local held: integer, refused: integer = 0, 0
 
--- Whether the program running counts its calls, which its first function alone is then
--- compiled to guess at.
-local counting = false
+-- The opcode of the call to guess at in a program that counts its calls, whose first
+-- function with one is then the only one compiled. Its main chunk, which `mainId`
+-- names, is not that function: it has calls of its own ahead of the program's.
+local counting: string? = nil
+
+local mainId: integer = 0
 
 -- What a call site of function `id` is guessed to call: the function its program
 -- declares next, as guestops.heapTarget writes it.
@@ -419,13 +422,13 @@ local function install(id: integer, form: Form): nil
     end
     local assumed: any = nil
     if form == "guessed" or form == "mistaken" then
-        if counting and guessedAt ~= 0 then
+        if counting ~= nil and (guessedAt ~= 0 or id == mainId) then
             return
         end
         local sites: {integer} = {}
         for index, instruction in ipairs(instructions) do
             local opcode = described.BY_NAME[instruction[1] as string]
-            if opcode ~= nil and opcode.profile ~= nil then
+            if opcode ~= nil and opcode.profile ~= nil and (counting or instruction[1]) == instruction[1] then
                 sites[#sites + 1] = index
             end
         end
@@ -483,6 +486,7 @@ local function answer(case_: Case, whole: boolean, prepare: (function(integer): 
             -- hook's, and the rest.
             local hook = live.idOf(probe)
             local first, last = hook - 1, live.functionCount(entry) - 1
+            mainId = first
             if case_.code ~= nil then
                 first, last = whole and hook - 2 or hook - 1, whole and last or hook - 1
             end
@@ -525,7 +529,7 @@ local function compareForm(case_: Case, form: Form, expected: string): nil
     local shared = form .. mistaken .. case_.source
     held, refused = 0, 0
     guessedAt, guessedEnd = 0, 0
-    counting = case_.source:find(tiercodes.CALLED, 1, true) ~= nil
+    counting = tiercodes.opcodeGuessed(case_.name)
     local count = compiledCount
     local actual = answer(
         case_,
@@ -538,7 +542,7 @@ local function compareForm(case_: Case, form: Form, expected: string): nil
     local optional = form == "partial" or form == "guessed" or form == "mistaken"
     assert(compiledCount > count or optional, case_.name .. " compiled nothing: " .. actual)
     around[shared] = true
-    if counting and (form == "guessed" or form == "mistaken") then
+    if counting ~= nil and (form == "guessed" or form == "mistaken") then
         -- It calls the function guessed four times and another one twice.
         local holds, fails = form == "guessed" and 4 or 0, form == "guessed" and 2 or 6
         assert(
@@ -842,7 +846,11 @@ if share == 1 and ONLY == nil and #wanted > 0 then
         print(why)
     end
 end
-print(("%d cases, %d functions compiled, %d cases differ"):format(#wanted, compiledCount, failed))
+print(
+    (
+        "%d of %d cases, %d functions compiled, %d cases differ"
+    ):format(#wanted - #check.notReached, #wanted, compiledCount, failed)
+)
 print(("%d opcodes run by handler call, %d guards"):format(handlerCalls, guardCount))
 -- What one share of the cases leaves out, another may hold.
 local missed: {string} = {}

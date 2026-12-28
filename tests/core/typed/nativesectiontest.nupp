@@ -6,7 +6,9 @@ local loader: any = require
 local test = require("assert")
 local projects = require("tests.helpers.tempproject")
 local typedchunks = require("tests.helpers.typedchunks")
+local bytecode: any = loader("nupp.core.optimize.source")
 local commands: any = loader("tests.helpers.incli")
+local construct: any = loader("nupp.core.optimize.construct")
 local native: any = loader("nupp.core.native.section")
 local profiles: any = loader("nupp.core.native.profiles")
 local publish: any = loader("nupp.core.optimize.publish")
@@ -16,6 +18,9 @@ const MACHINES = {"aarch64", "x86_64"}
 
 const WORD = 8
 const INSTRUCTION_BYTES = 16
+
+-- The bytes that say how far into a function's code one of its instructions is.
+const HALF = 4
 
 -- The words of a section's header, from 0.
 const FUNCTIONS = 6
@@ -114,6 +119,15 @@ local function build(functions: {any}, machine: string, options: any?): (string,
     return native.encode(piece), report, kept
 end
 
+-- The instruction a typed call enters `code` at, from 0.
+local function enteredAt(code: string): integer
+    local instructions = bytecode.read(#code // INSTRUCTION_BYTES, function(index: integer): integer
+        return typedchunks.word(code, index * WORD)
+    end)
+
+    return (construct.entryOf(instructions) as integer) // INSTRUCTION_BYTES
+end
+
 local function field(section: string, word: integer): integer
     return typedchunks.word(section, word * WORD)
 end
@@ -155,8 +169,10 @@ function M.aSectionSaysWhereEachFunctionIs(): nil
             if at ~= 0 then
                 assert(at < bytes, "a function is in the code")
                 test.eq(typedchunks.word(section, code + at + WORD), #fn.code // INSTRUCTION_BYTES)
-                local first = typedchunks.word(section, code + at + 2 * WORD) & 0xffffffff
-                assert(first > 0 and at + first < bytes, "a typed call enters it")
+                local entry = enteredAt(fn.code)
+                local halves = typedchunks.word(section, code + at + 2 * WORD + entry // 2 * WORD)
+                local first = halves >> entry % 2 * HALF * 8 & 0xffffffff
+                assert(entry > 0 and first > 0 and at + first < bytes, "a typed call enters it")
             end
         end
         local count = field(section, NAME_COUNT)
@@ -260,9 +276,10 @@ function M.aProfileSaysWhatToGuess(): nil
     test.eq(next(profiles.guessed(found, names)), nil)
 
     for _, machine in ipairs(MACHINES) do
-        local plain, _, kept = build(functions, machine)
+        local plain, all, kept = build(functions, machine)
         local guessing, report = build(functions, machine, {profile = found, kept = kept})
-        test.eq(report.made, 1, "only the caller is another")
+        -- The caller and what it is built into, but not the function it calls.
+        assert(report.made > 0 and report.made < all.made, ("%s: %d compiled"):format(machine, report.made))
         assert(guessing ~= plain, "its code guesses")
         local guarded: integer = 0
         for id in ipairs(functions) do
@@ -271,7 +288,7 @@ function M.aProfileSaysWhatToGuess(): nil
                 guarded += typedchunks.word(guessing, field(guessing, CODE) + at)
             end
         end
-        test.eq(guarded, 1, "and says so")
+        test.eq(guarded, 1, "and only the caller's says so")
     end
 end
 

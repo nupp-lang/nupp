@@ -153,7 +153,7 @@ local function work(n: integer): integer
         total = total ~ i * 5
         other = other + 0.25
     end
-    return total + math.floor(other)
+    return total + (math.floor(other) as integer)
 end
 (_G as any).]]
         .. WATCHED
@@ -196,7 +196,8 @@ return table.concat(out, " ")
 end
 
 -- A function of any number of arguments is not built into its callers, whose guess at
--- it is then a guard.
+-- it is then a guard. `apply` is over the size that would be built into the main
+-- chunk's loop, where its call is no longer guessed at.
 const CALLING = [[
 local function once(n: integer, ...: any): integer
     return n + 1
@@ -205,11 +206,15 @@ local function twice(n: integer, ...: any): integer
     return n * 2
 end
 local function apply(f: function(integer): integer, n: integer): integer
+    if n < 0 then
+]]
+    .. (
+        "        n = n + 1\n"
+    ):rep(250) .. [[
+    end
     return f(n) + 1
 end
-(_G as any).]]
-    .. WATCHED
-    .. [[ = apply
+(_G as any).]] .. WATCHED .. [[ = apply
 
 local total: integer = 0
 ]]

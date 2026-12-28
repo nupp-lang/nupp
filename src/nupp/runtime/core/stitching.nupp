@@ -115,7 +115,8 @@ const INSTRUCTION_SHIFT: uint64 = 4ULL
 -- The sites compiledcode.stitchingHandler answers for: ANY is any
 -- instruction while there are breakpoints, and STORE a store of a raw word while
 -- stores mark snapshot cards. From INTERPRETER on, it answers
--- the interpreter's own handler of each opcode.
+-- the interpreter's own handler of each opcode. From ALONE on, it answers for the same
+-- sites without NUPP_CORE_JIT=1, for what compiles nothing.
 const FIRST_INSTRUCTION: uint64 = 0ULL
 
 const JUMP: uint64 = 1ULL
@@ -124,6 +125,7 @@ const CALL: uint64 = 3ULL
 const STORE: uint64 = 4ULL
 const RETURN: uint64 = 5ULL
 const INTERPRETER: uint64 = 256ULL
+const ALONE: uint64 = 512ULL
 
 const OPCODES: uint64 = 256ULL
 
@@ -777,20 +779,17 @@ local function redirect(ctx: voidptr): nil
         if not stops then
             chosen = site(ctx, opcode)
         end
-        local handler = compiled.stitchingHandler(chosen)
-        if handler == 0ULL then
-            -- Without NUPP_CORE_JIT=1 there are only the handlers that mark.
-            handler = compiled.stitchingHandler(interpreting(ctx, opcode))
-        end
-        dispatch(services, opcode, handler)
+        -- Whatever has a program look for stitched code or stop asked for the JIT
+        -- itself.
+        dispatch(services, opcode, compiled.stitchingHandler(ALONE + chosen))
         opcode = opcode + 1ULL
     end
 end
 
 -- Whether a program can put the handler of `at` in the dispatch table: a traced
 -- entry sends every opcode to the handler that counts, a runtime without
--- compiled code has none of these, and one without NUPP_CORE_JIT=1 only STORE's,
--- unless the program's image carries code.
+-- compiled code has none of these, and one without NUPP_CORE_JIT=1 only STORE's and
+-- those from ALONE on.
 local function redirects(services: voidptr, at: uint64): boolean
     return compiled.stitchingHandler(at) ~= 0ULL
         and field(services, native.fieldOffset<guestscope.Services>("allocationSites")) == 0ULL
@@ -873,13 +872,12 @@ export function attach(ctx: voidptr): boolean
     if section == 0ULL then
         return false
     end
-    -- The handlers that go into its code are there only once it is.
     local pages = compiled.runImage(section)
     if pages == 0ULL then
         return false
     end
     native.store64(services, native.fieldOffset<guestscope.Services>("tierregion"), pages)
-    if not redirects(services, FIRST_INSTRUCTION) or not openStates(services) then
+    if not redirects(services, ALONE + FIRST_INSTRUCTION) or not openStates(services) then
         return false
     end
     local count = native.load64(native.pointer(section), SECTION_FUNCTIONS)
@@ -986,7 +984,7 @@ end
 
 -- Records what functions do from now on, or stops: whether this runtime can.
 local function profile(ctx: voidptr, on: boolean): boolean
-    if on and not redirects(native.loadPointer(ctx, context.SERVICE_SCOPE), FIRST_INSTRUCTION) then
+    if on and not redirects(native.loadPointer(ctx, context.SERVICE_SCOPE), ALONE + FIRST_INSTRUCTION) then
         return false
     end
     profiles.begin(ctx, on)
