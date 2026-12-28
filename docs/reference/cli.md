@@ -1931,14 +1931,17 @@ Arguments:
 
 Options:
   --root DIR            Project directory, overriding manifest discovery.
-  --watch               Keep named function identities patchable at poll points.
-  --debug               Save each failure's stack and variables for `nupp debug`.
+  --watch               Keep named function identities patchable at poll
+                        points.
+  --debug               Save each failure's stack and variables for `nupp
+                        debug`.
   --gpu-costs PATH      Write GPU operation costs and device timestamps to this
                         JSONL file.
   --write-profile FILE  Write what the program's functions did, for `nupp build
                         --profile` to guess from.
-  --core INTERPRETER    The interpreter to run on: `typed` holds the numbers the
-                        checker typed unboxed, in the typed core's registers.
+  --core INTERPRETER    The interpreter to run on: `typed` holds the numbers
+                        the checker typed unboxed, in the typed core's
+                        registers.
   -h, --help            Show this help
   --color[=WHEN]        When to color output: always, never, or auto
   --no-color            Never color output
