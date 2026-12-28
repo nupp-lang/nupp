@@ -1715,6 +1715,33 @@ return true
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
+-- A directory reached by another name, a junction or a link. The program names its
+-- modules below the project, the one that carries its resources included.
+function M.aProjectReachedByAnotherNameIsNotNamedInItsProgram(): nil
+    local dir = tempProject({
+        ["real/nupp.lua"] = MANIFEST,
+        ["real/src/app/main.nupp"] = MAIN,
+        ["real/src/app/greet.nupp"] = GREET,
+        ["real/src/app/data/note.txt"] = "carried along\n",
+        ["real/src/app/data/second.txt"] = "and another\n",
+    })
+    local windows = EXECUTABLE:match("%.exe$") ~= nil
+    -- Windows lets an account without the right to make symbolic links make a junction.
+    local made, linked = run(dir, windows and "MSYS_NO_PATHCONV=1 cmd /c 'mklink /J other real'" or "ln -s real other")
+    assert(linked, "the project has another name: " .. made)
+    local out, ok = run(dir .. "/other", "'" .. NUPP .. "' build")
+    assert(ok, "the program builds: " .. out)
+    local program = assert(programBytes(dir .. "/real"), "the program was written")
+    local ran = run(dir .. "/real", EXECUTABLE)
+    run(dir, windows and "MSYS_NO_PATHCONV=1 cmd /c 'rmdir other'" or "rm other")
+    loader("tests.helpers.scratchdir").remove(dir)
+    assert(
+        not program:find(assert(dir:match("([^/]+)/*$")), 1, true),
+        "the program does not name the directory it was built in"
+    )
+    assert(ran:find("carried along", 1, true), "its resources came with it: " .. ran)
+end
+
 -- An entry whose record another module of its require cycle hands back: checked
 -- under two spellings of its path, it would have two of the record.
 function M.anEntryInARequireCycleHasOneOfEachType(): nil
