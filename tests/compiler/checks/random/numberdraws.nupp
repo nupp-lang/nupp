@@ -678,6 +678,47 @@ local function counting(names: Names, count: integer, body: function(): {Stateme
     end)
 end
 
+-- What a loop asks each time around, mostly whether a local is nil. A parameter comes
+-- up twice as often: it alone may be nil before the function has run anything.
+local function waited(names: Names): Test
+    local able = nilable(names)
+    if #able == 0 or names.draw(4) == 1 then
+        return conditionOf(names, 2)
+    end
+    for _, each in ipairs(nilable(names)) do
+        if each.name:sub(1, 1) == "a" then
+            able[#able + 1] = each
+        end
+    end
+
+    return chain(names, able)
+end
+
+-- A loop's test of its counter and of `asked`, either one first.
+local function either(names: Names, kind: string, counted: Expression, asked: Expression): Expression
+    local parts = names.draw(2) == 1 and {counted, asked} or {asked, counted}
+
+    return expression(kind, "b", parts)
+end
+
+-- Steps a local the loop's test proved a number, or makes it nil, so that the test
+-- meets another value the next time around.
+local function advance(names: Names, body: {Statement}): nil
+    local draw = names.draw
+    for _, each in ipairs(names.locals) do
+        if each.writable and each.kind == "n" and names.known[each.name] and draw(2) == 1 then
+            local less = expression("op", "i", {named(each.name, "i"), small(draw(3))}, "-")
+            local value = draw(4) == 1
+                and numbers.Expression(kind = "literal", of = "n", parts = {}, value = numbers.Value())
+                or less
+            body[#body + 1] = declared("assign", each.name, "n", value)
+            put(names, each.name, value)
+
+            return
+        end
+    end
+end
+
 -- `while` or `repeat` with a counter that ends it.
 local function guarded(names: Names, out: {Statement}, depth: integer): nil
     local draw = names.draw
@@ -699,7 +740,7 @@ local function guarded(names: Names, out: {Statement}, depth: integer): nil
                 table.remove(names.locals)
             end
             names.known = {}
-            made.values[1] = expression("or", "b", {over, conditionOf(names, 2).given})
+            made.values[1] = either(names, "or", over, waited(names).given)
 
             return body
         end)
@@ -708,12 +749,13 @@ local function guarded(names: Names, out: {Statement}, depth: integer): nil
     end
     local known, gone = names.known, names.gone
     names.known = {}
-    local asked = conditionOf(names, 2)
+    local asked = waited(names)
     names.known, names.gone = known, gone
-    local made = statement("while", {expression("and", "b", {under, asked.given})})
+    local made = statement("while", {either(names, "and", under, asked.given)})
     out[#out + 1] = looped(names, made, asked.holds, function(): {Statement}
         local body = bodyOf(names, draw(3), depth + 1)
         table.insert(body, 1, up)
+        advance(names, body)
 
         return body
     end)
@@ -947,7 +989,7 @@ end
 -- Adds the statements one choice makes to `out`.
 local function add(names: Names, out: {Statement}, depth: integer): nil
     local draw = names.draw
-    local choice = draw(depth >= 3 and 8 or 18)
+    local choice = draw(depth >= 3 and 8 or 20)
     if choice <= 3 then
         local able: {Local} = {}
         for _, each in ipairs(names.locals) do
@@ -1000,6 +1042,8 @@ local function add(names: Names, out: {Statement}, depth: integer): nil
         return hash(names, out)
     elseif choice == 16 then
         return best(names, out, depth)
+    elseif choice >= 19 then
+        return guarded(names, out, depth)
     elseif choice >= 17 then
         return checked(names, out)
     end
@@ -1037,7 +1081,9 @@ local function functionOf(draw: Draw, name: string, before: {Function}): Functio
     for index = 1, 6 do
         local arguments: {Value} = {}
         for at, kind in ipairs(own.params) do
-            arguments[at] = anyValue(draw, kind)
+            -- The first call gives nil wherever it may.
+            local absent = index == 1 and (kind == "n" or kind == "m")
+            arguments[at] = absent and numbers.Value() or anyValue(draw, kind)
         end
         own.cases[index] = arguments
     end
