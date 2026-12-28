@@ -111,6 +111,14 @@ local function constant(given: Expression): boolean
     return given.kind ~= "local" and given.kind ~= "call"
 end
 
+-- Whether `given` answers a local as it stands, by itself or as one side of a choice.
+local function passes(given: Expression): boolean
+    return switch given.kind do
+        case "local", "default", "pick", "cast" -> true
+        else -> false
+    end
+end
+
 local function fresh(names: Names, prefix: string): string
     names.serial += 1
 
@@ -1010,12 +1018,12 @@ local function add(names: Names, out: {Statement}, depth: integer): nil
         made.count = of == "w" and 8 or draw(7)
         -- A field takes no constant that doesn't fit it.
         local given = expressionOf(names, (of == "w" or draw(3) == 1) and "w" or "i", 1)
-        if given.kind == "local" then
-            -- The compiler may know which constant it holds.
+        if constant(given) then
+            given = whole(words.from(draw(100)))
+        elseif passes(given) then
+            -- The compiler may know which constant it gives.
             given = expression("op", given.of, {given, small(1)}, "|")
             given.parts[2].of = given.of
-        elseif constant(given) then
-            given = whole(words.from(draw(100)))
         end
         made.values[1] = given
         out[#out + 1] = made
