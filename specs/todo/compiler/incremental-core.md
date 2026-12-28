@@ -193,6 +193,41 @@ an unknown format version or a different compiler fingerprint is a miss. The
 runtime gains a read-only file mapping for it, with POSIX `mmap` and Windows
 `MapViewOfFile` beneath one interface.
 
+### Packaging the compiler
+
+`nupp build --target dist` compiles the compiler again after the self-build
+has already compiled it. It does so in one process, with no workers and
+without the self-build's kept pieces, and it holds up to three checking
+sessions at once: the build's, the packaged program's and the compiler
+library's. On main at `bbc8a533f` it passed 8 GB on a MacBook, and was
+stopped on Windows at 10.4 GB after 27 minutes. The self-build takes about
+8 minutes and 3 GB.
+
+An open follow-up is to package the bundle the self-build made instead.
+Decide on it, and add its task, once the package build is measured without
+its extra check of the entry and without decoded instructions held through
+linking. The two programs differ in these ways, which the change has to
+settle:
+
+- **Entry.** The package starts at `nupp.tools.main`, which reads
+  `io.cli.args` and always exits with the status. The self-build starts at
+  `nupp.tools.vm.coreroot`, which reads `arg`, starts the stencil and
+  optimizing tiers when their variables ask for them, and returns on success.
+- **Windows streams.** Only `nupp.tools.main` puts the standard streams in
+  binary mode. The language server's framing needs that.
+- **Carried files.** The package embeds its resources as `nupp.embedded`.
+  The self-build's bundle carries none and reads them from the checkout
+  `NUPP_COMPILER_ROOT` names. The package already ships `src`, `templates`
+  and `vm/lib` under `sources`, and its Unix launcher sets that variable to
+  them. Check that every resource is among them, and what sets the variable
+  on Windows.
+- **Extra modules.** The self-build carries `compilerextras()` and the
+  modules `coreroot` names as dynamic requires. The package carries
+  `buildextras()`, which is a smaller set.
+- **Which compiler.** The bundle has to come from the sources being
+  packaged. A checkout running an older or named compiler has no such bundle,
+  and has to build one first.
+
 ### Timing
 
 Every query reports its time and whether it reran. `nupp check --json` keeps
