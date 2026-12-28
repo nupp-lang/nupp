@@ -613,6 +613,11 @@ export function missed(g: any, proved: {[integer]: {[integer]: string}}, known: 
         end
     end
     local out: {[integer]: boolean} = {}
+    for value = 1, g.nparams as integer do
+        if (opening[value] or 0) ~= 0 then
+            out[value] = true
+        end
+    end
     for index, block in ipairs(g.blocks) do
         for _, values in ipairs({block.params, block.dst}) do
             for _, value in ipairs(values) do

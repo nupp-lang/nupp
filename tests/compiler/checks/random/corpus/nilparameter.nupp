@@ -1,0 +1,15 @@
+-- > 4 4 7
+-- A parameter that is nil, which the program asks about before it uses it in a loop.
+local function last(given: integer?, held: integer): integer
+    while ((given ~= nil) and (given >= (-6))) do
+        held = given
+        for _ = 2, 5, 3 do
+            held = held
+        end
+        given = given - 100
+    end
+
+    return held
+end
+
+return ("%d %d %d"):format(last(nil, 4), last(-7, 4), last(7, 4))

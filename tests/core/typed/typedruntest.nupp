@@ -768,15 +768,25 @@ local function looped(text: string): integer
     end
     return total
 end
+local function parameter(given: integer?, last: integer): integer
+    while given ~= nil and given >= -6 do
+        last = given
+        for _ = 2, 5, 3 do
+            last = last
+        end
+        given = given - 9007199254740993
+    end
+    return last
+end
 local out: {string} = {}
 for _, text in ipairs({"", "5", "0/", "4096x", "3051"}) do
     out[#out + 1] = unused(1, 129, text .. (#text == 1 and "z" or "")) .. "," .. crossed(text, nil)
         .. "," .. looped(text)
     out[#out + 1] = tostring((pcall(falsy, text))) .. "," .. tostring((pcall(late, {7}, text .. "11")))
 end
-return table.concat(out, " ") .. " " .. hits
+return table.concat(out, " ") .. " " .. hits .. " " .. parameter(nil, 4) .. "," .. parameter(-7, 4) .. "," .. parameter(5, 4)
 ]==],
-        "2,-1,-4 true,true 2,-1,50 false,false 2,-1,-4 true,false 2,-1,162 true,true 2,-1,152 true,true 5"
+        "2,-1,-4 true,true 2,-1,50 false,false 2,-1,-4 true,false 2,-1,162 true,true 2,-1,152 true,true 5 4,4,5"
     )
 end
 
