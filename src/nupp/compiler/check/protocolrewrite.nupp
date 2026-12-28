@@ -224,8 +224,10 @@ export function read(c: state.Checker, node: any, receiver: T.Type): boolean
         return false
     end
     local at = firstToken(c.view, node)
+    local origin = {obj = node.obj, expr = node.expr}
     if node.kind == "bracketIndex" and arrayPlace(receiver, node.obj, node.expr) then
         become(c.view, node, elementOf(c, at, node.obj, node.expr))
+        node.editionElement = origin
 
         return true
     end
@@ -235,6 +237,7 @@ export function read(c: state.Checker, node: any, receiver: T.Type): boolean
         table.insert(made, 2, made.safeObj)
     end
     become(c.view, node, made)
+    node.editionElement = origin
 
     return true
 end
@@ -246,6 +249,7 @@ local function storeElement(c: state.Checker, stat: any, target: any, value: any
     local calm = editioncollections.calm(value)
     local stored = calm and value or nameNode(at, VALUE)
     local place = elementOf(c, at, target.obj, target.expr)
+    place.editionElement = {obj = target.obj, expr = target.expr}
     local made: any = {place, tokenAt(at, "=", "="), stored, kind = "assignStmt", targets = {place}, exprs = {stored}}
     if calm then
         become(c.view, stat, made)
@@ -278,16 +282,9 @@ export function assign(c: state.Checker, stat: any): boolean
 
             return true
         end
-        become(
-            c.view,
-            stat,
-            callStatement(
-                methodCall(firstToken(c.view, target), target.obj, "__newindex", {
-                    target.expr,
-                    values[1]
-                })
-            )
-        )
+        local call = methodCall(firstToken(c.view, target), target.obj, "__newindex", {target.expr, values[1]})
+        call.editionStored = {obj = target.obj, expr = target.expr, value = values[1]}
+        become(c.view, stat, callStatement(call))
         return true
     end
 
@@ -374,9 +371,9 @@ local function countedLoop(c: state.Checker, stat: any, source: any): nil
         c.diag("NUPP2002", names[3], "a loop over an array has an index and an element")
     end
     local position = nameNode(at, POSITION)
-    local index = nameNode(at, POSITION)
-    index.counted = true
-    local values = {position, bracket(at, nameNode(at, ITERATOR), index)}
+    local reading = nameNode(at, POSITION)
+    reading.counted = true
+    local values = {position, bracket(at, nameNode(at, ITERATOR), reading)}
     -- What the body names, each a local of its own that it may assign.
     local bindings: {any} = {}
     for index = 1, math.min(#names, 2) do
@@ -409,7 +406,9 @@ local function countedLoop(c: state.Checker, stat: any, source: any): nil
         var = variable,
         start = start,
         stop = stop,
-        body = body
+        body = body,
+        -- The name the loop wrote for the index, for a rule that reads what it keys.
+        editionIndex = names[1].text ~= "_" and names[1] or nil
     }
     syntaxview.detach(c.view, body)
     becomeBlock(c.view, stat, firstToken(c.view, stat), {localStatement(at, ITERATOR, source), counted})
@@ -911,8 +910,10 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
     end
     if fine and (array and not shape:find("r", 1, true) or set and long) then
         adoptList(c, node, built, entries)
+        node.editionFields = fields
     elseif fine and long then
         mapOfLists(c, node, args, entries)
+        node.editionFields = fields
     elseif fine then
         local letters = tokenAt(at, "string", ("%q"):format(shape))
         table.insert(args, 1, {letters, kind = "string", token = letters})
@@ -921,7 +922,90 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
         repeated.keeping(c, entries, function(): T.Type
             return c.infer(node)
         end)
+        node.editionFields = fields
     end
 
     return fine
+end
+
+-- The literal of the constant `value`, placed at `at`, with its keys in order.
+local function constantNode(at: any, value: any): any
+    if type(value) ~= "table" then
+        local kind = type(value) == "string" and "string" or type(value) == "number" and "number" or nil
+        if kind == nil then
+            local word = tokenAt(at, tostring(value), tostring(value))
+
+            return {word, kind = value == nil and "nilExpr" or value and "trueExpr" or "falseExpr"}
+        end
+        local text = kind == "string" and ("%q"):format(value)
+            or math.type(value) == "integer" and tostring(value)
+            or ("%.17g"):format(value)
+        if kind == "number" and math.type(value) == "float" and not text:find("[%.eni]") then
+            text = text .. ".0"
+        end
+        local token = tokenAt(at, kind, text)
+
+        return {token, kind = kind, token = token}
+    end
+    local fields: {any} = {}
+    local node: any = {tokenAt(at, "{", "{"), kind = "tableExpr", fields = fields}
+
+    local function add(field: any): nil
+        fields[#fields + 1] = field
+        node[#node + 1] = field
+    end
+
+    local count = #value
+    for index = 1, count do
+        local held = constantNode(at, value[index])
+        add({held, kind = "fieldItem", value = held})
+    end
+    local keys: {any} = {}
+    for key in pairs(value) do
+        if not (math.type(key) == "integer" and key >= 1 and key <= count) then
+            keys[#keys + 1] = key
+        end
+    end
+    table.sort(keys, function(a: any, b: any): boolean
+        if type(a) == type(b) and (type(a) == "number" or type(a) == "string") then
+            return a < b
+        end
+        return tostring(a) < tostring(b)
+    end)
+    for _, key in ipairs(keys) do
+        local named, held = constantNode(at, key), constantNode(at, value[key])
+        add({
+            tokenAt(at, "[", "["),
+            named,
+            tokenAt(at, "]", "]"),
+            tokenAt(at, "=", "="),
+            held,
+            kind = "fieldBracket",
+            key = named,
+            value = held
+        })
+    end
+    node[#node + 1] = tokenAt(at, "}", "}")
+
+    return node
+end
+
+--- Whether a literal where `t` is expected is built by method, so that a constant table
+--- is no value of it.
+export function builds(t: T.Type): boolean
+    return literalType(t) ~= nil
+end
+
+--- Writes a field's constant default `value` as the named argument `name` of a
+--- construction's `args`, so that it is built as one the program wrote is, and answers
+--- it.
+export function writeDefault(c: state.Checker, args: any, name: string, value: any): any
+    local at = firstToken(c.view, args)
+    local field, written = tokenAt(at, "name", name), constantNode(at, value)
+    local argument: any = {field, tokenAt(at, "=", "="), written, kind = "namedArg", name = field, value = written}
+    syntaxview.detach(c.view, args)
+    args.exprs[#args.exprs + 1] = argument
+    table.insert(args, #args, argument)
+
+    return argument
 end

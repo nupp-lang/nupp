@@ -421,7 +421,12 @@ export function install(c: state.Checker): state.StatHandlers
                     -- No destination to take a type from; reported once the uses
                     -- that imply one have been typed.
                     local block = editiontables.enclosingBlock(c.scope)
-                    local pending = editiontables.Pending(stat = stat, name = nameTok, block = block)
+                    local pending = editiontables.Pending(
+                        stat = stat,
+                        name = nameTok,
+                        compileTime = editionlists.compileTime(c),
+                        block = block
+                    )
                     table.insert(c.untypedTables, pending)
                 end
                 if bound.tag == "literal" and not stat.isConst then

@@ -36,9 +36,6 @@ local type View = syntaxview.View
 --- What a use says when it gives no type this file can name.
 const ANY = "any"
 
---- The annotation offered when no use implies one.
-local FALLBACK: string = "Array<any>"
-
 --- One `local t = {}` waiting for its uses to be typed.
 export record Pending
     --- The `local` statement.
@@ -46,6 +43,9 @@ export record Pending
 
     --- The name it binds, whose token carries the binding's definition.
     name: any
+
+    --- Whether it is in code that runs as the program compiles.
+    compileTime: boolean
 
     --- The block holding the statement, whose later statements are searched.
     block: any
@@ -62,6 +62,18 @@ local function names(view: View, node: any, name: any): boolean
     end
 
     return S.field(view, node, "token").text == name.text
+end
+
+-- Whether the annotation is for code that runs as the program compiles, which has
+-- tables and no collections.
+local tables: boolean = false
+
+local function arrayOf(element: string): string
+    return tables and "{" .. element .. "}" or "Array<" .. element .. ">"
+end
+
+local function mapOf(key: string, value: string): string
+    return tables and "{[" .. key .. "]: " .. value .. "}" or "Map<" .. key .. ", " .. value .. ">"
 end
 
 --- What says whether a type name means anything where the annotation goes.
@@ -84,11 +96,11 @@ local function typeName(t: T.Type?, named: Named): string
         return ANY
     elseif not text:match("^[%w_%.?]+$") then
         if base.tag == "array" then
-            return "Array<" .. typeName((base as T.Array).elem, named) .. ">"
+            return arrayOf(typeName((base as T.Array).elem, named))
         elseif base.tag == "map" then
             local map = base as T.Map
 
-            return "Map<" .. typeName(map.key, named) .. ", " .. typeName(map.value, named) .. ">"
+            return mapOf(typeName(map.key, named), typeName(map.value, named))
         elseif editioncollections.isArray(base) or editioncollections.isMap(base) then
             local parts: {string} = {}
             for _, argument in ipairs((base as any).typeArgs or {}) do
@@ -138,12 +150,12 @@ local function written(view: View, target: any, value: any, name: any, named: Na
     if S.kind(view, target) == "bracketIndex" then
         local at = S.field(view, target, "expr")
         if appends(view, at, name) then
-            return "Array<" .. typeName(value.inferredType, named) .. ">"
+            return arrayOf(typeName(value.inferredType, named))
         end
 
-        return "Map<" .. keyName(at and at.inferredType, named) .. ", " .. typeName(value.inferredType, named) .. ">"
+        return mapOf(keyName(at and at.inferredType, named), typeName(value.inferredType, named))
     elseif S.kind(view, target) == "dotIndex" then
-        return "Map<string, " .. typeName(value.inferredType, named) .. ">"
+        return mapOf("string", typeName(value.inferredType, named))
     end
 
     return nil
@@ -175,7 +187,7 @@ local function implied(view: View, stat: any, name: any, named: Named): string?
             and #args >= 2
             and names(view, args[1], name)
         then
-            return "Array<" .. typeName(args[#args].inferredType, named) .. ">"
+            return arrayOf(typeName(args[#args].inferredType, named))
         end
     elseif S.kind(view, stat) == "call" then
         -- Passed to a function, it is what the parameter takes.
@@ -223,7 +235,7 @@ local function readBy(view: View, node: any, name: any, named: Named): string?
         local key: T.Type = S.field(view, node, "expr").inferredType or T.any
         local text = keyName(key, named)
         if T.unwrapOwnership(key).tag == "nominal" or text ~= ANY and text ~= "i64" and text ~= "f64" then
-            return "Map<" .. text .. ", any>"
+            return mapOf(text, ANY)
         end
     end
     for _, child in ipairs(syntaxview.children(view, node)) do
@@ -246,6 +258,9 @@ local function counter(view: View, node: any): any
         local first = body and (S.field(view, body, "stats") or {})[1]
 
         return first and first.editionPosition and (S.field(view, first, "names") or {})[1] or nil
+    elseif node.editionIndex then
+        -- A loop over an array, as the checker writes it.
+        return node.editionIndex
     elseif S.kind(view, node) == "fornumStmt" then
         local start = S.field(view, node, "start")
         local token = start and S.kind(view, start) == "number" and S.field(view, start, "token")
@@ -326,6 +341,13 @@ local record Uses
     written: {[string]: boolean}
 end
 
+-- Whether a key of type `t` is a string.
+local function textual(t: T.Type?): boolean
+    local bare: any = t
+
+    return bare ~= nil and (bare == T.string or bare.tag == "literal" and (bare.base or T.string) == T.string)
+end
+
 --- Adds what `node`, and everything in it, does with the local to `uses`.
 local function gather(view: View, node: any, name: any, uses: Uses): nil
     local kind = S.kind(view, node)
@@ -340,9 +362,7 @@ local function gather(view: View, node: any, name: any, uses: Uses): nil
         if names(view, S.field(view, node, "obj"), name) then
             local key = S.field(view, node, "expr")
             uses.keyed = true
-            uses.named = uses.named or key ~= nil and keyName(key.inferredType, function(): boolean
-                return false
-            end) == "string"
+            uses.named = uses.named or key ~= nil and textual(key.inferredType)
         end
     elseif kind == "args" then
         for _, value in ipairs(S.field(view, node, "exprs") or {}) do
@@ -378,6 +398,7 @@ end
 --- @return the annotation, and whether the local is both a list and a map, which no
 ---     type is
 export function annotation(view: View, pending: Pending, named: Named): (string?, boolean)
+    tables = pending.compileTime
     local stats = pending.block and S.field(view, pending.block, "stats") or {}
     local name = S.field(view, pending, "name")
     local after, list = false, false
@@ -397,15 +418,17 @@ export function annotation(view: View, pending: Pending, named: Named): (string?
 
     if shaped(uses) then
         return nil, false
-    elseif (list or found ~= nil and found:sub(1, 6) == "Array<") and (uses.named or uses.count > 0) then
+    elseif (list or found ~= nil and (found:sub(1, 6) == "Array<" or found:match("^{[^%[]") ~= nil))
+        and (uses.named or uses.count > 0)
+    then
         return nil, true
     end
     if found and list then
         -- Keyed by an integer and used as a list, the keys are positions.
-        return (found:gsub("^Map<i64, (.*)>$", "Array<%1>")), false
+        return (found:gsub("^Map<i64, (.*)>$", "Array<%1>"):gsub("^{%[i64%]: (.*)}$", "{%1}")), false
     end
 
-    return found or not list and keyed or FALLBACK, false
+    return found or not list and keyed or arrayOf(ANY), false
 end
 
 --- The block a statement checked in `scope` belongs to.

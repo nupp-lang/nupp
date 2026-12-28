@@ -55,14 +55,24 @@ end
 
 -- Where the source of `node` starts, and where the text after it does.
 local function reach(c: state.Checker, node: any): (integer, integer)
-    local first, last: any = syntaxview.firstToken(c.view, node), syntaxview.lastToken(c.view, node)
+    local first: any, last: any = syntaxview.firstToken(c.view, node), syntaxview.lastToken(c.view, node)
 
-    return first.offset, last.offset + #last.text
+    local start: integer, final: integer = first.offset, last.offset
+
+    return start, final + #last.text
 end
 
 -- The edit that writes `text` over the source from `first` up to `stop`.
 local function over(first: integer, stop: integer, text: string): any
     return {offset = first, length = stop - first, newText = text}
+end
+
+-- The edit that writes `text` over the source from the mark `first` through the mark
+-- `last`.
+local function between(first: any, last: any, text: string): any
+    local stop: integer = last.offset
+
+    return over(first.offset, stop + #last.text, text)
 end
 
 --- The collection `name` of the types `arguments`, or nil where the file can't name it.
@@ -79,10 +89,17 @@ local function collection(c: state.Checker, name: string, arguments: {T.Type}): 
     return generics.instantiate(found, map)
 end
 
+--- Whether `c` is in code that runs as the program compiles, which has only tables: the
+--- collections' modules aren't there to call.
+export function compileTime(c: state.Checker): boolean
+    return c.comptimeDepth > 0 or c.comptimeFunctionDepth > 0
+end
+
 --- What the type `node`, an edition 2 file's `{T}` or `{[K]: V}` of `arguments`, means:
---- the type its fix writes. Nil in an edition 1 file.
+--- the type its fix writes. Nil in an edition 1 file, and in code that runs as the
+--- program compiles.
 export function written(c: state.Checker, node: any, arguments: {T.Type}): T.Type?
-    if c.edition ~= 2 then
+    if c.edition ~= 2 or compileTime(c) then
         return nil
     end
     local name = #arguments == 1 and ARRAY or MAP
@@ -122,11 +139,7 @@ local function reportTypes(c: state.Checker): nil
             local edits = {c.edits.replaceToken(open, name .. "<"), c.edits.replaceToken(close, ">")}
             if map then
                 local key, shut, colon = ownToken(c, node, "["), ownToken(c, node, "]"), ownToken(c, node, ":")
-                edits = {
-                    over(open.offset, key.offset + 1, "Map<"),
-                    over(shut.offset, colon.offset + 1, ","),
-                    c.edits.replaceToken(close, ">")
-                }
+                edits = {between(open, key, "Map<"), between(shut, colon, ","), c.edits.replaceToken(close, ">")}
             end
             local fix: any = {title = ("write `%s`"):format(map and "Map<K, V>" or "Array<T>"), edits = edits}
             fixes = {fix}
@@ -237,7 +250,7 @@ end
 --- The type of `node`, whose type was found to be `found` where nothing expects one. An
 --- edition 2 literal becomes the array or the map it writes.
 export function unexpected(c: state.Checker, node: any, found: T.Type): T.Type
-    if c.edition ~= 2 or node == nil or S.kind(c.view, node) ~= "tableExpr" then
+    if c.edition ~= 2 or node == nil or compileTime(c) or S.kind(c.view, node) ~= "tableExpr" then
         return found
     end
     local made = bare(c, node)
@@ -265,6 +278,13 @@ end
 
 local function isMap(t: T.Type?): boolean
     return collections.isMap(t) or collections.isHashMap(t)
+end
+
+-- The type argument `index` of the collection `t`.
+local function argumentOf(t: T.Type, index: integer): T.Type
+    local bare: any = T.unwrapOwnership(t)
+
+    return bare.typeArgs[index]
 end
 
 -- The type of `node`, which is checked where it stands later.
@@ -332,7 +352,7 @@ export function store(c: state.Checker, stat: any): nil
             "`a:push(v)` adds after the last element, and `a:insert(i, v)` anywhere"
         )
         callInstead(c, stat, receiver, "push", {value})
-    elseif collections.isArray(t) and not relations.isA(T.nil_, T.unwrapOwnership(t).typeArgs[1]) then
+    elseif collections.isArray(t) and not relations.isA(T.nil_, argumentOf(t, 1)) then
         local last = lengthOf(key, receiver, 1)
         local fixes = last and {c.edits.fix("call `pop`", over(received, valueStop, ":pop()"))} or nil
         keep(
@@ -344,7 +364,7 @@ export function store(c: state.Checker, stat: any): nil
             "`a:pop()` takes the last element out, and `a:remove(i)` any other, moving the ones after it down"
         )
         callInstead(c, stat, receiver, last and "pop" or "remove", last and {} or {key})
-    elseif isMap(t) and not relations.isA(T.nil_, T.unwrapOwnership(t).typeArgs[2]) then
+    elseif isMap(t) and not relations.isA(T.nil_, argumentOf(t, 2)) then
         keep(
             c,
             "NUPP2174",
@@ -384,7 +404,8 @@ export function call(c: state.Checker, node: any): boolean
         return false
     end
     local name, array = callee.name.text, exprs[1]
-    local method = METHODS[name] and METHODS[name][#exprs]
+    local byCount = METHODS[name]
+    local method = byCount ~= nil and byCount[#exprs] or nil
     if method == nil and not READS[name]
         or array == nil
         or not PREFIXES[array.kind]

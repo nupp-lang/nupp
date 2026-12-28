@@ -182,7 +182,7 @@ function M.constantPositionsAndLibraryPositionsCountFromZero()
             "\n"
         )
     )
-    contains(plan.text, "table.insert(t, 0, 0)", "an inserted position")
+    contains(plan.text, "t:insert(0, 0)", "an inserted position")
     contains(
         plan.text,
         "t[0], t[#t - 1], t[#t - 2], s:sub(1, 2), string.sub(s, -2), select(1, \"a\", \"b\")",
@@ -435,7 +435,7 @@ function M.testGroupsThatAreNotNuppStayAndAreFlagged()
     local counted = "local names: {string} = {\"onetest\"}\nreturn {fast = {names[1]}}\n"
     local plan2, other = groupsMigrated(counted)
     testAssert.eq(other, nil, "groups edition 2 would read differently stay")
-    testAssert.eq(rules(plan2.flagged), "groups@2", "with the position that changes")
+    testAssert.eq(rules(plan2.flagged), "groups@1", "at the first line that changes")
 end
 
 function M.theManifestTakesTheEditionKeyWhereverItCan()

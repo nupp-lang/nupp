@@ -131,11 +131,33 @@ function M.aLiteralAnEditionOneSignatureTakesIsATable(): nil
     answers("return table.concat({\"a\", \"b\"}, \"-\")\n", "a-b")
 end
 
+function M.aDefaultIsBuiltForEachRecord(): nil
+    local record = "local record Bag\n    names: Array<string> = {\"a\", \"b\"}\n"
+        .. "    counts: Map<string, i64> = {x = 1}\nend\n"
+    answers(
+        record
+        .. "local one, two = Bag(), Bag()\none.names:push(\"c\")\none.counts[\"y\"] = 2\n"
+        .. "return #one.names * 10 + #two.names + #one.counts + #two.counts\n",
+        35
+    )
+    local built = record:gsub("end\n$", "    constructor(self)\n    end\nend\n")
+    test.eq(codes(built .. "return Bag()\n", 2), "NUPP2202 NUPP2202", "a constructor assigns it")
+end
+
+-- Only tables are there as a program compiles.
+function M.codeThatRunsAsTheProgramCompilesKeepsTables(): nil
+    local source = "@comptime local function last(names: {string}): string\n    local held = {\"z\"}\n"
+        .. "    for _, name in ipairs(names) do\n        held[#held] = name\n    end\n"
+        .. "    return held[#held - 1]\nend\nreturn comptime do return last({\"a\", \"b\"}) end\n"
+    test.eq(codes(source, 2), "")
+    answers(source, "b")
+end
+
 -- The library is edition 1, so it takes and gives tables.
 function M.theLibraryTakesAndGivesLists(): nil
     for _, source in ipairs({
         "return table.concat({\"a\"}, \",\")\n",
-        "local packed = table.pack(1, 2)\nreturn table.unpack(packed)\n",
+        "return table.unpack({1, 2})\n",
         "local a: Array<string> = {\"a\"}\nlocal l = a:toList()\ntable.insert(l, \"b\")\ntable.sort(l)\n"
         .. "for _, x in ipairs(l) do\n    print(x)\nend\nreturn table.concat(l, \",\")\n",
     }) do
@@ -163,7 +185,7 @@ function M.theOldUsesAreRefusedWithAFix(): nil
         {"table.remove(a)", "a:pop()"},
         {"table.remove(a, 0)", "a:remove(0)"},
         {"table.sort(a)", "a:sort()"},
-        {"table.sort(a, (x, y) => x > y)", "a:sort((x, y) => x > y)"},
+        {"table.sort(a, |x, y| -> x > y)", "a:sort(|x, y| -> x > y)"},
         {"print(table.unpack(a))", "print(table.unpack(a:toList()))"},
         {"m[\"x\"] = nil", "m:remove(\"x\")"},
         {"for i, x in ipairs(a) do print(i, x) end", "for i, x in a do print(i, x) end"},
@@ -180,13 +202,14 @@ function M.theOldUsesAreRefusedWithAFix(): nil
 end
 
 function M.aProblemInAnExpressionReadTwiceIsReportedOnce(): nil
-    test.eq(codes("local a: Array<Array<i64>> = {{1}}\ntable.remove(a)[0] += 1\nreturn a\n", 2), "NUPP2174")
+    test.eq(codes("local a: Array<Array<i64>> = {{1}}\ntable.remove(a, 0)[0] += 1\nreturn a\n", 2), "NUPP2174")
 end
 
 function M.anArrayIsNoListAndAListNoArray(): nil
     local opening = "local a: Array<string> = {\"a\"}\nlocal l = a:toList()\n"
-    test.eq(codes(opening .. "l = a\nreturn l\n", 2), "NUPP2175")
-    test.eq(fixed(opening .. "l = a\nreturn l\n"), opening .. "l = a:toList()\nreturn l\n")
+    local lists = opening .. "local lists = {l}\n"
+    test.eq(codes(lists .. "lists:push(a)\nreturn lists\n", 2), "NUPP2175")
+    test.eq(fixed(lists .. "lists:push(a)\nreturn lists\n"), lists .. "lists:push(a:toList())\nreturn lists\n")
     test.eq(codes(opening .. "a = l\nreturn a\n", 2), "NUPP2175")
     answers(opening .. "l[0] = \"b\"\nreturn a[0] .. l[0] .. #l\n", "ab1")
 end

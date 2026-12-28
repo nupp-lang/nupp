@@ -164,8 +164,14 @@ export function refuseUntypedReturns(c: state.Checker, stat: any, body: any): ni
     for _, returned in ipairs(syntaxview.field(view, stat, "exprs") or {}) do
         if returned and F.TableExpr.is(view, returned) and #(F.TableExpr.fields(view, returned) or {}) == 0 then
             local close = closingParen(view, body)
+            local result = editionlists.compileTime(c) and "{any}" or "Array<any>"
             local fixes = close
-                and {c.edits.fix("annotate the result `Array<any>`", c.edits.replaceToken(close, "): Array<any>"))}
+                and {
+                    c.edits.fix(
+                        ("annotate the result `%s`"):format(result),
+                        c.edits.replaceToken(close, "): " .. result)
+                    )
+                }
                 or nil
             c.diag("NUPP2154", returned, "an empty {} has no type to take; annotate the function's result", fixes, {
                 help = "edition 2 has no untyped table: a {} takes the type its destination expects"

@@ -19,6 +19,7 @@ local generics = require("nupp.compiler.types.generics")
 local indexedViews = require("nupp.compiler.types.indexedviews")
 local cst = require("nupp.compiler.syntax.cst")
 local state = require("nupp.compiler.check.state")
+local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local structvalues = require("nupp.compiler.check.structvalues")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local F = require("nupp.compiler.syntax.syntaxfields")
@@ -2068,7 +2069,19 @@ export function install(c: state.Checker): Ops
             end
             for _, field in ipairs(order) do
                 local default = calleeT.fieldDefaults and calleeT.fieldDefaults[field] or nil
-                if not bound[field] and default then
+                local fieldType = calleeT.writeByname[field] or calleeT.byname[field]
+                if bound[field] or not default then
+                    continue
+                elseif argsNode ~= nil
+                    and argsNode.exprs
+                    and type(default.value) == "table"
+                    and fieldType
+                    and protocolrewrite.builds(fieldType)
+                then
+                    -- A collection is built afresh for each value that has it.
+                    local written = protocolrewrite.writeDefault(c, argsNode, field, default.value)
+                    bindField(field, written.value, written, ("field %q"):format(field))
+                else
                     bindings[#bindings + 1] = {name = field, defaultValue = default.value, isDefault = true}
                     bound[field] = true
                 end

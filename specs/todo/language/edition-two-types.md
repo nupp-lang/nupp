@@ -137,6 +137,14 @@ walked by a loop. One whose fields are all names keeps the type of each field.
 One passed as `any` or as a type variable makes a table, since the function may
 be edition 1's. That can change once edition 1 is gone.
 
+Code that runs as the program compiles, a `comptime` block or an `@comptime`
+function, has only tables, since the collections' modules cannot be called
+there. `{T}` and `{[K]: V}` stay valid in it, and a literal makes a table.
+
+A record field's default of a collection type is built afresh for each value.
+A record with a constructor refuses such a default, and assigns the field in
+the constructor.
+
 `src/` uses none of this before the pin moves to a seed that knows it, which
 is the one `edition-seed-release` publishes.
 

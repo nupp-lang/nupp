@@ -25,6 +25,7 @@ local F = require("nupp.compiler.syntax.syntaxfields")
 local lexer = require("nupp.compiler.syntax.lexer")
 local operators = require("nupp.compiler.check.operators")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
+local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
 local predicate = require("nupp.compiler.types.predicate")
 local methodslots = require("nupp.compiler.check.methodslots")
 local state = require("nupp.compiler.check.state")
@@ -2122,6 +2123,11 @@ export function install(
             n.fieldOrder = fieldOrder
             local fieldDefaults: {[string]: any} = {}
             n.fieldDefaults = fieldDefaults
+            -- The defaults that a construction field by field builds.
+            local built: {{
+                at: any,
+                t: Type
+            }} = {}
             n.fieldDefs = {}
             n.writeFieldDefs = {}
             n.staticFieldDefs = {}
@@ -2525,6 +2531,9 @@ export function install(
                                     )
                                 else
                                     fieldDefaults[entryName.text] = {value = value}
+                                    if value ~= nil and protocolrewrite.builds(ft) then
+                                        built[#built + 1] = {at = entryDefault, t = ft}
+                                    end
                                 end
                             end
                         end
@@ -3085,6 +3094,16 @@ export function install(
                     end
                 end
                 checkDeclaredConformance(stat, n, localMembers)
+                -- A constructor starts from the constants, which hold no collection.
+                for _, default in ipairs(n.constructors and #n.constructors > 0 and built or {}) do
+                    c.diag(
+                        "NUPP2202",
+                        default.at,
+                        ("a record with a constructor cannot have a default of type %s"):format(T.tostring(default.t)),
+                        nil,
+                        {help = "assign the field in the constructor"}
+                    )
+                end
                 local borrowSources = n.fieldBorrowSources or {}
                 for field, source in pairs(borrowSources) do
                     if field == source then

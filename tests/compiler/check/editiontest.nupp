@@ -683,8 +683,8 @@ function M.theHelpersTheCheckerCallsRequireNothing(): nil
 end
 
 function M.compileTimeFunctionsCountFromZeroInEditionTwo(): nil
-    local source = "@comptime local function pick(names: Array<string>, at: i64): string\n"
-        .. "    local last = \"\"\n    for i, name in names do\n"
+    local source = "@comptime local function pick(names: {string}, at: i64): string\n"
+        .. "    local last = \"\"\n    for i, name in ipairs(names) do\n"
         .. "        if i == at then\n            last = names[i > 9 and 0 or i] .. name\n        end\n    end\n"
         .. "    local first = string.find(last, \"b\")\n    return last .. tostring(first)\nend\n"
         .. "return comptime do return pick({\"a\", \"b\"}, 1) end\n"

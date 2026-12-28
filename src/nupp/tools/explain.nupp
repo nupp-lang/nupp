@@ -1039,8 +1039,9 @@ return use
         rule = "An edition 1 module's `{T}` and `{[K]: V}` are tables, and edition 2's `Array<T>` "
         .. "and `Map<K, V>` are not, so one never stands for the other. Copy the elements: "
         .. "`a:toList()` makes a list of an array, and a loop fills an array or a map.",
-        wrong = "local names: Array<string> = {\"ada\"}\nlocal list = table.pack(1)\nlist = names\nreturn list\n",
-        right = "local names: Array<string> = {\"ada\"}\nlocal list = names:toList()\nreturn list\n",
+        wrong = "local names: Array<string> = {\"ada\"}\nlocal list = names:toList()\nnames = list\nreturn names\n",
+        right = "local names: Array<string> = {\"ada\"}\nlocal list = names:toList()\n"
+        .. "for _, name in ipairs(list) do\n    names:push(name)\nend\nreturn names\n",
         edition = 2,
         related = {"NUPP2173", "NUPP2174"},
         docs = "docs/learn/projects/build.md#editions",

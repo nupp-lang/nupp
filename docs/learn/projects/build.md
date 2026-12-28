@@ -193,10 +193,13 @@ gives tables. A literal passed to one makes a table, and a table it returns is i
 from 0 and walked by `ipairs`. An array is not one of those tables, so passing it is an
 error that names the copy to write, `a:toList()` (`NUPP2175`).
 
-Edition 2 counts positions from 0. `a[0]` is an array's or a tuple's first
-element, `a[#a - 1]` its last and `a[#a] = v` appends, while `#a` still counts the elements and the
-storage is the one edition 1 reads, so an array crosses between the editions
-unchanged. `for i, v in ipairs(a)` binds `i` from 0, as does the iterator
+A `comptime` block and an `@comptime` function have only tables. `{T}` and `{[K]: V}` are
+not errors in them, and a literal there makes a table.
+
+Edition 2 counts positions from 0. `a[0]` is the first element of an array, a tuple or a
+list from an edition 1 module and `a[#a - 1]` the last, while `#a` still counts the
+elements. A list keeps the storage edition 1 reads, so it crosses between the editions
+unchanged, and `list[#list] = v` appends to it. `for i, v in ipairs(a)` binds `i` from 0, as does the iterator
 `ipairs(a)` returns elsewhere, and the positions passed to `table.insert`,
 `table.remove`, `table.move`, `table.concat`, `table.unpack`, `select`,
 `string.sub`, `string.byte`, `string.find`, `string.match`, `string.index`,
