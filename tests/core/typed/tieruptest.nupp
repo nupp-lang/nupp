@@ -3,11 +3,13 @@
 -- interpreter does. Most tests have each compile finish before the program goes on.
 local loader: any = require
 local test = require("assert")
+local blocks: any = loader("nupp.core.optimize.blocks")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local hot = require("tests.helpers.hotreload")
 local legacy: any = loader("tests.helpers.legacymetatables")
 local optimizer: any = loader("nupp.core.optimize.service")
+local pages: any = loader("nupp.core.stitch.pages")
 local phases: any = loader("nupp.core.optimize.phases")
 local stitcher: any = loader("nupp.core.stitch.service")
 local writes: any = loader("tests.helpers.snapshotwrites")
@@ -1034,6 +1036,90 @@ return all
     end
     local checks, all = phases.checking(counts.phases)
     assert(checks > 0.0 and checks < all, ("checking took %f of %f"):format(checks, all))
+end
+
+-- A hot function's words reach the worker as one block, whatever bits they have.
+function M.wordsAreSentAsOneBlock(): nil
+    local expected: {integer} = {0, 1, -1, 0x7fffffffffffffff, -0x8000000000000000, 0x0102030405060708}
+    allow("1")
+    local mapped, at = pcall(pages.map, #expected * 8)
+    if not mapped then
+        allow("0")
+        test.suite.skip("this program maps no pages")
+        return
+    end
+    for index, word in ipairs(expected) do
+        pages.storeWord((at as integer) + (index - 1) * 8, word)
+    end
+    local block = blocks.read(at, #expected)
+    pages.free(at, #expected * 8)
+    allow("0")
+    test.eq(#(block as string), #expected * 8)
+    test.eq(table.concat(blocks.words(block) as {integer}, " "), table.concat(expected, " "))
+    test.eq(blocks.read(0, 0), "")
+    test.eq(#(blocks.words("") as {integer}), 0)
+end
+
+-- A program that ends waits for none of what it asked for: what waits is dropped, and
+-- so is what the worker was making, which no refusal is reported of.
+function M.anEndingProgramWaitsForNoCompile(): nil
+    const FUNCTIONS = 40
+    local parts: {string} = {"local all: {function(integer): integer} = {}"}
+    for index = 1, FUNCTIONS do
+        parts[
+            #parts + 1
+        ] = (
+            [[
+all[%d] = function(n: integer): integer
+    local total: integer = 0
+    for i = 1, n do
+        if i %% 3 == 0 then
+            total = total + i * %d
+        else
+            total = total ~ i
+        end
+    end
+    return total
+end]]
+        ):format(index, index)
+    end
+    parts[
+        #parts + 1
+    ] = [[
+return function(): integer
+    local total: integer = 0
+    for _, each in ipairs(all) do
+        for _ = 1, 100 do
+            total = total + each(50)
+        end
+    end
+    return total
+end]]
+    local work = run(table.concat(parts, "\n"))
+    local expected = work()
+    allow("1")
+    if not stitcher.start(nil, 1) then
+        allow("0")
+        test.suite.skip("this program stitches nothing")
+        return
+    end
+    if not optimizer.start() then
+        stitcher.stop()
+        allow("0")
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    local ok, value = pcall(work)
+    local counts = optimizer.stop(true)
+    local after = work()
+    stitcher.stop()
+    allow("0")
+    assert(ok, value)
+    test.eq(value, expected)
+    test.eq(after, expected, "once the worker was stopped")
+    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    assert(counts.dropped >= 1, ("all %d were waited for"):format(counts.made as integer))
+    assert(counts.reading > 0.0, "nothing says how long the program spent asking")
 end
 
 return hot.guard(M) as {[string]: function(): nil}
