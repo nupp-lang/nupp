@@ -264,8 +264,8 @@ export const WRAPPING: {
 --- result must wrap, the operation runs untyped.
 export const TRAPPING: {[string]: boolean} = {["IDIV.I64"] = true, ["NEG.I64"] = true}
 
---- The integer results of `g` that wrap rather than trap: those of `words`, which the
---- checked type says are uint64 words (nupp.compiler.vm.checkedkinds.wrapsOf), and an
+--- The integer results of `g` that wrap rather than trap: those of `words`, which are
+--- uint64 words or a Lua file's (nupp.compiler.vm.checkedkinds.wrapsOf), and an
 --- `Add` whose sum is compared with one of its own operands is a wrap check, as a
 --- numeric loop's step is (nupp.compiler.vm.taggedstatements), so the check sees the
 --- wrapped sum it asks about. An unsigned loop compares both with their sign bits

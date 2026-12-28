@@ -2228,13 +2228,16 @@ local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs
         end
     end
     local value = guest.lower(ev, "binary", node, {[node.lhs] = lift(ev, e, a), [node.rhs] = lift(ev, e, b)}, nil)
-    if ev.words ~= nil
-        and (op == "+" or op == "-" or op == "*")
-        and type(value) == "number"
-        and ev.types[value] == nil
-        and typeKind(node.inferredType) == "uint64"
-    then
-        ev.words[value] = true
+    if ev.words ~= nil and type(value) == "number" then
+        local sum = op == "+" or op == "-" or op == "*"
+        if ev.luaIntegers then
+            -- Only a divisor of minus one takes a quotient past the largest integer.
+            if sum or op == "//" and not (isKnown(b) and b.value ~= -1) then
+                ev.words[value] = true
+            end
+        elseif sum and ev.types[value] == nil and typeKind(node.inferredType) == "uint64" then
+            ev.words[value] = true
+        end
     end
 
     return guestTyped(ev, value, node.inferredType)
@@ -2289,7 +2292,12 @@ local function guestUnary(ev: any, e: any): any
     end
     local node = checkedNode(ev, e, "unop")
 
-    return guestTyped(ev, guest.lower(ev, "unary", node, {[node.operand] = lift(ev, e, a)}, nil), node.inferredType)
+    local value = guest.lower(ev, "unary", node, {[node.operand] = lift(ev, e, a)}, nil)
+    if ev.luaIntegers and e.op == "-" and type(value) == "number" then
+        ev.words[value] = true
+    end
+
+    return guestTyped(ev, value, node.inferredType)
 end
 
 local function guestIndex(ev: any, e: any): any
@@ -4820,6 +4828,9 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
     ev.loopFacts, ev.bodies, ev.inlining = {}, {}, {[fn.index] = 1}
     ev.types, ev.prepared, ev.hoisted, ev.unvalued, ev.classes = {}, {}, {}, {}, {}
     ev.constructions, ev.words, ev.cleaners = {}, {}, {}
+    -- Integer arithmetic written in a Lua file wraps, as it does in Lua. A module is
+    -- one file, and what is inlined here is the module's own.
+    ev.luaIntegers = tostring(owner.scope.path):match("%.lua$") ~= nil
     ev.frames = {{fn = fn, loops = {}, scope = {}}}
     ev.noted = variablerows.requested() and variablerows.log() or nil
     local b = builder.new(g, {
