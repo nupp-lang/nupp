@@ -29,6 +29,7 @@ local programgraph = require("nupp.compiler.vm.programgraph")
 local semantic = require("nupp.compiler.vm.coregraphverify")
 local contracts = require("nupp.compiler.vm.coregraphcontracts")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
+local executablerows = require("nupp.compiler.vm.executablerows")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local route = require("nupp.compiler.pe.route")
@@ -512,7 +513,7 @@ export function prepare(state: any, index: integer): nil
     end
     local definitions: {any} = {}
     for at, owner in ipairs(owners) do
-        local lines, source = executable.definition(owner)
+        local lines, source = executablerows.definition(owner)
         definitions[at] = {lines = lines, source = source, key = state.keys[owner], captures = #owner.captures}
     end
     state.started[
@@ -899,7 +900,7 @@ export function finish(state: any, index: integer, retainInstructionDetails: boo
         versions = made,
         runs = run,
         diagnostics = unit.diagnostics,
-        diagnosed = executable.diagnosed(unit.diagnostics, output.graphs),
+        diagnosed = executablerows.diagnosed(unit.diagnostics, output.graphs),
         observed = observed,
         entries = started.typed ~= nil and started.typed.entries or "",
         measured = measured

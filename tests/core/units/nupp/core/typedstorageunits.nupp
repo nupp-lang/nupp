@@ -444,6 +444,12 @@ export function tableInRegion(count: uint64): uint64
     return answer
 end
 
+-- Whether the object at `address` is known to be on a stack, whose pages have no card
+-- table for a store to mark.
+local function cardless(address: uint64): boolean
+    return @unsafe((native.pointer(address) as heap.Header*).sizeClass as uint64) == heap.CLASS_STACKED
+end
+
 -- Copies the values stack of `state`, as a checkpoint keeps it, to `rebuilt`'s, which
 -- is empty: its bytes.
 local function copyStack(state: voidptr, rebuilt: voidptr): uint64
@@ -476,7 +482,8 @@ end
 
 -- A table of form `form` with `count` elements, copied as a
 -- checkpoint keeps it to another task's stack and made a table there again: the same
--- elements, in the same order, and it grows. With `spoil` over 0, that word of the copy
+-- elements, in the same order, and it grows, and a store in it marks no snapshot card,
+-- which a stack has none of. With `spoil` over 0, that word of the copy
 -- is a wrong one, which is refused.
 export function settled(form: uint64, count: uint64, spoil: uint64): uint64
     local answer: uint64 = 0ULL
@@ -513,6 +520,7 @@ export function settled(form: uint64, count: uint64, spoil: uint64): uint64
             else
                 answer = answer | bit(not whole, 4ULL)
                 local second = first - base + other
+                answer = answer | bit(not cardless(second), 512ULL)
                 answer = answer | bit(tables.length(second) ~= tables.length(first), 8ULL)
                 local key = tables.nextKey(first, values.NIL)
                 local same = tables.nextKey(second, values.NIL)
@@ -540,7 +548,8 @@ export function settled(form: uint64, count: uint64, spoil: uint64): uint64
     return answer
 end
 
--- A cell a checkpoint holds in frame storage is one again once restored, and with
+-- A cell a checkpoint holds in frame storage is one again once restored, which has no
+-- snapshot card, and with
 -- `spoil` 1 to 4 one whose kind, header, count or length is wrong is refused.
 export function cellSettled(spoil: uint64): uint64
     local answer: uint64 = 0ULL
@@ -572,6 +581,7 @@ export function cellSettled(spoil: uint64): uint64
                 answer = bit(not whole, 1ULL)
                     | bit(o.kind as uint64 ~= heap.KIND_CELL or o.auxPtr ~= body or o.auxLen ~= 1ULL, 2ULL)
                     | bit(native.load64(native.pointer(body), 0) ~= values.TAG_INTEGER | 48ULL, 4ULL)
+                    | bit(not cardless(native.address(o as voidptr)), 8ULL)
             end
             datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
             heap.destroy(h)

@@ -17,6 +17,7 @@ const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
+const chunkmap = require("nupp.runtime.vm.chunkmap")
 const collector = require("nupp.runtime.vm.collector")
 const gcweak = require("nupp.runtime.vm.gcweak")
 const values = require("nupp.runtime.vm.values")
@@ -449,6 +450,20 @@ local function setRoots(r: Replay*): nil
     end
 end
 
+-- Gives a live object the color the replayed collector gave it, black or white.
+local function recolor(h: heap.Heap*, o: heap.Header*, color: uint64): nil
+    @unsafe do
+        local state = chunkmap.stateAt(h.chunkMap, native.address(o as voidptr))
+        if state == 0ULL then
+            o.color = color
+        elseif color == heap.COLOR_BLACK then
+            chunkmap.store(state, chunkmap.load(state) | chunkmap.MARKED)
+        else
+            chunkmap.store(state, chunkmap.load(state) & ~chunkmap.MARKED)
+        end
+    end
+end
+
 -- Compares the Nupp collector's marking with the objects Rust is about to
 -- free, then frees exactly those.
 local function compareAndSweep(r: Replay*): nil
@@ -498,19 +513,19 @@ local function compareAndSweep(r: Replay*): nil
                     if o.kind as uint64 ~= heap.KIND_FREED then
                         r.compared = r.compared + 1
                         local rustDead = (o.flags as uint64) & RUST_DEAD ~= 0
-                        local nuppLive = o.color as uint64 ~= heap.COLOR_WHITE
+                        local nuppLive = heap.colorOf(h, o) ~= heap.COLOR_WHITE
                         if rustDead then
                             if nuppLive then
                                 r.kept = r.kept + 1
                             end
-                            o.color = heap.COLOR_WHITE
+                            recolor(h, o, heap.COLOR_WHITE)
                         elseif not nuppLive then
                             if r.atomic then
                                 r.freed = r.freed + 1
                             else
                                 r.floating = r.floating + 1
                             end
-                            o.color = heap.COLOR_BLACK
+                            recolor(h, o, heap.COLOR_BLACK)
                         end
                     end
                 end

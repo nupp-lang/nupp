@@ -172,12 +172,14 @@ end
 export const FRAMED_WORDS: uint64 = 4ULL
 
 --- Makes the words at `header` the heap header of a `kind` on a stack, whose body is
---- the `words` words at `body`: white and young, so a store in it takes no barrier.
+--- the `words` words at `body`: white and young, so no store in it is recorded, and of
+--- the class that has no snapshot card.
 export function describeFramed(header: uint64, body: uint64, kind: uint64, words: uint64): nil
     @unsafe do
         native.store64(native.pointer(header), 0, 0ULL)
         local o = native.pointer(header) as heap.Header*
         o.kind = kind
+        o.sizeClass = heap.CLASS_STACKED
         o.size = heap.HEADER_BYTES + words * WORD_BYTES
         o.aux = 0ULL
         o.auxPtr = body

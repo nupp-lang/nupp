@@ -75,6 +75,34 @@ local function scanBatch(request: any): any
     return {ok = true, objects = objects,}
 end
 
+-- Writes which answers moved since `path` was last checked here, for a trace: a
+-- checked module is checked again only when one it read did.
+local function traceMoved(q: any, path: string): nil
+    for _, kind in ipairs({"checkModule", "typedModule"}) do
+        local entry = q.memo[kind] and q.memo[kind][path]
+        local moved: {string} = {}
+        for _, read in ipairs(entry and entry.deps or {}) do
+            local found = q.inputs[read.name] and q.inputs[read.name][read.key]
+                or q.memo[read.name] and q.memo[read.name][read.key]
+            if found == nil or found.stale or found.changedAt > entry.verifiedAt then
+                moved[#moved + 1] = read.name .. " " .. tostring(read.key):gsub("%z", "|")
+            end
+        end
+        io.stderr:write(
+            (
+                "parallel recheck %s of %s: %s\n"
+            ):format(
+                kind,
+                path,
+                entry == nil and "never checked here"
+                or entry.stale and "stale"
+                or #moved == 0 and "nothing it read moved"
+                or table.concat(moved, ", ")
+            )
+        )
+    end
+end
+
 local function openContext(init: any): any
     local declared: {[string]: boolean} = {}
     for _, path in ipairs(init.projectPaths or {}) do
@@ -83,6 +111,9 @@ local function openContext(init: any): any
     local context = {
         declared = declared,
         assigned = {} as {[string]: boolean},
+        -- What earlier requests assigned. This worker holds all their checks read, so
+        -- it may check one again when a member of its cycle has moved since.
+        checked = {} as {[string]: boolean},
         nominals = {},
         interfaceArenas = {},
         interfaceOrigins = {},
@@ -111,8 +142,12 @@ local function openContext(init: any): any
         local support = context.coreProgram ~= nil
             and (context.coreProgram.savedInitializers or context.coreProgram.discovery)
             and context.checkingSupport
-        if context.declared[normalized] and not context.assigned[normalized] and not support then
+        local held = context.assigned[normalized] or context.checked[normalized]
+        if context.declared[normalized] and not held and not support then
             context.checkedOutside = normalized
+            if os.getenv("NUPP_PARALLEL_CHECK_TRACE") ~= nil and context.session ~= nil then
+                traceMoved(context.session.inc.q, path)
+            end
             error("parallel worker recursively checked " .. normalized, 0)
         end
     end
@@ -496,6 +531,12 @@ local function checkBatch(request: any): any
         assigned[normalize(source.path)] = true
     end
     context.assigned = assigned
+    -- A cold lane lowers the bodies it checked first, so those are not replaced.
+    if context.coreProgram == nil then
+        for path in pairs(assigned) do
+            context.checked[path] = true
+        end
+    end
     context.checkedOutside = nil
     local session = context.session
     local reusedParses = session.inc.reusedParses()

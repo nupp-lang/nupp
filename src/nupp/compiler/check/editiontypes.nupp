@@ -45,6 +45,13 @@ export function shortName(name: string): string?
     return SHORT[name]
 end
 
+--- The sized type a short name stands for, or nil.
+export function sized(name: string): T.Type?
+    local long = LONG[name]
+
+    return long ~= nil and T.builtins[long] or nil
+end
+
 --- The builtin a name means in `edition`, before any declared type is looked up:
 --- the sized type a short name stands for in edition 2, or the ordinary builtin.
 export function builtin(edition: integer, name: string): T.Type?

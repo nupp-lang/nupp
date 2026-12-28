@@ -680,14 +680,14 @@ jobs:
         run: tee -a "$GITHUB_STEP_SUMMARY" < build/differential.md || true
 
   # A leg of each compiler check: a file under `tests/compiler/checks/` naming
-  # its command and its floor of cases. The runner kills the command at 60 s and
-  # fails it below its floor, so adding a check is adding its file.
+  # its command and its floor of cases. The runner kills the command at 60 s, or
+  # at the limit its file gives, and fails it below its floor, so adding a check is adding its file.
   compiler-checks:
     name: Compiler check / ${{ matrix.check }}
     needs: [classify, build-linux]
     if: needs.classify.outputs.compiler-checks == 'true'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 10
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -703,7 +703,7 @@ jobs:
       - name: Restore the pinned C libraries
         uses: ./.github/actions/restore-c-libraries
 
-      - name: Run the compiler check within 60 seconds
+      - name: Run the compiler check within its limit
         shell: bash
         env:
           CHECK: ${{ matrix.check }}

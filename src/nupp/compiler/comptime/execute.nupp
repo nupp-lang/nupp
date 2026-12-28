@@ -610,6 +610,9 @@ local function operation(
             state.at = node
             local made = node.compoundOperation or node
             local a, b = numeric.widened(made, op, left, right)
+            if state.folding and numeric.overflows(made, op, a, b) then
+                fail("NUPP2412", node, "integer overflow", "let this run with the program")
+            end
 
             return numeric.established(made, apply(a, b))
         elseif materializeProviders.isOpaque(state, left) or materializeProviders.isOpaque(state, right) then
@@ -667,6 +670,9 @@ local function unary(
             )
         end
         state.at = node
+        if state.folding and numeric.overflows(node, op, operand, nil) then
+            fail("NUPP2412", node, "integer overflow", "let this run with the program")
+        end
 
         return numeric.established(node, apply(operand))
     end

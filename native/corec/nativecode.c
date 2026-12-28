@@ -25,7 +25,7 @@
  * and calls the runtime (nupp.core.native.section). */
 #define MAGIC 0x65646f637070756eULL
 #define VERSION 2
-#define BACKEND 1
+#define BACKEND 2
 
 #if defined(__aarch64__)
 #define MACHINE 1

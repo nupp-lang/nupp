@@ -315,14 +315,22 @@ local function removedBy(catalog: Catalog, chosen: options.Options): {[string]: 
     return removed
 end
 
--- What the command line named, or nil when it named nothing.
+-- What the command line named, or nil when it named nothing. A name no suite has
+-- is refused, since a run of the others would read as though it had passed.
 local function namedBy(catalog: Catalog, chosen: options.Options): {[string]: boolean}?
     if #chosen.suites == 0 and #chosen.groups == 0 then
         return nil
     end
     local named: {[string]: boolean} = {}
+    local unknown: {string} = {}
     for _, name in ipairs(chosen.suites) do
+        if catalog.byName[name] == nil and not named[name] then
+            unknown[#unknown + 1] = name
+        end
         named[name] = true
+    end
+    if #unknown > 0 then
+        refuse("no test suite named " .. table.concat(unknown, ", "))
     end
     for _, name in ipairs(chosen.groups) do
         for suite in pairs(expandGroup(catalog, name)) do

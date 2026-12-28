@@ -294,6 +294,20 @@ local function withoutYieldGuarantee(t: Type): Type
     return t
 end
 
+--- Operator contract `t` with its first parameter named as the receiver it is, so that
+--- `relations.memberIsA` lets a method put its own type there.
+local function withReceiver(t: Type): Type
+    if t.tag ~= "func" or #t.params == 0 then
+        return t
+    end
+    local names: {string} = {"self"}
+    for index = 2, #t.params do
+        names[index] = t.paramNames and t.paramNames[index] or ""
+    end
+
+    return T.funcWith(t, {paramNames = names})
+end
+
 --- Whether a member's type is a function, or an overload group of them, under
 --- whatever ownership wrapper a borrowed result relation put on it.
 local function isCallable(t: Type): boolean
@@ -1179,14 +1193,14 @@ export function install(
                 end
             end
             -- A contract the prelude gives an interface as an operator is no member
-            -- of it, so `Set`'s `__contains` and `__pairs` are compared here.
+            -- of it, so `Set`'s, such as `__contains` and `__len`, are compared here.
             for name, inherited in pairs(super.metamethods or {}) do
                 local state = localMembers[name]
                 local have = state and state.method and n.byname[name]
                 local want = substType(inherited, selfMap)
                 if have
                     and not (super.byname or {})[name]
-                    and not relations.memberIsA(have, withoutYieldGuarantee(want))
+                    and not relations.memberIsA(have, withReceiver(withoutYieldGuarantee(want)))
                 then
                     conflict(
                         name,
@@ -2115,6 +2129,7 @@ export function install(
             stat.resolvedType = n
             n.deriveDeclaration = stat
             n.moduleName = c.result.moduleName
+            n.shadowsLibrary = c.shadowsLibrary
             if c.filename == "nupp:globals.nupp" and n.name == "Set" and n.declKind == "interface" then
                 -- The pinned checker also reads the prelude. Install the new
                 -- contracts here until that checker recognizes their names.
@@ -2128,21 +2143,21 @@ export function install(
             if n.declKind == "interface" and F.RecordDecl.sealedTok(view, stat) then
                 n.sealedModule = n.moduleName or c.filename
             end
-            if (c.filename == "nupp:namespaces.nupp" or c.result.moduleName == "own")
+            if (c.filename == "nupp:namespaces.nupp" or c.libraryModule == "own")
                 and n.name == "Affine"
                 and n.declKind == "interface"
             then
                 n.intrinsicAffine = true
             end
-            if (c.filename == "nupp:namespaces.nupp" or c.result.moduleName == "own")
+            if (c.filename == "nupp:namespaces.nupp" or c.libraryModule == "own")
                 and n.name == "Copyable"
                 and n.declKind == "interface"
             then
                 n.intrinsicCopyable = true
             end
-            if (c.result.moduleName == "nupp.prelude" or c.result.moduleName == "own") and n.name == "Managed" then
+            if (c.libraryModule == "nupp.prelude" or c.libraryModule == "own") and n.name == "Managed" then
                 n.managedCell = true
-            elseif (c.result.moduleName == "nupp.prelude" or c.result.moduleName == "own") and n.name == "Alias" then
+            elseif (c.libraryModule == "nupp.prelude" or c.libraryModule == "own") and n.name == "Alias" then
                 n.managedAlias = true
             end
             -- Predeclared before anything resolves, so a member may name one wherever
@@ -3305,7 +3320,9 @@ export function install(
                         local signatures = inlineSignatures[name]
                         setOwned[name] = true
                         if n.metamethods[name] == nil and signatures and #signatures == 1 then
-                            n.metamethods[name] = signatures[1]
+                            n.metamethods[
+                                name
+                            ] = protocolmethods.received(signatures[1] as any, generics.ownInstance(n))
                         end
                     end
                 end

@@ -1010,6 +1010,31 @@ return use
         docs = "docs/learn/projects/build.md#editions",
     },
     {
+        code = "NUPP2171",
+        summary = "Two number types meet in an edition 2 package without a conversion",
+        rule = "Edition 2 never converts a number from one type to another by itself. An operator "
+        .. "takes two operands of one type, and a value goes only where its own type is expected. "
+        .. "Call the type to convert, as in `i64(count)`, which stops the program when the value "
+        .. "does not fit. A constant needs no conversion.",
+        wrong = "local count: i32 = 3\nlocal total: i64 = 40\nreturn total + count\n",
+        right = "local count: i32 = 3\nlocal total: i64 = 40\nreturn total + i64(count)\n",
+        edition = 2,
+        related = {"NUPP2155", "NUPP2172"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
+        code = "NUPP2172",
+        summary = "`/` divides integers in an edition 2 package",
+        rule = "Edition 2's `/` divides floats. Between integers it would either drop the fraction or "
+        .. "change the type, so write the one you mean: `//` rounds toward negative infinity, and "
+        .. "`f64(a) / f64(b)` keeps the fraction.",
+        wrong = "local seen: i64 = 7\nlocal every: i64 = 2\nreturn seen / every\n",
+        right = "local seen: i64 = 7\nlocal every: i64 = 2\nreturn f64(seen) / f64(every)\n",
+        edition = 2,
+        related = {"NUPP2171"},
+        docs = "docs/learn/projects/build.md#editions",
+    },
+    {
         code = "NUPP2136",
         summary = "A sealed interface is implemented outside its owning module",
         rule = "A sealed interface carries hidden invariants that its public shape cannot "

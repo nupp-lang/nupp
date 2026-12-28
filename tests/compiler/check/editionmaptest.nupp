@@ -1,0 +1,278 @@
+--[[
+Edition 2's `Map<K, V>` and `HashMap<K, V>` as a program uses them: named with nothing
+imported, built from a keyed literal, nil for a missing key, in the order keys were
+added, and hashed by a key's own `__hash`.
+]]
+local loader: any = require
+local test = require("assert")
+
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+
+local M = {}
+
+-- What the edition 2 program `source` returns, or raises its message.
+local function run(source: string, typed: boolean): any
+    executable.useTyped(typed)
+    local ok, bytes, problem = pcall(
+        corechunk.compileProgram,
+        source,
+        "maps.nupp",
+        "@maps.nupp",
+        "maps",
+        nil,
+        nil,
+        true,
+        2
+    )
+    executable.useTyped(false)
+    if not ok then
+        error(bytes, 0)
+    elseif bytes == nil then
+        error("does not compile: " .. tostring(problem), 0)
+    end
+    local value, failure = load(bytes as string, "@maps.nupp", "b")
+    if failure ~= nil then
+        error(failure, 0)
+    end
+
+    return value
+end
+
+local function answers(source: string, expected: any): nil
+    test.eq(run(source, false), expected)
+    test.eq(run(source, true), expected, "typed")
+end
+
+local function raises(source: string, needle: string): nil
+    for _, typed in ipairs({false, true}) do
+        test.raises(
+            function(): any
+                return run(source, typed)
+            end,
+            needle
+        )
+    end
+end
+
+function M.aLiteralWhereAMapIsExpectedIsOne(): nil
+    answers(
+        [[
+local names: Map<i64, string> = {[1] = "lamp", [7] = "desk"}
+local ages: HashMap<string, i64> = {ada = 36, ["alan"] = 41}
+ages["ada"] = 37
+return (names[1] ?? "none") .. #names .. tostring(names[2]) .. tostring(ages["ada"]) .. #ages
+]],
+        "lamp2nil372"
+    )
+end
+
+function M.aKeyIsNarrowedBeforeItsValueIsUsed(): nil
+    raises("local m: Map<string, i64> = {a = 1}\nlocal n: i64 = m[\"a\"]\nreturn n\n", "does not compile")
+end
+
+function M.aLoopVisitsKeysInTheOrderTheyWereAdded(): nil
+    answers(
+        [[
+local m: Map<i64, string> = {}
+for i = 1, 100 do
+    m[(i * 37) % 101] = tostring(i)
+end
+for i = 1, 95 do
+    m:remove((i * 37) % 101)
+end
+m[5000] = "last"
+m[(96 * 37) % 101] = "same place"
+local text = ""
+for k, v in m do
+    text = text .. (k + 0) .. "=" .. v:upper() .. " "
+end
+return text .. #m
+]],
+        "17=SAME PLACE 54=97 91=98 27=99 64=100 5000=LAST 6"
+    )
+end
+
+function M.aLoopMayTakeKeysOutButNotAddThem(): nil
+    answers(
+        [[
+local m: Map<string, i64> = {a = 1, b = 2, c = 3}
+for k, v in m do
+    if v ~= 2 then
+        m:remove(k)
+    end
+end
+return #m .. tostring(m:contains("b")) .. tostring(m:remove("b")) .. tostring(m:remove("b"))
+]],
+        "1true2nil"
+    )
+    raises(
+        "local m: Map<i64, i64> = {[1] = 1}\nfor k in m do\n    m[k + 1] = 1\nend\nreturn #m\n",
+        "a collection can't gain keys or be cleared in a loop over it"
+    )
+end
+
+function M.aKeyIsFoundByItsOwnHashAndEquality(): nil
+    answers(
+        [[
+local protocol = require("nupp.protocol")
+local record Cell
+    x: i64
+    y: i64
+end
+function Cell.__hash(self): u64
+    return protocol.hash(self.x)
+end
+function Cell.__eq(self, other: Cell): boolean
+    return self.x == other.x and self.y == other.y
+end
+local m: Map<Cell, string> = {}
+m[Cell(x = 1, y = 1)] = "a"
+m[Cell(x = 1, y = 2)] = "b"
+m[Cell(x = 1, y = 1)] = "c"
+local gone = m:remove(Cell(x = 1, y = 2))
+return #m .. tostring(m[Cell(x = 1, y = 1)]) .. tostring(gone) .. tostring(m[Cell(x = 1, y = 2)])
+]],
+        "1cbnil"
+    )
+end
+
+function M.nanIsNoKey(): nil
+    raises("local m: Map<f64, i64> = {}\nm[0.0 / 0.0] = 1\nreturn #m\n", "a map key can't be NaN")
+    answers("local m: Map<f64, i64> = {[1.0] = 1}\nreturn tostring(m[0.0 / 0.0]) .. tostring(m[1.0])\n", "nil1")
+end
+
+function M.aLongLiteralBuildsAMap(): nil
+    local entries: {string} = {}
+    for index = 1, 500 do
+        entries[index] = ("k%d = %d"):format(index, index)
+    end
+    answers(
+        "local m: Map<string, i64> = {" .. table.concat(entries, ", ") .. "}\nreturn #m .. tostring(m[\"k400\"])\n",
+        "500400"
+    )
+end
+
+function M.aMapTakesNoPositionalEntry(): nil
+    raises("local m: Map<i64, i64> = {1, 2}\nreturn #m\n", "takes no positional entry")
+end
+
+function M.clearedAMapIsEmptyAndUsable(): nil
+    answers(
+        "local m: Map<string, i64> = {a = 1}\nm:clear()\nm[\"b\"] = 2\nreturn #m .. tostring(m[\"a\"]) .. tostring(m[\"b\"])\n",
+        "1nil2"
+    )
+end
+
+function M.aSetHoldsEachElementOnceInTheOrderAdded(): nil
+    answers(
+        [[
+local names: Set<string> = {"ada", "grace", "ada"}
+local text = tostring(names:add("alan")) .. tostring(names:add("ada")) .. tostring(names:remove("grace"))
+for name in names do
+    text = text .. " " .. name
+end
+return text .. #names .. tostring(names:contains("grace"))
+]],
+        "truefalsetrue ada alan2false"
+    )
+end
+
+function M.setOperatorsGiveASetOfTheSameKind(): nil
+    for _, kind in ipairs({"HashSet", "SortedSet"}) do
+        answers(
+            (
+                [[
+local a: KIND<i64> = {3, 1, 2}
+local b: KIND<i64> = {4, 2, 3}
+local function shown(set: KIND<i64>): string
+    local text = ""
+    for element in set do
+        text = text .. element
+    end
+    return text
+end
+local c: KIND<i64> = {2, 3, 4}
+return #(a | b) .. shown(a & b) .. shown(a - b) .. #(a ~ b)
+    .. tostring(b == c) .. tostring(a == b) .. tostring((a & b) <= b) .. tostring(b < c)
+]]
+            ):gsub("KIND", kind),
+            kind == "HashSet" and "43212truefalsetruefalse" or "42312truefalsetruefalse"
+        )
+    end
+end
+
+function M.aSortedMapAndSetKeepTheirKeysInOrder(): nil
+    answers(
+        [[
+local m: SortedMap<i64, i64> = {[5] = 50, [1] = 10}
+local s: SortedSet<i64> = {}
+local want: Array<i64> = {}
+for i = 1, 2000 do
+    m[(i * 7919) % 2003] = i
+    s:add((i * 7919) % 2003)
+end
+for i = 1, 1000 do
+    m:remove((i * 7919) % 2003)
+    s:remove((i * 7919) % 2003)
+end
+local last: i64 = -1
+local count = 0
+for k, v in m do
+    assert(k > last and (v * 7919) % 2003 == k and s:contains(k))
+    last = k
+    count = count + 1
+end
+last = -1
+for k in s do
+    assert(k > last)
+    last = k
+    if k % 2 == 0 then
+        s:remove(k)
+    end
+end
+for k in s do
+    assert(k % 2 == 1)
+end
+return tostring(count == #m) .. #m .. tostring(#s < #m)
+]],
+        "true1000true"
+    )
+end
+
+function M.aBoundAsksForAnOrderedCollection(): nil
+    local bound = [[
+local function first<M is Map<string, i64> & Ordered>(m: M): string
+    for k in m do
+        return k .. m:order()
+    end
+    return "none"
+end
+local record Loose is Map<string, i64>
+    items: HashMap<string, i64>
+end
+function Loose.__index(self, key: string): i64?
+    return self.items[key]
+end
+function Loose.__newindex(self, key: string, value: i64): nil
+    self.items[key] = value
+end
+]]
+    answers(
+        (
+            bound:gsub("local record Loose.*", "")
+        ) .. "local m: SortedMap<string, i64> = {b = 1, a = 2}\nreturn first(m)\n",
+        "asorted"
+    )
+    raises(bound .. "return first(Loose(items = {}))\n", "does not compile")
+end
+
+function M.aLongLiteralBuildsASet(): nil
+    local entries: {string} = {}
+    for index = 1, 500 do
+        entries[index] = tostring(index % 400)
+    end
+    answers("local s: Set<i64> = {" .. table.concat(entries, ", ") .. "}\nreturn #s\n", 400)
+end
+
+return M

@@ -165,6 +165,7 @@ export function weakCycleClearNext(h: heap.Heap*, cursor: ClearCursor*): uint64
                 local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
                 local changed = native.pointer(native.address(cursor as voidptr) + 16ULL)
                 local length = weakentries.weakClearViews(
+                    h,
                     native.pointer(t.arrayPtr),
                     t.arrayLen,
                     native.pointer(t.hashPtr),
@@ -207,6 +208,7 @@ export function clearSides(h: heap.Heap*, first: uint64, last: uint64, sides: ui
             if o.kind as uint64 == heap.KIND_TABLE and mode & sides ~= 0ULL then
                 local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
                 local length = weakentries.weakClearViews(
+                    h,
                     native.pointer(t.arrayPtr),
                     t.arrayLen,
                     native.pointer(t.hashPtr),

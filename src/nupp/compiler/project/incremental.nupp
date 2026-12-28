@@ -75,7 +75,11 @@ export type CheckResult = {
 
     --- The cycle roots whose unfinished interface this check read, directly or
     --- through another module that did, by path. Absent when it read none.
-    partial: {[string]: boolean}?
+    partial: {[string]: boolean}?,
+
+    --- Set when this check, or one it read, is `partial`, so a type here may be one
+    --- that was not finished: a record without its cleanup, or `any`.
+    unsettled: boolean?
 }
 
 --- The compiler's query graph, with the editor and build entry points that read it.
@@ -170,6 +174,10 @@ export record Inc
     --- The current semantic digest of a keyed project-index answer.
     projectDependencyFingerprint: function(name: string, key: string): string?
 
+    --- Whether an answer recorded with fingerprint `was` still stands: the fingerprint
+    --- to keep for it, or nil.
+    projectDependencyStands: function(name: string, key: string, was: string): string?
+
     --- Source paths that contributed to one keyed project-index answer.
     projectDependencyPaths: function(name: string, key: string): {string}
 
@@ -248,6 +256,10 @@ export function new(rootDir: string, opts: table?): Inc
     -- Each function's check, kept for the next one, when the session asks for it.
     local bodyRecords: any = nil
     local settleCycles = opts ~= nil and opts.settleCycles == true
+    -- Whether a file's imports are settled only once its check refused something. A
+    -- project's check records every module, and which of a cycle's members were
+    -- settled would follow the order they were asked for in.
+    local settleRefused = opts.settleRefused == true
 
     -- A read of a module still being checked sees an interface that can still grow:
     -- the re-entrant edge of a `require` cycle. Every check between the reader and
@@ -274,6 +286,9 @@ export function new(rootDir: string, opts: table?): Inc
             return
         end
         local memo = q.memo.checkModule and q.memo.checkModule[target]
+        if memo and memo.value and memo.value.unsettled then
+            innermostCheck.unsettled = true
+        end
         local roots = memo and memo.value and memo.value.partial
         if roots then
             for root in pairs(roots) do
@@ -764,6 +779,11 @@ export function new(rootDir: string, opts: table?): Inc
             end
             while #pending > 0 do
                 local owner = table.remove(pending) as string
+                local library = interfacehash.libraryModule(owner)
+                if library ~= nil then
+                    self:get("bundledModule", library)
+                    continue
+                end
                 -- Only a project module answered by the file of that name: a nominal
                 -- a carried or bundled module declares has no project file whose
                 -- check could change it, and checking that source as a project
@@ -896,12 +916,7 @@ export function new(rootDir: string, opts: table?): Inc
         local finish: any = nil
         local moduleName = overrides and overrides.moduleName or envMod.moduleNameForPath(env, path)
         if kept then
-            run = kept.open(
-                path,
-                {moduleName, fileStrict, self:get("generatedSource", path), q:unrecorded("carriedLibrary", "root")},
-                forced or {},
-                readModule
-            )
+            run = kept.open(path, {moduleName, fileStrict, self:get("generatedSource", path)}, forced or {}, readModule)
             readModule = run.read
         end
         local checked, problem = pcall(check.check, result, path, qenv, {
@@ -987,6 +1002,7 @@ export function new(rootDir: string, opts: table?): Inc
                 exports = exports,
                 result = result,
                 partial = frame.partial,
+                unsettled = frame.unsettled or frame.partial ~= nil or nil,
                 reads = views.union(walkedReads, tracked.reads),
             }
         end
@@ -1170,6 +1186,18 @@ export function new(rootDir: string, opts: table?): Inc
         return actualIdentity .. (present and "\0present" or "\0absent")
     end)
 
+    -- The text of the library's module `name`: what this session read, once it has.
+    local function carriedText(name: string): string?
+        local memos = q.memo.bundledModule
+        local memo: any = memos and memos[name]
+        if memo and memo.value then
+            return memo.value.source
+        end
+        local file = env.bundledImplementation and env.bundledImplementation(name) or nil
+
+        return file and require("nupp.compiler.bundled").source(file) or nil
+    end
+
     -- Bundled declarations share the query graph with project declarations. Their
     -- imports observe overlays and retain the canonical types returned by it.
     q:defineKept("bundledModule", function(_, name)
@@ -1188,8 +1216,20 @@ export function new(rootDir: string, opts: table?): Inc
     env.bundledInternal = function(name: string): boolean
         return q:get("bundledInternal", name)
     end
-    q:define("carriedLibrary", function()
-        return require("nupp.compiler.project.fingerprint").declarationFingerprint(contentDigest)
+    -- What a check that read a module of the library compares: the digest of the text
+    -- it was read from, then that of its interface. A reader depends on the second; the
+    -- first says, without checking the module, that the second is the same.
+    q:define("carriedModule", function(_, name)
+        local record = env.bundled[name]
+        if not record then
+            local text = carriedText(name)
+
+            return (text and contentDigest(text as string) or "absent") .. ":none"
+        end
+
+        local face = interfacehash.interfaceHash(record.type, record.exports, nil, contentDigest, name)
+
+        return contentDigest(record.source) .. ":" .. (record.declared and "declared " or "") .. face
     end)
     env.resolveModule = function(_, name)
         local resolved = q:get("moduleInterface", name)
@@ -1303,7 +1343,6 @@ export function new(rootDir: string, opts: table?): Inc
         q:clearInput("externalFile", path)
         -- A header is read by its canonical path, whatever path the news came by.
         q:clearInput("externalFile", fs.canonical(path))
-        q:clearInput("carriedLibrary", "root")
         if existed ~= (diskPaths[path] and true or false) then
             updateProjectFiles()
         end
@@ -1432,6 +1471,42 @@ export function new(rootDir: string, opts: table?): Inc
         return false
     end
 
+    -- Checks a module again now that the cycle whose `roots` it read unfinished has
+    -- closed. Its readers are then validated against the new answer.
+    local function settle(path: string, roots: {[string]: boolean}): CheckResult
+        settling = {path = path, roots = roots}
+        views.retype(q, path)
+        local rechecked, again = pcall(q.recompute, q, "checkModule", path)
+        settling = nil
+        if not rechecked then
+            error(again, 0)
+        end
+        -- Settled once, it stands until something it read changes.
+        again.unsettled = nil
+
+        return again
+    end
+
+    -- Settles every module `path` imports, directly or through others, that was checked
+    -- while its cycle was still open. Entered at another member, the cycle leaves other
+    -- modules short of a type, so what a file is told would depend on which file was
+    -- checked first.
+    local function settleImports(path: string, seen: {[string]: boolean}): nil
+        seen[path] = true
+        local header = q:get("projectHeader", path)
+        for _, imported in ipairs(header and header.dependencies or {}) do
+            local target = modulePath(q, imported)
+            local memo = target and not seen[target] and (q.memo.checkModule as any)[target] or nil
+            local value = memo and memo.value
+            if value and value.unsettled then
+                settleImports(target as string, seen)
+                if value.partial then
+                    settle(target as string, value.partial)
+                end
+            end
+        end
+    end
+
     -- Checks a file the way a `require` of it would: through its module's interface.
     --
     -- Entered through `checkModule` directly, a file in a require cycle is the one
@@ -1453,15 +1528,16 @@ export function new(rootDir: string, opts: table?): Inc
         -- is what an unfinished interface gets wrong; its dependents are then
         -- validated against the new answer. Catalog lowering also reads selected
         -- signatures and packs, even for calls that pass against an open interface.
-        if result and result.partial and #q.stack == 0 and (settleCycles or refuses(result.diags)) then
-            settling = {path = path, roots = result.partial}
-            views.retype(q, path)
-            local rechecked, again = pcall(q.recompute, q, "checkModule", path)
-            settling = nil
-            if not rechecked then
-                error(again, 0)
-            end
-            result = again
+        if #q.stack > 0 or not result then
+            return result
+        end
+        -- A session that settles every file asked of it has settled these already.
+        if result.unsettled and not settleCycles and (not settleRefused or refuses(result.diags)) then
+            settleImports(path, {})
+            result = q:get("checkModule", path)
+        end
+        if result.partial and (settleCycles or refuses(result.diags)) then
+            result = settle(path, result.partial)
         end
 
         return result
@@ -1669,6 +1745,17 @@ export function new(rootDir: string, opts: table?): Inc
         return contentDigest(stable(value))
     end
 
+    -- What the check of the module at `path` read of the library, with what each
+    -- amounts to, the functions it restored included.
+    local function libraryReads(path: string): {any}
+        local found: {any} = {}
+        for _, dep in ipairs(views.carriedReads(q, path, bodyRecords and bodyRecords.library(path) or nil)) do
+            found[#found + 1] = {name = dep.name, key = dep.key, fingerprint = tostring(q:get(dep.name, dep.key))}
+        end
+
+        return found
+    end
+
     local function apiProjectDependencies(path: string): {any}
         local checked = q:get("checkModule", path)
         local dependencies, seen = {}, {}
@@ -1692,10 +1779,8 @@ export function new(rootDir: string, opts: table?): Inc
                 dependencies[#dependencies + 1] = {name = name, key = key, fingerprint = projectFingerprint(name, key)}
             end
         end
-        for _, dep in ipairs(views.carriedReads(q, path)) do
-            dependencies[
-                #dependencies + 1
-            ] = {name = dep.name, key = dep.key, fingerprint = tostring(q:get(dep.name, dep.key))}
+        for _, dep in ipairs(libraryReads(path)) do
+            dependencies[#dependencies + 1] = dep
         end
         table.sort(dependencies, function(a, b)
             return a.name < b.name or (a.name == b.name and tostring(a.key) < tostring(b.key))
@@ -1709,6 +1794,24 @@ export function new(rootDir: string, opts: table?): Inc
             return tostring(q:get(name, key))
         end
         return views.PROJECT_QUERY[name] and projectFingerprint(name, key) or nil
+    end
+
+    -- The fingerprint to keep for an answer recorded as `was`, or nil when it moved. A
+    -- module of the library is only checked again when its text changed, and an edit
+    -- that leaves its interface alone moves no reader.
+    local function apiProjectDependencyStands(name: string, key: string, was: string): string?
+        if name == "carriedModule" then
+            local text = carriedText(key)
+            local source, face = was:match("^([^:]*):(.*)$")
+            if source == (text and contentDigest(text as string) or "absent") then
+                return was
+            end
+            local now = tostring(q:get(name, key))
+
+            return now:match(":(.*)$") == face and now or nil
+        end
+
+        return apiProjectDependencyFingerprint(name, key) == was and was or nil
     end
 
     local recorded: dependencies.Dependencies
@@ -1800,7 +1903,9 @@ export function new(rootDir: string, opts: table?): Inc
                 local target, held = checkOf(name)
 
                 return target == nil or held ~= nil and held.value ~= nil
-            end
+            end,
+            libraryReads,
+            apiProjectDependencyStands
         )
     end
 
@@ -1835,6 +1940,7 @@ export function new(rootDir: string, opts: table?): Inc
         importModules = apiImportModules,
         projectDependencies = apiProjectDependencies,
         projectDependencyFingerprint = apiProjectDependencyFingerprint,
+        projectDependencyStands = apiProjectDependencyStands,
         projectDependencyPaths = apiProjectDependencyPaths,
         externalInputs = apiExternalInputs,
         externalInputFingerprint = externalFingerprint,
