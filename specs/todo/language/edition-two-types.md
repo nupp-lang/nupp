@@ -105,8 +105,8 @@ list with its elements' type and hands it over. The typed code reads and
 writes the list with `LISTGET` and `LISTSET` once `Array`'s index methods are
 written in place. An array of structs keeps their bytes side by side in the
 storage a C array has, traced through their reference fields alone, and that
-storage's own calls read and write them. Nothing emits `SPANLEN`, `SPANGET` and
-`SPANSET`, so they are deleted when the stencil tables are next made.
+storage's own calls read and write them. Nothing emitted `SPANLEN`, `SPANGET`
+and `SPANSET`, so they are deleted.
 
 A loop over an array counts the indexes it has when the loop starts.
 
@@ -230,11 +230,11 @@ graph TD
     - [x] `values-struct-migrate` Flag the sites whose meaning changes (R2, R5)
       - `nupp migrate --edition 2` flags each binding, argument and store after which either side is written, and rewrites none of them, with an in-process test of a flagged and an unflagged site for each.
   - [ ] `values-arrays` Give arrays a type of their own
-    - [ ] `values-array-type` Name, build and bound arrays (R3)
+    - [x] `values-array-type` Name, build and bound arrays (R3)
       - `Array<T>` works as a local, field, parameter and result for numbers, structs, records, strings and optionals, with literals, `#`, indexing and `for i, x in a`.
       - An index out of bounds stops the program, including a store at `#a`.
       - The cases "every index starts at zero" and "an index out of bounds traps" pass without their pending marks.
-    - [ ] `values-array-library` Grow and search arrays in library code (R3)
+    - [x] `values-array-library` Grow and search arrays in library code (R3)
       - Door: one-way: `Array`'s methods become public.
       - `push`, `pop`, `insert`, `remove`, `clear`, `sort`, `find` and `slice` are Nupp code with doc comments and tests, and "array growth is library code over element access" passes without its pending mark.
     - [ ] `values-array-opcodes` Read and write elements in typed code (R3)
@@ -244,11 +244,11 @@ graph TD
     - [ ] `values-array-collected` Trace, save and send arrays by their layout (R3)
       - A full collection over 100,000 arrays of numbers reads none of their elements, counted by `gcstats`, and "an array of scalars is never traced" names the files that do it.
       - A snapshot, a recording and a worker transfer each round trip arrays of numbers, structs and records.
-    - [ ] `values-array-inline` Store structs inline and lend spans (R2, R3)
+    - [x] `values-array-inline` Store structs inline and lend spans (R2, R3)
       - An `Array<Point>` keeps its structs' bytes in one block, traced through their reference fields alone, and a store copies the bytes.
       - It coerces to `Span<T>`, and growing the array while a span is live is a compile error.
       - The four `SPAN` cases pass on that block without their pending marks, or the opcodes are deleted.
-    - [ ] `values-array-columns` Move columnar storage to `Columns<T>` (R3, R5)
+    - [x] `values-array-columns` Move columnar storage to `Columns<T>` (R3, R5)
       - Door: one-way: edition 2 programs that name `table.Array` stop compiling.
       - `Columns<T>` shares the indexing and iteration interfaces, the tests of `table.Array`'s columnar layout pass on it, and `table.Array` in edition 2 is an error that names the replacement for its layout.
 - [ ] `values-maps` Give maps and sets types of their own (**PHASE**)

@@ -19,8 +19,12 @@ instructions that run next where `a` shares a slot with the index or the list.
 | Opcode | Operands |
 | --- | --- |
 | `LISTLEN` | `a` defined as the length of the list in slot `b`, then a jump by `d` |
-| `LISTGET.T` | `a` defined from element `c` of the list in slot `b`, then a jump by `d` |
-| `LISTSET.T` | element `b` of the list in slot `a` set to slot `c`, then a jump by `d` |
+| `LISTGET.T` | `a` defined from element `c` + `w` of the list in slot `b`, then a jump by `d` |
+| `LISTSET.T` | element `b` + `w` of the list in slot `a` set to slot `c`, then a jump by `d` |
+
+`w` is a signed 32-bit number, so an index that counts from zero, `t[i + 1]`, takes no
+instruction of its own. Bit 32 of `LISTSET`'s says that the element must be there, where
+the element after the last is otherwise added.
 ]]
 
 const declare = require("nupp.runtime.typed.declare")
@@ -29,18 +33,28 @@ const slots = require("nupp.runtime.vm.slots")
 const values = require("nupp.runtime.vm.values")
 const corestorage = require("nupp.runtime.core.corestorage")
 const guestindex = require("nupp.runtime.core.guestindex")
-local {fieldA, fieldB, fieldC, fieldD, nextInstruction, jumpTarget} = require("nupp.runtime.typed.handlers.fields")
+local {
+    fieldA,
+    fieldB,
+    fieldC,
+    fieldD,
+    fieldWInteger,
+    nextInstruction,
+    jumpTarget
+} = require("nupp.runtime.typed.handlers.fields")
 local {
     LIST_ELEMENTS,
     LIST_LENGTH,
     LIST_PACKED,
     PACKED_BYTES,
     PACKED_ELEMENTS,
+    detail,
     isTable,
     listBefore,
     listForm,
     listOffset,
-    objectAt
+    objectAt,
+    placed
 } = require("nupp.runtime.typed.handlers.objects")
 
 --- Integer slot `a` holding the length of the list in value slot `b`.
@@ -52,21 +66,21 @@ export const LISTLEN = declare.family({
     suspends = false
 })
 
---- Typed slot `a` holding element `c` of the list in value slot `b`.
+--- Typed slot `a` holding element `c` + `w` of the list in value slot `b`.
 export const LISTGET = declare.family({
     name = "LISTGET",
     types = {"I64", "F64", "V"},
-    operands = {a = "out t", b = "v", c = "i", d = "j"},
+    operands = {a = "out t", b = "v", c = "i", d = "j", w = "n"},
     flow = "branch",
     allocates = false,
     suspends = false
 })
 
---- Element `b` of the list in value slot `a` set to typed slot `c`.
+--- Element `b` + `w` of the list in value slot `a` set to typed slot `c`.
 export const LISTSET = declare.family({
     name = "LISTSET",
     types = {"I64", "F64", "V"},
-    operands = {a = "v", b = "i", c = "t", d = "j"},
+    operands = {a = "v", b = "i", c = "t", d = "j", w = "n"},
     flow = "branch",
     allocates = false,
     suspends = false
@@ -101,13 +115,14 @@ export function listgetI64(
 ): uint64
     local list = slots.readValue(frame, regs, fieldB(pc))
     local index = slots.readInteger(frame, ints, fieldC(pc))
+    local before = listBefore(placed(index, fieldWInteger(pc)))
     if list & values.TAG_MASK == values.TAG_OBJ then
         local object = objectAt(list)
         if native.both(isTable(object), listForm(object) == corestorage.INT64) then
             local packed = native.loadPointer(object, LIST_PACKED)
-            if listBefore(index) < native.load64(packed, PACKED_BYTES) // 8ULL then
+            if before < native.load64(packed, PACKED_BYTES) // 8ULL then
                 local elements = native.loadPointer(packed, PACKED_ELEMENTS)
-                slots.writeIntegerBits(frame, ints, fieldA(pc), native.load64(elements, listOffset(listBefore(index))))
+                slots.writeIntegerBits(frame, ints, fieldA(pc), native.load64(elements, listOffset(before)))
 
                 return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
             end
@@ -130,17 +145,18 @@ export function listgetF64(
 ): uint64
     local list = slots.readValue(frame, regs, fieldB(pc))
     local index = slots.readInteger(frame, ints, fieldC(pc))
+    local before = listBefore(placed(index, fieldWInteger(pc)))
     if list & values.TAG_MASK == values.TAG_OBJ then
         local object = objectAt(list)
         if native.both(isTable(object), listForm(object) == corestorage.FLOAT64) then
             local packed = native.loadPointer(object, LIST_PACKED)
-            if listBefore(index) < native.load64(packed, PACKED_BYTES) // 8ULL then
+            if before < native.load64(packed, PACKED_BYTES) // 8ULL then
                 local elements = native.loadPointer(packed, PACKED_ELEMENTS)
                 slots.writeFloat(
                     frame,
                     floats,
                     fieldA(pc),
-                    native.fromBits(native.load64(elements, listOffset(listBefore(index))))
+                    native.fromBits(native.load64(elements, listOffset(before)))
                 )
 
                 return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
@@ -162,11 +178,12 @@ export function listgetV(
 ): uint64
     local list = slots.readValue(frame, regs, fieldB(pc))
     local index = slots.readInteger(frame, ints, fieldC(pc))
+    local before = listBefore(placed(index, fieldWInteger(pc)))
     if list & values.TAG_MASK == values.TAG_OBJ then
         local object = objectAt(list)
         if native.both(isTable(object), listForm(object) == 0ULL) then
-            if listBefore(index) < native.load64(object, LIST_LENGTH) then
-                local value = native.load64(native.loadPointer(object, LIST_ELEMENTS), listOffset(listBefore(index)))
+            if before < native.load64(object, LIST_LENGTH) then
+                local value = native.load64(native.loadPointer(object, LIST_ELEMENTS), listOffset(before))
                 if value ~= values.NIL then
                     slots.writeValue(frame, regs, fieldA(pc), value)
 
@@ -192,8 +209,8 @@ export function listsetI64(
     if guestindex.storeWord(
         ctx,
         slots.readValue(frame, regs, fieldA(pc)),
-        corestorage.INT64,
-        native.word(slots.readInteger(frame, ints, fieldB(pc))),
+        corestorage.INT64 | (detail(fieldWInteger(pc)) << guestindex.FORM_SHIFT),
+        native.word(placed(slots.readInteger(frame, ints, fieldB(pc)), fieldWInteger(pc))),
         slots.readIntegerBits(frame, ints, fieldC(pc))
     ) then
         return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
@@ -218,8 +235,8 @@ export function listsetF64(
     if guestindex.storeWord(
         ctx,
         slots.readValue(frame, regs, fieldA(pc)),
-        corestorage.FLOAT64,
-        native.word(slots.readInteger(frame, ints, fieldB(pc))),
+        corestorage.FLOAT64 | (detail(fieldWInteger(pc)) << guestindex.FORM_SHIFT),
+        native.word(placed(slots.readInteger(frame, ints, fieldB(pc)), fieldWInteger(pc))),
         bits
     ) then
         return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
@@ -239,7 +256,7 @@ export function listsetV(
     if guestindex.storeElement(
         ctx,
         slots.readValue(frame, regs, fieldA(pc)),
-        native.word(slots.readInteger(frame, ints, fieldB(pc))),
+        native.word(placed(slots.readInteger(frame, ints, fieldB(pc)), fieldWInteger(pc))),
         slots.readValue(frame, regs, fieldC(pc))
     ) then
         return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
