@@ -247,7 +247,7 @@ end
 ---
 --- @param writable the write range, spent by this call
 --- @export
-function span.destroywritespan<T is span.WriteToken>(takes writable: T): nil
+function span.destroyWriteSpan<T is span.WriteToken>(takes writable: T): nil
     @nosuspend do
         local _raw = @unsafe own.release(writable)
     end
@@ -453,7 +453,7 @@ sealed interface span.WriteSpan<T, const Layout: string = "packed"> is span.Writ
         exclusive self: WriteSpan<T, Layout>,
         first: integer,
         last: integer?
-    ): affine(span.WriteSpan<T, Layout>, span.destroywritespan) borrows (self)
+    ): affine(span.WriteSpan<T, Layout>, span.destroyWriteSpan) borrows (self)
 
     --- Partitions this range at a zero-based boundary count.
     ---
@@ -504,11 +504,11 @@ end
 
 --- An affine dynamic writable span.
 --- @export
-type span.Writable<T, const Layout: string = "packed"> = affine(span.WriteSpan<T, Layout>, span.destroywritespan)
+type span.Writable<T, const Layout: string = "packed"> = affine(span.WriteSpan<T, Layout>, span.destroyWriteSpan)
 
 --- An affine fixed-width writable span.
 --- @export
-type span.FixedWritable<T, const N: integer> = affine(span.FixedWriteSpan<T, N>, span.destroywritespan)
+type span.FixedWritable<T, const N: integer> = affine(span.FixedWriteSpan<T, N>, span.destroyWriteSpan)
 
 -- How many chunks of `size` cover `total` elements, without adding past either.
 local function chunkCount(total: integer, size: integer): integer
@@ -872,7 +872,7 @@ type span.ByteWriteSpan = span.WriteSpan<uint8>
 --- @param source the string the view reads, rooted for the view's lifetime
 --- @return the byte view, borrowed from the string
 --- @export
-function span.fromstring(borrows source: string): span.Span<uint8> borrows (source)
+function span.fromString(borrows source: string): span.Span<uint8> borrows (source)
     local pointer = physical.borrowString(source)
     return (SpanImpl(anchor = source, pointer = pointer as any, offset = 0, count = #source)) as span.Span<uint8>
 end
@@ -951,7 +951,7 @@ rawset(span as table, "__foreignSpan", foreignSpan)
 --- @return the view, borrowed from the array
 --- @export
 --- @raises string when count is negative
-function span.fromcarray<T>(borrows source: T[?], count: integer, elementBytes: integer?): span.Span<T> borrows (source)
+function span.fromCarray<T>(borrows source: T[?], count: integer, elementBytes: integer?): span.Span<T> borrows (source)
     if count % 1 ~= 0 or count < 0 then
         error("nupp: span count cannot be negative", 2)
     end
@@ -977,7 +977,7 @@ end
 ---   it knows the source's element type; a slice of memory C gave needs it
 --- @return the view, borrowed from the array
 --- @export
-function span.fromfixedcarray<T, const N: integer>(
+function span.fromFixedCarray<T, const N: integer>(
     borrows source: T[N],
     count: N,
     elementBytes: integer?
@@ -1014,7 +1014,7 @@ end
 --- @return the affine writer, borrowed from the array
 --- @export
 --- @raises string when count is negative
-function span.writecarray<T>(
+function span.writeCarray<T>(
     exclusive source: T[?],
     count: integer,
     elementBytes: integer?
@@ -1044,7 +1044,7 @@ end
 ---   it knows the source's element type; a slice of memory C gave needs it
 --- @return the affine writer, borrowed from the array
 --- @export
-function span.writefixedcarray<T, const N: integer>(
+function span.writeFixedCarray<T, const N: integer>(
     exclusive source: T[N],
     count: N,
     elementBytes: integer?
@@ -1117,7 +1117,7 @@ local record ColumnSpanImpl<T> is span.Span<T, "columnar">
         local pointer = (self.columns[ordinal] as any) + self.offset
         @unsafe do
             local rooted = borrowFrom(pointer as voidptr, self)
-            return span.fromcarray(rooted as any, self.count)
+            return span.fromCarray(rooted as any, self.count)
         end
     end
 end
@@ -1171,7 +1171,7 @@ local record ColumnWriteSpanImpl<T> is span.WriteSpan<T, "columnar">
         local pointer = (self.columns[ordinal] as any) + self.offset
         @unsafe do
             local rooted = borrowFrom(pointer as voidptr, self)
-            return span.writecarray(rooted as any, self.count)
+            return span.writeCarray(rooted as any, self.count)
         end
     end
 
