@@ -6,8 +6,12 @@
 const native = require("nupp.runtime.vm.intrinsics")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
 
-export const DEBUG_FORMAT: uint64 = 2ULL
-export const DEBUG_HEADER_WORDS: uint64 = 8ULL
+-- A compiler whose blocks have no layouts, the pinned seed included, holds the runtime
+-- it builds to these two by name (nupp.core.guestartifact). Nothing else reads them.
+export const DEBUG_FORMAT: uint64 = 1ULL
+export const DEBUG_HEADER_WORDS: uint64 = 6ULL
+export const DEBUG_BLOCK_FORMAT: uint64 = 2ULL
+export const DEBUG_BLOCK_HEADER_WORDS: uint64 = 8ULL
 export const DEBUG_FUNCTION_WORDS: uint64 = 6ULL
 export const DEBUG_CLASS_WORDS: uint64 = 4ULL
 export const DEBUG_FIELD_WORDS: uint64 = 3ULL
@@ -226,14 +230,14 @@ end
 --- The bytes of the debug block at address `block`, which has `room` bytes to be
 --- in and describes `owners` functions, or 0 where it does not hold.
 export function admitted(block: uint64, room: uint64, owners: uint64): uint64
-    if room < DEBUG_HEADER_WORDS * 8ULL then
+    if room < DEBUG_BLOCK_HEADER_WORDS * 8ULL then
         return 0ULL
     end
     local bytes = word(block, BYTES)
     if bytes % 8ULL ~= 0ULL
         or bytes > room
-        or bytes < DEBUG_HEADER_WORDS * 8ULL
-        or word(block, FORMAT) ~= DEBUG_FORMAT
+        or bytes < DEBUG_BLOCK_HEADER_WORDS * 8ULL
+        or word(block, FORMAT) ~= DEBUG_BLOCK_FORMAT
         or word(block, FUNCTIONS) ~= owners
         or not holds(bytes, word(block, FUNCTIONS_AT), owners, DEBUG_FUNCTION_WORDS)
         or not holds(bytes, word(block, CLASSES_AT), word(block, CLASSES), DEBUG_CLASS_WORDS)

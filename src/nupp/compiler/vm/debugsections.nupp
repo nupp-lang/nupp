@@ -37,8 +37,8 @@ export type Function = {
 }
 
 -- The words the core reads a debug block by (nupp.runtime.core.debugrows).
-const DEBUG_FORMAT: integer = 2
-const DEBUG_HEADER_WORDS: integer = 8
+const DEBUG_BLOCK_FORMAT: integer = 2
+const DEBUG_BLOCK_HEADER_WORDS: integer = 8
 const DEBUG_FUNCTION_WORDS: integer = 6
 const DEBUG_CLASS_WORDS: integer = 4
 const DEBUG_FIELD_WORDS: integer = 3
@@ -83,8 +83,8 @@ const CONSTANT_STRING: integer = 6
 export const constants: {
     [string]: integer
 } = {
-    DEBUG_FORMAT = DEBUG_FORMAT,
-    DEBUG_HEADER_WORDS = DEBUG_HEADER_WORDS,
+    DEBUG_BLOCK_FORMAT = DEBUG_BLOCK_FORMAT,
+    DEBUG_BLOCK_HEADER_WORDS = DEBUG_BLOCK_HEADER_WORDS,
     DEBUG_FUNCTION_WORDS = DEBUG_FUNCTION_WORDS,
     DEBUG_CLASS_WORDS = DEBUG_CLASS_WORDS,
     DEBUG_FIELD_WORDS = DEBUG_FIELD_WORDS,
@@ -237,7 +237,7 @@ export function block(functions: {any}, classes: {variablerows.Class}): string?
         return #layouts - 1
     end
 
-    reserve(DEBUG_HEADER_WORDS)
+    reserve(DEBUG_BLOCK_HEADER_WORDS)
     local functionsAt = reserve(#functions * DEBUG_FUNCTION_WORDS)
     local classesAt = reserve(#classes * DEBUG_CLASS_WORDS)
     for index, fn in ipairs(functions) do
@@ -307,7 +307,7 @@ export function block(functions: {any}, classes: {variablerows.Class}): string?
             words[to + 3] = field.offset
         end
     end
-    words[1], words[2] = offset(#words), DEBUG_FORMAT
+    words[1], words[2] = offset(#words), DEBUG_BLOCK_FORMAT
     words[3], words[4] = #functions, #classes
     words[5], words[6] = offset(functionsAt), offset(classesAt)
     words[7], words[8] = #layouts, offset(layoutsAt)
