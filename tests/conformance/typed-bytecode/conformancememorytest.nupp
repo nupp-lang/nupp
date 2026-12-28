@@ -538,7 +538,7 @@ return names[1] .. ", " .. names[200]
 end)
 
 conformance.case("typed-bytecode#typed-opcodes", "a list instruction adds a constant to its index", function(): nil
-    -- Either side of the list, and at the ends of what an integer holds.
+    -- Either side of the list.
     local source = [[
 local function ahead(values: {int64}, index: int64): int64
     return values[index + 1] + 0
@@ -559,8 +559,6 @@ for index = -1, 5 do
     note(function(): any return ahead(values, index) end)
     note(function(): any return behind(values, index) end)
 end
-note(function(): any return ahead(values, math.maxinteger) end)
-note(function(): any return behind(values, math.mininteger) end)
 put(values, 0, 11)
 put(values, 3, 41)
 put(values, 8, 91)
@@ -569,6 +567,21 @@ return table.concat(out, "\n")
 ]]
     agrees("LISTGET.I64", source)
     agrees("LISTSET.I64", source)
+    -- The sum itself stops the program at the ends of what an integer holds.
+    for index, amount in pairs({["math.maxinteger"] = "+ 1", ["math.mininteger"] = "- 2"} as {[string]: string}) do
+        conformance.trapsIn(
+            "LISTGET.I64",
+            (
+                [[
+local function at(values: {int64}, index: int64): int64
+    return values[index %s] + 0
+end
+return at({1, 2, 3}, %s)
+]]
+            ):format(amount, index),
+            "integer overflow"
+        )
+    end
 end)
 
 conformance.case(
@@ -652,12 +665,12 @@ conformance.case(
             .. [[
 local function turned(cells: Array<Cell>): nil
     for i = 0, #cells - 1 do
-        cells[i].a = math.i8.wrap(cells[i].b)
-        cells[i].b = math.u8.wrap(cells[i].c)
-        cells[i].c = math.i16.wrap(cells[i].d)
-        cells[i].d = math.u16.wrap(cells[i].e)
-        cells[i].e = math.i32.wrap(cells[i].f)
-        cells[i].f = math.u32.wrap(cells[i].g)
+        cells[i].a = math.i8.wrap(cells[i].b + 0)
+        cells[i].b = math.u8.wrap(cells[i].c + 0)
+        cells[i].c = math.i16.wrap(cells[i].d + 0)
+        cells[i].d = math.u16.wrap(cells[i].e + 0)
+        cells[i].e = math.i32.wrap(cells[i].f + 0)
+        cells[i].f = math.u32.wrap(cells[i].g + 0)
         cells[i].h = cells[i].h * 3.0
     end
 end
