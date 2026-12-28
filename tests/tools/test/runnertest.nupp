@@ -1298,11 +1298,11 @@ function M.namingSeveralSuitesRunsEveryOneOfThem(): nil
 end
 
 function M.aNameMatchingNoSuiteIsAFailure(): nil
-    -- Discovering nothing and reporting it green is the shape of this that hurts:
+    -- Finding nothing and reporting it green is the shape of this that hurts:
     -- a typo in a suite name reads exactly like a suite that passed.
     local out, missing = runRepositoryRunner("nosuchsuitetest --timings=0")
-    test.matches(out, "no tests were discovered")
-    test.eq(missing.status, 1, "discovering nothing exits unsuccessfully" .. evidence(missing))
+    test.matches(out, "no test suite named nosuchsuitetest")
+    test.eq(missing.status, 2, "finding nothing exits unsuccessfully" .. evidence(missing))
 end
 
 -- A report fed to --rerun is read by a later runner than the one that wrote it.
