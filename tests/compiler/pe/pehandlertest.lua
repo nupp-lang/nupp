@@ -12,6 +12,7 @@ local paths = require("tests.helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
+local guestlayout = require("nupp.core.guestlayout")
 local corebytecode = require("nupp.compiler.vm.corebytecode")
 local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
@@ -816,6 +817,91 @@ function M.theCountersCostIsMeasured()
     local file = assert(io.open(REPORT, "wb"))
     file:write(table.concat(rows, "\n") .. "\n")
     file:close()
+end
+
+-- `session` with some of its functions replaced, for a runtime that differs from a built
+-- one in those alone.
+local function sessionWith(session, changes)
+    local changed = {}
+    for name, value in pairs(session) do
+        changed[name] = value
+    end
+    for name, value in pairs(changes) do
+        changed[name] = value
+    end
+
+    return changed
+end
+
+-- `text` with `from` replaced, which it holds once.
+local function swapped(text, from, to)
+    local at, stop = text:find(from, 1, true)
+    assert(at and not text:find(from, stop + 1, true), from)
+
+    return text:sub(1, at - 1) .. to .. text:sub(stop + 1)
+end
+
+-- The typed step function takes over an instruction by having an arm of its number, once
+-- the step function has none. Here LISTLEN takes the number Len leaves.
+function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
+    local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
+    local directory = paths.root .. "/build/pehandlertest"
+    assert(fs.mkdir(directory) or fs.exists(directory))
+    local len, listlen = opcode("Len"), opcode("LISTLEN")
+    for _, fixture in ipairs(fixtures) do
+        local text
+        if fixture.moduleName == handlers.STEP_MODULE then
+            text = swapped(source(fixture.path), "export const LEN = " .. len, "")
+            text = swapped(text, "elseif opcode == LEN then", "elseif opcode == 256 then")
+        elseif fixture.moduleName == handlers.TYPED_STEP_MODULE then
+            text = swapped(source(fixture.path), " LISTLEN=" .. listlen .. " ", " LISTLEN=" .. len .. " ")
+            text = swapped(text, "opcode == " .. listlen .. " then", "opcode == " .. len .. " then")
+        end
+        if text ~= nil then
+            fixture.path = directory .. "/" .. fixture.moduleName:match("[^.]+$") .. ".nupp"
+            local file = assert(io.open(fixture.path, "wb"))
+            file:write(text)
+            file:close()
+        end
+    end
+    local moved = service.buildUnits(fixtures, roots, handlerRoots)
+
+    local names, held = guestbuild.dispatchedHandlers(moved), {}
+    for _, name in ipairs(names) do
+        held[name] = true
+    end
+    test(not held.Len and held.Invalid, "the step function no longer handles Len")
+    test.eq(#names, #guestbuild.dispatchedHandlers() - 1, "it handles every other instruction")
+    local dispatch = guestlayout.dispatchNames(held, handlers.typedDispatch(moved))
+    test.eq(dispatch[len + 1], "LISTLEN")
+    test.eq(dispatch[listlen + 1], "Invalid")
+    local g = handlers.dispatched(moved, "LISTLEN")
+    graph.verify(g)
+    test.eq(canonical(g, true), canonical(handlers.dispatched(runtime(), "LISTLEN"), true))
+    local ok, problem = pcall(handlers.dispatched, moved, "Len")
+    test(not ok and tostring(problem):find("no arm for Len", 1, true), tostring(problem))
+
+    -- A number both have an arm for is refused.
+    local both = sessionWith(moved.session, {
+        tree = function(name)
+            return (name == handlers.STEP_MODULE and runtime() or moved).session.tree(name)
+        end
+    })
+    ok, problem = pcall(handlers.typedDispatch, {catalog = moved.catalog, session = both})
+    test(not ok and tostring(problem):find("an id the step function handles", 1, true), tostring(problem))
+
+    -- Without the step function, the typed one derives Invalid too.
+    local alone = {
+        catalog = moved.catalog,
+        session = sessionWith(moved.session, {
+            has = function(name)
+                return name ~= handlers.STEP_MODULE and moved.session.has(name)
+            end
+        })
+    }
+    test.eq(table.concat(guestbuild.dispatchedHandlers(alone), " "), "Invalid")
+    test.eq(handlers.moduleOf("Invalid", alone), handlers.TYPED_STEP_MODULE)
+    test.eq(callees(handlers.dispatched(alone, "Invalid")), "nupp.runtime.core.guestops.fail")
 end
 
 return M

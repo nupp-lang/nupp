@@ -697,18 +697,22 @@ ends = function(body: any): boolean
 end
 
 -- A handler's `return`: a dispatch to a static address goes on in the graph,
--- any other leaves it, and `native.fail()` answers a failure.
+-- any other leaves it, and `native.fail()` answers a failure. `native.enter` names
+-- native code before what a dispatch takes, and leaves the graph for the instruction
+-- it names, which that code would run.
 local function leaves(unit: Unit, node: any): nil
     local call = node.exprs[1]
     local name, field = memberOf(unit, call.obj)
     if name == INTRINSICS and field == "fail" then
         put(unit, "staged.fail(b)")
         return
-    elseif name ~= INTRINSICS or field ~= "dispatch" then
+    elseif name ~= INTRINSICS or field ~= "dispatch" and field ~= "enter" then
         fail(unit, node, "a handler ends by dispatching or failing")
     end
     local arguments = bindingtimes.arguments(call)
-    if unit.isStatic(arguments[1]) then
+    if field == "enter" then
+        arguments = {table.unpack(arguments, 2)}
+    elseif unit.isStatic(arguments[1]) then
         put(unit, ("b.goTo(%s)"):format(static(unit, arguments[1])))
         return
     end
