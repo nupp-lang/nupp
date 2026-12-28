@@ -27,10 +27,24 @@ const variants = require("nupp.core.stencils.variants")
 const phases = require("nupp.core.optimize.phases")
 const {type Phases} = require("nupp.core.optimize.phases")
 const {type Callee} = require("nupp.core.optimize.inline")
-const {type Builder, type Facts, type Operands, type Scope} = require("nupp.core.optimize.builder")
+const {type Builder, type Facts, type Operands, type Runtime, type Scope} = require("nupp.core.optimize.builder")
 
 --- How many sets of facts one instruction is built for.
 export const FACT_SETS = 4
+
+-- The unconditional jump whose backward form charges the budget, sees a cancellation
+-- and runs finalizers (nupp.runtime.core.gueststep): every typed loop ends in one. A
+-- forward one only jumps.
+const LOOP_JUMP = "Jmp"
+
+-- What answers 1 where the backward one only jumps too.
+const QUIET: Runtime = {
+    module = "nupp.runtime.core.guestfinalizers",
+    name = "quiet",
+    params = {"voidptr"},
+    result = "uint64",
+    effect = "write"
+}
 
 -- How deep calls are built into a graph, and how many instructions they may bring.
 const INLINE_DEPTH = 4
@@ -333,6 +347,23 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     local starts = options ~= nil and options.start or entryOf(instructions)
     goTo(starts)
 
+    -- Has the interpreter go on at byte `pc` of the current scope, and this at each
+    -- byte of `resumes` it may come back at.
+    local function leaveAt(pc: integer, resumes: {integer}): nil
+        staged.leave(
+            b,
+            {
+                staged.constant(b, "voidptr", pc),
+                staged.regs(b),
+                staged.ints(b),
+                staged.floats(b),
+                staged.ctx(b),
+                staged.frame(b)
+            },
+            resumes
+        )
+    end
+
     -- Leaves instruction `index` of the current scope, which has no builder, to the
     -- interpreter.
     local function interpret(index: integer): nil
@@ -350,19 +381,7 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
             local target = index + (instructions[index][(described.jump as integer) + 1] as integer)
             resumes[#resumes + 1] = target * staged.INSTRUCTION_BYTES
         end
-        local pc = (index - 1) * staged.INSTRUCTION_BYTES
-        staged.leave(
-            b,
-            {
-                staged.constant(b, "voidptr", pc),
-                staged.regs(b),
-                staged.ints(b),
-                staged.floats(b),
-                staged.ctx(b),
-                staged.frame(b)
-            },
-            resumes
-        )
+        leaveAt((index - 1) * staged.INSTRUCTION_BYTES, resumes)
     end
 
     local marks = options ~= nil and options.marks == true
@@ -440,6 +459,22 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         end)
     end
 
+    -- Builds the loop's jump at byte `pc` of the current scope to byte `target`. Where
+    -- the interpreter has more to do, which is rare, the jump is its own, and no way
+    -- back is built: one into the loop would keep values from moving ahead of it.
+    local function jump(pc: integer, target: integer): nil
+        if target <= pc then
+            local quiet = staged.call(b, QUIET, {staged.ctx(b)})
+            local busy = staged.branch(b, staged.binaryKnown(b, "==", quiet, 1, false))
+            local onward, facts = b.current, b.facts
+            staged.enter(b, busy)
+            leaveAt(pc, {})
+            staged.enter(b, onward)
+            b.facts = facts
+        end
+        goTo(target)
+    end
+
     local at: integer = 1
     while at <= #work do
         local point = work[at]
@@ -476,6 +511,8 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
             end)
         elseif boxed and returnsTyped(instruction[1] as string) then
             goTo(pc + staged.INSTRUCTION_BYTES)
+        elseif instruction[1] == LOOP_JUMP then
+            jump(pc, pc + ((instruction[2] as integer) + 1) * staged.INSTRUCTION_BYTES)
         elseif builder == nil then
             interpret(point.index)
         else

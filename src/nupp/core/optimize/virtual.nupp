@@ -35,6 +35,7 @@ const FRAMELESS: {
 } = {
     ["nupp.runtime.core.guestindex.direct"] = true,
     ["nupp.runtime.core.guestscope.store"] = true,
+    ["nupp.runtime.core.guestfinalizers.quiet"] = true,
     ["nupp.runtime.core.guestops.checkpoint"] = true,
     ["nupp.runtime.core.guestops.inlines"] = true,
     ["nupp.runtime.core.typedstorage.markStored"] = true,
