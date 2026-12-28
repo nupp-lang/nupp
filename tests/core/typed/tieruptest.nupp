@@ -181,6 +181,68 @@ return all
     end
 end
 
+-- A loop that turns hot on its last turn has the program ask for tier 2 at the next
+-- call, the only one of a function that the call is to have stitched too. Which turn is
+-- the last to be counted depends on how the loop is compiled, so there is one of each.
+function M.askingForTierTwoLeavesAFunctionItsFirstCall(): nil
+    const FIRST, LAST = 254, 258
+    local parts: {string} = {"return function(): integer\n    local total: integer = 0\n"}
+    for turns = FIRST, LAST do
+        parts[
+            #parts + 1
+        ] = (
+            [[
+    local function spin%d(n: integer): integer
+        local sum: integer = 0
+        for i = 1, n do
+            sum = sum + i
+        end
+        return sum
+    end
+    local function once%d(n: integer): integer
+        return n * 2
+    end
+    total = total + spin%d(%d)
+    total = total + once%d(total)
+]]
+        ):format(turns, turns, turns, turns, turns)
+    end
+    parts[#parts + 1] = "    return total\nend\n"
+    local source = table.concat(parts)
+    local made: integer = 0
+    -- The compiler's own functions may be typed too. What asking runs of them is
+    -- stitched by the second program.
+    for _ = 1, 2 do
+        local work = run(source)
+        local expected = work()
+        work = run(source)
+        allow("1")
+        if not stitcher.start(nil, 1) then
+            allow("0")
+            test.suite.skip("this runtime runs no stitched code")
+            return
+        end
+        if not optimizer.start(true) then
+            stitcher.stop()
+            allow("0")
+            test.suite.skip("this compiler carries no tier 2")
+            return
+        end
+        local before = stitcher.report().stitched as integer
+        local ok, value = pcall(work)
+        made = (stitcher.report().stitched as integer) - before
+        local counts = optimizer.stop()
+        stitcher.stop()
+        if not ok then
+            error(value, 0)
+        end
+        test.eq(value, expected)
+        assert(counts.made > 0, "a loop turned hot")
+    end
+    local functions = 1 + 2 * (LAST - FIRST + 1)
+    assert(made >= functions, ("%d of %d functions were stitched"):format(made, functions))
+end
+
 -- It is entered once, so only its loop can turn it hot.
 function M.aHotLoopGoesOnInTierTwo(): nil
     if same(

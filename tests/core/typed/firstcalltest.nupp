@@ -119,6 +119,8 @@ end
 -- `functions` of its functions were stitched.
 local function same(source: string, expected: any, functions: integer): nil
     test.eq(run(source), expected, "the interpreter")
+    -- The ones before are other cases', whose refusals are on purpose.
+    local before = #service.report().refused
     local value, made = stitching(source)
     if made == nil then
         test.suite.skip("this runtime runs no stitched code")
@@ -128,8 +130,13 @@ local function same(source: string, expected: any, functions: integer): nil
     assert(
         (made as integer) >= functions,
         (
-            "%d of %d functions were stitched: %s"
-        ):format(made as integer, functions, table.concat(service.report().refused, "; "))
+            "%d of %d functions were stitched, %d refused: %s"
+        ):format(
+            made as integer,
+            functions,
+            #service.report().refused - before,
+            table.concat(service.report().refused, "; ", before + 1)
+        )
     )
 end
 
