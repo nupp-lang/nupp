@@ -50,11 +50,13 @@ const MOVED: {
     0xc400000000000000
 }
 
---- A typed function's code, what it is named after and, where the interpreter is not
---- taken at its word, the integer it answers.
+--- A typed function's code, what it is named after, the program that calls it where
+--- that is more than `body(1)`, and, where the interpreter is not taken at its word,
+--- the integer it answers.
 export type Code = {
     name: string,
     code: {{any}},
+    source: string?,
     answer: integer?
 }
 
@@ -122,6 +124,166 @@ local function moves(make: string, class: string): {{any}}
 
     return code
 end
+
+--- What a function a program here calls tells that it was called.
+export const CALLED = "__nupp_tier_called"
+
+--- The global that starts guessing at what the function it is given calls.
+export const GUESSED = "__nupp_tier_guess"
+
+--- The global that has the runtime record profiles, or stop: whether it can.
+export const PROFILING = "__nupp_tier_profiling"
+
+--- A program that calls what the compiler cannot know, and the opcode it does that
+--- with. Its first function is the one that calls. The next one is what a guess
+--- expects.
+export type Program = {
+    name: string,
+    opcode: string,
+    source: string
+}
+
+const CALL = "    local called: any = (_G as any)." .. CALLED .. "\n    called()\n"
+
+-- `apply` calls the function it is given with 1 and then 2, while a sum is held in an
+-- integer slot, and what it calls.
+const APPLY = [[
+local function apply(f: function(n: int64): int64, first: int64): int64
+    local sum: int64 = first
+    for n = 1, 2 do
+        sum = sum + f(n)
+    end
+    return sum
+end
+local function same(n: int64): int64
+]]
+    .. CALL
+    .. [[
+    return n
+end
+local function negated(n: int64): int64
+]]
+    .. CALL
+    .. [[
+    return -n
+end
+]]
+
+-- `total` calls the method of each value it is given.
+const TOTAL = [[
+local interface Scaled
+    scale: function(self, n: int64): int64
+end
+local function total(each: {Scaled}, first: int64): int64
+    local sum: int64 = first
+    for n = 1, 2 do
+        for index = 1, #each do
+            sum = sum + each[index]:scale(n)
+        end
+    end
+    return sum
+end
+local record Same is Scaled
+    by: int64
+
+    function scale(self, n: int64): int64
+]]
+    .. CALL
+    .. [[
+        return n * self.by
+    end
+end
+local record Negated is Scaled
+    by: int64
+
+    function scale(self, n: int64): int64
+]]
+    .. CALL
+    .. [[
+        return -n * self.by
+    end
+end
+]]
+
+--- Each calls the function it is guessed to call four times and another one twice, then
+--- one that is not the program's, and something it can't call.
+export function programs(): {Program}
+    return {
+        {
+            name = "own CALLF",
+            opcode = "CALLF",
+            source = APPLY
+            .. [[
+local answers: {any} = {}
+for index, f in ipairs({same, negated, same, math.abs} as {any}) do
+    answers[index] = apply(f as function(n: int64): int64, 100)
+end
+answers[5] = select(2, pcall(function(): int64
+    return apply((7 as any) as function(n: int64): int64, 100)
+end))
+return answers
+]]
+        },
+        {
+            name = "own CALLI",
+            opcode = "CALLI",
+            source = TOTAL
+            .. [[
+local answers: {any} = {total({Same(by = 3), Negated(by = 5), Same(by = 7)}, 100)}
+answers[2] = select(2, pcall(function(): int64
+    return total({({scale = 7} as any) as Scaled}, 100)
+end))
+return answers
+]]
+        }
+    }
+end
+
+--- The opcode that the calling function of the program named `name` is guessed at, or
+--- nil for a program that counts no calls.
+export function opcodeGuessed(name: string): string?
+    for _, own in ipairs(programs()) do
+        if own.name == name then
+            return own.opcode
+        end
+    end
+
+    return nil
+end
+
+--- A function whose one call is of the same function long enough to be guessed at,
+--- and then of two in turn, so the guess is wrong every other time.
+export const ALTERNATES: Program = {
+    name = "own alternating call",
+    opcode = "CALLF",
+    source = APPLY
+    .. [[
+local profiling: any = (_G as any).]]
+    .. PROFILING
+    .. [[
+
+local guess: any = (_G as any).]]
+    .. GUESSED
+    .. [[
+
+local kept: {any}? = nil
+if profiling(true) then
+    local picked: {function(n: int64): int64} = {same, negated}
+    local answers: {any} = {}
+    for turn = 1, 3 do
+        answers[turn] = apply(picked[1], turn)
+    end
+    guess(apply)
+    for turn = 1, 5 do
+        answers[#answers + 1] = apply(picked[2], turn)
+        answers[#answers + 1] = apply(picked[1], turn)
+    end
+    profiling(false)
+    kept = answers
+end
+return kept
+]]
+}
 
 export function all(): {Code}
     local codes: {Code} = {}

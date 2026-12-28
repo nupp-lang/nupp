@@ -679,25 +679,12 @@ Full keyframes plus forward deltas:
 - Record new, changed and deleted objects, changed roots, scheduler state and
   changed task frames.
 - **Dirty tracking, cheapest first:**
-  1. Small objects: a "changed since last capture" mark. The header's `flags` byte
-     has no free bit: all eight are used (`F_INTERNED`, `F_TOMBSTONE`,
-     `F_SURVIVAL`, `F_OLD`, `F_TOUCHED`, `F_CARDS`, `F_FROZEN`, `F_LISTED`).
-     **Inferred:** the generational barrier, which already records old objects
-     that take a young child (`F_TOUCHED`, `Heap.remembered`) and card bits for
-     large old tables, is the place to add it, but it sees
-     only reference stores. Typed numeric slot writes need a measured store or
-     must treat such records as always changed.
-  2. Numeric columns and moderate storage: compare against the preceding
-     accepted capture on the same branch. Compare bytes so returning to
-     the keyframe value also emits a change. Keep the previous baseline
-     and dirty marks if a capture fails.
-     The 10,000-entity column fixture is about 320 KB. Tecs
-     archetypes already keep per-component dirty flags
-     (`markComponentDirty` in `src/tecs/internal/archetype.nupp`);
-     **Inferred:** they can be reported to the capture instead of
-     rediscovered, if they survive until the capture.
-  3. Large byte buffers: 4 KiB dirty ranges by page protection, which costs
-     nothing per store.
+  1. Every store marks its object on a [snapshot card](../../../todo/runtime/snapshot-cards.md),
+     numeric slots and columns too, so nothing is compared and a value that
+     returns to what a keyframe held is written again.
+  2. Large byte buffers record 4 KiB dirty ranges.
+  3. What no store says is asked at each capture: resources, coroutines that
+     ran, and what the scheduler keeps for them.
   Interpreted and compiled execution must agree. The core's design has one
   compiled tier, built ahead of time or at run time by specializing the
   interpreter handlers on a function's bytecode; until
@@ -717,8 +704,15 @@ Full keyframes plus forward deltas:
 - **Keyframes off the game thread.** The first keyframe in an identity
   epoch walks the heap. A background thread builds each later keyframe in
   that epoch by applying the deltas to the preceding keyframe. It also
-  encodes and compresses deltas. For a delta, the game thread copies only
+  encodes and compresses deltas. For a delta, the game thread writes only
   dirty objects, changed roots, task frames and scheduler state.
+- **An object keeps its number.** The first capture to reach an object numbers
+  it, and the number is its own until it is freed. Deltas refer to objects by
+  number, so a change writes one object and not those that point at it. A
+  keyframe numbers what the root reaches afresh, which makes it the checkpoint
+  an ordinary capture would have written, and says each object's identity.
+- **A failed capture forgets the numbers,** and the next is a keyframe. Keeping
+  the marks would also need the numbers undone, for a case that is rare.
 - An explicit history byte budget. Evict old history and rebase retained chains
   within it. Rebasing is a load and a save over immutable bytes, so it runs off
   the game thread. A capture that cannot fit after eviction is rejected and

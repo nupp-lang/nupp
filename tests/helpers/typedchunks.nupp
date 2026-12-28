@@ -86,8 +86,8 @@ export const RECORD_WORDS: integer = 15
 -- The word of its descriptor that finds the typed block.
 const TYPED_WORD = 20
 
---- Each typed function of `chunk`: its record, code, instruction and value counts, and
---- row in the typed block.
+--- Each typed function of `chunk`: its id, record, code, instruction and value counts,
+--- and row in the typed block.
 export function typedFunctions(chunk: string): {any}
     local enter = bytecode.typedIds()["ENTER"]
     local functions: {any} = {}
@@ -101,6 +101,7 @@ export function typedFunctions(chunk: string): {any}
             functions[
                 #functions + 1
             ] = {
+                id = owner,
                 record = record,
                 code = code,
                 count = word(chunk, record + 6 * 8),

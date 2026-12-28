@@ -629,6 +629,42 @@ function M.durableSnapshotsPreserveRecordsAndCheckVersion(): nil
     assert(copy.cache == "3" and track.cache == "old")
 end
 
+function M.namesASaveHoldsAreText(): nil
+    const BROKEN = "name " .. string.char(255)
+    local voice = Voice(name = "alto")
+    local named = {policies = {{shape = voice, name = BROKEN}}}
+    fails("a record name must be UTF-8 text", function(): nil
+        local _ = snapshot.save(voice, named)
+    end)
+    local resources = {
+        resources = {
+            {
+                kind = BROKEN,
+                capture = function(_: any): any
+                    return nil
+                end,
+                restore = function(_: any, _: any): nil
+                end
+            }
+        }
+    }
+    fails("a resource kind must be UTF-8 text", function(): nil
+        local _ = snapshot.save({1}, resources)
+    end)
+    fails("a section name must be UTF-8 text", function(): nil
+        local _ = snapshot.durable({1}, {
+            application = "test.names",
+            version = 1,
+            sections = function(_: any): {[string]: any}
+                return {["name " .. string.char(255)] = 1}
+            end
+        })
+    end)
+    -- What a save made before that check needs is still answered.
+    local copy = snapshot.load(snapshot.save({1}), resources)
+    assert(copy[1] == 1)
+end
+
 function M.durableBeforeSaveRunsOnCopiedNominalRecords(): nil
     local voice = Voice(name = "alto")
     local policies: {snapshot.Policy} = {
@@ -705,7 +741,7 @@ function M.aDeclarationsKeySaysWhichModuleMakesIt(): nil
     local reflection: any = loader("nupp.runtime.provider.corereflection")
     local libraries: any = loader("nupp.runtime.libraryvalues")
     assert(reflection.declaringModule("app.world\0runtime\0" .. "2") == "app.world")
-    assert(reflection.declaringModule("nupp.chunk\0runtime\0" .. "2") == nil, "every chunk of load has this name")
+    assert(reflection.declaringModule("nupp.unit:0123\0runtime\0" .. "2") == nil, "a source is no module")
     assert(reflection.declaringModule("src/app/world.nupp\0nested\0" .. "40") == nil)
     assert(libraries.imageModule("nupp.runtime.provider.corereflection") ~= nil)
     -- This project has the file, and the program running the suite doesn't carry it.

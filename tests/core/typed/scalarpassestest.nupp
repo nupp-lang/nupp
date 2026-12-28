@@ -311,6 +311,41 @@ function M.theCheckerRefusesAnAccessItsCompareDoesNotProve(): nil
     end
 end
 
+-- Blocks that pass two values around to one another, as a loop built into another does.
+function M.theCheckerEndsOnWhatLoopsPassAround(): nil
+    local g = new()
+    local blocks: {integer}, firsts: {integer}, seconds: {integer} = {}, {}, {}
+    for index = 1, 5 do
+        blocks[index] = flat.block(g)
+        if index > 1 then
+            firsts[index] = flat.parameter(g, blocks[index], "int64")
+            seconds[index] = flat.parameter(g, blocks[index], "int64")
+        end
+    end
+
+    -- Ends block `from` in a branch to each of `targets`.
+    local function either(from: integer, targets: {integer}, carried: {{integer}}): nil
+        local below = emit(g, from, "NativeICmp", "boolean", FIRST, SECOND, "<")
+        flat.terminate(g, from, "branch", {below}, targets, 0)
+        for index, values in ipairs(carried) do
+            for _, value in ipairs(values) do
+                flat.carry(g, flat.edgeOf(g, from, index), value)
+            end
+        end
+    end
+
+    jump(g, blocks[1], blocks[4], {FIRST, FIRST})
+    jump(g, blocks[2], blocks[5], {SECOND, seconds[2]})
+    either(blocks[3], {blocks[4], blocks[2]}, {{seconds[3], firsts[3]}, {firsts[3], seconds[3]}})
+    jump(g, blocks[4], blocks[5], {seconds[4], seconds[4]})
+    either(blocks[5], {blocks[3], blocks[3]}, {{firsts[5], seconds[5]}, {seconds[5], seconds[5]}})
+    flatverify.verify(g)
+    boundscheck.check(g)
+    passes.run(g)
+    flatverify.verify(g)
+    boundscheck.check(g)
+end
+
 function M.anEqualCompareFurtherOnIsDecided(): nil
     local g = new()
     local first, inner, yes, no = flat.block(g), flat.block(g), flat.block(g), flat.block(g)

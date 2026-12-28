@@ -35,6 +35,7 @@ const TAKE: uint64 = 2ULL
 const RESTORE: uint64 = 3ULL
 const FREED: uint64 = 4ULL
 const ACCEPT: uint64 = 5ULL
+const IDENTITY: uint64 = 6ULL
 
 local function mark(ctx: voidptr, h: heap.Heap*, on: boolean): uint64
     @unsafe do
@@ -47,7 +48,7 @@ local function mark(ctx: voidptr, h: heap.Heap*, on: boolean): uint64
         end
         cards.trackStores(h, storage, on)
         if on then
-            storagepages.listExposed(h)
+            storagepages.start(h)
         end
         if not stitching.remark(ctx) and on then
             cards.trackStores(h, storage, false)
@@ -132,6 +133,27 @@ local function lengthOf(text: uint64, extra: uint64): uint64
     return strings.length(s)
 end
 
+-- The identity of `value`, as `take` would name it: two words of text.
+local function identity(h: heap.Heap*, value: uint64): uint64
+    if value & values.TAG_MASK ~= values.TAG_OBJ then
+        error("snapshot: only an object has an identity")
+    end
+    @unsafe do
+        local address = value & values.PAYLOAD
+        local out = (native.pointer(cards.tracked(h)) as heap.Tracking*).taken
+        local kept = out.count
+        heap.wordsPush(out, address)
+        heap.wordsPush(out, heap.identityOf(h, native.pointer(address) as heap.Header*))
+        out.count = kept
+        local text = strings.make(h, out.base + kept * WORD_BYTES, PAIR_BYTES)
+        if text == 0ULL then
+            error("snapshot: no memory for an identity")
+        end
+
+        return values.TAG_OBJ | text
+    end
+end
+
 export function call(ctx: voidptr, operation: uint64, text: uint64): uint64
     local h = guestvalues.guestheap(ctx)
     if operation == (values.TAG_INTEGER | ON) then
@@ -146,6 +168,8 @@ export function call(ctx: voidptr, operation: uint64, text: uint64): uint64
         return take(h)
     elseif operation == (values.TAG_INTEGER | FREED) then
         return textOf(h, @unsafe(native.pointer(cards.freed(h)) as heap.Words*))
+    elseif operation == (values.TAG_INTEGER | IDENTITY) then
+        return identity(h, text)
     elseif operation == (values.TAG_INTEGER | RESTORE) then
         local words = lengthOf(text, WORD_BYTES) // WORD_BYTES - 1ULL
         local at = strings.bytes(strings.header(text))

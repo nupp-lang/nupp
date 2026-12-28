@@ -15,6 +15,13 @@
 
 #ifdef NUPP_CORE_CATALOG_RUNTIME
 #include "../corec/stencilcalls.h"
+
+/* Code an image carries calls the runtime a C compiler built. */
+#ifndef NUPP_CORE_OWNED_RUNTIME
+#define NUPP_CORE_STITCHES
+#include "../corec/nativecode.h"
+#endif
+
 #endif
 
 /* What nupp_core_code does. */
@@ -32,8 +39,16 @@ enum codeoperation {
   CODE_CALL,
   CODE_HANDLER,
   CODE_ADD,
-  CODE_COUNT
+  CODE_COUNT,
+  CODE_IMAGE
 };
+
+/* The sites CODE_HANDLER answers for without the JIT, since the program that
+ * asks compiles nothing: the store that marks snapshot cards, the
+ * interpreter's own handler of each opcode, and from SITE_ALONE on those of
+ * the sites from 0, for a program that records what it does or runs the code
+ * its image carries (nupp.runtime.core.stitching). */
+enum { SITE_STORE = 4, SITE_INTERPRETER = 256, SITE_ALONE = 512 };
 
 /* The compile requests a thread's running program has made and its compiler
  * has not taken: each a record Nupp owns (nupp.runtime.core.tiering) and its
@@ -279,7 +294,7 @@ static uint64_t codechannel (uint64_t operation, void *code, uint64_t bytes) {
     case CODE_CALL:
       return code ? nuppstencilcall(code, bytes) : 0;
     case CODE_HANDLER:
-      return nuppstitchhandler(bytes);
+      return nuppstitchhandler(bytes % SITE_ALONE);
     case CODE_COUNT:
       return nuppstitchcount(bytes);
 #endif

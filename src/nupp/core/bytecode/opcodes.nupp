@@ -20,7 +20,10 @@ export type Opcode = {
     allocates: boolean,
     suspends: boolean,
     role: string,
-    pool: string
+    pool: string,
+
+    --- The operand field a profile is kept of, for one with a site.
+    profile: string?
 }
 
 --- The image format version the numbering belongs to.
@@ -733,7 +736,8 @@ export const LIST: {
         allocates = true,
         suspends = false,
         role = "callf",
-        pool = ""
+        pool = "",
+        profile = "a"
     },
     {
         name = "CALLI",
@@ -750,7 +754,8 @@ export const LIST: {
         allocates = true,
         suspends = false,
         role = "callf",
-        pool = ""
+        pool = "",
+        profile = "a"
     },
     {
         name = "CALLC",
@@ -2950,6 +2955,124 @@ export const LIST: {
             {class = "v", mode = "def", offset = 1, bytes = 1},
             {class = "v", mode = "use", offset = 2, bytes = 1},
             {class = "n", mode = "use", offset = 3, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LISTLEN",
+        constant = "LISTLEN",
+        number = 213,
+        extended = false,
+        flow = "branch",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "j", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LISTGET.I64",
+        constant = "LISTGET_I64",
+        number = 214,
+        extended = false,
+        flow = "branch",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1},
+            {class = "j", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LISTGET.F64",
+        constant = "LISTGET_F64",
+        number = 215,
+        extended = false,
+        flow = "branch",
+        fields = {
+            {class = "f", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1},
+            {class = "j", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LISTGET.V",
+        constant = "LISTGET_V",
+        number = 216,
+        extended = false,
+        flow = "branch",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1},
+            {class = "j", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LISTSET.I64",
+        constant = "LISTSET_I64",
+        number = 217,
+        extended = false,
+        flow = "branch",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1},
+            {class = "j", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LISTSET.F64",
+        constant = "LISTSET_F64",
+        number = 218,
+        extended = false,
+        flow = "branch",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "f", mode = "use", offset = 3, bytes = 1},
+            {class = "j", mode = "use", offset = 4, bytes = 4}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LISTSET.V",
+        constant = "LISTSET_V",
+        number = 219,
+        extended = false,
+        flow = "branch",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "v", mode = "use", offset = 3, bytes = 1},
+            {class = "j", mode = "use", offset = 4, bytes = 4}
         },
         allocates = false,
         suspends = false,

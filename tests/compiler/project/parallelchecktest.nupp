@@ -1223,6 +1223,49 @@ function M.workerAndInterfaceFailuresFallBackWithoutPublishingPartialState(): ni
     assert(os.remove(directory, true))
 end
 
+-- A module nobody planned for costs the worker that needs it a wait, not the whole
+-- check its workers.
+function M.aCheckWaitsForAModuleItsPlanMissed(): nil
+    local directory = tempProject(false)
+    local serialCode, _, serialState = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
+    testAssert.eq(serialCode, 0, "serial fixture")
+    local code, report, state = coldCheck(directory, {
+        NUPP_CHECK_JOBS = "2",
+        NUPP_TEST_PARALLEL_CHECK_FAILURE = "unplanned",
+    })
+    testAssert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
+    testAssert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
+    assert(report.timing.parallel.retries >= 1, "a component waited")
+    testAssert.eq(state, serialState, "records")
+
+    assert(os.remove(directory, true))
+end
+
+-- `"parts." .. name` names no module, and `parts.` is not another name for `parts`.
+function M.aNameWorkedOutAtRunTimeIsNoDependency(): nil
+    local directory = tempProject(false)
+    assert(fs.mkdir(directory .. "/src/parts"))
+    write(directory .. "/src/parts/init.nupp", "export function none(): nil\nend\n")
+    write(
+        directory .. "/src/parts/user.nupp",
+        [[
+local function part(name: string): any
+    return require("parts." .. name)
+end
+
+export function first(): any
+    return part("one")
+end
+]]
+    )
+    local code, report = coldCheck(directory, {NUPP_CHECK_JOBS = "2"})
+    testAssert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
+    testAssert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
+    testAssert.eq(report.timing.parallel.retries, 0, "nothing waited")
+
+    assert(os.remove(directory, true))
+end
+
 -- A worker asks, for each library a checked module may load, whether the
 -- build can carry it, and that reads everything the library reaches. The
 -- answers it has are kept by library, so libraries that reach the same ones

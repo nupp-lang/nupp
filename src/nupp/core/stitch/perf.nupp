@@ -2,8 +2,8 @@
 Stitched code as Linux's `perf` names it (specs/todo/compiler/stencil-tier.md,
 "Debugging"). NUPP_CORE_PERF=map appends a line for each function to
 /tmp/perf-PID.map, which `perf report` reads by itself. NUPP_CORE_PERF=jitdump
-writes /tmp/jit-PID.dump, which holds the code too, for `perf inject --jit`.
-Neither is written by default, nor anywhere but on Linux.
+writes /tmp/jit-PID.dump, which holds the code and its source lines too, for
+`perf inject --jit`. Neither is written by default, nor anywhere but on Linux.
 ]]
 
 const patch = require("nupp.core.stitch.patch")
@@ -38,6 +38,13 @@ const ELF_MACHINES: {[string]: integer} = {aarch64 = 183, x86_64 = 62}
 const CODE_LOAD: integer = 0
 const LOAD_BYTES: integer = 56
 
+-- A record of a function's source lines, which comes before that its code was
+-- made, and its bytes before the first line. Each line is an address, the
+-- line, a number that tells apart code of one line, and the file's name.
+const DEBUG_INFO: integer = 2
+
+const DEBUG_BYTES: integer = 32
+
 const WORD: integer = 8
 const HALF: integer = 4
 const NANOSECONDS: float64 = 1000000.0
@@ -46,6 +53,18 @@ const PAGE_BYTES: integer = 4096
 const O_RDONLY: integer = 0
 const PROT_READ_EXEC: integer = 5
 const MAP_PRIVATE: integer = 2
+
+--- That the code from byte `offset` on is of line `line`.
+export type Line = {
+    offset: integer,
+    line: integer
+}
+
+--- Where a function's source is: its file, and its code's lines in order.
+export type Source = {
+    file: string,
+    lines: {Line}
+}
 
 --- Whether this process is asked for `map` or `jitdump`: nil for neither.
 local function asked(): string?
@@ -90,6 +109,29 @@ local function header(): string
     })
 end
 
+-- The record of the lines of `source`, for the function at `address`.
+local function debugInfo(address: integer, source: Source, time: string): string
+    local lines: {string} = {}
+    for index, at in ipairs(source.lines) do
+        lines[
+            index
+        ] = patch.bytes(
+            address + at.offset,
+            WORD
+        ) .. patch.bytes(at.line, HALF) .. patch.bytes(0, HALF) .. source.file .. "\0"
+    end
+    local body = table.concat(lines)
+
+    return table.concat({
+        patch.bytes(DEBUG_INFO, HALF),
+        patch.bytes(DEBUG_BYTES + #body, HALF),
+        time,
+        patch.bytes(address, WORD),
+        patch.bytes(#lines, WORD),
+        body
+    })
+end
+
 -- Maps the dump as code, which is how `perf record` learns of the file.
 local function announce(path: string): nil
     local descriptor = open(path, O_RDONLY as int32)
@@ -114,8 +156,9 @@ export function path(): string?
     return kind == MAP and ("/tmp/perf-%d.map"):format(pid) or ("/tmp/jit-%d.dump"):format(pid)
 end
 
---- Writes that `code`, at `address`, is the function `name`.
-export function record(name: string, address: integer, code: string): nil
+--- Writes that `code`, at `address`, is the function `name`, and where its
+--- source is when that is known.
+export function record(name: string, address: integer, code: string, source: Source?): nil
     local to = path()
     if to == nil then
         return
@@ -131,13 +174,17 @@ export function record(name: string, address: integer, code: string): nil
         opened = true
     end
     made += 1
+    local time = now()
+    if source ~= nil and #source.lines > 0 then
+        append(to as string, "ab", debugInfo(address, source as Source, time))
+    end
     append(
         to as string,
         "ab",
         table.concat({
             patch.bytes(CODE_LOAD, HALF),
             patch.bytes(LOAD_BYTES + #name + 1 + #code, HALF),
-            now(),
+            time,
             patch.bytes(pid, HALF),
             patch.bytes(pid, HALF),
             patch.bytes(address, WORD),

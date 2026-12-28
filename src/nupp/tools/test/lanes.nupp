@@ -17,6 +17,7 @@ const PROCESS_ISOLATED: {[string]: boolean} = {
     contractprojecttest = true,
     -- It sets the variable that lets the bridge publish code.
     firstcalltest = true,
+    tieruptest = true,
     evalfilesystemtest = true,
     evalcatalogtest = true,
     evaldebuggingtest = true,

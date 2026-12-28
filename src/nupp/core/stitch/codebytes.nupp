@@ -1,7 +1,7 @@
 --[[
 What the stitcher gives the bridge as bytes: code to publish, and the name of a
 function a stencil calls. Each goes as a span over a string's own bytes, where
-nupp.core.stitch.service gives the same export addresses.
+nupp.core.stitch.pages gives the same export addresses.
 ]]
 const span = require("bytes.span")
 

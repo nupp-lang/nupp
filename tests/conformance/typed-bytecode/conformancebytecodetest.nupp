@@ -5,7 +5,6 @@
 local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 
-local INTERPRETER = {pending = "core-interpreter"}
 local EDITIONS = {pending = "editions-and-migration"}
 
 local ADD = [[
@@ -89,33 +88,29 @@ conformance.case("typed-bytecode#frame-layout-table", "each function carries a f
     conformance.present("src/nupp/core/bytecode/layout.nupp")
 end)
 
--- Pending on the checker alone, which has no number type meet an `Add` bound yet.
--- Generics bounded by `number` have a typed body for each kind (genericversionstest).
--- Each call here runs once, so it has to be in a loop to run one
--- (nupp.compiler.vm.genericversions).
-conformance.case(
-    "typed-bytecode#generic-instantiations",
-    "a generic compiles once per instantiation",
-    function(): nil
-        local counts = conformance.opcodes(
-            [[
-local function either<T>(first: boolean, a: T, b: T): T
-    if first then
-        return a
+-- A type parameter bounded by `number` is held unboxed where the body computes with it
+-- (nupp.compiler.vm.genericversions). Each such body returns twice: what it computed,
+-- and what another value put in the generic's place answered. The chunk and `mixed`
+-- return a float each.
+conformance.case("typed-bytecode#generic-instantiations", "a generic compiles once per instantiation", function(): nil
+    local source = [[
+local function raised<T is number>(a: T, b: T): T
+    local out = a
+    for _ = 1, 2 do
+        out = out + b
     end
-    return b
+    return out
 end
 local function mixed(n: int64, x: float64): float64
-    return either(true, n, 2) + either(false, x, 1.5)
+    return raised(n, 2) + raised(n, 3) + raised(x, 1.5) + raised(x, 2.5)
 end
-return mixed
-]],
-            true
-        )
-        test(counts["RET.I"] ~= nil and (counts["RET.F"] or 0) > 1, "each instantiation has its own typed body")
-    end,
-    INTERPRETER
-)
+return mixed(5, 0.25)
+]]
+    test.eq(conformance.run(source, true), 28.5)
+    local counts = conformance.opcodes(source, true)
+    test.eq(counts["RET.I"], 2, "both integer calls share one body")
+    test.eq(counts["RET.F"], 4, "both float calls share another")
+end)
 
 conformance.case("typed-bytecode#placement-in-the-bytecode", "an allocation opcode names its storage class", function(): nil
     local counts = conformance.opcodes(

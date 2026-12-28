@@ -5,6 +5,8 @@ local stable = require("nupp.compiler.stable")
 local trace = require("nupp.tools.build.trace")
 local builds = require("nupp.tools.build.testbuild")
 local builtins = require("nupp.compiler.project.builtins")
+const profiles = require("nupp.core.native.profiles")
+const release = require("nupp.core.native.release")
 
 -- The fingerprints used to select a candidate and explain a miss.
 local type ProgramInputs = {
@@ -16,7 +18,10 @@ local type ProgramInputs = {
     library: string,
     rocks: string,
     files: string,
-    workspace: string?
+    workspace: string?,
+
+    --- The profile a release guesses from (nupp.core.native.release).
+    profile: string?
 }
 
 -- Restore rechecks the observations and admission limit before returning
@@ -167,6 +172,7 @@ export function open(
             config[name] = {builtins.COMPILER}
         end
     end
+    local recorded = release.profile()
     local inputs: ProgramInputs = {
         producer = store.programProducer,
         program = digest(
@@ -182,6 +188,7 @@ export function open(
         rocks = digest(stable(rockPaths)),
         files = digest(stable(files)),
         workspace = producerPaths and digest(stable({producerPaths, dependencyConfig})) or nil,
+        profile = recorded ~= nil and digest(profiles.encode(recorded)) or nil,
     }
     local key = digest(stable(inputs)) .. ".bin"
 

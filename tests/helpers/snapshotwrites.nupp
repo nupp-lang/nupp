@@ -1,0 +1,43 @@
+--[[
+What snapshot cards say a program changed (nupp.runtime.provider.snapshotwrites), for
+a suite. A module loaded as the suite runs never has the host call linked, so a chunk
+makes it here.
+]]
+
+local loader: any = require
+local reader: any = loader("nupp.runtime.provider.snapshotwrites")
+
+const MARK_OFF = 0
+const MARK_ON = 1
+const TAKE = 2
+
+const REQUEST = [[
+local hostcalls = require("nupp.runtime.hostcalls")
+return function(op, text) return hostcalls.snapshotwrites(op, text) end
+]]
+local request: any = (assert(load(REQUEST)) as any)()
+
+--- Has stores mark the cards of what they change, or stop.
+export function mark(on: boolean): nil
+    request(on and MARK_ON or MARK_OFF, nil)
+end
+
+--- What was marked since the last taken, for the readers below.
+export function take(): string
+    return request(TAKE, nil)
+end
+
+--- Whether `taken` is a full capture.
+export function full(taken: string): boolean
+    return reader.full(taken)
+end
+
+--- The changed objects `taken` names.
+export function objects(taken: string): any
+    return reader.objects(taken)
+end
+
+--- The changed ranges `taken` names.
+export function ranges(taken: string): any
+    return reader.ranges(taken)
+end

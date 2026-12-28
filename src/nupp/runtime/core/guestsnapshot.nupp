@@ -11,6 +11,7 @@ const reload = require("nupp.runtime.core.guestreload")
 const tables = require("nupp.runtime.core.coretables")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const guesttables = require("nupp.runtime.core.guesttables")
+const storagelayout = require("nupp.runtime.core.storagelayout")
 const typedstorage = require("nupp.runtime.core.typedstorage")
 const snapshotobjects = require("nupp.runtime.snapshotobjects")
 const strings = require("nupp.runtime.core.corestrings")
@@ -164,13 +165,10 @@ const TYPED_OBJECT: uint64 = 0xFFFFFFFFFFFDULL
 const WORDS_MASK: uint64 = 0xFFFFFFULL
 const WORD_BYTES: uint64 = 8ULL
 
---- How many raw words follow the traced ones of the heap.KIND_CELL object at
---- `header`: 0 for a captured variable's, and a typed object's raw fields
---- (typedstorage).
-export function rawWords(header: voidptr): uint64
-    local bytes = native.word(native.load32(header, native.fieldOffset<heap.Header>("size"))) - heap.HEADER_BYTES
-
-    return bytes // WORD_BYTES - native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
+--- Whether the heap.KIND_CELL object at `at` is a typed one (typedstorage), not a
+--- captured variable's cell, which holds one value.
+export function isTypedObject(at: uint64): boolean
+    return storagelayout.rawWords(at) ~= 0ULL or storagelayout.referenceWords(at) ~= 1ULL
 end
 
 -- The number closure `value`'s function is saved by, or what a cell or a typed
@@ -185,7 +183,7 @@ export function functionId(ctx: voidptr, value: uint64): uint64
         error("snapshot: executable value is still being restored")
     end
     if kind == heap.KIND_CELL then
-        if rawWords(header) ~= 0ULL or native.load64(header, native.fieldOffset<heap.Header>("auxLen")) ~= 1ULL then
+        if isTypedObject(value & values.PAYLOAD) then
             return values.TAG_INTEGER | TYPED_OBJECT
         end
 
@@ -226,7 +224,7 @@ export function capture(ctx: voidptr, value: uint64, key: uint64): uint64
         local made = scope.makeString(
             ctx,
             native.load64(header, native.fieldOffset<heap.Header>("auxPtr")) + count * WORD_BYTES,
-            rawWords(header) * WORD_BYTES
+            storagelayout.rawWords(value & values.PAYLOAD) * WORD_BYTES
         )
         if made == 0ULL then
             error("snapshot: cannot copy an object's numbers")
@@ -281,10 +279,10 @@ export function newObject(ctx: voidptr, target: uint64, size: uint64): uint64
     return values.TAG_OBJ | header
 end
 
--- Fills the raw words of the object at `header` from `bytes`, what `capture`
+-- Fills the raw words of the object at `at` from `bytes`, what `capture`
 -- answers for -1, or nil for an object that has none.
-local function fillRaw(header: voidptr, bytes: uint64): nil
-    local size = rawWords(header) * WORD_BYTES
+local function fillRaw(at: uint64, bytes: uint64): nil
+    local size = storagelayout.rawWords(at) * WORD_BYTES
     if size == 0ULL then
         return
     end
@@ -292,14 +290,7 @@ local function fillRaw(header: voidptr, bytes: uint64): nil
     if text == 0ULL or strings.length(text) ~= size then
         error("snapshot: an object's numbers do not fit it")
     end
-    scratch.copy(
-        native.load64(
-            header,
-            native.fieldOffset<heap.Header>("auxPtr")
-        ) + native.load64(header, native.fieldOffset<heap.Header>("auxLen")) * WORD_BYTES,
-        strings.bytes(text),
-        size
-    )
+    scratch.copy(at + heap.HEADER_BYTES + storagelayout.referenceWords(at) * WORD_BYTES, strings.bytes(text), size)
 end
 
 export function fill(ctx: voidptr, object: uint64, packed: uint64): uint64
@@ -325,7 +316,7 @@ export function fill(ctx: voidptr, object: uint64, packed: uint64): uint64
     if kind == heap.KIND_CLOSURE then
         scope.store(ctx, address, 0ULL, values.TAG_INTEGER | (marker - 1ULL))
     else
-        fillRaw(header, tables.get(source, values.TAG_INTEGER))
+        fillRaw(address, tables.get(source, values.TAG_INTEGER))
     end
     native.store32(header, native.fieldOffset<heap.Header>("aux"), 0)
 
