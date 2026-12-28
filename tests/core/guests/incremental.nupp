@@ -269,7 +269,7 @@ local function cold(label: any): ...any
 end
 
 process.run({"rm", "-rf", OUT, STAGE})
-assert(process.run({"mkdir", "-p", OUT, STAGE}) == 0, "cannot create " .. OUT)
+assert(fs.mkdir(OUT) and fs.mkdir(STAGE), "cannot create " .. OUT)
 stage("shapes", SHAPES)
 stage("counts", COUNTS)
 stage("plan", PLAN)
