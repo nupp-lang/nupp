@@ -149,7 +149,8 @@ end
 
 -- Ends a recorded case whose program requires one of the compiler's own
 -- modules: compiling that takes longer than all the other cases do, and the
--- recorder wants only what was asked.
+-- recorder wants only what was asked. A case that only lists what a program
+-- lowers to is ended the same way.
 local function skipLong(source: string?): nil
     if source ~= nil and source:find("require(\"nupp.", 1, true) ~= nil then
         error("recorded without running", 0)
@@ -555,6 +556,9 @@ end
 ---
 --- @raises string when the source does not lower
 local function listing(source: string, typed: boolean?): any
+    if recorded ~= nil then
+        skipLong(source)
+    end
     local path = display()
     local catalog, problem = carried(
         "nupp.compiler.vm.corechunk"
@@ -603,6 +607,10 @@ end
 ---
 --- @raises string naming the opcode
 export function linksWith(op: string, provider: string, consumer: string): nil
+    -- Checks in an environment of the whole project, and runs nothing.
+    if recorded ~= nil then
+        error("recorded without running", 0)
+    end
     local test = require("assert")
     local sources: {{
         name: string,

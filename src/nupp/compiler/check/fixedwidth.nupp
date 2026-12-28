@@ -12,6 +12,7 @@ local relations = require("nupp.compiler.types.relations")
 local fixed = require("nupp.compiler.types.fixedwidth")
 local state = require("nupp.compiler.check.state")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local editionlists = require("nupp.compiler.check.editionlists")
 local editionwidths = require("nupp.compiler.check.editionwidths")
 local F = require("nupp.compiler.syntax.syntaxfields")
 
@@ -207,6 +208,9 @@ export function install(c: state.Checker): Ops
             return built, nil, not built
         end
         if c.edition == 2 then
+            if editionlists.mismatched(c, source, target, node) then
+                return false, nil, true
+            end
             local fits, problem, reported = editionwidths.fits(c, source, target, node)
             if fits ~= nil then
                 return fits, problem, reported

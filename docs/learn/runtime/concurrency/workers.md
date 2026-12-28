@@ -421,6 +421,9 @@ made from those values with scalar keys. An instance built by an exported Nupp
 record declaration is transferable too. Each receiver decodes an independent
 copy, and a record receives that state's declaration table as its metatable.
 Nil positions in argument and result packs are retained.
+A struct crosses as a copy of its bytes, unless it holds a pointer, and an
+edition 2 `Array` crosses with its elements. An integer stays an integer and a
+float stays a float.
 
 A submitted signature is held to this where it is written. A parameter or a
 result no copy could reproduce is refused at the call site, and the message

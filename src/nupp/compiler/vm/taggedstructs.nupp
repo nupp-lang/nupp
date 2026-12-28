@@ -63,6 +63,9 @@ const MAX_ALIGNMENT = 8
 -- the struct's size), which an array of them holds side by side: indexing
 -- one is a view of an element's bytes, and storing into one copies them.
 const BLOCK = 0x40000000
+-- What the kind of an edition 2 array's storage adds to that (corestorage.LIST_BLOCK),
+-- so no struct is as large.
+const LIST_BLOCK = 0x20000000
 
 -- The storage kind a whole struct of `size` bytes is an element of; an
 -- empty struct is bytes, there being no block of none.
@@ -70,6 +73,7 @@ local function blockKind(size: integer): integer
     if size == 0 then
         return UINT8
     end
+    refuseUnless(size < LIST_BLOCK, "a struct is too large to be a value")
 
     return BLOCK + size
 end
@@ -579,22 +583,8 @@ export function pointedPlace(parent: any): boolean
     return field ~= nil and field.kind ~= nil
 end
 
--- Reads field `field` of `object`: a scalar's value, the view a nested
--- struct or fixed array is, or the lanes a fixed vector holds.
-local function load(ctx: any, node: any, object: integer, field: any): integer
-    if field.container then
-        object = pointedBlock(ctx, node, object, field.container, 1)
-    end
-    if field.vector then
-        local cells = view(ctx, node, object, field.vector.kind, field.offset, field.vector.count)
-        return laneStorage(ctx, node, "read", "fromstorage", field.vector, {cells}) as integer
-    elseif field.nested then
-        local count = field.size == 0 and 0 or 1
-        return typed(ctx, node, field.nested, view(ctx, node, object, blockKind(field.size), field.offset, count))
-    elseif field.element then
-        return view(ctx, node, object, field.element, field.offset, field.count)
-    end
-    local value = fetch(ctx, node, object, field.kind, field.offset)
+-- What scalar field `field` holds, given the element `value` its bytes were read as.
+local function loaded(ctx: any, node: any, field: any, value: integer): integer
     if field.bitWidth ~= nil then
         local shifted = bits(ctx, node, "SHR", value, integerConstant(ctx, node, field.bitOffset))
         value = bits(ctx, node, "BAND", shifted, integerConstant(ctx, node, mask(field.bitWidth) as integer))
@@ -612,6 +602,25 @@ local function load(ctx: any, node: any, object: integer, field: any): integer
     end
 
     return value
+end
+
+-- Reads field `field` of `object`: a scalar's value, the view a nested
+-- struct or fixed array is, or the lanes a fixed vector holds.
+local function load(ctx: any, node: any, object: integer, field: any): integer
+    if field.container then
+        object = pointedBlock(ctx, node, object, field.container, 1)
+    end
+    if field.vector then
+        local cells = view(ctx, node, object, field.vector.kind, field.offset, field.vector.count)
+        return laneStorage(ctx, node, "read", "fromstorage", field.vector, {cells}) as integer
+    elseif field.nested then
+        local count = field.size == 0 and 0 or 1
+        return typed(ctx, node, field.nested, view(ctx, node, object, blockKind(field.size), field.offset, count))
+    elseif field.element then
+        return view(ctx, node, object, field.element, field.offset, field.count)
+    end
+
+    return loaded(ctx, node, field, fetch(ctx, node, object, field.kind, field.offset))
 end
 
 -- Writes `value` to field `field` of `object`: a scalar converted as C
@@ -660,6 +669,43 @@ export function read(ctx: any, node: any, field: any, receiver: integer?): integ
     end
 
     return load(ctx, node, object, field)
+end
+
+-- The bits of a field's place in an element that hold its storage kind, below those of
+-- its byte offset (gueststorage.elementload).
+const KIND_BITS = 16
+
+-- The scalar field that `node` reads or writes in a struct that is an element of an
+-- edition 2 array, or nil. A bit field shares its word with others, so it is left to a
+-- view of the struct.
+export function elementField(node: any): any
+    if node.kind ~= "dotIndex" or node.obj.kind ~= "bracketIndex" or not node.obj.arrayElement then
+        return nil
+    end
+    local field = origin(node.obj.inferredType) and access(node) or nil
+
+    return field ~= nil and field.kind ~= nil and field.bitWidth == nil and field or nil
+end
+
+local function placeIn(ctx: any, node: any, kind: integer, offset: integer): integer
+    return integerConstant(ctx, node, offset * KIND_BITS + kind)
+end
+
+-- `list[position].name` (`elementField`).
+export function readElementField(ctx: any, node: any, list: integer, position: integer): integer
+    local field = need(elementField(node), "no field of an array's element is read")
+    local at = placeIn(ctx, node, field.kind, field.offset)
+    local value = ctx.emit(node, "LibCall", {corelibrary.id("ELEMENT_LOAD"), list, position, at}, "tagged")
+
+    return loaded(ctx, node, field, value as integer)
+end
+
+-- `list[position].name = value` (`elementField`).
+export function writeElementField(ctx: any, node: any, list: integer, position: integer, value: integer): nil
+    local field = need(elementField(node), "no field of an array's element is written")
+    local kind = field.boolean and BOOLEAN_KIND or field.pointer and STORED_POINTER_KIND or field.kind
+    local at = placeIn(ctx, node, kind, field.offset)
+    ctx.emit(node, "LibCall", {corelibrary.id("ELEMENT_STORE"), list, position, at, value}, "tagged")
 end
 
 -- Writes `value` to the struct field an assignment target names: the

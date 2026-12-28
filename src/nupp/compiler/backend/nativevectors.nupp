@@ -27,6 +27,59 @@ local function displacement(block: any, before: integer, id: any): integer?
     return nil
 end
 
+--- Appends vector operation `name` on a vector of `kind` to `f`, as machine value
+--- `result` or zero for none, and answers the instruction. `values` are the machine
+--- values it takes, a store's its base, its offset and what it stores, and `immediate`
+--- is its lanes' constant or its operator. `offset` takes the place of an access's
+--- second value, which a store never reads.
+export function append(
+    f: ir.Function,
+    name: string,
+    result: integer,
+    kind: string,
+    values: {integer},
+    immediate: any,
+    offset: integer?
+): integer
+    local shape = assert(SHAPES[kind], "S0 graph: unsupported vector " .. tostring(kind))
+    local op: integer = 0
+    local of: integer = ir.V128
+    local value: integer = 0
+    local taken = values
+    local _ = switch name do
+        case "NativeVLoad" -> do
+            op, value = ir.OP_VLOAD, offset or 0
+            if offset ~= nil then
+                taken = {values[1]}
+            end
+            yield nil
+        end
+        case "NativeVStore" -> do
+            op, of, value = ir.OP_VSTORE, 0, offset or 0
+            taken = {values[3], values[1]}
+            yield nil
+        end
+        case "NativeVSplat" -> do
+            op, value = ir.OP_VSPLAT, immediate as integer
+            yield nil
+        end
+        case "NativeVBinary" -> do
+            op, value = ir.OP_VBIN, ir.vectorOperator(immediate as string)
+            yield nil
+        end
+        case "NativeVPair" -> do
+            op = ir.OP_VPAIR
+            yield nil
+        end
+        else -> do
+            op, of, value = ir.OP_VREDUCE, ir.I64, ir.vectorOperator(immediate as string)
+            yield nil
+        end
+    end
+
+    return ir.instruction(f, op, result, of, taken, value, shape)
+end
+
 --- Appends instruction `index` of `block` of graph `g` to `f`, as machine value
 --- `result`, and answers the instruction. `sum` appends the sum of two machine
 --- values.
@@ -39,66 +92,43 @@ export function emit(
     sum: function(integer, integer): integer
 ): integer
     local name, args = block.op[index], block.args[index]
-    local destination: integer = result or 0
     local kind = switch name do
         case "NativeVStore" -> g.exactTypes[args[3]]
         case "NativeVReduceI" -> g.exactTypes[args[1]]
         else -> g.exactTypes[block.dst[index]]
     end
-    local shape = assert(SHAPES[kind], "S0 graph: unsupported vector " .. tostring(kind))
-
-    return switch name do
-        case "NativeVLoad" -> do
-            local offset = displacement(block, index, args[2])
-            local from = {machine(args[1])}
-            if offset == nil then
-                from[2] = machine(args[2])
+    local values: {integer} = {}
+    local immediate: any = nil
+    local offset: integer? = nil
+    local _ = switch name do
+        case "NativeVLoad", "NativeVStore" -> do
+            offset = displacement(block, index, args[2])
+            values = {machine(args[1]), machine(args[2])}
+            if name == "NativeVStore" then
+                if offset == nil then
+                    values[1] = sum(values[1], values[2])
+                end
+                values[3] = machine(args[3])
             end
-            yield ir.instruction(f, ir.OP_VLOAD, destination, ir.V128, from, offset or 0, shape)
+            yield nil
         end
-        case "NativeVStore" -> do
-            local offset = displacement(block, index, args[2])
-            local base = machine(args[1])
-            if offset == nil then
-                base = sum(base, machine(args[2]))
-            end
-            yield ir.instruction(f, ir.OP_VSTORE, 0, 0, {machine(args[3]), base}, offset or 0, shape)
+        case "NativeVSplat" -> do
+            immediate = literal.integer(args[1])
+            yield nil
         end
-        case "NativeVSplat" -> ir.instruction(
-            f,
-            ir.OP_VSPLAT,
-            destination,
-            ir.V128,
-            {},
-            literal.integer(args[1]),
-            shape
-        )
-        case "NativeVBinary" -> ir.instruction(
-            f,
-            ir.OP_VBIN,
-            destination,
-            ir.V128,
-            {machine(args[1]), machine(args[2])},
-            ir.vectorOperator(args[3]),
-            shape
-        )
-        case "NativeVPair" -> ir.instruction(
-            f,
-            ir.OP_VPAIR,
-            destination,
-            ir.V128,
-            {machine(args[1]), machine(args[2])},
-            0,
-            shape
-        )
-        else -> ir.instruction(
-            f,
-            ir.OP_VREDUCE,
-            destination,
-            ir.I64,
-            {machine(args[1])},
-            ir.vectorOperator(args[2]),
-            shape
-        )
+        case "NativeVBinary" -> do
+            values, immediate = {machine(args[1]), machine(args[2])}, args[3]
+            yield nil
+        end
+        case "NativeVPair" -> do
+            values = {machine(args[1]), machine(args[2])}
+            yield nil
+        end
+        else -> do
+            values, immediate = {machine(args[1])}, args[2]
+            yield nil
+        end
     end
+
+    return append(f, name, result or 0, kind, values, immediate, offset)
 end

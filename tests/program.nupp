@@ -243,10 +243,33 @@ local function unresolved(problem: any): ...any
     return false
 end
 
+-- Whether checked tree `node` holds the checker's own import of a collection's module,
+-- which the program running the fragment may not have loaded, and its image may not
+-- hold.
+local function usesCollections(node: any): boolean
+    if type(node) ~= "table" or node.trivia ~= nil then
+        return false
+    end
+    local module = node.inserted and node.args and node.args.exprs[1] or nil
+    if module and module.token and module.token.text:find("nupp.runtime.", 1, true) then
+        return true
+    end
+    for _, child in ipairs(node) do
+        if usesCollections(child) then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- Whether a checked parse runs as the module it declares. A module has one value,
 -- and a fragment that ends in `return f()` answers every result of the call.
 local function runsAsModule(result: any, module: any): boolean
-    if not result.fragmentCheck or result.declaredModuleName ~= module then
+    if not result.fragmentCheck
+        or result.declaredModuleName ~= module
+        or result.edition == 2 and usesCollections(result.root)
+    then
         return false
     end
     local value = loader("nupp.compiler.syntax.cst").moduleValue(result.root)

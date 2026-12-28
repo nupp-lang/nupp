@@ -1,0 +1,14 @@
+-- > -1
+-- The second value a chain of tests asks about is nil, and the first is not.
+local function product(): integer
+    local a: integer? = ("4096x"):byte(4)
+    local b = ("305"):byte(0)
+    if (((a == nil) or (not b)) or (a == 7)) then
+        return -1
+    end
+    local both: integer = (a * b)
+
+    return both
+end
+
+return tostring(product())

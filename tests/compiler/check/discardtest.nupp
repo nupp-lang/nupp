@@ -161,6 +161,24 @@ return tally
     testAssert.eq(at.line, 9, "reported at the statement")
 end
 
+function M.aCountingLoopStaysInert(): nil
+    assertFlagged(
+        [[
+local function sum(count: number): number
+   local total = 0
+   for i = 1, count do
+      total = total + i
+   end
+   return total
+end
+
+sum(3)
+
+return sum
+]]
+    )
+end
+
 function M.aRaisingCallIsLeftAlone(): nil
     assertQuiet(
         [[

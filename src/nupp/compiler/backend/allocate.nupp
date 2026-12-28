@@ -1,3 +1,4 @@
+local compact = require("nupp.compiler.backend.compact")
 local ir = require("nupp.compiler.backend.ir")
 
 export record Target
@@ -45,8 +46,8 @@ export record Allocation
     -- For a move whose source is 0, the literal it makes (its definition):
     -- an edge passing a literal makes it where the parameter goes.
     moveLiteral: {integer}
-    spillKinds: {integer}
-    spillValues: {integer}
+    -- How many stack slots there are. Values that are never live at once may share
+    -- one (shareSlots).
     spillSlots: integer
     -- A register-allocated value's save slot (spill numbering), or 0.
     saveSlot: {integer}
@@ -109,8 +110,6 @@ local function newAllocation(f: ir.Function): Allocation
         moveTarget = {},
         moveKind = {},
         moveLiteral = {},
-        spillKinds = {},
-        spillValues = {},
         edgeLiterals = false,
         conservativeBlocks = 0,
         conservativeValues = 0,
@@ -376,10 +375,9 @@ local function intervals(f: ir.Function, a: Allocation): boolean
     return hasBackEdge
 end
 
-local function spill(f: ir.Function, a: Allocation, v: integer): nil
+local function spill(a: Allocation, v: integer): nil
     a.spillSlots = a.spillSlots + 1
-    a.location[v], a.spillKinds[a.spillSlots] = -a.spillSlots, f.valueKinds[v]
-    a.spillValues[a.spillSlots] = v
+    a.location[v] = -a.spillSlots
 end
 
 -- The registers a convention places `kinds` in, in order, for hinting:
@@ -702,10 +700,10 @@ local function shared(
             for r = 1, #spilled, 3 do
                 release(blocks[spilled[r + 2]] as {integer}, spilled[r], victim)
             end
-            spill(f, a, victim)
+            spill(a, victim)
         end
         if selected == 0 then
-            spill(f, a, v)
+            spill(a, v)
         else
             a.location[v] = selected
             local blocks = held[selected] as {[integer]: {integer}}
@@ -734,6 +732,49 @@ local function vectorsFirst(f: ir.Function, values: {integer}): {integer}
     end
 
     return out
+end
+
+-- Gives the slots out again so that values share them. `values` are in order of where
+-- they start: each takes a slot whose last value has ended, if there is one. An
+-- interval spans all of its value's liveness, on every path.
+local function shareSlots(f: ir.Function, a: Allocation, values: {integer}): nil
+    if a.spillSlots < 2 then
+        return
+    end
+    -- By position, the last slot whose value ends there, and by slot, the next one.
+    local ending: {integer} = zeros(2 * #f.op + 2)
+    local another: {integer} = {}
+    local free: {integer} = {}
+    local count: integer = 0
+    local swept: integer = 0
+    for _, v in ipairs(values) do
+        local location, saved = a.location[v], a.saveSlot[v]
+        if location < 0 or saved > 0 then
+            while swept + 1 < a.start[v] do
+                swept = swept + 1
+                local slot = ending[swept]
+                while slot ~= 0 do
+                    free[#free + 1] = slot
+                    slot = another[slot]
+                end
+            end
+            local slot = free[#free]
+            if slot ~= nil then
+                free[#free] = nil
+            else
+                count = count + 1
+                slot = count
+            end
+            local last = a.finish[v]
+            another[slot as integer], ending[last] = ending[last], slot as integer
+            if location < 0 then
+                a.location[v] = -(slot as integer)
+            else
+                a.saveSlot[v] = slot as integer
+            end
+        end
+    end
+    a.spillSlots = count
 end
 
 local function registers(f: ir.Function, a: Allocation, target: Target): nil
@@ -836,10 +877,10 @@ local function registers(f: ir.Function, a: Allocation, target: Target): nil
         end
         if selected == 0 and victim ~= 0 and (a.finish[victim] > a.finish[v] or f.valueKinds[v] == ir.V128) then
             selected = a.location[victim]
-            spill(f, a, victim)
+            spill(a, victim)
         end
         if selected == 0 then
-            spill(f, a, v)
+            spill(a, v)
         else
             a.location[v], occupied[selected] = selected, v
         end
@@ -854,11 +895,11 @@ local function registers(f: ir.Function, a: Allocation, target: Target): nil
                 )
             then
                 a.spillSlots = a.spillSlots + 1
-                a.spillKinds[a.spillSlots], a.spillValues[a.spillSlots] = f.valueKinds[v], v
                 a.saveSlot[v] = a.spillSlots
             end
         end
     end
+    shareSlots(f, a, values)
     -- A vector has no slot to go to: a slot is one word, and a register a
     -- call preserves keeps only its low half.
     for _, v in ipairs(values) do
@@ -1257,9 +1298,8 @@ local function crossings(f: ir.Function, a: Allocation, preserved: integer): nil
         return live
     end
 
-    -- Walks block `b` backwards from what is live at its end; `call` sees
-    -- what is live across each call.
-    local function walk(b: integer, call: (function(integer, {[integer]: boolean}): nil)?): {[integer]: boolean}
+    -- What is live at the start of block `b`, walking it backwards.
+    local function walk(b: integer): {[integer]: boolean}
         local live = liveOut(b)
         for i = f.blockEnd[b], f.blockStart[b], -1 do
             if f.result[i] ~= 0 then
@@ -1267,9 +1307,6 @@ local function crossings(f: ir.Function, a: Allocation, preserved: integer): nil
             end
             if f.result2[i] ~= 0 then
                 live[f.result2[i]] = nil
-            end
-            if call ~= nil and (f.op[i] == CALL or f.op[i] == INDIRECT) then
-                call(i, live)
             end
             for p = f.firstArg[i], f.firstArg[i] + f.nargs[i] - 1 do
                 live[f.args[p]] = true
@@ -1282,20 +1319,48 @@ local function crossings(f: ir.Function, a: Allocation, preserved: integer): nil
         return live
     end
 
+    -- The block each instruction is in, the first that holds it.
+    local blockOf: {integer} = zeros(#f.op)
+    for b = count, 1, -1 do
+        for i = f.blockStart[b], f.blockEnd[b] do
+            blockOf[i] = b
+        end
+    end
+    local entering: {{integer}} = {}
+    for b = 1, count do
+        entering[b] = {}
+    end
+    for e, into in ipairs(f.edgeTarget) do
+        local from = blockOf[f.edgeFrom[e]] or 0
+        if from ~= 0 then
+            entering[into][#entering[into] + 1] = from
+        end
+    end
     -- In postorder, a block after what it reaches but for back edges, so a
-    -- round settles all but what flows round a loop.
+    -- round settles all but what flows round a loop. After the first, only the
+    -- blocks that enter one that changed are walked again.
+    local waiting: {boolean} = {}
+    for b = 1, count do
+        waiting[b] = true
+    end
     local changed = true
     while changed do
         changed = false
         for r = count, 1, -1 do
             local b = a.blockOrder[r]
-            local live = walk(b, nil)
-            local size: integer = 0
-            for _ in pairs(live) do
-                size = size + 1
-            end
-            if size ~= sizes[b] then
-                liveIn[b], sizes[b], changed = live, size, true
+            if waiting[b] then
+                waiting[b] = false
+                local live = walk(b)
+                local size: integer = 0
+                for _ in pairs(live) do
+                    size = size + 1
+                end
+                if size ~= sizes[b] then
+                    liveIn[b], sizes[b], changed = live, size, true
+                    for _, from in ipairs(entering[b]) do
+                        waiting[from] = true
+                    end
+                end
             end
         end
     end
@@ -1325,44 +1390,8 @@ local function crossings(f: ir.Function, a: Allocation, preserved: integer): nil
         list[#list + 1], list[#list + 2], list[#list + 3] = first, last, b
     end
 
-    for b = 1, count do
-        local ends: {[integer]: integer} = {}
-        for v in pairs(outs[b]) do
-            ends[v] = a.blockExit[b]
-        end
-        for i = f.blockEnd[b], f.blockStart[b], -1 do
-            local at = 2 * a.instructionPosition[i]
-            for _, result in ipairs({f.result[i], f.result2[i]}) do
-                if result ~= 0 then
-                    range(result, b, at + 1, ends[result] or at + 1)
-                    ends[result] = nil
-                end
-            end
-            for p = f.firstArg[i], f.firstArg[i] + f.nargs[i] - 1 do
-                if ends[f.args[p]] == nil then
-                    ends[f.args[p]] = at
-                end
-            end
-        end
-        local entry = a.blockEntry[b]
-        for p = f.firstParam[b], f.firstParam[b] + f.nparams[b] - 1 do
-            local parameter = f.params[p]
-            range(parameter, b, entry, ends[parameter] or entry)
-            ends[parameter] = nil
-        end
-        for v, last in pairs(ends) do
-            range(v, b, entry, last)
-        end
-    end
     for v = 1, #f.valueKinds do
         a.acrossInternal[v], a.acrossC[v], a.acrossLoopCall[v] = false, false, false
-    end
-    -- The block each instruction is in, the first that holds it.
-    local blockOf: {integer} = zeros(#f.op)
-    for b = count, 1, -1 do
-        for i = f.blockStart[b], f.blockEnd[b] do
-            blockOf[i] = b
-        end
     end
     -- The blocks a back edge spans, as the blocks are ordered: entries
     -- grow with rank, so a span is a run of ranks, counted where it opens
@@ -1388,23 +1417,56 @@ local function crossings(f: ir.Function, a: Allocation, preserved: integer): nil
             looping[b] = true
         end
     end
+
+    -- Notes that `live`, by value, is live across call `i` of block `b`.
+    local function crossed(b: integer, i: integer, live: {[integer]: integer}): nil
+        local signature = f.op[i] == CALL and f.importSignatures[f.aux[i]] or f.aux[i]
+        local internal = f.signatures[signature].convention == ir.INTERNAL
+        local across: {integer} = {}
+        a.callLive[i] = across
+        for v in pairs(live) do
+            across[#across + 1] = v
+            a.acrossLoopCall[v] = a.acrossLoopCall[v] or looping[b] == true
+            if internal then
+                a.acrossInternal[v] = true
+            else
+                a.acrossC[v] = true
+            end
+        end
+        table.sort(across)
+    end
+
     for b = 1, count do
-        walk(b, function(i: integer, live: {[integer]: boolean}): nil
-            local signature = f.op[i] == CALL and f.importSignatures[f.aux[i]] or f.aux[i]
-            local internal = f.signatures[signature].convention == ir.INTERNAL
-            local across: {integer} = {}
-            a.callLive[i] = across
-            for v in pairs(live) do
-                across[#across + 1] = v
-                a.acrossLoopCall[v] = a.acrossLoopCall[v] or looping[b] == true
-                if internal then
-                    a.acrossInternal[v] = true
-                else
-                    a.acrossC[v] = true
+        local ends: {[integer]: integer} = {}
+        for v in pairs(outs[b]) do
+            ends[v] = a.blockExit[b]
+        end
+        for i = f.blockEnd[b], f.blockStart[b], -1 do
+            local at = 2 * a.instructionPosition[i]
+            for _, result in ipairs({f.result[i], f.result2[i]}) do
+                if result ~= 0 then
+                    range(result, b, at + 1, ends[result] or at + 1)
+                    ends[result] = nil
                 end
             end
-            table.sort(across)
-        end)
+            if f.op[i] == CALL or f.op[i] == INDIRECT then
+                crossed(b, i, ends)
+            end
+            for p = f.firstArg[i], f.firstArg[i] + f.nargs[i] - 1 do
+                if ends[f.args[p]] == nil then
+                    ends[f.args[p]] = at
+                end
+            end
+        end
+        local entry = a.blockEntry[b]
+        for p = f.firstParam[b], f.firstParam[b] + f.nparams[b] - 1 do
+            local parameter = f.params[p]
+            range(parameter, b, entry, ends[parameter] or entry)
+            ends[parameter] = nil
+        end
+        for v, last in pairs(ends) do
+            range(v, b, entry, last)
+        end
     end
     -- The preserved registers are few. What a loop itself makes is on the
     -- path from one of its iterations to the next, where a save and a
@@ -2066,13 +2128,16 @@ local function merge(f: ir.Function): nil
         return true
     end
 
+    -- What each block does, which a round works out again only for a block whose
+    -- edges the one before sent elsewhere.
+    local keys: {[integer]: string} = {}
     local changed = true
     local rounds: integer = 0
     while changed and rounds < 8 do
         changed, rounds = false, rounds + 1
         local byKey: {[string]: integer} = {}
         for b = 2, count do
-            if unread[b] and representative[b] == b then
+            if unread[b] and representative[b] == b and keys[b] == nil then
                 local parts: {string} = {}
                 for i = f.blockStart[b], f.blockEnd[b] do
                     local fields: {
@@ -2099,7 +2164,10 @@ local function merge(f: ir.Function): nil
                     end
                     parts[#parts + 1] = table.concat(fields, " ")
                 end
-                local key = table.concat(parts, "|")
+                keys[b] = table.concat(parts, "|")
+            end
+            if unread[b] and representative[b] == b then
+                local key = keys[b] as string
                 local kept = byKey[key]
                 if kept == nil then
                     byKey[key] = b
@@ -2130,6 +2198,7 @@ local function merge(f: ir.Function): nil
                     f.edgeNargs[at] = keep == f.edgeTarget[e] and f.edgeNargs[e] or f.nparams[keep]
                 end
                 f.firstEdge[i] = first
+                keys[blockOf[i]] = nil
             end
         end
     end
@@ -2275,6 +2344,9 @@ export function run(f: ir.Function, target: Target): Allocation
         decided(f)
         merge(f)
         hoist(f)
+        if f.renumbers == true then
+            compact.run(f)
+        end
     end
     local a = newAllocation(f)
     if target.saveAcrossCalls == true then

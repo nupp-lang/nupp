@@ -1,0 +1,146 @@
+--[[
+Reading and writing a number in a struct that an edition 2 `Array` keeps beside its
+others (nupp.runtime.core.corestorage's `LIST_BLOCK`). Like the instructions of
+nupp.runtime.typed.handlers.list, each does the plain case and jumps past the
+instructions for every other one, which it otherwise goes on to.
+
+| Opcode | Operands |
+| --- | --- |
+| `LOADE.T` | `a` defined from a field of struct `c` + `w` of the list in slot `b`, then a jump by `d` |
+| `STOREE.T` | a field of struct `b` + `w` of the list in slot `a` set to slot `c`, then a jump by `d` |
+
+The low half of `w` is a signed number to add to the index, and the upper half says
+which field: its byte offset above its kind.
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const corestorage = require("nupp.runtime.core.corestorage")
+const guestindex = require("nupp.runtime.core.guestindex")
+local {
+    fieldA,
+    fieldB,
+    fieldC,
+    fieldD,
+    fieldWInteger,
+    nextInstruction,
+    jumpTarget
+} = require("nupp.runtime.typed.handlers.fields")
+local {detail} = require("nupp.runtime.typed.handlers.objects")
+
+--- Typed slot `a` holding a field of struct `c` + `w` of the list in value slot `b`.
+export const LOADE = declare.family({
+    name = "LOADE",
+    types = {"I64", "F64"},
+    operands = {a = "out t", b = "v", c = "i", d = "j", w = "n"},
+    flow = "branch",
+    allocates = false,
+    suspends = false
+})
+
+--- A field of struct `b` + `w` of the list in value slot `a` set to typed slot `c`.
+export const STOREE = declare.family({
+    name = "STOREE",
+    types = {"I64", "F64"},
+    operands = {a = "v", b = "i", c = "t", d = "j", w = "n"},
+    flow = "branch",
+    allocates = false,
+    suspends = false
+})
+
+export function loadeI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local index = slots.readInteger(frame, ints, fieldC(pc))
+    local place = native.word(fieldWInteger(pc))
+    local address = guestindex.fieldAddress(slots.readValue(frame, regs, fieldB(pc)), native.word(index), place)
+    if address == 0ULL then
+        -- The index, which the instructions after this one still read where `a` is its
+        -- slot.
+        slots.writeIntegerBits(frame, ints, fieldA(pc), native.word(index))
+
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    end
+    local kind = detail(fieldWInteger(pc)) & corestorage.PLACE_KIND
+    if kind == corestorage.INT64 then
+        slots.writeIntegerBits(frame, ints, fieldA(pc), native.load64(native.pointer(address), 0))
+    else
+        slots.writeIntegerBits(frame, ints, fieldA(pc), guestindex.fieldBits(kind, address))
+    end
+
+    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+end
+
+export function loadeF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local index = slots.readInteger(frame, ints, fieldC(pc))
+    local place = native.word(fieldWInteger(pc))
+    local address = guestindex.fieldAddress(slots.readValue(frame, regs, fieldB(pc)), native.word(index), place)
+    if address == 0ULL then
+        slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(0ULL))
+
+        return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+    end
+    local kind = detail(fieldWInteger(pc)) & corestorage.PLACE_KIND
+    if kind == corestorage.FLOAT64 then
+        slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(native.load64(native.pointer(address), 0)))
+    else
+        slots.writeFloat(frame, floats, fieldA(pc), native.fromBits(guestindex.fieldBits(kind, address)))
+    end
+
+    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+end
+
+export function storeeI64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if guestindex.storeField(
+        ctx,
+        slots.readValue(frame, regs, fieldA(pc)),
+        native.word(slots.readInteger(frame, ints, fieldB(pc))),
+        native.word(fieldWInteger(pc)),
+        slots.readIntegerBits(frame, ints, fieldC(pc))
+    ) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function storeeF64(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    if guestindex.storeField(
+        ctx,
+        slots.readValue(frame, regs, fieldA(pc)),
+        native.word(slots.readInteger(frame, ints, fieldB(pc))),
+        native.word(fieldWInteger(pc)),
+        native.bits(slots.readFloat(frame, floats, fieldC(pc)))
+    ) then
+        return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

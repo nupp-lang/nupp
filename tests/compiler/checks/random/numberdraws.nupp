@@ -1,0 +1,1054 @@
+--[[
+Draws the units of `tests.compiler.checks.random.numbers`: random statements, and among
+them the shapes typed code has answered wrongly, a digit loop, a hash loop, a search for
+the best of values that may be nil and a chain of tests that starts with whether a value
+is nil.
+
+A local that may be nil stands for a number only where the tests around it say it is one,
+as the checker has it. `Names.known` holds those names, and `Names.gone` the ones the
+tests say are nil, which nothing asks about again. A loop's body starts with no
+known ones, since it may assign any of them before it comes around.
+]]
+
+const numbers = require("tests.compiler.checks.random.numbers")
+const words = require("tests.compiler.checks.random.words")
+const {
+    type Draw,
+    type Expression,
+    type Function,
+    type Kind,
+    type Statement,
+    type Unit,
+    type Value
+} = require("tests.compiler.checks.random.numbers")
+
+-- Where the shapes read digits: numbers around the largest integer and text that is
+-- none.
+const TEXTS = {
+    "",
+    "7",
+    "-12",
+    "4096x",
+    "zz9",
+    "305",
+    "1234567",
+    "922337203685477580",
+    "9223372036854775806",
+    "9223372036854775807",
+    "9223372036854775808",
+    "18446744073709551615"
+}
+const TOP = words.of(0, 0, 0, 32768)
+
+local record Local
+    name: string
+    kind: Kind
+
+    --- Whether a statement may assign it: not a loop's own variable.
+    writable: boolean
+end
+
+local record Names
+    draw: Draw
+    before: {Function}
+    results: {Kind}
+    locals: {Local}
+    known: {[string]: boolean}
+    gone: {[string]: boolean}
+
+    --- Whether a test's own value is kept, so it has to be a boolean: a local that may
+    --- be nil doesn't stand for a test there.
+    strict: boolean = false
+
+    loops: integer = 0
+    serial: integer = 0
+end
+
+local function expression(kind: string, of: Kind, parts: {Expression}, op: string?): Expression
+    return numbers.Expression(kind = kind, of = of, parts = parts, op = op)
+end
+
+local function named(name: string, of: Kind): Expression
+    return numbers.Expression(kind = "local", of = of, parts = {}, name = name)
+end
+
+local function whole(word: words.Word, op: string?): Expression
+    return numbers.Expression(kind = "literal", of = "i", parts = {}, value = numbers.Value(word = word), op = op)
+end
+
+local function small(n: integer): Expression
+    return whole(words.from(n))
+end
+
+local function statement(kind: string, values: {Expression}, body: {Statement}?): Statement
+    return numbers.Statement(kind = kind, values = values, body = body ?? {}, otherwise = {}, names = {}, kinds = {})
+end
+
+local function declared(kind: string, name: string, of: Kind, value: Expression): Statement
+    local made = statement(kind, {value})
+    made.names, made.kinds = {name}, {of}
+
+    return made
+end
+
+-- A local of what an expression gives, which says its type or leaves it out where a
+-- call says it.
+local function holding(names: Names, name: string, of: Kind, value: Expression): Statement
+    local made = declared("local", name, of, value)
+    made.inferred = (value.kind == "call" or value.kind == "byte") and value.of == of and names.draw(2) == 1
+
+    return made
+end
+
+-- Whether `given` reads no local, so that the compiler may know what it is.
+local function constant(given: Expression): boolean
+    for _, part in ipairs(given.parts) do
+        if not constant(part) then
+            return false
+        end
+    end
+
+    return given.kind ~= "local" and given.kind ~= "call"
+end
+
+local function fresh(names: Names, prefix: string): string
+    names.serial += 1
+
+    return prefix .. tostring(names.serial)
+end
+
+local function bind(names: Names, name: string, kind: Kind, writable: boolean): nil
+    names.locals[#names.locals + 1] = Local(name = name, kind = kind, writable = writable)
+end
+
+-- The value a kind that may be nil holds where it is not.
+local function present(kind: Kind): Kind
+    return kind == "n" and "i" or kind == "m" and "f" or kind
+end
+
+-- The locals an expression of kind `of` may read as they stand.
+local function readable(names: Names, of: Kind): {string}
+    local out: {string} = {}
+    for _, each in ipairs(names.locals) do
+        if each.kind == of then
+            out[#out + 1] = each.name
+        elseif names.known[each.name] and present(each.kind) == of then
+            -- Drawn twice as often: a number a test has just proved is what typed code
+            -- unboxes where the ways of that test meet.
+            out[#out + 1] = each.name
+            out[#out + 1] = each.name
+        end
+    end
+
+    return out
+end
+
+local function localsOf(names: Names, of: Kind): {Local}
+    local out: {Local} = {}
+    for _, each in ipairs(names.locals) do
+        if each.kind == of then
+            out[#out + 1] = each
+        end
+    end
+
+    return out
+end
+
+-- The locals that may be nil or not, as far as the tests around them say.
+local function nilable(names: Names): {Local}
+    local out: {Local} = {}
+    for _, each in ipairs(names.locals) do
+        if (each.kind == "n" or each.kind == "m") and not names.known[each.name] and not names.gone[each.name] then
+            out[#out + 1] = each
+        end
+    end
+
+    return out
+end
+
+-- Whether `given` is nil wherever it is read: the literal, or a local that is.
+local function alwaysNil(names: Names, given: Expression): boolean
+    local value = given.value
+    if given.kind == "local" then
+        return names.gone[assert(given.name)] == true
+    end
+
+    return value ~= nil and value.word == nil and value.float == nil and value.text == nil and value.flag == nil
+end
+
+-- What a statement that puts `given` in local `name` leaves known of it.
+local function put(names: Names, name: string, given: Expression): nil
+    names.known[name] = nil
+    names.gone[name] = alwaysNil(names, given)
+end
+
+-- Takes what `body`, which may have run, assigns out of what is known: a name stays nil
+-- where the body gave it nil too.
+local function forget(names: Names, body: {Statement}): nil
+    for _, each in ipairs(body) do
+        if each.kind == "assign" then
+            local name = each.names[1]
+            local gone = names.gone[name] == true
+            put(names, name, each.values[1])
+            names.gone[name] = gone and names.gone[name] == true
+        end
+        forget(names, each.body)
+        forget(names, each.otherwise)
+    end
+end
+
+-- A 64-bit value that is small, near a limit, near a power of two or anything.
+local function anyWord(draw: Draw): words.Word
+    local choice = draw(11)
+    if choice <= 5 then
+        return words.from(draw(24) - 8)
+    elseif choice == 6 then
+        return (words.sub(TOP, words.from(draw(4))))
+    elseif choice == 7 then
+        return (words.add(TOP, words.from(draw(4) - 1)))
+    elseif choice <= 9 then
+        return (words.add(words.shl(words.from(1), draw(64) - 1), words.from(draw(3) - 2)))
+    elseif choice == 10 then
+        return words.from(48 + draw(12) - 2)
+    end
+
+    return words.of(draw(65536) - 1, draw(65536) - 1, draw(65536) - 1, draw(65536) - 1)
+end
+
+--- A value of kind `of` that a call may be given.
+local function anyValue(draw: Draw, of: Kind): Value
+    if (of == "n" or of == "m") and draw(3) == 1 then
+        return numbers.Value()
+    elseif of == "t" then
+        return numbers.Value(text = TEXTS[draw(#TEXTS)])
+    elseif of == "b" then
+        return numbers.Value(flag = draw(2) == 1)
+    elseif present(of) == "f" then
+        return numbers.Value(float = (draw(41) - 21) / 4)
+    end
+
+    return numbers.Value(word = anyWord(draw))
+end
+
+local function literal(draw: Draw, of: Kind): Expression
+    local value = anyValue(draw, of)
+    if of == "i" and draw(12) == 1 then
+        -- The largest integer as programs write it, which wraps on the way.
+        local top = numbers.Expression(kind = "shift", of = "i", parts = {small(1)}, op = "<<", count = 63)
+
+        return expression("op", "i", {top, small(1)}, "-")
+    end
+    local word = value.word
+    local hex = word ~= nil and not (of ~= "w" and words.negative(word)) and draw(3) == 1
+
+    return numbers.Expression(kind = "literal", of = of, parts = {}, value = value, op = hex and "hex" or nil)
+end
+
+local expressionOf: function(Names, Kind, integer): Expression
+
+local function calls(names: Names, of: Kind, depth: integer): Expression?
+    local able: {Function} = {}
+    for _, each in ipairs(names.before) do
+        if each.results[1] == of then
+            able[#able + 1] = each
+        end
+    end
+    if #able == 0 then
+        return nil
+    end
+    local own = able[names.draw(#able)]
+    local arguments: {Expression} = {}
+    for index, kind in ipairs(own.params) do
+        arguments[index] = expressionOf(names, kind, depth + 1)
+    end
+
+    return numbers.Expression(kind = "call", of = of, parts = arguments, name = own.name)
+end
+
+const ORDERS = {"<", "<=", ">", ">=", "==", "~="}
+
+local function compared(names: Names, left: Expression, depth: integer): Expression
+    return numbers.Expression(
+        kind = "compare",
+        of = "b",
+        parts = {left, expressionOf(names, left.of, depth + 1)},
+        op = ORDERS[names.draw(#ORDERS)]
+    )
+end
+
+-- What a test shows where it goes one way: the names that are numbers and those that
+-- are nil.
+local record Shown
+    numbers: {string}
+    nils: {string}
+end
+
+local NOTHING = Shown(numbers = {}, nils = {})
+
+local record Test
+    given: Expression
+    holds: Shown
+    fails: Shown
+end
+
+local function test(given: Expression, holds: Shown?, fails: Shown?): Test
+    return Test(given = given, holds = holds ?? NOTHING, fails = fails ?? NOTHING)
+end
+
+local function joined(left: {string}, right: {string}): {string}
+    local out: {string} = {}
+    for _, list in ipairs({left, right}) do
+        for _, name in ipairs(list) do
+            out[#out + 1] = name
+        end
+    end
+
+    return out
+end
+
+local function has(list: {string}, name: string): boolean
+    for _, each in ipairs(list) do
+        if each == name then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function bothShown(left: Shown, right: Shown): Shown
+    return Shown(numbers = joined(left.numbers, right.numbers), nils = joined(left.nils, right.nils))
+end
+
+local function added(held: {[string]: boolean}, more: {string}): {[string]: boolean}
+    local out: {[string]: boolean} = {}
+    for name, is in pairs(held) do
+        out[name] = is
+    end
+    for _, name in ipairs(more) do
+        out[name] = true
+    end
+
+    return out
+end
+
+-- What `body` draws where the tests around it say what `shown` holds as well.
+local function knowing<T>(names: Names, shown: Shown, body: function(): T): T
+    local known, gone = names.known, names.gone
+    names.known = added(known, shown.numbers)
+    names.gone = added(gone, shown.nils)
+    local out = body()
+    names.known, names.gone = known, gone
+
+    return out
+end
+
+local conditionOf: function(Names, integer): Test
+
+-- A test of local `each`, which may be nil: that it is, or that it is a number.
+local function nilTest(names: Names, each: Local, missing: boolean): Test
+    local given = named(each.name, each.kind)
+    local is = Shown(numbers = {each.name}, nils = {})
+    local isNot = Shown(numbers = {}, nils = {each.name})
+    if missing then
+        local style = names.draw(3) == 1 and "not" or "missing"
+
+        return test(expression(style, "b", {given}), isNot, is)
+    elseif names.draw(3) == 1 and not names.strict then
+        return test(given, is, isNot)
+    end
+
+    return test(expression("present", "b", {given}), is, isNot)
+end
+
+local function joins(kind: string, left: Test, right: Test): Test
+    local both = expression(kind, "b", {left.given, right.given})
+    if kind == "and" then
+        return test(both, bothShown(left.holds, right.holds))
+    end
+
+    return test(both, nil, bothShown(left.fails, right.fails))
+end
+
+-- `x == nil or y == nil or x < 48 or y > 57`, or the same said with `and`.
+local function chain(names: Names, able: {Local}): Test
+    local draw = names.draw
+    local missing = draw(2) == 1
+    local kind = missing and "or" or "and"
+    local asked = {able[draw(#able)]}
+    local out = nilTest(names, asked[1], missing)
+    local second = able[draw(#able)]
+    if second ~= asked[1] then
+        asked[2] = second
+        out = joins(kind, out, nilTest(names, asked[2], missing))
+    end
+    for _ = 1, draw(3) do
+        local one = asked[draw(#asked)]
+        local shown = missing and out.fails or out.holds
+        local more = knowing(names, shown, || -> test(compared(names, named(one.name, present(one.kind)), 2)))
+        out = joins(kind, out, more)
+    end
+
+    return out
+end
+
+conditionOf = function(names: Names, depth: integer): Test
+    local draw = names.draw
+    local able = nilable(names)
+    local choice = draw(10)
+    if #able > 0 and choice <= 4 then
+        return chain(names, able)
+    elseif #able > 0 and choice == 5 then
+        return nilTest(names, able[draw(#able)], draw(2) == 1)
+    elseif choice == 6 and depth < 3 then
+        local inner = conditionOf(names, depth + 1)
+
+        return test(expression("not", "b", {inner.given}), inner.fails, inner.holds)
+    elseif choice <= 8 and depth < 3 then
+        local kind = draw(2) == 1 and "and" or "or"
+        local left = conditionOf(names, depth + 1)
+        local right = knowing(names, kind == "and" and left.holds or left.fails, || -> conditionOf(names, depth + 1))
+
+        return joins(kind, left, right)
+    end
+    local flags = localsOf(names, "b")
+    if choice == 9 and #flags > 0 then
+        return test(named(flags[draw(#flags)].name, "b"))
+    end
+    local kinds = {"i", "i", "f", "w"} as {Kind}
+
+    return test(compared(names, expressionOf(names, kinds[draw(4)], depth + 1), depth + 1))
+end
+
+const ARITHMETIC = {"+", "-", "*", "&", "|", "~", "//", "%"}
+
+local function wordy(names: Names, of: Kind, depth: integer, choice: integer): Expression
+    local draw = names.draw
+    if choice <= 6 then
+        local left = expressionOf(names, of, depth + 1)
+        local op = ARITHMETIC[draw(#ARITHMETIC)]
+        local right = draw(2) == 1 and literal(draw, of) or expressionOf(names, of, depth + 1)
+
+        return expression("op", of, {left, right}, op)
+    elseif choice == 7 then
+        local op = draw(2) == 1 and "<<" or ">>"
+
+        return numbers.Expression(
+            kind = "shift",
+            of = of,
+            parts = {expressionOf(names, of, depth + 1)},
+            op = op,
+            count = draw(64) - 1
+        )
+    elseif choice == 8 then
+        return expression(of == "i" and draw(2) == 1 and "negate" or "invert", of, {expressionOf(names, of, depth + 1)})
+    end
+
+    return expression("cast", of, {expressionOf(names, of == "i" and "w" or "i", depth + 1)})
+end
+
+-- A byte of a string this function was given, which is nil past its end.
+local function byteOf(names: Names, at: Expression): Expression
+    local held = localsOf(names, "t")
+    local text = #held > 0 and named(held[names.draw(#held)].name, "t") or literal(names.draw, "t")
+
+    return expression("byte", "n", {text, at}, names.draw(2) == 1 and "one" or nil)
+end
+
+local function maybe(names: Names, of: Kind, depth: integer): Expression
+    local draw = names.draw
+    local choice = draw(6)
+    if of == "n" and choice <= 2 then
+        return byteOf(names, small(draw(6) - 1))
+    elseif choice == 3 then
+        return literal(draw, of)
+    end
+
+    return expressionOf(names, present(of), depth + 1)
+end
+
+expressionOf = function(names: Names, of: Kind, depth: integer): Expression
+    local draw = names.draw
+    if of == "b" then
+        local strict = names.strict
+        names.strict = true
+        local given = conditionOf(names, depth).given
+        names.strict = strict
+
+        return given
+    end
+    local held = readable(names, of)
+    local choice = draw(depth >= 3 and 4 or 12)
+    if choice <= 3 and #held > 0 or of == "t" and #held > 0 then
+        return named(held[draw(#held)], of)
+    elseif choice <= 4 or of == "t" then
+        return literal(draw, of)
+    elseif choice == 5 then
+        return calls(names, of, depth) ?? literal(draw, of)
+    elseif of == "n" or of == "m" then
+        return maybe(names, of, depth)
+    elseif choice == 6 and of ~= "w" then
+        local wide: Kind = of == "i" and "n" or "m"
+        local able = localsOf(names, wide)
+        local left = #able > 0 and named(able[draw(#able)].name, wide) or nil
+        if left ~= nil and not alwaysNil(names, left) and not names.known[assert(left.name)] then
+
+            local missing = Shown(numbers = {}, nils = {assert(left.name)})
+            local other = knowing(names, missing, || -> expressionOf(names, of, depth + 1))
+
+            return expression("default", of, {left, other}, draw(2) == 1 and "or" or "??")
+        end
+    elseif choice == 7 then
+        local strict = names.strict
+        names.strict = false
+        local asked = conditionOf(names, depth + 1)
+        names.strict = strict
+        local one = knowing(names, asked.holds, || -> expressionOf(names, of, depth + 1))
+        -- The compiler knows the test failed only where it sees the first value can't
+        -- be false, as it does of a constant with no sign.
+        local shown = one.kind == "literal" and numbers.unsigned(one) and asked.fails or NOTHING
+        local other = knowing(names, shown, || -> expressionOf(names, of, depth + 1))
+
+        return expression("pick", of, {asked.given, one, other})
+    end
+    if of == "f" then
+        local ops = {"+", "-", "*"}
+
+        return expression(
+            "op",
+            "f",
+            {expressionOf(names, "f", depth + 1), expressionOf(names, "f", depth + 1)},
+            ops[draw(3)]
+        )
+    end
+
+    return wordy(names, of, depth, draw(9))
+end
+
+---------------------------------------------------------------------------
+-- Statements
+---------------------------------------------------------------------------
+
+local bodyOf: function(Names, integer, integer): {Statement}
+
+-- The statements `body` draws in a scope of its own, where `shown` are numbers. What it
+-- assigns is known no more once it ends.
+local function scoped(names: Names, shown: Shown, body: function(): {Statement}): {Statement}
+    local locals = #names.locals
+    local out = knowing(names, shown, body)
+    while #names.locals > locals do
+        table.remove(names.locals)
+    end
+    forget(names, out)
+
+    return out
+end
+
+local function returning(names: Names): Statement
+    local values: {Expression} = {}
+    for index, kind in ipairs(names.results) do
+        values[index] = expressionOf(names, kind, 2)
+    end
+
+    return statement("return", values)
+end
+
+-- What an integer or a uint64 local holds, as kind `of`, with -1 for nil.
+local function wordFrom(each: Local, of: Kind): Expression?
+    local held = named(each.name, each.kind)
+    if each.kind == "n" then
+        held = expression("default", "i", {held, small(-1)}, "??")
+    elseif each.kind ~= "i" and each.kind ~= "w" then
+        return nil
+    end
+
+    return held.of == of and held or expression("cast", of, {held})
+end
+
+-- The last statement of a function, which answers what its locals hold, so that a
+-- wrong value of any of them shows.
+local function answering(names: Names): Statement
+    local draw = names.draw
+    local made = returning(names)
+    for index, kind in ipairs(names.results) do
+        local held = readable(names, kind)
+        if (kind == "i" or kind == "w") and draw(3) > 1 then
+            local all: Expression?
+            for _, each in ipairs(names.locals) do
+                local one = wordFrom(each, kind)
+                if one ~= nil then
+                    all = all == nil and one or expression("op", kind, {all, one}, "~")
+                end
+            end
+            made.values[index] = all ?? made.values[index]
+        elseif #held > 0 and draw(5) > 1 then
+            -- The last ones hold what the body worked out.
+            made.values[index] = named(held[#held - draw(math.min(3, #held)) + 1], kind)
+        end
+    end
+
+    return made
+end
+
+-- Ends `body` by leaving its loop or function, as `draw` says, answering whether it
+-- does.
+local function leaves(names: Names, body: {Statement}, choice: integer): boolean
+    if choice == 1 then
+        body[#body + 1] = returning(names)
+    elseif choice <= 3 and names.loops > 0 then
+        body[#body + 1] = statement(choice == 2 and "break" or "continue", {})
+    else
+        return false
+    end
+
+    return true
+end
+
+-- Marks the names `body` makes nil that are nil the other way too, as `shown` says.
+local function meet(names: Names, body: {Statement}, shown: Shown): nil
+    for _, each in ipairs(body) do
+        local name = each.names[1]
+        if each.kind == "assign" and alwaysNil(names, each.values[1]) and has(shown.nils, name) then
+            names.gone[name] = true
+        end
+    end
+end
+
+local function branch(names: Names, depth: integer): Statement
+    local draw = names.draw
+    local asked = conditionOf(names, 1)
+    local left = false
+    local made = statement(
+        "if",
+        {asked.given},
+        scoped(names, asked.holds, function(): {Statement}
+            local body = bodyOf(names, draw(3) - 1, depth + 1)
+            left = leaves(names, body, draw(5))
+
+            return body
+        end)
+    )
+    if left then
+        names.known = added(names.known, asked.fails.numbers)
+        names.gone = added(names.gone, asked.fails.nils)
+
+        return made
+    elseif draw(2) == 1 then
+        made.otherwise = scoped(names, asked.fails, || -> bodyOf(names, draw(2), depth + 1))
+    end
+    meet(names, made.body, asked.fails)
+    meet(names, made.otherwise, asked.holds)
+
+    return made
+end
+
+-- A loop, whose body may assign what is known before it to be a number.
+local function looped(names: Names, made: Statement, shown: Shown, body: function(): {Statement}): Statement
+    local known, gone = names.known, names.gone
+    names.known = {}
+    names.loops += 1
+    made.body = scoped(names, shown, body)
+    names.loops -= 1
+    names.known, names.gone = known, gone
+    forget(names, made.body)
+
+    return made
+end
+
+-- A `for` over `count` integers that may end at the largest or the least.
+local function counting(names: Names, count: integer, body: function(): {Statement}): Statement
+    local draw = names.draw
+    local made = statement("for", {})
+    local name = fresh(names, "k")
+    local step = draw(4) == 1 and -draw(3) or draw(4) == 1 and draw(3) or 1
+    local first = words.from(draw(4) - 1)
+    if draw(5) == 1 then
+        local edge = step > 0 and (words.sub(TOP, words.from(1))) or TOP
+        first = (words.sub(edge, words.from(step * (count - 1))))
+    end
+    made.names, made.kinds = {name}, {"i"} as {Kind}
+    made.first, made.count, made.step = first, count, step
+
+    return looped(names, made, NOTHING, function(): {Statement}
+        bind(names, name, "i", false)
+
+        return body()
+    end)
+end
+
+-- `while` or `repeat` with a counter that ends it.
+local function guarded(names: Names, out: {Statement}, depth: integer): nil
+    local draw = names.draw
+    local name = fresh(names, "g")
+    out[#out + 1] = declared("local", name, "i", small(0))
+    bind(names, name, "i", false)
+    local up = declared("assign", name, "i", expression("op", "i", {named(name, "i"), small(1)}, "+"))
+    local under = numbers.Expression(kind = "compare", of = "b", parts = {named(name, "i"), small(draw(6))}, op = "<")
+    if draw(3) == 1 then
+        local over = expression("not", "b", {under})
+        local made = statement("repeat", {})
+        local outer = #names.locals
+        out[#out + 1] = looped(names, made, NOTHING, function(): {Statement}
+            local body = bodyOf(names, draw(3), depth + 1)
+            table.insert(body, 1, up)
+            -- What the body assigned is known here, and its own locals aren't in scope
+            -- after a `continue`.
+            while #names.locals > outer do
+                table.remove(names.locals)
+            end
+            names.known = {}
+            made.values[1] = expression("or", "b", {over, conditionOf(names, 2).given})
+
+            return body
+        end)
+
+        return
+    end
+    local known, gone = names.known, names.gone
+    names.known = {}
+    local asked = conditionOf(names, 2)
+    names.known, names.gone = known, gone
+    local made = statement("while", {expression("and", "b", {under, asked.given})})
+    out[#out + 1] = looped(names, made, asked.holds, function(): {Statement}
+        local body = bodyOf(names, draw(3), depth + 1)
+        table.insert(body, 1, up)
+
+        return body
+    end)
+end
+
+-- Reads the digits a string starts with, as `total * 10 + byte - 48`, until one is
+-- none.
+local function digits(names: Names, out: {Statement}): nil
+    local draw = names.draw
+    local total, byte = fresh(names, "n"), fresh(names, "c")
+    out[#out + 1] = declared("local", total, "n", literal(draw, "n"))
+    out[#out].values[1] = numbers.Expression(kind = "literal", of = "n", parts = {}, value = numbers.Value())
+    local texts = localsOf(names, "t")
+    local text = #texts > 0 and named(texts[draw(#texts)].name, "t") or literal(draw, "t")
+    local made = counting(names, 20, function(): {Statement}
+        local at = names.locals[#names.locals].name
+        bind(names, byte, "n", false)
+        local is = named(byte, "i")
+        local low = numbers.Expression(kind = "compare", of = "b", parts = {is, small(48)}, op = "<")
+        local high = numbers.Expression(kind = "compare", of = "b", parts = {is, small(57)}, op = ">")
+        local stop = expression("or", "b", {
+            expression("or", "b", {
+                expression("missing", "b", {
+                    named(byte, "n")
+                }),
+                low
+            }),
+            high
+        })
+        local digit = expression("op", "i", {is, small(48)}, "-")
+        local scaled = expression("op", "i", {named(total, "i"), small(10)}, "*")
+        local more = draw(2) == 1 and expression("op", "i", {expression("op", "i", {scaled, is}, "+"), small(48)}, "-")
+            or expression("op", "i", {scaled, digit}, "+")
+        local first = statement(
+            "if",
+            {
+                expression("missing", "b", {
+                    named(total, "n")
+                })
+            },
+            {
+                declared("assign", total, "n", digit)
+            }
+        )
+        first.otherwise = {declared("assign", total, "n", more)}
+
+        return {
+            holding(names, byte, "n", expression("byte", "n", {text, named(at, "i")}, draw(2) == 1 and "one" or nil)),
+            statement("if", {stop}, {statement("break", {})}),
+            first
+        }
+    end)
+    made.first, made.step = words.from(1), 1
+    out[#out + 1] = made
+    bind(names, total, "n", true)
+end
+
+-- A value a call gives, which may be nil.
+local function given(names: Names, of: Kind): Expression
+    local draw = names.draw
+    local called = draw(2) == 1 and calls(names, of, 2) or nil
+
+    return called ?? (of == "n" and byteOf(names, small(draw(5) - 1)) or expressionOf(names, of, 2))
+end
+
+-- Asks in one test whether what one or two calls give is nil or out of range, then
+-- works with it: after the test where that leaves, and in its body where that is what
+-- holds.
+local function checked(names: Names, out: {Statement}): nil
+    local draw = names.draw
+    local of: Kind = draw(4) == 1 and "m" or "n"
+    local made: {Local} = {}
+    for index = 1, draw(2) do
+        local name = fresh(names, "c")
+        out[#out + 1] = holding(names, name, of, given(names, of))
+        made[index] = Local(name = name, kind = of, writable = false)
+    end
+    local number = present(of)
+    local leaving = draw(3) > 1
+    local kind = leaving and "or" or "and"
+    local all: Expression?
+
+    local function ask(more: Expression): nil
+        all = all == nil and more or expression(kind, "b", {all, more})
+    end
+
+    for _, each in ipairs(made) do
+        local style = leaving and (draw(3) == 1 and "not" or "missing") or "present"
+        ask(expression(style, "b", {named(each.name, of)}))
+    end
+    for _ = 1, 1 + draw(2) do
+        ask(compared(names, named(made[draw(#made)].name, number), 3))
+    end
+    local test = assert(all)
+
+    -- Arithmetic on what was asked about, a few times over.
+    local function work(): {Statement}
+        local first = named(made[1].name, number)
+        local last = named(made[#made].name, number)
+        local ops = {"+", "-", "*"}
+        local more = expression("op", number, {first, last}, ops[draw(3)])
+        local name = fresh(names, "v")
+        local body = {declared("local", name, number, more)}
+        bind(names, name, number, true)
+        if draw(2) == 1 then
+            local again = expression("op", number, {named(name, number), first}, ops[draw(2)])
+            body[2] = counting(names, draw(3), || -> {declared("assign", name, number, again)})
+        end
+
+        return body
+    end
+
+    if leaving then
+        local body: {Statement} = {}
+        while not leaves(names, body, draw(3)) do
+        end
+        out[#out + 1] = statement("if", {test}, body)
+        for _, each in ipairs(work()) do
+            out[#out + 1] = each
+        end
+    else
+        out[#out + 1] = statement(
+            "if",
+            {test},
+            scoped(names, NOTHING, function(): {Statement}
+                local body = work()
+                local kept = body[1].names[1]
+                for _, each in ipairs(names.locals) do
+                    if each.writable and each.kind == of then
+                        body[#body + 1] = declared("assign", each.name, of, named(kept, number))
+                        break
+                    end
+                end
+
+                return body
+            end)
+        )
+    end
+    for _, each in ipairs(made) do
+        bind(names, each.name, of, false)
+        names.known[each.name] = leaving
+    end
+end
+
+const PRIMES = {{435, 0, 256, 0}, {31, 0, 0, 0}, {33, 0, 0, 0}, {5381, 0, 0, 0}}
+
+-- Steps a hash over a loop's counter and what a string holds.
+local function hash(names: Names, out: {Statement}): nil
+    local draw = names.draw
+    local of: Kind = draw(3) == 1 and "i" or "w"
+    local name = fresh(names, "h")
+    local prime = PRIMES[draw(#PRIMES)]
+    local by = numbers.Expression(
+        kind = "literal",
+        of = of,
+        parts = {},
+        value = numbers.Value(word = words.of(prime[1], prime[2], prime[3], prime[4]))
+    )
+    out[#out + 1] = declared("local", name, of, literal(draw, of))
+    out[#out + 1] = counting(names, draw(8), function(): {Statement}
+        local at = named(names.locals[#names.locals].name, "i")
+        local item = of == "i" and at or expression("cast", "w", {at})
+        local mixed = expression("op", of, {named(name, of), item}, draw(2) == 1 and "~" or "+")
+        local next = expression("op", of, {mixed, by}, "*")
+        if of == "i" and draw(2) == 1 then
+            next = expression("op", "i", {next, whole(words.of(65535, 65535, 0, 0), "hex")}, "&")
+        end
+
+        return {declared("assign", name, of, next)}
+    end)
+    bind(names, name, of, true)
+end
+
+-- Finds the largest or smallest of what an expression gives over a loop, some of it
+-- nil.
+local function best(names: Names, out: {Statement}, depth: integer): nil
+    local draw = names.draw
+    local of: Kind = draw(3) == 1 and "m" or "n"
+    local name, each = fresh(names, "v"), fresh(names, "e")
+    out[
+        #out + 1
+    ] = declared("local", name, of, numbers.Expression(kind = "literal", of = of, parts = {}, value = numbers.Value()))
+    out[#out + 1] = counting(names, draw(6), function(): {Statement}
+        local value = expressionOf(names, of, depth + 1)
+        local number = present(of)
+        local better = numbers.Expression(
+            kind = "compare",
+            of = "b",
+            parts = {named(each, number), named(name, number)},
+            op = draw(2) == 1 and "<" or ">"
+        )
+        local first = expression("or", "b", {expression("missing", "b", {named(name, of)}), better})
+        local asked = expression("and", "b", {expression("present", "b", {named(each, of)}), first})
+        local kept = declared("assign", name, of, named(each, number))
+
+        return {holding(names, each, of, value), statement("if", {asked}, {kept})}
+    end)
+    bind(names, name, of, true)
+end
+
+const KINDS = {"i", "i", "n", "n", "n", "f", "m", "w", "b"} as {Kind}
+
+local function several(names: Names, out: {Statement}): boolean
+    local able: {Function} = {}
+    for _, each in ipairs(names.before) do
+        if #each.results > 1 then
+            able[#able + 1] = each
+        end
+    end
+    if #able == 0 then
+        return false
+    end
+    local own = able[names.draw(#able)]
+    local arguments: {Expression} = {}
+    for index, kind in ipairs(own.params) do
+        arguments[index] = expressionOf(names, kind, 2)
+    end
+    local made = statement("several", {
+        numbers.Expression(kind = "call", of = own.results[1], parts = arguments, name = own.name)
+    })
+    for index, kind in ipairs(own.results) do
+        made.names[index] = fresh(names, "s")
+        made.kinds[index] = kind
+        bind(names, made.names[index], kind, true)
+    end
+    out[#out + 1] = made
+
+    return true
+end
+
+-- Adds the statements one choice makes to `out`.
+local function add(names: Names, out: {Statement}, depth: integer): nil
+    local draw = names.draw
+    local choice = draw(depth >= 3 and 8 or 18)
+    if choice <= 3 then
+        local able: {Local} = {}
+        for _, each in ipairs(names.locals) do
+            if each.writable then
+                able[#able + 1] = each
+            end
+        end
+        if #able > 0 then
+            local one = able[draw(#able)]
+            out[#out + 1] = declared("assign", one.name, one.kind, expressionOf(names, one.kind, 1))
+            put(names, one.name, out[#out].values[1])
+
+            return
+        end
+    elseif choice == 4 then
+        local of: Kind = draw(4) == 1 and "w" or "i"
+        local made = declared("width", fresh(names, "x"), of, small(0))
+        made.count = of == "w" and 8 or draw(7)
+        -- A field takes no constant that doesn't fit it.
+        local given = expressionOf(names, (of == "w" or draw(3) == 1) and "w" or "i", 1)
+        if given.kind == "local" then
+            -- The compiler may know which constant it holds.
+            given = expression("op", given.of, {given, small(1)}, "|")
+            given.parts[2].of = given.of
+        elseif constant(given) then
+            given = whole(words.from(draw(100)))
+        end
+        made.values[1] = given
+        out[#out + 1] = made
+        bind(names, made.names[1], of, true)
+
+        return
+    elseif choice == 5 then
+        if several(names, out) then
+            return
+        end
+    elseif choice >= 9 and choice <= 11 then
+        out[#out + 1] = branch(names, depth)
+
+        return
+    elseif choice == 12 then
+        out[#out + 1] = counting(names, draw(6), || -> bodyOf(names, draw(3), depth + 1))
+
+        return
+    elseif choice == 13 then
+        return guarded(names, out, depth)
+    elseif choice == 14 then
+        return digits(names, out)
+    elseif choice == 15 then
+        return hash(names, out)
+    elseif choice == 16 then
+        return best(names, out, depth)
+    elseif choice >= 17 then
+        return checked(names, out)
+    end
+    local of = KINDS[draw(#KINDS)]
+    local name = fresh(names, "v")
+    out[#out + 1] = holding(names, name, of, expressionOf(names, of, 1))
+    put(names, name, out[#out].values[1])
+    bind(names, name, of, true)
+end
+
+bodyOf = function(names: Names, count: integer, depth: integer): {Statement}
+    local out: {Statement} = {}
+    for _ = 1, count do
+        add(names, out, depth)
+    end
+
+    return out
+end
+
+const PARAMS = {"i", "i", "n", "n", "f", "m", "w", "t"} as {Kind}
+const RESULTS = {"i", "i", "n", "n", "f", "m", "w", "w", "b"} as {Kind}
+
+local function functionOf(draw: Draw, name: string, before: {Function}): Function
+    local own = numbers.Function(name = name, params = {}, results = {}, body = {}, cases = {})
+    local names = Names(draw = draw, before = before, results = own.results, locals = {}, known = {}, gone = {})
+    for index = 1, 1 + draw(3) do
+        own.params[index] = PARAMS[draw(#PARAMS)]
+        bind(names, "a" .. tostring(index), own.params[index], true)
+    end
+    for index = 1, draw(3) do
+        own.results[index] = RESULTS[draw(#RESULTS)]
+    end
+    own.body = bodyOf(names, 2 + draw(5), 1)
+    own.body[#own.body + 1] = answering(names)
+    for index = 1, 6 do
+        local arguments: {Value} = {}
+        for at, kind in ipairs(own.params) do
+            arguments[at] = anyValue(draw, kind)
+        end
+        own.cases[index] = arguments
+    end
+
+    return own
+end
+
+--- A unit `draw` draws for scenario `name`, which may have no answer.
+export function generate(draw: Draw, name: string): Unit
+    local functions: {Function} = {}
+    for index = 1, 1 + draw(3) do
+        functions[index] = functionOf(draw, ("%sf%d"):format(name, index), functions)
+    end
+
+    return numbers.Unit(functions = functions)
+end

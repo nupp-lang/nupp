@@ -58,10 +58,8 @@ export const FLOWS: {[string]: boolean} = {next = true, jump = true, branch = tr
 --- operands: `plain` (the default); `call` and `callimport`, which call the function of
 --- the image or the imported function their target names; `callc`, which calls C by the
 --- signature its `k` operand names; `callf`, which calls a function value whose type
---- the checker holds it to; `store.gc`, `store.frame`, `store.region` and
---- `store.owned`, which store into an object of that storage class; `element`, an
---- element access that checks its own bounds, and `element.cited`, one that cites a
---- bounds fact; and `span.count`, which loads a span's count.
+--- the checker holds it to; and `store.gc`, `store.frame`, `store.region` and
+--- `store.owned`, which store into an object of that storage class.
 export const ROLES: {
     [string]: boolean
 } = {
@@ -73,10 +71,7 @@ export const ROLES: {
     ["store.gc"] = true,
     ["store.frame"] = true,
     ["store.region"] = true,
-    ["store.owned"] = true,
-    element = true,
-    ["element.cited"] = true,
-    ["span.count"] = true
+    ["store.owned"] = true
 }
 
 --- The kind of constant pool entry a role's `k` operand names, where the
@@ -414,7 +409,8 @@ local function nameByte(byte: integer?): boolean
         and (byte >= 48 and byte <= 57 or byte >= 65 and byte <= 90 or byte >= 97 and byte <= 122 or byte == 95)
 end
 
--- `text` with each whole name that `by` holds replaced by what it holds.
+-- `text` with each whole name that `by` holds replaced by what it holds, except a
+-- member's, which follows a dot.
 local function replaceNames(text: string, by: {[string]: string}): string
     local out: {string} = {}
     local at = 1
@@ -425,7 +421,8 @@ local function replaceNames(text: string, by: {[string]: string}): string
                 stop += 1
             end
             local name = text:sub(at, stop)
-            out[#out + 1] = by[name] or name
+            local member = text:sub(at - 1, at - 1) == "." and text:sub(at - 2, at - 2) ~= "."
+            out[#out + 1] = not member and by[name] or name
         else
             while stop < #text and not nameByte(text:byte(stop + 1)) do
                 stop += 1

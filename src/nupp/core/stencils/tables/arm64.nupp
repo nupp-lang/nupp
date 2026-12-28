@@ -7,7 +7,7 @@ export const TEXT: {
 format 1
 machine arm64
 clang 23.1.1
-source 26314132fc47a5c393b80fd8e48cacc7abb69e63ea8ac562291f25578f374bcb
+source a1d93f990e66563f9119f49b9c6604ad79dceb2e5d59c2c834c3f252630de34c
 register frame x20
 register regs x21
 register ctx x22
@@ -3034,811 +3034,6 @@ hole 4 mov0 NUPP_HOLE_OPERAND_C 0
 hole 16 branch26 NUPP_HOLE_NEXT 0
 ]],
     [[
-stencil SPANLEN generic falls
-code a80240f908bd4092081140f9a80200f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 12 slot NUPP_HOLE_SLOT_I_A 0
-hole 16 branch26 NUPP_HOLE_NEXT 0
-stencil SPANLEN r0,s falls
-code a80240f908bd4092171140f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 12 branch26 NUPP_HOLE_NEXT 0
-stencil SPANLEN r0,r0 falls
-code e8be4092171140f900000014
-hole 8 branch26 NUPP_HOLE_NEXT 0
-stencil SPANLEN r1,s falls
-code a80240f908bd4092181140f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 12 branch26 NUPP_HOLE_NEXT 0
-stencil SPANLEN r1,r1 falls
-code 08bf4092181140f900000014
-hole 8 branch26 NUPP_HOLE_NEXT 0
-stencil SPANLEN s,r0 falls
-code e8be4092081140f9a80200f900000014
-hole 8 slot NUPP_HOLE_SLOT_I_A 0
-hole 12 branch26 NUPP_HOLE_NEXT 0
-]],
-    [[
-stencil SPANGET.I64.BOUNDS generic falls
-code a90240f9a80240f929bd40922a1140f91f010aeb02000054280d088b081540f9a80200f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch19 cold2 0
-hole 32 slot NUPP_HOLE_SLOT_I_A 0
-hole 36 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.I64.BOUNDS r0,s,s falls
-code a90240f9a80240f929bd40922a1140f91f010aeb02000054280d088b171540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch19 cold2 0
-hole 32 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.I64.BOUNDS r0,s,r0 falls
-code a80240f908bd4092091140f9ff0209eb02000054080d178b171540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 16 branch19 cold2 0
-hole 28 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.I64.BOUNDS r1,s,s falls
-code a90240f9a80240f929bd40922a1140f91f010aeb02000054280d088b181540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch19 cold2 0
-hole 32 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.I64.BOUNDS r0,r1,r0 falls
-code 08bf4092091140f9ff0209eb02000054080d178b171540f900000014
-hole 12 branch19 cold2 0
-hole 24 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.I64.BOUNDS r1,r0,r1 falls
-code e8be4092091140f91f0309eb02000054080d188b181540f900000014
-hole 12 branch19 cold2 0
-hole 24 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.I64.BOUNDS r0,s,k falls
-code a80240f9090080520900a07208bd4092297d40930a1140f95f0109eb09000054080d098b171540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 mov0 NUPP_HOLE_CONSTANT_C 0
-hole 8 mov1 NUPP_HOLE_CONSTANT_C 0
-hole 28 branch19 cold2 0
-hole 40 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-]],
-    [[
-stencil SPANGET.F64.BOUNDS generic falls
-code a90240f9a80240f929bd40922a1140f91f010aeb02000054280d088b021540fda20200fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch19 cold2 0
-hole 32 slot NUPP_HOLE_SLOT_F_A 0
-hole 36 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.F64.BOUNDS r0,s,s falls
-code a90240f9a80240f929bd40922a1140f91f010aeb02000054280d088b001540fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch19 cold2 0
-hole 32 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.F64.BOUNDS r0,s,r0 falls
-code a80240f908bd4092091140f9ff0209eb02000054080d178b001540fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 16 branch19 cold2 0
-hole 28 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.F64.BOUNDS r1,s,s falls
-code a90240f9a80240f929bd40922a1140f91f010aeb02000054280d088b011540fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch19 cold2 0
-hole 32 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.F64.BOUNDS r1,s,r0 falls
-code a80240f908bd4092091140f9ff0209eb02000054080d178b011540fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 16 branch19 cold2 0
-hole 28 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.F64.BOUNDS r0,r1,r0 falls
-code 08bf4092091140f9ff0209eb02000054080d178b001540fd00000014
-hole 12 branch19 cold2 0
-hole 24 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.F64.BOUNDS r0,s,k falls
-code a80240f9090080520900a07208bd4092297d40930a1140f95f0109eb09000054080d098b001540fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 mov0 NUPP_HOLE_CONSTANT_C 0
-hole 8 mov1 NUPP_HOLE_CONSTANT_C 0
-hole 28 branch19 cold2 0
-hole 40 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-]],
-    [[
-stencil SPANGET.V.BOUNDS generic falls
-code a90240f9a80240f929bd40922a1140f91f010aeb02000054280d088b081540f9a80200f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch19 cold2 0
-hole 32 slot NUPP_HOLE_SLOT_V_A 0
-hole 36 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.V.BOUNDS r0,s,s falls
-code a90240f9a80240f929bd40922a1140f91f010aeb02000054280d088b171540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch19 cold2 0
-hole 32 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.V.BOUNDS r0,s,r0 falls
-code a80240f908bd4092091140f9ff0209eb02000054080d178b171540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 16 branch19 cold2 0
-hole 28 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.V.BOUNDS r1,s,s falls
-code a90240f9a80240f929bd40922a1140f91f010aeb02000054280d088b181540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch19 cold2 0
-hole 32 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.V.BOUNDS r0,r1,r0 falls
-code 08bf4092091140f9ff0209eb02000054080d178b171540f900000014
-hole 12 branch19 cold2 0
-hole 24 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.V.BOUNDS r1,r0,r1 falls
-code e8be4092091140f91f0309eb02000054080d188b181540f900000014
-hole 12 branch19 cold2 0
-hole 24 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANGET.V.BOUNDS r0,s,k falls
-code a80240f9090080520900a07208bd4092297d40930a1140f95f0109eb09000054080d098b171540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 mov0 NUPP_HOLE_CONSTANT_C 0
-hole 8 mov1 NUPP_HOLE_CONSTANT_C 0
-hole 28 branch19 cold2 0
-hole 40 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8d33e40f9e00316aae101805222ffefd223ffefd2150080d21500a0f21500c0f21500e0f200000094e00316aa
-code e10314aae20315aac3008052e40313aa00000094e0031faafe0741f8c0035fd6
-hole 24 mov0 NUPP_HOLE_PC 0
-hole 28 mov1 NUPP_HOLE_PC 0
-hole 32 mov2 NUPP_HOLE_PC 0
-hole 36 mov3 NUPP_HOLE_PC 0
-hole 40 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 64 branch26 nupp.runtime.core.guestops.fail 0
-]],
-    [[
-stencil SPANSET.I64.BOUNDS generic
-code a90240f9a80240f929bd40922a1140f91f010aeba2000054280d088baa0240f90a1500f900000014d73e40f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 4 slot NUPP_HOLE_SLOT_I_B 0
-hole 28 slot NUPP_HOLE_SLOT_I_C 0
-hole 36 branch26 NUPP_HOLE_NEXT 0
-hole 44 branch26 cold2 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANSET.I64.BOUNDS s,s,r0
-code a90240f9a80240f929bd40922a1140f91f010aeb82000054280d088b171500f900000014d73e40f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 4 slot NUPP_HOLE_SLOT_I_B 0
-hole 32 branch26 NUPP_HOLE_NEXT 0
-hole 40 branch26 cold2 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANSET.I64.BOUNDS s,r0,s
-code a80240f908bd4092091140f9ff0209eba2000054080d178ba90240f9091500f900000014d73e40f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 24 slot NUPP_HOLE_SLOT_I_C 0
-hole 32 branch26 NUPP_HOLE_NEXT 0
-hole 40 branch26 cold2 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANSET.I64.BOUNDS s,r0,r1
-code a80240f908bd4092091140f9ff0209eb82000054080d178b181500f900000014d73e40f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 28 branch26 NUPP_HOLE_NEXT 0
-hole 36 branch26 cold2 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANSET.I64.BOUNDS s,r1,r0
-code a80240f908bd4092091140f91f0309eb82000054080d188b171500f900000014d73e40f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 28 branch26 NUPP_HOLE_NEXT 0
-hole 36 branch26 cold2 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANSET.I64.BOUNDS r0,r1,s
-code e8be4092091140f91f0309eba2000054080d188ba90240f9091500f900000014d73e40f900000014
-hole 20 slot NUPP_HOLE_SLOT_I_C 0
-hole 28 branch26 NUPP_HOLE_NEXT 0
-hole 36 branch26 cold2 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-]],
-    [[
-stencil SPANSET.F64.BOUNDS generic
-code a90240f9a80240f929bd40922a1140f91f010aeba2000054280d088ba20240fd021500fd00000014d73e40f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 4 slot NUPP_HOLE_SLOT_I_B 0
-hole 28 slot NUPP_HOLE_SLOT_F_C 0
-hole 36 branch26 NUPP_HOLE_NEXT 0
-hole 44 branch26 cold2 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANSET.F64.BOUNDS s,s,r0
-code a90240f9a80240f929bd40922a1140f91f010aeb82000054280d088b001500fd00000014d73e40f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 4 slot NUPP_HOLE_SLOT_I_B 0
-hole 32 branch26 NUPP_HOLE_NEXT 0
-hole 40 branch26 cold2 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANSET.F64.BOUNDS s,r0,s
-code a80240f908bd4092091140f9ff0209eba2000054080d178ba20240fd021500fd00000014d73e40f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 24 slot NUPP_HOLE_SLOT_F_C 0
-hole 32 branch26 NUPP_HOLE_NEXT 0
-hole 40 branch26 cold2 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-stencil SPANSET.F64.BOUNDS s,r0,r0
-code a80240f908bd4092091140f9ff0209eb82000054080d178b001500fd00000014d73e40f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 28 branch26 NUPP_HOLE_NEXT 0
-hole 36 branch26 cold2 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-]],
-    [[
-stencil SPANSET.V.BOUNDS generic falls clobbers
-code d73e40f9a90240f921bd4092a80240f9291040f91f0109eb0200005429004039a30240f93f19007141010054fe0f1ff8
-code 02050091e00316aae40317aa00000094e80640f9fe0741f8880000b400000014280c088b031500f90140601ef80317aa
-code f90317aafa0317aa00000014
-hole 4 slot NUPP_HOLE_SLOT_V_A 0
-hole 12 slot NUPP_HOLE_SLOT_I_B 0
-hole 24 branch19 cold2 0
-hole 32 slot NUPP_HOLE_SLOT_V_C 0
-hole 60 branch26 nupp.runtime.core.guestscope.store 0
-hole 76 branch26 cold7 0
-hole 104 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-cold cold7
-code e0031faac0035fd6
-stencil SPANSET.V.BOUNDS s,s,r0 falls clobbers
-code e30317aad73e40f9a90240f921bd4092a80240f9291040f91f0109eb02000054290040393f19007141010054fe0f1ff8
-code 02050091e00316aae40317aa00000094e80640f9fe0741f8880000b400000014280c088b031500f90140601ef80317aa
-code f90317aafa0317aa00000014
-hole 8 slot NUPP_HOLE_SLOT_V_A 0
-hole 16 slot NUPP_HOLE_SLOT_I_B 0
-hole 28 branch19 cold2 0
-hole 60 branch26 nupp.runtime.core.guestscope.store 0
-hole 76 branch26 cold7 0
-hole 104 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-cold cold7
-code e0031faac0035fd6
-stencil SPANSET.V.BOUNDS s,r0,s falls clobbers
-code d33e40f9a80240f901bd4092281040f9ff0208ebc201005428004039a30240f91f19007181010054fe0f1ff8e2060091
-code e00316aae40313aa00000094680640f9fe0741f8c80000b400000014f70313aa00000014280c178b031500f90140601e
-code f80317aaf90317aafa0317aa00000014
-hole 4 slot NUPP_HOLE_SLOT_V_A 0
-hole 28 slot NUPP_HOLE_SLOT_V_C 0
-hole 56 branch26 nupp.runtime.core.guestscope.store 0
-hole 72 branch26 cold7 0
-hole 80 branch26 cold2 0
-hole 108 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-cold cold7
-code e0031faac0035fd6
-stencil SPANSET.V.BOUNDS s,r0,r1 falls clobbers
-code d33e40f9a80240f901bd4092281040f9ff0208ebc2010054280040391f190071a1010054fe0f1ff8e2060091e00316aa
-code e30318aae40313aa00000094680640f9fe0741f8c80000b400000014f70313aa00000014280c178b181500f90140601e
-code f80317aaf90317aafa0317aa00000014
-hole 4 slot NUPP_HOLE_SLOT_V_A 0
-hole 56 branch26 nupp.runtime.core.guestscope.store 0
-hole 72 branch26 cold7 0
-hole 80 branch26 cold2 0
-hole 108 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-cold cold7
-code e0031faac0035fd6
-stencil SPANSET.V.BOUNDS s,r1,r0 falls clobbers
-code e30317aad73e40f9a80240f901bd4092281040f91f0308eb02000054280040391f19007141010054fe0f1ff802070091
-code e00316aae40317aa00000094e80640f9fe0741f8880000b400000014280c188b031500f90140601ef80317aaf90317aa
-code fa0317aa00000014
-hole 8 slot NUPP_HOLE_SLOT_V_A 0
-hole 24 branch19 cold2 0
-hole 56 branch26 nupp.runtime.core.guestscope.store 0
-hole 72 branch26 cold7 0
-hole 100 branch26 NUPP_HOLE_NEXT 0
-cold cold2
-code fe0f1ff8e00316aae101805222ffefd223ffefd2130080d21300a0f21300c0f21300e0f200000094e00316aae10314aa
-code e20313aac3008052e40317aa00000094e0031faafe0741f8c0035fd6
-hole 20 mov0 NUPP_HOLE_PC 0
-hole 24 mov1 NUPP_HOLE_PC 0
-hole 28 mov2 NUPP_HOLE_PC 0
-hole 32 mov3 NUPP_HOLE_PC 0
-hole 36 branch26 nupp.runtime.core.guesterrors.fault 0
-hole 60 branch26 nupp.runtime.core.guestops.fail 0
-cold cold7
-code e0031faac0035fd6
-]],
-    [[
-stencil SPANGET.I64.CITED generic falls
-code a80240f9a90240f908bd4092080d098b081540f9a80200f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 slot NUPP_HOLE_SLOT_I_A 0
-hole 24 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.I64.CITED r0,s,s falls
-code a80240f9a90240f908bd4092080d098b171540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.I64.CITED r0,s,r0 falls
-code a80240f908bd4092080d178b171540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 16 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.I64.CITED r1,s,s falls
-code a80240f9a90240f908bd4092080d098b181540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.I64.CITED r0,r1,r0 falls
-code 08bf4092080d178b171540f900000014
-hole 12 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.I64.CITED r1,r0,r1 falls
-code e8be4092080d188b181540f900000014
-hole 12 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.I64.CITED r0,s,k falls
-code a80240f9090080520900a07208bd409208cd298b171540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 mov0 NUPP_HOLE_CONSTANT_C 0
-hole 8 mov1 NUPP_HOLE_CONSTANT_C 0
-hole 24 branch26 NUPP_HOLE_NEXT 0
-]],
-    [[
-stencil SPANGET.F64.CITED generic falls
-code a80240f9a90240f908bd4092080d098b021540fda20200fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 slot NUPP_HOLE_SLOT_F_A 0
-hole 24 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.F64.CITED r0,s,s falls
-code a80240f9a90240f908bd4092080d098b001540fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.F64.CITED r0,s,r0 falls
-code a80240f908bd4092080d178b001540fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 16 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.F64.CITED r1,s,s falls
-code a80240f9a90240f908bd4092080d098b011540fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.F64.CITED r1,s,r0 falls
-code a80240f908bd4092080d178b011540fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 16 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.F64.CITED r0,r1,r0 falls
-code 08bf4092080d178b001540fd00000014
-hole 12 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.F64.CITED r0,s,k falls
-code a80240f9090080520900a07208bd409208cd298b001540fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 mov0 NUPP_HOLE_CONSTANT_C 0
-hole 8 mov1 NUPP_HOLE_CONSTANT_C 0
-hole 24 branch26 NUPP_HOLE_NEXT 0
-]],
-    [[
-stencil SPANGET.V.CITED generic falls
-code a80240f9a90240f908bd4092080d098b081540f9a80200f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 slot NUPP_HOLE_SLOT_V_A 0
-hole 24 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.V.CITED r0,s,s falls
-code a80240f9a90240f908bd4092080d098b171540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.V.CITED r0,s,r0 falls
-code a80240f908bd4092080d178b171540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 16 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.V.CITED r1,s,s falls
-code a80240f9a90240f908bd4092080d098b181540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.V.CITED r0,r1,r0 falls
-code 08bf4092080d178b171540f900000014
-hole 12 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.V.CITED r1,r0,r1 falls
-code e8be4092080d188b181540f900000014
-hole 12 branch26 NUPP_HOLE_NEXT 0
-stencil SPANGET.V.CITED r0,s,k falls
-code a80240f9090080520900a07208bd409208cd298b171540f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 4 mov0 NUPP_HOLE_CONSTANT_C 0
-hole 8 mov1 NUPP_HOLE_CONSTANT_C 0
-hole 24 branch26 NUPP_HOLE_NEXT 0
-]],
-    [[
-stencil SPANSET.I64.CITED generic falls
-code a80240f9a90240f9aa0240f908bd4092080d098b0a1500f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 4 slot NUPP_HOLE_SLOT_I_B 0
-hole 8 slot NUPP_HOLE_SLOT_I_C 0
-hole 24 branch26 NUPP_HOLE_NEXT 0
-stencil SPANSET.I64.CITED s,s,r0 falls
-code a80240f9a90240f908bd4092080d098b171500f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 4 slot NUPP_HOLE_SLOT_I_B 0
-hole 20 branch26 NUPP_HOLE_NEXT 0
-stencil SPANSET.I64.CITED s,r0,s falls
-code a80240f9a90240f908bd4092080d178b091500f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch26 NUPP_HOLE_NEXT 0
-stencil SPANSET.I64.CITED s,r0,r1 falls
-code a80240f908bd4092080d178b181500f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 16 branch26 NUPP_HOLE_NEXT 0
-stencil SPANSET.I64.CITED s,r1,r0 falls
-code a80240f908bd4092080d188b171500f900000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 16 branch26 NUPP_HOLE_NEXT 0
-stencil SPANSET.I64.CITED r0,r1,s falls
-code e8be4092a90240f9080d188b091500f900000014
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 16 branch26 NUPP_HOLE_NEXT 0
-]],
-    [[
-stencil SPANSET.F64.CITED generic falls
-code a80240f9a90240f9a20240fd08bd4092080d098b021500fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 4 slot NUPP_HOLE_SLOT_I_B 0
-hole 8 slot NUPP_HOLE_SLOT_F_C 0
-hole 24 branch26 NUPP_HOLE_NEXT 0
-stencil SPANSET.F64.CITED s,s,r0 falls
-code a80240f9a90240f908bd4092080d098b001500fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 4 slot NUPP_HOLE_SLOT_I_B 0
-hole 20 branch26 NUPP_HOLE_NEXT 0
-stencil SPANSET.F64.CITED s,r0,s falls
-code a80240f9a20240fd08bd4092080d178b021500fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 4 slot NUPP_HOLE_SLOT_F_C 0
-hole 20 branch26 NUPP_HOLE_NEXT 0
-stencil SPANSET.F64.CITED s,r0,r0 falls
-code a80240f908bd4092080d178b001500fd00000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 16 branch26 NUPP_HOLE_NEXT 0
-]],
-    [[
-stencil SPANSET.V.CITED generic falls clobbers
-code a80240f901bd4092a80240f9290040393f19007181010054fe0f1ff8d33e40f9a30240f902050091e00316aae40313aa
-code 00000094680640f9fe0741f8a80000b400000014280c088ba90240f9091500f90140601ef80317aaf90317aafa0317aa
-code 00000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 8 slot NUPP_HOLE_SLOT_I_B 0
-hole 32 slot NUPP_HOLE_SLOT_V_C 0
-hole 48 branch26 nupp.runtime.core.guestscope.store 0
-hole 64 branch26 cold3 0
-hole 72 slot NUPP_HOLE_SLOT_V_C 0
-hole 96 branch26 NUPP_HOLE_NEXT 0
-cold cold3
-code e0031faac0035fd6
-stencil SPANSET.V.CITED s,s,r0 falls clobbers
-code a80240f901bd4092a80240f9290040393f19007181010054fe0f1ff8d33e40f902050091e00316aae30317aae40313aa
-code 00000094680640f9fe0741f8880000b400000014280c088b171500f90140601ef80317aaf90317aafa0317aa00000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 8 slot NUPP_HOLE_SLOT_I_B 0
-hole 48 branch26 nupp.runtime.core.guestscope.store 0
-hole 64 branch26 cold3 0
-hole 92 branch26 NUPP_HOLE_NEXT 0
-cold cold3
-code e0031faac0035fd6
-stencil SPANSET.V.CITED s,r0,s falls clobbers
-code a80240f901bd4092280040391f19007181010054fe0f1ff8d33e40f9a30240f9e2060091e00316aae40313aa00000094
-code 680640f9fe0741f8a80000b400000014290c178ba80240f9281500f90140601ef80317aaf90317aafa0317aa00000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 28 slot NUPP_HOLE_SLOT_V_C 0
-hole 44 branch26 nupp.runtime.core.guestscope.store 0
-hole 60 branch26 cold3 0
-hole 68 slot NUPP_HOLE_SLOT_V_C 0
-hole 92 branch26 NUPP_HOLE_NEXT 0
-cold cold3
-code e0031faac0035fd6
-stencil SPANSET.V.CITED s,r0,r1 falls clobbers
-code a80240f901bd4092280040391f19007181010054fe0f1ff8d33e40f9e2060091e00316aae30318aae40313aa00000094
-code 680640f9fe0741f8880000b400000014280c178b181500f90140601ef80317aaf90317aafa0317aa00000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 44 branch26 nupp.runtime.core.guestscope.store 0
-hole 60 branch26 cold3 0
-hole 88 branch26 NUPP_HOLE_NEXT 0
-cold cold3
-code e0031faac0035fd6
-stencil SPANSET.V.CITED s,r1,r0 falls clobbers
-code a80240f901bd4092280040391f19007181010054fe0f1ff8d33e40f902070091e00316aae30317aae40313aa00000094
-code 680640f9fe0741f8880000b400000014280c188b171500f90140601ef80317aaf90317aafa0317aa00000014
-hole 0 slot NUPP_HOLE_SLOT_V_A 0
-hole 44 branch26 nupp.runtime.core.guestscope.store 0
-hole 60 branch26 cold3 0
-hole 88 branch26 NUPP_HOLE_NEXT 0
-cold cold3
-code e0031faac0035fd6
-]],
-    [[
 stencil NEW.FRAME generic clobbers
 code fe0f1ff8d73e40f90800805209008052e103082ae203092ae00316aae30317aa00000094e80640f9280100b5400100b4
 code a00200f9f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014fe0741f800000014
@@ -6299,325 +5494,491 @@ hole 84 branch26 NUPP_HOLE_TARGET 0
 ]],
     [[
 stencil LISTGET.I64 generic
-code a90240f9a80240f92a395092abffefd25f010bebc101005429bd40920c04c0d22a0540f92b0140394a0d5e925f010ceb
-code 6009427ac1000054294540f90a0500d12b0540f95f0d4beb63000054a80200f900000014280140f908796af8a80200f9
-code 00000014
+code a90240f9a80240f92a395092abffefd25f010beb0a0080d20a00a0f20a00c0f20a00e0f24102005429bd40920d04c0d2
+code 2b0540f92c0140396b0d5e927f010deb8009427a41010054ea030a2a294540f90b00b0924a0161d20a010a8b2c0540f9
+code 4a010b8b5f0d4ceb63000054a80200f900000014280140f908796af8a80200f900000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
 hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 76 slot NUPP_HOLE_SLOT_I_A 0
-hole 80 branch26 NUPP_HOLE_NEXT 0
-hole 92 slot NUPP_HOLE_SLOT_I_A 0
-hole 96 branch26 NUPP_HOLE_TARGET 0
+hole 20 mov0 NUPP_HOLE_OPERAND_W 0
+hole 24 mov1 NUPP_HOLE_OPERAND_W 0
+hole 28 mov2 NUPP_HOLE_OPERAND_W 0
+hole 32 mov3 NUPP_HOLE_OPERAND_W 0
+hole 108 slot NUPP_HOLE_SLOT_I_A 0
+hole 112 branch26 NUPP_HOLE_NEXT 0
+hole 124 slot NUPP_HOLE_SLOT_I_A 0
+hole 128 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.I64 r0,s,s
-code a80240f9b70240f909395092aaffefd23f010aeb0100005408bd40920b04c0d2090540f90a014039290d5e923f010beb
-code 4009427a01000054084540f9e90600d10a0540f93f0d4aeb4300005400000014080140f9177969f800000014
+code a80240f9b70240f909395092aaffefd23f010aeb090080d20900a0f20900c0f20900e0f20100005408bd40920c04c0d2
+code 0a0540f90b0140394a0d5e925f010ceb6009427a01000054e903092a084540f90a00b092290161d2e902098b0b0540f9
+code 29010a8b3f0d4beb4300005400000014080140f9177969f800000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
 hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch19 NUPP_HOLE_NEXT 0
-hole 52 branch19 NUPP_HOLE_NEXT 0
-hole 76 branch26 NUPP_HOLE_NEXT 0
-hole 88 branch26 NUPP_HOLE_TARGET 0
+hole 20 mov0 NUPP_HOLE_OPERAND_W 0
+hole 24 mov1 NUPP_HOLE_OPERAND_W 0
+hole 28 mov2 NUPP_HOLE_OPERAND_W 0
+hole 32 mov3 NUPP_HOLE_OPERAND_W 0
+hole 36 branch19 NUPP_HOLE_NEXT 0
+hole 68 branch19 NUPP_HOLE_NEXT 0
+hole 108 branch26 NUPP_HOLE_NEXT 0
+hole 120 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.I64 r0,s,r0
-code a80240f909395092aaffefd23f010aeb0100005408bd40920b04c0d2090540f90a014039290d5e923f010beb4009427a
-code 01000054084540f9e90600d10a0540f93f0d4aeb4300005400000014080140f9177969f800000014
+code a90240f928395092aaffefd21f010aeb080080d20800a0f20800c0f20800e0f20100005429bd40920c04c0d22a0540f9
+code 2b0140394a0d5e925f010ceb6009427a01000054294540f9e803082a0a00b092080161d2ea020a8b2b0540f94801088b
+code 1f0d4beb4300005400000014290140f9377968f800000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 16 branch19 NUPP_HOLE_NEXT 0
-hole 48 branch19 NUPP_HOLE_NEXT 0
-hole 72 branch26 NUPP_HOLE_NEXT 0
-hole 84 branch26 NUPP_HOLE_TARGET 0
+hole 16 mov0 NUPP_HOLE_OPERAND_W 0
+hole 20 mov1 NUPP_HOLE_OPERAND_W 0
+hole 24 mov2 NUPP_HOLE_OPERAND_W 0
+hole 28 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 branch19 NUPP_HOLE_NEXT 0
+hole 64 branch19 NUPP_HOLE_NEXT 0
+hole 104 branch26 NUPP_HOLE_NEXT 0
+hole 116 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.I64 r1,s,s
-code a80240f9b80240f909395092aaffefd23f010aeb0100005408bd40920b04c0d2090540f90a014039290d5e923f010beb
-code 4009427a01000054084540f9090700d10a0540f93f0d4aeb4300005400000014080140f9187969f800000014
+code a80240f9b80240f909395092aaffefd23f010aeb090080d20900a0f20900c0f20900e0f20100005408bd40920c04c0d2
+code 0a0540f90b0140394a0d5e925f010ceb6009427a01000054e903092a084540f90a00b092290161d20903098b0b0540f9
+code 29010a8b3f0d4beb4300005400000014080140f9187969f800000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
 hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch19 NUPP_HOLE_NEXT 0
-hole 52 branch19 NUPP_HOLE_NEXT 0
-hole 76 branch26 NUPP_HOLE_NEXT 0
-hole 88 branch26 NUPP_HOLE_TARGET 0
+hole 20 mov0 NUPP_HOLE_OPERAND_W 0
+hole 24 mov1 NUPP_HOLE_OPERAND_W 0
+hole 28 mov2 NUPP_HOLE_OPERAND_W 0
+hole 32 mov3 NUPP_HOLE_OPERAND_W 0
+hole 36 branch19 NUPP_HOLE_NEXT 0
+hole 68 branch19 NUPP_HOLE_NEXT 0
+hole 108 branch26 NUPP_HOLE_NEXT 0
+hole 120 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.I64 r0,r1,r0
-code 083b5092a9ffefd21f0109eb0100005408bf40920b04c0d2090540f90a014039290d5e923f010beb4009427a01000054
-code 084540f9e90600d10a0540f93f0d4aeb4300005400000014080140f9177969f800000014
-hole 12 branch19 NUPP_HOLE_NEXT 0
-hole 44 branch19 NUPP_HOLE_NEXT 0
-hole 68 branch26 NUPP_HOLE_NEXT 0
-hole 80 branch26 NUPP_HOLE_TARGET 0
+code 083b5092a9ffefd21f0109eb080080d20800a0f20800c0f20800e0f20100005409bf40920c04c0d22a0540f92b014039
+code 4a0d5e925f010ceb6009427a01000054294540f9e803082a0a00b092080161d2ea020a8b2b0540f94801088b1f0d4beb
+code 4300005400000014290140f9377968f800000014
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 28 branch19 NUPP_HOLE_NEXT 0
+hole 60 branch19 NUPP_HOLE_NEXT 0
+hole 100 branch26 NUPP_HOLE_NEXT 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.I64 r1,r0,r1
-code e83a5092a9ffefd21f0109eb01000054e8be40920b04c0d2090540f90a014039290d5e923f010beb4009427a01000054
-code 084540f9090700d10a0540f93f0d4aeb4300005400000014080140f9187969f800000014
-hole 12 branch19 NUPP_HOLE_NEXT 0
-hole 44 branch19 NUPP_HOLE_NEXT 0
-hole 68 branch26 NUPP_HOLE_NEXT 0
-hole 80 branch26 NUPP_HOLE_TARGET 0
+code e83a5092a9ffefd21f0109eb080080d20800a0f20800c0f20800e0f201000054e9be40920c04c0d22a0540f92b014039
+code 4a0d5e925f010ceb6009427a01000054294540f9e803082a0a00b092080161d20a030a8b2b0540f94801088b1f0d4beb
+code 4300005400000014290140f9387968f800000014
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 28 branch19 NUPP_HOLE_NEXT 0
+hole 60 branch19 NUPP_HOLE_NEXT 0
+hole 100 branch26 NUPP_HOLE_NEXT 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.I64 r0,s,k
-code a80240f9090080520900a0720a395092abffefd2377d40935f010beb0100005408bd40920b04c0d2090540f90a014039
-code 290d5e923f010beb4009427a01000054084540f9e90600d10a0540f93f0d4aeb4300005400000014080140f9177969f8
-code 00000014
+code a80240f9090080520900a0720a395092abffefd2377d4093090080d20900a0f20900c0f20900e0f25f010beb01000054
+code 08bd40920c04c0d20a0540f90b0140394a0d5e925f010ceb6009427a01000054e903092a084540f90a00b092290161d2
+code e902098b0b0540f929010a8b3f0d4beb4300005400000014080140f9177969f800000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
 hole 4 mov0 NUPP_HOLE_CONSTANT_C 0
 hole 8 mov1 NUPP_HOLE_CONSTANT_C 0
-hole 28 branch19 NUPP_HOLE_NEXT 0
-hole 60 branch19 NUPP_HOLE_NEXT 0
-hole 84 branch26 NUPP_HOLE_NEXT 0
-hole 96 branch26 NUPP_HOLE_TARGET 0
+hole 24 mov0 NUPP_HOLE_OPERAND_W 0
+hole 28 mov1 NUPP_HOLE_OPERAND_W 0
+hole 32 mov2 NUPP_HOLE_OPERAND_W 0
+hole 36 mov3 NUPP_HOLE_OPERAND_W 0
+hole 44 branch19 NUPP_HOLE_NEXT 0
+hole 76 branch19 NUPP_HOLE_NEXT 0
+hole 116 branch26 NUPP_HOLE_NEXT 0
+hole 128 branch26 NUPP_HOLE_TARGET 0
 ]],
     [[
 stencil LISTGET.F64 generic
-code a90240f9a80240f92a395092abffefd25f010bebc101005429bd40920c05c0d22a0540f92b0140394a0d5e925f010ceb
-code 6009427ac1000054294540f9080500d12a0540f91f0d4aeb8300005402e4002fa20200fd00000014290140f9227968fc
-code a20200fd00000014
+code a90240f9a80240f92a395092abffefd25f010beb0a0080d20a00a0f20a00c0f20a00e0f24102005429bd40920d05c0d2
+code 2b0540f92c0140396b0d5e927f010deb8009427a41010054ea030a2a294540f94a0161d208010a8b0a00b0922b0540f9
+code 08010a8b1f0d4beb8300005402e4002fa20200fd00000014290140f9227968fca20200fd00000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
 hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 80 slot NUPP_HOLE_SLOT_F_A 0
-hole 84 branch26 NUPP_HOLE_NEXT 0
-hole 96 slot NUPP_HOLE_SLOT_F_A 0
-hole 100 branch26 NUPP_HOLE_TARGET 0
+hole 20 mov0 NUPP_HOLE_OPERAND_W 0
+hole 24 mov1 NUPP_HOLE_OPERAND_W 0
+hole 28 mov2 NUPP_HOLE_OPERAND_W 0
+hole 32 mov3 NUPP_HOLE_OPERAND_W 0
+hole 112 slot NUPP_HOLE_SLOT_F_A 0
+hole 116 branch26 NUPP_HOLE_NEXT 0
+hole 128 slot NUPP_HOLE_SLOT_F_A 0
+hole 132 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.F64 r0,s,s
-code a90240f9a80240f92a395092abffefd25f010bebc101005429bd40920c05c0d22a0540f92b0140394a0d5e925f010ceb
-code 6009427ac1000054294540f9080500d12a0540f91f0d4aeb6300005400e4002f00000014290140f9207968fc00000014
+code a90240f9a80240f92a395092abffefd25f010beb0a0080d20a00a0f20a00c0f20a00e0f24102005429bd40920d05c0d2
+code 2b0540f92c0140396b0d5e927f010deb8009427a41010054ea030a2a294540f94a0161d208010a8b0a00b0922b0540f9
+code 08010a8b1f0d4beb6300005400e4002f00000014290140f9207968fc00000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
 hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 80 branch26 NUPP_HOLE_NEXT 0
-hole 92 branch26 NUPP_HOLE_TARGET 0
+hole 20 mov0 NUPP_HOLE_OPERAND_W 0
+hole 24 mov1 NUPP_HOLE_OPERAND_W 0
+hole 28 mov2 NUPP_HOLE_OPERAND_W 0
+hole 32 mov3 NUPP_HOLE_OPERAND_W 0
+hole 112 branch26 NUPP_HOLE_NEXT 0
+hole 124 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.F64 r0,s,r0
-code a80240f909395092aaffefd23f010aebc101005408bd40920b05c0d2090540f90a014039290d5e923f010beb4009427a
-code c1000054084540f9e90600d10a0540f93f0d4aeb6300005400e4002f00000014080140f9007969fc00000014
+code a90240f928395092aaffefd21f010aeb080080d20800a0f20800c0f20800e0f24102005429bd40920c05c0d22a0540f9
+code 2b0140394a0d5e925f010ceb6009427a41010054294540f9e803082a0a00b092080161d2ea020a8b2b0540f94801088b
+code 1f0d4beb6300005400e4002f00000014290140f9207968fc00000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 76 branch26 NUPP_HOLE_NEXT 0
-hole 88 branch26 NUPP_HOLE_TARGET 0
+hole 16 mov0 NUPP_HOLE_OPERAND_W 0
+hole 20 mov1 NUPP_HOLE_OPERAND_W 0
+hole 24 mov2 NUPP_HOLE_OPERAND_W 0
+hole 28 mov3 NUPP_HOLE_OPERAND_W 0
+hole 108 branch26 NUPP_HOLE_NEXT 0
+hole 120 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.F64 r1,s,s
-code a90240f9a80240f92a395092abffefd25f010bebc101005429bd40920c05c0d22a0540f92b0140394a0d5e925f010ceb
-code 6009427ac1000054294540f9080500d12a0540f91f0d4aeb6300005401e4002f00000014290140f9217968fc00000014
+code a90240f9a80240f92a395092abffefd25f010beb0a0080d20a00a0f20a00c0f20a00e0f24102005429bd40920d05c0d2
+code 2b0540f92c0140396b0d5e927f010deb8009427a41010054ea030a2a294540f94a0161d208010a8b0a00b0922b0540f9
+code 08010a8b1f0d4beb6300005401e4002f00000014290140f9217968fc00000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
 hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 80 branch26 NUPP_HOLE_NEXT 0
-hole 92 branch26 NUPP_HOLE_TARGET 0
+hole 20 mov0 NUPP_HOLE_OPERAND_W 0
+hole 24 mov1 NUPP_HOLE_OPERAND_W 0
+hole 28 mov2 NUPP_HOLE_OPERAND_W 0
+hole 32 mov3 NUPP_HOLE_OPERAND_W 0
+hole 112 branch26 NUPP_HOLE_NEXT 0
+hole 124 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.F64 r1,s,r0
-code a80240f909395092aaffefd23f010aebc101005408bd40920b05c0d2090540f90a014039290d5e923f010beb4009427a
-code c1000054084540f9e90600d10a0540f93f0d4aeb6300005401e4002f00000014080140f9017969fc00000014
+code a90240f928395092aaffefd21f010aeb080080d20800a0f20800c0f20800e0f24102005429bd40920c05c0d22a0540f9
+code 2b0140394a0d5e925f010ceb6009427a41010054294540f9e803082a0a00b092080161d2ea020a8b2b0540f94801088b
+code 1f0d4beb6300005401e4002f00000014290140f9217968fc00000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
-hole 76 branch26 NUPP_HOLE_NEXT 0
-hole 88 branch26 NUPP_HOLE_TARGET 0
+hole 16 mov0 NUPP_HOLE_OPERAND_W 0
+hole 20 mov1 NUPP_HOLE_OPERAND_W 0
+hole 24 mov2 NUPP_HOLE_OPERAND_W 0
+hole 28 mov3 NUPP_HOLE_OPERAND_W 0
+hole 108 branch26 NUPP_HOLE_NEXT 0
+hole 120 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.F64 r0,r1,r0
-code 083b5092a9ffefd21f0109ebc101005408bf40920b05c0d2090540f90a014039290d5e923f010beb4009427ac1000054
-code 084540f9e90600d10a0540f93f0d4aeb6300005400e4002f00000014080140f9007969fc00000014
-hole 72 branch26 NUPP_HOLE_NEXT 0
-hole 84 branch26 NUPP_HOLE_TARGET 0
+code 083b5092a9ffefd21f0109eb080080d20800a0f20800c0f20800e0f24102005409bf40920c05c0d22a0540f92b014039
+code 4a0d5e925f010ceb6009427a41010054294540f9e803082a0a00b092080161d2ea020a8b2b0540f94801088b1f0d4beb
+code 6300005400e4002f00000014290140f9207968fc00000014
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 104 branch26 NUPP_HOLE_NEXT 0
+hole 116 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.F64 r0,s,k
-code a90240f928395092aaffefd21f010aeb080080520800a072e101005429bd40920c05c0d22a0540f92b0140394a0d5e92
-code 5f010ceb6009427ae1000054294540f9087d40932a0540f9080500d11f0d4aeb6300005400e4002f00000014290140f9
-code 207968fc00000014
+code a90240f928395092aaffefd21f010aeb080080520800a0720a0080d20a00a0f20a00c0f20a00e0f24102005429bd4092
+code 0d05c0d22b0540f92c0140396b0d5e927f010deb8009427a41010054ea030a2a294540f94a0161d248c1288b0a00b092
+code 2b0540f908010a8b1f0d4beb6300005400e4002f00000014290140f9207968fc00000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
 hole 16 mov0 NUPP_HOLE_CONSTANT_C 0
 hole 20 mov1 NUPP_HOLE_CONSTANT_C 0
-hole 88 branch26 NUPP_HOLE_NEXT 0
-hole 100 branch26 NUPP_HOLE_TARGET 0
+hole 24 mov0 NUPP_HOLE_OPERAND_W 0
+hole 28 mov1 NUPP_HOLE_OPERAND_W 0
+hole 32 mov2 NUPP_HOLE_OPERAND_W 0
+hole 36 mov3 NUPP_HOLE_OPERAND_W 0
+hole 116 branch26 NUPP_HOLE_NEXT 0
+hole 128 branch26 NUPP_HOLE_TARGET 0
 ]],
     [[
 stencil LISTGET.V generic
-code a80240f9a90240f90a395092abffefd25f010beb210200540abd40924b0140394c0540f98c0d5e927f090071800940fa
-code 410100544b0d40f9290500d13f010bebc20000544a0940f9497969f82affefd23f010aeb61000054a80200f900000014
-code a90200f900000014
+code a80240f9aa0240f909395092abffefd23f010beb0b0080d20b00a0f20b00c0f20b00e0f2a102005409bd40922c014039
+code 2d0540f9ad0d5e929f090071a00940fac1010054eb030b2a2c0d40f96b0161d24a010b8b0b00b0924a010b8b5f010ceb
+code c2000054290940f929796af82affefd23f010aeb61000054a80200f900000014a90200f900000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
 hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 88 slot NUPP_HOLE_SLOT_V_A 0
-hole 92 branch26 NUPP_HOLE_NEXT 0
-hole 96 slot NUPP_HOLE_SLOT_V_A 0
-hole 100 branch26 NUPP_HOLE_TARGET 0
+hole 20 mov0 NUPP_HOLE_OPERAND_W 0
+hole 24 mov1 NUPP_HOLE_OPERAND_W 0
+hole 28 mov2 NUPP_HOLE_OPERAND_W 0
+hole 32 mov3 NUPP_HOLE_OPERAND_W 0
+hole 120 slot NUPP_HOLE_SLOT_V_A 0
+hole 124 branch26 NUPP_HOLE_NEXT 0
+hole 128 slot NUPP_HOLE_SLOT_V_A 0
+hole 132 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.V r0,s,s
-code b70240f9a80240f9e93a5092aaffefd23f010aeb01000054e9be40922a0140392b0540f96b0d5e925f090071600940fa
-code 010000542a0d40f9080500d11f010aeb02000054290940f9287968f829ffefd21f0109eb4100005400000014f70308aa
-code 00000014
+code b70240f9a90240f9e83a5092aaffefd21f010aeb0a0080d20a00a0f20a00c0f20a00e0f201000054e8be40920b014039
+code 0c0540f98c0d5e927f090071800940fa01000054ea030a2a0b0d40f94a0161d229010a8b0a00b09229010a8b3f010beb
+code 02000054080940f9087969f829ffefd21f0109eb4100005400000014f70308aa00000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
 hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch19 NUPP_HOLE_NEXT 0
-hole 48 branch19 NUPP_HOLE_NEXT 0
+hole 20 mov0 NUPP_HOLE_OPERAND_W 0
+hole 24 mov1 NUPP_HOLE_OPERAND_W 0
+hole 28 mov2 NUPP_HOLE_OPERAND_W 0
+hole 32 mov3 NUPP_HOLE_OPERAND_W 0
+hole 36 branch19 NUPP_HOLE_NEXT 0
 hole 64 branch19 NUPP_HOLE_NEXT 0
-hole 88 branch26 NUPP_HOLE_NEXT 0
-hole 96 branch26 NUPP_HOLE_TARGET 0
+hole 96 branch19 NUPP_HOLE_NEXT 0
+hole 120 branch26 NUPP_HOLE_NEXT 0
+hole 128 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.V r0,s,r0
-code e80317aab70240f9e93a5092aaffefd23f010aeb01000054e9be40922a0140392b0540f96b0d5e925f090071600940fa
-code 010000542a0d40f9080500d11f010aeb02000054290940f9287968f829ffefd21f0109eb4100005400000014f70308aa
-code 00000014
+code e80317aab70240f9e93a5092aaffefd23f010aeb0a0080d20a00a0f20a00c0f20a00e0f201000054e9be40922b014039
+code 2c0540f98c0d5e927f090071800940fa01000054ea030a2a0b00b0924a0161d208010b8b2b0d40f908010a8b1f010beb
+code 02000054290940f9287968f829ffefd21f0109eb4100005400000014f70308aa00000014
 hole 4 slot NUPP_HOLE_SLOT_V_B 0
-hole 20 branch19 NUPP_HOLE_NEXT 0
-hole 48 branch19 NUPP_HOLE_NEXT 0
+hole 20 mov0 NUPP_HOLE_OPERAND_W 0
+hole 24 mov1 NUPP_HOLE_OPERAND_W 0
+hole 28 mov2 NUPP_HOLE_OPERAND_W 0
+hole 32 mov3 NUPP_HOLE_OPERAND_W 0
+hole 36 branch19 NUPP_HOLE_NEXT 0
 hole 64 branch19 NUPP_HOLE_NEXT 0
-hole 88 branch26 NUPP_HOLE_NEXT 0
-hole 96 branch26 NUPP_HOLE_TARGET 0
+hole 96 branch19 NUPP_HOLE_NEXT 0
+hole 120 branch26 NUPP_HOLE_NEXT 0
+hole 128 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.V r1,s,s
-code b80240f9a80240f9093b5092aaffefd23f010aeb0100005409bf40922a0140392b0540f96b0d5e925f090071600940fa
-code 010000542a0d40f9080500d11f010aeb02000054290940f9287968f829ffefd21f0109eb4100005400000014f80308aa
-code 00000014
+code b80240f9a90240f9083b5092aaffefd21f010aeb0a0080d20a00a0f20a00c0f20a00e0f20100005408bf40920b014039
+code 0c0540f98c0d5e927f090071800940fa01000054ea030a2a0b0d40f94a0161d229010a8b0a00b09229010a8b3f010beb
+code 02000054080940f9087969f829ffefd21f0109eb4100005400000014f80308aa00000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
 hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 20 branch19 NUPP_HOLE_NEXT 0
-hole 48 branch19 NUPP_HOLE_NEXT 0
+hole 20 mov0 NUPP_HOLE_OPERAND_W 0
+hole 24 mov1 NUPP_HOLE_OPERAND_W 0
+hole 28 mov2 NUPP_HOLE_OPERAND_W 0
+hole 32 mov3 NUPP_HOLE_OPERAND_W 0
+hole 36 branch19 NUPP_HOLE_NEXT 0
 hole 64 branch19 NUPP_HOLE_NEXT 0
-hole 88 branch26 NUPP_HOLE_NEXT 0
-hole 96 branch26 NUPP_HOLE_TARGET 0
+hole 96 branch19 NUPP_HOLE_NEXT 0
+hole 120 branch26 NUPP_HOLE_NEXT 0
+hole 128 branch26 NUPP_HOLE_TARGET 0
 stencil LISTGET.V r0,r1,r0 falls
-code 083b5092a9ffefd21f0109eb2102005408bf4092090140393f090071a1010054090540f9290d5e92490100b50a0d40f9
-code e90600d13f010aebc2000054080940f9177969f828ffefd2ff0208eb01000054f70318aa00000014
-hole 76 branch19 NUPP_HOLE_TARGET 0
-hole 84 branch26 NUPP_HOLE_NEXT 0
+code 083b5092a9ffefd21f0109eb090080d20900a0f20900c0f20900e0f2a102005408bf40920a0140395f09007121020054
+code 0a0540f94a0d5e92ca0100b5e903092a0a00b0920b0d40f9290161d2ea020a8b4901098b3f010bebc2000054080940f9
+code 177969f828ffefd2ff0208eb01000054f70318aa00000014
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 108 branch19 NUPP_HOLE_TARGET 0
+hole 116 branch26 NUPP_HOLE_NEXT 0
 stencil LISTGET.V r1,r0,r1 falls
-code e83a5092a9ffefd21f0109eb21020054e8be4092090140393f090071a1010054090540f9290d5e92490100b50a0d40f9
-code 090700d13f010aebc2000054080940f9187969f828ffefd21f0308eb01000054f80317aa00000014
-hole 76 branch19 NUPP_HOLE_TARGET 0
-hole 84 branch26 NUPP_HOLE_NEXT 0
+code e83a5092a9ffefd21f0109eb090080d20900a0f20900c0f20900e0f2a1020054e8be40920a0140395f09007121020054
+code 0a0540f94a0d5e92ca0100b5e903092a0a00b0920b0d40f9290161d20a030a8b4901098b3f010bebc2000054080940f9
+code 187969f828ffefd21f0308eb01000054f80317aa00000014
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 108 branch19 NUPP_HOLE_TARGET 0
+hole 116 branch26 NUPP_HOLE_NEXT 0
 stencil LISTGET.V r0,s,k
-code b70240f9e83a5092a9ffefd21f0109eb090080520900a07201000054e8be40920a0140390b0540f96b0d5e925f090071
-code 600940fa01000054297d40930a0d40f9290500d13f010aeb02000054080940f9087969f829ffefd21f0109eb41000054
-code 00000014f70308aa00000014
+code b70240f9e83a5092a9ffefd21f0109eb090080520900a0720a0080d20a00a0f20a00c0f20a00e0f201000054e8be4092
+code 0b0140390c0540f98c0d5e927f090071800940fa01000054ea030a2a0b0d40f94a0161d249c1298b0a00b09229010a8b
+code 3f010beb02000054080940f9087969f829ffefd21f0109eb4100005400000014f70308aa00000014
 hole 0 slot NUPP_HOLE_SLOT_V_B 0
 hole 16 mov0 NUPP_HOLE_CONSTANT_C 0
 hole 20 mov1 NUPP_HOLE_CONSTANT_C 0
-hole 24 branch19 NUPP_HOLE_NEXT 0
-hole 52 branch19 NUPP_HOLE_NEXT 0
-hole 72 branch19 NUPP_HOLE_NEXT 0
-hole 96 branch26 NUPP_HOLE_NEXT 0
-hole 104 branch26 NUPP_HOLE_TARGET 0
+hole 24 mov0 NUPP_HOLE_OPERAND_W 0
+hole 28 mov1 NUPP_HOLE_OPERAND_W 0
+hole 32 mov2 NUPP_HOLE_OPERAND_W 0
+hole 36 mov3 NUPP_HOLE_OPERAND_W 0
+hole 40 branch19 NUPP_HOLE_NEXT 0
+hole 68 branch19 NUPP_HOLE_NEXT 0
+hole 100 branch19 NUPP_HOLE_NEXT 0
+hole 124 branch26 NUPP_HOLE_NEXT 0
+hole 132 branch26 NUPP_HOLE_TARGET 0
 ]],
     [[
 stencil LISTSET.I64 generic clobbers
-code fe0f1ff8a10240f9a30240f9a40240f9e00316aa0201805200000094e0000037f80317aaf90317aafa0317aa0140601e
-code fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
-hole 4 slot NUPP_HOLE_SLOT_V_A 0
-hole 8 slot NUPP_HOLE_SLOT_I_B 0
-hole 12 slot NUPP_HOLE_SLOT_I_C 0
-hole 24 branch26 nupp.runtime.core.guestindex.storeWord 0
-hole 52 branch26 NUPP_HOLE_NEXT 0
-hole 76 branch26 NUPP_HOLE_TARGET 0
+code fe0f1ff8090080d20900a0f20900c0f20900e0f22afd58d3a10240f9a80240f9a40240f903c1298b487d7892e00316aa
+code 02017db200000094e0000037f80317aaf90317aafa0317aa0140601efe0741f800000014f80317aaf90317aafa0317aa
+code 0140601efe0741f800000014
+hole 4 mov0 NUPP_HOLE_OPERAND_W 0
+hole 8 mov1 NUPP_HOLE_OPERAND_W 0
+hole 12 mov2 NUPP_HOLE_OPERAND_W 0
+hole 16 mov3 NUPP_HOLE_OPERAND_W 0
+hole 24 slot NUPP_HOLE_SLOT_V_A 0
+hole 28 slot NUPP_HOLE_SLOT_I_B 0
+hole 32 slot NUPP_HOLE_SLOT_I_C 0
+hole 52 branch26 nupp.runtime.core.guestindex.storeWord 0
+hole 80 branch26 NUPP_HOLE_NEXT 0
+hole 104 branch26 NUPP_HOLE_TARGET 0
 stencil LISTSET.I64 s,s,r0 clobbers
-code fe0f1ff8a10240f9a30240f9e40317aae00316aa0201805200000094e0000037f80317aaf90317aafa0317aa0140601e
-code fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
-hole 4 slot NUPP_HOLE_SLOT_V_A 0
-hole 8 slot NUPP_HOLE_SLOT_I_B 0
-hole 24 branch26 nupp.runtime.core.guestindex.storeWord 0
-hole 52 branch26 NUPP_HOLE_NEXT 0
-hole 76 branch26 NUPP_HOLE_TARGET 0
+code fe0f1ff8090080d20900a0f20900c0f20900e0f22afd58d3a10240f9a80240f903c1298be40317aa487d7892e00316aa
+code 02017db200000094e0000037f80317aaf90317aafa0317aa0140601efe0741f800000014f80317aaf90317aafa0317aa
+code 0140601efe0741f800000014
+hole 4 mov0 NUPP_HOLE_OPERAND_W 0
+hole 8 mov1 NUPP_HOLE_OPERAND_W 0
+hole 12 mov2 NUPP_HOLE_OPERAND_W 0
+hole 16 mov3 NUPP_HOLE_OPERAND_W 0
+hole 24 slot NUPP_HOLE_SLOT_V_A 0
+hole 28 slot NUPP_HOLE_SLOT_I_B 0
+hole 52 branch26 nupp.runtime.core.guestindex.storeWord 0
+hole 80 branch26 NUPP_HOLE_NEXT 0
+hole 104 branch26 NUPP_HOLE_TARGET 0
 stencil LISTSET.I64 s,r0,s clobbers
-code fe0f1ff8a10240f9a40240f9e30317aae00316aa0201805200000094e0000037f80317aaf90317aafa0317aa0140601e
-code fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
-hole 4 slot NUPP_HOLE_SLOT_V_A 0
-hole 8 slot NUPP_HOLE_SLOT_I_C 0
-hole 24 branch26 nupp.runtime.core.guestindex.storeWord 0
-hole 52 branch26 NUPP_HOLE_NEXT 0
-hole 76 branch26 NUPP_HOLE_TARGET 0
+code fe0f1ff8080080d20800a0f20800c0f20800e0f209fd58d3ea8361b2e803082aa10240f9a40240f9297d7892080161d2
+code ea020a8b22017db24301088be00316aa00000094e0000037f80317aaf90317aafa0317aa0140601efe0741f800000014
+code f80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 4 mov0 NUPP_HOLE_OPERAND_W 0
+hole 8 mov1 NUPP_HOLE_OPERAND_W 0
+hole 12 mov2 NUPP_HOLE_OPERAND_W 0
+hole 16 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 slot NUPP_HOLE_SLOT_V_A 0
+hole 36 slot NUPP_HOLE_SLOT_I_C 0
+hole 64 branch26 nupp.runtime.core.guestindex.storeWord 0
+hole 92 branch26 NUPP_HOLE_NEXT 0
+hole 116 branch26 NUPP_HOLE_TARGET 0
 stencil LISTSET.I64 s,r0,r1 clobbers
-code fe0f1ff8a10240f9e40318aae30317aae00316aa0201805200000094e0000037f80317aaf90317aafa0317aa0140601e
-code fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
-hole 4 slot NUPP_HOLE_SLOT_V_A 0
-hole 24 branch26 nupp.runtime.core.guestindex.storeWord 0
-hole 52 branch26 NUPP_HOLE_NEXT 0
-hole 76 branch26 NUPP_HOLE_TARGET 0
+code fe0f1ff8080080d20800a0f20800c0f20800e0f209fd58d3ea8361b2e803082aa10240f9ea020a8b297d7892080161d2
+code e40318aa22017db24301088be00316aa00000094e0000037f80317aaf90317aafa0317aa0140601efe0741f800000014
+code f80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 4 mov0 NUPP_HOLE_OPERAND_W 0
+hole 8 mov1 NUPP_HOLE_OPERAND_W 0
+hole 12 mov2 NUPP_HOLE_OPERAND_W 0
+hole 16 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 slot NUPP_HOLE_SLOT_V_A 0
+hole 64 branch26 nupp.runtime.core.guestindex.storeWord 0
+hole 92 branch26 NUPP_HOLE_NEXT 0
+hole 116 branch26 NUPP_HOLE_TARGET 0
 stencil LISTSET.I64 s,r1,r0 clobbers
-code fe0f1ff8a10240f9e30318aae40317aae00316aa0201805200000094e0000037f80317aaf90317aafa0317aa0140601e
-code fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
-hole 4 slot NUPP_HOLE_SLOT_V_A 0
-hole 24 branch26 nupp.runtime.core.guestindex.storeWord 0
-hole 52 branch26 NUPP_HOLE_NEXT 0
-hole 76 branch26 NUPP_HOLE_TARGET 0
+code fe0f1ff8080080d20800a0f20800c0f20800e0f209fd58d3ea8361b2e803082aa10240f90a030a8b297d7892080161d2
+code e40317aa22017db24301088be00316aa00000094e0000037f80317aaf90317aafa0317aa0140601efe0741f800000014
+code f80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 4 mov0 NUPP_HOLE_OPERAND_W 0
+hole 8 mov1 NUPP_HOLE_OPERAND_W 0
+hole 12 mov2 NUPP_HOLE_OPERAND_W 0
+hole 16 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 slot NUPP_HOLE_SLOT_V_A 0
+hole 64 branch26 nupp.runtime.core.guestindex.storeWord 0
+hole 92 branch26 NUPP_HOLE_NEXT 0
+hole 116 branch26 NUPP_HOLE_TARGET 0
 stencil LISTSET.I64 r0,r1,s clobbers
-code fe0f1ff8a40240f9e30318aae10317aae00316aa0201805200000094e0000037f80317aaf90317aafa0317aa0140601e
-code fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
-hole 4 slot NUPP_HOLE_SLOT_I_C 0
-hole 24 branch26 nupp.runtime.core.guestindex.storeWord 0
-hole 52 branch26 NUPP_HOLE_NEXT 0
-hole 76 branch26 NUPP_HOLE_TARGET 0
+code fe0f1ff8080080d20800a0f20800c0f20800e0f209fd58d3ea8361b2e803082aa40240f90a030a8b297d7892080161d2
+code e10317aa22017db24301088be00316aa00000094e0000037f80317aaf90317aafa0317aa0140601efe0741f800000014
+code f80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 4 mov0 NUPP_HOLE_OPERAND_W 0
+hole 8 mov1 NUPP_HOLE_OPERAND_W 0
+hole 12 mov2 NUPP_HOLE_OPERAND_W 0
+hole 16 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 slot NUPP_HOLE_SLOT_I_C 0
+hole 64 branch26 nupp.runtime.core.guestindex.storeWord 0
+hole 92 branch26 NUPP_HOLE_NEXT 0
+hole 116 branch26 NUPP_HOLE_TARGET 0
 ]],
     [[
 stencil LISTSET.F64 generic clobbers
-code fe0f1ff8a00240fd0800669e09ffefd2a10240f9a30240f9e00316aa420180523f0128ea2401889a00000094e0000037
-code f80317aaf90317aafa0317aa0140601efe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
+code fe0f1ff8a00240fd0b00669e080080d20800a0f20800c0f20800e0f20afd60d30cffefd24d018052a10240f9a90240f9
+code 23c1288b9f012beaa2210aaae00316aa84018b9a00000094e0000037f80317aaf90317aafa0317aa0140601efe0741f8
+code 00000014f80317aaf90317aafa0317aa0140601efe0741f800000014
 hole 4 slot NUPP_HOLE_SLOT_F_C 0
-hole 16 slot NUPP_HOLE_SLOT_V_A 0
-hole 20 slot NUPP_HOLE_SLOT_I_B 0
-hole 40 branch26 nupp.runtime.core.guestindex.storeWord 0
-hole 68 branch26 NUPP_HOLE_NEXT 0
-hole 92 branch26 NUPP_HOLE_TARGET 0
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 40 slot NUPP_HOLE_SLOT_V_A 0
+hole 44 slot NUPP_HOLE_SLOT_I_B 0
+hole 68 branch26 nupp.runtime.core.guestindex.storeWord 0
+hole 96 branch26 NUPP_HOLE_NEXT 0
+hole 120 branch26 NUPP_HOLE_TARGET 0
 stencil LISTSET.F64 s,s,r0 clobbers
-code fe0f1ff80800669e09ffefd2a10240f9a30240f9e00316aa420180523f0128ea2401889a00000094e0000037f80317aa
-code f90317aafa0317aa0140601efe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
-hole 12 slot NUPP_HOLE_SLOT_V_A 0
-hole 16 slot NUPP_HOLE_SLOT_I_B 0
-hole 36 branch26 nupp.runtime.core.guestindex.storeWord 0
-hole 64 branch26 NUPP_HOLE_NEXT 0
-hole 88 branch26 NUPP_HOLE_TARGET 0
+code fe0f1ff80b00669e080080d20800a0f20800c0f20800e0f20afd60d30cffefd24d018052a10240f9a90240f9a2210aaa
+code 23c1288b9f012beae00316aa84018b9a00000094e0000037f80317aaf90317aafa0317aa0140601efe0741f800000014
+code f80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 8 mov0 NUPP_HOLE_OPERAND_W 0
+hole 12 mov1 NUPP_HOLE_OPERAND_W 0
+hole 16 mov2 NUPP_HOLE_OPERAND_W 0
+hole 20 mov3 NUPP_HOLE_OPERAND_W 0
+hole 36 slot NUPP_HOLE_SLOT_V_A 0
+hole 40 slot NUPP_HOLE_SLOT_I_B 0
+hole 64 branch26 nupp.runtime.core.guestindex.storeWord 0
+hole 92 branch26 NUPP_HOLE_NEXT 0
+hole 116 branch26 NUPP_HOLE_TARGET 0
 stencil LISTSET.F64 s,r0,s clobbers
-code fe0f1ff8a00240fd0800669e09ffefd2a10240f9e30317aae00316aa420180523f0128ea2401889a00000094e0000037
-code f80317aaf90317aafa0317aa0140601efe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
+code fe0f1ff8a00240fd0b00669e080080d20800a0f20800c0f20800e0f20afd60d309ffefd24c018052e803082aa10240f9
+code e00316aa3f012bea82210aaaea8361b224018b9a080161d2e9020a8b2301088b00000094e0000037f80317aaf90317aa
+code fa0317aa0140601efe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
 hole 4 slot NUPP_HOLE_SLOT_F_C 0
-hole 16 slot NUPP_HOLE_SLOT_V_A 0
-hole 40 branch26 nupp.runtime.core.guestindex.storeWord 0
-hole 68 branch26 NUPP_HOLE_NEXT 0
-hole 92 branch26 NUPP_HOLE_TARGET 0
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 44 slot NUPP_HOLE_SLOT_V_A 0
+hole 80 branch26 nupp.runtime.core.guestindex.storeWord 0
+hole 108 branch26 NUPP_HOLE_NEXT 0
+hole 132 branch26 NUPP_HOLE_TARGET 0
 stencil LISTSET.F64 s,r0,r0 clobbers
-code fe0f1ff80800669e09ffefd2a10240f9e30317aae00316aa420180523f0128ea2401889a00000094e0000037f80317aa
-code f90317aafa0317aa0140601efe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
-hole 12 slot NUPP_HOLE_SLOT_V_A 0
-hole 36 branch26 nupp.runtime.core.guestindex.storeWord 0
-hole 64 branch26 NUPP_HOLE_NEXT 0
-hole 88 branch26 NUPP_HOLE_TARGET 0
+code fe0f1ff80900669e080080d20800a0f20800c0f20800e0f20bfd60d30affefd24c018052e803082a82210baaeb8361b2
+code a10240f95f0129ea080161d2e00316aa4401899ae9020b8b2301088b00000094e0000037f80317aaf90317aafa0317aa
+code 0140601efe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 8 mov0 NUPP_HOLE_OPERAND_W 0
+hole 12 mov1 NUPP_HOLE_OPERAND_W 0
+hole 16 mov2 NUPP_HOLE_OPERAND_W 0
+hole 20 mov3 NUPP_HOLE_OPERAND_W 0
+hole 48 slot NUPP_HOLE_SLOT_V_A 0
+hole 76 branch26 nupp.runtime.core.guestindex.storeWord 0
+hole 104 branch26 NUPP_HOLE_NEXT 0
+hole 128 branch26 NUPP_HOLE_TARGET 0
 ]],
     [[
 stencil LISTSET.V generic clobbers
-code fe0f1ff8d33e40f9a10240f9a20240f9a30240f9e00316aae40313aa00000094680640f9080100b520010037f80317aa
-code f90317aafa0317aa0140601efe0741f800000014fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f8
-code 00000014
-hole 8 slot NUPP_HOLE_SLOT_V_A 0
-hole 12 slot NUPP_HOLE_SLOT_I_B 0
-hole 16 slot NUPP_HOLE_SLOT_V_C 0
-hole 28 branch26 nupp.runtime.core.guestindex.storeElement 0
-hole 64 branch26 NUPP_HOLE_NEXT 0
-hole 72 branch26 cold2 0
-hole 96 branch26 NUPP_HOLE_TARGET 0
+code fe0f1ff8090080d20900a0f20900c0f20900e0f2d33e40f9a10240f9e903092aa80240f9a30240f9290161d2e00316aa
+code e40313aa0801098be98361b20201098b00000094680640f9080100b520010037f80317aaf90317aafa0317aa0140601e
+code fe0741f800000014fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 4 mov0 NUPP_HOLE_OPERAND_W 0
+hole 8 mov1 NUPP_HOLE_OPERAND_W 0
+hole 12 mov2 NUPP_HOLE_OPERAND_W 0
+hole 16 mov3 NUPP_HOLE_OPERAND_W 0
+hole 24 slot NUPP_HOLE_SLOT_V_A 0
+hole 32 slot NUPP_HOLE_SLOT_I_B 0
+hole 36 slot NUPP_HOLE_SLOT_V_C 0
+hole 64 branch26 nupp.runtime.core.guestindex.storeElement 0
+hole 100 branch26 NUPP_HOLE_NEXT 0
+hole 108 branch26 cold2 0
+hole 132 branch26 NUPP_HOLE_TARGET 0
 cold cold2
 code e0031faac0035fd6
 stencil LISTSET.V s,s,r0 clobbers
-code fe0f1ff8d33e40f9a10240f9a20240f9e30317aae00316aae40313aa00000094680640f9080100b520010037f80317aa
-code f90317aafa0317aa0140601efe0741f800000014fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f8
-code 00000014
-hole 8 slot NUPP_HOLE_SLOT_V_A 0
-hole 12 slot NUPP_HOLE_SLOT_I_B 0
-hole 28 branch26 nupp.runtime.core.guestindex.storeElement 0
-hole 64 branch26 NUPP_HOLE_NEXT 0
-hole 72 branch26 cold2 0
-hole 96 branch26 NUPP_HOLE_TARGET 0
+code fe0f1ff8090080d20900a0f20900c0f20900e0f2d33e40f9a10240f9e903092aa80240f9e30317aa290161d2e00316aa
+code e40313aa0801098be98361b20201098b00000094680640f9080100b520010037f80317aaf90317aafa0317aa0140601e
+code fe0741f800000014fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 4 mov0 NUPP_HOLE_OPERAND_W 0
+hole 8 mov1 NUPP_HOLE_OPERAND_W 0
+hole 12 mov2 NUPP_HOLE_OPERAND_W 0
+hole 16 mov3 NUPP_HOLE_OPERAND_W 0
+hole 24 slot NUPP_HOLE_SLOT_V_A 0
+hole 32 slot NUPP_HOLE_SLOT_I_B 0
+hole 64 branch26 nupp.runtime.core.guestindex.storeElement 0
+hole 100 branch26 NUPP_HOLE_NEXT 0
+hole 108 branch26 cold2 0
+hole 132 branch26 NUPP_HOLE_TARGET 0
 cold cold2
 code e0031faac0035fd6
 stencil LISTSET.V s,r0,s clobbers
-code fe0f1ff8d33e40f9a10240f9a30240f9e20317aae00316aae40313aa00000094680640f9080100b520010037f80317aa
-code f90317aafa0317aa0140601efe0741f800000014fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f8
-code 00000014
-hole 8 slot NUPP_HOLE_SLOT_V_A 0
-hole 12 slot NUPP_HOLE_SLOT_V_C 0
-hole 28 branch26 nupp.runtime.core.guestindex.storeElement 0
-hole 64 branch26 NUPP_HOLE_NEXT 0
-hole 72 branch26 cold2 0
-hole 96 branch26 NUPP_HOLE_TARGET 0
+code fe0f1ff8080080d20800a0f20800c0f20800e0f2d33e40f9e98361b2e803082aa10240f9a30240f9080161d2e902098b
+code e00316aa2201088be40313aa00000094680640f9080100b520010037f80317aaf90317aafa0317aa0140601efe0741f8
+code 00000014fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 4 mov0 NUPP_HOLE_OPERAND_W 0
+hole 8 mov1 NUPP_HOLE_OPERAND_W 0
+hole 12 mov2 NUPP_HOLE_OPERAND_W 0
+hole 16 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 slot NUPP_HOLE_SLOT_V_A 0
+hole 36 slot NUPP_HOLE_SLOT_V_C 0
+hole 60 branch26 nupp.runtime.core.guestindex.storeElement 0
+hole 96 branch26 NUPP_HOLE_NEXT 0
+hole 104 branch26 cold2 0
+hole 128 branch26 NUPP_HOLE_TARGET 0
 cold cold2
 code e0031faac0035fd6
 stencil LISTSET.V s,r0,r1 clobbers
-code fe0f1ff8d33e40f9a10240f9e30318aae20317aae00316aae40313aa00000094680640f9080100b520010037f80317aa
-code f90317aafa0317aa0140601efe0741f800000014fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f8
-code 00000014
-hole 8 slot NUPP_HOLE_SLOT_V_A 0
-hole 28 branch26 nupp.runtime.core.guestindex.storeElement 0
-hole 64 branch26 NUPP_HOLE_NEXT 0
-hole 72 branch26 cold2 0
-hole 96 branch26 NUPP_HOLE_TARGET 0
+code fe0f1ff8080080d20800a0f20800c0f20800e0f2d33e40f9e98361b2e803082aa10240f9e902098b080161d2e30318aa
+code e00316aa2201088be40313aa00000094680640f9080100b520010037f80317aaf90317aafa0317aa0140601efe0741f8
+code 00000014fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 4 mov0 NUPP_HOLE_OPERAND_W 0
+hole 8 mov1 NUPP_HOLE_OPERAND_W 0
+hole 12 mov2 NUPP_HOLE_OPERAND_W 0
+hole 16 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 slot NUPP_HOLE_SLOT_V_A 0
+hole 60 branch26 nupp.runtime.core.guestindex.storeElement 0
+hole 96 branch26 NUPP_HOLE_NEXT 0
+hole 104 branch26 cold2 0
+hole 128 branch26 NUPP_HOLE_TARGET 0
 cold cold2
 code e0031faac0035fd6
 stencil LISTSET.V s,r1,r0 clobbers
-code fe0f1ff8d33e40f9a10240f9e20318aae30317aae00316aae40313aa00000094680640f9080100b520010037f80317aa
-code f90317aafa0317aa0140601efe0741f800000014fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f8
-code 00000014
-hole 8 slot NUPP_HOLE_SLOT_V_A 0
-hole 28 branch26 nupp.runtime.core.guestindex.storeElement 0
-hole 64 branch26 NUPP_HOLE_NEXT 0
-hole 72 branch26 cold2 0
-hole 96 branch26 NUPP_HOLE_TARGET 0
+code fe0f1ff8080080d20800a0f20800c0f20800e0f2d33e40f9e98361b2e803082aa10240f90903098b080161d2e30317aa
+code e00316aa2201088be40313aa00000094680640f9080100b520010037f80317aaf90317aafa0317aa0140601efe0741f8
+code 00000014fe0741f800000014f80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 4 mov0 NUPP_HOLE_OPERAND_W 0
+hole 8 mov1 NUPP_HOLE_OPERAND_W 0
+hole 12 mov2 NUPP_HOLE_OPERAND_W 0
+hole 16 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 slot NUPP_HOLE_SLOT_V_A 0
+hole 60 branch26 nupp.runtime.core.guestindex.storeElement 0
+hole 96 branch26 NUPP_HOLE_NEXT 0
+hole 104 branch26 cold2 0
+hole 128 branch26 NUPP_HOLE_TARGET 0
 cold cold2
 code e0031faac0035fd6
 ]],
@@ -6972,6 +6333,367 @@ stencil BNOT.I64 s,r0 falls
 code e80337aaa80200f900000014
 hole 4 slot NUPP_HOLE_SLOT_I_A 0
 hole 8 branch26 NUPP_HOLE_NEXT 0
+]],
+    [[
+stencil LOADE.I64 generic clobbers
+code fe0f1ff8b30240f9a00240f9170080d21700a0f21700c0f21700e0f2e10313aae20317aa00000094000100b5b30200f9
+code f80317aaf90317aafa0317aa0140601efe0741f800000014e10300aae08e60d31f2000f181000054280040f9a80200f9
+code 0300001400000094a00200f9f80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 4 slot NUPP_HOLE_SLOT_I_C 0
+hole 8 slot NUPP_HOLE_SLOT_V_B 0
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 36 branch26 nupp.runtime.core.guestindex.fieldAddress 0
+hole 44 slot NUPP_HOLE_SLOT_I_A 0
+hole 68 branch26 NUPP_HOLE_NEXT 0
+hole 92 slot NUPP_HOLE_SLOT_I_A 0
+hole 100 branch26 nupp.runtime.core.guestindex.fieldBits 0
+hole 104 slot NUPP_HOLE_SLOT_I_A 0
+hole 128 branch26 NUPP_HOLE_TARGET 0
+stencil LOADE.I64 r0,s,s clobbers
+code fe0f1ff8b70240f9a00240f9130080d21300a0f21300c0f21300e0f2e10317aae20313aa00000094c00000b5f90318aa
+code fa0318aa0140601efe0741f800000014e10300aa608e60d31f2000f161000054370040f90300001400000094f70300aa
+code f90318aafa0318aa0140601efe0741f800000014
+hole 4 slot NUPP_HOLE_SLOT_I_C 0
+hole 8 slot NUPP_HOLE_SLOT_V_B 0
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 36 branch26 nupp.runtime.core.guestindex.fieldAddress 0
+hole 60 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 nupp.runtime.core.guestindex.fieldBits 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+stencil LOADE.I64 r0,s,r0 clobbers
+code fe0f1ff8a00240f9130080d21300a0f21300c0f21300e0f2e10317aae20313aa00000094c00000b5f90318aafa0318aa
+code 0140601efe0741f800000014e10300aa608e60d31f2000f161000054370040f90300001400000094f70300aaf90318aa
+code fa0318aa0140601efe0741f800000014
+hole 4 slot NUPP_HOLE_SLOT_V_B 0
+hole 8 mov0 NUPP_HOLE_OPERAND_W 0
+hole 12 mov1 NUPP_HOLE_OPERAND_W 0
+hole 16 mov2 NUPP_HOLE_OPERAND_W 0
+hole 20 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 branch26 nupp.runtime.core.guestindex.fieldAddress 0
+hole 56 branch26 NUPP_HOLE_NEXT 0
+hole 84 branch26 nupp.runtime.core.guestindex.fieldBits 0
+hole 108 branch26 NUPP_HOLE_TARGET 0
+stencil LOADE.I64 r1,s,s clobbers
+code fe0f1ff8b80240f9a00240f9130080d21300a0f21300c0f21300e0f2e10318aae20313aa00000094c00000b5f90317aa
+code fa0317aa0140601efe0741f800000014e10300aa608e60d31f2000f161000054380040f90300001400000094f80300aa
+code f90317aafa0317aa0140601efe0741f800000014
+hole 4 slot NUPP_HOLE_SLOT_I_C 0
+hole 8 slot NUPP_HOLE_SLOT_V_B 0
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 36 branch26 nupp.runtime.core.guestindex.fieldAddress 0
+hole 60 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 nupp.runtime.core.guestindex.fieldBits 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+stencil LOADE.I64 r0,r1,r0 clobbers
+code fe0f1ff8e00318aa130080d21300a0f21300c0f21300e0f2e10317aae20313aa00000094c00000b5f90318aafa0318aa
+code 0140601efe0741f800000014e10300aa608e60d31f2000f161000054370040f90300001400000094f70300aaf90318aa
+code fa0318aa0140601efe0741f800000014
+hole 8 mov0 NUPP_HOLE_OPERAND_W 0
+hole 12 mov1 NUPP_HOLE_OPERAND_W 0
+hole 16 mov2 NUPP_HOLE_OPERAND_W 0
+hole 20 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 branch26 nupp.runtime.core.guestindex.fieldAddress 0
+hole 56 branch26 NUPP_HOLE_NEXT 0
+hole 84 branch26 nupp.runtime.core.guestindex.fieldBits 0
+hole 108 branch26 NUPP_HOLE_TARGET 0
+stencil LOADE.I64 r1,r0,r1 clobbers
+code fe0f1ff8e00317aa130080d21300a0f21300c0f21300e0f2e10318aae20313aa00000094c00000b5f90317aafa0317aa
+code 0140601efe0741f800000014e10300aa608e60d31f2000f161000054380040f90300001400000094f80300aaf90317aa
+code fa0317aa0140601efe0741f800000014
+hole 8 mov0 NUPP_HOLE_OPERAND_W 0
+hole 12 mov1 NUPP_HOLE_OPERAND_W 0
+hole 16 mov2 NUPP_HOLE_OPERAND_W 0
+hole 20 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 branch26 nupp.runtime.core.guestindex.fieldAddress 0
+hole 56 branch26 NUPP_HOLE_NEXT 0
+hole 84 branch26 nupp.runtime.core.guestindex.fieldBits 0
+hole 108 branch26 NUPP_HOLE_TARGET 0
+stencil LOADE.I64 r0,s,k clobbers
+code fe0f1ff8080080520800a072177d4093a00240f9130080d21300a0f21300c0f21300e0f2e20313aae10317aa00000094
+code c00000b5f90318aafa0318aa0140601efe0741f800000014e10300aa608e60d31f2000f161000054370040f903000014
+code 00000094f70300aaf90318aafa0318aa0140601efe0741f800000014
+hole 4 mov0 NUPP_HOLE_CONSTANT_C 0
+hole 8 mov1 NUPP_HOLE_CONSTANT_C 0
+hole 16 slot NUPP_HOLE_SLOT_V_B 0
+hole 20 mov0 NUPP_HOLE_OPERAND_W 0
+hole 24 mov1 NUPP_HOLE_OPERAND_W 0
+hole 28 mov2 NUPP_HOLE_OPERAND_W 0
+hole 32 mov3 NUPP_HOLE_OPERAND_W 0
+hole 44 branch26 nupp.runtime.core.guestindex.fieldAddress 0
+hole 68 branch26 NUPP_HOLE_NEXT 0
+hole 96 branch26 nupp.runtime.core.guestindex.fieldBits 0
+hole 120 branch26 NUPP_HOLE_TARGET 0
+]],
+    [[
+stencil LOADE.F64 generic clobbers
+code fe0f1ff8a10240f9a00240f9130080d21300a0f21300c0f21300e0f2e20313aa00000094200100b501e4002fa10200fd
+code f80317aaf90317aafa0317aa0140601efe0741f800000014e10300aa608e60d31f2800f181000054200040fda00200fd
+code 04000014000000940000679ea00200fdf80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 4 slot NUPP_HOLE_SLOT_I_C 0
+hole 8 slot NUPP_HOLE_SLOT_V_B 0
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 branch26 nupp.runtime.core.guestindex.fieldAddress 0
+hole 44 slot NUPP_HOLE_SLOT_F_A 0
+hole 68 branch26 NUPP_HOLE_NEXT 0
+hole 92 slot NUPP_HOLE_SLOT_F_A 0
+hole 100 branch26 nupp.runtime.core.guestindex.fieldBits 0
+hole 108 slot NUPP_HOLE_SLOT_F_A 0
+hole 132 branch26 NUPP_HOLE_TARGET 0
+stencil LOADE.F64 r0,s,s clobbers
+code fe0f1ff8a10240f9a00240f9130080d21300a0f21300c0f21300e0f2e20313aa00000094e00000b500e4002ff80317aa
+code f90317aafa0317aafe0741f800000014e10300aa608e60d31f2800f161000054200040fd03000014000000940000679e
+code f80317aaf90317aafa0317aafe0741f800000014
+hole 4 slot NUPP_HOLE_SLOT_I_C 0
+hole 8 slot NUPP_HOLE_SLOT_V_B 0
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 branch26 nupp.runtime.core.guestindex.fieldAddress 0
+hole 60 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 nupp.runtime.core.guestindex.fieldBits 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+stencil LOADE.F64 r0,s,r0 clobbers
+code fe0f1ff8a00240f9e10317aa130080d21300a0f21300c0f21300e0f2e20313aa00000094e00000b500e4002ff80317aa
+code f90317aafa0317aafe0741f800000014e10300aa608e60d31f2800f161000054200040fd03000014000000940000679e
+code f80317aaf90317aafa0317aafe0741f800000014
+hole 4 slot NUPP_HOLE_SLOT_V_B 0
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 branch26 nupp.runtime.core.guestindex.fieldAddress 0
+hole 60 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 nupp.runtime.core.guestindex.fieldBits 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+stencil LOADE.F64 r1,s,s clobbers
+code fe0f1ff8a10240f9a00240f9130080d21300a0f21300c0f21300e0f2e20313aa00000094e00000b501e4002ff80317aa
+code f90317aafa0317aafe0741f800000014e10300aa608e60d31f2800f161000054210040fd03000014000000940100679e
+code f80317aaf90317aafa0317aafe0741f800000014
+hole 4 slot NUPP_HOLE_SLOT_I_C 0
+hole 8 slot NUPP_HOLE_SLOT_V_B 0
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 branch26 nupp.runtime.core.guestindex.fieldAddress 0
+hole 60 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 nupp.runtime.core.guestindex.fieldBits 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+stencil LOADE.F64 r1,s,r0 clobbers
+code fe0f1ff8a00240f9e10317aa130080d21300a0f21300c0f21300e0f2e20313aa00000094e00000b501e4002ff80317aa
+code f90317aafa0317aafe0741f800000014e10300aa608e60d31f2800f161000054210040fd03000014000000940100679e
+code f80317aaf90317aafa0317aafe0741f800000014
+hole 4 slot NUPP_HOLE_SLOT_V_B 0
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 branch26 nupp.runtime.core.guestindex.fieldAddress 0
+hole 60 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 nupp.runtime.core.guestindex.fieldBits 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+stencil LOADE.F64 r0,r1,r0 clobbers
+code fe0f1ff8e00318aae10317aa130080d21300a0f21300c0f21300e0f2e20313aa00000094e00000b500e4002ff80317aa
+code f90317aafa0317aafe0741f800000014e10300aa608e60d31f2800f161000054200040fd03000014000000940000679e
+code f80317aaf90317aafa0317aafe0741f800000014
+hole 12 mov0 NUPP_HOLE_OPERAND_W 0
+hole 16 mov1 NUPP_HOLE_OPERAND_W 0
+hole 20 mov2 NUPP_HOLE_OPERAND_W 0
+hole 24 mov3 NUPP_HOLE_OPERAND_W 0
+hole 32 branch26 nupp.runtime.core.guestindex.fieldAddress 0
+hole 60 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 nupp.runtime.core.guestindex.fieldBits 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+stencil LOADE.F64 r0,s,k clobbers
+code fe0f1ff8080080520800a072a00240f9017d4093130080d21300a0f21300c0f21300e0f2e20313aa00000094e00000b5
+code 00e4002ff80317aaf90317aafa0317aafe0741f800000014e10300aa608e60d31f2800f161000054200040fd03000014
+code 000000940000679ef80317aaf90317aafa0317aafe0741f800000014
+hole 4 mov0 NUPP_HOLE_CONSTANT_C 0
+hole 8 mov1 NUPP_HOLE_CONSTANT_C 0
+hole 12 slot NUPP_HOLE_SLOT_V_B 0
+hole 20 mov0 NUPP_HOLE_OPERAND_W 0
+hole 24 mov1 NUPP_HOLE_OPERAND_W 0
+hole 28 mov2 NUPP_HOLE_OPERAND_W 0
+hole 32 mov3 NUPP_HOLE_OPERAND_W 0
+hole 40 branch26 nupp.runtime.core.guestindex.fieldAddress 0
+hole 68 branch26 NUPP_HOLE_NEXT 0
+hole 96 branch26 nupp.runtime.core.guestindex.fieldBits 0
+hole 120 branch26 NUPP_HOLE_TARGET 0
+]],
+    [[
+stencil STOREE.I64 generic clobbers
+code fe0f1ff8d33e40f9a10240f9a20240f9a40240f9e00316aa030080d20300a0f20300c0f20300e0f2e50313aa00000094
+code 680640f9080100b520010037f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014f80317aa
+code f90317aafa0317aa0140601efe0741f800000014
+hole 8 slot NUPP_HOLE_SLOT_V_A 0
+hole 12 slot NUPP_HOLE_SLOT_I_B 0
+hole 16 slot NUPP_HOLE_SLOT_I_C 0
+hole 24 mov0 NUPP_HOLE_OPERAND_W 0
+hole 28 mov1 NUPP_HOLE_OPERAND_W 0
+hole 32 mov2 NUPP_HOLE_OPERAND_W 0
+hole 36 mov3 NUPP_HOLE_OPERAND_W 0
+hole 44 branch26 nupp.runtime.core.guestindex.storeField 0
+hole 80 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 cold2 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+cold cold2
+code e0031faac0035fd6
+stencil STOREE.I64 s,s,r0 clobbers
+code fe0f1ff8d33e40f9a10240f9a20240f9e40317aae00316aa030080d20300a0f20300c0f20300e0f2e50313aa00000094
+code 680640f9080100b520010037f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014f80317aa
+code f90317aafa0317aa0140601efe0741f800000014
+hole 8 slot NUPP_HOLE_SLOT_V_A 0
+hole 12 slot NUPP_HOLE_SLOT_I_B 0
+hole 24 mov0 NUPP_HOLE_OPERAND_W 0
+hole 28 mov1 NUPP_HOLE_OPERAND_W 0
+hole 32 mov2 NUPP_HOLE_OPERAND_W 0
+hole 36 mov3 NUPP_HOLE_OPERAND_W 0
+hole 44 branch26 nupp.runtime.core.guestindex.storeField 0
+hole 80 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 cold2 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+cold cold2
+code e0031faac0035fd6
+stencil STOREE.I64 s,r0,s clobbers
+code fe0f1ff8d33e40f9a10240f9a40240f9e20317aae00316aa030080d20300a0f20300c0f20300e0f2e50313aa00000094
+code 680640f9080100b520010037f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014f80317aa
+code f90317aafa0317aa0140601efe0741f800000014
+hole 8 slot NUPP_HOLE_SLOT_V_A 0
+hole 12 slot NUPP_HOLE_SLOT_I_C 0
+hole 24 mov0 NUPP_HOLE_OPERAND_W 0
+hole 28 mov1 NUPP_HOLE_OPERAND_W 0
+hole 32 mov2 NUPP_HOLE_OPERAND_W 0
+hole 36 mov3 NUPP_HOLE_OPERAND_W 0
+hole 44 branch26 nupp.runtime.core.guestindex.storeField 0
+hole 80 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 cold2 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+cold cold2
+code e0031faac0035fd6
+stencil STOREE.I64 s,r0,r1 clobbers
+code fe0f1ff8d33e40f9a10240f9e40318aae20317aae00316aa030080d20300a0f20300c0f20300e0f2e50313aa00000094
+code 680640f9080100b520010037f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014f80317aa
+code f90317aafa0317aa0140601efe0741f800000014
+hole 8 slot NUPP_HOLE_SLOT_V_A 0
+hole 24 mov0 NUPP_HOLE_OPERAND_W 0
+hole 28 mov1 NUPP_HOLE_OPERAND_W 0
+hole 32 mov2 NUPP_HOLE_OPERAND_W 0
+hole 36 mov3 NUPP_HOLE_OPERAND_W 0
+hole 44 branch26 nupp.runtime.core.guestindex.storeField 0
+hole 80 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 cold2 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+cold cold2
+code e0031faac0035fd6
+stencil STOREE.I64 s,r1,r0 clobbers
+code fe0f1ff8d33e40f9a10240f9e20318aae40317aae00316aa030080d20300a0f20300c0f20300e0f2e50313aa00000094
+code 680640f9080100b520010037f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014f80317aa
+code f90317aafa0317aa0140601efe0741f800000014
+hole 8 slot NUPP_HOLE_SLOT_V_A 0
+hole 24 mov0 NUPP_HOLE_OPERAND_W 0
+hole 28 mov1 NUPP_HOLE_OPERAND_W 0
+hole 32 mov2 NUPP_HOLE_OPERAND_W 0
+hole 36 mov3 NUPP_HOLE_OPERAND_W 0
+hole 44 branch26 nupp.runtime.core.guestindex.storeField 0
+hole 80 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 cold2 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+cold cold2
+code e0031faac0035fd6
+stencil STOREE.I64 r0,r1,s clobbers
+code fe0f1ff8d33e40f9a40240f9e20318aae10317aae00316aa030080d20300a0f20300c0f20300e0f2e50313aa00000094
+code 680640f9080100b520010037f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014f80317aa
+code f90317aafa0317aa0140601efe0741f800000014
+hole 8 slot NUPP_HOLE_SLOT_I_C 0
+hole 24 mov0 NUPP_HOLE_OPERAND_W 0
+hole 28 mov1 NUPP_HOLE_OPERAND_W 0
+hole 32 mov2 NUPP_HOLE_OPERAND_W 0
+hole 36 mov3 NUPP_HOLE_OPERAND_W 0
+hole 44 branch26 nupp.runtime.core.guestindex.storeField 0
+hole 80 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 cold2 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+cold cold2
+code e0031faac0035fd6
+]],
+    [[
+stencil STOREE.F64 generic clobbers
+code fe0f1ff8d33e40f9a10240f9a20240f9a00240fd0400669ee00316aae50313aa030080d20300a0f20300c0f20300e0f2
+code 00000094680640f9080100b520010037f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014
+code f80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 8 slot NUPP_HOLE_SLOT_V_A 0
+hole 12 slot NUPP_HOLE_SLOT_I_B 0
+hole 16 slot NUPP_HOLE_SLOT_F_C 0
+hole 32 mov0 NUPP_HOLE_OPERAND_W 0
+hole 36 mov1 NUPP_HOLE_OPERAND_W 0
+hole 40 mov2 NUPP_HOLE_OPERAND_W 0
+hole 44 mov3 NUPP_HOLE_OPERAND_W 0
+hole 48 branch26 nupp.runtime.core.guestindex.storeField 0
+hole 84 branch26 NUPP_HOLE_NEXT 0
+hole 92 branch26 cold2 0
+hole 116 branch26 NUPP_HOLE_TARGET 0
+cold cold2
+code e0031faac0035fd6
+stencil STOREE.F64 s,s,r0 clobbers
+code fe0f1ff8d33e40f90400669ea10240f9a20240f9e00316aa030080d20300a0f20300c0f20300e0f2e50313aa00000094
+code 680640f9080100b520010037f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014f80317aa
+code f90317aafa0317aa0140601efe0741f800000014
+hole 12 slot NUPP_HOLE_SLOT_V_A 0
+hole 16 slot NUPP_HOLE_SLOT_I_B 0
+hole 24 mov0 NUPP_HOLE_OPERAND_W 0
+hole 28 mov1 NUPP_HOLE_OPERAND_W 0
+hole 32 mov2 NUPP_HOLE_OPERAND_W 0
+hole 36 mov3 NUPP_HOLE_OPERAND_W 0
+hole 44 branch26 nupp.runtime.core.guestindex.storeField 0
+hole 80 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 cold2 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+cold cold2
+code e0031faac0035fd6
+stencil STOREE.F64 s,r0,s clobbers
+code fe0f1ff8d33e40f9a10240f9a00240fd0400669ee20317aae00316aae50313aa030080d20300a0f20300c0f20300e0f2
+code 00000094680640f9080100b520010037f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014
+code f80317aaf90317aafa0317aa0140601efe0741f800000014
+hole 8 slot NUPP_HOLE_SLOT_V_A 0
+hole 12 slot NUPP_HOLE_SLOT_F_C 0
+hole 32 mov0 NUPP_HOLE_OPERAND_W 0
+hole 36 mov1 NUPP_HOLE_OPERAND_W 0
+hole 40 mov2 NUPP_HOLE_OPERAND_W 0
+hole 44 mov3 NUPP_HOLE_OPERAND_W 0
+hole 48 branch26 nupp.runtime.core.guestindex.storeField 0
+hole 84 branch26 NUPP_HOLE_NEXT 0
+hole 92 branch26 cold2 0
+hole 116 branch26 NUPP_HOLE_TARGET 0
+cold cold2
+code e0031faac0035fd6
+stencil STOREE.F64 s,r0,r0 clobbers
+code fe0f1ff8d33e40f90400669ea10240f9e20317aae00316aa030080d20300a0f20300c0f20300e0f2e50313aa00000094
+code 680640f9080100b520010037f80317aaf90317aafa0317aa0140601efe0741f800000014fe0741f800000014f80317aa
+code f90317aafa0317aa0140601efe0741f800000014
+hole 12 slot NUPP_HOLE_SLOT_V_A 0
+hole 24 mov0 NUPP_HOLE_OPERAND_W 0
+hole 28 mov1 NUPP_HOLE_OPERAND_W 0
+hole 32 mov2 NUPP_HOLE_OPERAND_W 0
+hole 36 mov3 NUPP_HOLE_OPERAND_W 0
+hole 44 branch26 nupp.runtime.core.guestindex.storeField 0
+hole 80 branch26 NUPP_HOLE_NEXT 0
+hole 88 branch26 cold2 0
+hole 112 branch26 NUPP_HOLE_TARGET 0
+cold cold2
+code e0031faac0035fd6
 ]],
     [[
 stencil LEAVE generic

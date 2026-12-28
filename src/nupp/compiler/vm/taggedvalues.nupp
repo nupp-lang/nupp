@@ -169,9 +169,10 @@ end
 -- The key record `origin` stores field `name` under, as a constant: its
 -- name. Integer keys are not fields: an instance read at one, iterated with
 -- ipairs or measured with `#` answers as a table keyed by its field names
--- does, and one written at one keeps its fields.
+-- does, and one written at one keeps its fields. A field `is` gives the record from
+-- an interface has no slot in it, and is read and written by its name.
 export function slotKey(ctx: any, node: any, origin: any, name: string): integer
-    need(recordSlot(origin, name), "record field is not declared")
+    need(origin and (origin.byname[name] or origin.writeByname[name]), "record field is not declared")
 
     return ctx.emit(node, "K", {pool(ctx, "str", name)}, "tagged")
 end

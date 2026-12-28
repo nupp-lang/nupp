@@ -112,8 +112,8 @@ each("SetIdx SETIDX.V SETKEY.V", rule("staged", 1))
 each("GetIdx GETIDX.V GETKEY.V Len", rule("staged", 2))
 each("EQ.V", rule("staged"))
 -- These call nothing, but the instructions each may run next do.
-each("LISTSET.I64 LISTSET.F64 LISTSET.V", rule("staged", 1))
-each("LISTLEN LISTGET.I64 LISTGET.F64", rule("staged", 2))
+each("LISTSET.I64 LISTSET.F64 LISTSET.V STOREE.I64 STOREE.F64", rule("staged", 1))
+each("LISTLEN LISTGET.I64 LISTGET.F64 LOADE.I64 LOADE.F64", rule("staged", 2))
 each("CallK CallV PCall RetN RetV XPHandle CALL CALLIMPORT CALLF CALLI CALLC", rule("window", 1))
 each("NewClosure LibCall", rule("window", 2))
 -- `RET.V` and `CALLT` answer an object where the function's typed signature says
@@ -139,13 +139,8 @@ each("LOADF.V", rule("load"))
 each("LOADF.I64 LOADF.F64", rule("load", 0, "", true))
 -- The check follows no region the program holds, and the compiler emits none yet.
 each("NEW.HELD", rule("refused"))
--- Owned objects are freed by a `DROP` the check does not follow, and nothing
--- makes a span yet.
-each("NEW.OWNED STOREF.I64.OWNED STOREF.F64.OWNED DROP SPANLEN", rule("refused"))
-for _, width in ipairs({"I64", "F64", "V"}) do
-    each(("SPANGET.%s.BOUNDS SPANGET.%s.CITED"):format(width, width), rule("refused"))
-    each(("SPANSET.%s.BOUNDS SPANSET.%s.CITED"):format(width, width), rule("refused"))
-end
+-- Owned objects are freed by a `DROP` the check does not follow.
+each("NEW.OWNED STOREF.I64.OWNED STOREF.F64.OWNED DROP", rule("refused"))
 
 --- Every rule a row states, by opcode name.
 export function rows(): {[string]: Rule}

@@ -66,8 +66,8 @@ const NAMELESS: Name = {digest = 0, symbol = ""}
 const INSTRUCTION_BYTES: integer = 16
 
 -- FNV-1a's numbers for 64 bits, as the runtime's (nupp.runtime.core.stitching).
-const SEED: integer = 0xcbf29ce484222325
-const PRIME: integer = 0x100000001b3
+const SEED: uint64 = 0xcbf29ce484222325ULL
+const PRIME: uint64 = 0x100000001b3ULL
 
 -- The words of a profile ahead of its loops, and of each loop
 -- (nupp.runtime.core.profiles).
@@ -82,10 +82,10 @@ const DIGEST: integer = 1
 export function digest(code: string): integer
     local hash = SEED
     for at = 1, #code, INSTRUCTION_BYTES do
-        hash = (hash ~ (code:byte(at) as integer)) * PRIME
+        hash = (hash ~ (code:byte(at) as uint64)) * PRIME
     end
 
-    return hash
+    return hash as integer
 end
 
 -- What function `id` of this program, from 0, is known by, or nil for one that has no

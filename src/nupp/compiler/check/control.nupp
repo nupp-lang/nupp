@@ -20,6 +20,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local state = require("nupp.compiler.check.state")
 local editionindex = require("nupp.compiler.check.editionindex")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local editionlists = require("nupp.compiler.check.editionlists")
 local editions = require("nupp.compiler.check.editions")
 local editionwidths = require("nupp.compiler.check.editionwidths")
 local rangeloop = require("nupp.compiler.check.rangeloop")
@@ -1071,6 +1072,9 @@ export function install(c: state.Checker): state.StatHandlers
             editions.refuseUntypedReturns(c, stat, c.functionBodies[#c.functionBodies])
         end
         local returnedPack = constructor and T.pack({}) or c.inferListPack(S.field(view, stat, "exprs"))
+        if not annotatedPack and c.functionBodies[#c.functionBodies] then
+            returnedPack = editionlists.returned(c, S.field(view, stat, "exprs") or {}, returnedPack)
+        end
         local ts = returnedPack.head
         local observed = c.observedReturnStack[#c.observedReturnStack]
         if observed and not annotatedPack then
@@ -1810,6 +1814,10 @@ export function install(c: state.Checker): state.StatHandlers
     ---------------------------------------------------------------------
 
     handlers.whileStmt = function(stat: cst.WhileStmt)
+        if protocolrewrite.holdLists(c, stat) then
+            c.checkStat(stat)
+            return
+        end
         local cond = S.field(view, stat, "cond")
         if cond then
             local ownershipBefore = ownershipSnapshot()
@@ -1847,6 +1855,10 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.repeatStmt = function(stat: cst.RepeatStmt)
+        if protocolrewrite.holdLists(c, stat) then
+            c.checkStat(stat)
+            return
+        end
         -- repeat scope extends over the until condition
         local ownershipBefore = ownershipSnapshot()
         c.facts.forgetWritten(S.field(view, stat, "body"))
@@ -1891,6 +1903,10 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     handlers.fornumStmt = function(stat: cst.FornumStmt)
+        if protocolrewrite.holdLists(c, stat) then
+            c.checkStat(stat)
+            return
+        end
         local from, to, var = S.field(view, stat, "start"), S.field(view, stat, "stop"), S.field(view, stat, "var")
         if not from or not to or not var then
             return
@@ -2072,7 +2088,12 @@ export function install(c: state.Checker): state.StatHandlers
             handlers.fornumStmt(stat as any)
             return
         end
+        if protocolrewrite.holdLists(c, stat) then
+            c.checkStat(stat)
+            return
+        end
         if c.edition == 2 then
+            editionlists.loop(c, stat)
             -- An edition 2 `ipairs` loop counts from 0.
             editionindex.rewriteIpairsLoop(c, stat)
         end

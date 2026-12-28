@@ -675,8 +675,10 @@ export function bytes(ctx: voidptr, value: uint64, a: uint64, b: uint64, results
         local h = guestvalues.guestheap(ctx)
         local s = guestvalues.strarg(ctx, value, 1ULL)
         local length = native.index(strings.length(s))
-        local i = startPosition(guestvalues.intarg(ctx, a, 1, 2ULL), length)
-        local j = endPosition(guestvalues.intarg(ctx, b, i, 3ULL), length)
+        -- Alone, `i` ends the range as it was given: position 0 has no byte.
+        local given = guestvalues.intarg(ctx, a, 1, 2ULL)
+        local i = startPosition(given, length)
+        local j = endPosition(guestvalues.intarg(ctx, b, given, 3ULL), length)
         if i > j then
             return guestvalues.packed(h, pack, 0ULL, values.NIL)
         end
