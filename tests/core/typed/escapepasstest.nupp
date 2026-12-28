@@ -5,7 +5,9 @@
 -- many more.
 local test = require("assert")
 
-local liveness = require("nupp.core.optimize.liveness")
+-- The compiler is internal to the `nupp` namespace, so it is reached by name.
+local loader: any = require
+local liveness: any = loader("nupp.core.optimize.liveness")
 local graphs = require("tests.compiler.checks.passgraphs")
 local objects = require("tests.compiler.checks.passobjects")
 const {type Checked, type Instruction} = require("tests.compiler.checks.passobjects")

@@ -252,11 +252,13 @@ export function mulI64(
 
             return native.fail()
         end
-    elseif left ~= 0 and native.index(low) // left ~= right then
-        guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+    elseif left ~= 0 then
+        if native.index(low) // left ~= right then
+            guesterrors.fault(ctx, guestscope.FAULT_OVERFLOW, values.NIL, values.NIL)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 
-        return native.fail()
+            return native.fail()
+        end
     end
     slots.writeIntegerBits(frame, ints, fieldA(pc), low)
 

@@ -214,9 +214,12 @@ export function turnsHot(count: uint64): boolean
 end
 
 -- Whether a program asks for tier 2 code. It asks for none while there are
--- breakpoints, which that code runs past.
+-- breakpoints, which that code runs past, or while the call that asks runs: a
+-- function of the compiler's own that turned hot then would have its loop taken for
+-- the one asked for.
 local function asks(services: voidptr): boolean
     return field(services, native.fieldOffset<guestscope.Services>("requester")) ~= 0ULL
+        and field(services, native.fieldOffset<guestscope.Services>("asking")) == 0ULL
         and field(services, native.fieldOffset<guestscope.Services>("breakpointcount")) == 0ULL
 end
 

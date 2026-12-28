@@ -43,6 +43,13 @@ enum codeoperation {
   CODE_IMAGE
 };
 
+/* The sites CODE_HANDLER answers for without the JIT, since the program that
+ * asks compiles nothing: the store that marks snapshot cards, the
+ * interpreter's own handler of each opcode, and from SITE_ALONE on those of
+ * the sites from 0, for a program that records what it does or runs the code
+ * its image carries (nupp.runtime.core.stitching). */
+enum { SITE_STORE = 4, SITE_INTERPRETER = 256, SITE_ALONE = 512 };
+
 /* The compile requests a thread's running program has made and its compiler
  * has not taken: each a record Nupp owns (nupp.runtime.core.tiering) and its
  * bytes. A thread's compiler takes only what that thread's program asked
@@ -287,7 +294,7 @@ static uint64_t codechannel (uint64_t operation, void *code, uint64_t bytes) {
     case CODE_CALL:
       return code ? nuppstencilcall(code, bytes) : 0;
     case CODE_HANDLER:
-      return nuppstitchhandler(bytes);
+      return nuppstitchhandler(bytes % SITE_ALONE);
     case CODE_COUNT:
       return nuppstitchcount(bytes);
 #endif
