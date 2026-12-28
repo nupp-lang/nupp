@@ -294,6 +294,20 @@ local function withoutYieldGuarantee(t: Type): Type
     return t
 end
 
+--- Operator contract `t` with its first parameter named as the receiver it is, so that
+--- `relations.memberIsA` lets a method put its own type there.
+local function withReceiver(t: Type): Type
+    if t.tag ~= "func" or #t.params == 0 then
+        return t
+    end
+    local names: {string} = {"self"}
+    for index = 2, #t.params do
+        names[index] = t.paramNames and t.paramNames[index] or ""
+    end
+
+    return T.funcWith(t, {paramNames = names})
+end
+
 --- Whether a member's type is a function, or an overload group of them, under
 --- whatever ownership wrapper a borrowed result relation put on it.
 local function isCallable(t: Type): boolean
@@ -1179,14 +1193,14 @@ export function install(
                 end
             end
             -- A contract the prelude gives an interface as an operator is no member
-            -- of it, so `Set`'s `__contains` and `__pairs` are compared here.
+            -- of it, so `Set`'s, such as `__contains` and `__len`, are compared here.
             for name, inherited in pairs(super.metamethods or {}) do
                 local state = localMembers[name]
                 local have = state and state.method and n.byname[name]
                 local want = substType(inherited, selfMap)
                 if have
                     and not (super.byname or {})[name]
-                    and not relations.memberIsA(have, withoutYieldGuarantee(want))
+                    and not relations.memberIsA(have, withReceiver(withoutYieldGuarantee(want)))
                 then
                     conflict(
                         name,
@@ -2122,11 +2136,8 @@ export function install(
                 local item = T.pack({element, T.literal(true, T.boolean)})
                 local results = T.packUnion({item, T.pack({T.nil_})})
                 local step = T.funcWith(T.func({T.any, T.any}, {}) as T.Func, {retPack = results})
-                local contains = T.func({selfBinder, element}, {T.boolean}) as T.Func
-                local pairsOf = T.func({selfBinder}, {step, T.any, T.any}) as T.Func
-                -- The names mark the receiver, which a set's own method replaces.
-                n.metamethods.__contains = T.funcWith(contains, {paramNames = {"self", "element"}})
-                n.metamethods.__pairs = T.funcWith(pairsOf, {paramNames = {"self"}})
+                n.metamethods.__contains = T.func({selfBinder, element}, {T.boolean})
+                n.metamethods.__pairs = T.func({selfBinder}, {step, T.any, T.any})
             end
             if n.declKind == "interface" and F.RecordDecl.sealedTok(view, stat) then
                 n.sealedModule = n.moduleName or c.filename
