@@ -263,10 +263,17 @@ local function compileAll(kit: Kit, tasks: {Task}, asked: integer?, report: Repo
 
     local started: {integer} = {}
     for lane = 2, #shares do
-        local request = lanes.request("nupp.core.native.releaselane", "serve", {
-            values = {kit.machine, taken(shares[lane])},
-            count = 2
-        })
+        -- The compiler carries what this runs, so it goes without the code a program
+        -- has loaded, which would be most of the message.
+        local request = lanes.request(
+            "nupp.core.native.releaselane",
+            "serve",
+            {values = {kit.machine, releaselane.share(taken(shares[lane]))}, count = 2},
+            nil,
+            nil,
+            nil,
+            false
+        )
         started[lane] = lanes.start(request)
     end
     local found: {[integer]: Compiled | optimize.Refused} = {}

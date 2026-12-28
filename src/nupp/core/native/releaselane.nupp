@@ -21,6 +21,22 @@ export type Task = {
     recorded: {integer}
 }
 
+--- A task as a thread is sent it: `inside` has the ids of what its calls run.
+export type Sent = {
+    id: integer,
+    name: string,
+    words: {integer},
+    inside: {integer},
+    recorded: {integer}
+}
+
+--- What a thread is sent: tasks, and once each what any of them has in `inside`. A
+--- message may hold no table twice, and functions call the same ones.
+export type Share = {
+    tasks: {Sent},
+    called: {[integer]: Called}
+}
+
 --- What came of some tasks: the code of each, or why it has none, in their order, and
 --- the seconds each step took.
 export type Answer = {
@@ -44,8 +60,54 @@ export function run(kit: Kit, tasks: {Task}): Answer
     return {found = found, phases = refusals.phases}
 end
 
---- Compiles `tasks` for `machine`, as a worker's entry.
+--- `tasks` as a message.
+export function share(tasks: {Task}): Share
+    local sent: {Sent} = {}
+    local everyCalled: {[integer]: Called} = {}
+    for index, task in ipairs(tasks) do
+        local inside: {integer} = {}
+        for target, found in pairs(task.inside) do
+            inside[#inside + 1] = target
+            if everyCalled[target] == nil then
+                everyCalled[
+                    target
+                ] = {
+                    body = found.body,
+                    code = found.code,
+                    words = found.words,
+                    parameters = found.parameters,
+                    results = found.results,
+                    bytes = found.bytes,
+                    accepts = found.accepts,
+                    recorded = table.move(found.recorded, 1, #found.recorded, 1, {})
+                }
+            end
+        end
+        sent[
+            index
+        ] = {
+            id = task.id,
+            name = task.name,
+            words = task.words,
+            inside = inside,
+            recorded = table.move(task.recorded, 1, #task.recorded, 1, {})
+        }
+    end
+
+    return {tasks = sent, called = everyCalled}
+end
+
+--- Compiles what `given` holds for `machine`, as a worker's entry.
 --- @raises string when this compiler has nothing to compile with
-export function serve(machine: string, tasks: {Task}): Answer
+export function serve(machine: string, given: Share): Answer
+    local tasks: {Task} = {}
+    for index, sent in ipairs(given.tasks) do
+        local inside: {[integer]: Called} = {}
+        for _, target in ipairs(sent.inside) do
+            inside[target] = given.called[target] as Called
+        end
+        tasks[index] = {id = sent.id, name = sent.name, words = sent.words, inside = inside, recorded = sent.recorded}
+    end
+
     return run(assert(publish.kitFor(machine), "no code for " .. machine) as Kit, tasks)
 end
