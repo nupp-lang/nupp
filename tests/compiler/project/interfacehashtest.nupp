@@ -148,4 +148,106 @@ function M.theFirstResultIsTheOneBorrowedIntoWhenNoneIsWritten(): nil
     assert(spelled("secondwritten", 2) ~= spelled("secondunwritten", nil), "another result is another type")
 end
 
+-- A module that answers with a record's own table, and one that reads through it.
+const LENDS = "local record store\n    lend: function(borrows list: {integer}): any borrows (list)\nend\n\nreturn store\n"
+
+function M.aReturnedRecordIsReadThroughItsDeclaration(): nil
+    for _, edit in ipairs({
+        {"any borrows %(list%)", "any"},
+        {"borrows list", "takes list"},
+        {"borrows list", "exclusive list"},
+        {"any borrows %(list%)", "integer"},
+        {"list: {integer}", "list: {string}"},
+        {"lend:", "loan:"},
+    }) do
+        local after = LENDS:gsub(edit[1], edit[2])
+        assert(after ~= LENDS, edit[2] .. " changed nothing")
+        assert(interfaceOf(LENDS) ~= interfaceOf(after), edit[2] .. " is another interface")
+        testAssert.eq(moved(LENDS, after), "nominals record:store signature", edit[2])
+    end
+end
+
+function M.aCallerOfAReturnedRecordIsCheckedAgain(): nil
+    local session = incremental.new(ROOT, {memoryOnly = true, cache = false})
+    local caller = "local store = require(\"store\")\n\nexport function f(): any\n    local list = {1}\n"
+        .. "    local view = store.lend(list)\n    return view\nend\n"
+    session.openDocument(ROOT .. "/store.nupp", "" .. LENDS)
+    session.openDocument(ROOT .. "/caller.nupp", caller)
+
+    local function said(): string
+        local codes: {string} = {}
+        for _, diagnostic in ipairs(session.checkFile(ROOT .. "/caller.nupp").diags) do
+            codes[#codes + 1] = diagnostic.code
+        end
+
+        return table.concat(codes, " ")
+    end
+
+    testAssert.eq(said(), "NUPP2608", "the view escapes with its list")
+    session.changeDocument(ROOT .. "/store.nupp", (LENDS:gsub("any borrows %(list%)", "any")))
+    testAssert.eq(said(), "", "nothing is lent")
+    session.changeDocument(ROOT .. "/store.nupp", "" .. LENDS)
+    testAssert.eq(said(), "NUPP2608", "the list is lent again")
+end
+
+function M.aGenericDeclarationSaysWhichParameterEachPartUses(): nil
+    const pair = "export record Pair<A, B>\n    x: A\n    y: B\nend\n"
+    for _, edit in ipairs({
+        {"x: A\n    y: B", "x: B\n    y: A"},
+        {"<A, B>", "<A is string, B>"},
+        {"<A, B>", "<A, B = string>"},
+    }) do
+        local after = pair:gsub(edit[1], edit[2])
+        assert(after ~= pair, edit[2] .. " changed nothing")
+        assert(interfaceOf(pair) ~= interfaceOf(after), edit[2] .. " is another interface")
+        assert(moved(pair, after) ~= "", edit[2] .. " is another declaration")
+    end
+    testAssert.eq(moved(pair, (pair:gsub("A", "First"))), "", "a parameter's name")
+end
+
+function M.anAliasSaysItsBoundsAndDefaults(): nil
+    const alias = "export type List<T> = {T}\n"
+    assert(interfaceOf(alias) ~= interfaceOf((alias:gsub("<T>", "<T is string>"))), "a bound")
+    assert(interfaceOf(alias) ~= interfaceOf((alias:gsub("<T>", "<T = string>"))), "a default")
+end
+
+function M.aKindOfTypeTheDigestDoesNotKnowIsRefused(): nil
+    local ok, problem = pcall(interfacehash.typeText, {tag = "invented", id = "t0", of = T.string})
+    assert(not ok, "an unknown kind of type has no digest")
+    testAssert.eq(problem, "interface digest: no case for a type of kind invented")
+end
+
+function M.everyTypeWithPartsSaysThem(): nil
+    local function over(make: function(any): any, name: string): nil
+        local one, other = interfacehash.typeText(make(T.string)), interfacehash.typeText(make(T.integer))
+        assert(one ~= other, name .. " leaves out what it is made of")
+    end
+
+    for _, name in ipairs({
+        "array",
+        "ptr",
+        "constOf",
+        "ctype",
+        "metatable",
+        "typeObject",
+        "borrowed",
+        "pinned",
+        "selfContained",
+    }) do
+        over(assert(T[name], name), name)
+    end
+    over(
+        function(t: any): any
+            return T.protocolThread(T.pack({}), T.pack({}), T.pack({t}), T.pack({}))
+        end,
+        "protocolThread"
+    )
+    assert(
+        interfacehash.typeText(
+            T.constrained(T.string, {op = "truthy"}, "one")
+        ) ~= interfacehash.typeText(T.constrained(T.string, {op = "truthy"}, "other")),
+        "a constraint leaves out what it admits"
+    )
+end
+
 return M

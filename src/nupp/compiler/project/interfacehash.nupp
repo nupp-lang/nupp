@@ -12,8 +12,44 @@ const {type Type} = require("nupp.compiler.types")
 const {type Pack} = require("nupp.compiler.types")
 
 local T = require("nupp.compiler.types")
+local predicates = require("nupp.compiler.types.predicate")
 local hash = require("nupp.compiler.hash")
 local stable = require("nupp.compiler.stable")
+
+-- The types that are only their tag: `T.PrimTag`. Any other needs a case in
+-- `typeFingerprint`.
+const WITHOUT_PARTS: {
+    [string]: boolean
+} = {
+    any = true,
+    unknown = true,
+    never = true,
+    open = true,
+    ["nil"] = true,
+    boolean = true,
+    string = true,
+    number = true,
+    integer = true,
+    table = true,
+    thread = true,
+    userdata = true,
+    float32 = true,
+    float64 = true,
+    cdata = true,
+    cstring = true,
+    voidptr = true,
+    int8 = true,
+    int16 = true,
+    int32 = true,
+    int64 = true,
+    uint8 = true,
+    uint16 = true,
+    uint32 = true,
+    uint64 = true,
+    type = true,
+    typepack = true,
+    functionconst = true
+}
 
 local function exportDefinitionFingerprint(exports: any): string
     local items = {}
@@ -114,7 +150,54 @@ local function packFingerprint(pack: Pack, active: {[Type]: boolean}, binders: B
         ) .. ":" .. typeFingerprint(tail.type, active, binders)
     end
 
-    return "pack(" .. table.concat(head, ",") .. ";" .. tailFingerprint .. ")"
+    -- An image reads an unnamed slot back as an empty name.
+    local names = table.concat(pack.names or {}, ",")
+    names = names:find("[^,]") and "!names(" .. names .. ")" or ""
+
+    return "pack(" .. table.concat(head, ",") .. ";" .. tailFingerprint .. ")" .. names
+end
+
+--- What a generic parameter falls back to when an application leaves it out: a type, a
+--- pack, a const term, or a literal as it was written.
+local function defaultFingerprint(value: any, active: {[Type]: boolean}, binders: Binders): string
+    if value.tag == "pack" then
+        return packFingerprint(value, active, binders)
+    elseif value.tag == "constLiteral" or value.tag == "constVar" or value.tag == "constOp" then
+        return constFingerprint(value, binders)
+    elseif value.tag then
+        return typeFingerprint(value, active, binders)
+    end
+
+    return "literal(" .. (value.negated and "-" or "") .. tostring(value.token and value.token.text) .. ")"
+end
+
+--- What a generic declaration says of its parameters beyond how many there are: their
+--- kinds in the order they are written, and each one's bound, domain and default.
+local function parametersFingerprint(t: any, active: {[Type]: boolean}, binders: Binders): string
+    local parts: {string} = {table.concat(t.paramKinds or {}, ",")}
+    for at, parameter in ipairs(t.typeParams or {}) do
+        local bound = (t.typeBounds or {})[at] or parameter.bound
+        parts[
+            #parts + 1
+        ] = binderFingerprint(
+            parameter,
+            binders,
+            "typevar"
+        ) .. (bound and "is " .. typeFingerprint(bound, active, binders) or "")
+    end
+    for _, parameter in ipairs(t.packParams or {}) do
+        parts[#parts + 1] = binderFingerprint(parameter, binders, "packvar")
+    end
+    for _, parameter in ipairs(t.constParams or {}) do
+        parts[#parts + 1] = binderFingerprint(parameter, binders, "constvar") .. ":" .. parameter.domain
+    end
+    local defaults: {string} = {}
+    for at, value in pairs(t.paramDefaults or {}) do
+        defaults[#defaults + 1] = tostring(at) .. "=" .. defaultFingerprint(value, active, binders)
+    end
+    table.sort(defaults)
+
+    return table.concat(parts, ",") .. ";" .. table.concat(defaults, ",")
 end
 
 --- What a function type promises beyond its parameters and results. Each part is
@@ -179,6 +262,11 @@ local function functionGuarantees(t: any, active: {[Type]: boolean}, binders: Bi
     indexed("borrows", t.borrowsParams)
     indexed("preserves", t.preservesResults)
     indexed("wrotePreserves", t.explicitPreserves)
+    local paths: {[integer]: string} = {}
+    for result, path in pairs(t.preservesPaths or {}) do
+        paths[result] = table.concat(path, ".")
+    end
+    indexed("preservesPaths", paths)
     if t.predicate then
         say("is", tostring(t.predicate.param) .. ":" .. typeFingerprint(t.predicate.type, active, binders))
     end
@@ -198,6 +286,9 @@ local function functionGuarantees(t: any, active: {[Type]: boolean}, binders: Bi
         local bound = (t.typeBounds or {})[at] or parameter.bound
         if bound then
             say("bound", tostring(at) .. ":" .. typeFingerprint(bound, active, binders))
+        end
+        if parameter.default then
+            say("default", tostring(at) .. ":" .. defaultFingerprint(parameter.default, active, binders))
         end
     end
 
@@ -271,7 +362,7 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
             active,
             binders
         ) .. ":" .. typeFingerprint(t.indexWriteValue, active, binders)
-        value = "shape(" .. table.concat(fields, ",") .. ")"
+        value = "shape(" .. table.concat(fields, ",") .. ")" .. (t.closed and "!closed" or "")
     elseif tag == "func" then
         local params, returns = {}, {}
         local typeAt: integer, packAt: integer, constAt: integer = 1, 1, 1
@@ -345,8 +436,28 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
             cleanupIds,
             ","
         ) .. (t.transferOnly and ":transfer" or "") .. "," .. typeFingerprint(t.inner, active, binders) .. ")"
-    elseif tag == "borrowed" or tag == "pinned" then
+    elseif tag == "borrowed" or tag == "pinned" or tag == "selfcontained" or tag == "const" then
         value = tag .. "(" .. typeFingerprint(t.inner, active, binders) .. ")"
+    elseif tag == "typeobject" or tag == "metatable" or tag == "ctype" then
+        -- What `return R` of a record answers is one of these: its reader depends on
+        -- the declaration, which naming it here collects.
+        value = tag .. "(" .. typeFingerprint(t.of, active, binders) .. ")"
+    elseif tag == "constrained" then
+        value = "constrained(" .. typeFingerprint(
+            t.base,
+            active,
+            binders
+        ) .. ":" .. t.constraintKey .. ":" .. tostring(t.label) .. ")"
+    elseif tag == "protocolThread" then
+        value = "thread(" .. table.concat(
+            {
+                packFingerprint(t.startPack, active, binders),
+                packFingerprint(t.resumePack, active, binders),
+                packFingerprint(t.yieldPack, active, binders),
+                packFingerprint(t.returnPack, active, binders),
+            },
+            ","
+        ) .. ")"
     elseif tag == "map" then
         value = "map(r=" .. (
             t.readable and typeFingerprint(t.key, active, binders) or "nil"
@@ -426,6 +537,10 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
         ) .. ":const=" .. constFingerprint(
             t.constTerm,
             binders
+        ) .. ":bound=" .. typeFingerprint(
+            t.comptimeBound,
+            active,
+            binders
         ) .. ":template=" .. table.concat(
             templates,
             ","
@@ -433,17 +548,11 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
             t.comptimeIdentity or "-"
         ) .. "(" .. table.concat(comptimeArguments, ",") .. "):" .. (t.comptimeResultPack and "pack" or "type") .. ")"
     elseif tag == "genericAlias" then
-        local parameters = {}
-        for _, parameter in ipairs(t.typeParams or {}) do
-            parameters[#parameters + 1] = typeFingerprint(parameter, active, binders)
-        end
-        for _, parameter in ipairs(t.packParams or {}) do
-            parameters[#parameters + 1] = binderFingerprint(parameter, binders, "packvar")
-        end
-        for _, parameter in ipairs(t.constParams or {}) do
-            parameters[#parameters + 1] = binderFingerprint(parameter, binders, "constvar") .. ":" .. parameter.domain
-        end
-        value = "alias(" .. table.concat(parameters, ",") .. ":" .. typeFingerprint(t.body, active, binders) .. ")"
+        value = "alias(" .. parametersFingerprint(
+            t,
+            active,
+            binders
+        ) .. ":" .. typeFingerprint(t.body, active, binders) .. ")"
     elseif tag == "typevar" then
         -- By position rather than by name. A binder's name is not its identity: two
         -- that shadow each other are two types and have to compare unequal, or an
@@ -453,7 +562,12 @@ typeFingerprint = function(t: Type?, active: {[Type]: boolean}?, binders: Binder
         -- by source position.
         value = binderFingerprint(t, binders, "typevar")
     else
-        value = tag or tostring(t)
+        -- A type with parts that only gave its tag here would read like every other
+        -- one, and its readers would keep checks of what it was.
+        if not WITHOUT_PARTS[tag] then
+            error("interface digest: no case for a type of kind " .. tostring(tag), 0)
+        end
+        value = tag
     end
     active[t] = nil
 
@@ -544,6 +658,8 @@ local function nominalParts(
         "cdefKind",
         "cdefIdentity",
         "deriveKey",
+        "intrinsicAffineClaim",
+        "runtimePath",
     }) do
         if nominal[field] then
             fact(field .. "=" .. tostring(nominal[field]))
@@ -552,6 +668,23 @@ local function nominalParts(
     if nominal.inherentCleanup then
         fact("cleanup=" .. tostring(nominal.inherentCleanup.id))
     end
+    if nominal.predicate then
+        fact("where=" .. predicates.key(nominal.predicate))
+    end
+end
+
+--- Binder numbers for the members of `nominal`, its own parameters first and in the
+--- order they are declared. Numbered by first use in each member instead, a field that
+--- moves from one parameter to another reads the same.
+local function declaredBinders(nominal: any, nominals: {any}): Binders
+    local binders: Binders = {order = {}, count = 0, nominals = nominals}
+    for _, field in ipairs({"typeParams", "packParams", "constParams"}) do
+        for _, parameter in ipairs(nominal[field] or {}) do
+            binderFingerprint(parameter, binders, field)
+        end
+    end
+
+    return binders
 end
 
 --- The members of each nominal an interface reaches that its own module declares, at
@@ -589,13 +722,15 @@ local function nominalMembersFingerprint(nominals: {any}, moduleName: string?): 
             local members = {}
 
             local function add(label: string, member: any)
-                local binders: Binders = {order = {}, count = 0, nominals = nominals}
-                members[#members + 1] = label .. ":" .. typeFingerprint(member, nil, binders)
+                members[#members + 1] = label .. ":" .. typeFingerprint(member, nil, declaredBinders(nominal, nominals))
             end
 
             nominalParts(nominal, add, function(text)
                 members[#members + 1] = text
             end)
+            members[
+                #members + 1
+            ] = "parameters:" .. parametersFingerprint(nominal, {}, declaredBinders(nominal, nominals))
             table.sort(members)
             items[#items + 1] = nominalDeclaration(nominal) .. "{" .. table.concat(members, ",") .. "}"
         end
@@ -786,9 +921,9 @@ export function declarations(moduleType: Type?, exports: any, moduleName: string
         }
     end
 
-    local function member(parts: {string}, facts: {string}, named: {any}, label: string, t: any): nil
+    local function member(parts: {string}, facts: {string}, named: {any}, label: string, t: any, of: any?): nil
         local signature, proved = withoutFacts(t)
-        parts[#parts + 1] = label .. ":" .. typeFingerprint(signature, nil, {order = {}, count = 0, nominals = named})
+        parts[#parts + 1] = label .. ":" .. typeFingerprint(signature, nil, declaredBinders(of or {}, named))
         if proved ~= "" then
             facts[#facts + 1] = label .. ":" .. proved
         end
@@ -846,12 +981,13 @@ export function declarations(moduleType: Type?, exports: any, moduleName: string
             nominalParts(
                 nominal,
                 function(label, t)
-                    member(parts, facts, named, label, t)
+                    member(parts, facts, named, label, t, nominal)
                 end,
                 function(text)
                     parts[#parts + 1] = text
                 end
             )
+            parts[#parts + 1] = "parameters:" .. parametersFingerprint(nominal, {}, declaredBinders(nominal, named))
             out.nominals[name] = declare(parts, facts, named)
         end
     end
