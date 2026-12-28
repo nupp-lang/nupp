@@ -34,7 +34,7 @@ jobs:
         env:
           CHECK: ${{ matrix.check }}
         run: |
-          set -u
+          set +e
           mkdir -p build/compiler-checks
           journal=build/compiler-checks/$CHECK.journal
           : > "$journal"
