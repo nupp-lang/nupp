@@ -6,15 +6,21 @@ Each is a record of a library module. An edition 2 file that declares no type of
 name, and imports none, means that record by it, with nothing to import. The module
 is loaded only when a file names one of its types. Edition 1 has none of them.
 
-`a[i]` on an `Array` is written as the element of the list it holds,
-`a.items[(i >= 0 and i < a.count ? i : place(a.count, i)) + 1]`, whose `place` stops the
-program. So an element is read and written as a list's is, with no call, and its place
-is one that a field of a struct in it can be assigned through. The index is chosen
-before 1 is added because typed code keeps only a number it computes with unboxed. An
-index that is no `i64`, or too long to write three times, is left to `place` alone.
+`a[i]` on an `Array` is written as the element of the list it holds, `a.items[i + 1]`.
+So an element is read and written with no call, and its place is one that a field of a
+struct in it can be assigned through. The list is as long as the array, since every
+element is something, so the access itself stops the program outside it
+(`arrayElement`). A loop reads `items` once, which no method replaces.
+
+An element that may be nil can end the list early, so its index is held to the array's
+count: `a.items[(i >= 0 and i < a.count ? i : place(a.count, i)) + 1]`, whose `place`
+stops the program. The index is chosen before 1 is added because typed code keeps only a
+number it computes with unboxed. An index that is no `i64`, or too long to write three
+times, is left to `place` alone.
 ]]
 
 local T = require("nupp.compiler.types")
+local relations = require("nupp.compiler.types.relations")
 local state = require("nupp.compiler.check.state")
 local syntax = require("nupp.compiler.check.editionsyntax")
 
@@ -98,6 +104,42 @@ export function isArray(t: T.Type?): boolean
     return isNamed(t, ARRAYS, ARRAY)
 end
 
+-- The types that say too little of a value to know that it isn't nil, and those of an
+-- owner, which a list gives up only by a move.
+const UNSURE: {
+    [string]: boolean
+} = {
+    typevar = true,
+    projection = true,
+    genericAlias = true,
+    constVar = true,
+    neutral = true,
+    ptr = true,
+    affine = true,
+    borrowed = true,
+    pinned = true
+}
+
+--- Whether `t` is an `Array<T>` whose elements are never nil, so its list is exactly as
+--- long as it is.
+export function isFilled(t: T.Type?): boolean
+    if not isArray(t) then
+        return false
+    end
+    local array: any = T.unwrapOwnership(t as T.Type)
+    local element = array.typeArgs and array.typeArgs[1] or nil
+    if element == nil or relations.isA(T.nil_, element) then
+        return false
+    end
+    for _, member in ipairs(element.tag == "union" and element.members or {element}) do
+        if UNSURE[member.tag] then
+            return false
+        end
+    end
+
+    return true
+end
+
 --- Whether `t` is the interface `Map<K, V>`, which a literal builds a `HashMap` for.
 export function isMap(t: T.Type?): boolean
     return isNamed(t, MAPS, MAP)
@@ -142,6 +184,27 @@ local function field(at: any, receiver: any, name: string): any
         obj = receiver,
         name = member,
         ofCompiler = true
+    }
+end
+
+--- The list the array `receiver` holds its elements in.
+export function list(at: any, receiver: any): any
+    return field(at, receiver, "items")
+end
+
+--- The element at `position`, which counts from 1, of an array's list, for one whose
+--- elements are never nil. An access outside the list stops the program.
+export function listed(at: any, items: any, position: any): any
+    return {
+        items,
+        syntax.tokenAt(at, "[", "["),
+        position,
+        syntax.tokenAt(at, "]", "]"),
+        kind = "bracketIndex",
+        obj = items,
+        expr = position,
+        editionShifted = true,
+        arrayElement = true
     }
 end
 

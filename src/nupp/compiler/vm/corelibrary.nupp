@@ -284,6 +284,11 @@ local subjectrows: {Subject} = {
             -- The step of a `for` over pairs(a): the key after b, nil past the last.
             {name = "NEXT_PAIR", id = 277, text = "NAME_NEXT", borrows = true},
             {name = "TABLE_CREATESET", id = 208},
+            -- Element b, which counts from one, of the list a that an edition 2 `Array`
+            -- keeps its elements in, and a store of c over it. Neither element is nil,
+            -- and an index the list doesn't reach raises.
+            {name = "LIST_ELEMENT", id = 283, min = 2, max = 2, borrows = true},
+            {name = "LIST_STORE", id = 284, min = 3, max = 3},
             {name = "TABLE_NEWSET", id = 210},
             {name = "SET_BITWISE", id = 212, meta = true},
             {name = "TABLE_SETUNION", id = 213, call = "table.setunion", min = 2, max = 2, meta = true},

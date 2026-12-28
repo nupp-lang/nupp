@@ -9,7 +9,13 @@ name in `GETKEY.V` and `SETKEY.V`, and the nil `ISNIL.V` compares with.
 ]]
 
 local sections = require("nupp.compiler.vm.typedsections")
+local corelibrary = require("nupp.compiler.vm.corelibrary")
 const {type Layout} = require("nupp.compiler.vm.framearrays")
+
+--- The library calls that read and store an element of the list an array holds.
+const LIST_ELEMENT = corelibrary.id("LIST_ELEMENT")
+
+export const LIST_STORE = corelibrary.id("LIST_STORE")
 
 -- What `KV` names each plain value by.
 const PLAIN: {[string]: integer} = {["nil"] = 0, ["false"] = 1, ["true"] = 2}
@@ -119,8 +125,10 @@ end
 --- The list instruction (nupp.runtime.typed.handlers.list) that does operation `op` in
 --- its typed registers where the list is a plain one, with a jump of zero. Nil when
 --- `op` has none: only a typed index and a typed length spare anything. `plain` says an
---- element read as a value may come from a list of values. `register` and `physical`
---- give the slot of a value with a class in `classes` and of one without.
+--- element read as a value may come from a list of values. An array's element is a
+--- list's (`LIST_ELEMENT`, `LIST_STORE`), whose store may only replace one, so what
+--- emits it checks the index first. `register` and `physical` give the slot of a value
+--- with a class in `classes` and of one without.
 export function listAccess(
     op: string,
     args: {integer},
@@ -130,6 +138,17 @@ export function listAccess(
     register: function(integer): integer,
     physical: function(integer): integer
 ): {any}?
+    if op == "LibCall" then
+        local call = corelibrary.split(args[1])
+        if call == LIST_ELEMENT then
+            op = "GetIdx"
+        elseif call == LIST_STORE then
+            op = "SetIdx"
+        else
+            return nil
+        end
+        args = {args[2], args[3], args[4]}
+    end
     if op == "Len" and dst ~= nil and classes[dst as integer] == "i" then
         return {"LISTLEN", register(dst as integer), physical(args[1]), 0}
     elseif op == "GetIdx" and dst ~= nil and classes[args[2]] == "i" then

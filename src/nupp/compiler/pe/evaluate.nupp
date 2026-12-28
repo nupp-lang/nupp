@@ -2341,7 +2341,8 @@ local function guestIndex(ev: any, e: any): any
             -- A member a guest graph can hold as a constant folds; a library
             -- function or table is read from the library the profile reads.
             local member = object.value[key.value]
-            if numeric.kind(member) ~= "host" or type(member) == "string" then
+            local missing = member == nil and e.node ~= nil and e.node.arrayElement
+            if not missing and (numeric.kind(member) ~= "host" or type(member) == "string") then
                 return K(member)
             end
         end

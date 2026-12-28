@@ -29,6 +29,7 @@ local syntaxview = require("nupp.compiler.syntax.syntaxview")
 local state = require("nupp.compiler.check.state")
 local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local repeated = require("nupp.compiler.check.repeated")
+local S = require("nupp.compiler.check.syntaxreads")
 local syntax = require("nupp.compiler.check.editionsyntax")
 local luaformat = require("nupp.compiler.check.luaformat")
 local editioncollections = require("nupp.compiler.check.editioncollections")
@@ -43,7 +44,8 @@ const MAXIMUM_ENTRIES = 200
 const COMPARISONS: {[string]: boolean} = {["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
 
 --- The names of the locals a rewrite introduces. A block of its own holds
---- each, so one set of names serves every rewrite.
+--- each, so one set of names serves every rewrite. A loop's body is inside that block,
+--- so its names end with where the loop stands.
 const RECEIVER, KEY, VALUE = "__protocolReceiver", "__protocolKey", "__protocolValue"
 
 --- The expressions that can give several values.
@@ -57,6 +59,10 @@ const TYPED_ALONE: {
 
 const ITERATOR = "__protocolIterator"
 const POSITION = "__protocolPosition"
+const ITEMS = "__protocolItems"
+
+--- The most arrays one loop reads the list of before it starts.
+const MOST_HELD = 8
 
 local firstToken = syntax.firstToken
 local tokenAt = syntax.tokenAt
@@ -184,11 +190,13 @@ local function arrayPlace(t: T.Type?, receiver: any, key: any): boolean
     return editioncollections.isArray(t) and pathRoot(receiver) ~= nil and editioncollections.calm(key)
 end
 
--- The most names, numbers and operators of an index that is evaluated several times.
+-- The most names, numbers and operators of an index that is evaluated several times,
+-- and of one whose type is asked before its element is written.
 const SHORT = 5
+const LONG = 24
 
--- How many names, numbers and operators `node`, a calm expression, is made of, or more
--- than `SHORT` where it holds anything else.
+-- How many names, numbers and operators `node` is made of, or more than `LONG` where it
+-- holds anything else.
 local function measured(node: any): integer
     local kind = node.kind
     if kind == "name" or kind == "number" then
@@ -197,24 +205,139 @@ local function measured(node: any): integer
         return measured(node.expr)
     elseif kind == "dotIndex" then
         return 1 + measured(node.obj)
+    elseif kind == "bracketIndex" then
+        return 1 + measured(node.obj) + measured(node.expr)
     elseif kind == "unop" then
         return 1 + measured(node.operand)
     elseif kind == "binop" then
         return 1 + measured(node.lhs) + measured(node.rhs)
     end
 
-    return SHORT + 1
+    return LONG + 1
+end
+
+-- Whether `key` is an `i64`.
+local function isIndex(c: state.Checker, key: any): boolean
+    local t: any = repeated.peek(c, key)
+
+    return t == T.integer or t.tag == "literal" and t.base == T.integer
+end
+
+-- Whether `receiver[key]`, whose receiver is of type `t`, is an element of an array's
+-- list that its access holds to the list's length.
+local function isListed(c: state.Checker, t: T.Type?, key: any): boolean
+    return editioncollections.isFilled(t) and measured(key) <= LONG and isIndex(c, key)
+end
+
+-- The local a loop holds the list of the array `definition` declares in.
+local function itemsName(definition: any): string
+    return ITEMS .. tostring(definition.token.offset)
+end
+
+-- The list of the array `receiver`: the local a loop around holds it in, if any.
+local function listOf(c: state.Checker, at: any, receiver: any): any
+    local entry = receiver.kind == "name" and c.lookupEntry(receiver.token.text) or nil
+    local definition = entry and entry.definition or nil
+    if definition ~= nil and definition.token ~= nil then
+        local name = itemsName(definition)
+        local held = c.lookupEntry(name)
+        if held ~= nil and held.functionDepth == c.functionDepth then
+            return nameNode(at, name)
+        end
+    end
+
+    return editioncollections.list(at, receiver)
+end
+
+-- The element at index `key` of the array `receiver`, where `isListed` holds.
+local function listedOf(c: state.Checker, at: any, receiver: any, key: any): any
+    local position = syntax.binop(key, "+", syntax.numberNode(at, 1), at)
+
+    return editioncollections.listed(at, listOf(c, at, receiver), position)
 end
 
 -- The element at index `key` of the array `receiver`, where `arrayPlace` holds.
 local function elementOf(c: state.Checker, at: any, receiver: any, key: any): any
-    local direct = false
-    if measured(key) <= SHORT then
-        local t: any = repeated.peek(c, key)
-        direct = t == T.integer or t.tag == "literal" and t.base == T.integer
-    end
+    local direct = measured(key) <= SHORT and isIndex(c, key)
 
     return editioncollections.element(at, receiver, key, again, direct, key.counted == true)
+end
+
+-- Whether anything but its declaration assigns the variable `definition` declares.
+local function reassigned(definition: any): boolean
+    for _, write in ipairs(definition.token.writes or {}) do
+        if not write.path:find("[%.%*%[]") then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Adds to `found` the names of the arrays `node` indexes outside a nested function,
+-- each once and in order.
+local function indexedNames(view: syntaxview.View, node: any, found: {string}, seen: {[string]: boolean}): nil
+    local kind = S.kind(view, node)
+    if kind == "funcExpr" or kind == "shortfn" or cst.FUNCTION_DECLARATIONS[kind] then
+        return
+    elseif kind == "bracketIndex" then
+        local receiver = S.field(view, node, "obj")
+        local token = receiver and S.kind(view, receiver) == "name" and S.field(view, receiver, "token") or nil
+        if token ~= nil and not seen[token.text] then
+            seen[token.text] = true
+            found[#found + 1] = token.text
+        end
+    end
+    for _, child in ipairs(S.items(view, node)) do
+        if not cst.isToken(child) then
+            indexedNames(view, child, found, seen)
+        end
+    end
+end
+
+--- Rewrites the loop `stat`, before it is checked, into a block that first reads the
+--- list of each array it indexes, and answers whether it did. An array's list is never
+--- replaced, so one read serves every pass where the variable isn't assigned either.
+export function holdLists(c: state.Checker, stat: any): boolean
+    if c.edition ~= 2 or stat.holdsLists then
+        return false
+    end
+    stat.holdsLists = true
+    local names: {string} = {}
+    indexedNames(c.view, stat, names, {})
+    local stats: {any} = {}
+    for _, name in ipairs(names) do
+        local entry = c.lookupEntry(name)
+        local definition: any = entry and entry.definition or nil
+        if entry ~= nil
+            and definition ~= nil
+            and definition.token ~= nil
+            and #stats < MOST_HELD
+            and not entry.moved
+            and T.unwrapOwnership(entry.t) == entry.t
+            and editioncollections.isFilled(entry.t)
+        then
+            c.facts.summaries()
+            local held = itemsName(definition)
+            if not reassigned(definition) and c.lookupEntry(held) == nil then
+                local at = firstToken(c.view, stat)
+                stats[#stats + 1] = localStatement(at, held, editioncollections.list(at, nameNode(at, name)))
+            end
+        end
+    end
+    if #stats == 0 then
+        return false
+    end
+    local at = firstToken(c.view, stat)
+    syntaxview.detach(c.view, stat)
+    local walked: any = {}
+    for key, value in pairs(stat) do
+        walked[key] = value
+    end
+    stats[#stats + 1] = walked
+    becomeBlock(c.view, stat, at, stats)
+
+    return true
 end
 
 --- Rewrites a read `x[k]`, whose `x` is of type `receiver`, into the call of its
@@ -224,7 +347,11 @@ export function read(c: state.Checker, node: any, receiver: T.Type): boolean
         return false
     end
     local at = firstToken(c.view, node)
-    if node.kind == "bracketIndex" and arrayPlace(receiver, node.obj, node.expr) then
+    if node.kind == "bracketIndex" and isListed(c, receiver, node.expr) then
+        become(c.view, node, listedOf(c, at, node.obj, node.expr))
+
+        return true
+    elseif node.kind == "bracketIndex" and arrayPlace(receiver, node.obj, node.expr) then
         become(c.view, node, elementOf(c, at, node.obj, node.expr))
 
         return true
@@ -272,6 +399,20 @@ export function assign(c: state.Checker, stat: any): boolean
     if #targets == 1 and #values == 1 then
         local target = targets[1]
         local receiver = c.refType(target.obj) or repeated.peek(c, target.obj)
+        if isListed(c, receiver, target.expr) then
+            local at = firstToken(c.view, target)
+            local place, value = listedOf(c, at, target.obj, target.expr), values[1]
+            become(c.view, stat, {
+                place,
+                tokenAt(at, "=", "="),
+                value,
+                kind = "assignStmt",
+                targets = {place},
+                exprs = {value}
+            })
+
+            return true
+        end
         local direct = editioncollections.calm(values[1]) or TYPED_ALONE[values[1].kind]
         if direct and arrayPlace(receiver, target.obj, target.expr) then
             storeElement(c, stat, target, values[1])
@@ -363,20 +504,37 @@ export function compound(c: state.Checker, stat: any): boolean
     return true
 end
 
--- Rewrites the loop `stat` over the array `source` as one that counts the indexes the
--- array has when it starts, so its bounds are a numeric loop's. A body that takes
--- elements out reads past the end, which stops the program, and one that adds some
--- does not visit them.
-local function countedLoop(c: state.Checker, stat: any, source: any): nil
+-- Rewrites the loop `stat` over the array `source`, of type `t`, as one that counts the
+-- indexes the array has when it starts, so its bounds are a numeric loop's. A body that
+-- takes elements out reads past the end, which stops the program, and one that adds
+-- some does not visit them.
+local function countedLoop(c: state.Checker, stat: any, source: any, t: T.Type): nil
     local at = firstToken(c.view, source)
     local names: {any}, body = stat.names, stat.body
     if #names > 2 then
         c.diag("NUPP2002", names[3], "a loop over an array has an index and an element")
     end
-    local position = nameNode(at, POSITION)
-    local index = nameNode(at, POSITION)
-    index.counted = true
-    local values = {position, bracket(at, nameNode(at, ITERATOR), index)}
+    local suffix = tostring(at.offset)
+    local iterator, counter = ITERATOR .. suffix, POSITION .. suffix
+    local stats: {any} = {localStatement(at, iterator, source)}
+    local one = syntax.numberNode(at, 1)
+    local index = nameNode(at, counter)
+    local values: {any}, start: any, stop: any
+    local count = editioncollections.length(at, nameNode(at, iterator))
+    if editioncollections.isFilled(t) then
+        -- The list's own positions, so an element's needs no arithmetic.
+        local items = ITEMS .. suffix
+        stats[2] = localStatement(at, items, editioncollections.list(at, nameNode(at, iterator)))
+        values = {
+            syntax.binop(nameNode(at, counter), "-", one, at),
+            editioncollections.listed(at, nameNode(at, items), index)
+        }
+        start, stop = syntax.numberNode(at, 1), count
+    else
+        index.counted = true
+        values = {nameNode(at, counter), bracket(at, nameNode(at, iterator), index)}
+        start, stop = syntax.numberNode(at, 0), syntax.binop(count, "-", one, at)
+    end
     -- What the body names, each a local of its own that it may assign.
     local bindings: {any} = {}
     for index = 1, math.min(#names, 2) do
@@ -391,10 +549,7 @@ local function countedLoop(c: state.Checker, stat: any, source: any): nil
         table.insert(body.stats, index, binding)
         table.insert(body, index, binding)
     end
-    local variable = tokenAt(at, "name", POSITION)
-    local start = syntax.numberNode(at, 0)
-    local count = editioncollections.length(at, nameNode(at, ITERATOR))
-    local stop = syntax.binop(count, "-", syntax.numberNode(at, 1), at)
+    local variable = tokenAt(at, "name", counter)
     local counted: any = {
         tokenAt(at, "for", "for"),
         variable,
@@ -412,7 +567,8 @@ local function countedLoop(c: state.Checker, stat: any, source: any): nil
         body = body
     }
     syntaxview.detach(c.view, body)
-    becomeBlock(c.view, stat, firstToken(c.view, stat), {localStatement(at, ITERATOR, source), counted})
+    stats[#stats + 1] = counted
+    becomeBlock(c.view, stat, firstToken(c.view, stat), stats)
 end
 
 --- Rewrites `t op= v` into the assignment `t = t op v`, with what `t` is stored in
@@ -473,22 +629,23 @@ export function loop(c: state.Checker, stat: any, gradual: boolean): boolean
         stat.protocolLoop = true
         return false
     elseif editioncollections.isArray(inferred) then
-        countedLoop(c, stat, source)
+        countedLoop(c, stat, source, inferred)
 
         return true
     elseif methodOf(inferred, "__iter") == nil then
         return false
     end
 
-    local iterator = nameNode(at, ITERATOR)
+    local held = ITERATOR .. tostring(at.offset)
+    local iterator = nameNode(at, held)
     local member = tokenAt(at, "name", "__next")
     local step: any = {iterator, tokenAt(at, ".", "."), member, kind = "dotIndex", obj = iterator, name = member}
-    local held = localStatement(at, ITERATOR, methodCall(at, source, "__iter", {}))
+    local opened = localStatement(at, held, methodCall(at, source, "__iter", {}))
     local walked: any = {}
     for key, value in pairs(stat) do
         walked[key] = value
     end
-    local header: {any} = {step, nameNode(at, ITERATOR)}
+    local header: {any} = {step, nameNode(at, held)}
     walked.exprs, walked.protocolLoop, walked.protocolStep = header, true, true
     local children: {any} = {}
     for _, child in ipairs(walked) do
@@ -503,7 +660,7 @@ export function loop(c: state.Checker, stat: any, gradual: boolean): boolean
     for index, child in ipairs(children) do
         walked[index] = child
     end
-    becomeBlock(c.view, stat, firstToken(c.view, stat), {held, walked})
+    becomeBlock(c.view, stat, firstToken(c.view, stat), {opened, walked})
 
     return true
 end

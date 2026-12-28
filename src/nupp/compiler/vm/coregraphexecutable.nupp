@@ -644,10 +644,21 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local function listAccess(op: string, args: {integer}, dst: integer?, position: integer): integer?
         -- An element whose checked kind is a number and which stays tagged
         -- (coretyping's `doubtful`) is in a packed list, which `LISTGET.V` never reads.
-        local plain = op == "GetIdx" and expected[dst as integer] == nil and not typedPlan.tabled[args[1]]
+        local reads = op == "GetIdx" or op == "LibCall"
+        local list = args[op == "LibCall" and 2 or 1]
+        local plain = reads and expected[dst as integer] == nil and not typedPlan.tabled[list]
         local access = typedvalues.listAccess(op, args, dst, plain, typedClass, register, physical)
 
-        return access ~= nil and emit(access, position) or nil
+        if access == nil then
+            return nil
+        elseif op == "LibCall" and corelibrary.split(args[1]) == typedvalues.LIST_STORE then
+            -- `LISTSET` adds an element after the last, which an array's store may not.
+            -- `LISTLEN` gives 0 for what is no plain list.
+            emit({"LISTLEN", intScratch, physical(args[2]), 0}, position)
+            emit({"JLT.I64", intScratch, register(args[3]), 1}, position)
+        end
+
+        return emit(access, position)
     end
 
     -- Emits operation `op` of typed form when it has one, answering whether
