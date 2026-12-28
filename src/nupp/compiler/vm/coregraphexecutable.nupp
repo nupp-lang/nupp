@@ -24,14 +24,14 @@ local debugranges = require("nupp.compiler.vm.debugranges")
 local debugsource = require("nupp.compiler.vm.debugsource")
 local sections = require("nupp.compiler.vm.typedsections")
 local debugsections = require("nupp.compiler.vm.debugsections")
+local callwindow = require("nupp.compiler.vm.callwindow")
 local callpacks = require("nupp.compiler.vm.callpacks")
 local slotassignment = require("nupp.compiler.vm.slotassignment")
 local typedvalues = require("nupp.compiler.vm.typedvalues")
 const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays")
 local framearrays = require("nupp.compiler.vm.framearrays")
-local cst = require("nupp.compiler.syntax.cst")
 local metatable = require("nupp.internal.metatable")
-local definitionkeys = require("nupp.compiler.vm.definitionkeys")
+local executablerows = require("nupp.compiler.vm.executablerows")
 local issued = metatable.weak("k")
 local frameGet = assert(bytecode.coreOnly().FrameGet)
 -- The instructions of an array on the running task's data stack.
@@ -97,20 +97,6 @@ local function same(value: any, expected: any): boolean
 end
 
 const immediateOperands = slotassignment.IMMEDIATE_OPERANDS
-
--- A dynamic call may reach a table with __call, which is called with the
--- table as an extra first argument; that __call may be a table in turn, and
--- Lua 5.5 follows such a chain fifteen deep. A call's window holds that many
--- receivers past the most arguments it stages itself, a spread's included.
-const CALL_CHAIN = 15
-const CALL_ARGUMENTS = 63
-
--- The window a call's arguments take past its callee: its `nargs` own, or a
--- spread's most, and the receivers a __call chain inserts before them.
-local function callRoom(term: any, nargs: integer): integer
-    local own: integer = term.spread and CALL_ARGUMENTS or nargs
-    return own + CALL_CHAIN
-end
 
 -- Where a call puts an object result, by the class its caller holds it in, as
 -- `CALLT` names it (nupp.runtime.core.datamarks.RESULT_HEAP and on).
@@ -215,110 +201,16 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     if typedValues then
         intCount, floatCount = intCount + ((next(proved) ~= nil or next(expected) ~= nil) and 2 or 1), floatCount + 2
     end
-    local maximumArguments: integer = 0
-    local metaCalls = false
-    -- A function that destroys owners lands errors from its calls, and so does
-    -- a generic one that keeps its `...` for its caller (TASK_KEEP).
-    local lands = false
-    local checks, keeps = false, false
-    -- From v8, whether a `require` of a computed name may start any module.
-    local anyModule = false
-    for _, block in ipairs(g.blocks) do
-        -- A capturing closure stages its captures in the call window too.
-        for at, op in ipairs(block.op) do
-            if op == "Closure" then
-                need(
-                    #block.args[at] - 1 <= bytecode.CLOSURE_CAPTURES,
-                    "closure capture capacity: " .. tostring(
-                        #block.args[at] - 1
-                    ) .. " captures in " .. tostring(g.name) .. " at " .. tostring(g.path)
-                )
-                maximumArguments = math.max(maximumArguments, #block.args[at] - 1) as integer
-            elseif op == "LibCall" then
-                maximumArguments = math.max(maximumArguments, #block.args[at] - 1) as integer
-                -- .., /, //, tostring and unary minus may call a metamethod.
-                local id = corelibrary.split(block.args[at][1])
-                checks = checks or id == corelibrary.id("LANDED")
-                keeps = keeps or id == corelibrary.id("TASKS")
-                if catalog.schema.version >= 8 and corelibrary.meta(id) then
-                    maximumArguments = math.max(maximumArguments, 3) as integer
-                    metaCalls = true
-                end
-                if catalog.schema.version >= 8 and id == corelibrary.id("MODULE_REQUIRE") then
-                    anyModule = true
-                elseif catalog.schema.version >= 8 then
-                    -- Any other library function may call a function value
-                    -- back: sort's comparator, gsub's replacement, a
-                    -- metamethod print or format reaches.
-                    metaCalls = true
-                end
-            elseif op == "Destroy" then
-                maximumArguments = math.max(maximumArguments, 3) as integer
-                metaCalls = true
-                lands = true
-            elseif op == "GetIdx"
-                or op == "SetIdx"
-                or catalog.schema.version >= 8
-                and (
-                    op == "Add"
-                    or op == "Sub"
-                    or op == "Mul"
-                    or op == "Mod"
-                    or op == "Len"
-                    or op == "Lt"
-                    or op == "Le"
-                    or op == "Eq"
-                )
-            then
-                -- A metamethod (__index, __newindex, __add, __len, ...) is
-                -- called from the top of the call window: its callee, then up
-                -- to three arguments.
-                maximumArguments = math.max(maximumArguments, 3) as integer
-                metaCalls = true
-            end
-        end
-        if block.term.kind == "invoke" then
-            need(#block.term.args <= CALL_ARGUMENTS, "fixed CallK argument capacity")
-            maximumArguments = math.max(maximumArguments, #block.term.args) as integer
-            -- xpcall's handler is staged past the arguments and the results,
-            -- and called from the four slots at the top of the window, above
-            -- them all.
-            local contract = catalog.contracts[block.term.contract + 1]
-            -- A dynamic call may reach a chain of tables with __call.
-            if contract and catalog.schema.version >= 8 and contract.target == catalog.schema.absent then
-                maximumArguments = math.max(maximumArguments, callRoom(block.term, #block.term.args)) as integer
-            end
-            if contract and contract.handled then
-                local results: integer = math.max(
-                    callRoom(block.term, #block.term.args - 1),
-                    #(block.term.results or {}),
-                    2
-                ) as integer
-                maximumArguments = math.max(maximumArguments, results + 5) as integer
-                metaCalls = true
-            end
-            -- Several results land after the callee slot; a spread call stages
-            -- its pack there too, in 63 argument slots.
-            maximumArguments = math.max(maximumArguments, #(block.term.results or {})) as integer
-            if block.term.spread then
-                maximumArguments = math.max(maximumArguments, 64) as integer
-            end
-        elseif block.term.kind == "return" then
-            need(block.term.value ~= nil, "absent return is not executable")
-            -- Several results are staged from the call base for RetN; RetV
-            -- stages up to sixteen.
-            maximumArguments = math.max(maximumArguments, #(block.term.values or {})) as integer
-            if block.term.spread then
-                maximumArguments = math.max(maximumArguments, 16) as integer
-            end
-        end
-    end
+    -- What its calls stage, and whether it lands errors from them.
+    local window = callwindow.read(g, catalog)
+    local maximumArguments: integer = window.arguments
+    local lands, checks = window.lands, window.checks
     need(g.nparams <= 63, "fixed parameter capacity")
     -- A version calls what replaced its generic with the arguments it was given.
     local ofGeneric = typing ~= nil and typing.version ~= nil and entry ~= nil
     if ofGeneric then
         need(signature == nil, "a version passes typed objects")
-        maximumArguments = math.max(maximumArguments, (g.nparams as integer) + CALL_CHAIN) as integer
+        maximumArguments = math.max(maximumArguments, (g.nparams as integer) + callwindow.CALL_CHAIN) as integer
     end
     local valueBase = (g.nparams as integer) + 2
     local slotOf, slotCount = typedrecords.slots(g, bodies, typing ~= nil and typing.captured or {}, lands or checks)
@@ -388,7 +280,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local crowded = false
     for _, each in ipairs(bodies) do
         crowded = crowded
-            or intCount + each.regions.count >= bytecode.REGISTER_CAPACITY - (takesObjects and CALL_ARGUMENTS or 0)
+            or intCount + each.regions.count >= bytecode.REGISTER_CAPACITY - (
+                takesObjects and callwindow.CALL_ARGUMENTS or 0
+            )
     end
     for _, each in ipairs(bodies) do
         -- Both bodies make a function's closures alike.
@@ -1533,7 +1427,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     local encoded = term.open and 0 or wanted
                     -- xpcall's handler: past the arguments and the results, and
                     -- the receivers a chain of callable tables inserts before them.
-                    local handlerSlot = callBase + 1 + math.max(callRoom(term, nargs), captured)
+                    local handlerSlot = callBase + 1 + math.max(callwindow.callRoom(term, nargs), captured)
                     if contract.handled then
                         moveInto(handlerSlot, term.args[#term.args], position)
                     end
@@ -1747,10 +1641,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         blockPCs = blockPCs,
         constants = constants,
         calls = calls,
-        metaCalls = metaCalls,
+        metaCalls = window.metaCalls,
         requires = requires,
-        anyModule = anyModule,
-        lands = lands or checks and keeps,
+        anyModule = window.anyModule,
+        lands = lands or checks and window.keeps,
         closureCount = closureCount,
         typed = typedValues and {pool = pool, layout = sections.layout(highest + 1, intCount, floatCount)} or nil
     }
@@ -1841,71 +1735,6 @@ local function deriveCatalog(
     return result
 end
 
--- Where Lua's debug.getinfo says checked `owner`'s function is defined: the
--- lines its definition starts and ends on, 0 for a module's chunk and the
--- function Lua's `load` compiled a chunk to, and its Lua source, "@" and its
--- module's path or the name `load` was given.
-export function definition(owner: any): ({integer}, string)
-    local first, last = nil, nil
-    if owner.kind ~= "module" and not owner.main then
-        first, last = cst.firstToken(owner.node), cst.lastToken(owner.node)
-    end
-
-    return {first and first.line or 0, last and last.line or 0}, owner.scope.chunkname or "@" .. owner.scope.path
-end
-
--- Each function of `result` with a chunk name, defined where its checked
--- owner in `catalog` is; and every function's identity, its module's
--- interface digest (the empty string where the build records none) and its
--- definition key, as a link of the program's pieces gives them.
-local function described(result: any, catalog: any): nil
-    local owners = catalog and catalog.owners or {}
-    local keys = catalog and definitionkeys.of(catalog) or {}
-    local digests: {[string]: string} = {}
-    for _, module in ipairs(catalog and catalog.modules or {}) do
-        digests[module.name] = module["interface"] or ""
-    end
-    for _, fn in ipairs(result.functions) do
-        local owner = owners[(fn.generic or fn.owner as integer) + 1]
-        if fn.chunk ~= nil and owner ~= nil then
-            fn.defined, fn.source = definition(owner)
-        end
-        if owner ~= nil then
-            fn.digest, fn.symbol = digests[owner.scope.name] or "", keys[owner] or ""
-            -- A version is named by its kinds after its generic's own key.
-            if fn.version ~= nil then
-                fn.symbol = (fn.version as string):sub(#owner.scope.name + 2)
-            end
-        end
-        if fn.typed ~= nil then
-            sections.identify(fn.typed as sections.Sections, digests)
-        end
-    end
-end
-
--- Whether a program needs its calls' diagnostics: a call in tail position,
--- or a library call that names the call it is positioned at (argument
--- errors) or the functions calls give names to (debug.getinfo).
-export function diagnosed(diagnostics: {any}, graphs: {any}): boolean
-    for _, diagnostic in ipairs(diagnostics) do
-        if diagnostic.tail == true then
-            return true
-        end
-    end
-    local named = {[corelibrary.id("ARGUMENT_ERROR")] = true, [corelibrary.id("DEBUG_INFO")] = true}
-    for _, g in ipairs(graphs) do
-        for _, block in ipairs(g.blocks) do
-            for at, op in ipairs(block.op) do
-                if op == "LibCall" and named[corelibrary.split(block.args[at][1])] then
-                    return true
-                end
-            end
-        end
-    end
-
-    return false
-end
-
 -- The retained checker objects are immutable borrows within this build process.
 -- This issuer is not a native loader or production frame/effect authority.
 -- A `chunk` is installed into a program whose library may raise argument
@@ -1933,7 +1762,7 @@ export function fromChecked(
     end
     local typedFrom = typed and compiled or nil
     local result = deriveCatalog(normalized, target, typedFrom, listedTyped, apart)
-    described(result, compiled.catalog)
+    executablerows.describe(result, compiled.catalog)
     if variablerows.requested() then
         local classes: {variablerows.Class} = {}
         for _, module in ipairs(compiled.catalog.modules or {}) do
@@ -1946,7 +1775,7 @@ export function fromChecked(
     end
     -- Argument errors name the call they are positioned at, and
     -- debug.getinfo the names calls give the functions they call.
-    if chunk == true or diagnosed(diagnostics, normalized.graphs) then
+    if chunk == true or executablerows.diagnosed(diagnostics, normalized.graphs) then
         need(normalized.schema.version == 8, "argument diagnostics require checked source profile 8")
         result.diagnostics = extents.renumbered(diagnostics, result.callOrigins)
     end
