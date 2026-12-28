@@ -13,9 +13,9 @@ local issuedResults: any = metatable.weak("k")
 -- `sink.derivedHandler` made: only that entry lowers a derived handler.
 local derivedRequests: any = metatable.weak("k")
 local integerOps: {[string]: string} = recipes.integerOps
-local comparisons: {
-    [string]: string
-} = {["=="] = "eq", ["~="] = "ne", ["<"] = "lt", ["<="] = "le", [">"] = "gt", [">="] = "ge"}
+local floatOps: {[string]: string} = recipes.floatOps
+local machineKinds: {[string]: string} = recipes.machineKinds
+local comparisons: {[string]: string} = recipes.comparisons
 
 -- Where operation `index` of `block` is the choice that sign extends the
 -- low bits of a word, as `integerBits` writes it: `p & sign ~= 0` chooses
@@ -76,33 +76,6 @@ local function signExtension(block: any, index: integer): (integer?, integer)
 
     return nil, 0
 end
-
-local floatOps: {
-    [string]: string
-} = {
-    FAdd = "fadd",
-    FSub = "fsub",
-    FMul = "fmul",
-    FDiv = "fdiv",
-    FNeg = "fneg",
-    NativeFloor = "floor",
-    NativeCeil = "ceil",
-    NativeSqrt = "sqrt"
-}
-local machineKinds: {
-    [string]: string
-} = {
-    voidptr = "i64",
-    int32 = "i64",
-    uint32 = "i64",
-    int64 = "i64",
-    uint64 = "i64",
-    boolean = "i8",
-    float32 = "f32",
-    float64 = "f64",
-    int64x2 = "v128",
-    float64x2 = "v128"
-}
 
 local function machineKind(kind: any): string
     return (assert(machineKinds[kind], "S0 graph: unsupported exact kind"))
@@ -350,9 +323,7 @@ local function lower(
     local function imported(symbol: string, signature: ir.Signature): integer
         local index: integer? = imports[symbol]
         if index == nil then
-            f.signatures[#f.signatures + 1] = signature
-            index = #f.importNames + 1
-            f.importNames[index as integer], f.importSignatures[index as integer] = symbol, #f.signatures
+            index = ir.import(f, symbol, signature)
             imports[symbol] = index
         end
 

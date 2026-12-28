@@ -363,6 +363,8 @@ local rules = {
     {"^src/nupp/compiler/pe/graphstage%.nupp$", {"tier-up"}},
     {"^src/nupp/compiler/backend/x64/", {"tier-up"}},
     {"^src/nupp/compiler/backend/allocate%.nupp$", {"tier-up"}},
+    {"^src/nupp/compiler/backend/compact%.nupp$", {"tier-up"}},
+    {"^src/nupp/compiler/backend/flatgraph%.nupp$", {"tier-up"}},
     {"^src/nupp/compiler/backend/nativegraph%.nupp$", {"tier-up"}},
     {"^src/nupp/compiler/vm/nativeservice%.nupp$", {"tier-up"}},
     {"^native/corebridge/main%.c$", {"tier-up"}},

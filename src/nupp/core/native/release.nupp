@@ -13,13 +13,19 @@ const optimize = require("nupp.core.optimize.compile")
 const guesses = require("nupp.core.optimize.guesses")
 const opcodes = require("nupp.core.bytecode.opcodes")
 const profiles = require("nupp.core.native.profiles")
+const phases = require("nupp.core.optimize.phases")
 const program = require("nupp.core.stitch.program")
 const publish = require("nupp.core.optimize.publish")
+const releaselane = require("nupp.core.native.releaselane")
 const section = require("nupp.core.native.section")
+const system = require("nupp.runtime.system")
 local fingerprint = require("nupp.compiler.project.fingerprint")
+local lanes = require("nupp.runtime.workerlanes")
 const {type Compiled} = require("nupp.core.native.compile")
+const {type Task} = require("nupp.core.native.releaselane")
 const {type Name, type Profile} = require("nupp.core.native.profiles")
 const {type Piece} = require("nupp.core.native.section")
+const {type Phases} = require("nupp.core.optimize.phases")
 const {type Called, type Kit} = require("nupp.core.optimize.publish")
 
 --- A function of an image: its bytecode, and the names it is known by.
@@ -51,7 +57,15 @@ export type Report = {
     refused: {optimize.Refused},
 
     --- The bytes of the code.
-    bytes: integer
+    bytes: integer,
+
+    --- How many threads compiled, and why each other one that was asked did not: what
+    --- it was given was compiled again.
+    lanes: integer,
+    failed: {string},
+
+    --- The processor seconds each step took, over every thread.
+    phases: Phases
 }
 
 --- The code kept from one build to the next, by the digest of a function's bytecode, of
@@ -70,7 +84,10 @@ export type Options = {
 
     --- What an earlier run recorded, to guess from.
     profile: {Profile}?,
-    chosen: (function(integer, Function): boolean)?
+    chosen: (function(integer, Function): boolean)?,
+
+    --- How many threads compile, for a test: as many as pay where it is left out.
+    lanes: integer?
 }
 
 -- What this process's builds guess from (useProfile).
@@ -95,6 +112,11 @@ export function requested(): boolean
 end
 
 const INSTRUCTION_BYTES: integer = program.INSTRUCTION_BYTES
+
+-- The most threads a build compiles with unless it is told how many, and the
+-- instructions that make one more worth starting.
+const MOST_LANES: integer = 8
+const LANE_INSTRUCTIONS: integer = 1000
 
 const ENTER: integer = (opcodes.BY_NAME.ENTER as opcodes.Opcode).number
 
@@ -178,42 +200,148 @@ local function keyOf(code: string, functions: {Function}, inside: {[integer]: Ca
     return contentDigest(table.concat(parts, "\0")) as string
 end
 
+-- How many threads compile `tasks` when nothing says: as many as the machine has
+-- processors, up to MOST_LANES, with at least LANE_INSTRUCTIONS for each.
+-- NUPP_CHECK_JOBS says how many a build may use, here as for its checks.
+local function lanesFor(tasks: {Task}, asked: integer?): integer
+    local limit = asked or math.tointeger(tonumber(os.getenv("NUPP_CHECK_JOBS") or ""))
+    if limit == nil then
+        local instructions: integer = 0
+        for _, task in ipairs(tasks) do
+            instructions += #task.words // compile.WORDS
+        end
+        limit = math.min(system.availableParallelism(), MOST_LANES, instructions // LANE_INSTRUCTIONS)
+    end
+
+    return math.max(1, math.min(limit as integer, #tasks))
+end
+
+-- `tasks` in `count` shares that take about as long: the longest go first, each to the
+-- share with the least so far. A share holds places in `tasks`.
+local function sharesOf(tasks: {Task}, count: integer): {{integer}}
+    local order: {integer} = {}
+    for at = 1, #tasks do
+        order[at] = at
+    end
+    table.sort(order, function(x: integer, y: integer): boolean
+        local left, right = #tasks[x].words, #tasks[y].words
+
+        return left > right or left == right and x < y
+    end)
+    local shares: {{integer}} = {}
+    local loads: {integer} = {}
+    for lane = 1, count do
+        shares[lane], loads[lane] = {}, 0
+    end
+    for _, at in ipairs(order) do
+        local least: integer = 1
+        for lane = 2, count do
+            if loads[lane] < loads[least] then
+                least = lane
+            end
+        end
+        shares[least][#shares[least] + 1] = at
+        loads[least] += #tasks[at].words
+    end
+
+    return shares
+end
+
+-- What came of each of `tasks`, in their order. This thread takes the first share and a
+-- worker each other one. A share whose worker ends without an answer is compiled here.
+local function compileAll(kit: Kit, tasks: {Task}, asked: integer?, report: Report): {Compiled | optimize.Refused}
+    local shares = sharesOf(tasks, lanesFor(tasks, asked))
+
+    local function taken(share: {integer}): {Task}
+        local out: {Task} = {}
+        for index, at in ipairs(share) do
+            out[index] = tasks[at]
+        end
+
+        return out
+    end
+
+    local started: {integer} = {}
+    for lane = 2, #shares do
+        local request = lanes.request("nupp.core.native.releaselane", "serve", {
+            values = {kit.machine, taken(shares[lane])},
+            count = 2
+        })
+        started[lane] = lanes.start(request)
+    end
+    local found: {[integer]: Compiled | optimize.Refused} = {}
+    for lane, share in ipairs(shares) do
+        local answer: any = nil
+        if lane > 1 then
+            local outcome = lanes.finish(started[lane])
+            if outcome.ok then
+                answer = outcome.values.values[1]
+            else
+                report.failed[#report.failed + 1] = tostring(outcome.failure)
+            end
+        end
+        if answer == nil then
+            answer = releaselane.run(kit, taken(share))
+        end
+        phases.add(report.phases, answer.phases)
+        for index, at in ipairs(share) do
+            found[at] = answer.found[index]
+        end
+    end
+
+    report.lanes = #shares - #report.failed
+
+    return found as {Compiled | optimize.Refused}
+end
+
 --- The code of an image of `functions`, by id from 1, with what it compiled and what to
 --- keep for the next build: nil for the code when this compiler has nothing to compile
---- with for that runtime.
+--- with for that runtime. The code is the same however many threads make it.
 export function build(functions: {Function}, options: Options): (Piece?, Report, Kept)
-    local report: Report = {compiled = 0, made = 0, refused = {}, bytes = 0}
+    local report: Report = {compiled = 0, made = 0, refused = {}, bytes = 0, lanes = 0, failed = {}, phases = {}}
     local keeping: Kept = {}
     local kit = publish.kitFor(options.machine)
     if kit == nil or kit.runtime ~= options.runtime then
         return nil, report, keeping
     end
     local known: Kept = options.kept or {}
-    local refusals = optimize.none()
     local saw = recordedOf(functions, options.profile)
     local describe = describing(functions, saw)
-    local compiled: {[integer]: Compiled} = {}
+    local keys: {[integer]: string} = {}
+    local tasks: {Task} = {}
+    local waiting: {[string]: boolean} = {}
     for id, fn in ipairs(functions) do
         if typed(fn.code) and (options.chosen == nil or options.chosen(id, fn)) then
             local words = compile.wordsOf(fn.code)
             local own = saw[id] or {}
             local inside = called.gather(words, own, describe)
             local key = keyOf(fn.code, functions, inside, own)
-            local found = keeping[key] or known[key]
-            if found == nil then
-                found = compile.run(refusals, kit as Kit, id, named(id, fn), words, inside, own)
-                    or refusals.functions[id]
-                report.made += 1
+            keys[id] = key
+            local held = known[key]
+            if held ~= nil then
+                keeping[key] = held
+            elseif not waiting[key] then
+                waiting[key] = true
+                tasks[#tasks + 1] = {id = id, name = named(id, fn), words = words, inside = inside, recorded = own}
             end
-            keeping[key] = found as Compiled | optimize.Refused
-            local problem = (found as any).problem as string?
-            if problem == nil then
+        end
+    end
+    report.made = #tasks
+    for index, found in ipairs(compileAll(kit as Kit, tasks, options.lanes, report)) do
+        keeping[keys[tasks[index].id] as string] = found
+    end
+    local compiled: {[integer]: Compiled} = {}
+    for id, fn in ipairs(functions) do
+        local key = keys[id]
+        if key ~= nil then
+            local found: any = keeping[key as string]
+            if found.problem == nil then
                 compiled[id] = found as Compiled
                 report.compiled += 1
             else
                 report.refused[
                     #report.refused + 1
-                ] = {name = named(id, fn), rule = (found as any).rule as string, problem = problem}
+                ] = {name = named(id, fn), rule = found.rule as string, problem = found.problem as string}
             end
         end
     end
@@ -223,6 +351,25 @@ export function build(functions: {Function}, options: Options): (Piece?, Report,
     return piece, report, keeping
 end
 
+--- The seconds each step took, in lines, the longest first.
+export function steps(report: Report): {string}
+    local names: {string} = {}
+    for name in pairs(report.phases) do
+        names[#names + 1] = name
+    end
+    table.sort(names, function(x: string, y: string): boolean
+        local left, right = report.phases[x] or 0.0, report.phases[y] or 0.0
+
+        return left > right or left == right and x < y
+    end)
+    local out: {string} = {}
+    for index, name in ipairs(names) do
+        out[index] = ("  %8.2f s %s"):format(report.phases[name] or 0.0, name)
+    end
+
+    return out
+end
+
 --- What `report` says, in lines: how much was compiled, then each rule that refused a
 --- function, with how many and the first of them.
 export function lines(report: Report): {string}
@@ -230,9 +377,12 @@ export function lines(report: Report): {string}
         string
     } = {
         (
-            "release code: %d functions, %d of them new, %d left as bytecode, %d bytes"
-        ):format(report.compiled, report.made, #report.refused, report.bytes)
+            "release code: %d functions, %d of them new, %d left as bytecode, %d bytes, %d threads"
+        ):format(report.compiled, report.made, #report.refused, report.bytes, report.lanes)
     }
+    for _, problem in ipairs(report.failed) do
+        out[#out + 1] = "  a thread ended, and its functions were compiled again: " .. problem
+    end
     local rules: {string} = {}
     local byRule: {[string]: {optimize.Refused}} = {}
     for _, refused in ipairs(report.refused) do
