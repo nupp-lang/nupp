@@ -764,9 +764,21 @@ do
     end) == 60045)
 end
 
--- What changed since the last capture, put together, resumes as a capture would.
+-- `counter`, beside rows it never changes.
+local function holding(start: integer, rows: {string}): integer
+    local total = counter(start)
+    return total + #rows - 400
+end
+
+-- What changed since the last capture, put together, resumes as a capture would. The
+-- first capture finds the game before it runs, so without the rows it would hold less
+-- than a later one, which always has the running coroutine.
 do
-    local game = vm.spawn(counter, 40)
+    local rows: {string} = {}
+    for index = 1, 400 do
+        rows[index] = "row " .. tostring(index)
+    end
+    local game = vm.spawn(holding, 40, rows)
     local token = game:generation()
     local recording = vm.Recording.empty()
     local whole = game:record()
@@ -778,7 +790,7 @@ do
         assert(game:poll(token) == "active")
         recording:add(changed)
     end
-    assert(#changed < #whole)
+    assert(#changed < #whole, tostring(#changed) .. " bytes after " .. tostring(#whole))
     assert(not pcall(function(): nil
         vm.Recording.empty():add(changed)
     end))
@@ -1741,6 +1753,33 @@ return true
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
+-- A directory reached by another name, a junction or a link. The program names its
+-- modules below the project, the one that carries its resources included.
+function M.aProjectReachedByAnotherNameIsNotNamedInItsProgram(): nil
+    local dir = tempProject({
+        ["real/nupp.lua"] = MANIFEST,
+        ["real/src/app/main.nupp"] = MAIN,
+        ["real/src/app/greet.nupp"] = GREET,
+        ["real/src/app/data/note.txt"] = "carried along\n",
+        ["real/src/app/data/second.txt"] = "and another\n",
+    })
+    local windows = EXECUTABLE:match("%.exe$") ~= nil
+    -- Windows lets an account without the right to make symbolic links make a junction.
+    local made, linked = run(dir, windows and "MSYS_NO_PATHCONV=1 cmd /c 'mklink /J other real'" or "ln -s real other")
+    assert(linked, "the project has another name: " .. made)
+    local out, ok = run(dir .. "/other", "'" .. NUPP .. "' build")
+    assert(ok, "the program builds: " .. out)
+    local program = assert(programBytes(dir .. "/real"), "the program was written")
+    local ran = run(dir .. "/real", EXECUTABLE)
+    run(dir, windows and "MSYS_NO_PATHCONV=1 cmd /c 'rmdir other'" or "rm other")
+    loader("tests.helpers.scratchdir").remove(dir)
+    assert(
+        not program:find(assert(dir:match("([^/]+)/*$")), 1, true),
+        "the program does not name the directory it was built in"
+    )
+    assert(ran:find("carried along", 1, true), "its resources came with it: " .. ran)
+end
+
 -- An entry whose record another module of its require cycle hands back: checked
 -- under two spellings of its path, it would have two of the record.
 function M.anEntryInARequireCycleHasOneOfEachType(): nil
@@ -1771,8 +1810,6 @@ export function plan(text: string): (Plan?, string?)
 end
 
 print("ready")
--- A bundled program can't yet end by returning what its entry exports.
-os.exit(0)
 ]],
         [
             "src/app/other.nupp"
@@ -1789,6 +1826,38 @@ end
     local answer = run(dir, EXECUTABLE)
     loader("tests.helpers.scratchdir").remove(dir)
     test.eq(answer, "ready\n")
+end
+
+-- What a program's entry returns is read by nothing, and a table would have to outlive
+-- the heap it is in.
+function M.aProgramEndsWhateverItsEntryReturns(): nil
+    local dir = tempProject({
+        [
+            "nupp.lua"
+        ] = [[
+return {
+   include = {"src"},
+   build = {default = "app", targets = {app = {
+      kind = "binary", stub = "nupp", entries = {"main"}, outDir = "build",
+   }}},
+}
+]],
+    })
+    for name, source in pairs({
+        exports = "export const result = {1}\nexport function plan(): integer return 1 end\nprint(\"exports\")\n",
+        table = "print(\"table\")\nreturn {}\n",
+        text = "print(\"text\")\nreturn \"kept\"\n",
+        several = "local function pair(): (integer, string) return 1, \"b\" end\nprint(\"several\")\nreturn pair()\n",
+        early = "print(\"early\")\nif os.time() > 0 then return {1} end\nprint(\"late\")\n"
+    }) do
+        fs.writeFile(fs.join(dir, "src/main.nupp"), source)
+        local out, ok = run(dir, "'" .. NUPP .. "' build")
+        assert(ok, name .. " builds: " .. out)
+        out, ok = run(dir, EXECUTABLE)
+        assert(ok, name .. " ends well: " .. out)
+        test.eq(out, name .. "\n")
+    end
+    loader("tests.helpers.scratchdir").remove(dir)
 end
 
 function M.aBinaryNamesTheNuppRuntimeAsItsStub(): nil

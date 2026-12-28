@@ -649,6 +649,7 @@ local function nominalParts(
     for _, field in ipairs({
         "nativeOnly",
         "sealedModule",
+        "shadowsLibrary",
         "intrinsicAffine",
         "intrinsicCopyable",
         "terminalMethod",

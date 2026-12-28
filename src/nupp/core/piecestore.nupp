@@ -117,9 +117,9 @@ export function librariesOf(project: any?): string
     return found and contentDigest(found as string) or ""
 end
 
--- What every key of checked catalog `p`'s pieces shares, made by `made`: its
--- modules in order, its entry, its cyclic modules and the native libraries of
--- the project it was checked in. A program with no project binds none.
+-- What every key of checked catalog `p`'s pieces shares, made by `made`: its modules in
+-- order, its entry and whether its answer is read, its cyclic modules and the native
+-- libraries of the project it was checked in. A program with no project binds none.
 local function programOf(made: string, p: any): string
     local names: {string} = {}
     for _, module in ipairs(p.modules) do
@@ -136,7 +136,7 @@ local function programOf(made: string, p: any): string
             {
                 made,
                 table.concat(names, "\0"),
-                p.modules[p.entry + 1].name,
+                p.modules[p.entry + 1].name .. (p.entryUnread and "\1unread" or ""),
                 table.concat(cyclic, "\0"),
                 librariesOf(p.checkedProject)
             },

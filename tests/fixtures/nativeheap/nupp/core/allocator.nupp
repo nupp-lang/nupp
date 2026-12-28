@@ -7,6 +7,7 @@
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
+const wordset = require("nupp.runtime.vm.wordset")
 const os = require("nupp.runtime.vm.os")
 
 -- One header written through its fields and read back at its byte
@@ -138,10 +139,10 @@ export function classSum(): uint64
             local total: uint64 = 0
             local size: uint64 = 1
             while size <= heap.LARGEST_SLOT do
-                total = total + heap.classFor(h, size) * (size % 7 + 1)
+                total = total + heap.classFor(h, size, heap.KIND_TABLE) * (size % 7 + 1)
                 size = size + 1
             end
-            total = total + heap.classFor(h, heap.LARGEST_SLOT + 1)
+            total = total + heap.classFor(h, heap.LARGEST_SLOT + 1, heap.KIND_TABLE)
             heap.destroy(h)
 
             return total
@@ -261,14 +262,14 @@ export function reuse(count: int64): int64
             while j < made.count do
                 local address = heap.wordAt(made, j)
                 heap.reclaim(h, native.pointer(address) as heap.Header*)
-                heap.setAdd(freed, address)
+                wordset.add(freed, address)
                 j = j + 2
             end
             local landed: int64 = 0
             local k: int64 = 0
             while k < (count + 1) // 2 do
                 local address = native.address(heap.allocRaw(h, heap.KIND_STR, 16) as voidptr)
-                if heap.setHas(freed, address) then
+                if wordset.has(freed, address) then
                     landed = landed + 1
                 end
                 k = k + 1
@@ -395,20 +396,20 @@ export function wordSet(count: uint64): uint64
             local s = h.seen
             local i: uint64 = 1
             while i <= count do
-                heap.setAdd(s, i * 0x40000)
+                wordset.add(s, i * 0x40000)
                 i = i + 1
             end
             i = 1
             while i <= count do
                 if i % 3 == 0 then
-                    heap.setRemove(s, i * 0x40000)
+                    wordset.remove(s, i * 0x40000)
                 end
                 i = i + 1
             end
             local wrong: uint64 = 0
             i = 1
             while i <= count do
-                if heap.setHas(s, i * 0x40000) ~= (i % 3 ~= 0) then
+                if wordset.has(s, i * 0x40000) ~= (i % 3 ~= 0) then
                     wrong = wrong + 1
                 end
                 i = i + 1

@@ -255,8 +255,12 @@ export function widened(node: any, op: string, left: any, right: any): (any, any
     return op == ">>" and left & 0xffffffff or left, right & 31
 end
 
---- `binary` for the checked expression `node`.
+--- `binary` for the checked expression `node`. Raises for edition 2's arithmetic
+--- where it does when it runs, so it is left to run.
 export function checked(node: any, op: string, left: any, right: any): any
+    if node ~= nil and node.checkedArithmetic and overflows(node, op, left, right) then
+        error("integer overflow", 0)
+    end
     local a, b = widened(node, op, left, right)
 
     return established(node, binary(op, a, b))

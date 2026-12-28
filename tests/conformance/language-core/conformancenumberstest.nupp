@@ -1,0 +1,467 @@
+-- The language core contract's numbers in edition 2
+-- (specs/design/planning/rewrite-core/language-core.md#numbers): each of the ten
+-- widths wherever a value goes, its arithmetic at both ends of its range, and a
+-- conversion between each pair of them in each form. Every program runs lowered
+-- plain and lowered to typed code.
+local test = require("assert")
+local conformance = require("tests.helpers.conformance")
+
+local EDITION_TWO = {edition = 2}
+
+--- A type's name and the ends of its range, as the digits a program writes. The
+--- magnitudes are what `clamped` reads.
+local record Width
+    name: string
+    least: string
+    most: string
+    below: uint64
+    above: uint64
+    bits: integer
+    signed: boolean
+end
+
+const INTEGERS: {
+    Width
+} = {
+    Width(name = "i8", least = "-128", most = "127", below = 128ULL, above = 127ULL, bits = 8, signed = true),
+    Width(name = "i16", least = "-32768", most = "32767", below = 32768ULL, above = 32767ULL, bits = 16, signed = true),
+    Width(
+        name = "i32",
+        least = "-2147483648",
+        most = "2147483647",
+        below = 2147483648ULL,
+        above = 2147483647ULL,
+        bits = 32,
+        signed = true
+    ),
+    Width(
+        name = "i64",
+        least = "-9223372036854775808",
+        most = "9223372036854775807",
+        below = 9223372036854775808ULL,
+        above = 9223372036854775807ULL,
+        bits = 64,
+        signed = true
+    ),
+    Width(name = "u8", least = "0", most = "255", below = 0ULL, above = 255ULL, bits = 8, signed = false),
+    Width(name = "u16", least = "0", most = "65535", below = 0ULL, above = 65535ULL, bits = 16, signed = false),
+    Width(
+        name = "u32",
+        least = "0",
+        most = "4294967295",
+        below = 0ULL,
+        above = 4294967295ULL,
+        bits = 32,
+        signed = false
+    ),
+    Width(
+        name = "u64",
+        least = "0",
+        most = "18446744073709551615",
+        below = 0ULL,
+        above = 18446744073709551615ULL,
+        bits = 64,
+        signed = false
+    ),
+}
+
+const FLOATS: {string} = {"f32", "f64"}
+
+--- A number a program converts: how it writes it, whether it is negative, and its
+--- magnitude rounded toward zero. `outside` marks one with no integer in 64 bits,
+--- whose `magnitude` is the low 64 bits of it, or 0 where it has none, and `nan` one
+--- that is not a number.
+local record Sample
+    text: string
+    negative: boolean
+    magnitude: uint64
+    outside: boolean?
+    nan: boolean?
+end
+
+--- What a program answers for a conversion that stops it.
+const STOPPED = "stopped"
+
+--- The program's own helper: the digits `answer` gives, or that it stopped.
+const SHOW = [[
+local function show(answer: function(): string): string
+    local ok, shown = pcall(answer)
+    return ok and shown as string or "stopped"
+end
+]]
+
+--- `source`, run plain and as typed code, gives `expected`.
+local function gives(source: string, expected: string, label: string): nil
+    test.eq(conformance.run(source, false), expected, label .. ", plain\n" .. source)
+    test.eq(conformance.run(source, true), expected, label .. ", typed\n" .. source)
+end
+
+--- The samples of an integer type: its ends, and the values around 0.
+local function samplesOf(width: Width): {Sample}
+    local samples = {
+        Sample(text = "0", negative = false, magnitude = 0ULL),
+        Sample(text = "1", negative = false, magnitude = 1ULL),
+        Sample(text = width.most, negative = false, magnitude = width.above),
+    }
+    if width.signed then
+        samples[#samples + 1] = Sample(text = "-1", negative = true, magnitude = 1ULL)
+        samples[#samples + 1] = Sample(text = width.least, negative = true, magnitude = width.below)
+    end
+
+    return samples
+end
+
+const FLOAT_SAMPLES: {
+    Sample
+} = {
+    Sample(text = "0.0", negative = false, magnitude = 0ULL),
+    Sample(text = "0.75", negative = false, magnitude = 0ULL),
+    Sample(text = "-0.75", negative = true, magnitude = 0ULL),
+    Sample(text = "127.5", negative = false, magnitude = 127ULL),
+    Sample(text = "-128.5", negative = true, magnitude = 128ULL),
+    Sample(text = "65536.0", negative = false, magnitude = 65536ULL),
+    Sample(text = "-2147483648.0", negative = true, magnitude = 2147483648ULL),
+    Sample(text = "9223372036854775808.0", negative = false, magnitude = 9223372036854775808ULL),
+    Sample(text = "-9223372036854775808.0", negative = true, magnitude = 9223372036854775808ULL),
+    Sample(text = "18446744073709551616.0", negative = false, magnitude = 0ULL, outside = true),
+    Sample(text = "-1181744542222018150400.0", negative = true, magnitude = 1152921504606846976ULL, outside = true),
+    Sample(text = "math.huge", negative = false, magnitude = 0ULL, outside = true),
+    Sample(text = "-math.huge", negative = true, magnitude = 0ULL, outside = true),
+    Sample(text = "math.huge - math.huge", negative = false, magnitude = 0ULL, outside = true, nan = true),
+}
+
+--- The 64 bits a sample's integer has.
+local function bitsOf(negative: boolean, magnitude: uint64): integer
+    local bits = negative and 0ULL - magnitude or magnitude
+
+    return bits as integer
+end
+
+--- Whether `sample` is in the range of `width`.
+local function holds(width: Width, sample: Sample): boolean
+    if sample.outside then
+        return false
+    end
+
+    return sample.magnitude <= (sample.negative and width.below or width.above)
+end
+
+--- The low bits of `bits` that `width` keeps, extended as it extends them.
+local function low(width: Width, bits: integer): integer
+    if width.bits == 64 then
+        return bits
+    end
+    local kept = bits & ((1 << width.bits) - 1)
+    if width.signed and kept >= 1 << (width.bits - 1) then
+        return kept - (1 << width.bits)
+    end
+
+    return kept
+end
+
+--- What converting `sample` to `width` answers in each form, as a program shows it.
+local function answers(width: Width, sample: Sample): string
+    local bits = bitsOf(sample.negative, sample.magnitude)
+    local whole = tostring(low(width, bits))
+    local fitting = holds(width, sample)
+    local nearest = whole
+    if sample.nan then
+        nearest = "0"
+    elseif not fitting then
+        nearest = tostring(bitsOf(sample.negative, sample.negative and width.below or width.above))
+    end
+
+    return (fitting and whole or STOPPED) .. " " .. whole .. " " .. nearest
+end
+
+--- A program that converts each of `samples`, `from` values, to each integer type
+--- in each form, and shows the 64 bits of each answer.
+local function toIntegers(from: string, samples: {Sample}): (string, string)
+    local lines: {string} = {SHOW, "local out: {string} = {}"}
+    local expected: {string} = {}
+    for _, width in ipairs(INTEGERS) do
+        lines[
+            #lines + 1
+        ] = (
+            [[
+local function to%s(x: %s): nil
+    local checked = show(function(): string return tostring(math.i64.wrap(%s(x))) end)
+    local wrapped: %s = math.%s.wrap(x)
+    local clamped: %s = math.%s.saturate(x)
+    table.insert(out, `${checked} ${math.i64.wrap(wrapped)} ${math.i64.wrap(clamped)}`)
+end]]
+        ):format(width.name, from, width.name, width.name, width.name, width.name, width.name)
+        for _, sample in ipairs(samples) do
+            lines[#lines + 1] = ("to%s(%s)"):format(width.name, sample.text)
+            expected[#expected + 1] = answers(width, sample)
+        end
+    end
+    lines[#lines + 1] = "return table.concat(out, \"\\n\")\n"
+
+    return table.concat(lines, "\n"), table.concat(expected, "\n")
+end
+
+conformance.case(
+    "language-core#arithmetic-and-conversion",
+    "an integer converts to every integer type in each form",
+    function(): nil
+        for _, width in ipairs(INTEGERS) do
+            local source, expected = toIntegers(width.name, samplesOf(width))
+            gives(source, expected, "from " .. width.name)
+        end
+    end,
+    EDITION_TWO
+)
+
+conformance.case(
+    "language-core#arithmetic-and-conversion",
+    "a float converts to every integer type in each form",
+    function(): nil
+        for _, from in ipairs(FLOATS) do
+            -- `math.huge` is an `f64`.
+            local samples: {Sample} = {}
+            for index, sample in ipairs(FLOAT_SAMPLES) do
+                samples[
+                    index
+                ] = Sample(
+                    text = sample.text:find("huge", 1, true) and ("%s(%s)"):format(from, sample.text) or sample.text,
+                    negative = sample.negative,
+                    magnitude = sample.magnitude,
+                    outside = sample.outside,
+                    nan = sample.nan
+                )
+            end
+            local source, expected = toIntegers(from, samples)
+            gives(source, expected, "from " .. from)
+        end
+        gives(
+            "local function wrap(x: f64): i64\n    return math.i64.wrap(x)\nend\nreturn `${wrap(-1e30)}`\n",
+            "-5076964154930102272",
+            "a float past 64 bits keeps its low ones"
+        )
+    end,
+    EDITION_TWO
+)
+
+conformance.case(
+    "language-core#arithmetic-and-conversion",
+    "every type converts to a float by rounding once",
+    function(): nil
+        for _, width in ipairs(INTEGERS) do
+            local lines: {
+                string
+            } = {
+                "local out: {string} = {}",
+                "local function both(x: " .. width.name .. "): nil",
+                "    table.insert(out, string.format(\"%.17g %.17g\", f64(x), f64(f32(x))))",
+                "end",
+            }
+            local expected: {string} = {}
+            for _, sample in ipairs(samplesOf(width)) do
+                local exact = tonumber(sample.text .. ".0") as float
+                lines[#lines + 1] = "both(" .. sample.text .. ")"
+                expected[#expected + 1] = ("%.17g %.17g"):format(exact, math.f32.narrow(exact))
+            end
+            lines[#lines + 1] = "return table.concat(out, \"\\n\")\n"
+            gives(table.concat(lines, "\n"), table.concat(expected, "\n"), "from " .. width.name)
+        end
+        -- Rounded to f64 first, this one is a tie that goes the other way.
+        gives(
+            "local function round(x: i64): f32\n    return f32(x)\nend\n"
+            .. "return string.format(\"%.17g\", f64(round(1152921573326323713)))\n",
+            ("%.17g"):format(1152921642045800448.0),
+            "an i64 rounds once"
+        )
+        gives(
+            "local function narrow(x: f64): f32\n    return f32(x)\nend\n"
+            .. "return `${narrow(1e300) == f32(math.huge)} ${narrow(0.1) == 0.1} ${f64(narrow(0.1)) == 0.1}`\n",
+            "true true false",
+            "an f64 rounds to the nearest f32"
+        )
+    end,
+    EDITION_TWO
+)
+
+--- Where a value of a type goes: a parameter, a local, a record's field, a captured
+--- variable, an array's element and a result.
+const PLACES = [[
+local record Holder
+    held: T
+end
+local function through(given: T): T
+    local copy: T = given
+    local holder = Holder(held = copy)
+    local captured = holder.held
+    local function change(to: T): nil
+        captured = to
+    end
+    change(holder.held)
+    holder.held = captured
+    local list: {T} = {holder.held}
+    return list[0]
+end
+local least: T = LEAST
+local most: T = MOST
+return `${through(least) == least} ${through(most) == most} ${through(least) < through(most)}`
+]]
+
+conformance.case(
+    "language-core#numbers",
+    "every width goes where a value goes",
+    function(): nil
+        for _, width in ipairs(INTEGERS) do
+            local source = PLACES:gsub("%f[%w]T%f[%W]", width.name)
+                :gsub("LEAST", (width.least:gsub("%%", "%%%%")))
+                :gsub("MOST", width.most)
+            gives(source, "true true true", width.name)
+        end
+        for _, float in ipairs(FLOATS) do
+            local most = float == "f32" and "3.4028234663852886e38" or "1.7976931348623157e308"
+            local source = PLACES:gsub("%f[%w]T%f[%W]", float):gsub("LEAST", "-" .. most):gsub("MOST", most)
+            gives(source, "true true true", float)
+        end
+    end,
+    EDITION_TWO
+)
+
+--- Arithmetic at both ends of a type.
+const ENDS = [[
+local function add(a: T, b: T): T
+    return a + b
+end
+local function subtract(a: T, b: T): T
+    return a - b
+end
+local function multiply(a: T, b: T): T
+    return a * b
+end
+local function negate(a: T): T
+    return -a
+end
+local function raise(a: T): T
+    local sum = a
+    sum += 1
+    return sum
+end
+local least: T = LEAST
+local most: T = MOST
+local out: {string} = {}
+local function attempt(answer: function(): T): nil
+    table.insert(out, show(function(): string return tostring(math.i64.wrap(answer())) end))
+end
+attempt(function(): T return add(most, 1) end)
+attempt(function(): T return raise(most) end)
+attempt(function(): T return subtract(least, 1) end)
+attempt(function(): T return multiply(most, 2) end)
+attempt(function(): T return add(subtract(most, 1), 1) end)
+attempt(function(): T return subtract(add(least, 1), 1) end)
+attempt(function(): T return multiply(most, 1) end)
+attempt(function(): T return negate(least) end)
+attempt(function(): T return negate(1) end)
+return table.concat(out, " ")
+]]
+
+conformance.case(
+    "language-core#arithmetic-and-conversion",
+    "arithmetic stops where its result leaves the type",
+    function(): nil
+        for _, width in ipairs(INTEGERS) do
+            local source = SHOW
+            .. ENDS:gsub("%f[%w]T%f[%W]", width.name):gsub("LEAST", width.least):gsub("MOST", width.most)
+            local most, least = tostring(width.above as integer), tostring(bitsOf(width.signed, width.below))
+            local expected = {
+                STOPPED,
+                STOPPED,
+                STOPPED,
+                STOPPED,
+                most,
+                least,
+                most,
+                width.signed and STOPPED or "0",
+                width.signed and "-1" or STOPPED,
+            }
+            gives(source, table.concat(expected, " "), width.name)
+        end
+    end,
+    EDITION_TWO
+)
+
+conformance.case(
+    "language-core#arithmetic-and-conversion",
+    "division, remainders and bits stay in the type",
+    function(): nil
+        gives(
+            [[
+local function stay(a: i8, b: i8): string
+    return `${a // b} ${a % b} ${a & b} ${a | b} ${a ~ b} ${~a} ${a << 1} ${a >> 1}`
+end
+local function unsigned(a: u8, b: u8): string
+    return `${a // b} ${a % b} ${a & b} ${a | b} ${a ~ b} ${~a} ${a << 1} ${a >> 1}`
+end
+return stay(-100, 7) .. "; " .. unsigned(200, 7)
+]],
+            "-15 5 4 -97 -101 99 56 78; 28 4 0 207 207 55 144 100",
+            "an i8 and a u8"
+        )
+        gives(
+            SHOW
+            .. "local function divide(a: i8, b: i8): i8\n    return a // b\nend\n"
+            .. "return show(function(): string return tostring(divide(-128, -1)) end)\n",
+            STOPPED,
+            "the one quotient past the end"
+        )
+    end,
+    EDITION_TWO
+)
+
+--- Two operands and what C's `+`, `-`, `*` and `/` over `float` give, as bits. The
+--- operands come from a fixed xorshift sequence.
+const IN_C: {
+    {integer}
+} = {
+    {0x351f4d63, 0x420859a0, 0x420859a0, 0xc20859a0, 0x37a9b1c4, 0x32958bee},
+    {0xc20ab0e1, 0x378112f2, 0xc20ab0dd, 0xc20ab0e5, 0xba0bdaca, 0xca098973},
+    {0x4a8429c7, 0x4aec7b6d, 0x4b38529a, 0xca50a34c, 0x55f42c78, 0x3f0f1239},
+    {0xb729fca6, 0x3b4e2f16, 0x3b4d8519, 0xbb4ed913, 0xb308e892, 0xbb530eb3},
+    {0x340f1d05, 0xc0fc803a, 0xc0fc803a, 0x40fc803a, 0xb58d2840, 0xb29118bb},
+    {0xc729644e, 0x411dd69f, 0xc7295a71, 0xc7296e2b, 0xc8d0e10e, 0xc5895e8d},
+    {0xbb4a709c, 0xbf2a8763, 0xbf2b51d4, 0x3f29bcf2, 0x3b06d9d7, 0x3b97f3de},
+    {0x381b820b, 0x40e3abc8, 0x40e3ac16, 0xc0e3ab7a, 0x398a4ca9, 0x36aedb96},
+    {0x3afda021, 0x346b9fad, 0x3afda77e, 0x3afd98c4, 0x2fe97030, 0x4609c77e},
+    {0x3c0f70bc, 0xbe9b15b3, 0xbe969a2d, 0x3e9f9139, 0xbb2dcad5, 0xbcecc74a},
+    {0x4acd83da, 0x43e42123, 0x4acd876b, 0x4acd8049, 0x4f372408, 0x46669f70},
+    {0x46c56e36, 0x48bfd47b, 0x48cc2b5e, 0xc8b37d98, 0x5013f118, 0x3d83bcab},
+    {0x42a61f79, 0x3950ba62, 0x42a61f93, 0x42a61f5f, 0x3c877285, 0x48cbbeef},
+    {0xb90085f9, 0xc8cc5743, 0xc8cc5743, 0x48cc5743, 0x424d2d23, 0x2fa103e0},
+    {0xc186ac1f, 0x3cc88061, 0xc18679ff, 0xc186de3f, 0xbed2f403, 0xc42bf310},
+    {0x4375cfbd, 0x47614799, 0x47623d69, 0xc76051c9, 0x4b585055, 0x3b8baa73},
+}
+
+conformance.case(
+    "language-core#floats",
+    "f32 arithmetic equals C",
+    function(): nil
+        local lines: {
+            string
+        } = {
+            "local out: {string} = {}",
+            "local function each(a: f32, b: f32): nil",
+            "    table.insert(out, string.format(\"%.17g %.17g %.17g %.17g\", f64(a + b), f64(a - b), f64(a * b), f64(a / b)))",
+            "end",
+        }
+        local expected: {string} = {}
+        for _, row in ipairs(IN_C) do
+            local shown: {string} = {}
+            for index, bits in ipairs(row) do
+                shown[index] = ("%.17g"):format(math.f32.frombits(math.u32.wrap(bits)))
+            end
+            lines[#lines + 1] = ("each(%s, %s)"):format(shown[1], shown[2])
+            expected[#expected + 1] = table.concat(shown, " ", 3)
+        end
+        lines[#lines + 1] = "return table.concat(out, \"\\n\")\n"
+        gives(table.concat(lines, "\n"), table.concat(expected, "\n"), "sixteen pairs")
+    end,
+    EDITION_TWO
+)
+
+return conformance.suite()

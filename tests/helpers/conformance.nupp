@@ -12,8 +12,9 @@ A case the current core cannot pass yet carries the member spec of the core
 rewrite that makes it pass, as `{pending = "core-interpreter"}`. It still runs:
 while it fails it is reported as skipped with that member spec, and once it
 passes it fails and asks for its mark to be removed, so the pending list only
-shrinks. `conformancecoveragetest` holds every contract section to at least one
-case and every case to a heading that exists.
+shrinks. A case written in the new edition says `{edition = 2}`, and its programs
+are compiled in it. `conformancecoveragetest` holds every contract section to at
+least one case and every case to a heading that exists.
 
 Programs are compiled and run by the compiler the running core carries,
 reached by name so that checking a suite does not check the compiler.
@@ -22,7 +23,10 @@ reached by name so that checking a suite does not check the compiler.
 --- What a case may say beside its body.
 export type Options = {
     --- The member spec of the core rewrite that makes the case pass.
-    pending: string?
+    pending: string?,
+
+    --- The language edition its programs are written in: 1 where it says none.
+    edition: integer?
 }
 
 --- One declared case.
@@ -39,6 +43,9 @@ end
 
 local declared: {Case} = {}
 local bodies: {[string]: function(): nil} = {}
+
+-- The edition the programs of the case that is running are compiled in.
+local edition: integer = 1
 
 --- `title` as a runner case name: its words run together, each after the
 --- first capitalized.
@@ -76,7 +83,9 @@ export function case(anchor: string, title: string, body: function(): nil, optio
     local pending = options and options.pending or nil
     declared[#declared + 1] = Case(anchor = anchor, title = title, pending = pending, name = name)
     bodies[name] = function(): nil
+        edition = options and options.edition or 1
         local passed, failure = pcall(body)
+        edition = 1
         if pending ~= nil then
             if passed then
                 error(("%s passes now; remove its pending mark (%s)"):format(anchor, pending), 0)
@@ -190,12 +199,14 @@ end
 
 --- Compiles `source` as a program, under the rules a project check holds
 --- source to: the chunk, or nil and the compiler's message. `module` names
---- it, by default after its path.
+--- it, by default after its path. It is in the edition its case names.
 local function compile(source: string, path: string, module: string?): (string?, string?)
     stitch()
     module = module or (path:gsub("%.nupp$", ""))
 
-    return carried("nupp.compiler.vm.corechunk").compileProgram(source, path, "@" .. path, module, nil, nil, true)
+    return carried(
+        "nupp.compiler.vm.corechunk"
+    ).compileProgram(source, path, "@" .. path, module, nil, nil, true, edition)
 end
 
 -- `compile` with the typed lowering on when `typed` is set, and off after.
@@ -346,8 +357,14 @@ local function carrier(main: string, carrying: Carrying): string
     -- exist only as the core's own library calls.
     local path = display()
     local module = "nupp.conformance." .. (path:gsub("%.nupp$", ""))
-    local bytes, problem = lowered(program, path, module, true)
-    if bytes == nil then
+    -- The carrier is edition 1 source, whatever the case's own programs are.
+    local own = edition
+    edition = 1
+    local ok, bytes, problem = pcall(lowered, program, path, module, true)
+    edition = own
+    if not ok then
+        error(bytes, 0)
+    elseif bytes == nil then
         error("the carrier does not compile: " .. tostring(problem), 0)
     end
     carriers[program] = bytes as string
@@ -541,7 +558,7 @@ local function listing(source: string, typed: boolean?): any
     local path = display()
     local catalog, problem = carried(
         "nupp.compiler.vm.corechunk"
-    ).describeModule(source, path, "@" .. path, (path:gsub("%.nupp$", "")), nil, nil, nil, true)
+    ).describeModule(source, path, "@" .. path, (path:gsub("%.nupp$", "")), nil, nil, nil, true, edition)
     if catalog == nil then
         error("does not lower: " .. tostring(problem), 0)
     end

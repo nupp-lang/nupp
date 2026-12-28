@@ -1,14 +1,20 @@
 --[[
 Uses of the method protocol, written as the calls they mean.
 
-An operator on a value with protocol methods stays an operator, because the
+An operator on a record with protocol methods stays an operator, because the
 runtime finds its method. Indexing, iteration and literals are calls instead, so
 the checker writes the call in place of the source before typing it:
 
 - `x[k]` on a type with an `__index` method is `x:__index(k)`, and `x[k] = v` is
   `x:__newindex(k, v)`, so a key never reaches a member of the same name;
-- `for a, b in x do` is a loop over `x:__iter()`'s `__next`;
+- `for a, b in x do` is a loop over `x:__iter()`'s `__next`, and one over an
+  `Array<T>` counts its indexes;
+- on an `Array<T>`, `a[i]` and `#a` are the element and the count of the list it holds
+  (nupp.compiler.check.editioncollections);
 - `{...}` where a type with `__literal` is expected builds one of those;
+- in edition 2, `a + b` on a struct with an `__add` method is `a:__add(b)`, and so for
+  the other operators but `==`: the runtime would add to a struct's storage as to a
+  pointer. `a < b` is `a:__cmp(b) < 0`;
 - a type variable's `<`, `:__eq`, `:__hash` and `:__cmp` go through
   `nupp.runtime.protocol` and `nupp.protocol`, which answer for primitives too.
 
@@ -25,6 +31,8 @@ local protocolmethods = require("nupp.compiler.check.protocolmethods")
 local repeated = require("nupp.compiler.check.repeated")
 local syntax = require("nupp.compiler.check.editionsyntax")
 local luaformat = require("nupp.compiler.check.luaformat")
+local editioncollections = require("nupp.compiler.check.editioncollections")
+local structvalues = require("nupp.compiler.check.structvalues")
 
 const RUNTIME = "\"nupp.runtime.protocol\""
 const PUBLIC = "\"nupp.protocol\""
@@ -41,27 +49,24 @@ const RECEIVER, KEY, VALUE = "__protocolReceiver", "__protocolKey", "__protocolV
 --- The expressions that can give several values.
 const MANY: {[string]: boolean} = {call = true, methodCall = true, safeCall = true, vararg = true}
 
+--- The expressions whose type doesn't depend on the place they are stored in, so a
+--- local can hold their value first.
+const TYPED_ALONE: {
+    [string]: boolean
+} = {call = true, methodCall = true, binop = true, unop = true, paren = true, bracketIndex = true, dotIndex = true}
+
 const ITERATOR = "__protocolIterator"
+const POSITION = "__protocolPosition"
 
 local firstToken = syntax.firstToken
 local tokenAt = syntax.tokenAt
 local nameNode = syntax.nameNode
+local become = syntax.become
+local libraryCall = syntax.libraryCall
 
 --- The method `name` that a value of type `t` has, or nil.
 local function methodOf(t: T.Type?, name: string): T.Type?
     return t ~= nil and protocolmethods.method(t as T.Type, name) or nil
-end
-
---- Makes `node` the tree `made` is.
-local function become(view: syntaxview.View?, node: any, made: any): nil
-    syntaxview.detach(view, node)
-    -- The node is a record of the production it was, and changes kind.
-    for key in pairs(node) do
-        rawset(node, key, nil)
-    end
-    for key, value in pairs(made) do
-        rawset(node, key, value)
-    end
 end
 
 --- The call `receiver:name(args)`, placed at `at`.
@@ -78,13 +83,6 @@ local function methodCall(at: any, receiver: any, name: string, args: {any}): an
         name = member,
         args = list
     }
-end
-
---- The call `require(module).name(args)`, placed at `at`.
-local function libraryCall(at: any, module: string, name: string, args: {any}): any
-    local callee, list = syntax.libraryMember(at, module, name), syntax.argsNode(at, args)
-
-    return {callee, list, kind = "call", obj = callee, args = list}
 end
 
 local function callStatement(call: any): any
@@ -120,7 +118,8 @@ local function pathRoot(node: any): string?
 end
 
 --- `node` itself when evaluating it later gives the same value, and otherwise a
---- local of name `name` holding it, whose declaration is added to `stats`.
+--- local of name `name` holding it, whose declaration is added to `stats`. A struct is
+--- held in place, since a store through the local is one to the struct `node` names.
 local function hold(c: state.Checker, node: any, name: string, stats: {any}, assigned: {[string]: boolean}): any
     if node.kind == "string" or node.kind == "number" then
         return node
@@ -130,13 +129,14 @@ local function hold(c: state.Checker, node: any, name: string, stats: {any}, ass
         return node
     end
     local at = firstToken(c.view, node)
+    node.readInPlace = true
     stats[#stats + 1] = localStatement(at, name, node)
 
     return nameNode(at, name)
 end
 
 --- The children a held expression's nodes name.
-const PARTS = {token = true, obj = true, name = true}
+const PARTS = {token = true, obj = true, name = true, expr = true, lhs = true, op = true, rhs = true, operand = true}
 
 --- A second copy of a held expression, for a place that evaluates it again: a
 --- node stands at one place in the tree.
@@ -165,13 +165,70 @@ local function storesByMethod(c: state.Checker, target: any): boolean
     return methodOf(c.refType(target.obj) or repeated.peek(c, target.obj), "__newindex") ~= nil
 end
 
+-- The expression `receiver[key]`.
+local function bracket(at: any, receiver: any, key: any): any
+    return {
+        receiver,
+        tokenAt(at, "[", "["),
+        key,
+        tokenAt(at, "]", "]"),
+        kind = "bracketIndex",
+        obj = receiver,
+        expr = key
+    }
+end
+
+-- Whether `receiver[key]`, whose receiver is of type `t`, is an array's element that
+-- can be written as its list's, which reads the receiver twice.
+local function arrayPlace(t: T.Type?, receiver: any, key: any): boolean
+    return editioncollections.isArray(t) and pathRoot(receiver) ~= nil and editioncollections.calm(key)
+end
+
+-- The most names, numbers and operators of an index that is evaluated several times.
+const SHORT = 5
+
+-- How many names, numbers and operators `node`, a calm expression, is made of, or more
+-- than `SHORT` where it holds anything else.
+local function measured(node: any): integer
+    local kind = node.kind
+    if kind == "name" or kind == "number" then
+        return 1
+    elseif kind == "paren" then
+        return measured(node.expr)
+    elseif kind == "dotIndex" then
+        return 1 + measured(node.obj)
+    elseif kind == "unop" then
+        return 1 + measured(node.operand)
+    elseif kind == "binop" then
+        return 1 + measured(node.lhs) + measured(node.rhs)
+    end
+
+    return SHORT + 1
+end
+
+-- The element at index `key` of the array `receiver`, where `arrayPlace` holds.
+local function elementOf(c: state.Checker, at: any, receiver: any, key: any): any
+    local direct = false
+    if measured(key) <= SHORT then
+        local t: any = repeated.peek(c, key)
+        direct = t == T.integer or t.tag == "literal" and t.base == T.integer
+    end
+
+    return editioncollections.element(at, receiver, key, again, direct, key.counted == true)
+end
+
 --- Rewrites a read `x[k]`, whose `x` is of type `receiver`, into the call of its
---- `__index` method, and answers whether it did.
+--- `__index` method or the element of an array's list, and answers whether it did.
 export function read(c: state.Checker, node: any, receiver: T.Type): boolean
     if node.writeContext or methodOf(receiver, "__index") == nil then
         return false
     end
     local at = firstToken(c.view, node)
+    if node.kind == "bracketIndex" and arrayPlace(receiver, node.obj, node.expr) then
+        become(c.view, node, elementOf(c, at, node.obj, node.expr))
+
+        return true
+    end
     local made = methodCall(at, node.obj, "__index", {node.expr})
     if node.kind == "safeBracket" then
         made.safeObj = tokenAt(at, "?.", "?.")
@@ -180,6 +237,21 @@ export function read(c: state.Checker, node: any, receiver: T.Type): boolean
     become(c.view, node, made)
 
     return true
+end
+
+-- Makes `stat` the assignment of `value` to the element of an array `target` names,
+-- which is found after the value where finding that may change the array.
+local function storeElement(c: state.Checker, stat: any, target: any, value: any): nil
+    local at = firstToken(c.view, target)
+    local calm = editioncollections.calm(value)
+    local stored = calm and value or nameNode(at, VALUE)
+    local place = elementOf(c, at, target.obj, target.expr)
+    local made: any = {place, tokenAt(at, "=", "="), stored, kind = "assignStmt", targets = {place}, exprs = {stored}}
+    if calm then
+        become(c.view, stat, made)
+    else
+        becomeBlock(c.view, stat, at, {localStatement(at, VALUE, value), made})
+    end
 end
 
 --- Rewrites an assignment with a target that stores through `__newindex`, and
@@ -199,6 +271,13 @@ export function assign(c: state.Checker, stat: any): boolean
     end
     if #targets == 1 and #values == 1 then
         local target = targets[1]
+        local receiver = c.refType(target.obj) or repeated.peek(c, target.obj)
+        local direct = editioncollections.calm(values[1]) or TYPED_ALONE[values[1].kind]
+        if direct and arrayPlace(receiver, target.obj, target.expr) then
+            storeElement(c, stat, target, values[1])
+
+            return true
+        end
         become(
             c.view,
             stat,
@@ -220,15 +299,7 @@ export function assign(c: state.Checker, stat: any): boolean
         if target.kind == "bracketIndex" then
             local receiver = hold(c, target.obj, RECEIVER .. tostring(index), stats, assigned)
             local key = hold(c, target.expr, KEY .. tostring(index), stats, assigned)
-            place = {
-                receiver,
-                tokenAt(at, "[", "["),
-                key,
-                tokenAt(at, "]", "]"),
-                kind = "bracketIndex",
-                obj = receiver,
-                expr = key
-            }
+            place = bracket(at, receiver, key)
         end
         places[index] = place
     end
@@ -253,6 +324,21 @@ export function assign(c: state.Checker, stat: any): boolean
     return true
 end
 
+--- Rewrites `#x`, whose `x` is an array of type `t`, into its count, or a `Map` into
+--- the call of its `__len`, and answers whether it did.
+export function length(c: state.Checker, node: any, t: T.Type): boolean
+    if editioncollections.isMap(t) then
+        become(c.view, node, methodCall(firstToken(c.view, node), node.operand, "__len", {}))
+
+        return true
+    elseif not editioncollections.isArray(t) then
+        return false
+    end
+    become(c.view, node, editioncollections.length(firstToken(c.view, node), node.operand))
+
+    return true
+end
+
 --- Rewrites `x[k] op= v` whose `x` stores through `__newindex` into the
 --- assignment `x[k] = x[k] op v` with `x` and `k` evaluated once, and answers
 --- whether it did.
@@ -265,18 +351,102 @@ export function compound(c: state.Checker, stat: any): boolean
     local stats: {any} = {}
     local receiver = hold(c, target.obj, RECEIVER, stats, {})
     local key = hold(c, target.expr, KEY, stats, {})
-    local operation = syntax.binop(
-        methodCall(at, receiver, "__index", {
-            key
-        }),
-        stat.op.kind:sub(1, -2),
-        stat.value,
-        stat.op
-    )
-    stats[#stats + 1] = callStatement(methodCall(at, again(receiver), "__newindex", {again(key), operation}))
+    local current = bracket(at, receiver, key)
+    local operation: any = syntax.binop(current, stat.op.kind:sub(1, -2), stat.value, stat.op)
+    operation.written = true
+    local place = bracket(at, again(receiver), again(key))
+    stats[
+        #stats + 1
+    ] = {place, tokenAt(at, "=", "="), operation, kind = "assignStmt", targets = {place}, exprs = {operation}}
     becomeBlock(c.view, stat, at, stats)
 
     return true
+end
+
+-- Rewrites the loop `stat` over the array `source` as one that counts the indexes the
+-- array has when it starts, so its bounds are a numeric loop's. A body that takes
+-- elements out reads past the end, which stops the program, and one that adds some
+-- does not visit them.
+local function countedLoop(c: state.Checker, stat: any, source: any): nil
+    local at = firstToken(c.view, source)
+    local names: {any}, body = stat.names, stat.body
+    if #names > 2 then
+        c.diag("NUPP2002", names[3], "a loop over an array has an index and an element")
+    end
+    local position = nameNode(at, POSITION)
+    local index = nameNode(at, POSITION)
+    index.counted = true
+    local values = {position, bracket(at, nameNode(at, ITERATOR), index)}
+    -- What the body names, each a local of its own that it may assign.
+    local bindings: {any} = {}
+    for index = 1, math.min(#names, 2) do
+        local value = values[index]
+        if names[index].text ~= "_" then
+            bindings[
+                #bindings + 1
+            ] = {names[index], value, kind = "localStmt", names = {names[index]}, types = {}, exprs = {value}}
+        end
+    end
+    for index, binding in ipairs(bindings) do
+        table.insert(body.stats, index, binding)
+        table.insert(body, index, binding)
+    end
+    local variable = tokenAt(at, "name", POSITION)
+    local start = syntax.numberNode(at, 0)
+    local count = editioncollections.length(at, nameNode(at, ITERATOR))
+    local stop = syntax.binop(count, "-", syntax.numberNode(at, 1), at)
+    local counted: any = {
+        tokenAt(at, "for", "for"),
+        variable,
+        tokenAt(at, "=", "="),
+        start,
+        tokenAt(at, ",", ","),
+        stop,
+        tokenAt(at, "do", "do"),
+        body,
+        tokenAt(at, "end", "end"),
+        kind = "fornumStmt",
+        var = variable,
+        start = start,
+        stop = stop,
+        body = body
+    }
+    syntaxview.detach(c.view, body)
+    becomeBlock(c.view, stat, firstToken(c.view, stat), {localStatement(at, ITERATOR, source), counted})
+end
+
+--- Rewrites `t op= v` into the assignment `t = t op v`, with what `t` is stored in
+--- evaluated once, for an operation that is a call.
+export function expanded(c: state.Checker, stat: any): nil
+    local target = stat.target
+    local at = firstToken(c.view, target)
+    local stats: {any} = {}
+    local place = target
+    if target.kind == "dotIndex" then
+        local receiver = hold(c, target.obj, RECEIVER, stats, {})
+        local name = target.name
+        place = {receiver, tokenAt(at, ".", "."), name, kind = "dotIndex", obj = receiver, name = name}
+    elseif target.kind == "bracketIndex" then
+        local receiver = hold(c, target.obj, RECEIVER, stats, {})
+        local key = hold(c, target.expr, KEY, stats, {})
+        place = {
+            receiver,
+            tokenAt(at, "[", "["),
+            key,
+            tokenAt(at, "]", "]"),
+            kind = "bracketIndex",
+            obj = receiver,
+            expr = key,
+            -- An edition 2 key already checked counts from 1.
+            editionShifted = target.editionShifted
+        }
+    end
+    local operation: any = syntax.binop(again(place), stat.op.kind:sub(1, -2), stat.value, stat.op)
+    operation.written = true
+    stats[
+        #stats + 1
+    ] = {place, tokenAt(at, "=", "="), operation, kind = "assignStmt", targets = {place}, exprs = {operation}}
+    becomeBlock(c.view, stat, at, stats)
 end
 
 --- Rewrites a loop over one value that iterates by method, and answers whether
@@ -302,6 +472,10 @@ export function loop(c: state.Checker, stat: any, gradual: boolean): boolean
         end
         stat.protocolLoop = true
         return false
+    elseif editioncollections.isArray(inferred) then
+        countedLoop(c, stat, source)
+
+        return true
     elseif methodOf(inferred, "__iter") == nil then
         return false
     end
@@ -356,6 +530,66 @@ export function comparison(c: state.Checker, node: any, left: T.Type, right: T.T
             node.rhs
         })
     )
+
+    return true
+end
+
+-- Whether `t` is a struct whose method `name` edition 2 calls for an operator.
+local function structMethod(c: state.Checker, t: T.Type, name: string?): boolean
+    return c.edition == 2
+        and name ~= nil
+        and structvalues.named(t) ~= nil
+        and methodOf(T.unwrapOwnership(t), name as string) ~= nil
+end
+
+--- Whether the binary operator `op` between values of types `left` and `right` is a
+--- call of a struct's method.
+export function calls(c: state.Checker, op: string, left: T.Type, right: T.Type): boolean
+    local name = protocolmethods.operator(op)
+
+    return structMethod(c, left, name)
+        or name ~= nil and protocolmethods.COMMUTATIVE[name] == true and left ~= T.any and structMethod(c, right, name)
+end
+
+--- Rewrites an operator on a struct into the call of its method, and answers whether it
+--- did.
+export function operation(c: state.Checker, node: any, left: T.Type, right: T.Type): boolean
+    local op: string = node.op.kind
+    local at = firstToken(c.view, node)
+    if COMPARISONS[op] and structMethod(c, left, "__cmp") then
+        local order = methodCall(at, node.lhs, "__cmp", {node.rhs})
+        become(c.view, node, syntax.binop(order, op, syntax.numberNode(at, 0), at))
+
+        return true
+    elseif not calls(c, op, left, right) then
+        return false
+    end
+    local name = protocolmethods.operator(op) as string
+    if structMethod(c, left, name) then
+        become(c.view, node, methodCall(at, node.lhs, name, {node.rhs}))
+
+        return true
+    end
+    -- The method's receiver is on the right, and the left is evaluated first.
+    if not editioncollections.calm(node.lhs) and not editioncollections.calm(node.rhs) then
+        c.diag("NUPP2003", node, ("%q calls a method of the struct on its right after both sides"):format(op), nil, {
+            help = "bind one side to a local first"
+        })
+    end
+    become(c.view, node, methodCall(at, node.rhs, name, {node.lhs}))
+
+    return true
+end
+
+--- Rewrites `-x` or `~x` on a struct into the call of its method, and answers whether
+--- it did.
+export function negation(c: state.Checker, node: any, t: T.Type): boolean
+    local op: string = node.op.kind
+    local name = op == "-" and "__unm" or op == "~" and "__bnot" or op == "#" and "__len" or nil
+    if not structMethod(c, t, name) then
+        return false
+    end
+    become(c.view, node, methodCall(firstToken(c.view, node), node.operand, name as string, {}))
 
     return true
 end
@@ -459,6 +693,10 @@ end
 --- The expression naming the declaration `n` at run time from the module being
 --- checked.
 local function ownerNode(c: state.Checker, at: any, n: any): any
+    local implementation = editioncollections.implementation(at, n)
+    if implementation ~= nil then
+        return implementation
+    end
     local origin = n.origin or n
     local path: string, made: any
     if origin.moduleName and origin.moduleName ~= c.result.moduleName then
@@ -496,7 +734,14 @@ local function literalType(target: T.Type): any
         return found
     end
 
-    return bare.tag == "nominal" and bare.declKind == "record" and protocolmethods.buildsLiteral(bare) and bare or nil
+    if bare.tag ~= "nominal" then
+        return nil
+    end
+    local builds = bare.declKind == "record" and protocolmethods.buildsLiteral(bare)
+        or editioncollections.isMap(bare)
+        or editioncollections.isSet(bare)
+
+    return builds and bare or nil
 end
 
 --- Writes a decimal literal as the type its place gives it, since the entry is
@@ -510,11 +755,71 @@ local function settle(value: any, wanted: T.Type): nil
     if not digits:match("^%d+$") then
         return
     end
-    local suffix = bare == T.float and ".0" or bare.tag == "uint64" and "ULL" or bare.tag == "int64" and "LL" or nil
+    local suffix = (bare == T.float or bare.tag == "float32") and ".0"
+        or bare.tag == "uint64" and "ULL"
+        or bare.tag == "int64" and "LL"
+        or nil
     if suffix ~= nil then
         value.token = tokenAt(value.token, "number", digits .. suffix)
         value[1] = value.token
     end
+end
+
+-- Makes the literal `node`, whose entries were checked, the array `built` over the
+-- list it wrote, or the set `built` of that list's elements. An array's list has the
+-- type of its elements, so that numbers stay unboxed.
+local function adoptList(c: state.Checker, node: any, built: any, entries: {any}): nil
+    local set = not editioncollections.isArray(built)
+    local module = set and editioncollections.SET_LIBRARY or editioncollections.LIBRARY
+    local list: any = {}
+    for key, value in pairs(node) do
+        list[key] = value
+    end
+    local at = firstToken(c.view, node)
+    become(
+        c.view,
+        node,
+        libraryCall(at, module, set and "of" or "adopt", {
+            list,
+            syntax.numberNode(at, #(list.fields or {}))
+        })
+    )
+    repeated.keeping(c, entries, function(): T.Type
+        return c.infer(node)
+    end)
+    list.inferredType = T.array(set and T.any or built.typeArgs[1])
+end
+
+-- Makes the literal `node`, whose keys and values were checked and stand in turn in
+-- `args`, a map from a list of each, since a call takes only so many arguments.
+local function mapOfLists(c: state.Checker, node: any, args: {any}, entries: {any}): nil
+    local at = firstToken(c.view, node)
+    local lists: {any} = {}
+    for first = 1, 2 do
+        local list: any = {tokenAt(at, "{", "{")}
+        local fields: {any} = {}
+        for index = first, #args, 2 do
+            fields[#fields + 1] = {args[index], kind = "fieldItem", value = args[index]}
+            list[#list + 1] = fields[#fields]
+        end
+        list[#list + 1] = tokenAt(at, "}", "}")
+        list.kind, list.fields = "tableExpr", fields
+        lists[first] = list
+    end
+    become(
+        c.view,
+        node,
+        libraryCall(at, editioncollections.MAP_LIBRARY, "of", {
+            lists[1],
+            lists[2],
+            syntax.numberNode(at, #args // 2)
+        })
+    )
+    repeated.keeping(c, entries, function(): T.Type
+        return c.infer(node)
+    end)
+    -- The keys may be of one type and still have a method that hashes them.
+    lists[1].inferredType, lists[2].inferredType = T.array(T.any), T.array(T.any)
 end
 
 --- Rewrites a table literal where `target` is expected into the call that builds
@@ -529,6 +834,9 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
         return nil
     end
     local push: any, store: any = (c.fieldType(built, "__push")), (c.fieldType(built, "__newindex"))
+    if editioncollections.isSet(built) then
+        push = c.fieldType(built, "add")
+    end
     local at = firstToken(c.view, node)
     local shape, args = "", {} as {any}
     -- The entries, which were checked as the literal's own.
@@ -554,8 +862,13 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
     end
 
     local fields = node.fields or {}
-    if #fields > MAXIMUM_ENTRIES then
-        c.diag("NUPP2001", node, ("a literal built by method takes at most %d entries"):format(MAXIMUM_ENTRIES), nil, {
+    local array = editioncollections.isArray(built)
+    local map = editioncollections.isMap(built) or editioncollections.isHashMap(built)
+    local set = editioncollections.isSet(built) or editioncollections.isHashSet(built)
+    local most = MAXIMUM_ENTRIES // (map and 2 or 1)
+    local long = (map or set) and #fields > most and editioncollections.calm(node)
+    if #fields > most and not array and not long then
+        c.diag("NUPP2001", node, ("a literal built by method takes at most %d entries"):format(most), nil, {
             help = "add the rest with calls after it"
         })
         return false
@@ -577,6 +890,9 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
             else
                 entry(value, push.params[2])
             end
+        elseif value and array then
+            fine = false
+            c.diag("NUPP2001", field, ("%s lists its elements in order, with no keys"):format(T.tostring(built)))
         elseif value then
             shape = shape .. "k"
             local key = field.key
@@ -593,7 +909,11 @@ export function literal(c: state.Checker, node: any, target: T.Type): boolean?
             end
         end
     end
-    if fine then
+    if fine and (array and not shape:find("r", 1, true) or set and long) then
+        adoptList(c, node, built, entries)
+    elseif fine and long then
+        mapOfLists(c, node, args, entries)
+    elseif fine then
         local letters = tokenAt(at, "string", ("%q"):format(shape))
         table.insert(args, 1, {letters, kind = "string", token = letters})
         table.insert(args, 1, ownerNode(c, at, built))
