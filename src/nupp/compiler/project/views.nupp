@@ -248,6 +248,12 @@ export function define(q: query.Q): nil
     end)
 
     q:define("moduleDeclarations", function(self, name)
+        local library = interfacehash.libraryModule(name)
+        if library ~= nil then
+            local record = self:get("bundledModule", library)
+
+            return record and interfacehash.declarations(record.type, record.exports, library) or nil
+        end
         local iface = self:get("moduleInterface", name)
         if iface == nil then
             return nil

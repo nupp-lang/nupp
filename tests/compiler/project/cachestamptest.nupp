@@ -554,6 +554,85 @@ function M.aReaderOfTheLibraryStandsUntilAnInterfaceItReadMoves(): nil
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
+-- A module can hand on a type of the library's that its reader never names. The reader
+-- depends on that type's declaration, in the library and nowhere else.
+function M.aReaderOfALibraryTypeThroughAnotherModuleRecordsIt(): nil
+    local bundled: any = loader("nupp.compiler.bundled")
+    local incremental: any = loader("nupp.compiler.project.incremental")
+    const part = "export record Part\n    size: integer\nend\n\n"
+        .. "export function part(): Part\n    return Part(size = 1)\nend\n"
+    local dir = tempProject({
+        ["nupp.lua"] = "return {include = {\"src\"}}",
+        [
+            "src/middle.nupp"
+        ] = "local warn = require(\"warn\")\n\nexport function made(): warn.Part\n    return warn.part()\nend\n",
+        [
+            "src/reads.nupp"
+        ] = "local middle = require(\"middle\")\n\nexport function size(): integer\n    return middle.made().size\nend\n",
+    })
+    local source = bundled.source
+
+    local function session(text: string, step: function(any): any): any
+        bundled.source = function(relative: any): any
+            return relative:match("^/warn") and text or source(relative)
+        end
+        local ok, answer = pcall(function(): any
+            return step(incremental.new(dir, {cache = false, bodies = true}))
+        end)
+        bundled.source = source
+        assert(ok, answer)
+
+        return answer
+    end
+
+    local recorded: any = session(part, function(inc: any): any
+        testAssert.eq(#inc.checkFile(dir .. "/src/reads.nupp").diags, 0, "the reader checks")
+
+        return inc.projectDependencies(dir .. "/src/reads.nupp")
+    end)
+    local moved: any = session((part:gsub("size", "length")), function(inc: any): any
+        for _, each in ipairs(recorded) do
+            if inc.projectDependencyStands(each.name, each.key, each.fingerprint) == nil then
+                return each.key
+            end
+        end
+
+        return "nothing"
+    end)
+    testAssert.eq(moved, "warn", "what the reader recorded that no longer holds")
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
+-- `require("ffi")` answers with the library's `nupp.host.internal.ffi`. A project with
+-- a file of that name, as this one has, declares other types in it, and checking a
+-- reader of the library's does not check that file.
+function M.aLibraryTypeIsNotLookedUpInAProjectFileOfItsName(): nil
+    local incremental: any = loader("nupp.compiler.project.incremental")
+    local dir = tempProject({
+        ["nupp.lua"] = "return {include = {\"src\"}}",
+        ["src/nupp/host/internal/ffi.nupp"] = "export const OWN = 1\n",
+        ["src/holds.nupp"] = "export const ffi = require(\"ffi\")\n",
+        [
+            "src/reads.nupp"
+        ] = "local holds = require(\"holds\")\n\nexport function size(): integer?\n    return holds.ffi.sizeof(\"int\")\nend\n",
+    })
+    local checked: {string} = {}
+    local inc = incremental.new(dir, {
+        cache = false,
+        bodies = true,
+        observe = {
+            checking = function(path: string): nil
+                checked[#checked + 1] = path:match("([^/]+)$") as string
+            end,
+            checked = function(_: string): nil
+            end,
+        }
+    })
+    testAssert.eq(#inc.checkFile(dir .. "/src/reads.nupp").diags, 0, "the reader checks")
+    testAssert.eq(table.concat(checked, " "), "reads.nupp holds.nupp", "the files checked")
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
 -- The stamp covers every carried `.nupp` source by its suffix, and the checked
 -- Lua modules by the spelling the carried map gives them. A `.nupp` entry may name
 -- `init.nupp` where the tree holds the flat file, but a Lua entry has no second
