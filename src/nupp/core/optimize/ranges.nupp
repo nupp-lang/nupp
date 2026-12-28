@@ -22,7 +22,7 @@ const {type Flow} = require("nupp.core.optimize.flow")
 const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 -- The bytes from a span's address to its count and to its first element, and
--- those of an element.
+-- those of an element (nupp.runtime.typed.handlers.element).
 const SPAN_COUNT = 32
 export const SPAN_ELEMENTS = 40
 const ELEMENT_BYTES = 8
