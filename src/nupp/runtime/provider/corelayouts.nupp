@@ -388,6 +388,47 @@ export function binding(saved: codec.RecordSchema, declare: function(string): ni
     }
 end
 
+--- Whether `value` is a struct, or the storage an array keeps its structs in, whose
+--- declaration says how it is laid out: what a worker's message copies by its bytes.
+export function crosses(value: any): boolean
+    local raw = hostcalls.snapshotinspectstorage(value)
+    if type(raw) ~= "table" then
+        return false
+    end
+    local fields = raw as {any}
+
+    return fields[5] == true and fields[2] == nil and instanceShape(value) ~= nil
+end
+
+--- Whether a struct `crosses` answered for holds a pointer, which means nothing where a
+--- message arrives.
+export function pointed(value: any): boolean
+    return #(instanceShape(value) as Shape).pointers > 0
+end
+
+--- The bytes a message carries the structs of `value` as, where `crosses` answered for
+--- it and it holds no pointer.
+export function message(value: any): string
+    local fields = hostcalls.snapshotinspectstorage(value) as {any}
+    local shape = instanceShape(value) as Shape
+    local extent = fields[4] as integer
+
+    return codec.encode({
+        key = shape.key,
+        fingerprint = shape.fingerprint,
+        listed = (fields[1] as integer) % BLOCK >= LIST_BLOCK and true or nil,
+        count = shape.size > 0 and extent // shape.size or 0,
+        bytes = storagecalls.text(value, extent)
+    })
+end
+
+--- The structs `bytes` were written for by `message`. `declare` is `binding`'s.
+export function received(bytes: string, declare: function(string): nil): any
+    local bound = binding({name = SAVED, fields = {"descriptor"}, types = {"any"}, structural = false}, declare)
+
+    return (bound as any).prepare(codec.decode(bytes), SAVED)
+end
+
 --- Writes back the pointers a capture recorded.
 export function link(links: any): nil
     for _, pointer in ipairs(links as {any}) do

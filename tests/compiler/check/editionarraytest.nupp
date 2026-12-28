@@ -567,4 +567,94 @@ function M.editionOneHasNoSuchType(): nil
     test(tostring(problem):find("unknown type name \"Array\"", 1, true) ~= nil, tostring(problem))
 end
 
+-- Arrays of numbers, structs and records, and what `told` says of them.
+const KEPT = POINT
+    .. [[
+local record Person
+    name: string
+    at: Point
+end
+local record Held
+    whole: Array<i64>
+    parts: Array<f64>
+    points: Array<Point>
+    people: Array<Person>
+end
+local function told(held: Held): string
+    local text = held.whole[0] .. " " .. held.parts[1] .. " " .. #held.points
+    for _, one in held.points do
+        text = text .. " " .. one.x
+    end
+    for _, one in held.people do
+        text = text .. " " .. one.name .. one.at.x
+    end
+    return text
+end
+local held = Held(
+    whole = {9007199254740993, 2},
+    parts = {0.5, 4},
+    points = {point(7), point(8)},
+    people = {Person(name = "ada", at = point(3)), Person(name = "bob", at = point(4))}
+)
+]]
+
+function M.arraysComeBackFromASnapshot(): nil
+    answers(
+        KEPT
+        .. [[
+local snapshot = require("nupp.snapshot")
+local restored = snapshot.load(snapshot.save(held as any)) as Held
+held.points[0].x = 70
+held.whole[0] = 1
+restored.points:push(point(9))
+restored.people[1].name = "cy"
+restored.parts:push(1.5)
+return told(restored) .. " " .. #restored.parts .. " " .. told(held)
+]],
+        "9007199254740993 4.0 3 7 8 9 ada3 cy4 3 1 4.0 2 70 8 ada3 bob4"
+    )
+end
+
+function M.arraysCrossInAWorkersMessage(): nil
+    -- A record of the program itself has no module another instance could find it in,
+    -- so the array of records is one of arrays.
+    answers(
+        POINT
+        .. [[
+local scope = coroutine.scope()
+local wholes, whole = scope:channel<Array<i64>>(1, 4096)
+local parts, part = scope:channel<Array<f64>>(1, 4096)
+local points, some = scope:channel<Array<Point>>(1, 4096)
+local rows, row = scope:channel<Array<Array<i64>>>(1, 4096)
+local sent: Array<Point> = {point(7), point(8)}
+wholes:send({9007199254740993, 2})
+parts:send({0.5, 4})
+points:send(sent)
+rows:send({{1, 2}, {3}})
+sent[0].x = 70
+local text = ""
+local kind, a = whole:receive()
+if kind == "value" then
+    text = text .. a[0]
+end
+local kind2, b = part:receive()
+if kind2 == "value" then
+    text = text .. " " .. b[1]
+end
+local kind3, c = some:receive()
+if kind3 == "value" then
+    c:push(point(9))
+    text = text .. " " .. c[0].x .. " " .. c[2].x
+end
+local kind4, d = row:receive()
+if kind4 == "value" then
+    d[1]:push(5)
+    text = text .. " " .. d[0][1] .. " " .. d[1][1]
+end
+return text
+]],
+        "9007199254740993 4.0 7 9 2 5"
+    )
+end
+
 return M
