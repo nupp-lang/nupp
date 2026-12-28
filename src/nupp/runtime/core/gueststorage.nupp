@@ -799,10 +799,11 @@ export function declarestruct(ctx: voidptr, key: uint64, meta: uint64): uint64
     return values.NIL
 end
 
--- `value`, the storage an `Array` keeps structs in: its header address.
+-- `value`, the storage an `Array` keeps structs in, and no view of any: its header
+-- address.
 local function listargument(ctx: voidptr, value: uint64): uint64
     local object = storageargument(ctx, value, 1ULL)
-    if not corestorage.islist(corestorage.elementkind(object)) then
+    if not corestorage.islist(corestorage.elementkind(object)) or corestorage.ownerof(object) ~= object then
         error("nupp: an array of structs was expected")
     end
 
@@ -843,11 +844,12 @@ end
 -- `list`. Raises when it has none there.
 local function listoffset(ctx: voidptr, list: uint64, position: uint64): uint64
     local object = listargument(ctx, list)
-    local count = corestorage.elementcount(object) - 1ULL
+    -- Storage a loaded chunk made itself may lack even the spare block.
+    local blocks = corestorage.elementcount(object)
     if not ints.isInteger(position) then
         error("nupp: an array's index is an integer")
-    elseif ints.bitsOf(position) - 1ULL >= count then
-        texts.boundsError(ctx, native.index(ints.bitsOf(position) - 1ULL), native.index(count))
+    elseif ints.bitsOf(position) == 0ULL or ints.bitsOf(position) >= blocks then
+        texts.boundsError(ctx, native.index(ints.bitsOf(position) - 1ULL), native.index(blocks - 1ULL))
     end
 
     return ints.bitsOf(position) * corestorage.elementwidth(corestorage.elementkind(object))
