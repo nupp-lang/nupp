@@ -11,6 +11,12 @@ local exists: any = fixture.exists
 local tempProject: any = fixture.tempProject
 local remove: any = fixture.remove
 
+-- Puts `text` in place of a cache file. The checker maps those, and Windows refuses to
+-- write a file in place while it is mapped.
+local function replace(path: string, text: string): nil
+    assert(loader("nupp.compiler.fs").writeFile(path, text))
+end
+
 local M = {}
 
 function M.exportedComptimeTypeFunctionsInvalidateAndPersistSafely(): nil
@@ -62,7 +68,7 @@ return {include = {"src"}, build = {outDir = "out", entries = {"main"}}}
     -- miss, never a different type answer.
     write(dir .. "/src/main.nupp", main .. "\n-- force a consumer check\n")
     testAssert.eq(project.check(dir, {stats = {}, diagnostics = {}}), 0, "a fresh checker accepts persisted blueprints")
-    write(cache, "not a type-function store")
+    replace(cache, "not a type-function store")
     write(dir .. "/src/main.nupp", main .. "\n-- force another consumer check\n")
     testAssert.eq(
         project.check(dir, {
@@ -132,8 +138,8 @@ return {
     testAssert.eq(answerOf(), cold, "a warm cache gives the cold answer")
 
     for _, damage in ipairs({"not a buffer at all", "", "\0\0\0\0"}) do
-        write(contentCacheDir(dir, "out") .. "/headers.buf", damage)
-        write(dir .. "/out/cache/checks.buf", damage)
+        replace(contentCacheDir(dir, "out") .. "/headers.buf", damage)
+        replace(dir .. "/out/cache/checks.buf", damage)
         testAssert.eq(answerOf(), cold, "a damaged cache gives the cold answer")
     end
 

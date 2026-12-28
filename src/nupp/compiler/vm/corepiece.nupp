@@ -790,7 +790,8 @@ local function inputsOf(
 end
 
 -- The code of each function of kept piece `piece`, by name, as `finish` lowers it. With
--- `detailed`, one kept without its instruction details is left out, to be lowered again.
+-- `detailed`, one kept without its instruction details is left out, to be lowered
+-- again.
 local function codeOf(piece: any, detailed: boolean): {[string]: any}
     local code: {[string]: any} = {}
     for at, fn in ipairs(piece.functions) do

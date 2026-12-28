@@ -133,9 +133,8 @@ function M.aStoreWhoseBodyWasDamagedAnswersNothing(): nil
         -- nothing.
         local magic = text:sub(1, 8)
         assert(magic == "NUPPSAV1" or magic == "NUPPIDX1" or pcall(codec.decode, text), "the damage still decodes")
-        local damaged = assert(io.open(path, "wb"))
-        damaged:write(text)
-        damaged:close()
+        -- A store maps its file, and Windows refuses to write one in place while it is.
+        assert(loader("nupp.compiler.fs").writeFile(path, text))
     end
 
     local valuePath = dir .. "/value.buf"
