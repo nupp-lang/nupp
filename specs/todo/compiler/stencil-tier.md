@@ -359,6 +359,13 @@ The `stencil-deletions` phase deletes:
   kit route and `pe/background.nupp`'s kit, and `core/guestaot.nupp` with
   its profile, since each compiles only the untyped bytecode.
 
+A typed function still runs some of the old instructions, such as `NewTable`,
+`LibCall`, `NewClosure` and `Ret`, which only `gueststep` handles. Their handlers
+move to family files first, each keeping its number, so an image that uses one
+runs as before. The pinned seed builds the runtime from these sources, so its
+own builder has to take a number that `gueststep` leaves: the move waits for the
+typed seed.
+
 `pe/graphstage.nupp`, the owned backend and generated C stay for
 optimizing-tier. Until it lands, hot code runs in stitched code rather than
 in the loops `pe/tierup.nupp` compiles today.
@@ -410,6 +417,7 @@ graph TD
     stencil_pin_move["stencil-pin-move Pin the typed seed (R12)"]
   end
   subgraph phase_stencil_deletions["stencil-deletions Delete the untyped bytecode and the gueststep handlers"]
+    stencil_typed_handlers["stencil-typed-handlers Handle in typed families the old instructions typed code uses (R11)"]
     stencil_delete_untyped["stencil-delete-untyped Delete the untyped bytecode (R11)"]
     stencil_delete_gueststep["stencil-delete-gueststep Delete the gueststep handlers and what compiles them (R11)"]
   end
@@ -439,7 +447,8 @@ graph TD
   stencil_self_build --> stencil_default_core
   stencil_default_core --> stencil_seed_release
   stencil_seed_release --> stencil_pin_move
-  stencil_pin_move --> stencil_delete_untyped
+  stencil_pin_move --> stencil_typed_handlers
+  stencil_typed_handlers --> stencil_delete_untyped
   stencil_delete_untyped --> stencil_delete_gueststep
   stencil_delete_gueststep --> stencil_speedup_gate
   stencil_speedup_gate --> stencil_variants
@@ -486,7 +495,7 @@ graph TD
     - Door: one-way: `NUPP_CORE_PERF` is a new environment variable with the values `map` and `jitdump`.
     - An in-process test sets a breakpoint at every position of a fixture function and stops at each in order, and on Linux reads every published function from the perf map and from the jitdump file.
 - [ ] `stencil-self-host` Build the compiler on the new core (**PHASE**)
-  - [ ] `stencil-typed-pieces` Compile typed programs a module at a time (R10)
+  - [x] `stencil-typed-pieces` Compile typed programs a module at a time (R10)
     - In-process tests link typed modules compiled apart into the executable the whole program compiles to, and have the linker refuse a call whose callee has another typed entry than its caller expects.
     - `NUPP_CORE_TYPED=1` builds the compiler with any number of workers, and fails if the compiler it makes holds no typed function.
   - [ ] `stencil-self-build` Build the compiler with itself on the new core (R10)
@@ -500,6 +509,9 @@ graph TD
   - [ ] `stencil-pin-move` Pin the typed seed (R12)
     - The `STAGE0_CORE_*` entries in `scripts/toolchain.pins` name the new release with verified digests, and `nupp fixpoint --runtime core` passes from the new pin on Linux and macOS.
 - [ ] `stencil-deletions` Delete the untyped bytecode and the `gueststep` handlers (**PHASE**)
+  - [ ] `stencil-typed-handlers` Handle in typed families the old instructions typed code uses (R11)
+    - Every instruction a typed function runs has a handler in a family file, with the number and the results it has in `gueststep`, and `gueststep` has no arm for it.
+    - An in-process test compiles functions that between them use each of these instructions and finds no other old one in them, and the conformance suite passes with and without `NUPP_CORE_JIT=1`.
   - [ ] `stencil-delete-untyped` Delete the untyped bytecode (R11)
     - Door: one-way: the runtime stops loading images in the untyped format.
     - `vm/corebytecode.nupp`, the untyped shapes in `runtime/core/chunkopcodes.nupp` and `chunkadmission.nupp` and the untyped image decoder are gone, loading an untyped image is refused with its format named, and `nupp fixpoint --runtime core` passes.
