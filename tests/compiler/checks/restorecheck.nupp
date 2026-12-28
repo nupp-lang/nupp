@@ -106,6 +106,73 @@ local function thinned(text: string?): string?
     return store.plain.encode(file)
 end
 
+-- The lines a module may add with what it imports and nothing before it did.
+const SMALL = 600
+
+-- `paths` in their order, but the modules that add little to check come first. A
+-- module is checked with all it imports, three times over, and one that imports most of
+-- the compiler takes longer than the whole check may. The imports are read off the
+-- text, which is enough to order by.
+local function cheapFirst(paths: {string}): {string}
+    local byModule: {[string]: string} = {}
+    for _, path in ipairs(paths) do
+        local name = path:sub(5, -6):gsub("/", ".")
+        byModule[(name:gsub("%.init$", ""))] = path
+    end
+    local lines: {[string]: integer}, imports: {[string]: {string}} = {}, {}
+    for _, path in ipairs(paths) do
+        local file = assert(io.open(path, "rb"))
+        local text = assert(file:read("*a")) as string
+        file:close()
+        local _, count = text:gsub("\n", "")
+        local found: {string} = {}
+        for name in text:gmatch("require%(%s*\"([%w_.]+)\"") do
+            if imported = byModule[name] then
+                found[#found + 1] = imported
+            end
+        end
+        for name in ("\n" .. text):gmatch("\n%s*import ([%w_.]+)") do
+            if imported = byModule[name] then
+                found[#found + 1] = imported
+            end
+        end
+        lines[path], imports[path] = count, found
+    end
+    local ready: {[string]: boolean} = {}
+    local first: {string}, later: {string} = {}, {}
+    for _, path in ipairs(paths) do
+        local reached: {[string]: boolean} = {[path] = true}
+        local queue: {string} = {path}
+        local cost: integer, at: integer = 0, 1
+        while at <= #queue and cost <= SMALL do
+            local each = queue[at] as string
+            at += 1
+            if not ready[each] then
+                cost += lines[each] as integer
+                for _, imported in ipairs(imports[each] as {string}) do
+                    if not reached[imported] then
+                        reached[imported] = true
+                        queue[#queue + 1] = imported
+                    end
+                end
+            end
+        end
+        if cost <= SMALL then
+            for _, each in ipairs(queue) do
+                ready[each] = true
+            end
+            first[#first + 1] = path
+        else
+            later[#later + 1] = path
+        end
+    end
+    for _, path in ipairs(later) do
+        first[#first + 1] = path
+    end
+
+    return first
+end
+
 local check = budget.open()
 local plain, recording, restoring = open(false), open(true), open(true)
 local chosen: {[string]: boolean} = {}
@@ -127,6 +194,7 @@ else
         local other = roll(at)
         files[at], files[other] = files[other] as string, files[at] as string
     end
+    files = cheapFirst(files)
 end
 local functions: integer, restored: integer, bad: integer = 0, 0, 0
 local spent: {number} = {0, 0, 0}
