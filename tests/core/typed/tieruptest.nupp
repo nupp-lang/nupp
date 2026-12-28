@@ -40,28 +40,51 @@ local function allow(value: string): nil
     end
 end
 
--- Runs `source` as a typed program and answers what it returns.
-local function run(source: string): any
-    serial += 1
-    local display = ("tierup%d.nupp"):format(serial)
+-- What `work` answers, up to two values, with what it compiles compiled as typed code.
+local function typed(work: function(): ...any): (any, any)
     executable.useTyped(true)
-    local ok, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
+    local ok, first, second = pcall(work)
     executable.useTyped(nil)
-    assert(ok, bytes)
-    assert(bytes, problem)
-    local value, failure = load(bytes, "@" .. display, "b")
-    if failure ~= nil then
-        error(failure, 0)
+    if not ok then
+        error(first, 0)
     end
 
-    return value
+    return first, second
 end
 
--- What `source` answers with tier 2 on, and what tier 2 did; nil for the second where
--- this program has none.
-local function optimized(source: string, waiting: boolean, after: integer?): (any, any)
+-- `source` built as a typed program, and ready to run: a call of what this answers runs
+-- it and answers what it returns.
+local function built(source: string): function(): any
+    serial += 1
+    local display = ("tierup%d.nupp"):format(serial)
+    local bytes, problem = typed(function(): ...any
+        return corechunk.compileProgram(source, display, "@" .. display, "main")
+    end)
+    assert(bytes, problem)
+
+    return function(): any
+        local value, failure = load(bytes, "@" .. display, "b")
+        if failure ~= nil then
+            error(failure, 0)
+        end
+
+        return value
+    end
+end
+
+-- Runs `source` as a typed program and answers what it returns.
+local function run(source: string): any
+    return built(source)()
+end
+
+-- What `work` answers with tier 2 on, and what tier 2 did; nil for the second where
+-- this program has none. Tier 2 takes every typed function that turns hot, those of a
+-- typed compiler among them, and `waiting` has each compiled before anything goes on.
+-- So `work` only runs what was built ahead of it: building one program with tier 2 on
+-- takes many times as long as running it.
+local function tiered(waiting: boolean, after: integer, work: function(): any): (any, any)
     allow("1")
-    if not stitcher.start(nil, after or 1) then
+    if not stitcher.start(nil, after) then
         allow("0")
         return nil, nil
     end
@@ -70,7 +93,7 @@ local function optimized(source: string, waiting: boolean, after: integer?): (an
         allow("0")
         return nil, nil
     end
-    local ok, value = pcall(run, source)
+    local ok, value = pcall(work)
     local counts = optimizer.stop()
     stitcher.stop()
     if not ok then
@@ -78,6 +101,11 @@ local function optimized(source: string, waiting: boolean, after: integer?): (an
     end
 
     return value, counts
+end
+
+-- What `source` answers with tier 2 on, and what tier 2 did, as `tiered` has them.
+local function optimized(source: string, waiting: boolean, after: integer?): (any, any)
+    return tiered(waiting, after or 1, built(source))
 end
 
 -- `value` with no run's own chunk name in it, which `run` makes anew each time.
@@ -758,37 +786,34 @@ local function work(n: integer): integer
 end
 return {work = work}
 ]]
-    allow("1")
-    if not stitcher.start(nil, 1) then
-        allow("0")
-        test.suite.skip("this program stitches nothing")
-        return
+    local value, state = typed(function(): ...any
+        return hot.running(source:format(1))
+    end)
+
+    -- What it answers last of a thousand calls.
+    local function often(): any
+        local last: any = nil
+        for _ = 1, 1000 do
+            last = value.work(10)
+        end
+
+        return last
     end
-    if not optimizer.start(true) then
-        stitcher.stop()
-        allow("0")
+
+    local before, counts = tiered(true, 1, often)
+    if counts == nil then
         test.suite.skip("this compiler carries no tier 2")
         return
     end
-    local answers: {integer} = {}
-    executable.useTyped(true)
-    local ok, problem = pcall(function(): nil
-        local value, state = hot.running(source:format(1))
-        for _ = 1, 1000 do
-            answers[1] = value.work(10)
-        end
-        hot.commit(state, source:format(100))
-        answers[2] = value.work(10)
-        for _ = 1, 1000 do
-            answers[3] = value.work(10)
-        end
-    end)
-    executable.useTyped(nil)
-    local counts = optimizer.stop()
-    stitcher.stop()
-    assert(ok, problem)
-    test.eq(table.concat(answers, " "), "65 1055 1055")
+    test.eq(before, 65)
     assert(counts.inlined >= 1, "nothing was inlined")
+    typed(function(): ...any
+        return hot.commit(state, source:format(100))
+    end)
+    local answers = tiered(true, 1, function(): any
+        return {value.work(10), often()}
+    end)
+    test.eq(table.concat(answers as {integer}, " "), "1055 1055")
 end
 
 const ONE_LOOP = [[
@@ -846,36 +871,33 @@ local function work(n: integer): integer
 end
 return {work = work}
 ]]
-    allow("1")
-    if not stitcher.start(nil, 1) then
-        allow("0")
-        test.suite.skip("this program stitches nothing")
-        return
+    local value, state = typed(function(): ...any
+        return hot.running(source:format(1))
+    end)
+    local waiting = coroutine.create(value.work)
+
+    local function resumed(): any
+        local ok, answer = coroutine.resume(waiting, 1000)
+        assert(ok, answer)
+
+        return answer
     end
-    if not optimizer.start(true) then
-        stitcher.stop()
-        allow("0")
+
+    local before, counts = tiered(true, 1, resumed)
+    if counts == nil then
         test.suite.skip("this compiler carries no tier 2")
         return
     end
-    local answers: {any} = {}
-    executable.useTyped(true)
-    local ok, problem = pcall(function(): nil
-        local value, state = hot.running(source:format(1))
-        local waiting = coroutine.create(value.work)
-        local _, before = coroutine.resume(waiting, 1000)
-        hot.commit(state, source:format(100))
-        local _, after = coroutine.resume(waiting)
-        answers = {before, after, value.work(10)}
+    test.eq(before, 406350)
+    typed(function(): ...any
+        return hot.commit(state, source:format(100))
     end)
-    executable.useTyped(nil)
-    optimizer.stop()
-    stitcher.stop()
-    assert(ok, problem)
+    local answers = tiered(true, 1, function(): any
+        return {resumed(), value.work(10)}
+    end)
     -- The last hundred passes call the new `step`.
-    test.eq(answers[1], 406350)
-    test.eq(answers[2], 511400)
-    test.eq(answers[3], 1055)
+    test.eq(answers[1], 511400)
+    test.eq(answers[2], 1055)
 end
 
 -- Writes a number in each of `NODES` records the collector owns.
@@ -914,20 +936,9 @@ function M.storesMarkSnapshotCardsOnceAProgramAsks(): nil
         return
     end
     writes.mark(false)
-    allow("1")
-    if not stitcher.start(nil, 1) then
-        allow("0")
-        test.suite.skip("this program stitches nothing")
-        return
-    end
-    if not optimizer.start(true) then
-        stitcher.stop()
-        allow("0")
-        test.suite.skip("this compiler carries no tier 2")
-        return
-    end
-    local ok, problem = pcall(function(): nil
-        local work = run(WRITING)
+    local program = built(WRITING)
+    local ok, answer, counts = pcall(tiered, true, 1, function(): any
+        local work = program()
         for _ = 1, 8 do
             work()
         end
@@ -938,12 +949,16 @@ function M.storesMarkSnapshotCardsOnceAProgramAsks(): nil
             local seen = #writes.objects(writes.take()) // 2
             assert(seen >= NODES, ("pass %d marked %d"):format(pass, seen))
         end
+
+        return true
     end)
     writes.mark(false)
-    local counts = optimizer.stop()
-    stitcher.stop()
     allow("0")
-    assert(ok, problem)
+    assert(ok, answer)
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
     test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
     assert(counts.made >= 2, "compiled again to mark, not " .. tostring(counts.made))
 end
