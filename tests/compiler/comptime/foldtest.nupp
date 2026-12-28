@@ -99,7 +99,7 @@ local function describe(case: Case, args: any): string
 end
 
 local function overflowed(why: any): boolean
-    return type(why) == "table" and (why as any).message == "integer overflow"
+    return type(why) == "table" and tostring((why as any).message):find("integer overflow", 1, true) == 1
 end
 
 -- Holds every case to its run-time answer. With `complete`, a call that
