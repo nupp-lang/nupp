@@ -211,6 +211,9 @@ function M.anArrayIsNoListAndAListNoArray(): nil
     test.eq(codes(lists .. "lists:push(a)\nreturn lists\n", 2), "NUPP2175")
     test.eq(fixed(lists .. "lists:push(a)\nreturn lists\n"), lists .. "lists:push(a:toList())\nreturn lists\n")
     test.eq(codes(opening .. "a = l\nreturn a\n", 2), "NUPP2175")
+    local join = opening .. "local join = table.concat\nreturn l, join(a"
+    test.eq(codes(join .. ")\n", 2), "NUPP2175", "a function that takes any table")
+    test.eq(fixed(join .. ")\n"), join .. ":toList())\n")
     answers(opening .. "l[0] = \"b\"\nreturn a[0] .. l[0] .. #l\n", "ab1")
 end
 

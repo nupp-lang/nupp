@@ -514,17 +514,17 @@ export function mismatched(c: state.Checker, source: T.Type, target: T.Type, nod
     local from: any, to: any = T.unwrapOwnership(source), T.unwrapOwnership(target)
     local message: string, help: string = "", ""
     local fixes: {any}? = nil
-    if collections.isArray(from) and to.tag == "array" then
+    if collections.isArray(from) and (to.tag == "array" or to == T.table_) then
         message = ("%s is an array, and this takes a list, %s"):format(T.tostring(from), T.tostring(to))
         help = "`a:toList()` copies the elements into a list, which later changes to either don't change"
-        if relations.isA(from.typeArgs[1], to.elem) and PREFIXES[node.kind] then
+        if (to == T.table_ or relations.isA(from.typeArgs[1], to.elem)) and PREFIXES[node.kind] then
             local _, stop = reach(c, node)
             fixes = {c.edits.fix("copy it with `toList`", over(stop, stop, ":toList()"))}
         end
     elseif from.tag == "array" and collections.isArray(to) then
         message = ("%s is a list, and this takes an array, %s"):format(T.tostring(from), T.tostring(to))
         help = "copy it: `for _, x in ipairs(list) do a:push(x) end`"
-    elseif isMap(from) and to.tag == "map" then
+    elseif isMap(from) and (to.tag == "map" or to == T.table_) then
         message = ("%s is a map, and this takes a table, %s"):format(T.tostring(from), T.tostring(to))
         help = "copy it into a local of the table's type: `for k, v in m do t[k] = v end`"
     elseif from.tag == "map" and isMap(to) then
