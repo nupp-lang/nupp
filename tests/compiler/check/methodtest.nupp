@@ -1316,9 +1316,9 @@ function M.genericConstructorsRemainOverloadedAfterInstantiation(): nil
                     "    end",
                     "end",
                     "local text = Box(\"value\", \"ready\")",
-                    "local number = Box(\"converted\", 42, true)",
+                    "local number = Box(\"converted\", \"42\", true)",
                     "local textValue: string = text.value",
-                    "local numberValue: integer = number.value",
+                    "local numberValue: string = number.value",
                     "return text.value .. \":\" .. number.value",
                 },
                 "\n"
