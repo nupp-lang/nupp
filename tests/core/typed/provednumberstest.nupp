@@ -266,16 +266,28 @@ function M.aValueInQuestionStaysTaggedWhereAnOrMeets(): nil
         block(6, {}, {}, RETURNS),
         block(7, {19, 20}, {{"Add", 21, 19, 20}}, RETURNS)
     })
-    local missed = provednumbers.missed(g, provednumbers.of(g))
+    local kinds: {[integer]: string} = {}
+    for _, value in ipairs({7, 8, 11, 12, 17, 18, 19, 20}) do
+        kinds[value] = "int64"
+    end
+    kinds[1], kinds[2] = "int64?", "int64?"
+    local numbers: {[integer]: boolean} = {}
+    for value, kind in pairs(kinds) do
+        numbers[value] = kind == "int64"
+    end
+    local missed = provednumbers.missed(g, provednumbers.of(g), {
+        numbers = numbers,
+        computes = coretyping.computesFrom,
+        makes = coretyping.makesNumber,
+        lands = function(_: any): boolean
+            return false
+        end
+    })
     for _, value in ipairs({7, 8, 17, 18}) do
         test.eq(missed[value], true, ("value %d may be nil"):format(value))
     end
     for _, value in ipairs({11, 12, 19, 20}) do
         test.eq(missed[value], nil, ("value %d is a number"):format(value))
-    end
-    local kinds: {[integer]: string} = {}
-    for _, value in ipairs({7, 8, 11, 12, 17, 18, 19, 20}) do
-        kinds[value] = "int64"
     end
     local classes = coretyping.classes(
         g,

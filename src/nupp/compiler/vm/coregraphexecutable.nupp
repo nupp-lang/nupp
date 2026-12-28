@@ -570,7 +570,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- to be set. Nil, with nothing emitted, when `op` has none.
     local function listAccess(op: string, args: {integer}, dst: integer?, position: integer): integer?
         -- An element whose checked kind is a number and which stays tagged
-        -- (coretyping's `doubtful`) is in a packed list, which `LISTGET.V` never reads.
+        -- (provednumbers' `missed`) is in a packed list, which `LISTGET.V` never reads.
         local reads = op == "GetIdx" or op == "LibCall"
         local list = args[op == "LibCall" and 2 or 1]
         local plain = reads and expected[dst as integer] == nil and not typedPlan.tabled[list]
