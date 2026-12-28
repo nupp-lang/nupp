@@ -28,6 +28,7 @@ local environment = require("nupp.compiler.project.env")
 local paths = require("tests.helpers.paths")
 local program = require("tests.program")
 local fs = require("nupp.compiler.fs")
+local executable = require("nupp.compiler.vm.coregraphexecutable")
 local graph = require("nupp.compiler.vm.graph")
 local coreform = require("nupp.compiler.pe.coreform")
 local evaluate = require("nupp.compiler.pe.evaluate")
@@ -204,7 +205,10 @@ end
 local function runAll(source, entry, inputs)
     local parsed = parser.parse(source .. "\nreturn " .. entry .. "\n", NAME .. ".nupp")
     checker.check(parsed, NAME .. ".nupp", env, {moduleName = NAME, strict = false})
+    -- The generated integers wrap, as reference Lua's do; typed code raises instead.
+    executable.useTyped(false)
     local built, run = pcall(program.run, parsed, NAME)
+    executable.useTyped(nil)
     if not built then
         return nil, failure("program", tostring(run))
     end
