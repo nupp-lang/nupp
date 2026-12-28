@@ -772,7 +772,7 @@ export function install(c: state.Checker): state.ExprHandlers
         -- records, and this is the only place the pairing is known.
         local function exportedValue(): Type?
             local holder = holderName ~= "" and c.lookupEntry(holderName) or nil
-            local exporting = holder and holder.requiredModule
+            local exporting = holder and holder.requiredModule or (node as any).publishedFrom
             if not exporting or not c.env or not c.env.exportedNominal then
                 return nil
             end
@@ -905,7 +905,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 fieldDef = c.moduleFieldDefs and c.moduleFieldDefs[memberName] or nil
             else
                 local holder = holderName ~= "" and c.lookupEntry(holderName) or nil
-                local exporting = holder and holder.requiredModule
+                local exporting = holder and holder.requiredModule or (node as any).publishedFrom
                 local exports = exporting
                     and c.env
                     and c.env.resolveModuleExports
