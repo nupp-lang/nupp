@@ -275,14 +275,21 @@ function M.aTestOfAValueJumpsForward(): nil
     for name, slots in pairs({
         LISTLEN = {0, 0},
         ["LISTGET.I64"] = {0, 0, 0},
-        ["LISTSET.I64"] = {0, 0, 0}
+        ["LISTSET.I64"] = {0, 0, 0},
+        ["LOADE.I64"] = {0, 0, 0},
+        ["STOREE.I64"] = {0, 0, 0}
     } as {[string]: {integer}}) do
-        -- Each is two words, so this jump back is to itself.
+        -- This jump back is to itself: each is two words, and two more where a number
+        -- added to the index follows the jump.
+        local indexes = #slots == 3
         local ahead: {any}, back: {any} = {name}, {name}
         for index, slot in ipairs(slots) do
             ahead[index + 1], back[index + 1] = slot, slot
         end
-        ahead[#ahead + 1], back[#back + 1] = 0, -2
+        ahead[#ahead + 1], back[#back + 1] = 0, indexes and -4 or -2
+        if indexes then
+            ahead[#ahead + 1], back[#back + 1] = 0, 0
+        end
         test.eq(refusal(fn({{"ENTER", 1, 1, 0, 0, 0}, ahead, {"JMP", -1}}, nil, bare)), "", name)
         refused(fn({{"ENTER", 1, 1, 0, 0, 0}, back, {"JMP", -1}}, nil, bare), 4, name .. " jumps back")
     end

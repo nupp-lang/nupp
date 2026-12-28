@@ -20,9 +20,6 @@ const guestmeta = require("nupp.runtime.core.guestmeta")
 const NOINDEX: uint64 = 0xffffffffffffffffULL
 const MAX_SCALAR_ALIGNMENT: uint64 = 8ULL
 const MAX_STORAGE_ALIGNMENT: uint64 = 0x10000000000000ULL
--- How a field's place in an array's element packs its offset and its kind.
-const PLACE_SHIFT: uint64 = 4ULL
-const PLACE_KIND: uint64 = 15ULL
 -- More elements than any memory holds.
 const MAX_LIST: uint64 = 0x0000400000000000ULL
 
@@ -897,7 +894,7 @@ end
 -- The byte offset in `holder` of the field whose place in an element is `place`: its
 -- offset there times 16, plus its kind.
 local function elementoffset(ctx: voidptr, list: uint64, holder: uint64, position: uint64, place: uint64): uint64
-    local offset = ints.bitsOf(place) >> PLACE_SHIFT
+    local offset = ints.bitsOf(place) >> corestorage.PLACE_SHIFT
     if holder == list then
         offset = offset + listoffset(ctx, list, position)
     end
@@ -910,7 +907,7 @@ export function elementload(ctx: voidptr, list: uint64, position: uint64, place:
     local holder = elementholder(ctx, list, position)
     local offset = elementoffset(ctx, list, holder, position, place)
 
-    return loadat(ctx, holder, values.TAG_INTEGER | (ints.bitsOf(place) & PLACE_KIND), offset)
+    return loadat(ctx, holder, values.TAG_INTEGER | (ints.bitsOf(place) & corestorage.PLACE_KIND), offset)
 end
 
 -- A field of a struct in an array, written in place (ELEMENT_STORE).
@@ -918,7 +915,7 @@ export function elementstore(ctx: voidptr, list: uint64, position: uint64, place
     local holder = elementholder(ctx, list, position)
     local offset = elementoffset(ctx, list, holder, position, place)
 
-    return storeat(ctx, holder, values.TAG_INTEGER | (ints.bitsOf(place) & PLACE_KIND), offset, value)
+    return storeat(ctx, holder, values.TAG_INTEGER | (ints.bitsOf(place) & corestorage.PLACE_KIND), offset, value)
 end
 
 -- LIST_STORE of an array of structs: `value`'s bytes copied over the element's.

@@ -155,6 +155,7 @@ plus `control` for moves, constants, jumps and returns:
 | `field.nupp` | Field loads and stores by storage class |
 | `element.nupp` | Span element access with a bounds check or a fact citation |
 | `list.nupp` | `LISTLEN`, `LISTGET.*` and `LISTSET.*`, a list's length and elements |
+| `liststruct.nupp` | `LOADE.*` and `STOREE.*`, a number in a struct an array holds |
 | `call.nupp` | `CALL`, `CALLI`, `CALLF`, `CALLIMPORT`, `CALLC` |
 | `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.HELD`, `NEW.OWNED`, `NEW.GC`, `NEWTABLE.*`, `NEWCLOSURE.FRAME`, `NEWCELL.FRAME` |
 | `suspend.nupp` | `YIELD`, `AWAIT` |
@@ -233,7 +234,11 @@ the plain case: a table with no metatable, whose elements are kept as its type s
 and an index it holds. They keep the index and the number in typed slots, and jump
 forward past the instructions above for the same access, which the lowering still
 emits and which run in every other case. So a list instruction never raises,
-allocates or calls. Span instructions wait for the new edition's `Array<T>`, whose
+allocates or calls. An instruction that takes an index has a constant to add to it,
+so the `i + 1` of an array's `a[i]` takes no instruction, and a bit of `LISTSET.*`
+says that the element must be there. `LOADE.*` and `STOREE.*`
+(`handlers/liststruct.nupp`) read and write a number in a struct an array keeps
+beside its others, and name the field by its byte offset and kind. Span instructions wait for the new edition's `Array<T>`, whose
 length is fixed.
 
 While both kinds share a function, a typed instruction takes the 16 bytes

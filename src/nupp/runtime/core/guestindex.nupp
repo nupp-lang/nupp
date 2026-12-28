@@ -37,6 +37,13 @@ export const CALLED: uint64 = 0x7ffd000000000001ULL
 --- What `direct` answers when the table alone does not say.
 export const MISSING: uint64 = 0x7ffd000000000002ULL
 
+--- Where the kind `storeWord` is given says, above the kind, that it may only replace
+--- an element: a bit, `REPLACES`.
+export const FORM_SHIFT: uint64 = 8ULL
+
+const KIND_MASK: uint64 = 255ULL
+const REPLACES: uint64 = 256ULL
+
 -- How many of a frame's last slots a metamethod's call is staged in: what is
 -- called and up to three arguments.
 const STAGED: uint64 = 4ULL
@@ -226,13 +233,17 @@ local function storable(subject: uint64): uint64
 end
 
 --- Stores the raw `bits` as element `index` of the list `subject`, whose elements are
---- packed as `kind`, 64 bits wide. Answers whether it did: a table of another form, one
---- with a metatable, and a list that must grow are left to `write`.
-export function storeWord(ctx: voidptr, subject: uint64, kind: uint64, index: uint64, bits: uint64): boolean
+--- packed as the kind `form` starts with, 64 bits wide. Answers whether it did: a table
+--- of another form, one with a metatable, a list that must grow, and one that has no
+--- such element where `form` says it `REPLACES` one are left to the instructions after
+--- it.
+export function storeWord(ctx: voidptr, subject: uint64, form: uint64, index: uint64, bits: uint64): boolean
     local header = storable(subject)
     if header == 0ULL then
         return false
-    elseif tables.packedkind(header) ~= kind then
+    elseif tables.packedkind(header) ~= form & KIND_MASK then
+        return false
+    elseif form & REPLACES ~= 0ULL and index - 1ULL >= tables.length(header) then
         return false
     end
     @unsafe do
@@ -253,6 +264,50 @@ export function storeElement(ctx: voidptr, subject: uint64, index: uint64, value
     @unsafe do
         return tables.replaceElement(native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*, header, index, value)
     end
+end
+
+--- The address of a field of the struct at `index` of the list `subject` that an
+--- edition 2 `Array` keeps structs in, or 0 when `subject` is no such list or has no
+--- such element. The low half of `place` is a signed number to add to `index`, and
+--- above it are the field's kind and its byte offset (nupp.runtime.core.corestorage).
+export function fieldAddress(subject: uint64, index: uint64, place: uint64): uint64
+    if not corestorage.isstorage(subject) then
+        return 0ULL
+    end
+    local position = index + ((place & 0xffffffffULL) ~ 0x80000000ULL) - 0x80000000ULL
+
+    return corestorage.listfield(
+        subject & values.PAYLOAD,
+        position,
+        (place >> 32ULL) & corestorage.PLACE_KIND,
+        place >> 32ULL >> corestorage.PLACE_SHIFT
+    )
+end
+
+--- The number of `kind` at `address` as the 64 bits a typed slot holds.
+export function fieldBits(kind: uint64, address: uint64): uint64
+    return corestorage.loadbits(kind, address)
+end
+
+--- Stores the raw `bits` in the field `fieldAddress` finds, converted as C converts
+--- them. Answers whether there was one.
+export function storeField(ctx: voidptr, subject: uint64, index: uint64, place: uint64, bits: uint64): boolean
+    local address = fieldAddress(subject, index, place)
+    if address == 0ULL then
+        return false
+    end
+    local kind = (place >> 32ULL) & corestorage.PLACE_KIND
+    @unsafe do
+        corestorage.written(
+            native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*,
+            subject & values.PAYLOAD,
+            address,
+            corestorage.elementwidth(kind)
+        )
+    end
+    corestorage.storeelement(kind, address, 0ULL, bits)
+
+    return true
 end
 
 --- How many elements the list `subject` holds, or `MISSING` for what is no table and

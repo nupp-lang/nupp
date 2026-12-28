@@ -2987,7 +2987,8 @@ export const LIST: {
             {class = "i", mode = "def", offset = 1, bytes = 1},
             {class = "v", mode = "use", offset = 2, bytes = 1},
             {class = "i", mode = "use", offset = 3, bytes = 1},
-            {class = "j", mode = "use", offset = 4, bytes = 4}
+            {class = "j", mode = "use", offset = 4, bytes = 4},
+            {class = "n", mode = "use", offset = 8, bytes = 8}
         },
         allocates = false,
         suspends = false,
@@ -3004,7 +3005,8 @@ export const LIST: {
             {class = "f", mode = "def", offset = 1, bytes = 1},
             {class = "v", mode = "use", offset = 2, bytes = 1},
             {class = "i", mode = "use", offset = 3, bytes = 1},
-            {class = "j", mode = "use", offset = 4, bytes = 4}
+            {class = "j", mode = "use", offset = 4, bytes = 4},
+            {class = "n", mode = "use", offset = 8, bytes = 8}
         },
         allocates = false,
         suspends = false,
@@ -3021,7 +3023,8 @@ export const LIST: {
             {class = "v", mode = "def", offset = 1, bytes = 1},
             {class = "v", mode = "use", offset = 2, bytes = 1},
             {class = "i", mode = "use", offset = 3, bytes = 1},
-            {class = "j", mode = "use", offset = 4, bytes = 4}
+            {class = "j", mode = "use", offset = 4, bytes = 4},
+            {class = "n", mode = "use", offset = 8, bytes = 8}
         },
         allocates = false,
         suspends = false,
@@ -3038,7 +3041,8 @@ export const LIST: {
             {class = "v", mode = "use", offset = 1, bytes = 1},
             {class = "i", mode = "use", offset = 2, bytes = 1},
             {class = "i", mode = "use", offset = 3, bytes = 1},
-            {class = "j", mode = "use", offset = 4, bytes = 4}
+            {class = "j", mode = "use", offset = 4, bytes = 4},
+            {class = "n", mode = "use", offset = 8, bytes = 8}
         },
         allocates = false,
         suspends = false,
@@ -3055,7 +3059,8 @@ export const LIST: {
             {class = "v", mode = "use", offset = 1, bytes = 1},
             {class = "i", mode = "use", offset = 2, bytes = 1},
             {class = "f", mode = "use", offset = 3, bytes = 1},
-            {class = "j", mode = "use", offset = 4, bytes = 4}
+            {class = "j", mode = "use", offset = 4, bytes = 4},
+            {class = "n", mode = "use", offset = 8, bytes = 8}
         },
         allocates = false,
         suspends = false,
@@ -3072,7 +3077,8 @@ export const LIST: {
             {class = "v", mode = "use", offset = 1, bytes = 1},
             {class = "i", mode = "use", offset = 2, bytes = 1},
             {class = "v", mode = "use", offset = 3, bytes = 1},
-            {class = "j", mode = "use", offset = 4, bytes = 4}
+            {class = "j", mode = "use", offset = 4, bytes = 4},
+            {class = "n", mode = "use", offset = 8, bytes = 8}
         },
         allocates = false,
         suspends = false,
@@ -3199,6 +3205,78 @@ export const LIST: {
         fields = {
             {class = "i", mode = "def", offset = 1, bytes = 1},
             {class = "i", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LOADE.I64",
+        constant = "LOADE_I64",
+        number = 228,
+        extended = false,
+        flow = "branch",
+        fields = {
+            {class = "i", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1},
+            {class = "j", mode = "use", offset = 4, bytes = 4},
+            {class = "n", mode = "use", offset = 8, bytes = 8}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "LOADE.F64",
+        constant = "LOADE_F64",
+        number = 229,
+        extended = false,
+        flow = "branch",
+        fields = {
+            {class = "f", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1},
+            {class = "j", mode = "use", offset = 4, bytes = 4},
+            {class = "n", mode = "use", offset = 8, bytes = 8}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "STOREE.I64",
+        constant = "STOREE_I64",
+        number = 230,
+        extended = false,
+        flow = "branch",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "i", mode = "use", offset = 3, bytes = 1},
+            {class = "j", mode = "use", offset = 4, bytes = 4},
+            {class = "n", mode = "use", offset = 8, bytes = 8}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "STOREE.F64",
+        constant = "STOREE_F64",
+        number = 231,
+        extended = false,
+        flow = "branch",
+        fields = {
+            {class = "v", mode = "use", offset = 1, bytes = 1},
+            {class = "i", mode = "use", offset = 2, bytes = 1},
+            {class = "f", mode = "use", offset = 3, bytes = 1},
+            {class = "j", mode = "use", offset = 4, bytes = 4},
+            {class = "n", mode = "use", offset = 8, bytes = 8}
         },
         allocates = false,
         suspends = false,

@@ -149,9 +149,17 @@ for id in pairs(BITWISE) do
     ARITHMETIC_CALLS[id] = true
 end
 
--- The library calls that read and store an array's element, by the first of their
--- operands a typed list instruction takes in a typed slot (typedvalues.listAccess).
-const LIST_CALLS: {[integer]: integer} = {[corelibrary.id("LIST_ELEMENT")] = 3, [corelibrary.id("LIST_STORE")] = 3}
+-- The library calls that read and store an array's element, or a field of it, by the
+-- first of their operands a typed list instruction takes in a typed slot
+-- (typedvalues.listAccess).
+const LIST_CALLS: {
+    [integer]: integer
+} = {
+    [corelibrary.id("LIST_ELEMENT")] = 3,
+    [corelibrary.id("LIST_STORE")] = 3,
+    [corelibrary.id("ELEMENT_LOAD")] = 3,
+    [corelibrary.id("ELEMENT_STORE")] = 3
+}
 
 -- The operations whose operands `rule` may type, and which raise on what is
 -- not a number as `UNBOX` does. Equality is left out: it answers false of a

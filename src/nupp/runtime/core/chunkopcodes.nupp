@@ -582,6 +582,14 @@ export function shape(op: uint64): uint64
         return 0xE7000ULL
     elseif op == 227ULL then -- TYPED_BNOT_I64
         return 0x67000ULL
+    elseif op == 228ULL then -- TYPED_LOADE_I64
+        return 0xA7804ULL
+    elseif op == 229ULL then -- TYPED_LOADE_F64
+        return 0x2087804ULL
+    elseif op == 230ULL then -- TYPED_STOREE_I64
+        return 0xC7802ULL
+    elseif op == 231ULL then -- TYPED_STOREE_F64
+        return 0x8047802ULL
     elseif op == DATA_GET then
         return 0x300EULL
     elseif op == DATA_PUT then
@@ -1070,6 +1078,14 @@ export function objects(op: uint64): uint64
         return 0x20000000001ULL
     elseif op == 227ULL then -- TYPED_BNOT_I64
         return 0x20000000001ULL
+    elseif op == 228ULL then -- TYPED_LOADE_I64
+        return 0x20000000202ULL
+    elseif op == 229ULL then -- TYPED_LOADE_F64
+        return 0x202ULL
+    elseif op == 230ULL then -- TYPED_STOREE_I64
+        return 0x102ULL
+    elseif op == 231ULL then -- TYPED_STOREE_F64
+        return 0x102ULL
     elseif op == DATA_GET then
         return 0x200000001ULL
     elseif op == DATA_PUT then

@@ -8,15 +8,29 @@ instruction reads, so its own instruction is never written (`folded`): a field's
 name in `GETKEY.V` and `SETKEY.V`, and the nil `ISNIL.V` compares with.
 ]]
 
-local corelibrary = require("nupp.compiler.vm.corelibrary")
 local sections = require("nupp.compiler.vm.typedsections")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 const {type Layout} = require("nupp.compiler.vm.framearrays")
 
---- The library calls that read and store an element of the list an array holds.
+-- The library calls that read and store an element of the list an array holds.
 const LIST_ELEMENT = corelibrary.id("LIST_ELEMENT")
+const LIST_STORE = corelibrary.id("LIST_STORE")
 
-export const LIST_STORE = corelibrary.id("LIST_STORE")
+-- Those that read and store a number in a struct such a list holds.
+const ELEMENT_LOAD = corelibrary.id("ELEMENT_LOAD")
+const ELEMENT_STORE = corelibrary.id("ELEMENT_STORE")
+
+-- What the last operand of `LISTSET` says when the element must be there
+-- (nupp.runtime.typed.handlers.list).
+const REPLACES = 1 << 32
+
+-- The least integer 32 bits hold.
+const SMALLEST: integer = -2147483648
+
+-- The kinds of field (nupp.runtime.core.corestorage) that a typed slot of each class
+-- holds. An unsigned 64-bit number may be none that an integer slot does.
+const INTEGER_KINDS: {[integer]: boolean} = {true, true, true, true, true, true, [8] = true}
+const FLOAT_KINDS: {[integer]: boolean} = {[9] = true, [10] = true}
 
 -- What `KV` names each plain value by.
 const PLAIN: {[string]: integer} = {["nil"] = 0, ["false"] = 1, ["true"] = 2}
@@ -170,13 +184,111 @@ export function folded(g: any, immediates: {[string]: integer}, array: Layout?, 
     return found
 end
 
---- The list instruction (nupp.runtime.typed.handlers.list) that does operation `op` in
---- its typed registers where the list is a plain one, with a jump of zero. Nil when
---- `op` has none: only a typed index and a typed length spare anything. `plain` says an
---- element read as a value may come from a list of values. An array's element is a
---- list's (`LIST_ELEMENT`, `LIST_STORE`), whose store may only replace one, so what
---- emits it checks the index first. `register` and `physical` give the slot of a value
---- with a class in `classes` and of one without.
+--- The integer constant that value `value` of `g` is, when 32 bits hold it.
+local function smallConstant(g: any, folds: Folded, value: integer): integer?
+    local index = folds.numbers[value]
+    if index == nil then
+        return nil
+    end
+    local text = g.constants[(index as integer) + 1].value as string
+    local bits: integer = 0
+    for at = #text, 1, -1 do
+        bits = (bits << 8) | text:byte(at)
+    end
+
+    return bits >= SMALLEST and bits <= -(SMALLEST + 1) and bits or nil
+end
+
+-- Which operand of operation `op` with `args` is the index of the list it reads or
+-- writes, if it does either.
+local function indexed(op: string, args: {integer}): integer?
+    if op == "GetIdx" or op == "SetIdx" then
+        return 2
+    elseif op == "LibCall" then
+        local call = corelibrary.split(args[1])
+        if call == LIST_ELEMENT or call == LIST_STORE or call == ELEMENT_LOAD or call == ELEMENT_STORE then
+            return 3
+        end
+    end
+
+    return nil
+end
+
+--- An index that is `base` plus `amount`, or less it where `subtracts`, which a list
+--- instruction works out itself.
+export record Placed
+    base: integer
+    amount: integer
+    subtracts: boolean
+end
+
+--- The integers of `g` that only one list instruction reads, as its index, and that a
+--- sum with a small constant in the same block gives, by value. `reads` counts what
+--- reads each value and `registers` is each integer's register: the base's still holds
+--- it where the list is read.
+export function placed(
+    g: any,
+    folds: Folded,
+    reads: {[integer]: integer},
+    classes: {[integer]: string},
+    registers: {[integer]: integer}
+): {[integer]: Placed}
+    local found: {[integer]: Placed} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local args = block.args[at]
+            local place = indexed(op as string, args)
+            local value = place ~= nil and args[place as integer] or nil
+            if value == nil or classes[value as integer] ~= "i" or reads[value as integer] ~= 1 then
+                continue
+            end
+            -- The registers written since the sum, looking back from the list's.
+            local written: {[integer]: boolean} = {}
+            for before = at - 1, 1, -1 do
+                local made = block.dst[before] as integer?
+                if made == value then
+                    local sum, terms = block.op[before], block.args[before]
+                    local base, amount = terms[1], smallConstant(g, folds, terms[2])
+                    if sum == "Add" and amount == nil then
+                        base, amount = terms[2], smallConstant(g, folds, terms[1])
+                    end
+                    if (sum == "Add" or sum == "Sub")
+                        and amount ~= nil
+                        and amount ~= SMALLEST
+                        and folds.numbers[base] == nil
+                        and classes[base] == "i"
+                        and not written[registers[base] as integer]
+                    then
+                        found[
+                            value as integer
+                        ] = Placed(base = base, amount = amount as integer, subtracts = sum == "Sub")
+                    end
+                    break
+                end
+                if made ~= nil and classes[made as integer] == "i" then
+                    written[registers[made as integer] as integer] = true
+                end
+            end
+        end
+    end
+
+    return found
+end
+
+-- The low half of a list instruction's last operand, which is added to its index.
+local function added(amount: integer): integer
+    return amount & 0xffffffff
+end
+
+--- The list instruction (nupp.runtime.typed.handlers.list and liststruct) that does
+--- operation `op` in its typed registers where the list is a plain one, with a jump of
+--- zero. Nil when `op` has none: only a typed index and a typed length spare anything.
+--- `plain` says an element read as a value may come from a list of values. An array's
+--- element is a list's (`LIST_ELEMENT`, `LIST_STORE`), whose store may only replace
+--- one, and a number in a struct it holds is read and written in place (`ELEMENT_LOAD`,
+--- `ELEMENT_STORE`). `register` and `physical` give the slot of a value with a class in
+--- `classes` and of one without, `position` the slot of an index and what to add to it,
+--- and `constant` the integer a value is, if it is one.
 export function listAccess(
     op: string,
     args: {integer},
@@ -184,14 +296,36 @@ export function listAccess(
     plain: boolean,
     classes: {[integer]: string},
     register: function(integer): integer,
-    physical: function(integer): integer
+    physical: function(integer): integer,
+    position: function(integer): (integer, integer),
+    constant: function(integer): integer?
 ): {any}?
+    local replaces: integer = 0
     if op == "LibCall" then
         local call = corelibrary.split(args[1])
-        if call == LIST_ELEMENT then
+        if call == ELEMENT_LOAD or call == ELEMENT_STORE then
+            local place = constant(args[4])
+            local result = call == ELEMENT_LOAD and dst or args[5]
+            local class = classes[result as integer]
+            if place == nil or classes[args[3]] ~= "i" or class == nil then
+                return nil
+            end
+            local kinds = class == "i" and INTEGER_KINDS or FLOAT_KINDS
+            if not kinds[(place as integer) & 15] then
+                return nil
+            end
+            local width = class == "i" and "I64" or "F64"
+            local index, amount = position(args[3])
+            local last = ((place as integer) << 32) | added(amount)
+            if call == ELEMENT_LOAD then
+                return {"LOADE." .. width, register(dst as integer), physical(args[2]), index, 0, last}
+            end
+
+            return {"STOREE." .. width, physical(args[2]), index, register(args[5]), 0, last}
+        elseif call == LIST_ELEMENT then
             op = "GetIdx"
         elseif call == LIST_STORE then
-            op = "SetIdx"
+            op, replaces = "SetIdx", REPLACES
         else
             return nil
         end
@@ -203,19 +337,23 @@ export function listAccess(
         local class = classes[dst as integer]
         if class ~= nil then
             local name = class == "i" and "LISTGET.I64" or "LISTGET.F64"
+            local index, amount = position(args[2])
 
-            return {name, register(dst as integer), physical(args[1]), register(args[2]), 0}
+            return {name, register(dst as integer), physical(args[1]), index, 0, added(amount)}
         elseif plain then
-            return {"LISTGET.V", physical(dst as integer), physical(args[1]), register(args[2]), 0}
+            local index, amount = position(args[2])
+
+            return {"LISTGET.V", physical(dst as integer), physical(args[1]), index, 0, added(amount)}
         end
     elseif op == "SetIdx" and classes[args[2]] == "i" then
         local class = classes[args[3]]
+        local index, amount = position(args[2])
         if class == nil then
-            return {"LISTSET.V", physical(args[1]), register(args[2]), physical(args[3]), 0}
+            return {"LISTSET.V", physical(args[1]), index, physical(args[3]), 0, added(amount)}
         end
         local name = class == "i" and "LISTSET.I64" or "LISTSET.F64"
 
-        return {name, physical(args[1]), register(args[2]), register(args[3]), 0}
+        return {name, physical(args[1]), index, register(args[3]), 0, replaces | added(amount)}
     end
 
     return nil
