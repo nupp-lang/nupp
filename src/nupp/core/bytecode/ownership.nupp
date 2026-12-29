@@ -38,7 +38,8 @@ export type Step = {
     --- `anything` the program can reach.
     frees: "nothing" | "field" | "anything",
 
-    --- The instructions that may come next, none after a return.
+    --- The instructions that may come next, none after a return and one that always
+    --- fails.
     next: {integer},
 
     --- The slots whose claims end when it fails, or nil when it can't. It disposes of
@@ -293,6 +294,10 @@ local record Walk
     plan: Plan
     states: {[integer]: State}
     waiting: {integer}
+
+    -- Whether every path has been joined. Until then a slot that will hold a claim may
+    -- still be known as plain, so what a failure drops is compared only after.
+    settled: boolean
 end
 
 -- Joins `state` into what instruction `to` starts with. Whether their claims agree.
@@ -325,7 +330,7 @@ end
 local function fails(w: Walk, state: State, step: Step): string?
     if step.drops == nil then
         return nil
-    elseif not balances(state, step.drops) then
+    elseif w.settled and not balances(state, step.drops) then
         return "drops other claims than it has when it fails"
     elseif step.lands == 0 then
         return nil
@@ -342,7 +347,7 @@ end
 -- What is wrong with `step`, which starts with `state`, or nil.
 local function follow(w: Walk, state: State, step: Step): string?
     local wrong = consume(state, step) ?? fails(w, state, step) ?? give(state, step)
-    if wrong == nil and #step.next == 0 then
+    if wrong == nil and #step.next == 0 and step.drops == nil then
         wrong = leaves(state, step)
     end
     if wrong ~= nil then
@@ -359,7 +364,7 @@ end
 
 -- Walks `plan` until something is wrong, and says what, and at which instruction.
 local function walk(plan: Plan): (Walk, string?, integer?)
-    local w = Walk(plan = plan, states = {}, waiting = {})
+    local w = Walk(plan = plan, states = {}, waiting = {}, settled = false)
     for _, entry in ipairs(plan.entries) do
         local first = State(held = {}, roots = {})
         for slot = 1, plan.slots do
@@ -379,6 +384,14 @@ local function walk(plan: Plan): (Walk, string?, integer?)
     while #w.waiting > 0 do
         local at = table.remove(w.waiting) as integer
         local wrong = follow(w, copyOf(w.states[at] as State), plan.steps[at])
+        if wrong ~= nil then
+            return w, wrong, at
+        end
+    end
+    w.settled = true
+    for at = 1, #plan.steps do
+        local state = w.states[at]
+        local wrong = state ~= nil and follow(w, copyOf(state as State), plan.steps[at]) or nil
         if wrong ~= nil then
             return w, wrong, at
         end

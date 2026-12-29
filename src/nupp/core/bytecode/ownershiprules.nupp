@@ -29,8 +29,9 @@ away because its operands need the slow way has taken nothing.
 --- | `result` | a typed return: what this function's signature says of each result |
 --- | `answer` | a return to a call of anything: takes every result |
 --- | `closure` | `owned`, and takes each capture, from past the slot byte 2 names |
+--- | `library` | a library call: reads its arguments, and its result is owned |
 --- | `refused` | none yet: a function that has one doesn't pass |
-export type How = "row" | "new" | "boxed" | "typed" | "result" | "answer" | "closure" | "refused"
+export type How = "row" | "new" | "boxed" | "typed" | "result" | "answer" | "closure" | "library" | "refused"
 
 --- One effect, as nupp.core.bytecode.ownership has them, with the byte that names each
 --- slot for the slot.
@@ -140,17 +141,35 @@ each("YIELD.V", row("takes 2, owned 1", "anything"))
 each("AWAIT.V", row("owned 1", "anything"))
 each("PANIC", row("takes 1"))
 each("NEW.FRAME NEW.REGION NEW.GC NEW.RESULT", decided("new"))
-each("CallK CallV PCall LibCall CALL CALLIMPORT CALLF CALLI CALLC", decided("boxed"))
+each("LibCall", decided("library"))
+each("CALL CALLIMPORT CALLF CALLI CALLC", decided("boxed"))
 each("CALLT", decided("typed"))
 each("Ret", row("takes 1"))
 each("RetN RetV", decided("answer"))
 each("RET.I RET.F RET.V RET.X RET.0 RET.N", decided("result"))
--- What a pack or an array on the data stack keeps alive, and what the cleanup of an
--- affine value takes, is for the lowering that emits the claims to say.
-each("DataPut DataGet FrameGet XPHandle Destroy", decided("refused"))
+-- What a pack or an array on the data stack keeps alive, which these calls may spread,
+-- and what the cleanup of an affine value takes, is for the lowering that emits the
+-- claims to say.
+each("CallK CallV PCall DataPut DataGet FrameGet XPHandle Destroy", decided("refused"))
 -- When frame storage drops what is stored in it is `ownership-drops`' to say.
 each("NEWTABLE.FRAME NEWTABLE.REGION NEWCLOSURE.FRAME NEWCELL.FRAME NEW.HELD", decided("refused"))
 each("NEW.OWNED STOREF.I64.OWNED STOREF.F64.OWNED DROP", decided("refused"))
+
+-- The opcodes that never fail, so nothing says what they would drop. A jump may, where
+-- it goes back: that is where a loop is stopped.
+const SURE: {[string]: boolean} = {}
+for name in (
+    "K Nil Move Not JmpIf JmpIfNot MOV.I MOV.F MOV.V MOV.X KINT KI64 KF64 KV KBOX NOT.V ISNIL.V JT.V JF.V "
+    .. "GETUPVAL.V GetUpval RET.I RET.F RET.V RET.X RET.0 RET.N Ret RetN RetV LISTLEN LISTGET.I64 LISTGET.F64 "
+    .. "LISTGET.V LISTSET.I64 LISTSET.F64 LISTSET.V LOADE.I64 LOADE.F64 STOREE.I64 STOREE.F64"
+):gmatch("%S+") do
+    SURE[name] = true
+end
+
+--- Whether opcode `name` never fails.
+export function sure(name: string): boolean
+    return SURE[name] == true
+end
 
 --- The rule of opcode `name`, whose operands are `fields` and which leaves by `flow`,
 --- or nil for one that touches no value slot.
