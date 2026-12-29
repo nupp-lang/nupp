@@ -21,9 +21,11 @@ Where paths meet, a slot only ever moves from `PLAIN` toward the others and from
 --- from a field of the object there, or for slot 0 of the running closure, that is
 --- never replaced (`part`) or may be (`loan`).
 ---
+--- One that is `lost` holds whatever the instruction left there.
+---
 --- Every value is read and every claim taken before any slot is given one.
 export type Effect = {
-    kind: "reads" | "takes" | "keeps" | "plain" | "owned" | "copied" | "moved" | "part" | "loan",
+    kind: "reads" | "takes" | "keeps" | "plain" | "owned" | "copied" | "moved" | "part" | "loan" | "lost",
     slot: integer,
     from: integer
 }
@@ -51,11 +53,17 @@ export type Step = {
     lends: {[integer]: integer}
 }
 
---- One function: how many slots it has, and whether each parameter, from slot 1, is
---- taken or lent.
+--- Where a function starts, and whether each parameter there, from slot 1, is taken or
+--- lent.
+export type Entry = {
+    at: integer,
+    taken: {boolean}
+}
+
+--- One function: how many slots it has, each nil until something is put there.
 export type Plan = {
     slots: integer,
-    taken: {boolean},
+    entries: {Entry},
     steps: {Step}
 }
 
@@ -215,20 +223,31 @@ end
 
 -- Gives the slots what `step` does. What is wrong, or nil.
 local function give(state: State, step: Step): string?
-    for _, effect in ipairs(step.effects) do
+    -- What each effect gives, found before a slot it comes from is written.
+    local held: {[integer]: integer}, roots: {[integer]: integer} = {}, {}
+    for at, effect in ipairs(step.effects) do
+        local kind = effect.kind
+        if kind == "lost" then
+            held[at], roots[at] = DEAD, 0
+        elseif kind ~= "reads" and kind ~= "takes" and kind ~= "keeps" and kind ~= "moved" then
+            held[at], roots[at] = given(state, effect)
+            if held[at] == DEAD then
+                return FREED
+            end
+        end
+    end
+    for at, effect in ipairs(step.effects) do
+        local gets = held[at]
         if effect.kind == "moved" then
             local wrong = move(state, effect)
             if wrong ~= nil then
                 return wrong
             end
-        elseif effect.kind ~= "reads" and effect.kind ~= "takes" and effect.kind ~= "keeps" then
-            local held, root = given(state, effect)
-            if held == DEAD then
-                return FREED
-            elseif state.held[effect.slot] == OWNED then
+        elseif gets ~= nil then
+            if state.held[effect.slot] == OWNED then
                 return OVERWRITTEN
             end
-            put(state, effect.slot, held, root)
+            put(state, effect.slot, gets, roots[at] as integer)
         end
     end
 
@@ -340,19 +359,23 @@ end
 
 -- Walks `plan` until something is wrong, and says what, and at which instruction.
 local function walk(plan: Plan): (Walk, string?, integer?)
-    local first = State(held = {}, roots = {})
-    for slot = 1, plan.slots do
-        put(first, slot, DEAD, 0)
-    end
-    for parameter, taken in ipairs(plan.taken) do
-        if taken then
-            put(first, parameter, OWNED, 0)
-        else
-            put(first, parameter, BORROWED, -parameter)
+    local w = Walk(plan = plan, states = {}, waiting = {})
+    for _, entry in ipairs(plan.entries) do
+        local first = State(held = {}, roots = {})
+        for slot = 1, plan.slots do
+            put(first, slot, PLAIN, 0)
+        end
+        for parameter, taken in ipairs(entry.taken) do
+            if taken then
+                put(first, parameter, OWNED, 0)
+            else
+                put(first, parameter, BORROWED, -parameter)
+            end
+        end
+        if not reach(w, first, entry.at) then
+            return w, UNEVEN, entry.at
         end
     end
-    local w = Walk(plan = plan, states = {}, waiting = {})
-    reach(w, first, 1)
     while #w.waiting > 0 do
         local at = table.remove(w.waiting) as integer
         local wrong = follow(w, copyOf(w.states[at] as State), plan.steps[at])

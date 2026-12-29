@@ -1,5 +1,5 @@
 --[[
-What each typed opcode does with the claims in its value slots
+What each opcode does with the claims in its value slots
 (specs/todo/compiler/nogc.md#inference-and-verification), from which the check of a
 function's plan (nupp.core.bytecode.ownership) is made. Every opcode with a value
 operand, or that ends the function, needs a row, and the build stops on one without.
@@ -23,12 +23,14 @@ away because its operands need the slow way has taken nothing.
 --- | `row` | the row's own |
 --- | `new` | `owned`, or `plain` for an object without reference fields, which byte 2
 --- counts |
---- | `boxed` | a call: it reads its callee and its arguments, and its results are owned
---- |
+--- | `boxed` | a call of anything: reads its callee and arguments, and its results are
+--- owned |
 --- | `typed` | a call: what the callee's signature says |
---- | `result` | a return: what this function's signature says of each result |
+--- | `result` | a typed return: what this function's signature says of each result |
+--- | `answer` | a return to a call of anything: takes every result |
+--- | `closure` | `owned`, and takes each capture, from past the slot byte 2 names |
 --- | `refused` | none yet: a function that has one doesn't pass |
-export type How = "row" | "new" | "boxed" | "typed" | "result" | "refused"
+export type How = "row" | "new" | "boxed" | "typed" | "result" | "answer" | "closure" | "refused"
 
 --- One effect, as nupp.core.bytecode.ownership has them, with the byte that names each
 --- slot for the slot.
@@ -97,16 +99,22 @@ local function decided(how: How): Rule
     return {how = how, effects = {}, frees = "nothing", away = nil}
 end
 
+each("K Nil DataNew", row("plain 1"))
 each("KV KBOX KSTR LT.I64 LE.I64 EQ.I64 LT.F64 LE.F64 EQ.F64", row("plain 1"))
 -- A number too large for its slot is an object of its own.
 each("BOX.I BOX.F", row("owned 1"))
+each("NewTable", row("owned 1"))
+each("NewCell", row("takes 2, owned 1"))
+each("NewClosure", decided("closure"))
+-- A module is the program's, which may replace it.
+each("Require", row("owned 1", "anything"))
 each("UNBOX.I UNBOX.F ANYCAST.I64 ANYCAST.F64", row("reads 2"))
-each("NOT.V ISNIL.V", row("reads 2, plain 1"))
-each("JT.V JF.V", row("reads 1"))
-each("MOV.V", row("copied 1 2"))
-each("GETUPVAL.V", row("loan 1 0"))
-each("GETCELL.V LOADF.V", row("loan 1 2"))
-each("SETCELL.V", row("keeps 1, takes 2", "field"))
+each("Not NOT.V ISNIL.V", row("reads 2, plain 1"))
+each("JmpIf JmpIfNot JT.V JF.V", row("reads 1"))
+each("Move MOV.V", row("copied 1 2"))
+each("GetUpval GETUPVAL.V", row("loan 1 0"))
+each("GetCell GETCELL.V LOADF.V", row("loan 1 2"))
+each("SetCell SETCELL.V", row("keeps 1, takes 2", "field"))
 each("LOADF.I64 LOADF.F64 LISTLEN LOADE.I64 LOADE.F64 LISTGET.I64 LISTGET.F64", row("reads 2"))
 -- Both ways out write the slot it defines, the one away the index.
 each("LISTGET.V", row("loan 1 2", "nothing", "reads 2, plain 1"))
@@ -114,11 +122,14 @@ each("LISTSET.I64 LISTSET.F64 STOREE.I64 STOREE.F64", row("reads 1"))
 each("LISTSET.V", row("keeps 1, takes 3", "field", "reads 1, reads 3"))
 -- A key's function may answer the value, so an answer is always a claim.
 each("GETKEY.V", row("reads 2, owned 1", "anything"))
-each("GETIDX.V", row("reads 2, reads 3, owned 1", "anything"))
-each("EQ.V", row("reads 2, reads 3, plain 1", "anything"))
+each("GetIdx GETIDX.V", row("reads 2, reads 3, owned 1", "anything"))
+-- So may an operator's, and a number may need an object of its own.
+each("Add Sub Mul Mod", row("reads 2, reads 3, owned 1", "anything"))
+each("Len MathFloor", row("reads 2, owned 1", "anything"))
+each("Lt Le Eq EQ.V", row("reads 2, reads 3, plain 1", "anything"))
 each("SETKEY.V", row("reads 1, takes 2", "anything"))
 -- A map keeps its key too, and claims it itself, since most writes find it there.
-each("SETIDX.V", row("reads 1, reads 2, takes 3", "anything"))
+each("SetIdx SETIDX.V", row("reads 1, reads 2, takes 3", "anything"))
 for _, class in ipairs({"FRAME", "REGION", "GC"}) do
     each("STOREF.I64." .. class .. " STOREF.F64." .. class, row("reads 1"))
     each("STOREF.V." .. class, row("keeps 1, takes 2", "field"))
@@ -129,9 +140,14 @@ each("YIELD.V", row("takes 2, owned 1", "anything"))
 each("AWAIT.V", row("owned 1", "anything"))
 each("PANIC", row("takes 1"))
 each("NEW.FRAME NEW.REGION NEW.GC NEW.RESULT", decided("new"))
-each("CALL CALLIMPORT CALLF CALLI CALLC", decided("boxed"))
+each("CallK CallV PCall LibCall CALL CALLIMPORT CALLF CALLI CALLC", decided("boxed"))
 each("CALLT", decided("typed"))
+each("Ret", row("takes 1"))
+each("RetN RetV", decided("answer"))
 each("RET.I RET.F RET.V RET.X RET.0 RET.N", decided("result"))
+-- What a pack or an array on the data stack keeps alive, and what the cleanup of an
+-- affine value takes, is for the lowering that emits the claims to say.
+each("DataPut DataGet FrameGet XPHandle Destroy", decided("refused"))
 -- When frame storage drops what is stored in it is `ownership-drops`' to say.
 each("NEWTABLE.FRAME NEWTABLE.REGION NEWCLOSURE.FRAME NEWCELL.FRAME NEW.HELD", decided("refused"))
 each("NEW.OWNED STOREF.I64.OWNED STOREF.F64.OWNED DROP", decided("refused"))

@@ -24,7 +24,10 @@ local type Step = {
 }
 local type Plan = {
     slots: integer,
-    taken: {boolean},
+    entries: {{
+        at: integer,
+        taken: {boolean}
+    }},
     steps: {Step}
 }
 
@@ -55,7 +58,7 @@ local function wrong(steps: {Step}, taken: {boolean}?): string?
         end
     end
 
-    return (ownership.check({slots = 6, taken = taken or {}, steps = steps}))
+    return (ownership.check({slots = 6, entries = {{at = 1, taken = taken or {}}}, steps = steps}))
 end
 
 local function passes(name: string, steps: {Step}, taken: {boolean}?): nil
@@ -296,9 +299,15 @@ end
 -- Every opcode that touches a value slot or returns has a row, whose slots it names.
 function M.everyOpcodeHasItsRow(): nil
     local rules: any = loader("nupp.core.bytecode.ownershiprules")
-    local opcodes: any = loader("nupp.core.bytecode.opcodes")
+    local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+    local described: {any} = {}
+    for _, ids in ipairs({bytecode.opcodeIds(), bytecode.typedIds()}) do
+        for name in pairs(ids as {[string]: integer}) do
+            described[#described + 1] = bytecode.describe(name)
+        end
+    end
     local listed: {[string]: boolean} = {}
-    for _, opcode in ipairs(opcodes.LIST) do
+    for _, opcode in ipairs(described) do
         listed[opcode.name] = true
         local found = rules.of(opcode.name, opcode.fields, opcode.flow)
         if found ~= nil and found.how == "row" then
@@ -592,7 +601,7 @@ local function closed(steps: {Step}, left: {integer}): Plan
     end
     made[last] = step(effects, {next = {}})
 
-    return {slots = SLOTS, taken = {false, true}, steps = made}
+    return {slots = SLOTS, entries = {{at = 1, taken = {false, true}}}, steps = made}
 end
 
 -- `steps` closed with the drops it needs, or nil when there is something else wrong.
