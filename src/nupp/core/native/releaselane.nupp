@@ -4,10 +4,11 @@ A thread that compiles its share of a release's functions
 named by the module that exports it.
 ]]
 
+const own = require("nupp.core.lowering.own")
 const compile = require("nupp.core.native.compile")
 const optimize = require("nupp.core.optimize.compile")
 const publish = require("nupp.core.optimize.publish")
-const {type Made} = require("nupp.core.native.compile")
+const {type Lowering, type Made} = require("nupp.core.lowering")
 const {type Phases} = require("nupp.core.optimize.phases")
 const {type Called, type Kit} = require("nupp.core.optimize.publish")
 
@@ -32,10 +33,7 @@ export type Sent = {
 --- message may hold no table twice, and functions call the same ones.
 export type Share = {
     tasks: {Sent},
-    called: {[integer]: Called},
-
-    --- Whether the functions are written for clang.
-    clang: boolean
+    called: {[integer]: Called}
 }
 
 --- What came of some tasks: the code of each, or why it has none, in their order, and
@@ -45,12 +43,12 @@ export type Answer = {
     phases: Phases
 }
 
---- Compiles `tasks` with `kit`, or writes them for clang where `clang` says so.
-export function run(kit: Kit, tasks: {Task}, clang: boolean): Answer
+--- Compiles `tasks` with `kit` and `lowering`.
+export function run(kit: Kit, tasks: {Task}, lowering: Lowering): Answer
     local refusals = optimize.none()
     local found: {Made | optimize.Refused} = {}
     for index, task in ipairs(tasks) do
-        local made = compile.run(refusals, kit, task.id, task.name, task.words, task.inside, clang)
+        local made = compile.run(refusals, kit, task.id, task.name, task.words, task.inside, lowering)
         if made ~= nil then
             found[index] = made as Made
         else
@@ -62,7 +60,7 @@ export function run(kit: Kit, tasks: {Task}, clang: boolean): Answer
 end
 
 --- `tasks` as a message.
-export function share(tasks: {Task}, clang: boolean): Share
+export function share(tasks: {Task}): Share
     local sent: {Sent} = {}
     local everyCalled: {[integer]: Called} = {}
     for index, task in ipairs(tasks) do
@@ -85,7 +83,7 @@ export function share(tasks: {Task}, clang: boolean): Share
         sent[index] = {id = task.id, name = task.name, words = task.words, inside = inside}
     end
 
-    return {tasks = sent, called = everyCalled, clang = clang}
+    return {tasks = sent, called = everyCalled}
 end
 
 --- Compiles what `given` holds for `machine`, as a worker's entry.
@@ -100,5 +98,5 @@ export function serve(machine: string, given: Share): Answer
         tasks[index] = {id = sent.id, name = sent.name, words = sent.words, inside = inside}
     end
 
-    return run(assert(publish.kitFor(machine), "no code for " .. machine) as Kit, tasks, given.clang)
+    return run(assert(publish.kitFor(machine), "no code for " .. machine) as Kit, tasks, own.lowering)
 end

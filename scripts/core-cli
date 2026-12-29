@@ -83,7 +83,6 @@ build_settings() (
     # A release is typed whatever NUPP_CORE_TYPED says.
     [ "${NUPP_CORE_RELEASE:-}" = 1 ] || is typed "${NUPP_CORE_TYPED:-}" 0
     is release "${NUPP_CORE_RELEASE:-}" 1
-    is native "${NUPP_NATIVE:-}" llvm
     is frame-arrays "${NUPP_FRAME_ARRAYS:-}" 0
     is task-stacks "${NUPP_TASK_STACKS:-}" 0
     # shellcheck disable=SC2086 # the flags are a list of words

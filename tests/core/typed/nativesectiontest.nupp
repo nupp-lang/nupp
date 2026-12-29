@@ -10,6 +10,7 @@ local typedchunks = require("tests.helpers.typedchunks")
 local bytecode: any = loader("nupp.core.optimize.source")
 local commands: any = loader("tests.helpers.incli")
 local construct: any = loader("nupp.core.optimize.construct")
+local llvm: any = loader("nupp.compiler.llvm")
 local native: any = loader("nupp.core.native.section")
 local publish: any = loader("nupp.core.optimize.publish")
 local release: any = loader("nupp.core.native.release")
@@ -115,10 +116,10 @@ local function build(functions: {any}, machine: string, options: any?): (string,
     local asked = options or {}
     asked.machine = machine
     asked.runtime = publish.kitFor(machine).runtime
-    local piece, report, kept = release.build(functions, asked)
-    assert(piece, "no code")
+    local output, report, kept = release.build(functions, asked)
+    assert(output, "no code")
 
-    return native.encode(piece), report, kept
+    return output.section, report, kept
 end
 
 -- The instruction the native code of `code` starts at, from 0: its typed entry, or its
@@ -223,14 +224,35 @@ function M.theNextBuildCompilesOnlyWhatChanged(): nil
     end
 end
 
+-- A program that maps no code links the same functions from a file, and only when
+-- asked.
+function M.itsOwnCodeCanBeLinked(): nil
+    local functions = functionsOf(SOURCE)
+    if functions == nil then
+        return
+    end
+    for _, machine in ipairs(MACHINES) do
+        local options: any = {machine = machine, runtime = publish.kitFor(machine).runtime, platform = "linux"}
+        local mapped = release.build(functions, options)
+        test.eq(next(mapped.files), nil)
+        options.links = true
+        local linked = release.build(functions, options)
+        assert(linked.section == mapped.section, "the section holds the code either way")
+        test.eq(
+            field(linked.section, IDENTITY),
+            math.tointeger(tonumber(linked.files["code.s"]:match("nuppnativelinked:\n  .quad (%d+)")))
+        )
+    end
+end
+
 function M.anotherRuntimeGetsNoCode(): nil
     local functions = functionsOf(SOURCE)
     if functions == nil then
         return
     end
     local machine = MACHINES[1]
-    local piece = release.build(functions, {machine = machine, runtime = publish.kitFor(machine).runtime + 2})
-    test.eq(piece, nil)
+    local output = release.build(functions, {machine = machine, runtime = publish.kitFor(machine).runtime + 2})
+    test.eq(output, nil)
 end
 
 -- Clang gets each function once, in the file of the source it is from, the index says
@@ -244,8 +266,14 @@ function M.clangGetsEachFunctionOfItsSource(): nil
         functions[id].source = index % 2 == 0 and "even.nupp" or "odd.nupp"
     end
     for _, machine in ipairs(MACHINES) do
-        local options = {machine = machine, runtime = publish.kitFor(machine).runtime}
-        local program, report, kept = release.program(functions, options, "linux")
+        local options: any = {
+            machine = machine,
+            runtime = publish.kitFor(machine).runtime,
+            lowering = llvm.lowering,
+            platform = "linux",
+            links = true
+        }
+        local program, report, kept = release.build(functions, options)
         test.eq(table.concat(release.lines(report), "\n", 2), "", machine)
         test.eq(report.compiled, #ids, machine)
         local files: {[string]: string} = program.files
@@ -267,11 +295,11 @@ function M.clangGetsEachFunctionOfItsSource(): nil
         test.eq(field(section, IDENTITY), math.tointeger(tonumber(index:match("nuppnativelinked:\n  .quad (%d+)"))))
         -- What was kept makes the same files, and other code has another name.
         options.kept = kept
-        local again, second = release.program(functions, options, "linux")
+        local again, second = release.build(functions, options)
         test.eq(second.made, 0, machine)
         assert(again.section == section, "kept functions make the same section")
         functions[ids[1]].source = "other.nupp"
-        assert(release.program(functions, options, "linux").section ~= section, "other files have another name")
+        assert(release.build(functions, options).section ~= section, "other files have another name")
         functions[ids[1]].source = "odd.nupp"
     end
 end

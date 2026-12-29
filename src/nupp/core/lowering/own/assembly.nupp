@@ -1,18 +1,19 @@
 --[[
 An image's compiled code as assembler text, for a program that may map nothing
 executable, as on consoles and iOS (specs/todo/compiler/native-code.md,
-"Ahead-of-time code"). It is the piece its section holds (nupp.core.native.section), byte
+"Ahead-of-time code"). It is the piece its section holds (nupp.core.lowering.own.piece), byte
 for byte but for what calls the runtime: the addresses that reads are in the program's
 data, since its code cannot be written.
 
-`scripts/core-bridge` links it when NUPP_CORE_NATIVE_CODE names the file, and the
+`scripts/core-bridge` links it when NUPP_CORE_NATIVE_CODE names its directory, and the
 runtime runs it in place of a copy when the image's section is the one it was written
 for (native/corec/nativelinked.h).
 ]]
 
+const pieces = require("nupp.core.lowering.own.piece")
 const section = require("nupp.core.native.section")
-const stubs = require("nupp.core.native.stubs")
-const {type Piece} = require("nupp.core.native.section")
+const stubs = require("nupp.core.lowering.own.stubs")
+const {type Piece} = require("nupp.core.lowering.own.piece")
 
 const WORD: integer = 8
 
@@ -50,7 +51,7 @@ export function text(piece: Piece, platform: string): string
         "\n",
         symbol,
         ":\n  .quad ",
-        tostring(section.identity(piece)),
+        tostring(pieces.identity(piece)),
         ",0\n",
         data(piece.code:sub(1, piece.stubs[1] or piece.slots))
     }

@@ -9,7 +9,7 @@ through a table of addresses at the piece's end. So loading an image maps the
 piece once, fills that table and notes where each function's code is, whatever
 the number of functions (native/corec/nativecode.c, nupp.runtime.core.releasecode's
 `attach`). Where nothing may be mapped executable, the piece is linked into the
-program instead (nupp.core.native.assembly).
+program instead (native/corec/nativelinked.h).
 
 Everything is a word of eight bytes, the lowest first, but the code. Every offset
 is a multiple of eight, from the section's start unless it says otherwise.
@@ -36,10 +36,7 @@ the backend: the layouts of its structs, and what each handler does.
 ]]
 
 local fingerprint = require("nupp.compiler.project.fingerprint")
-const graphstage = require("nupp.compiler.pe.graphstage")
 const encoding = require("nupp.core.optimize.encoding")
-const stubs = require("nupp.core.native.stubs")
-const {type Compiled} = require("nupp.core.native.compile")
 
 --- The section's first word, "nuppcode", and the version of this layout.
 export const MAGIC: integer = 0x65646f637070756e
@@ -53,8 +50,8 @@ export const BACKEND: integer = 2
 --- The number of each machine there is code for.
 export const MACHINES: {[string]: integer} = {aarch64 = 1, x86_64 = 2}
 
---- The version of code that clang compiled (nupp.core.native.clang), which only a
---- program it is linked into runs: the section holds none.
+--- The version of code that only a program it is linked into runs: the section holds
+--- none.
 export const LINKED_BACKEND: integer = 3
 
 --- The symbol of the code that is linked into a program, and of the addresses it calls
@@ -64,16 +61,14 @@ export const LINKED = "nuppnativelinked"
 export const LINKED_SLOTS = "nuppnativelinkedslots"
 
 const WORD: integer = 8
-const HALF: integer = 4
-const ALIGNMENT: integer = 16
 
 const HEADER_WORDS: integer = 14
 
--- The words ahead of the first function's code, and those of a function's header ahead
--- of its offsets.
-const REGION_WORDS: integer = 2
+--- The words ahead of the first function's code, and those of a function's header ahead
+--- of its offsets.
+export const REGION_WORDS: integer = 2
 
-const FUNCTION_WORDS: integer = 2
+export const FUNCTION_WORDS: integer = 2
 
 --- What a section's code is for.
 export type Target = {
@@ -83,30 +78,13 @@ export type Target = {
     runtime: integer
 }
 
---- The code of a section and how it is put together.
-export type Piece = {
-    target: Target,
-
-    --- Its bytes, with nothing where the addresses go.
-    code: string,
-
-    --- By function id from 1, how far into it the function's header is, or 0.
-    headers: {integer},
-
-    --- The runtime's functions it calls and whether each answers a boolean, how far
-    --- into it the code that calls each is, and how far in the first one's address
-    --- goes.
-    names: {string},
-    booleans: {[string]: boolean},
-    stubs: {integer},
-    slots: integer
-}
-
-local function aligned(bytes: integer, to: integer): integer
+--- `bytes`, or the next multiple of `to`.
+export function aligned(bytes: integer, to: integer): integer
     return bytes + -bytes % to
 end
 
-local function padded(text: string, to: integer): string
+--- `text` with zeros after it to a multiple of `to` bytes.
+export function padded(text: string, to: integer): string
     return text .. ("\0"):rep(-#text % to)
 end
 
@@ -120,99 +98,32 @@ export function wordsOf(list: {integer}): string
     return table.concat(out)
 end
 
--- How many bytes a function of `instructions` instructions has ahead of its code.
-local function headerBytes(instructions: integer): integer
-    return aligned(FUNCTION_WORDS * WORD + instructions * HALF, ALIGNMENT)
-end
-
--- The header of `compiled`.
-local function headerOf(compiled: Compiled): string
-    local start = headerBytes(compiled.instructions)
-    local offsets: {string} = {}
-    for index = 1, compiled.instructions do
-        local at = compiled.entries[index]
-        offsets[index] = encoding.bytes(at ~= nil and start + at or 0, HALF)
-    end
-
-    return padded(wordsOf({0, compiled.instructions}) .. table.concat(offsets), ALIGNMENT)
-end
-
---- Puts `functions` together, each by its image's function id from 1, for an image of
---- `count` functions.
-export function assemble(target: Target, functions: {[integer]: Compiled}, count: integer): Piece
-    local names: {string} = {}
-    local booleans: {[string]: boolean} = {}
-    local headers: {integer} = {}
-    local at = REGION_WORDS * WORD
-    for id = 1, count do
-        headers[id] = 0
-        local compiled = functions[id]
-        if compiled ~= nil then
-            headers[id] = at
-            at += headerBytes(compiled.instructions) + aligned(#compiled.prologue + compiled.bytes, ALIGNMENT)
-            for _, call in ipairs(compiled.calls) do
-                if booleans[call.name] == nil then
-                    booleans[call.name] = call.boolean
-                    names[#names + 1] = call.name
-                end
-            end
-        end
-    end
-    -- The same functions make the same section, whichever was compiled first.
-    table.sort(names)
-    local width = stubs.widthOf(target.machine)
-    local slots = at + #names * width
-    local calls: {string}, places: {integer}, symbols: {[string]: integer} = {}, {}, {}
-    for index, name in ipairs(names) do
-        local place = at + (index - 1) * width
-        places[index], symbols[name] = place, place
-        calls[index] = stubs.of(target.machine, slots + (index - 1) * WORD - place, booleans[name] == true)
-    end
-    local parts: {string} = {wordsOf({slots + #names * WORD, 0})}
-    for id = 1, count do
-        local compiled = functions[id]
-        if compiled ~= nil then
-            local start = headers[id] + headerBytes(compiled.instructions) + #compiled.prologue
-            local body = graphstage.join(compiled.body, start, symbols)
-            assert(#body == aligned(compiled.bytes, HALF), "native code: a function outgrew its place")
-            parts[#parts + 1] = headerOf(compiled)
-            parts[#parts + 1] = padded(compiled.prologue .. body, ALIGNMENT)
-        end
-    end
-    parts[#parts + 1] = table.concat(calls)
-    parts[#parts + 1] = ("\0"):rep(#names * WORD)
-
-    return {
-        target = target,
-        code = table.concat(parts),
-        headers = headers,
-        names = names,
-        booleans = booleans,
-        stubs = places,
-        slots = slots
-    }
-end
-
 local contentDigest = fingerprint.contentDigest(true)
 
 -- How much of a digest an identity holds: 60 bits, in hexadecimal digits.
 const IDENTITY_DIGITS: integer = 15
 
---- Which code `piece` is: never 0, which stands for none.
-export function identity(piece: Piece): integer
-    local digest = contentDigest(
-        table.concat(
-            {tostring(piece.target.runtime), wordsOf(piece.headers), table.concat(piece.names, "\0"), piece.code},
-            "\0"
-        )
-    )
+--- The identity of code made of `parts`: never 0, which stands for none.
+export function identityOf(parts: {string}): integer
+    local digest = contentDigest(table.concat(parts, "\0"))
 
     return assert(math.tointeger(tonumber(digest:sub(1, IDENTITY_DIGITS), 16))) | 1
 end
 
--- The section that holds `piece`, which version `backend` of the code is, and `known`
--- its identity.
-local function encoded(piece: Piece, backend: integer, known: integer): string
+--- The code a section holds: its bytes, how far into it each function's header is, by
+--- function id from 1, or 0, the runtime's functions it calls, and how far in the first
+--- one's address goes.
+export type Code = {
+    target: Target,
+    code: string,
+    headers: {integer},
+    names: {string},
+    slots: integer
+}
+
+--- The section that holds `piece`, which version `backend` of the code is, and `known`
+--- its identity.
+export function encode(piece: Code, backend: integer, known: integer): string
     local start = HEADER_WORDS * WORD
     local tableAt = start
     local namesAt = tableAt + #piece.headers * WORD
@@ -244,20 +155,11 @@ local function encoded(piece: Piece, backend: integer, known: integer): string
     return header .. wordsOf(piece.headers) .. wordsOf(rows) .. table.concat(texts) .. code
 end
 
---- The section that holds `piece`.
-export function encode(piece: Piece): string
-    return encoded(piece, BACKEND, identity(piece))
-end
-
 --- The section of an image whose code is linked into the program, where `known` names
 --- it. `headers` says by function id from 1 how far into it the function's header is,
 --- or 0.
 export function linked(target: Target, headers: {integer}, known: integer): string
     local code = ("\0"):rep(REGION_WORDS * WORD)
 
-    return encoded(
-        {target = target, code = code, headers = headers, names = {}, booleans = {}, stubs = {}, slots = #code},
-        LINKED_BACKEND,
-        known
-    )
+    return encode({target = target, code = code, headers = headers, names = {}, slots = #code}, LINKED_BACKEND, known)
 end

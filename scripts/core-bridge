@@ -77,9 +77,8 @@ compile_owned() {
 }
 
 # Compile the generated runtime's C with the active platform's compiler.
-# NUPP_CORE_NATIVE_CODE, a full path, names an image's compiled code to link into it
-# (native/corec/nativelinked.h): a file of assembler text, or a directory of LLVM IR
-# and assembler text, which takes clang.
+# NUPP_CORE_NATIVE_CODE, a full path, names the directory of an image's compiled code to
+# link into it (native/corec/nativelinked.h), in files the compiler takes.
 compile_runtime() {
     objects=$1
     shift
@@ -90,17 +89,12 @@ compile_runtime() {
     mkdir "$objects"
     pids=
     runtime_running=0
-    native_file=${NUPP_CORE_NATIVE_CODE:-}
-    native_directory=
-    if [ -d "$native_file" ]; then
-        native_directory=$native_file
-        native_file=
-        # Clang says which of C's options LLVM IR has no use for.
-        set -- "$@" -Qunused-arguments
-    fi
-    for source in "$c_runtime"/*.c "$corec"/*.c ${native_file:+"$native_file"} \
-        ${native_directory:+"$native_directory"/*}; do
-        if [ -n "${NUPP_CORE_NATIVE_CODE:-}" ] && [ "$source" = "$corec/nativelinked.c" ]; then
+    native_code=${NUPP_CORE_NATIVE_CODE:-}
+    [ -z "$native_code" ] || [ -d "$native_code" ] || die "NUPP_CORE_NATIVE_CODE must name a directory"
+    # Clang says which of C's options a file of another language has no use for.
+    if [ -n "$native_code" ] && "$CC" --version | grep -q clang; then set -- "$@" -Qunused-arguments; fi
+    for source in "$c_runtime"/*.c "$corec"/*.c ${native_code:+"$native_code"/native-*}; do
+        if [ -n "$native_code" ] && [ "$source" = "$corec/nativelinked.c" ]; then
             continue
         fi
 

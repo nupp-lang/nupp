@@ -4,13 +4,11 @@ The code a release build puts in its image (specs/todo/compiler/native-code.md,
 refuses stays bytecode, and the build says how many and why.
 
 A build that is asked for it by NUPP_CORE_RELEASE=1 (`requested`) keeps the code of
-each function by its bytecode, so the next compiles only what changed. With
-NUPP_NATIVE=llvm too (`throughClang`) it writes the functions for clang
-(nupp.core.native.clang) and compiles none itself.
+each function by its bytecode, so the next compiles only what changed.
 ]]
 
 const called = require("nupp.core.optimize.called")
-const clang = require("nupp.core.native.clang")
+const own = require("nupp.core.lowering.own")
 const compile = require("nupp.core.native.compile")
 const optimize = require("nupp.core.optimize.compile")
 const opcodes = require("nupp.core.bytecode.opcodes")
@@ -18,14 +16,11 @@ const phases = require("nupp.core.optimize.phases")
 const encoding = require("nupp.core.optimize.encoding")
 const publish = require("nupp.core.optimize.publish")
 const releaselane = require("nupp.core.native.releaselane")
-const section = require("nupp.core.native.section")
 const system = require("nupp.runtime.system")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local lanes = require("nupp.runtime.workerlanes")
-const {type Compiled, type Made} = require("nupp.core.native.compile")
-const {type Program, type Written} = require("nupp.core.native.clang")
+const {type Lowering, type Made, type Output} = require("nupp.core.lowering")
 const {type Task} = require("nupp.core.native.releaselane")
-const {type Piece} = require("nupp.core.native.section")
 const {type Phases} = require("nupp.core.optimize.phases")
 const {type Called, type Kit} = require("nupp.core.optimize.publish")
 
@@ -60,7 +55,7 @@ export type Report = {
     --- Each typed function without any: its name, the step that refused it and why.
     refused: {optimize.Refused},
 
-    --- The bytes of the code, or of the text for clang.
+    --- The bytes of the code, or of the text another compiler takes.
     bytes: integer,
 
     --- How many threads compiled, and why each other one that was asked did not: what
@@ -88,6 +83,15 @@ export type Options = {
 
     chosen: (function(integer, Function): boolean)?,
 
+    --- What lowers it, for a test: Nupp's own backend where it is left out. Another
+    --- one runs on this thread alone.
+    lowering: Lowering?,
+
+    --- The platform it is for, this one where it is left out, and whether its code is
+    --- to be linked into the program rather than mapped.
+    platform: string?,
+    links: boolean?,
+
     --- How many threads compile, for a test: as many as pay where it is left out.
     lanes: integer?
 }
@@ -95,19 +99,6 @@ export type Options = {
 --- Whether this process builds releases: NUPP_CORE_RELEASE=1 in the environment.
 export function requested(): boolean
     return os.getenv("NUPP_CORE_RELEASE") == "1"
-end
-
---- Whether a release goes through clang: NUPP_NATIVE=llvm in the environment.
---- @raises string when it names anything else
-export function throughClang(): boolean
-    local asked = os.getenv("NUPP_NATIVE")
-    if asked == nil or asked == "" then
-        return false
-    elseif asked ~= "llvm" then
-        error(("NUPP_NATIVE is %q, and only llvm is known"):format(asked), 0)
-    end
-
-    return true
 end
 
 const INSTRUCTION_BYTES: integer = encoding.INSTRUCTION_BYTES
@@ -167,10 +158,10 @@ local function describing(functions: {Function}): function(integer): Called?
     end
 end
 
--- What function `code` is kept by when `inside` may be built into it, written for clang
--- where `forClang` holds.
-local function keyOf(forClang: boolean, code: string, functions: {Function}, inside: {[integer]: Called}): string
-    local parts: {string} = {forClang and "clang" or "", code}
+-- What function `code` is kept by when `inside` may be built into it and the lowering
+-- called `lowering` makes it.
+local function keyOf(lowering: string, code: string, functions: {Function}, inside: {[integer]: Called}): string
+    local parts: {string} = {lowering, code}
     local targets: {integer} = {}
     for target in pairs(inside) do
         targets[#targets + 1] = target
@@ -237,7 +228,7 @@ end
 local function compileAll(
     kit: Kit,
     tasks: {Task},
-    forClang: boolean,
+    lowering: Lowering,
     asked: integer?,
     report: Report
 ): {Made | optimize.Refused}
@@ -260,7 +251,7 @@ local function compileAll(
         local request = lanes.request(
             "nupp.core.native.releaselane",
             "serve",
-            {values = {kit.machine, releaselane.share(taken(shares[lane]), forClang)}, count = 2},
+            {values = {kit.machine, releaselane.share(taken(shares[lane]))}, count = 2},
             nil,
             nil,
             nil,
@@ -283,7 +274,7 @@ local function compileAll(
             end
         end
         if answer == nil then
-            answer = releaselane.run(kit, taken(share), forClang)
+            answer = releaselane.run(kit, taken(share), lowering)
         end
         phases.add(report.phases, answer.phases)
         for index, at in ipairs(share) do
@@ -296,18 +287,20 @@ local function compileAll(
     return found as {Made | optimize.Refused}
 end
 
--- What becomes of `functions`, by id from 1, and the kit that made it: nil for both
--- when this compiler has nothing to compile with for that runtime.
-local function make(
-    functions: {Function},
-    options: Options,
-    forClang: boolean
-): ({[integer]: Made}?, Kit?, Report, Kept)
+--- The native code of an image of `functions`, by id from 1, with what it compiled and
+--- what to keep for the next build: nil for the code when this compiler has nothing to
+--- compile with for that runtime. The code is the same however many threads make it.
+export function build(functions: {Function}, options: Options): (Output?, Report, Kept)
+    local lowering = options.lowering or own.lowering
+    local lanesAsked = options.lanes
+    if options.lowering ~= nil then
+        lanesAsked = 1
+    end
     local report: Report = {compiled = 0, made = 0, refused = {}, bytes = 0, lanes = 0, failed = {}, phases = {}}
     local keeping: Kept = {}
     local kit = publish.kitFor(options.machine)
     if kit == nil or kit.runtime ~= options.runtime then
-        return nil, nil, report, keeping
+        return nil, report, keeping
     end
     local began = phases.now()
     local known: Kept = options.kept or {}
@@ -319,7 +312,7 @@ local function make(
         if typed(fn.code) and (options.chosen == nil or options.chosen(id, fn)) then
             local words = compile.wordsOf(fn.code)
             local inside = called.gather(words, describe)
-            local key = keyOf(forClang, fn.code, functions, inside)
+            local key = keyOf(lowering.name, fn.code, functions, inside)
             keys[id] = key
             local held = known[key]
             if held ~= nil then
@@ -332,7 +325,7 @@ local function make(
     end
     report.made = #tasks
     phases.lap(report.phases, GATHERING, began)
-    for index, found in ipairs(compileAll(kit as Kit, tasks, forClang, options.lanes, report)) do
+    for index, found in ipairs(compileAll(kit as Kit, tasks, lowering, lanesAsked, report)) do
         keeping[keys[tasks[index].id] as string] = found
     end
     local made: {[integer]: Made} = {}
@@ -341,7 +334,7 @@ local function make(
         if key ~= nil then
             local found: any = keeping[key as string]
             if found.problem == nil then
-                made[id] = found as Made
+                made[id] = found
                 report.compiled += 1
             else
                 report.refused[
@@ -351,52 +344,22 @@ local function make(
         end
     end
 
-    return made, kit as Kit, report, keeping
-end
-
---- The code of an image of `functions`, by id from 1, with what it compiled and what to
---- keep for the next build: nil for the code when this compiler has nothing to compile
---- with for that runtime. The code is the same however many threads make it.
-export function build(functions: {Function}, options: Options): (Piece?, Report, Kept)
-    local made, _, report, keeping = make(functions, options, false)
-    if made == nil then
-        return nil, report, keeping
-    end
-    local began = phases.now()
-    local piece = section.assemble(
-        {machine = options.machine, runtime = options.runtime},
-        made as {[integer]: Compiled},
-        #functions
-    )
-    phases.lap(report.phases, ASSEMBLING, began)
-    report.bytes = #piece.code
-
-    return piece, report, keeping
-end
-
---- What `build` answers, for clang on `platform` (nupp.core.native.clang).
-export function program(functions: {Function}, options: Options, platform: string): (Program?, Report, Kept)
-    local made, kit, report, keeping = make(functions, options, true)
-    if made == nil then
-        return nil, report, keeping
-    end
-    local began = phases.now()
-    local written = clang.program(
-        {machine = options.machine, runtime = options.runtime},
-        platform,
-        compile.windowsOf(kit as Kit),
-        made as {[integer]: Written},
-        function(id: integer): string
+    began = phases.now()
+    local output = lowering.assemble({
+        target = {machine = options.machine, runtime = options.runtime},
+        platform = options.platform or system.platform,
+        windows = compile.windowsOf(kit as Kit),
+        made = made,
+        count = #functions,
+        sourceOf = function(id: integer): string
             return functions[id].source or ""
         end,
-        #functions
-    )
+        links = options.links == true
+    })
     phases.lap(report.phases, ASSEMBLING, began)
-    for _, text in pairs(written.files) do
-        report.bytes += #text
-    end
+    report.bytes = output.bytes
 
-    return written, report, keeping
+    return output, report, keeping
 end
 
 --- The seconds each step took, in lines, the longest first.

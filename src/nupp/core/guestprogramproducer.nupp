@@ -10,10 +10,8 @@ local guestbuild = require("nupp.core.guestbuild")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local corelink = require("nupp.compiler.vm.corelink")
 local piecestore = require("nupp.core.piecestore")
-local assembly = require("nupp.core.native.assembly")
-const clang = require("nupp.core.native.clang")
 const release = require("nupp.core.native.release")
-const section = require("nupp.core.native.section")
+const {type Output} = require("nupp.core.lowering")
 local system = require("nupp.runtime.system")
 local writer = require("nupp.core.guestartifact")
 local sharedcache = require("nupp.core.sharedcache")
@@ -163,49 +161,40 @@ local function releaseFunctions(source: any): {release.Function}
     return functions
 end
 
--- The path NUPP_CORE_RELEASE_ASSEMBLY names, for a runtime that links an image's code
--- rather than map it (nativelinked.h), or nil.
+-- The directory NUPP_CORE_RELEASE_ASSEMBLY names, for a runtime that links an image's
+-- code rather than maps it (nativelinked.h), or nil.
 local function linkedPath(): string?
     local path = os.getenv("NUPP_CORE_RELEASE_ASSEMBLY")
 
     return path ~= "" and path or nil
 end
 
-local function writeLinked(path: string, text: string): nil
-    local ok, problem = fs.writeFile(path, text)
-    if not ok then
-        error("cannot write " .. path .. ": " .. tostring(problem), 0)
-    end
-end
+-- What the name of each file written to that directory starts with.
+const LINKED_FILES = "native-"
 
--- Writes `piece` where it is asked for.
-local function writeAssembly(piece: section.Piece): nil
-    local path = linkedPath()
-    if path ~= nil then
-        writeLinked(path, assembly.text(piece, system.platform))
-    end
-end
-
--- Writes `program` to the directory asked for. Its image holds no code, so one has to
--- be.
-local function writeProgram(program: clang.Program): nil
+-- Writes what `output` has linked to the directory asked for.
+local function writeLinked(output: Output): nil
     local path = linkedPath()
     if path == nil then
-        error("NUPP_NATIVE=llvm needs NUPP_CORE_RELEASE_ASSEMBLY to name a directory for what clang compiles", 0)
+        return
     end
     fs.mkdir(path)
     -- Everything in the directory is linked, so an earlier build's files go.
     local old: {string} = {}
     for name in fs.children(path) do
-        if program.files[name] == nil and name:find(clang.MODULE) ~= nil then
+        if name:sub(1, #LINKED_FILES) == LINKED_FILES and output.files[name:sub(#LINKED_FILES + 1)] == nil then
             old[#old + 1] = name
         end
     end
     for _, name in ipairs(old) do
         os.remove(path .. "/" .. name)
     end
-    for name, text in pairs(program.files) do
-        writeLinked(path .. "/" .. name, text)
+    for name, text in pairs(output.files) do
+        local file = path .. "/" .. LINKED_FILES .. name
+        local ok, problem = fs.writeFile(file, text)
+        if not ok then
+            error("cannot write " .. file .. ": " .. tostring(problem), 0)
+        end
     end
 end
 
@@ -216,30 +205,17 @@ local function releaseCode(source: any, keeping: Keeping?): string?
     end
     local name = keeping ~= nil and "release code " .. fs.absolute(keeping.path) or ""
     local kept = keeping ~= nil and piecestore.recall(keeping.root, name, keeping.target) or nil
-    local options: release.Options = {machine = system.architecture, runtime = source.code or 0, kept = kept}
-    local functions = releaseFunctions(source)
-    local code: string? = nil
-    local report: release.Report
-    local found: release.Kept
-    if release.throughClang() then
-        local program, said, keeps = release.program(functions, options, system.platform)
-        report, found = said, keeps
-        if program ~= nil then
-            writeProgram(program)
-            code = program.section
-        end
-    else
-        local piece, said, keeps = release.build(functions, options)
-        report, found = said, keeps
-        if piece ~= nil then
-            writeAssembly(piece)
-            code = section.encode(piece)
-        end
-    end
-    if code == nil then
+    local output, report, found = release.build(releaseFunctions(source), {
+        machine = system.architecture,
+        runtime = source.code or 0,
+        kept = kept,
+        links = linkedPath() ~= nil
+    })
+    if output == nil then
         io.stderr:write("nupp: no release code: this compiler has none for the runtime it builds for\n")
         return nil
     end
+    writeLinked(output)
     for _, line in ipairs(release.lines(report)) do
         io.stderr:write("nupp: ", line, "\n")
     end
@@ -250,7 +226,7 @@ local function releaseCode(source: any, keeping: Keeping?): string?
         piecestore.remember(keeping.root, name, found, keeping.target)
     end
 
-    return code
+    return output.section
 end
 
 local function catalogBytes(source: any, capacity: integer, keeping: Keeping?): string
