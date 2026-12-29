@@ -193,11 +193,27 @@ local function readTask(): Task
     }
 end
 
+-- The line the function in work goes on at from instruction `from`, of its `count`: the
+-- first there is, since its entry has none. 0 where nothing says.
+local function lineFrom(from: integer, count: integer): integer
+    local lines = calls.request(LINES) as integer
+    if lines == 0 then
+        return 0
+    end
+    for index = from, count - 1 do
+        local line = pages.load(lines + index * WORD_BYTES)
+        if line ~= 0 then
+            return line
+        end
+    end
+
+    return 0
+end
+
 -- Notes in `counts` that `task` was asked for.
 local function note(task: Task): nil
     local request = task.request
-    local lines = calls.request(LINES) as integer
-    local place = request.loop * WORD_BYTES
+    local instructions = #request.words // 2
     counts.asked[
         #counts.asked + 1
     ] = (
@@ -205,9 +221,9 @@ local function note(task: Task): nil
     ):format(
         os.monotonic() - began,
         tostring(calls.described(request.id, 0) or "function " .. request.id),
-        lines ~= 0 and pages.load(lines + place) or 0,
+        lineFrom(request.loop, instructions),
         request.loop ~= 0 and " (a loop)" or "",
-        #request.words // 2
+        instructions
     )
 end
 

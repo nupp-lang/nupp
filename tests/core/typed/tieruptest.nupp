@@ -505,6 +505,7 @@ return total
     local often, seldom = all:find("runsOften", 1, true), all:find("runsSeldom", 1, true)
     assert(often ~= nil, "what runs most was not asked for, but:\n" .. all)
     assert(seldom == nil or often < seldom, "what was asked for first, of:\n" .. all)
+    test.matches(all, "runsOften, line 2,", "where it is")
     test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
 end
 
