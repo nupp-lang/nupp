@@ -311,7 +311,8 @@ export struct Services
     -- unmaps, or 0.
     profiling: uint64
     profiles: uint64
-    -- 1 while what functions do is recorded (`profiles`).
+    -- While what functions do is recorded (`profiles`), how often one does something
+    -- before it is hot (nupp.runtime.core.tiercode), or 0.
     recording: uint64
     -- One more than the instructions the program had left when it called `stitcher` or
     -- `requester`, whose own aren't charged to it, or 0 while neither runs or it has no

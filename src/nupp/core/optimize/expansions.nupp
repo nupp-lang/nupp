@@ -1,0 +1,220 @@
+--[[
+The runtime calls a graph makes in instructions of its own where that is what runs
+almost always: what is an integer and its bits, the box of one that fits in a value, the
+header of a cell, and whether a call goes into what was built in for it. Each keeps the
+call for the rest, so it answers what the runtime does.
+
+A call costs more than any of these does, and boxing one may collect: in what is built
+into its caller that has the frame made, which costs more again.
+]]
+
+const staged = require("nupp.core.optimize.builder")
+const context = require("nupp.runtime.core.context")
+const {type Builder, type Runtime} = require("nupp.core.optimize.builder")
+
+-- A value's tag bits, those of an object, and its payload (nupp.runtime.vm.values).
+const TAG_MASK = 0x7fff000000000000
+const TAG_OBJECT = 0x7ffd000000000000
+const PAYLOAD = 0xffffffffffff
+
+-- An integer that fits in a value has these bits above its payload, and is one from
+-- -SIGN to SIGN - 1.
+const UPPER = PAYLOAD ~ -1
+const TAG_INTEGER = 0x7fff000000000000
+const SIGN = 0x800000000000
+
+const WORD_BYTES = 8
+
+const KIND = "nupp.runtime.vm.heap.Header.kind"
+const WORDS = "nupp.runtime.vm.heap.Header.auxLen"
+const SLOTS = "nupp.runtime.vm.heap.Header.auxPtr"
+const CLOSURE = 5
+const CELL = 6
+
+const BREAKPOINTS = "nupp.runtime.core.guestscope.Services.breakpointcount"
+const RELOADED = "nupp.runtime.core.guestcatalog.Catalog.reloadRoom"
+const DEPTH = "nupp.runtime.core.frames.State.depth"
+const DEEPEST = "nupp.runtime.core.frames.State.limit"
+const SEGMENT = "nupp.runtime.core.frames.State.segment"
+const CURSOR = "nupp.runtime.core.arena.Segment.cursor"
+const LIMIT = "nupp.runtime.core.arena.Segment.limit"
+
+-- What each frame may take beyond its bytes (nupp.runtime.core.arena.FRAME_ALIGNMENT).
+const ALIGNMENT = 16
+
+local function fieldOf(b: Builder, base: integer, name: string, kind: string): integer
+    return staged.load(b, kind, WORD_BYTES, base, staged.layout(b, "int64", name))
+end
+
+local function inContext(b: Builder, at: integer, kind: string): integer
+    return staged.load(b, kind, WORD_BYTES, staged.ctx(b), staged.constant(b, "int64", at))
+end
+
+local function isImmediate(b: Builder, value: integer): integer
+    return staged.binaryKnown(b, "==", staged.binaryKnown(b, "&", value, UPPER, false), TAG_INTEGER, false)
+end
+
+-- The header of the object `value` is, going on where it is one and adding to `misses`
+-- the block for where it isn't.
+local function headerOf(b: Builder, value: integer, misses: {integer}): integer
+    local tag = staged.binaryKnown(b, "&", value, TAG_MASK, false)
+    misses[#misses + 1] = staged.branch(b, staged.binaryKnown(b, "==", tag, TAG_OBJECT, false))
+
+    return staged.convert(b, "NativePointer", "voidptr", staged.binaryKnown(b, "&", value, PAYLOAD, false))
+end
+
+local function isKind(b: Builder, header: integer, kind: integer): integer
+    return staged.binaryKnown(b, "==", staged.load(b, "int64", 1, header, staged.layout(b, "int64", KIND)), kind, false)
+end
+
+-- Answers `quick` here, and what `slow` does in the blocks of `misses`.
+local function joined(b: Builder, quick: integer, misses: {integer}, slow: function(): integer): integer
+    local result, after = staged.variable(b, quick), staged.newBlock(b)
+    staged.reach(b, after)
+    local rest = staged.newBlock(b)
+    for _, miss in ipairs(misses) do
+        staged.enter(b, miss)
+        staged.reach(b, rest)
+    end
+    staged.settle(b, rest)
+    staged.write(b, result, slow())
+    staged.reach(b, after)
+    staged.settle(b, after)
+
+    return staged.read(b, result)
+end
+
+-- Whether a call of closure `callee` runs function `target`, whose body no reload has
+-- replaced, with nothing for the runtime to do first and room for `count` more frames
+-- of `bytes` in all, as nupp.runtime.core.guestops's `inlines` says. It goes on where
+-- that is so and adds to `misses` the blocks for where it has to be asked.
+local function goesInto(
+    b: Builder,
+    callee: integer,
+    target: integer,
+    count: integer,
+    bytes: integer,
+    misses: {integer}
+): nil
+    local services = inContext(b, context.SERVICE_SCOPE as integer, "voidptr")
+    local limited = staged.binaryKnown(
+        b,
+        "~",
+        inContext(b, context.REMAINING as integer, "uint64"),
+        context.UNLIMITED as integer,
+        false
+    )
+    local busy = staged.binary(b, "|", limited, inContext(b, context.STATUS as integer, "uint64"))
+    busy = staged.binary(b, "|", busy, fieldOf(b, services, BREAKPOINTS, "uint64"))
+    busy = staged.binary(
+        b,
+        "|",
+        busy,
+        staged.poll(b, staged.ctx(b), staged.constant(b, "int64", context.CANCELLED as integer))
+    )
+    misses[#misses + 1] = staged.branch(b, staged.binaryKnown(b, "==", busy, 0, false))
+    local header = headerOf(b, callee, misses)
+    local some = staged.binaryKnown(b, "~=", fieldOf(b, header, WORDS, "uint64"), 0, false)
+    misses[#misses + 1] = staged.branch(b, staged.binary(b, "and", isKind(b, header, CLOSURE), some))
+    local first = staged.load(
+        b,
+        "uint64",
+        WORD_BYTES,
+        fieldOf(b, header, SLOTS, "voidptr"),
+        staged.constant(b, "int64", 0)
+    )
+    local catalog = inContext(b, context.CATALOG as integer, "voidptr")
+    local kept = staged.binaryKnown(b, "<=", fieldOf(b, catalog, RELOADED, "uint64"), target, false)
+    local state = inContext(b, context.STATE as integer, "voidptr")
+    local depth = staged.binaryKnown(b, "+", fieldOf(b, state, DEPTH, "uint64"), count, false)
+    local shallow = staged.binary(b, "<=", depth, fieldOf(b, state, DEEPEST, "uint64"))
+    local segment = fieldOf(b, state, SEGMENT, "voidptr")
+    local cursor = staged.binaryKnown(b, "+", fieldOf(b, segment, CURSOR, "uint64"), bytes + count * ALIGNMENT, false)
+    local fits = staged.binary(b, "<=", cursor, fieldOf(b, segment, LIMIT, "uint64"))
+    local known = staged.binaryKnown(b, "==", first, TAG_INTEGER | target, false)
+    local ready = staged.binary(b, "and", staged.binary(b, "and", known, kept), staged.binary(b, "and", shallow, fits))
+    misses[#misses + 1] = staged.branch(b, ready)
+end
+
+-- The number constant `id` is, or nil for another value.
+local function known(b: Builder, id: integer): integer?
+    local g = b.graph
+    local definition = g.definitions[id]
+    if definition == 0 or g.operations[definition] ~= "NativeConstant" then
+        return nil
+    end
+
+    return g.arguments[g.argumentStarts[definition]] as integer
+end
+
+-- Builds a call with `values`, which `ask` makes, or answers nil for one to make.
+local type Expansion = function(Builder, {integer}, function(): integer): integer?
+
+local function isInteger(b: Builder, values: {integer}, ask: function(): integer): integer?
+    local misses = {staged.branch(b, isImmediate(b, values[1]))}
+
+    return joined(b, staged.constant(b, "boolean", true), misses, ask)
+end
+
+local function bitsOf(b: Builder, values: {integer}, ask: function(): integer): integer?
+    local misses = {staged.branch(b, isImmediate(b, values[1]))}
+    local payload = staged.binaryKnown(b, "&", values[1], PAYLOAD, false)
+    local bits = staged.binaryKnown(b, "-", staged.binaryKnown(b, "~", payload, SIGN, false), SIGN, false)
+
+    return joined(b, bits, misses, ask)
+end
+
+local function box(b: Builder, values: {integer}, ask: function(): integer): integer?
+    local above = staged.binaryKnown(b, "+", values[2], SIGN, false)
+    local misses = {staged.branch(b, staged.binaryKnown(b, "<=", above, PAYLOAD, false))}
+    local payload = staged.binaryKnown(b, "&", values[2], PAYLOAD, false)
+
+    return joined(b, staged.binaryKnown(b, "|", payload, TAG_INTEGER, false), misses, ask)
+end
+
+local function cellHeader(b: Builder, values: {integer}, _: function(): integer): integer?
+    local misses: {integer} = {}
+    local header = headerOf(b, values[1], misses)
+    local payload = staged.binaryKnown(b, "&", values[1], PAYLOAD, false)
+    local found = staged.select(b, isKind(b, header, CELL), payload, staged.constant(b, "uint64", 0))
+
+    return joined(b, found, misses, function(): integer
+        return staged.constant(b, "uint64", 0)
+    end)
+end
+
+local function inlines(b: Builder, values: {integer}, ask: function(): integer): integer?
+    local target, body = known(b, values[3]), known(b, values[4])
+    local count, bytes = known(b, values[5]), known(b, values[6])
+    if target == nil or target ~= body or count == nil or bytes == nil then
+        return nil
+    end
+    local misses: {integer} = {}
+    goesInto(b, values[2], target as integer, count as integer, bytes as integer, misses)
+
+    return joined(b, staged.constant(b, "uint64", 1), misses, ask)
+end
+
+const EXPANSIONS: {
+    [string]: Expansion
+} = {
+    ["nupp.runtime.core.coreintegers.isInteger"] = isInteger,
+    ["nupp.runtime.core.coreintegers.bitsOf"] = bitsOf,
+    ["nupp.runtime.core.guestscope.integer"] = box,
+    ["nupp.runtime.core.guestops.cellHeader"] = cellHeader,
+    ["nupp.runtime.core.guestops.inlines"] = inlines
+}
+
+--- Has `b` make these where a runtime function is called.
+export function install(b: Builder): nil
+    b.expand = function(callee: Runtime, values: {integer}): integer?
+        local expansion = EXPANSIONS[callee.module .. "." .. callee.name]
+        if expansion == nil then
+            return nil
+        end
+
+        return expansion(b, values, function(): integer
+            return staged.invoke(b, callee, values)
+        end)
+    end
+end

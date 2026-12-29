@@ -117,6 +117,10 @@ export type Builder = {
     --- there is none yet (nupp.core.optimize.inline).
     makeFrames: function(): nil,
 
+    --- What a call of a runtime function answers where it is built without the call, or
+    --- nil for one that is made (nupp.core.optimize.expansions).
+    expand: function(Runtime, {integer}): integer?,
+
     --- The block being filled, 0 once it has ended.
     current: integer,
 
@@ -283,6 +287,9 @@ export function new(operands: Operands, goTo: function(integer): nil): Builder
         scopes = {[0] = scope},
         makeFrames = function(): nil
             error("graph builder: a scope has no frame", 0)
+        end,
+        expand = function(_: Runtime, _: {integer}): integer?
+            return nil
         end,
         current = 0,
         position = 0,
@@ -966,10 +973,10 @@ end
 
 --- Calls runtime function `callee` with `values`, a table the call keeps, and
 --- answers its result, 0 when it gives none.
-export function call(b: Builder, callee: Runtime, values: {integer}): integer
+export function invoke(b: Builder, callee: Runtime, values: {integer}): integer
     if b.scope.depth > 0 then
         if callee.module .. "." .. callee.name == CAPTURE then
-            return call(b, CAPTURE_OF, {read(b, b.scope.closure), values[2]})
+            return invoke(b, CAPTURE_OF, {read(b, b.scope.closure), values[2]})
         elseif readsFrames(callee) and frameHere(b) ~= MADE then
             b.makeFrames()
         end
@@ -1007,6 +1014,11 @@ export function call(b: Builder, callee: Runtime, values: {integer}): integer
     end
 
     return g.results[id]
+end
+
+--- As `invoke`, or the same answer without the call where that is known to be faster.
+export function call(b: Builder, callee: Runtime, values: {integer}): integer
+    return b.expand(callee, values) or invoke(b, callee, values)
 end
 
 --- Branches on `condition`: goes on where it holds, and answers the block

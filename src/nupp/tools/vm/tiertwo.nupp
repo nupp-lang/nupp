@@ -15,12 +15,14 @@ local finished: Report? = nil
 -- Which start of the service was this one, or 0 when it didn't start.
 local own: integer = 0
 
---- Starts tier 2 if this process is to have it.
+--- Starts tier 2 if this process is to have it. NUPP_CORE_TIER_HOT says how often a
+--- function runs before it is asked for, 256 for a test of short programs.
 export function start(): nil
     asked = os.getenv("NUPP_CORE_TIER") == "2"
     if asked then
         const service = require("nupp.core.optimize.service")
-        own = service.start() and service.starts() or 0
+        const hot = math.tointeger(tonumber(os.getenv("NUPP_CORE_TIER_HOT") or "")) or service.HOT
+        own = service.start(false, hot) and service.starts() or 0
     end
 end
 
