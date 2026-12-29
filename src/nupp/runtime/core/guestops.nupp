@@ -979,6 +979,39 @@ export function refuseResult(ctx: voidptr, frame: voidptr, pc: voidptr, value: u
     fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 end
 
+-- What `UNBOX` says took the number it did not find, as the compiler writes it
+-- (nupp.compiler.vm.unboxreasons). Any other reason is arithmetic, which is also what
+-- code compiled before it said so has.
+const UNBOXED_COMPARED: uint64 = 1ULL
+const UNBOXED_COMPARED_WITH: uint64 = 2ULL
+const UNBOXED_BITWISE: uint64 = 3ULL
+const UNBOXED_RESULT: uint64 = 4ULL
+const UNBOXED_ARGUMENT: uint64 = 16ULL
+
+-- An unboxing at `pc` of `value`, which is no number: the error of what `reason` says
+-- reads it.
+export function refuseNumber(ctx: voidptr, frame: voidptr, pc: voidptr, reason: uint64, value: uint64): nil
+    if reason == UNBOXED_RESULT then
+        refuseResult(ctx, frame, pc, value)
+        return
+    elseif reason > UNBOXED_ARGUMENT then
+        guestscope.raise(
+            ctx,
+            texts.checkedArgument(ctx, reason - UNBOXED_ARGUMENT, librarytexts.TEXT_NUMBER, 0ULL, value),
+            1ULL
+        )
+    elseif reason == UNBOXED_COMPARED then
+        guesterrors.fault(ctx, guestscope.FAULT_COMPARE, value, values.ONE_BITS)
+    elseif reason == UNBOXED_COMPARED_WITH then
+        guesterrors.fault(ctx, guestscope.FAULT_COMPARE, values.ONE_BITS, value)
+    elseif reason == UNBOXED_BITWISE then
+        guesterrors.fault(ctx, guestscope.FAULT_BITWISE, value, value)
+    else
+        guesterrors.fault(ctx, guestscope.FAULT_ARITH, value, value)
+    end
+    fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+end
+
 export function root(ctx: voidptr, frame: voidptr): uint64
     if native.address(frame) ~= native.load64(ctx, context.ORIGINAL_ROOT) then
         return 0ULL

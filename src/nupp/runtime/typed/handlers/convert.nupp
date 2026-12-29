@@ -11,7 +11,7 @@ const context = require("nupp.runtime.core.context")
 const guesterrors = require("nupp.runtime.core.guesterrors")
 const guestscope = require("nupp.runtime.core.guestscope")
 const integers = require("nupp.runtime.core.coreintegers")
-local {fieldA, fieldB, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
 local {floatBits} = require("nupp.runtime.typed.handlers.objects")
 
 --- Value slot `a` holding the number in typed slot `b`.
@@ -24,12 +24,13 @@ export const BOX = declare.family({
 })
 
 --- Typed slot `a` holding the number value slot `b` holds. A value of
---- another type is a guest error; an integer value unboxed as a float is
+--- another type is a guest error, worded for what `c` says takes the number
+--- (nupp.compiler.vm.unboxreasons); an integer value unboxed as a float is
 --- the float it converts to.
 export const UNBOX = declare.family({
     name = "UNBOX",
     types = {"I", "F"},
-    operands = {a = "out t", b = "v"},
+    operands = {a = "out t", b = "v", c = "n"},
     allocates = false,
     suspends = false
 })
@@ -94,8 +95,7 @@ export function unboxI(
 
         return native.fail()
     else
-        guesterrors.fault(ctx, guestscope.FAULT_ARITH, value, value)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        ops.refuseNumber(ctx, frame, pc, native.word(fieldC(pc)), value)
 
         return native.fail()
     end
@@ -118,8 +118,7 @@ export function unboxF(
     elseif integers.isInteger(value) then
         slots.writeFloat(frame, floats, fieldA(pc), native.toFloat(native.index(integers.bitsOf(value))))
     else
-        guesterrors.fault(ctx, guestscope.FAULT_ARITH, value, value)
-        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        ops.refuseNumber(ctx, frame, pc, native.word(fieldC(pc)), value)
 
         return native.fail()
     end

@@ -1156,6 +1156,47 @@ return report(pcall(passed, 4))
     end
 end
 
+-- A value that is no number is refused as it is unboxed, before the operation that
+-- reads it runs, and the error is that operation's.
+function M.aRefusedNumberNamesWhatReadIt(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local cases: {
+        {string}
+    } = {
+        {"return (none as integer) < 1", "attempt to compare nil with number"},
+        {"return 1 < (none as integer)", "attempt to compare number with nil"},
+        {"return (none as integer) >= 1", "attempt to compare number with nil"},
+        {"return (none as integer) <= one", "attempt to compare nil with number"},
+        {"local n = none as integer\nif n < 1 then return 1 end\nreturn n + 1", "attempt to compare nil with number"},
+        {
+            "local n = none as integer\nlocal sum = n + 1\nreturn n < sum",
+            "attempt to perform arithmetic on a nil value"
+        },
+        {"return (none as integer) & 1", "attempt to perform bitwise operation on a nil value"},
+        {"return (none as integer) * 2", "attempt to perform arithmetic on a nil value"},
+        {"return (missing as float) < 0.5", "attempt to compare nil with number"},
+        {"return (missing as float) / 2.0", "attempt to perform arithmetic on a nil value"},
+        {"for i = none as integer, 3 do one = i end", "attempt to compare nil with number"},
+        {"for i = 1, none as integer do one = i end", "attempt to compare number with nil"},
+        {"for i = 1, 3, none as integer do one = i end", "attempt to compare number with nil"}
+    }
+    for _, case in ipairs(cases) do
+        local source = "local none: integer? = nil\nlocal missing: float? = nil\nlocal one: integer = 1\n"
+            .. "local ok, problem = pcall(function(): any\n"
+            .. case[
+                1
+            ] .. "\nend)\nreturn tostring(ok) .. \" \" .. tostring(problem)"
+        for _, typed in ipairs({true, false}) do
+            local ok, answer = run(source, typed)
+            test.eq(ok, true)
+            test(tostring(answer):sub(1, 6) == "false ", case[1] .. ": " .. tostring(answer))
+            test(tostring(answer):find(case[2], 1, true) ~= nil, case[1] .. ": " .. tostring(answer))
+        end
+    end
+end
+
 function M.valuesTypedByTheirVariablesComputeUnboxed(): nil
     -- A table's element read into an integer variable, a loop-carried sum
     -- it feeds, and a value that arrives tagged into a typed loop parameter.
