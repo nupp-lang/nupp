@@ -14,6 +14,7 @@ local llvm: any = loader("nupp.compiler.llvm")
 local native: any = loader("nupp.core.native.section")
 local publish: any = loader("nupp.core.optimize.publish")
 local release: any = loader("nupp.core.native.release")
+local tempnames: any = loader("nupp.tools.test.tempnames")
 
 const MACHINES = {"aarch64", "x86_64"}
 
@@ -318,9 +319,11 @@ return {
 ]]
 
 -- What a build of `source` prints with `variables` set, and what the program it builds
--- prints then.
+-- prints then. A build that finds its program kept from an earlier run compiles nothing
+-- and says nothing of release code, so each has a source of its own.
 local function built(source: string, variables: {[string]: string}): (string, string)
-    local directory: string = projects.create({["nupp.lua"] = MANIFEST, ["src/nupp/probe.nupp"] = source})
+    local own = source .. "-- " .. tempnames.unique() .. "\n"
+    local directory: string = projects.create({["nupp.lua"] = MANIFEST, ["src/nupp/probe.nupp"] = own})
     local status, _, _, said = commands.run({"build"}, {cwd = directory, env = variables, merge = true})
     test.eq(status, 0, said)
     local program = directory .. "/build/app"
