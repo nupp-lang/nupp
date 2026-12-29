@@ -427,4 +427,60 @@ function M.internalCliWorkersUseTheCarriedReportTransport(): nil
     end
 end
 
+-- A suite with one function that is called and loops often enough to turn hot.
+const HOT_SUITE = [[
+local test = require("assert")
+local M = {}
+
+local function sum(count: integer): integer
+    local total: integer = 0
+    for index = 1, count do
+        total = total + index % 7
+    end
+
+    return total
+end
+
+function M.hot(): nil
+    local last: integer = 0
+    -- Not a constant count, whose sum the compiler works out.
+    for round = 1, 20000 do
+        last = sum(1000 + round % 2)
+    end
+    test.eq(last, 3003)
+end
+
+return M
+]]
+
+-- The proof that a run with NUPP_CORE_TIER=2 ran its suites with it: each worker says
+-- what was made in it, and the parent, which ran none, adds up theirs alone.
+function M.aRunWithTier2SaysWhatItMadeInTheWorkers(): nil
+    if loader("nupp.core.optimize.publish").kitFor(loader("nupp.runtime.system").architecture) == nil then
+        return test.suite.skip("this compiler carries no tier 2")
+    end
+    local dir = fixtureProject()
+    write(dir .. "/tests/hotonetest.nupp", HOT_SUITE)
+    write(dir .. "/tests/hottwotest.nupp", HOT_SUITE)
+    local output, invocation = capturedRun(
+        (
+            "cd %s && NUPP_CORE_JIT=1 NUPP_CORE_TIER=2 NUPP_TEST_BUILD=%s %s hotonetest hottwotest --jobs=2 --json 2>/dev/null"
+        ):format(shellWord(dir), shellWord(dir .. "/build"), RUNNER)
+    )
+    test.eq(invocation.status, 0, "both suites pass" .. evidence(invocation))
+    local counts = decode(output).tierTwo
+    test(counts ~= nil, "the report has tier 2's counts")
+    test.eq(#counts.problems, 0, table.concat(counts.problems, "; "))
+    -- One worker may take both suites, and the other a piece without a case.
+    test(counts.processes >= 1 and counts.processes <= 2, tostring(counts.processes) .. " ran suites")
+    test(counts.compiled >= 1, "a suite ran on code tier 2 made")
+    test(counts.made >= counts.compiled, tostring(counts.made) .. " made")
+    local errors = ""
+    for _, path in ipairs(workerArtifactsIn(dir, "err")) do
+        errors = errors .. read(path)
+    end
+    test.matches(errors, "tier 2: %d+ made, ", "a worker's log says so too")
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
 return M

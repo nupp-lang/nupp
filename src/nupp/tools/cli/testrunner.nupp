@@ -4,6 +4,8 @@ local metatable = require("nupp.internal.metatable")
 const session = require("nupp.tools.debug.session")
 const runner = require("nupp.tools.test.runner")
 const shell = require("nupp.tools.test.shell")
+const tiertwo = require("nupp.tools.vm.tiertwo")
+const {type Report} = require("nupp.tools.test.tiertwo")
 
 -- Where a project's suites are, below the directory the command runs in.
 const TESTS = "tests"
@@ -54,7 +56,11 @@ export function run(args: {string}): integer
     -- A suite that requires the assertion module reaches this instance.
     package.loaded["assert"] = require("assert")
 
-    local status = runner.run(TESTS, args)
+    -- What tier 2 was asked for by then it makes first, so that what a short run says
+    -- of it doesn't hang on how fast it was.
+    local status = runner.run(TESTS, args, function(): Report?
+        return tiertwo.finish(false)
+    end)
     -- The run is over whatever its cases left waiting or registered.
     io.stdout:flush()
     system.exit(status)

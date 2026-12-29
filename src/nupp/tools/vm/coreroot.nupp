@@ -5,6 +5,7 @@
 -- bundle of this program (`nupp.tools.vm.corecompiler`), which scripts/core-cli
 -- runs as `runtime compiler.bundle /dev/null /dev/null ARGUMENT...`.
 const root = require("nupp.tools.vm.root")
+const tiertwo = require("nupp.tools.vm.tiertwo")
 
 -- A project's nupp.lua is a text chunk, which the core compiles with the
 -- compiler the program carries. Tier 2's graph and passes are carried ahead of
@@ -57,31 +58,10 @@ end
 -- With NUPP_CORE_TIER=2 as well, its hot ones run on tier 2's code, and what was made
 -- of them is reported at the end, which waits for none still to be made. With
 -- NUPP_CORE_TIER_LIST=1 too, so is each one asked for, and when.
-const OPTIMIZING = os.getenv("NUPP_CORE_TIER") == "2" and require("nupp.core.optimize.service").start()
+tiertwo.start()
 
 local status = root.main(argv)
-if OPTIMIZING then
-    local counts = require("nupp.core.optimize.service").stop(true)
-    local checks, all = require("nupp.core.optimize.phases").checking(counts.phases)
-    io.stderr:write(
-        (
-            "tier 2: %d made, %d refused, %d dropped, %.2f s, %.0f%% of it checking, %.2f s reading\n"
-        ):format(
-            counts.made,
-            #counts.refused,
-            counts.dropped,
-            counts.seconds,
-            all > 0.0 and 100.0 * checks / all or 0.0,
-            counts.reading
-        )
-    )
-    for _, asked in ipairs(os.getenv("NUPP_CORE_TIER_LIST") == "1" and counts.asked or {}) do
-        io.stderr:write("tier 2 asked at ", asked, "\n")
-    end
-    for _, problem in ipairs(counts.refused) do
-        io.stderr:write("tier 2: ", problem, "\n")
-    end
-end
+tiertwo.finish(true)
 io.stdout:flush()
 io.stderr:flush()
 if status ~= 0 then
