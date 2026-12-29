@@ -377,6 +377,11 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
         unsure = false
         for _, holder in ipairs(choices(stored.holder.inferredType)) do
             local field = stored.at.name ~= nil
+            -- A weak field claims nothing, so a store into it is no link and no drop.
+            if field and holder.tag == "nominal" and holder.weakFields?.[stored.at.name.text] then
+                continue
+            end
+
             if value == nil then
                 drop(stored.at, declaredAt(holder, stored.at))
             elseif #values == 0 or stored.fresh and field then
