@@ -41,40 +41,45 @@ export function landsErrors(g: any): boolean
     return false
 end
 
---- The typed entry of `g`, whose typed values are `class` and whose signature is
---- `signature`, or nil when only today's calls enter it: it returns several values,
---- takes a value whose kind each of today's calls checks, or takes any number of
---- arguments, which today's calls gather in a table for it. One that types nothing
---- takes and gives values alone.
-export function entryOf(g: any, signature: any, class: {[integer]: string}): Entry?
+--- The typed entry a function whose signature is `signature` has by its declaration
+--- alone, where `params` and `result` are the classes of its declared parameters and
+--- result, or nil when only today's calls enter it: it takes a value whose kind each of
+--- today's calls checks, or any number of arguments, which today's calls gather in a
+--- table for it. What its body computes never changes it, so a replacement declared
+--- alike is entered alike (nupp.runtime.core.guestreload).
+export function declared(signature: any, params: {string}, result: string): Entry?
     local kinds: {string} = signature.params
-    if signature.variadic or #kinds ~= g.nparams then
+    if signature.variadic or #kinds ~= #params then
         return nil
     end
-    local result: string? = nil
-    for _, block in ipairs(g.blocks) do
-        local term = block.term
-        if term.kind == "return" then
-            if term.spread or term.value == nil or term.values and #term.values > 1 then
-                return nil
-            end
-            -- A typed call takes one result, so a return of none answers it nil.
-            local returned = (term.values == nil or #term.values == 1) and class[term.value] or "v"
-            result = (result == nil or result == returned) and returned or "v"
-        end
-    end
-    if result == nil then
-        return nil
-    end
-    local params: {string} = {}
-    for index = 1, g.nparams as integer do
-        params[index] = class[index] or "v"
-        if params[index] == "v" and kinds[index] ~= "value" then
+    for index, class in ipairs(params) do
+        if class == "v" and kinds[index] ~= "value" then
             return nil
         end
     end
 
-    return {params = params, result = result as string}
+    return {params = params, result = result}
+end
+
+--- Whether typed calls can enter `g`, whose typed values are `class`, as `entry` says:
+--- it returns one value at most and holds each number it is passed unboxed.
+export function enters(g: any, entry: Entry, class: {[integer]: string}): boolean
+    if #entry.params ~= g.nparams then
+        return false
+    end
+    for value, passed in ipairs(entry.params) do
+        if passed ~= "v" and class[value] ~= passed then
+            return false
+        end
+    end
+    for _, block in ipairs(g.blocks) do
+        local term = block.term
+        if term.kind == "return" and (term.spread or term.value == nil or term.values and #term.values > 1) then
+            return false
+        end
+    end
+
+    return true
 end
 
 --- The word ENTER gives `entry` in: a byte for how many parameters are values,
@@ -192,8 +197,7 @@ local function objectParameters(entry: Entry?): {[integer]: boolean}
 end
 
 --- Gives each function of `entries` the typed objects it gives and takes, and each of
---- `typings` those its calls' functions do. An entry that types nothing goes, unless it
---- has one.
+--- `typings` those its calls' functions do.
 export function place(normalized: any, typings: {any}, entries: {[integer]: Entry}): nil
     local candidates: {[integer]: objectsignatures.Candidate} = {}
     for _, typing in ipairs(typings) do
@@ -232,9 +236,6 @@ export function place(normalized: any, typings: {any}, entries: {[integer]: Entr
         local entry = entries[owner]
         if entry ~= nil then
             entry.objects = signatures[owner]
-            if entry.objects == nil and next(typing.classes) == nil then
-                entries[owner] = nil
-            end
         end
         for block, callee in pairs(assert(candidates[owner]).calls) do
             typing.callees[block] = signatures[callee]

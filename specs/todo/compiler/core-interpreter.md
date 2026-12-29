@@ -262,6 +262,12 @@ unboxes them. A typed call enters it at its **typed entry**, the first
 instruction after that code, with each argument already in the window its
 type names. Both entries run in the same frame, with the same windows.
 
+The function's declaration alone decides its typed entry: the kinds it declares for
+its parameters and result, never what its body computes. So a function replaced in a
+running program by one declared alike is entered alike. A typed return unboxes a
+result the body holds boxed, which checks it, and a parameter that only the body
+holds unboxed is unboxed after the typed entry.
+
 `ENTER` states the whole signature, so admission, the catalog and a compiled
 tier read it from one place:
 
