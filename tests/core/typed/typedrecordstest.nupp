@@ -11,6 +11,7 @@ local typedrecords: any = loader("nupp.compiler.vm.typedrecords")
 local frametables: any = loader("nupp.compiler.vm.frametables")
 local placement: any = loader("nupp.compiler.placement")
 local frameclosures: any = loader("nupp.compiler.vm.frameclosures")
+local framestrings: any = loader("nupp.compiler.vm.framestrings")
 local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
 
 local M = {}
@@ -509,6 +510,65 @@ function M.leavingOneLoopForAnotherClosesThenOpens(): nil
     test(between.closes ~= nil and between.opens ~= nil and between.closes ~= between.opens, "one of each")
     crosses(plan, g.blocks[1].term.edges[1], nil, between.closes, "entering the first")
     crosses(plan, g.blocks[4].term.edges[2], between.opens, nil, "leaving the second")
+end
+
+local JOIN = framestrings.JOIN
+
+-- The strings a function that joins its parameter with itself in value 2 and uses that
+-- as `use` may keep in frame storage. Value 3 is nil.
+local function texts(use: {any}, term: any?, lands: boolean?, arrays: any?): {any}
+    local last = {kind = "return", values = {1}, edges = {}}
+    local ops: {any} = {{"LibCall", 2, JOIN, 1, 1}, {"Nil", 3}, use}
+    local g = {nparams = 1, constants = {}, blocks = {block(1, {}, ops, term or last)}}
+
+    return framestrings.find(g, IMMEDIATES, lands == true, typedrecords.aliasesOf, arrays or function(): boolean
+        return false
+    end)
+end
+
+function M.aStringOnlyItsFunctionReadsGoesInFrameStorage(): nil
+    for what, use in pairs({
+        ["a comparison"] = {"Eq", 4, 2, 1},
+        ["an order"] = {"Lt", 4, 1, 2},
+        ["a key"] = {"GetIdx", 4, 1, 2},
+        ["a length"] = {"Len", 4, 2}
+    } as {[string]: {any}}) do
+        test.eq(#texts(use), 1, what)
+        test.eq(#texts(use, nil, true), 0, what .. " where errors land")
+    end
+    test.eq(#texts({"LibCall", 4, JOIN, 1, 2}), 2, "a join")
+    test.eq(#texts({"LibCall", 4, JOIN, 1, 2}, {kind = "return", values = {4}, edges = {}}), 1, "a join returned")
+    local array = texts({"GetIdx", 4, 1, 2}, nil, nil, |_, at| -> at == 3)
+    test.eq(#array, 0, "a key of an array in the frame's slots")
+end
+
+function M.aStringAnythingElseSeesStaysCollected(): nil
+    for what, use in pairs({
+        ["a call"] = {"LibCall", 4, corelibrary.id("TOSTRING"), 2},
+        ["a join that may run a metamethod"] = {"LibCall", 4, corelibrary.id("CONCAT2"), 1, 2},
+        ["a comparison with nil"] = {"Eq", 4, 2, 3},
+        ["a test"] = {"Not", 4, 2},
+        ["a read of it"] = {"GetIdx", 4, 2, 1},
+        ["a key stored under"] = {"SetIdx", 0, 1, 2, 1},
+        ["a store"] = {"SetIdx", 0, 1, 1, 2},
+        ["a cell"] = {"NewCell", 4, 2}
+    } as {[string]: {any}}) do
+        test.eq(#texts(use), 0, what)
+    end
+    test.eq(#texts({"Len", 4, 2}, {kind = "return", values = {2}, edges = {}}), 0, "a return")
+end
+
+function M.aStringMadeInALoopGoesInItsRegion(): nil
+    local g = looping({}, {}, {})
+    g.blocks[2] = block(2, {}, {{"LibCall", 2, JOIN, 1, 1}, {"Len", 6, 2}}, g.blocks[2].term)
+    local read = typedrecords.reader(g, IMMEDIATES, false)
+    local made = framestrings.find(g, IMMEDIATES, false, typedrecords.aliasesOf, |_, _| -> false)
+    local plan = typedrecords.plan(read, {}, {}, nil, nil, nil, made)
+    test.eq(plan.texts[2][1], corelibrary.id("STRING_JOIN_REGION"))
+    test.eq(plan.tabled[2], true)
+    test.eq(plan.regions.count, 1)
+    typedrecords.collect(plan)
+    test(plan.texts[2][1] == nil, "a function with no register for the region makes it collected")
 end
 
 -- What `use` with value 4, a closure of function 1 over the cell in value 3, leaves in

@@ -42,6 +42,7 @@ const CALLED: {
     [string]: {string}
 } = {
     CONCAT2 = {"string"},
+    STRING_JOIN = {"string"},
     TOSTRING = {"string"},
     STRING_FORMAT = {"string"},
     TABLE_CONCAT = {"string"},
@@ -98,6 +99,9 @@ for _, name in ipairs({
     "STRING_LEN",
     "STRING_BYTE",
     "STRING_SUB_EQUALS",
+    -- What outgrows its frame goes on the heap, as a table that does.
+    "STRING_JOIN_FRAME",
+    "STRING_JOIN_REGION",
     "LIST_ELEMENT",
     "KEY_PLACE",
     "TABLE_ISFROZEN",

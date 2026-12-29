@@ -46,6 +46,7 @@ export const RULE_CLASS_SHIFT: uint64 = 16ULL
 export const RULE_RAW: uint64 = 16777216ULL
 export const RULE_DEFINES_SHIFT: uint64 = 32ULL
 export const RULE_INTEGERS_SHIFT: uint64 = 40ULL
+export const RULE_TEXTS_SHIFT: uint64 = 48ULL
 export const RULE_STAGED: uint64 = 2ULL
 export const RULE_WINDOW: uint64 = 3ULL
 export const RULE_ARRAY: uint64 = 4ULL
@@ -611,11 +612,11 @@ export function objects(op: uint64): uint64
     elseif op == MUL then
         return 0x200000002ULL
     elseif op == LT then
-        return 0x200000002ULL
+        return 0xC000200000002ULL
     elseif op == LE then
-        return 0x200000002ULL
+        return 0xC000200000002ULL
     elseif op == EQ then
-        return 0x200000002ULL
+        return 0xC000200000002ULL
     elseif op == JMP then
         return 0x1ULL
     elseif op == JMP_IF then
@@ -717,7 +718,7 @@ export function objects(op: uint64): uint64
     elseif op == NEW_TABLE then
         return 0x200000001ULL
     elseif op == GET_IDX then
-        return 0x200000202ULL
+        return 0x8000200000202ULL
     elseif op == SET_IDX then
         return 0x102ULL
     elseif op == TYPED_CALL then
@@ -767,7 +768,7 @@ export function objects(op: uint64): uint64
     elseif op == NOT then
         return 0x200000001ULL
     elseif op == LEN then
-        return 0x200000202ULL
+        return 0x4000200000202ULL
     elseif op == 98ULL then -- TYPED_NEW_FRAME
         return 0x20001000CULL
     elseif op == 99ULL then -- TYPED_NEW_REGION
@@ -983,11 +984,11 @@ export function objects(op: uint64): uint64
     elseif op == 204ULL then -- TYPED_SETKEY_V
         return 0x102ULL
     elseif op == 205ULL then -- TYPED_GETIDX_V
-        return 0x200000202ULL
+        return 0x8000200000202ULL
     elseif op == 206ULL then -- TYPED_SETIDX_V
         return 0x102ULL
     elseif op == 207ULL then -- TYPED_EQ_V
-        return 0x200000002ULL
+        return 0xC000200000002ULL
     elseif op == 208ULL then -- TYPED_NEWTABLE_FRAME
         return 0x200010009ULL
     elseif op == 209ULL then -- TYPED_NEWTABLE_REGION
@@ -999,7 +1000,7 @@ export function objects(op: uint64): uint64
     elseif op == 212ULL then -- TYPED_NEWCELL_FRAME
         return 0x20000000BULL
     elseif op == 213ULL then -- TYPED_LISTLEN
-        return 0x20000000202ULL
+        return 0x4020000000202ULL
     elseif op == 214ULL then -- TYPED_LISTGET_I64
         return 0x20000000202ULL
     elseif op == 215ULL then -- TYPED_LISTGET_F64

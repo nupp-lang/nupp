@@ -94,11 +94,13 @@ const RULE_CLASS_SHIFT = 16
 const RULE_RAW = 1 << 24
 const RULE_DEFINES_SHIFT = 32
 const RULE_INTEGERS_SHIFT = 40
+const RULE_TEXTS_SHIFT = 48
 
 -- What opcode `description` may do with a typed object
 -- (nupp.core.bytecode.objectrules), and a bit for each instruction byte that
 -- names a slot it defines: from RULE_DEFINES_SHIFT a value slot, and from
--- RULE_INTEGERS_SHIFT an integer slot.
+-- RULE_INTEGERS_SHIFT an integer slot. From RULE_TEXTS_SHIFT there is one for each that
+-- may name a slot holding a string in frame storage.
 local function objectWord(description: any): integer
     local rule = objectrules.of(description.name, description.fields)
     local bits: integer = 0
@@ -124,7 +126,7 @@ local function objectWord(description: any): integer
         end
     end
 
-    return bits | (rule.base << RULE_BASE_SHIFT)
+    return bits | (rule.base << RULE_BASE_SHIFT) | (rule.texts << RULE_TEXTS_SHIFT)
 end
 
 local function shape(description: any): integer
@@ -344,7 +346,8 @@ export function source(): string
         "export const RULE_CLASS_SHIFT: uint64 = " .. RULE_CLASS_SHIFT .. "ULL",
         "export const RULE_RAW: uint64 = " .. RULE_RAW .. "ULL",
         "export const RULE_DEFINES_SHIFT: uint64 = " .. RULE_DEFINES_SHIFT .. "ULL",
-        "export const RULE_INTEGERS_SHIFT: uint64 = " .. RULE_INTEGERS_SHIFT .. "ULL"
+        "export const RULE_INTEGERS_SHIFT: uint64 = " .. RULE_INTEGERS_SHIFT .. "ULL",
+        "export const RULE_TEXTS_SHIFT: uint64 = " .. RULE_TEXTS_SHIFT .. "ULL"
     }
     for code, kind in ipairs(RULE_KINDS) do
         -- A plain opcode keeps none of the rules the check names.

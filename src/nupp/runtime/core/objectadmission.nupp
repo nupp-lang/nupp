@@ -49,6 +49,11 @@ function is checked after the one that makes its closures. Slot 0 of its frame h
 the closure itself, which it may not read; `chunkopcodes.OWN_CLOSURE` names it, for
 the function to call and nothing more.
 
+A string the library calls that join strings place in frame storage
+(nupp.runtime.core.framedtext) is an operand of those calls and of the instructions
+whose rules name it in `texts`, which keep it nowhere, and of nothing else. Such a call
+leaves MIXED in its window what it took from there.
+
 A function that lands errors goes on after an instruction that failed, whose results
 it never wrote, or after a call that never answered, whose first result slots are then
 nil. So each slot either could have written holds what it does whether or not it ran:
@@ -66,6 +71,7 @@ const catalog = require("nupp.runtime.core.guestcatalog")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
 const landingchecks = require("nupp.runtime.core.landingchecks")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
+const stringfills = require("nupp.runtime.core.stringfills")
 
 const WORD: uint64 = 8ULL
 const INSTRUCTION_BYTES: uint64 = 16ULL
@@ -102,6 +108,10 @@ const CLASS_REGION_TABLE: uint64 = 7ULL
 -- A closure in frame storage, and a cell.
 const CLASS_CLOSURE: uint64 = 8ULL
 const CLASS_CELL: uint64 = 9ULL
+-- A string in frame storage.
+const CLASS_TEXT: uint64 = 10ULL
+-- The operands of a call that joins strings, just past its window's base.
+const JOINED: uint64 = 2ULL
 -- A function's word of `captures`, over the count chunkadmission keeps there: whether
 -- some closure of it is on the collected heap, whether one is in frame storage, and a
 -- bit for each of the first captures that is a cell in frame storage.
@@ -492,7 +502,7 @@ end
 
 -- Whether every value slot the instruction at `at` reads holds a plain value,
 -- by its shape's registers and the ones its rule defines, but for the one byte `lent`
--- names, unless that is 0.
+-- names, unless that is 0, and a string in frame storage its rule's `texts` allow.
 local function readsPlain(w: voidptr, d: voidptr, at: uint64, shape: uint64, rule: uint64, lent: uint64): boolean
     local reads = shape & opcodes.REGISTERS & ~(rule >> opcodes.RULE_DEFINES_SHIFT)
     if lent ~= 0ULL then
@@ -500,8 +510,12 @@ local function readsPlain(w: voidptr, d: voidptr, at: uint64, shape: uint64, rul
     end
     local field: uint64 = 0ULL
     while field < REGISTER_BYTES do
-        if (reads >> field) & 1ULL ~= 0ULL and heldIn(w, byteAt(d, at, field)) ~= PLAIN then
-            return false
+        if (reads >> field) & 1ULL ~= 0ULL then
+            local slot = byteAt(d, at, field)
+            local text = (rule >> (opcodes.RULE_TEXTS_SHIFT + field)) & 1ULL ~= 0ULL and classIn(w, slot) == CLASS_TEXT
+            if heldIn(w, slot) ~= PLAIN and not text then
+                return false
+            end
         end
         field = field + 1ULL
     end
@@ -675,6 +689,55 @@ local function borrowedSlot(w: voidptr, d: voidptr, at: uint64, op: uint64, rule
     end
 
     return slot
+end
+
+-- The library call that joins two strings the instruction at `at` is, or 0.
+local function joinAt(d: voidptr, at: uint64, op: uint64): uint64
+    if op ~= librarylayouts.OPCODE_LIBCALL then
+        return 0ULL
+    end
+    local id = native.word(native.load32(d, native.index(at + librarylayouts.ID_OFFSET))) & SIGNED_MASK
+    if id == stringfills.STRING_JOIN or id == stringfills.STRING_JOIN_FRAME or id == stringfills.STRING_JOIN_REGION then
+        return id
+    end
+
+    return 0ULL
+end
+
+-- Whether the instruction at `at` makes a string in frame storage.
+local function framesText(d: voidptr, at: uint64, op: uint64): boolean
+    return joinAt(d, at, op) > stringfills.STRING_JOIN
+end
+
+-- Whether library call `id` at `at`, which joins two strings, finds only them and plain
+-- values in its window, leaving what it makes in the slot it defines.
+local function joins(w: voidptr, d: voidptr, at: uint64, rule: uint64, id: uint64): boolean
+    local base = byteAt(d, at, (rule >> opcodes.RULE_BASE_SHIFT) & BYTE_MASK)
+    local count = slotCount(w)
+    local slot = base + 1ULL
+    while slot < count and slot <= base + JOINED do
+        if classIn(w, slot) == CLASS_TEXT then
+            hold(w, slot, MIXED, 0ULL)
+        elseif heldIn(w, slot) ~= PLAIN then
+            return false
+        end
+        slot = slot + 1ULL
+    end
+    if heldIn(w, base) ~= PLAIN or not plainRange(w, slot, count) then
+        return false
+    end
+    definePlain(w, d, at, rule)
+    if id == stringfills.STRING_JOIN then
+        return true
+    end
+    local inside: uint64 = 0ULL
+    if id == stringfills.STRING_JOIN_REGION then
+        inside = cellAt(w, OPEN_CELL)
+    end
+    local made = stateOf(w, CLASS_TEXT)
+    hold(w, byteAt(d, at, BYTE_A), made, inside)
+
+    return made ~= PLAIN
 end
 
 -- The function in artifact `d` the typed call at `at` is of.
@@ -947,6 +1010,10 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
     then
         return false
     end
+    local joining = joinAt(d, at, op)
+    if joining ~= 0ULL then
+        return joins(w, d, at, rule, joining)
+    end
     local reached = false
     local borrowed = borrowedSlot(w, d, at, op, rule)
     local lent = lentByte(w, d, at, rule, kind)
@@ -1052,6 +1119,7 @@ local function followsFailing(w: voidptr, d: voidptr, at: uint64, op: uint64, ru
         or kind == opcodes.RULE_NEW
         or kind == opcodes.RULE_OPEN
         or kind == opcodes.RULE_CLOSE
+        or framesText(d, at, op)
     then
         return false
     end
@@ -1172,7 +1240,7 @@ local function handles(d: voidptr, code: uint64, size: uint64, first: uint64): b
         local at = code + pc * INSTRUCTION_BYTES
         local op = byteAt(d, at, 0ULL)
         local kind = opcodes.objects(op) & opcodes.RULE_MASK
-        if kind == 0ULL or kind >= opcodes.RULE_TABLE then
+        if kind == 0ULL or kind >= opcodes.RULE_TABLE or framesText(d, at, op) then
             return true
         elseif op == opcodes.TYPED_CALLT and objectCount(signatureOf(d, calleeOf(d, at, first))) ~= 0ULL then
             return true
@@ -1223,7 +1291,8 @@ local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidpt
     if objectCount(signature) == 0ULL and not framed and not handles(d, code, size, first) then
         return true
     end
-    -- Only a function ENTER opens gets here, or one a closure in frame storage is of.
+    -- One that no ENTER opens gets here only when a closure in frame storage is of it,
+    -- or it keeps a string there.
     local entry: uint64 = 0ULL
     local integers: uint64 = 0ULL
     if byteAt(d, code, 0ULL) == opcodes.TYPED_ENTER then

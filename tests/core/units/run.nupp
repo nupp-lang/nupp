@@ -539,6 +539,8 @@ UNITS[#UNITS + 1] = {
         {"typedstorageunits", "tableInRegion", 1},
         {"typedstorageunits", "settled", 3},
         {"typedstorageunits", "cellSettled", 1},
+        {"typedstorageunits", "texts", 3},
+        {"typedstorageunits", "textSettled", 2},
         {"typedstorageunits", "arrayInRegion", 1}
     },
     cases = function(): ...any
@@ -585,6 +587,20 @@ UNITS[#UNITS + 1] = {
             {"cellSettled", {2}, 0},
             {"cellSettled", {3}, 0},
             {"cellSettled", {4}, 0},
+            -- Strings joined on a stack: interned lengths on the heap, longer ones and
+            -- the longest, in the frame and in a region.
+            {"texts", {0, 0, 0}, 0},
+            {"texts", {3, 4, 0}, 0},
+            {"texts", {20, 20, 1}, 0},
+            {"texts", {40, 1, 0}, 0},
+            {"texts", {512, 512, 1}, 0},
+            -- One from a checkpoint, and one with a wrong kind, length or size.
+            {"textSettled", {0, 0}, 0},
+            {"textSettled", {13, 0}, 0},
+            {"textSettled", {1024, 0}, 0},
+            {"textSettled", {13, 1}, 0},
+            {"textSettled", {13, 2}, 0},
+            {"textSettled", {13, 3}, 0},
             {"arrayInRegion", {1}, 0},
             {"arrayInRegion", {250}, 0}
         }

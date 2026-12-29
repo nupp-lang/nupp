@@ -81,8 +81,15 @@ and `load` checks the callee against it.
 
 A string in frame storage has its own bytes and is not interned. It equals and
 hashes as an interned string with the same bytes does, so no program can tell
-where a string lives. Every comparison of two strings by address has to change
-first.
+where a string lives: two strings are the same by address only when both are
+interned, and by their bytes otherwise.
+
+`a .. b` goes there when its function only joins it again, compares it, takes its
+length or reads a table by it (`vm/framestrings.nupp`). The library calls
+`STRING_JOIN_FRAME` and `STRING_JOIN_REGION` make it, up to 1,024 bytes, and a longer
+one has its own backing. A metamethod that takes one gets a copy it may keep. What
+`tostring` and the functions of `string` build, and a string passed to a function,
+keep independent backing.
 
 ### Caller-chosen storage
 
@@ -416,11 +423,11 @@ graph TD
   - [x] `ownership-report` Explain inferred storage and ownership (R4, R6)
     - Direct, imported and unknown calls report storage, owner, result destination, reason and source. No annotation or manifest switch is needed.
     - Keep old reports readable and test missed elision separately from executed allocations, including conditional boxes and forwarded results.
-- [ ] `nogc-closures-and-strings` Place closures and strings (**PHASE**)
+- [x] `nogc-closures-and-strings` Place closures and strings (**PHASE**)
   - [x] `nogc-closures` Keep a closure and its cells in frame storage (R1)
     - A call-only recursive closure and its cells allocate nothing independently. Storing, returning or passing the closure to a retaining callback preserves the captured binding in stable storage.
     - A closure that captures nothing is made once, by an in-process test.
-  - [ ] `nogc-strings` Keep a built string in frame storage (R1)
+  - [x] `nogc-strings` Keep a built string in frame storage (R1)
     - A string in frame storage equals, hashes and sorts as an interned string with the same bytes, by an in-process test.
 - [ ] `ownership-summaries` Infer ownership across calls (R5) (**PHASE**)
   - [x] `ownership-effects` Solve field retention and result aliases

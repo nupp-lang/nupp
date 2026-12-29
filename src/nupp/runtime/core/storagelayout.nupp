@@ -48,7 +48,8 @@ export const CLASS_HANDLE: uint64 = 8ULL
 
 --- A closure or a cell its frame's return frees. Its reference words are the body of
 --- one on the collected heap and its raw ones the heap header, which names them, so
---- what reads such an object reads this one.
+--- what reads such an object reads this one. A string is one too, with no reference
+--- words: its raw ones are the heap header, the hash and the bytes.
 export const CLASS_FRAMED: uint64 = 9ULL
 
 --- One the region around it frees.
