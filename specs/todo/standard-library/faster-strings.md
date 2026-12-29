@@ -130,14 +130,16 @@ from it.
 
 ### Without a collector
 
-The core is moving to storage with inferred owners and no garbage collector. A
-string there is freed when its last claim goes. This spec holds no claims of
+The core is moving to
+[storage with inferred owners](../../design/planning/rewrite-core/placement-and-collector.md)
+and no garbage collector. A string there is freed when its last claim goes. This spec holds no claims of
 its own and leaves these to the ownership work:
 
 - a string that never leaves its function, which is
   [`nogc-strings`](../compiler/nogc.md#tasks);
 - the intern table's weak entries, and a lookup that meets a string being
-  freed.
+  freed, which are
+  [`collector-weak-primitive`](../runtime/collector-and-barrier.md#tasks).
 
 A long string cut from a longer one could share its bytes instead of copying
 them. It would hold a claim on the whole source, so a short piece could keep a
