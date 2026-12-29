@@ -492,6 +492,9 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     -- Builds the call at byte `pc` as what `called` is the scope of, and leaves the
     -- block for where it runs something else.
     local function goInto(called: Scope, pc: integer): nil
+        if staged.stopped(b) then
+            return
+        end
         local caller, facts = b.scope, b.facts
         local otherwise = inline.enter(b, called, pc)
         b.facts = {}
@@ -705,9 +708,11 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         local slots = point.scope.depth > 0 and not boxed and returned(instruction) or nil
         local first, count = answered(instruction)
         local called = calledAt(point.index)
-        for _, scope in ipairs(called) do
+        for order, scope in ipairs(called) do
+            b.tries = order < #called
             goInto(scope, pc)
         end
+        b.tries = false
         -- What was built in tested the guess, and another function is called as any is.
         local assumed = b.assumed
         if #called > 0 then

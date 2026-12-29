@@ -158,14 +158,16 @@ end
 -- Whether a call of closure `callee` runs function `target`, whose body no reload has
 -- replaced, with nothing for the runtime to do first and room for `count` more frames
 -- of `bytes` in all, as nupp.runtime.core.guestops's `inlines` says. It goes on where
--- that is so and adds to `misses` the blocks for where it has to be asked.
+-- that is so and adds to `misses` the blocks for where it has to be asked, and to
+-- `elsewhere` the one for where the closure is another function's.
 local function goesInto(
     b: Builder,
     callee: integer,
     target: integer,
     count: integer,
     bytes: integer,
-    misses: {integer}
+    misses: {integer},
+    elsewhere: {integer}
 ): nil
     local services = inContext(b, context.SERVICE_SCOPE as integer, "voidptr")
     local limited = staged.binaryKnown(
@@ -194,6 +196,7 @@ local function goesInto(
         fieldOf(b, header, SLOTS, "voidptr"),
         staged.constant(b, "int64", 0)
     )
+    expect(b, staged.binaryKnown(b, "==", first, TAG_INTEGER | target, false), elsewhere)
     local catalog = inContext(b, context.CATALOG as integer, "voidptr")
     local kept = staged.binaryKnown(b, "<=", fieldOf(b, catalog, RELOADED, "uint64"), target, false)
     local state = inContext(b, context.STATE as integer, "voidptr")
@@ -202,9 +205,7 @@ local function goesInto(
     local segment = fieldOf(b, state, SEGMENT, "voidptr")
     local cursor = staged.binaryKnown(b, "+", fieldOf(b, segment, CURSOR, "uint64"), bytes + count * ALIGNMENT, false)
     local fits = staged.binary(b, "<=", cursor, fieldOf(b, segment, LIMIT, "uint64"))
-    local known = staged.binaryKnown(b, "==", first, TAG_INTEGER | target, false)
-    local ready = staged.binary(b, "and", staged.binary(b, "and", known, kept), staged.binary(b, "and", shallow, fits))
-    expect(b, ready, misses)
+    expect(b, staged.binary(b, "and", kept, staged.binary(b, "and", shallow, fits)), misses)
 end
 
 -- The number constant `id` is, or nil for another value.
@@ -260,10 +261,31 @@ local function inlines(b: Builder, values: {integer}, ask: function(): integer):
     if target == nil or target ~= body or count == nil or bytes == nil then
         return nil
     end
-    local misses: {integer} = {}
-    goesInto(b, values[2], target as integer, count as integer, bytes as integer, misses)
+    local misses: {integer}, elsewhere: {integer} = {}, {}
+    goesInto(
+        b,
+        values[2],
+        target as integer,
+        count as integer,
+        bytes as integer,
+        misses,
+        b.tries and elsewhere or misses
+    )
+    local goes = joined(b, staged.constant(b, "uint64", 1), misses, ask)
+    if #elsewhere == 0 then
+        return goes
+    end
+    -- The next function is tried.
+    local result, after = staged.variable(b, goes), staged.newBlock(b)
+    staged.reach(b, after)
+    for _, from in ipairs(elsewhere) do
+        staged.enter(b, from)
+        staged.write(b, result, staged.constant(b, "uint64", 0))
+        staged.reach(b, after)
+    end
+    staged.settle(b, after)
 
-    return joined(b, staged.constant(b, "uint64", 1), misses, ask)
+    return staged.read(b, result)
 end
 
 local function wordAt(b: Builder, address: integer, distance: integer): integer

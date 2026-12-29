@@ -173,6 +173,10 @@ export type Builder = {
     first: integer,
     acted: {[integer]: boolean},
 
+    --- Whether a call being built in is one of several functions its site runs, with
+    --- another to try where it isn't this one.
+    tries: boolean,
+
     -- Per block: the slots written since the last flush for them, and the scopes it
     -- has one for.
     written: {{[integer]: integer}},
@@ -318,6 +322,7 @@ export function new(operands: Operands, goTo: function(integer): nil): Builder
         end,
         first = 0,
         acted = {},
+        tries = false,
         current = 0,
         position = 0,
         previous = "",
