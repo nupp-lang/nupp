@@ -30,6 +30,9 @@ export record Program
     variables: {[integer]: any}
 
     heap: objects.Heap
+
+    --- The metatable of strings, or nil.
+    strings: objects.Object?
 end
 
 --- A call of a function.
@@ -51,6 +54,10 @@ export record Frame
     --- The pack it was passed, for a call of a dynamic value, whose results are a pack
     --- too.
     pack: objects.Object?
+
+    --- What the caller takes of the pack it gives, or nil for all of it: `first` for
+    --- the first value, `truth` for whether that is true, or `none`.
+    takes: string?
 
     --- The error it is given to handle, for a call of a handler.
     handles: objects.Raised?
@@ -192,9 +199,19 @@ export function heldAs(program: Program, number: integer, held: any): any
     return row.kind == "nil" and objects.NIL or nil
 end
 
+--- A dynamic value of the type of kind `kind`, which is made of nothing.
+export function valueOf(program: Program, kind: string, value: any): any
+    return objects.Dynamic(type = typeNamed(program, kind), value = value)
+end
+
 --- A dynamic value of `text`.
 export function textOf(program: Program, text: string): any
-    return objects.Dynamic(type = typeNamed(program, "string"), value = text)
+    return valueOf(program, "string", text)
+end
+
+--- A dynamic value of the function `name`, without captures.
+export function functionOf(program: Program, name: string): any
+    return valueOf(program, "function", objects.Code(name = name))
 end
 
 --- A pack of `values`.

@@ -35,6 +35,25 @@ export record Shape
     drop: string?
 end
 
+--- What a Lua table holds: its entries in the order they were made, so that a walk of
+--- them is the same every time. An entry that was removed keeps its place until there
+--- are many.
+export record Entries
+    --- The place of each key, and the key and value at each place. A value that was
+    --- removed is `NIL`.
+    places: {[any]: integer}
+
+    keys: {any}
+    values: {any}
+    live: integer
+
+    --- What its length is: the last of the integer keys from 1 on that has a value.
+    border: integer
+
+    metatable: Object?
+    frozen: boolean
+end
+
 --- An object: a record, list, cell, closure, pack or region.
 export record Object
     shape: Shape
@@ -60,6 +79,9 @@ export record Object
 
     --- A closure's function.
     code: string
+
+    --- A Lua table's entries.
+    entries: Entries?
 end
 
 --- A struct.
@@ -144,7 +166,8 @@ export function make(heap: Heap, shape: Shape, region: Object?): Object
         ended = false,
         region = region,
         members = {},
-        code = ""
+        code = "",
+        entries = nil
     )
     heap.live += 1
     if region ~= nil then
@@ -233,6 +256,16 @@ export function free(heap: Heap, object: Object): nil
                 release(heap, value)
             end
         end
+    end
+    local entries = object.entries
+    if entries ~= nil then
+        local held = entries as Entries
+        for place, key in ipairs(held.keys) do
+            release(heap, key)
+            release(heap, held.values[place])
+        end
+        release(heap, held.metatable)
+        object.entries = nil
     end
     object.fields = {}
     for _, member in ipairs(object.members) do

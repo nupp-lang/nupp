@@ -44,10 +44,7 @@ end
 -- The operations that need another component: foreign memory, the frozen region, and
 -- Lua's tables and operators.
 function M.everyOperationIsKnown(): nil
-    test.eq(
-        table.concat(interpret.missing(), " "),
-        "const.frozen raw.load raw.store raw.address raw.offset table.new table.get table.set dynamic.binary dynamic.unary"
-    )
+    test.eq(table.concat(interpret.missing(), " "), "const.frozen raw.load raw.store raw.address raw.offset")
 end
 
 function M.aLoopSwapsItsParameters(): nil

@@ -21,6 +21,7 @@ its drop function, in a frame above the one that released it, and then frees it.
 releases is ended first. A region runs the drops of all its objects before it frees any.
 ]]
 local errors = require("nupp.core.ir.errors")
+local dynamic = require("nupp.core.ir.dynamic")
 local evaluate = require("nupp.core.ir.evaluate")
 local graphs = require("nupp.core.ir.graph")
 local objects = require("nupp.core.ir.objects")
@@ -55,7 +56,8 @@ export function program(unit: units.Unit, host: {[string]: tasks.HostFunction}):
         methods = methods,
         shapes = {},
         variables = {},
-        heap = objects.Heap(live = 0, ending = {})
+        heap = objects.Heap(live = 0, ending = {}),
+        strings = nil
     )
 end
 
@@ -194,6 +196,7 @@ local function push(t: tasks.Task, g: graphs.Graph, arguments: {any}, closure: o
         drops = nil,
         floor = 0,
         pack = nil,
+        takes = nil,
         handles = nil,
         raised = nil
     )
@@ -203,7 +206,7 @@ local function push(t: tasks.Task, g: graphs.Graph, arguments: {any}, closure: o
 end
 
 local propagate: function(tasks.Task, objects.Raised): nil
-local callDynamic: function(tasks.Task, any, objects.Object): (tasks.Frame?, objects.Raised?)
+local callDynamic: function(tasks.Task, any, objects.Object, string?): (tasks.Frame?, objects.Raised?)
 
 -- Sends `raised` from the operation the last frame is at, once a handler for it has
 -- run.
@@ -213,7 +216,7 @@ local function fail(t: tasks.Task, raised: objects.Raised, leaves: boolean): nil
         local handler = handlerFor(t, leaves)
         if handler ~= nil then
             objects.claim(raised.value)
-            local f = callDynamic(t, handler, tasks.packOf(t.program, {raised.value}))
+            local f = callDynamic(t, handler, tasks.packOf(t.program, {raised.value}), nil)
             if f ~= nil then
                 f.handles = raised
 
@@ -424,11 +427,44 @@ local function leaving(t: tasks.Task, signature: graphs.Signature, results: {any
     return tasks.packOf(t.program, out)
 end
 
+-- What the caller takes of `pack`, as `Frame.takes` says it.
+local function taken(t: tasks.Task, takes: string?, pack: objects.Object): {any}
+    if takes == nil then
+        return {pack}
+    end
+    local value = pack.fields[0]
+    value = value == nil and objects.NIL or value
+    local out: {any} = {}
+    if takes == "first" then
+        objects.claim(value)
+        out[1] = value
+    elseif takes == "truth" then
+        local held = dynamic.bare(value)
+        out[1] = dynamic.dynamic(t.program, held ~= objects.NIL and held ~= false)
+    end
+    objects.release(t.program.heap, pack)
+
+    return out
+end
+
 -- Begins a call of the dynamic value `value`, or answers why it can't. A function of
 -- the host has ended by then, and its results are delivered.
-callDynamic = function(t, value, pack)
+callDynamic = function(t, value, pack, takes)
     local heap, f = t.program.heap, t.frames[#t.frames]
     local name, closure = calleeOf(value)
+    local method = name == nil and dynamic.metamethod(t.program, value, "__call") or nil
+    if method ~= nil then
+        local passed: {any} = {value}
+        for at = 0, pack.count - 1 do
+            passed[at + 2] = pack.fields[at]
+        end
+        for _, each in ipairs(passed) do
+            objects.claim(each)
+        end
+        objects.release(heap, pack)
+
+        return callDynamic(t, method, tasks.packOf(t.program, passed), takes)
+    end
     local signature = name ~= nil and signatureOf(t, name as string) or nil
     if signature == nil then
         objects.release(heap, pack)
@@ -444,7 +480,7 @@ callDynamic = function(t, value, pack)
     local g = t.program.functions[name as string]
     if g ~= nil then
         local made = push(t, g as graphs.Graph, arguments as {any}, closure)
-        made.pack = pack
+        made.pack, made.takes = pack, takes
 
         return made, nil
     end
@@ -457,7 +493,7 @@ callDynamic = function(t, value, pack)
     if raised ~= nil then
         return nil, raised
     end
-    deliver(t, {given})
+    deliver(t, taken(t, takes, given as objects.Object))
 
     return nil, nil
 end
@@ -491,7 +527,7 @@ end
 -- A call of a dynamic value, whose pack is operand number `last`.
 local function dynamicCall(last: integer): Control
     return function(t, f, at)
-        local _, raised = callDynamic(t, operand(f, at, 0), operand(f, at, last))
+        local _, raised = callDynamic(t, operand(f, at, 0), operand(f, at, last), nil)
         if raised ~= nil then
             fail(t, raised as objects.Raised, false)
         end
@@ -500,6 +536,58 @@ end
 
 CONTROL["call.dynamic"] = dynamicCall(1)
 CONTROL["call.handled"] = dynamicCall(2)
+
+-- Lua's tables and operators.
+
+-- Goes on from what an operator came to: gives its value, or calls its metamethod.
+local function outcome(t: tasks.Task, f: tasks.Frame, at: integer, came: dynamic.Outcome, takes: string): nil
+    if came.problem ~= nil then
+        fail(t, languageError(t, f, came.problem as string), false)
+    elseif came.calls ~= nil then
+        local _, raised = callDynamic(t, came.calls, tasks.packOf(t.program, came.passes), takes)
+        if raised ~= nil then
+            fail(t, raised as objects.Raised, false)
+        end
+    else
+        if takes ~= "none" then
+            give(f, at, 0, came.value)
+        end
+        f.at += 1
+    end
+end
+
+-- Claims what a metamethod is passed, which its call only borrowed.
+local function kept(came: dynamic.Outcome): dynamic.Outcome
+    for _, each in ipairs(came.passes) do
+        objects.claim(each)
+    end
+
+    return came
+end
+
+CONTROL["table.new"] = function(t, f, at)
+    give(f, at, 0, dynamic.newTable(t.program))
+    f.at += 1
+end
+CONTROL["table.get"] = function(t, f, at)
+    outcome(t, f, at, kept(dynamic.get(t.program, operand(f, at, 0), operand(f, at, 1))), "first")
+end
+CONTROL["table.set"] = function(t, f, at)
+    local came = dynamic.set(t.program, operand(f, at, 0), operand(f, at, 1), operand(f, at, 2))
+    -- The key and the value are the operation's own.
+    if came.calls ~= nil then
+        objects.claim(came.passes[1])
+    end
+    outcome(t, f, at, came, "none")
+end
+CONTROL["dynamic.binary"] = function(t, f, at)
+    local code = immediatesOf(f).code as string
+    local came = kept(dynamic.binary(t.program, code, operand(f, at, 0), operand(f, at, 1)))
+    outcome(t, f, at, came, dynamic.TRUTHS[code] and "truth" or "first")
+end
+CONTROL["dynamic.unary"] = function(t, f, at)
+    outcome(t, f, at, kept(dynamic.unary(t.program, immediatesOf(f).code as string, operand(f, at, 0))), "first")
+end
 
 local dropFrame: function(tasks.Task): nil
 
@@ -542,7 +630,7 @@ CONTROL["return"] = function(t, f, at)
     local results = tasks.operandsFrom(f, at, 0)
     if f.pack ~= nil then
         -- A borrowed result may be the pack's, which goes now.
-        results = {leaving(t, f.graph.signature, results)}
+        results = taken(t, f.takes, leaving(t, f.graph.signature, results))
     end
     pop(t)
     if f.drops ~= nil then
@@ -730,7 +818,7 @@ export function start(p: tasks.Program, name: string, arguments: {any}): tasks.T
         budget = -1,
         cancelled = false,
         pausing = false,
-        floor = #p.heap.ending,
+        floor = 0,
         lost = {}
     )
     local g = p.functions[name]
