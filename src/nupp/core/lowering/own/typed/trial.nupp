@@ -16,11 +16,49 @@ const oracle = require("nupp.compiler.backend.oracle")
 const verifier = require("nupp.core.ir.verify")
 const {type Defined, type Graph, type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
 
-local test = require("assert")
+-- Refuses a run of the function `name` that gave `got` and not `wanted`.
+local function same(got: any, wanted: any, name: string): nil
+    if got ~= wanted then
+        error(("%s gave %s, not %s"):format(name, tostring(got), tostring(wanted)), 0)
+    end
+end
 
 export const FUEL = 100000
 export const CONTEXT = 64
-export const LAYOUT: state.Layout = {results = 512}
+
+--- Where in the memory of a run the unit's constants are, a word each, and the module's
+--- variables.
+export const CONSTANTS = 768
+
+export const VARIABLES = 896
+
+-- The unit's constants in the order they were asked for, by kind and key.
+export const constants: {string} = {}
+
+--- The types of what each function captures, by its name.
+export const captured: {[string]: {integer}} = {}
+
+export const LAYOUT: state.Layout = {
+    results = 512,
+    constants = 640 - 8,
+    constantAt = function(kind: string, key: string): integer
+        local name = kind .. " " .. key
+        for index, each in ipairs(constants) do
+            if each == name then
+                return index - 1
+            end
+        end
+        constants[#constants + 1] = name
+
+        return #constants - 1
+    end,
+    variableAt = function(number_: integer): integer
+        return (number_ - 1) * 16
+    end,
+    capturesOf = function(name: string): {integer}
+        return captured[name] or {}
+    end
+}
 const MEMORY = 1024
 
 --- An error is a number here: what `FAILURE` was given with this added.
@@ -125,11 +163,12 @@ export function answer(
     end
     local hooks = oracle.Hooks(call = function(
         import: integer,
-        _: integer,
+        address: integer,
         args: {integer}
     ): (integer, integer, integer)
         assert(args[1] == CONTEXT, "a call without the context")
-        local name = f.importNames[import]
+        -- What is called by address has that as its name.
+        local name = import == 0 and "at " .. address or f.importNames[import]
         if name == state.FAILURE then
             return oracle.OK, MADE + args[2], 0
         end
@@ -139,7 +178,7 @@ export function answer(
         return oracle.OK, first, second
     end)
     local made = oracle.run(f, given, memory, hooks, FUEL)
-    test.eq(made.status, oracle.OK, g.name)
+    same(made.status, oracle.OK, g.name)
     local count: integer = 0
     for _, result in ipairs(g.signature.results) do
         count += #shapes.partsOf(types, result.type)
@@ -197,8 +236,8 @@ export function run(
     for _, f in ipairs(forms) do
         local each = answer(f, g, arguments, callees or {}, zeros(MEMORY), k.all)
         if first ~= nil then
-            test.eq(each.failed, first.failed, g.name)
-            test.eq(table.concat(each.values, " "), table.concat(first.values, " "), g.name)
+            same(each.failed, first.failed, g.name)
+            same(table.concat(each.values, " "), table.concat(first.values, " "), g.name)
         else
             first = each
         end

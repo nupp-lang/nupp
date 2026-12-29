@@ -1,0 +1,126 @@
+--[[
+How the lowering (nupp.core.lowering.own.typed) reads a function of the typed IR. Nothing
+else here knows how one lies in memory, so a function can be read in place from its file.
+]]
+
+const {type Graph, type Immediates} = require("nupp.core.ir.graph")
+
+--- How many values `g` has.
+export function values(g: Graph): integer
+    return #g.types
+end
+
+--- How many blocks `g` has.
+export function blocks(g: Graph): integer
+    return #g.firsts
+end
+
+--- How many operations `g` has.
+export function operations(g: Graph): integer
+    return #g.kinds
+end
+
+--- The type of value `id`.
+export function typeOf(g: Graph, id: integer): integer
+    return g.types[id]
+end
+
+--- The mode of value `id`.
+export function modeOf(g: Graph, id: integer): integer
+    return g.modes[id]
+end
+
+--- Operation `at`'s type argument, or 0.
+export function argumentOf(g: Graph, at: integer): integer
+    return g.arguments[at]
+end
+
+--- Operation `at`'s number in `operations.OPERATIONS`.
+export function operationAt(g: Graph, at: integer): integer
+    return g.kinds[at]
+end
+
+--- The source position operation `at` is from.
+export function positionOf(g: Graph, at: integer): integer
+    return g.positions[at]
+end
+
+--- What operation `at` has beside its operands, or nil for nothing.
+export function immediatesOf(g: Graph, at: integer): Immediates?
+    return g.immediates[at]
+end
+
+--- The place of operation `at`'s first operand, for `valueAt`.
+export function operandsFrom(g: Graph, at: integer): integer
+    return g.operandStarts[at]
+end
+
+--- How many operands operation `at` has.
+export function operandCount(g: Graph, at: integer): integer
+    return g.operandCounts[at]
+end
+
+--- The place of operation `at`'s first result, for `definedAt`.
+export function resultsFrom(g: Graph, at: integer): integer
+    return g.resultStarts[at]
+end
+
+--- How many results operation `at` has.
+export function resultCount(g: Graph, at: integer): integer
+    return g.resultCounts[at]
+end
+
+--- Operation `at`'s first edge.
+export function edgesFrom(g: Graph, at: integer): integer
+    return g.edgeStarts[at]
+end
+
+--- How many edges operation `at` has.
+export function edgeCount(g: Graph, at: integer): integer
+    return g.edgeCounts[at]
+end
+
+--- The block `edge` goes to.
+export function targetOf(g: Graph, edge: integer): integer
+    return g.targets[edge]
+end
+
+--- The place of the first value `edge` passes, for `valueAt`.
+export function passedFrom(g: Graph, edge: integer): integer
+    return g.passedStarts[edge]
+end
+
+--- How many values `edge` passes.
+export function passedCount(g: Graph, edge: integer): integer
+    return g.passedCounts[edge]
+end
+
+--- The value read at a place of an operation or of an edge.
+export function valueAt(g: Graph, place: integer): integer
+    return g.operands[place]
+end
+
+--- The value defined at a place of an operation or of a block.
+export function definedAt(g: Graph, place: integer): integer
+    return g.defined[place]
+end
+
+--- The first operation of `block`.
+export function firstOf(g: Graph, block: integer): integer
+    return g.firsts[block]
+end
+
+--- How many operations `block` has.
+export function lengthOf(g: Graph, block: integer): integer
+    return g.counts[block]
+end
+
+--- The place of `block`'s first parameter, for `definedAt`.
+export function parametersFrom(g: Graph, block: integer): integer
+    return g.parameterStarts[block]
+end
+
+--- How many parameters `block` has.
+export function parameterCount(g: Graph, block: integer): integer
+    return g.parameterCounts[block]
+end

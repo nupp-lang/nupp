@@ -71,6 +71,9 @@ export type State = {
     localWord: {integer},
     localBlock: {integer},
 
+    --- Whether a branch on a condition may not reach all of the function.
+    far: boolean,
+
     --- The registers borrowed as temporaries, and which registers this
     --- instruction's values are in (occupied) and it already took (used).
     borrowed: {integer},
@@ -303,6 +306,7 @@ export function new(f: ir.Function, a: allocate.Allocation, eagerCallSaves: bool
         preservedUsed = preservedRegisters(f, a),
         localWord = {},
         localBlock = {},
+        far = false,
         borrowed = {},
         borrowedCount = 0,
         occupied = zeros(target.PHYSICAL_REGISTERS),

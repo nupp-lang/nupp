@@ -3,13 +3,30 @@
 
 const ir = require("nupp.compiler.backend.ir")
 const operations = require("nupp.core.ir.operations")
-const {type Graph, type Immediates, type Signature, type Types} = require("nupp.core.ir.graph")
+const {type Graph, type Immediates, type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
 const {type Point} = require("nupp.core.ir.points")
+const reading = require("nupp.core.lowering.own.typed.reading")
 
 --- What the runtime decides that a function's code knows.
 export type Layout = {
     --- Where in a context a function leaves what no register gives.
-    results: integer
+    results: integer,
+
+    --- Where in a context the address of the unit's constants is: a run of words, each
+    --- a string's or a function's address, or the storage of the module's variables.
+    constants: integer,
+
+    --- Which of those words, from 0, the constant `key` of a kind has. The kinds are
+    --- "string", "function", "frozen", "type", "method" and "code" for an error the
+    --- language raises; "closure", which is what the runtime makes objects of a
+    --- function from; and "module", whose key is empty.
+    constantAt: function(kind: string, key: string): integer,
+
+    --- Where in the module's storage its variable of that number is, in bytes.
+    variableAt: function(number: integer): integer,
+
+    --- The types of what the function of that name captures.
+    capturesOf: function(name: string): {integer}
 }
 
 --- The runtime function that makes the error of a failed check. It takes the context
@@ -17,9 +34,13 @@ export type Layout = {
 export const FAILURE = "nupp.runtime.core.failure.made"
 
 --- Why a check failed, which is the low bits of what `FAILURE` is given.
-export const REASONS: {[string]: integer} = {overflow = 1, zero = 2, index = 3, integer = 4, nothing = 5}
+export const REASONS: {
+    [string]: integer
+} = {overflow = 1, zero = 2, index = 3, integer = 4, nothing = 5, type = 6, memory = 7}
 
 const REASON_BITS = 4
+
+const CAPTURE = operations.numberOf("capture")
 
 export const WORD_BITS = 64
 export const BYTE_BITS = 8
@@ -69,17 +90,19 @@ export type Owed = {
 }
 
 --- A block that calls the runtime function `name` for what is seldom left to it, and
---- comes back. `at` is the operation whose failure edge an error of the call takes, or
---- 0 for one that has none. The operation took the claims of `owed`, so they are
---- released on the way to that edge. `name` is empty where the block does only that,
---- and `reason` is then why the operation failed.
+--- comes back. `at` is the operation that fails where the call gives 0, or 0 for a call
+--- that gives nothing.
+---
+--- Where `name` is empty the operation failed already. `reason` says why it does. One
+--- that fails has taken the claims of `owed`, so they are released on the way to its
+--- failure edge.
 export type Detour = {
     label: integer,
     back: integer,
     name: string,
     takes: {integer},
     at: integer,
-    owed: Owed?,
+    owed: {Owed},
     reason: string
 }
 
@@ -103,6 +126,9 @@ export type Lowering = {
     -- The last machine value given out, and the context.
     last: integer,
     context: integer,
+
+    -- The object of the running function, for one that reads its captures.
+    closure: integer,
 
     -- The words the current block made.
     words: {[integer]: integer},
@@ -145,11 +171,52 @@ export function widthOf(kind: string): integer
 end
 
 export function nameOf(l: Lowering, at: integer): string
-    return operations.OPERATIONS[l.g.kinds[at]].name
+    return operations.OPERATIONS[reading.operationAt(l.g, at)].name
 end
 
 export function immediatesOf(l: Lowering, at: integer): Immediates
-    return l.g.immediates[at] or {}
+    return reading.immediatesOf(l.g, at) or {}
+end
+
+--- Whether the function reads what it captures, or itself.
+export function closes(l: Lowering): boolean
+    for at = 1, reading.operations(l.g) do
+        local kind = reading.operationAt(l.g, at)
+        if kind == CAPTURE then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- What a call passes and gives. A wait has that too: it gives what it is said to, and
+--- can fail and suspend.
+export function signatureOf(l: Lowering, at: integer): Signature
+    local signature = immediatesOf(l, at).signature
+    if signature ~= nil
+        and operations.OPERATIONS[reading.operationAt(l.g, at)].effects:find("calls", 1, true) ~= nil
+    then
+        return signature as Signature
+    end
+    local g = l.g
+
+    local function passed(run: {integer}, start: integer, count: integer): {Passed}
+        local all: {Passed} = {}
+        for place = start, start + count - 1 do
+            all[#all + 1] = {type = reading.typeOf(g, run[place]), mode = reading.modeOf(g, run[place]), from = 0}
+        end
+
+        return all
+    end
+
+    return {
+        parameters = passed(g.operands, reading.operandsFrom(g, at), reading.operandCount(g, at)),
+        results = passed(g.defined, reading.resultsFrom(g, at), reading.resultCount(g, at)),
+        fails = true,
+        suspends = true,
+        frees = true
+    }
 end
 
 export function kindOf(l: Lowering, type_: integer): string
@@ -263,7 +330,7 @@ export function valueOf(l: Lowering, id: integer): integer
 end
 
 export function operandId(l: Lowering, at: integer, index: integer): integer
-    return l.g.operands[l.g.operandStarts[at] + index - 1]
+    return reading.valueAt(l.g, reading.operandsFrom(l.g, at) + index - 1)
 end
 
 export function operand(l: Lowering, at: integer, index: integer): integer
@@ -273,8 +340,8 @@ end
 --- Adds the machine values of the `count` values from `start` of the runs to `into`.
 export function addValues(l: Lowering, start: integer, count: integer, into: {integer}): nil
     for place = start, start + count - 1 do
-        local id = l.g.operands[place]
-        for part = 1, #partsOf(l, l.g.types[id]) do
+        local id = reading.valueAt(l.g, place)
+        for part = 1, #partsOf(l, reading.typeOf(l.g, id)) do
             into[#into + 1] = part == 1 and valueOf(l, id) or l.held[l.named[id] + part - 1]
         end
     end
@@ -333,7 +400,7 @@ end
 
 --- What an edge calls the block that raises.
 export function raising(l: Lowering): integer
-    return -(#l.g.firsts + 1)
+    return -(reading.blocks(l.g) + 1)
 end
 
 --- What edges are to call a block that is added later.
@@ -370,24 +437,24 @@ end
 
 --- What `FAILURE` is given for operation `at` failing for `reason`.
 export function placed(l: Lowering, at: integer, reason: string): integer
-    return l.g.positions[at] << REASON_BITS | (REASONS[reason] as integer)
+    return reading.positionOf(l.g, at) << REASON_BITS | (REASONS[reason] as integer)
 end
 
 --- Whether `block` only raises the error it is given.
 export function onlyRaises(l: Lowering, block: integer): boolean
     local g = l.g
-    if g.counts[block] ~= 1 or g.parameterCounts[block] ~= 1 then
+    if reading.lengthOf(g, block) ~= 1 or reading.parameterCount(g, block) ~= 1 then
         return false
     end
-    local at = g.firsts[block]
+    local at = reading.firstOf(g, block)
 
-    return nameOf(l, at) == "raise" and operandId(l, at, 1) == g.defined[g.parameterStarts[block]]
+    return nameOf(l, at) == "raise" and operandId(l, at, 1) == reading.definedAt(g, reading.parametersFrom(g, block))
 end
 
 -- What an edge to where operation `at` fails for `reason` names, and passes.
 local function failure(l: Lowering, at: integer, reason: string): (integer, {integer})
-    local edge = l.g.edgeStarts[at]
-    if onlyRaises(l, l.g.targets[edge]) then
+    local edge = reading.edgesFrom(l.g, at)
+    if onlyRaises(l, reading.targetOf(l.g, edge)) then
         l.raises = true
         return raising(l), {word(l, placed(l, at, reason))}
     end
@@ -425,17 +492,17 @@ end
 
 --- Says that operation `at` gives the one machine value `value`.
 export function give(l: Lowering, at: integer, value: integer): nil
-    hold(l, l.g.defined[l.g.resultStarts[at]], {value})
+    hold(l, reading.definedAt(l.g, reading.resultsFrom(l.g, at)), {value})
 end
 
 --- Says that operation `at` gives the machine values `parts`, over all its results.
 export function giveAll(l: Lowering, at: integer, parts: {integer}): nil
     local g = l.g
     local next: integer = 1
-    for index = 0, g.resultCounts[at] - 1 do
-        local id = g.defined[g.resultStarts[at] + index]
+    for index = 0, reading.resultCount(g, at) - 1 do
+        local id = reading.definedAt(g, reading.resultsFrom(g, at) + index)
         local own: {integer} = {}
-        for part = 1, #partsOf(l, g.types[id]) do
+        for part = 1, #partsOf(l, reading.typeOf(g, id)) do
             own[part], next = parts[next], next + 1
         end
         hold(l, id, own)
@@ -444,14 +511,14 @@ end
 
 --- What the `index`th edge of operation `at` passes, after `first` where there is one.
 export function passedBy(l: Lowering, at: integer, index: integer, first: integer?): {integer}
-    local edge = l.g.edgeStarts[at] + index - 1
+    local edge = reading.edgesFrom(l.g, at) + index - 1
     local values: {integer} = first ~= nil and {first as integer} or {}
-    addValues(l, l.g.passedStarts[edge], l.g.passedCounts[edge], values)
+    addValues(l, reading.passedFrom(l.g, edge), reading.passedCount(l.g, edge), values)
 
     return values
 end
 
 --- What an edge calls the target of the `index`th edge of operation `at`.
 export function targetOf(l: Lowering, at: integer, index: integer): integer
-    return towards(l.g.targets[l.g.edgeStarts[at] + index - 1])
+    return towards(reading.targetOf(l.g, reading.edgesFrom(l.g, at) + index - 1))
 end

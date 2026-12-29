@@ -1,0 +1,61 @@
+--[[
+A unit of the portable typed IR: a module's functions as graphs (nupp.core.ir.graph) and
+what they name. It is what the wire format holds, and what the interpreter and a backend
+are given. Nothing writes to one once it is made.
+]]
+local graphs = require("nupp.core.ir.graph")
+
+--- What a type's own functions are, which a graph can't say: those that give an
+--- interface its methods, and the one that runs before an object is freed.
+export type Method = {
+    --- The type, by number.
+    type: integer,
+
+    --- The method's identity as `call.interface` names it, or `DROP`.
+    member: string,
+
+    --- The function that is it. It takes a borrow of the object first.
+    calls: string
+}
+
+--- The member that runs before an object is freed. It takes a borrow of the object.
+export const DROP = "drop"
+
+--- A function that isn't one of this unit's: another unit's, the runtime library's or a
+--- C function.
+export type Import = {
+    name: string,
+    kind: string,
+    signature: graphs.Signature
+}
+
+export type Unit = {
+    --- The module's portable name.
+    module: string,
+    types: graphs.Types,
+
+    --- The functions. `entry` is the one that runs the module, or "".
+    functions: {graphs.Graph},
+    entry: string,
+    methods: {Method},
+    imports: {Import},
+
+    --- The module's variables: the type of each by its field ID, from 1.
+    variables: {integer},
+
+    --- What a reader has to know to run it, by name.
+    features: {string}
+}
+
+export function new(module: string): Unit
+    return {
+        module = module,
+        types = graphs.types(),
+        functions = {},
+        entry = "",
+        methods = {},
+        imports = {},
+        variables = {},
+        features = {}
+    }
+end

@@ -20,9 +20,9 @@ const calls = require("nupp.core.lowering.own.typed.calls")
 const ir = require("nupp.compiler.backend.ir")
 const objects = require("nupp.core.lowering.own.typed.objects")
 const points = require("nupp.core.ir.points")
+const reading = require("nupp.core.lowering.own.typed.reading")
 const state = require("nupp.core.lowering.own.typed.state")
 const {type Lowering} = require("nupp.core.lowering.own.typed.state")
-const {type Signature} = require("nupp.core.ir.graph")
 const {type Point} = require("nupp.core.ir.points")
 
 --- The runtime function that makes a frame. It takes the context, the function's
@@ -50,15 +50,19 @@ local function addSaves(l: Lowering): nil
     for _, save in ipairs(l.saves) do
         local at = save.at
         l.cold[state.place(l, save.label)] = true
-        local signature = state.immediatesOf(l, at).signature as Signature
+        local signature = state.signatureOf(l, at)
         if signature.fails then
             local failed = state.compare(l, state.DIFFERENT, save.status, state.word(l, state.SUSPENDED))
             state.leave(l, failed, state.targetOf(l, at, 1), state.passedBy(l, at, 1, save.status))
             l.cold[#f.blockStart] = true
         end
         local values: {integer} = {}
-        for _, id in ipairs(pointAt(l, at).keeps) do
-            for part, kind in ipairs(state.partsOf(l, g.types[id])) do
+        for _, id in ipairs(pointAt(l, at).saved) do
+            if id == points.CLOSURE then
+                values[#values + 1] = l.closure
+                continue
+            end
+            for part, kind in ipairs(state.partsOf(l, reading.typeOf(g, id))) do
                 values[#values + 1] = calls.wordOf(l, l.held[l.named[id] + part - 1], kind)
             end
         end
@@ -98,9 +102,14 @@ end
 local function goOn(l: Lowering, at: integer, frame: integer, given: integer, status: integer): nil
     local f = l.f
     local offset: integer = 0
-    for _, id in ipairs(pointAt(l, at).keeps) do
+    for _, id in ipairs(pointAt(l, at).saved) do
+        if id == points.CLOSURE then
+            -- `enter` took it for all of the points.
+            offset += WORD_BYTES
+            continue
+        end
         local parts: {integer} = {}
-        for index, kind in ipairs(state.partsOf(l, l.g.types[id])) do
+        for index, kind in ipairs(state.partsOf(l, reading.typeOf(l.g, id))) do
             l.last += 1
             parts[index] = l.last
             ir.append(f, ir.OP_LOAD, l.last, kind, 1, frame, 0, 0, offset, 0)
@@ -111,7 +120,7 @@ local function goOn(l: Lowering, at: integer, frame: integer, given: integer, st
     local label = state.named(l)
     l.losses[#l.losses + 1] = {label = label, at = at, status = status}
     state.leave(l, status, label, {})
-    local kinds = calls.given(l, state.immediatesOf(l, at).signature as Signature)
+    local kinds = calls.given(l, state.signatureOf(l, at))
     if #kinds > 1 then
         calls.receive(l, at, kinds, calls.partOf(l, given, kinds[1]))
     end
@@ -123,7 +132,7 @@ local function addLosses(l: Lowering): nil
     for _, loss in ipairs(l.losses) do
         local at = loss.at
         l.cold[state.place(l, loss.label)] = true
-        local signature = state.immediatesOf(l, at).signature as Signature
+        local signature = state.signatureOf(l, at)
         if signature.fails then
             local failed = state.compare(l, state.DIFFERENT, loss.status, state.word(l, state.DROPPED))
             state.leave(l, failed, state.targetOf(l, at, 1), state.passedBy(l, at, 1, loss.status))
@@ -144,6 +153,117 @@ export function addSeldom(l: Lowering): nil
     l.losses, l.saves = {}, {}
 end
 
+-- The block operation `at` is in.
+local function blockOf(l: Lowering, at: integer): integer
+    local block: integer = 1
+    while at >= reading.firstOf(l.g, block) + reading.lengthOf(l.g, block) do
+        block += 1
+    end
+
+    return block
+end
+
+-- Makes the constants again that the operations from `waited` to `last` read and an
+-- operation of their block from `start` on made before `waited`, of which only the
+-- edges count.
+local function remake(l: Lowering, start: integer, waited: integer, last: integer, lower: function(integer): nil): nil
+    local g = l.g
+    local wanted: {[integer]: boolean} = {}
+
+    local function read(from: integer, count: integer): nil
+        for place = from, from + count - 1 do
+            wanted[reading.valueAt(g, place)] = true
+        end
+    end
+
+    for at = waited, last do
+        if at > waited then
+            read(reading.operandsFrom(g, at), reading.operandCount(g, at))
+        end
+        for edge = reading.edgesFrom(g, at), reading.edgesFrom(g, at) + reading.edgeCount(g, at) - 1 do
+            read(reading.passedFrom(g, edge), reading.passedCount(g, edge))
+        end
+    end
+    for at = start, waited - 1 do
+        if state.nameOf(l, at) == "const" and wanted[reading.definedAt(g, reading.resultsFrom(g, at))] then
+            lower(at)
+        end
+    end
+end
+
+-- The values that are read after point `at`: those a frame keeps, and what its call
+-- gave.
+local function after(l: Lowering, at: integer): {integer}
+    local g = l.g
+    local ids: {integer} = {}
+    for _, id in ipairs(pointAt(l, at).saved) do
+        if id ~= points.CLOSURE then
+            ids[#ids + 1] = id
+        end
+    end
+    for place = reading.resultsFrom(g, at), reading.resultsFrom(g, at) + reading.resultCount(g, at) - 1 do
+        ids[#ids + 1] = reading.definedAt(g, place)
+    end
+
+    return ids
+end
+
+-- Goes to `label` with what is read after point `at`, and begins the block there.
+local function meet(l: Lowering, at: integer, label: integer): nil
+    local passes: {integer} = {}
+    for _, id in ipairs(after(l, at)) do
+        for part = 0, #state.partsOf(l, reading.typeOf(l.g, id)) - 1 do
+            passes[#passes + 1] = l.held[l.named[id] + part]
+        end
+    end
+    state.go(l, label, passes)
+end
+
+-- Goes on from the points `found` of one block, in their order there. What follows a
+-- point is the same however it is reached, from its frame or from the point before it,
+-- so each stretch of the block is lowered once.
+local function goOnIn(
+    l: Lowering,
+    found: {Point},
+    labels: {integer},
+    given: {integer},
+    lower: function(integer): nil
+): nil
+    local g = l.g
+    local block = blockOf(l, found[1].at)
+    local start, last = reading.firstOf(g, block), reading.firstOf(g, block) + reading.lengthOf(g, block) - 1
+    local joined: integer = 0
+    for index, point in ipairs(found) do
+        local at = point.at
+        local stop = index < #found and found[index + 1].at or last
+        if joined ~= 0 then
+            meet(l, at, joined)
+            addSeldom(l)
+        end
+        state.place(l, labels[index])
+        remake(l, start, at, at, lower)
+        goOn(l, at, given[1], given[2], given[3])
+        if joined ~= 0 then
+            meet(l, at, joined)
+            addSeldom(l)
+            local number = state.place(l, joined)
+            for _, id in ipairs(after(l, at)) do
+                local parts: {integer} = {}
+                for part, kind in ipairs(state.partsOf(l, reading.typeOf(g, id))) do
+                    parts[part] = state.parameter(l, number, kind)
+                end
+                state.hold(l, id, parts)
+            end
+        end
+        remake(l, start, at, stop, lower)
+        for next = at + 1, stop do
+            lower(next)
+        end
+        joined = index < #found and state.named(l) or 0
+    end
+    addSeldom(l)
+end
+
 --- Begins the code that goes on from the points `found`: goes to the block of the one
 --- it is given. `lower` lowers an operation.
 export function enter(l: Lowering, found: {Point}, lower: function(integer): nil): nil
@@ -152,6 +272,13 @@ export function enter(l: Lowering, found: {Point}, lower: function(integer): nil
     l.context = state.parameter(l, entry, state.POINTER)
     local frame, point = state.parameter(l, entry, state.POINTER), state.parameter(l, entry, ir.I64)
     local first, status = state.parameter(l, entry, ir.I64), state.parameter(l, entry, ir.I64)
+    if state.closes(l) then
+        l.closure = state.unary(l, ir.OP_LOAD, state.POINTER, frame)
+    end
+    -- An optimizer may have changed the order the numbers go in.
+    table.sort(found, function(a, b): boolean
+        return a.at < b.at
+    end)
     local labels: {integer} = {}
     for index, point_ in ipairs(found) do
         labels[index] = state.named(l)
@@ -161,18 +288,14 @@ export function enter(l: Lowering, found: {Point}, lower: function(integer): nil
         end
     end
     state.go(l, labels[#labels], {})
-    for index, point_ in ipairs(found) do
-        state.place(l, labels[index])
-        local at, block = point_.at, point_.block
-        for before = l.g.firsts[block], at - 1 do
-            if state.nameOf(l, before) == "const" then
-                lower(before)
-            end
+    local place: integer = 1
+    while place <= #found do
+        local block = blockOf(l, found[place].at)
+        local together: {Point}, entries: {integer} = {}, {}
+        while place <= #found and blockOf(l, found[place].at) == block do
+            together[#together + 1], entries[#entries + 1] = found[place], labels[place]
+            place += 1
         end
-        goOn(l, at, frame, first, status)
-        for after = at + 1, l.g.firsts[block] + l.g.counts[block] - 1 do
-            lower(after)
-        end
-        addSeldom(l)
+        goOnIn(l, together, entries, {frame, first, status}, lower)
     end
 end

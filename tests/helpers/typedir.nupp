@@ -1,0 +1,146 @@
+--- Writes functions of the portable typed IR for tests, and the types they use.
+local loader: any = require
+
+local ir: any = loader("nupp.core.ir.graph")
+local units: any = loader("nupp.core.ir.unit")
+
+--- The field IDs of a node.
+export const NAME = 1
+
+export const NEXT = 2
+
+--- A unit and its types: a node has a name, and a next node that it owns. `before` can
+--- add types ahead of them.
+export function world(before: (function(any): nil)?): any
+    local unit = units.new("tests.unit")
+    local all = unit.types
+    if before ~= nil then
+        before(all)
+    end
+    local w: any = {unit = unit, all = all, host = {}}
+    for _, kind in ipairs({"i8", "i64", "u64", "f64", "bool", "string", "error", "any", "pack", "region"}) do
+        w[kind] = ir.typeOf(all, kind)
+    end
+    w.node = ir.intern(all, {kind = "record", name = "tests.Node", of = {}, lanes = 0, holds = "plain", fields = {}})
+    w.maybe = ir.typeOf(all, "optional", {w.node})
+    all.rows[
+        w.node
+    ].fields = {
+        {id = NAME, name = "name", type = w.string, holds = "own"},
+        {id = NEXT, name = "next", type = w.maybe, holds = "own"}
+    }
+
+    return w
+end
+
+export function plain(t: integer): any
+    return {type = t, mode = ir.PLAIN, origin = 0, loaned = false}
+end
+
+export function own(t: integer): any
+    return {type = t, mode = ir.OWN, origin = 0, loaned = false}
+end
+
+export function ref(t: integer, origin: integer, loaned: boolean?): any
+    return {type = t, mode = ir.REF, origin = origin, loaned = loaned == true}
+end
+
+export function passed(t: integer, mode: integer): any
+    return {type = t, mode = mode, from = 0}
+end
+
+export function signature(parameters: {any}, results: {any}, more: any?): any
+    local extra: any = more or {}
+
+    return {
+        parameters = parameters,
+        results = results,
+        fails = extra.fails == true,
+        suspends = extra.suspends == true,
+        frees = extra.frees == true
+    }
+end
+
+--- Adds a function to `w`'s unit.
+export function declare(w: any, name: string, parameters: {any}, results: {any}, more: any?): any
+    local g = ir.new(name, signature(parameters, results, more))
+    w.unit.functions[#w.unit.functions + 1] = g
+
+    return g
+end
+
+--- Emits an operation that gives one value, and answers it.
+export function value(
+    g: any,
+    name: string,
+    on: integer,
+    operands: {integer},
+    gives: any,
+    with: any?,
+    edges: any?
+): integer
+    local _, results = ir.emit(g, name, on, operands, {gives}, with, edges)
+
+    return results[1]
+end
+
+export function effect(g: any, name: string, on: integer, operands: {integer}, with: any?, edges: any?): nil
+    ir.emit(g, name, on, operands, {}, with, edges)
+end
+
+export function number(g: any, w: any, constant: integer): integer
+    return value(g, "const", w.i64, {}, plain(w.i64), {constant = constant})
+end
+
+--- A claim on the string `text`.
+export function text(g: any, w: any, constant: string): integer
+    local held = value(g, "const.string", 0, {}, ref(w.string, 0), {constant = constant})
+
+    return value(g, "claim", w.string, {held}, own(w.string))
+end
+
+--- A block that raises the error it is given, after it releases the claims it is given
+--- with it, whose types are `types`.
+export function raising(g: any, w: any, types: {integer}): nil
+    local parameters = {own(w.error)}
+    for index, each in ipairs(types) do
+        parameters[index + 1] = own(each)
+    end
+    local _, given = ir.block(g, parameters)
+    for index, each in ipairs(types) do
+        effect(g, "release", each, {given[index + 1]})
+    end
+    effect(g, "raise", 0, {given[1]})
+end
+
+--- Makes a node with a name and a next one, both claims it is given.
+export function declareNode(w: any): nil
+    local g = declare(w, "node", {passed(w.string, ir.OWN), passed(w.maybe, ir.OWN)}, {passed(w.node, ir.OWN)}, {
+        fails = true
+    })
+    local _, p = ir.block(g, {own(w.string), own(w.maybe)})
+    local made = value(g, "new", w.node, {}, own(w.node), {owner = "unique"}, {{to = 2, passes = {p[1], p[2]}}})
+    effect(g, "init", w.string, {made, p[1]}, {path = {NAME}})
+    effect(g, "init", w.maybe, {made, p[2]}, {path = {NEXT}})
+    effect(g, "seal", w.node, {made})
+    effect(g, "return", 0, {made})
+    raising(g, w, {w.string, w.maybe})
+end
+
+--- Makes a Fibonacci number: the back edge gives two parameters each other's values,
+--- and the sum can fail.
+export function declareFibonacci(w: any): nil
+    local g = declare(w, "fibonacci", {passed(w.i64, ir.PLAIN)}, {passed(w.i64, ir.PLAIN)}, {fails = true})
+    local _, n = ir.block(g, {plain(w.i64)})
+    effect(g, "jump", 0, {}, nil, {{to = 2, passes = {n[1], number(g, w, 0), number(g, w, 1)}}})
+    local _, p = ir.block(g, {plain(w.i64), plain(w.i64), plain(w.i64)})
+    local more = value(g, "compare", w.i64, {number(g, w, 0), p[1]}, plain(w.bool), {order = "lt"})
+    effect(g, "branch", 0, {more}, nil, {{to = 3, passes = {p[1], p[2], p[3]}}, {to = 4, passes = {p[2]}}})
+    local _, q = ir.block(g, {plain(w.i64), plain(w.i64), plain(w.i64)})
+    local left = value(g, "sub.wrapping", w.i64, {q[1], number(g, w, 1)}, plain(w.i64))
+    local sum = value(g, "add.checked", w.i64, {q[2], q[3]}, plain(w.i64), nil, {{to = 5, passes = {}}})
+    effect(g, "jump", 0, {}, nil, {{to = 2, passes = {left, q[3], sum}}})
+    local _, r = ir.block(g, {plain(w.i64)})
+    effect(g, "return", 0, {r[1]})
+    raising(g, w, {})
+end

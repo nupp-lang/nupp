@@ -31,7 +31,7 @@ const {
     world,
     type Kinds,
     type Answer
-} = require("tests.helpers.nativeir")
+} = require("nupp.core.lowering.own.typed.trial")
 
 local test = require("assert")
 
@@ -700,7 +700,7 @@ local function twice(k: Kinds): Graph
     callee.suspends, callee.frees = true, true
     local g = graph.new("tests.twice", does)
     local _, p = graph.block(g, {plain(i64)})
-    local _, half = graph.emit(g, "const", f64, {}, {plain(f64)}, {constant = bits(0.5)})
+    local _, half = graph.emit(g, "const", f64, {}, {plain(f64)}, {constant = 0.5})
     local sums: {integer} = {}
     for point = 1, 2 do
         local _, made = graph.emit(
@@ -813,7 +813,7 @@ function M.aFunctionGoesOnWhereItStopped(): nil
     local found = points.of(graphs[1])
     test.eq(#found, 1)
     test.eq(found[1].number, 4)
-    test.eq(#found[1].keeps, 3)
+    test.eq(#found[1].saved, 3)
 end
 
 -- The code of a function that can suspend is that of one that can't, up to the blocks
@@ -843,22 +843,23 @@ end
 
 function M.whatHasNoFormIsNamed(): nil
     local k = world()
-    local g = graph.new("texts", signature({}, {number(k, "i64")}, false))
-    graph.block(g, {})
-    local _, text = graph.emit(
-        g,
-        "const.string",
-        0,
-        {},
-        {{type = number(k, "string"), mode = graph.REF, origin = 0, loaned = false}},
-        {constant = "text"}
-    )
-    local _, length = graph.emit(g, "length", number(k, "string"), {text[1]}, {plain(number(k, "i64"))})
-    graph.emit(g, "return", 0, {length[1]}, {})
+    local vector = graph.intern(k.all, {
+        kind = "vector",
+        name = "",
+        of = {number(k, "f64")},
+        lanes = 2,
+        holds = "plain",
+        fields = {}
+    })
+    local g = graph.new("lanes", signature({number(k, "f64")}, {number(k, "f64")}, false))
+    local _, p = graph.block(g, {plain(number(k, "f64"))})
+    local _, both = graph.emit(g, "vector.splat", vector, {p[1]}, {plain(vector)})
+    local _, sum = graph.emit(g, "vector.reduce.add", vector, {both[1]}, {plain(number(k, "f64"))})
+    graph.emit(g, "return", 0, {sum[1]}, {})
     verifier.verify(g, k.all)
     local ok, problem = pcall(lowering.lower, g, k.all, LAYOUT, 1)
     test.eq(ok, false)
-    test.eq(problem, "typed IR: no machine form of const.string yet")
+    test.eq(problem, "typed IR: no machine form of vector.splat yet")
 end
 
 return M

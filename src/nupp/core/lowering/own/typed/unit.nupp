@@ -1,0 +1,105 @@
+-- The machine code of a unit of the typed IR (nupp.core.ir.unit): every function's, and
+-- what they all name.
+
+const lowering = require("nupp.core.lowering.own.typed")
+const reading = require("nupp.core.lowering.own.typed.reading")
+const shapes = require("nupp.core.lowering.own.typed.shapes")
+const {type Layout} = require("nupp.core.lowering.own.typed.state")
+const {type Table} = require("nupp.core.lowering.own.typed.shapes")
+const {type Unit} = require("nupp.core.ir.unit")
+const ir = require("nupp.compiler.backend.ir")
+const operations = require("nupp.core.ir.operations")
+
+--- One of the unit's constants, by its kind and what names it (`Layout.constantAt`).
+export type Constant = {
+    kind: string,
+    key: string
+}
+
+--- What the functions of a unit are and need. A function's number is its place in the
+--- unit. `resumed` has the code that goes on from its suspension points, where it has
+--- any. `variables` is where each module variable is in the module's storage and
+--- `storage` what that storage has to let go of. `captures` is that of a function's
+--- object, by name.
+export type Lowered = {
+    functions: {ir.Function},
+    resumed: {[integer]: ir.Function},
+    constants: {Constant},
+    variables: {integer},
+    storage: Table,
+    captures: {[string]: Table}
+}
+
+const CLOSURE = operations.numberOf("closure")
+
+-- The types each function captures, by its name, as those who make its objects give
+-- them.
+local function capturesOf(unit: Unit): {[string]: {integer}}
+    local captures: {[string]: {integer}} = {}
+    for _, g in ipairs(unit.functions) do
+        for at = 1, reading.operations(g) do
+            local kind = reading.operationAt(g, at)
+            if kind == CLOSURE then
+                local types: {integer} = {}
+                for index = 1, reading.operandCount(g, at) do
+                    types[index] = reading.typeOf(g, reading.valueAt(g, reading.operandsFrom(g, at) + index - 1))
+                end
+                captures[(reading.immediatesOf(g, at)?.name) as string] = types
+            end
+        end
+    end
+
+    return captures
+end
+
+--- Lowers the verified functions of `unit`. `results` and `constants` are the places in
+--- a context that `Layout` has by those names.
+--- @raises string when it holds something with no machine form yet
+export function lower(unit: Unit, results: integer, constants: integer): Lowered
+    local captures = capturesOf(unit)
+    local storage = shapes.closureTable(unit.types, unit.variables)
+    local made: Lowered = {
+        functions = {},
+        resumed = {},
+        constants = {},
+        variables = {},
+        storage = storage,
+        captures = {}
+    }
+    for number in ipairs(unit.variables) do
+        made.variables[number] = shapes.captureAt(unit.types, unit.variables, number)
+    end
+    for name, types in pairs(captures) do
+        made.captures[name] = shapes.closureTable(unit.types, types)
+    end
+    local known: {[string]: integer} = {}
+    local layout: Layout = {
+        results = results,
+        constants = constants,
+        constantAt = function(kind: string, key: string): integer
+            local name = kind .. " " .. key
+            local place = known[name]
+            if place == nil then
+                place = #made.constants
+                made.constants[place + 1], known[name] = {kind = kind, key = key}, place
+            end
+
+            return place as integer
+        end,
+        variableAt = function(number: integer): integer
+            return made.variables[number]
+        end,
+        capturesOf = function(name: string): {integer}
+            return captures[name] or {}
+        end
+    }
+    for id, g in ipairs(unit.functions) do
+        made.functions[id] = lowering.lower(g, unit.types, layout, id)
+        local after = lowering.resume(g, unit.types, layout, id)
+        if after ~= nil then
+            made.resumed[id] = after as ir.Function
+        end
+    end
+
+    return made
+end

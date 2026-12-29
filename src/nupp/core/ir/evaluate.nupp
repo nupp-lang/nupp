@@ -1,0 +1,1005 @@
+--[[
+What each operation of the typed IR does that neither leaves its block nor calls anything:
+constants, numbers, optionals, structs, objects, places, claims, packs and vectors.
+nupp.core.ir.interpret has the ones that do.
+
+An operation reads its operands and gives its results in the frame. One that fails gives
+nothing and answers the name of its error (nupp.core.ir.errors).
+]]
+local errors = require("nupp.core.ir.errors")
+local graphs = require("nupp.core.ir.graph")
+local objects = require("nupp.core.ir.objects")
+local scalars = require("nupp.core.ir.scalars")
+local tasks = require("nupp.core.ir.task")
+
+--- An operation: the task, its frame, and which operation of the function it is.
+export type Handler = function(t: tasks.Task, f: tasks.Frame, at: integer): string?
+
+--- The operations here, by name.
+export const HANDLERS: {[string]: Handler} = {}
+
+const operand = tasks.operand
+const give = tasks.give
+const NONE: graphs.Immediates = {}
+
+local function immediatesOf(f: tasks.Frame, at: integer): graphs.Immediates
+    return f.graph.immediates[at] or NONE
+end
+
+-- The row of the type argument of `at`.
+local function rowOf(t: tasks.Task, f: tasks.Frame, at: integer): graphs.Type
+    return t.program.unit.types.rows[f.graph.arguments[at]]
+end
+
+local function widthOf(t: tasks.Task, f: tasks.Frame, at: integer): scalars.Width
+    return scalars.WIDTHS[rowOf(t, f, at).kind] as scalars.Width
+end
+
+-- Constants.
+
+--- A constant as a value of a type of kind `kind`.
+export function constantOf(kind: string, constant: any): any
+    if kind == "f32" or kind == "f64" then
+        return (constant as number) + 0.0
+    end
+
+    return constant
+end
+
+function HANDLERS.const(t, f, at)
+    give(f, at, 0, constantOf(rowOf(t, f, at).kind, immediatesOf(f, at).constant))
+
+    return nil
+end
+
+HANDLERS["const.nil"] = function(_, f, at)
+    give(f, at, 0, objects.NIL)
+
+    return nil
+end
+
+HANDLERS["const.string"] = function(_, f, at)
+    give(f, at, 0, immediatesOf(f, at).constant)
+
+    return nil
+end
+
+HANDLERS["string.concat"] = function(_, f, at)
+    local parts: {string} = {}
+    for index = 1, f.graph.operandCounts[at] do
+        parts[index] = operand(f, at, index - 1) as string
+    end
+    give(f, at, 0, table.concat(parts))
+
+    return nil
+end
+
+HANDLERS["const.function"] = function(_, f, at)
+    give(f, at, 0, objects.Code(name = immediatesOf(f, at).name as string))
+
+    return nil
+end
+
+HANDLERS["const.type"] = function(_, f, at)
+    give(f, at, 0, immediatesOf(f, at).type)
+
+    return nil
+end
+
+-- Integers.
+
+local type Checked = function(width: scalars.Width, a: integer, b: integer): (integer, string?)
+
+local type Whole = function(width: scalars.Width, a: integer, b: integer): integer
+
+local function checked(name: string, compute: Checked): nil
+    HANDLERS[name] = function(t, f, at)
+        local value, problem = compute(widthOf(t, f, at), operand(f, at, 0), operand(f, at, 1))
+        if problem == nil then
+            give(f, at, 0, value)
+        end
+
+        return problem
+    end
+end
+
+local function whole(name: string, compute: Whole): nil
+    HANDLERS[name] = function(t, f, at)
+        give(f, at, 0, compute(widthOf(t, f, at), operand(f, at, 0), operand(f, at, 1)))
+
+        return nil
+    end
+end
+
+checked("add.checked", scalars.add)
+checked("sub.checked", scalars.subtract)
+checked("mul.checked", scalars.multiply)
+checked("div.floor", function(width, a, b)
+    local quotient, _, problem = scalars.divide(width, a, b)
+
+    return quotient, problem
+end)
+checked("mod.floor", function(width, a, b)
+    local _, rest, problem = scalars.divide(width, a, b)
+    -- The lowest number has no opposite, but what dividing it by -1 leaves is 0.
+    if problem == errors.OVERFLOW then
+        problem = nil
+    end
+
+    return rest, problem
+end)
+whole("add.wrapping", function(width, a, b)
+    return scalars.wrap(width, scalars.plus(a, b))
+end)
+whole("sub.wrapping", function(width, a, b)
+    return scalars.wrap(width, scalars.minus(a, b))
+end)
+whole("mul.wrapping", function(width, a, b)
+    return scalars.wrap(width, scalars.times(a, b))
+end)
+whole("add.saturating", function(width, a, b)
+    return scalars.saturate(width, a, b, false)
+end)
+whole("sub.saturating", function(width, a, b)
+    return scalars.saturate(width, a, b, true)
+end)
+whole("and", function(_, a, b)
+    return a & b
+end)
+whole("or", function(_, a, b)
+    return a | b
+end)
+whole("xor", function(_, a, b)
+    return a ~ b
+end)
+whole("shift.left", function(width, value, count)
+    return scalars.shift(width, value, count, false)
+end)
+whole("shift.right", function(width, value, count)
+    return scalars.shift(width, value, count, true)
+end)
+whole("shift.arithmetic", scalars.shiftArithmetic)
+
+HANDLERS["neg.checked"] = function(t, f, at)
+    local value, problem = scalars.negate(widthOf(t, f, at), operand(f, at, 0))
+    if problem == nil then
+        give(f, at, 0, value)
+    end
+
+    return problem
+end
+
+-- One that reads one value, which can't fail.
+local function unary(name: string, compute: function(kind: string, value: any): any): nil
+    HANDLERS[name] = function(t, f, at)
+        local argument = f.graph.arguments[at]
+        local kind = argument > 0 and t.program.unit.types.rows[argument].kind or ""
+        give(f, at, 0, compute(kind, operand(f, at, 0)))
+
+        return nil
+    end
+end
+
+unary("not", function(kind, value)
+    return scalars.wrap(scalars.WIDTHS[kind] as scalars.Width, ~(value as integer))
+end)
+unary("count.ones", function(kind, value)
+    return scalars.ones(scalars.WIDTHS[kind] as scalars.Width, value)
+end)
+unary("count.leading", function(kind, value)
+    return scalars.zeros(scalars.WIDTHS[kind] as scalars.Width, value, true)
+end)
+unary("count.trailing", function(kind, value)
+    return scalars.zeros(scalars.WIDTHS[kind] as scalars.Width, value, false)
+end)
+
+-- Floats. A sum, product or quotient of two `f32`s rounds the same once more from an
+-- `f64`.
+
+local function floats(name: string, compute: function(a: number, b: number): number): nil
+    HANDLERS[name] = function(t, f, at)
+        local value = compute(operand(f, at, 0), operand(f, at, 1))
+        give(f, at, 0, scalars.round(rowOf(t, f, at).kind, value))
+
+        return nil
+    end
+end
+
+local function plus(a: number, b: number): number
+    return a + b
+end
+
+local function minus(a: number, b: number): number
+    return a - b
+end
+
+local function times(a: number, b: number): number
+    return a * b
+end
+
+local function over(a: number, b: number): number
+    return a / b
+end
+
+floats("add.float", plus)
+floats("sub.float", minus)
+floats("mul.float", times)
+floats("div.float", over)
+
+function HANDLERS.fma(t, f, at)
+    give(f, at, 0, scalars.fma(rowOf(t, f, at).kind, operand(f, at, 0), operand(f, at, 1), operand(f, at, 2)))
+
+    return nil
+end
+
+unary("neg.float", function(_, value)
+    return -value
+end)
+unary("sqrt", function(kind, value)
+    return scalars.round(kind, math.sqrt(value))
+end)
+unary("floor", function(_, value)
+    return scalars.floor(value)
+end)
+unary("ceil", function(_, value)
+    return scalars.ceil(value)
+end)
+unary("trunc", function(_, value)
+    return scalars.trunc(value)
+end)
+
+-- Comparisons and conversions.
+
+-- Whether `a` and `b`, of kind `kind`, are in the order `order`.
+local function ordered(kind: string, order: string, a: any, b: any): boolean
+    if order == "eq" then
+        return a == b
+    elseif order == "ne" then
+        return a ~= b
+    end
+    local width = scalars.WIDTHS[kind]
+    if width ~= nil then
+        if order == "lt" then
+            return scalars.less(width as scalars.Width, a, b)
+        end
+
+        return not scalars.less(width as scalars.Width, b, a)
+    elseif kind == "bool" then
+        a, b = a and 1 or 0, b and 1 or 0
+    end
+    if order == "lt" then
+        return a < b
+    end
+
+    return a <= b
+end
+
+function HANDLERS.compare(t, f, at)
+    local order = immediatesOf(f, at).order as string
+    give(f, at, 0, ordered(rowOf(t, f, at).kind, order, operand(f, at, 0), operand(f, at, 1)))
+
+    return nil
+end
+
+unary("not.bool", function(_, value)
+    return not value
+end)
+
+function HANDLERS.select(_, f, at)
+    give(f, at, 0, operand(f, at, operand(f, at, 0) and 1 or 2))
+
+    return nil
+end
+
+unary("extend", function(_, value)
+    return value
+end)
+
+-- One that converts a number, or fails where it has no equal.
+local function converting(name: string, compute: function(scalars.Width, any): (integer, string?)): nil
+    HANDLERS[name] = function(t, f, at)
+        local value, problem = compute(widthOf(t, f, at), operand(f, at, 0))
+        if problem == nil then
+            give(f, at, 0, value)
+        end
+
+        return problem
+    end
+end
+
+converting("narrow.checked", function(width, value)
+    if not width.signed and value < 0 or scalars.wrap(width, value) ~= value then
+        return 0, errors.OVERFLOW
+    end
+
+    return value, nil
+end)
+converting("narrow.wrapping", function(width, value)
+    return scalars.wrap(width, value), nil
+end)
+converting("to.int.checked", scalars.toInteger)
+unary("to.float", function(kind, value)
+    return scalars.toFloat(kind, value, false)
+end)
+unary("to.float.unsigned", function(kind, value)
+    return scalars.toFloat(kind, value, true)
+end)
+unary("signed.wrapping", function(_, value)
+    return value
+end)
+
+HANDLERS["signed.checked"] = function(_, f, at)
+    local value = operand(f, at, 0)
+    if value < 0 then
+        return errors.OVERFLOW
+    end
+    give(f, at, 0, value)
+
+    return nil
+end
+
+unary("widen.float", function(_, value)
+    return value
+end)
+unary("narrow.float", function(_, value)
+    return scalars.round("f32", value)
+end)
+unary("bits.of", scalars.bitsOf)
+unary("bits.to", scalars.floatOf)
+
+-- Optionals and dynamic values.
+
+unary("some", function(_, value)
+    return objects.Some(value = value)
+end)
+unary("is.some", function(_, value)
+    return value is objects.Some
+end)
+
+local function unwrap(_: tasks.Task, f: tasks.Frame, at: integer): string?
+    local value = operand(f, at, 0)
+    if value is objects.Some then
+        give(f, at, 0, value.value)
+
+        return nil
+    end
+
+    return errors.NIL_VALUE
+end
+
+HANDLERS.unwrap = unwrap
+HANDLERS["unwrap.ref"] = unwrap
+
+HANDLERS["any.of"] = function(t, f, at)
+    give(f, at, 0, tasks.dynamicOf(t.program, f.graph.arguments[at], operand(f, at, 0)))
+
+    return nil
+end
+
+-- Making a dynamic value here claims nothing, so a view of one is the same value.
+HANDLERS["any.view"] = HANDLERS["any.of"] as Handler
+
+HANDLERS["any.is"] = function(t, f, at)
+    local number = immediatesOf(f, at).type or f.graph.arguments[at]
+    give(f, at, 0, tasks.heldAs(t.program, number as integer, operand(f, at, 0)) ~= nil)
+
+    return nil
+end
+
+local function anyTo(t: tasks.Task, f: tasks.Frame, at: integer): string?
+    local value = tasks.heldAs(t.program, f.graph.arguments[at], operand(f, at, 0))
+    if value == nil then
+        return errors.WRONG_TYPE
+    end
+    give(f, at, 0, value)
+
+    return nil
+end
+
+HANDLERS["any.to"] = anyTo
+HANDLERS["any.ref"] = anyTo
+
+unary("any.truthy", function(_, value)
+    if value is objects.Dynamic then
+        return value.value ~= false
+    end
+
+    return false
+end)
+
+function HANDLERS.same(_, f, at)
+    give(f, at, 0, objects.same(operand(f, at, 0), operand(f, at, 1)))
+
+    return nil
+end
+
+-- One that gives what it takes: only its type or its owner is another.
+local function passes(name: string): nil
+    HANDLERS[name] = function(_, f, at)
+        give(f, at, 0, operand(f, at, 0))
+
+        return nil
+    end
+end
+
+passes("interface.of")
+passes("move")
+passes("borrow")
+
+-- Structs. One is never written to, so another is made with the part replaced.
+
+HANDLERS["struct.make"] = function(t, f, at)
+    local shape = tasks.shapeOf(t.program, f.graph.arguments[at])
+    local fields: {[integer]: any} = {}
+    for index, id in ipairs(shape.ids) do
+        fields[id] = operand(f, at, index - 1)
+    end
+    give(f, at, 0, objects.Struct(shape = shape, fields = fields))
+
+    return nil
+end
+
+HANDLERS["struct.get"] = function(_, f, at)
+    local place = objects.locate(operand(f, at, 0), immediatesOf(f, at).path or {}, {})
+    give(f, at, 0, objects.read(place as objects.Place))
+
+    return nil
+end
+
+HANDLERS["struct.with"] = function(t, f, at)
+    local made = objects.copied(operand(f, at, 0))
+    local found = objects.locate(made, immediatesOf(f, at).path or {}, {})
+    local place = found as objects.Place
+    local before = objects.read(place)
+    place.fields[place.key] = operand(f, at, 1)
+    if f.graph.modes[f.graph.operands[f.graph.operandStarts[at] + 1]] == graphs.OWN then
+        objects.release(t.program.heap, before)
+    end
+    give(f, at, 0, made)
+
+    return nil
+end
+
+HANDLERS["struct.take"] = function(_, f, at)
+    local value = operand(f, at, 0) as objects.Struct
+    for index, id in ipairs(value.shape.ids) do
+        give(f, at, index - 1, value.fields[id])
+    end
+
+    return nil
+end
+
+-- Storage.
+
+-- The region operation `at` makes its object in, which is its last operand, or nil.
+local function regionOf(f: tasks.Frame, at: integer): objects.Object?
+    if immediatesOf(f, at).owner == "region" then
+        return operand(f, at, f.graph.operandCounts[at] - 1) as objects.Object
+    end
+
+    return nil
+end
+
+-- The operands of `at` but for the region it makes its object in.
+local function ownOperands(f: tasks.Frame, at: integer): {any}
+    local out = tasks.operandsFrom(f, at, 0)
+    if immediatesOf(f, at).owner == "region" then
+        out[#out] = nil
+    end
+
+    return out
+end
+
+function HANDLERS.new(t, f, at)
+    local shape = tasks.shapeOf(t.program, f.graph.arguments[at])
+    give(f, at, 0, objects.make(t.program.heap, shape, regionOf(f, at)))
+
+    return nil
+end
+
+HANDLERS["new.list"] = function(t, f, at)
+    if operand(f, at, 0) < 0 then
+        return errors.OUT_OF_BOUNDS
+    end
+    local g = f.graph
+    local shape = tasks.shapeOf(t.program, g.types[g.defined[g.resultStarts[at]]])
+    give(f, at, 0, objects.make(t.program.heap, shape, regionOf(f, at)))
+
+    return nil
+end
+
+function HANDLERS.seal(_, _, _)
+    return nil
+end
+
+HANDLERS["region.open"] = function(t, f, at)
+    local shape = tasks.shapeOf(t.program, tasks.typeNamed(t.program, "region"))
+    give(f, at, 0, objects.make(t.program.heap, shape, nil))
+
+    return nil
+end
+
+-- Places.
+
+-- How many index operands `path` takes.
+local function indexCount(path: {integer}): integer
+    local count: integer = 0
+    for _, step in ipairs(path) do
+        count += step == graphs.AT and 1 or 0
+    end
+
+    return count
+end
+
+-- The place of operation `at`, and the number of the operand past its indices.
+local function placeOf(f: tasks.Frame, at: integer): (objects.Place?, integer, string?)
+    local path = immediatesOf(f, at).path or {}
+    local count = indexCount(path)
+    local indexes: {integer} = {}
+    for index = 1, count do
+        indexes[index] = operand(f, at, index)
+    end
+    local place, problem = objects.locate(operand(f, at, 0), path, indexes)
+
+    return place, count + 1, problem
+end
+
+-- One that works on a place, whose index can fail first.
+local function placed(
+    name: string,
+    act: function(t: tasks.Task, f: tasks.Frame, at: integer, place: objects.Place, next: integer): nil
+): nil
+    HANDLERS[name] = function(t, f, at)
+        local place, next, problem = placeOf(f, at)
+        if place == nil then
+            return problem
+        end
+        act(t, f, at, place as objects.Place, next)
+
+        return nil
+    end
+end
+
+placed("load", function(_, f, at, place, _)
+    local g = f.graph
+    local value = objects.read(place)
+    -- A borrow is of the place. A plain value is one of its own.
+    if g.modes[g.defined[g.resultStarts[at]]] == graphs.PLAIN then
+        value = objects.copied(value)
+    end
+    give(f, at, 0, value)
+end)
+
+local function put(_: tasks.Task, f: tasks.Frame, at: integer, place: objects.Place, next: integer): nil
+    place.fields[place.key] = objects.copied(operand(f, at, next))
+end
+
+placed("store", put)
+placed("init", put)
+placed("replace", function(t, f, at, place, next)
+    local before = objects.read(place)
+    place.fields[place.key] = objects.copied(operand(f, at, next))
+    objects.release(t.program.heap, before)
+end)
+placed("take", function(_, f, at, place, _)
+    give(f, at, 0, objects.read(place))
+    place.fields[place.key] = objects.NIL
+end)
+placed("exchange", function(_, f, at, place, next)
+    give(f, at, 0, objects.read(place))
+    place.fields[place.key] = objects.copied(operand(f, at, next))
+end)
+placed("place", function(_, f, at, place, _)
+    give(f, at, 0, place)
+end)
+placed("weak.load", function(_, f, at, place, _)
+    give(f, at, 0, objects.follow(objects.read(place)))
+end)
+placed("weak.store", function(_, f, at, place, next)
+    local value = operand(f, at, next)
+    if value is objects.Some then
+        place.fields[place.key] = objects.Weak(object = value.value)
+    else
+        place.fields[place.key] = objects.NIL
+    end
+end)
+
+unary("length", function(_, value)
+    if type(value) == "string" then
+        return #(value as string)
+    end
+
+    return (value as objects.Object).count
+end)
+
+HANDLERS["list.push"] = function(_, f, at)
+    local list = operand(f, at, 0) as objects.Object
+    list.fields[list.count] = objects.copied(operand(f, at, 1))
+    list.count += 1
+
+    return nil
+end
+
+HANDLERS["list.pop"] = function(_, f, at)
+    local list = operand(f, at, 0) as objects.Object
+    if list.count == 0 then
+        give(f, at, 0, objects.NIL)
+
+        return nil
+    end
+    list.count -= 1
+    give(f, at, 0, objects.Some(value = list.fields[list.count]))
+    list.fields[list.count] = nil
+
+    return nil
+end
+
+HANDLERS["index.check"] = function(_, f, at)
+    local index = operand(f, at, 0)
+    if index < 0 or index >= operand(f, at, 1) then
+        return errors.OUT_OF_BOUNDS
+    end
+
+    return nil
+end
+
+-- Claims.
+
+function HANDLERS.claim(_, f, at)
+    local value = operand(f, at, 0)
+    objects.claim(value)
+    give(f, at, 0, value)
+
+    return nil
+end
+
+local function release(t: tasks.Task, f: tasks.Frame, at: integer): string?
+    local value = operand(f, at, 0)
+    -- An error that is released is on its way no more.
+    if value is objects.Raised and rawequal(value, f.raised) then
+        f.raised = nil
+    end
+    objects.release(t.program.heap, value)
+
+    return nil
+end
+
+HANDLERS.release = release
+HANDLERS["region.close"] = release
+
+function HANDLERS.discard(t, f, at)
+    local object = operand(f, at, 0) as objects.Object
+    -- Its own drop is for a finished one.
+    object.claims, object.dropped = 0, true
+    local ending = t.program.heap.ending
+    ending[#ending + 1] = object
+
+    return nil
+end
+
+function HANDLERS.forget(_, _, _)
+    return nil
+end
+
+-- Closures and module state.
+
+function HANDLERS.closure(t, f, at)
+    local g = f.graph
+    local shape = tasks.shapeOf(t.program, g.types[g.defined[g.resultStarts[at]]])
+    local made = objects.make(t.program.heap, shape, regionOf(f, at))
+    made.code = immediatesOf(f, at).name as string
+    local captures = ownOperands(f, at)
+    for index, value in ipairs(captures) do
+        made.fields[index - 1] = value
+    end
+    made.count = #captures
+    give(f, at, 0, made)
+
+    return nil
+end
+
+function HANDLERS.capture(_, f, at)
+    local closure = f.closure as objects.Object
+    local value = closure.fields[immediatesOf(f, at).field as integer - 1]
+    if value == nil then
+        objects.refuse(f.graph.name .. ": reads a capture it doesn't have")
+    end
+    give(f, at, 0, value)
+
+    return nil
+end
+
+function HANDLERS.cell(t, f, at)
+    local g = f.graph
+    local shape = tasks.shapeOf(t.program, g.types[g.defined[g.resultStarts[at]]])
+    local made = objects.make(t.program.heap, shape, regionOf(f, at))
+    made.fields[0], made.count = objects.copied(operand(f, at, 0)), 1
+    give(f, at, 0, made)
+
+    return nil
+end
+
+HANDLERS["module.load"] = function(t, f, at)
+    local value = t.program.variables[immediatesOf(f, at).field as integer]
+    if value == nil then
+        objects.refuse("a read of a module's variable that has no value")
+    end
+    give(f, at, 0, objects.copied(value))
+
+    return nil
+end
+
+HANDLERS["module.replace"] = function(t, f, at)
+    local field = immediatesOf(f, at).field as integer
+    local before = t.program.variables[field]
+    t.program.variables[field] = objects.copied(operand(f, at, 0))
+    if before ~= nil then
+        objects.release(t.program.heap, before)
+    end
+
+    return nil
+end
+
+-- Packs.
+
+HANDLERS["pack.make"] = function(t, f, at)
+    give(f, at, 0, tasks.packOf(t.program, ownOperands(f, at)))
+
+    return nil
+end
+
+HANDLERS["pack.count"] = function(_, f, at)
+    give(f, at, 0, (operand(f, at, 0) as objects.Object).count)
+
+    return nil
+end
+
+HANDLERS["pack.get"] = function(_, f, at)
+    local pack = operand(f, at, 0) as objects.Object
+    local value = pack.fields[operand(f, at, 1)]
+    give(f, at, 0, value == nil and objects.NIL or value)
+
+    return nil
+end
+
+-- The values of `pack` from `first` on, whose claims are the caller's now.
+local function unpacked(t: tasks.Task, pack: objects.Object, first: integer): {any}
+    local out: {any} = {}
+    for at = 0, pack.count - 1 do
+        local value = pack.fields[at]
+        if at >= first then
+            objects.claim(value)
+            out[#out + 1] = value
+        end
+    end
+    objects.release(t.program.heap, pack)
+
+    return out
+end
+
+HANDLERS["pack.join"] = function(t, f, at)
+    local values = unpacked(t, operand(f, at, 0), 0)
+    for _, value in ipairs(unpacked(t, operand(f, at, 1), 0)) do
+        values[#values + 1] = value
+    end
+    give(f, at, 0, tasks.packOf(t.program, values))
+
+    return nil
+end
+
+HANDLERS["pack.rest"] = function(t, f, at)
+    give(f, at, 0, tasks.packOf(t.program, unpacked(t, operand(f, at, 0), operand(f, at, 1))))
+
+    return nil
+end
+
+-- Vectors.
+
+-- One that computes each lane from the same lane of its operands.
+local function lanes(name: string, compute: function(kind: string, a: any, b: any): any): nil
+    HANDLERS[name] = function(t, f, at)
+        local row = rowOf(t, f, at)
+        local kind = t.program.unit.types.rows[row.of[1]].kind
+        local a = operand(f, at, 0) as objects.Lanes
+        local b = f.graph.operandCounts[at] > 1 and operand(f, at, 1) as objects.Lanes or a
+        local out: {any} = {}
+        for lane = 1, row.lanes do
+            out[lane] = compute(kind, a.values[lane], b.values[lane])
+        end
+        give(f, at, 0, objects.Lanes(values = out))
+
+        return nil
+    end
+end
+
+-- By lane, wrapping for integers.
+local function arithmetic(
+    integers: (function(a: integer, b: integer): integer)?,
+    numbers: function(a: number, b: number): number
+): function(kind: string, a: any, b: any): any
+    return function(kind, a, b)
+        local width = scalars.WIDTHS[kind]
+        if width == nil then
+            return scalars.round(kind, numbers(a, b))
+        elseif integers == nil then
+            return objects.refuse("a division of integer lanes")
+        end
+
+        return scalars.wrap(width as scalars.Width, (integers as function(integer, integer): integer)(a, b))
+    end
+end
+
+local added = arithmetic(scalars.plus, plus)
+lanes("vector.add", added)
+lanes("vector.sub", arithmetic(scalars.minus, minus))
+lanes("vector.mul", arithmetic(scalars.times, times))
+lanes("vector.div", arithmetic(nil, over))
+lanes("vector.neg", function(kind, a, _)
+    local width = scalars.WIDTHS[kind]
+    if width == nil then
+        return -a
+    end
+
+    return scalars.wrap(width as scalars.Width, scalars.minus(0, a))
+end)
+lanes("vector.and", function(_, a, b)
+    return a & b
+end)
+lanes("vector.or", function(_, a, b)
+    return a | b
+end)
+lanes("vector.xor", function(_, a, b)
+    return a ~ b
+end)
+
+HANDLERS["vector.splat"] = function(t, f, at)
+    local out: {any} = {}
+    for lane = 1, rowOf(t, f, at).lanes do
+        out[lane] = operand(f, at, 0)
+    end
+    give(f, at, 0, objects.Lanes(values = out))
+
+    return nil
+end
+
+HANDLERS["vector.insert"] = function(t, f, at)
+    local from = operand(f, at, 0) as objects.Lanes
+    local out: {any} = {}
+    for lane = 1, rowOf(t, f, at).lanes do
+        out[lane] = from.values[lane]
+    end
+    out[(immediatesOf(f, at).lanes or {})[1] + 1] = operand(f, at, 1)
+    give(f, at, 0, objects.Lanes(values = out))
+
+    return nil
+end
+
+HANDLERS["vector.lane"] = function(_, f, at)
+    local from = operand(f, at, 0) as objects.Lanes
+    give(f, at, 0, from.values[(immediatesOf(f, at).lanes or {})[1] + 1])
+
+    return nil
+end
+
+HANDLERS["vector.compare"] = function(t, f, at)
+    local row = rowOf(t, f, at)
+    local kind, order = t.program.unit.types.rows[row.of[1]].kind, immediatesOf(f, at).order as string
+    local a, b = operand(f, at, 0) as objects.Lanes, operand(f, at, 1) as objects.Lanes
+    local out: {any} = {}
+    for lane = 1, row.lanes do
+        out[lane] = ordered(kind, order, a.values[lane], b.values[lane])
+    end
+    give(f, at, 0, objects.Lanes(values = out))
+
+    return nil
+end
+
+HANDLERS["vector.select"] = function(t, f, at)
+    local mask = operand(f, at, 0) as objects.Lanes
+    local a, b = operand(f, at, 1) as objects.Lanes, operand(f, at, 2) as objects.Lanes
+    local out: {any} = {}
+    for lane = 1, rowOf(t, f, at).lanes do
+        out[lane] = (mask.values[lane] and a or b).values[lane]
+    end
+    give(f, at, 0, objects.Lanes(values = out))
+
+    return nil
+end
+
+HANDLERS["vector.shuffle"] = function(t, f, at)
+    local count = rowOf(t, f, at).lanes
+    local a, b = operand(f, at, 0) as objects.Lanes, operand(f, at, 1) as objects.Lanes
+    local out: {any} = {}
+    for lane, from in ipairs(immediatesOf(f, at).lanes or {}) do
+        out[lane] = from < count and a.values[from + 1] or b.values[from - count + 1]
+    end
+    give(f, at, 0, objects.Lanes(values = out))
+
+    return nil
+end
+
+HANDLERS["vector.reduce.add"] = function(t, f, at)
+    local kind = t.program.unit.types.rows[rowOf(t, f, at).of[1]].kind
+    local from = operand(f, at, 0) as objects.Lanes
+    local sum = from.values[1]
+    for lane = 2, #from.values do
+        sum = added(kind, sum, from.values[lane])
+    end
+    give(f, at, 0, sum)
+
+    return nil
+end
+
+-- The elements `at` reads or writes: the list, where the first is, and the mask. One
+-- that is outside is an error only where the mask is set.
+local function elementsOf(f: tasks.Frame, at: integer, mask: objects.Lanes): (objects.Object, integer, string?)
+    local base = operand(f, at, 0)
+    local path = immediatesOf(f, at).path or {}
+    local held = base
+    if #path > 1 then
+        local place = objects.locate(base, table.move(path, 1, #path - 1, 1, {} as {integer}), {})
+        held = objects.read(place as objects.Place)
+    end
+    local list, first = held as objects.Object, operand(f, at, 1) as integer
+    for lane, set in ipairs(mask.values) do
+        local index = first + lane - 1
+        if set and (index < 0 or index >= list.count) then
+            return list, first, errors.OUT_OF_BOUNDS
+        end
+    end
+
+    return list, first, nil
+end
+
+HANDLERS["vector.load"] = function(t, f, at)
+    local kind = t.program.unit.types.rows[rowOf(t, f, at).of[1]].kind
+    local mask = operand(f, at, 2) as objects.Lanes
+    local list, first, problem = elementsOf(f, at, mask)
+    if problem ~= nil then
+        return problem
+    end
+    local out: {any} = {}
+    for lane, set in ipairs(mask.values) do
+        out[lane] = set and list.fields[first + lane - 1] or constantOf(kind, 0)
+    end
+    give(f, at, 0, objects.Lanes(values = out))
+
+    return nil
+end
+
+HANDLERS["vector.store"] = function(_, f, at)
+    local value, mask = operand(f, at, 2) as objects.Lanes, operand(f, at, 3) as objects.Lanes
+    local list, first, problem = elementsOf(f, at, mask)
+    if problem ~= nil then
+        return problem
+    end
+    for lane, set in ipairs(mask.values) do
+        if set then
+            list.fields[first + lane - 1] = value.values[lane]
+        end
+    end
+
+    return nil
+end
+
+HANDLERS["mask.bits"] = function(_, f, at)
+    local bits: integer = 0
+    for lane, set in ipairs((operand(f, at, 0) as objects.Lanes).values) do
+        bits = bits | (set and 1 or 0) << (lane - 1)
+    end
+    give(f, at, 0, bits)
+
+    return nil
+end
+
+HANDLERS["mask.first"] = function(t, f, at)
+    local g = f.graph
+    local count = operand(f, at, 0)
+    local out: {any} = {}
+    for lane = 1, t.program.unit.types.rows[g.types[g.defined[g.resultStarts[at]]]].lanes do
+        out[lane] = lane <= count
+    end
+    give(f, at, 0, objects.Lanes(values = out))
+
+    return nil
+end

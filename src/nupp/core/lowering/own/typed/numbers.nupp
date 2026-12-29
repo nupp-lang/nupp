@@ -2,6 +2,8 @@
 
 const division = require("nupp.compiler.backend.division")
 const ir = require("nupp.compiler.backend.ir")
+const scalars = require("nupp.core.ir.scalars")
+const reading = require("nupp.core.lowering.own.typed.reading")
 const state = require("nupp.core.lowering.own.typed.state")
 const {type Lowering} = require("nupp.core.lowering.own.typed.state")
 
@@ -325,10 +327,12 @@ export function constant(l: Lowering, at: integer, kind: string): nil
     if kind == "bool" then
         state.give(l, at, state.literal(l, ir.I8, (bits == true or bits == 1) and 1 or 0))
     elseif kind == "f64" or kind == "f32" then
-        state.give(l, at, state.literal(l, kind == "f64" and ir.F64 or ir.F32, bits as integer))
+        -- The number itself, which the file has as an f64.
+        local word = scalars.bitsOf(kind, bits as number)
+        state.give(l, at, state.literal(l, kind == "f64" and ir.F64 or ir.F32, word))
     else
         l.constants[
-            l.g.defined[l.g.resultStarts[at]]
+            reading.definedAt(l.g, reading.resultsFrom(l.g, at))
         ] = state.numberOf(bits as integer, state.widthOf(kind), state.SIGNED[kind] == true)
     end
 end
@@ -339,7 +343,7 @@ export function numeric(l: Lowering, at: integer, name: string, kind: string): b
     local width, signed = state.WIDTHS[kind] or 0, state.SIGNED[kind] == true
     local floating, checks, wraps, bitwise = FLOATS[name], CHECKED[name], WRAPPING[name], BITS[name]
     if floating ~= nil then
-        local count = l.g.operandCounts[at]
+        local count = reading.operandCount(l.g, at)
         state.give(
             l,
             at,
@@ -444,11 +448,11 @@ export function converting(l: Lowering, at: integer, name: string, kind: string)
             yield true
         end
         case "select" -> do
-            local test, start = state.operand(l, at, 1), l.g.operandStarts[at]
+            local test, start = state.operand(l, at, 1), reading.operandsFrom(l.g, at)
             local yes: {integer}, no: {integer}, made: {integer} = {}, {}, {}
             state.addValues(l, start + 1, 1, yes)
             state.addValues(l, start + 2, 1, no)
-            for part, each in ipairs(state.partsOf(l, l.g.arguments[at])) do
+            for part, each in ipairs(state.partsOf(l, reading.argumentOf(l.g, at))) do
                 made[part] = state.choose(l, each, test, yes[part], no[part])
             end
             state.giveAll(l, at, made)

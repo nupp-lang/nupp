@@ -40,6 +40,9 @@ export type Facts = {
     --- The stores that link two objects which exist already.
     links: {Link},
 
+    --- The stores whose types lead back to the holder that this module alone settles.
+    settled: {Settled},
+
     --- The places that let go of a value which may be part of a cycle.
     drops: {Drop},
 
@@ -62,6 +65,46 @@ export type Place = {
     line: integer
 }
 
+--- Why a store closes no cycle of owners:
+---
+--- - `new_holder`: nothing leads to the holder yet;
+--- - `new_value`: the value is new, and nothing in it leads to the holder;
+--- - `types_apart`: no way back is left once the types that last are taken out;
+--- - `lasting`: the value is of a type whose every object the program keeps;
+--- - `common_owner`: one bounded owner fits the family of both;
+--- - `checked`: only a check when it runs can tell.
+---
+--- `refused` is none of them: the store is an error.
+export type Reason = "new_holder" | "new_value" | "types_apart" | "lasting" | "common_owner" | "checked" | "refused"
+
+--- A store that one module settles.
+export type Settled = {
+    at: Place,
+    reason: Reason
+}
+
+--- What a whole program says of a store: why it is safe, and the group or the lasting
+--- type it is safe by, which is empty for the other reasons.
+export type Verdict = {
+    at: Place,
+    reason: Reason,
+    by: string
+}
+
+--- What a whole program says of its stores and types. A type is named as `Link` names
+--- it.
+export type Verdicts = {
+    --- For each module asked about, a verdict on each of its stores whose types lead
+    --- back to the holder, or can't be told, in the order of the source.
+    stores: {{Verdict}},
+
+    --- The types of each group that has one owner, by what names the group.
+    groups: {[string]: {string}},
+
+    --- The types whose objects the program keeps for as long as it runs.
+    lasting: {string}
+}
+
 --- A store that could close a cycle.
 export type Link = {
     at: Place,
@@ -74,6 +117,9 @@ export type Link = {
     to: {[string]: string},
     holder: string,
     value: string,
+
+    --- Whether the value is itself of a declared type, not a list or a map of them.
+    direct: boolean,
     field: string
 }
 
@@ -104,6 +150,11 @@ export type Refusal = {
 const OPAQUE: {
     [string]: boolean
 } = {any = true, unknown = true, typevar = true, func = true, table = true, thread = true, projection = true}
+
+-- How much each reason asks of the program, for a store whose values differ.
+const SEVERITY: {
+    [string]: integer
+} = {types_apart = 1, lasting = 2, new_holder = 3, new_value = 3, common_owner = 4, checked = 5, refused = 6}
 
 -- The type under qualifiers that don't change what a reference leads to.
 local function plain(t: T.Type?): T.Type?
@@ -359,7 +410,7 @@ end
 --- @param known the visible callee of a call, as the analysis finds it
 --- @param contentsOf the syntax a body runs
 export function collect(result: any, known: function(any, {[any]: any}): any, contentsOf: function(any): any): Facts
-    local facts: Facts = {links = {}, drops = {}, leads = {}, made = {}, unknown = 0}
+    local facts: Facts = {links = {}, settled = {}, drops = {}, leads = {}, made = {}, unknown = 0}
     local reach = Reach(from = {}, near = {}, names = {}, first = {}, holders = {})
     local moves = movedvalues.of(result.root)
     -- Whether only a check at run time can decide the store at hand.
@@ -419,11 +470,25 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
         return true
     end
 
+    local function settle(stored: ownershipeffects.Stored, reason: Reason): nil
+        const last = facts.settled[#facts.settled]
+        const at = placeOf(stored.at)
+        if last == nil or last.at.offset ~= at.offset or last.reason ~= reason then
+            facts.settled[#facts.settled + 1] = {at = at, reason = reason}
+        end
+    end
+
+    -- Whether the types of `value` and of what holds it lead back to the holder.
+    local function mayClose(holder: T.Type, value: T.Type): boolean
+        return not OPAQUE[holder.tag] and not OPAQUE[value.tag] and leads(reach, value, holder)
+    end
+
     -- Adds the store when it could close a cycle.
     local function link(stored: ownershipeffects.Stored, holder: T.Type, value: T.Type): nil
         local open = OPAQUE[holder.tag] or OPAQUE[value.tag]
         local back = not open and leads(reach, value, holder)
         if back and stored.contents ~= nil and staysApart(stored.contents, holder) then
+            settle(stored, "new_value")
             return
         end
         local from = back and firstNames(reach, value) or {}
@@ -438,6 +503,7 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
                 to = to,
                 holder = T.tostring(holder),
                 value = T.tostring(value),
+                direct = value.tag == "nominal",
                 field = stored.at.name and stored.at.name.text or "[]"
             }
         elseif open or back or leadsAnywhere(reach, value) then
@@ -458,6 +524,15 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
 
             return
         elseif stored.private then
+            -- Nothing leads to the holder, so what the value leads to doesn't matter.
+            for _, holder in ipairs(choices(stored.holder.inferredType)) do
+                for _, each in ipairs(values) do
+                    if mayClose(holder, each) then
+                        settle(stored, "new_holder")
+                    end
+                end
+            end
+
             return
         end
         unsure = false
@@ -481,6 +556,7 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
         end
         if unsure then
             facts.unknown += 1
+            settle(stored, "checked")
         end
     end
 
@@ -633,42 +709,134 @@ local function wayBack(known: Families, link: Link): {string}
     return out
 end
 
---- The links among `all`, the facts of a program's modules, that no bounded owner fits:
---- for each module, those in it.
-export function refused(all: {Facts}): {{Refusal}}
-    local known = families(all)
-    local drops: {[string]: Drop} = {}
-    local dropIn: {[string]: integer} = {}
+-- The first place that lets go of a member of each family, and the module it is in.
+local record Dropped
+    at: {[string]: Drop}
+    module: {[string]: integer}
+end
+
+local function droppedIn(known: Families, all: {Facts}): Dropped
+    const out = Dropped(at = {}, module = {})
     for index, facts in ipairs(all) do
         for _, drop in ipairs(facts.drops) do
             for family in pairs(closed(known, drop.from, drop.to)) do
-                if drops[family] == nil then
-                    drops[family] = drop
-                    dropIn[family] = index
+                if out.at[family] == nil then
+                    out.at[family] = drop
+                    out.module[family] = index
                 end
             end
         end
     end
+
+    return out
+end
+
+-- The least of the families `link` closes a cycle in that lose members one at a time,
+-- or else of those that don't.
+local function familyOf(known: Families, dropped: Dropped, link: Link): string?
+    local place: string? = nil
+    for family in pairs(closed(known, link.from, link.to)) do
+        const loses = dropped.at[family] ~= nil
+        const before = place ~= nil and dropped.at[place] ~= nil
+        if place == nil or loses and not before or loses == before and family < place then
+            place = family
+        end
+    end
+
+    return place
+end
+
+--- What the program whose modules did `all` says of each store. A store that isn't here
+--- has types that don't lead back to its holder.
+export function verdicts(all: {Facts}): Verdicts
+    const known = families(all)
+    const dropped = droppedIn(known, all)
+    const kept = lasting(all)
+    const out: Verdicts = {stores = {}, groups = {}, lasting = {}}
+    for name, lasts in pairs(kept) do
+        if lasts then
+            out.lasting[#out.lasting + 1] = name
+        end
+    end
+    table.sort(out.lasting)
+
+    local function judged(link: Link): Verdict
+        const family = familyOf(known, dropped, link)
+        if family ~= nil then
+            return {at = link.at, reason = dropped.at[family] ~= nil and "refused" or "common_owner", by = family}
+        end
+        -- A list of objects that last is claimed itself.
+        const value = link.direct and recordOf(assert(link.from[1])) or ""
+        if not kept[value] then
+            return {at = link.at, reason = "types_apart", by = ""}
+        end
+
+        return {at = link.at, reason = "lasting", by = value}
+    end
+
+    for index, facts in ipairs(all) do
+        const found: {Verdict} = {}
+        const placeAt: {[integer]: integer} = {}
+
+        -- One store has one verdict, the most severe of its values'.
+        local function add(verdict: Verdict): nil
+            const place = placeAt[verdict.at.offset]
+            if place == nil then
+                found[#found + 1] = verdict
+                placeAt[verdict.at.offset] = #found
+            elseif SEVERITY[verdict.reason] as integer > SEVERITY[(found[place] as Verdict).reason] as integer then
+                found[place] = verdict
+            end
+        end
+
+        for _, link in ipairs(facts.links) do
+            add(judged(link))
+        end
+        for _, each in ipairs(facts.settled) do
+            add({at = each.at, reason = each.reason, by = ""})
+        end
+        table.sort(found, |a: Verdict, b: Verdict| -> a.at.offset < b.at.offset)
+        out.stores[index] = found
+        for _, verdict in ipairs(found) do
+            if verdict.reason == "common_owner" then
+                out.groups[verdict.by] = {}
+            end
+        end
+    end
+    for name, family in pairs(known.of) do
+        const group = out.groups[family]
+        if group ~= nil then
+            group[#group + 1] = name
+        end
+    end
+    for _, group in pairs(out.groups) do
+        table.sort(group)
+    end
+
+    return out
+end
+
+--- The links among `all`, the facts of a program's modules, that no bounded owner fits:
+--- for each module, those in it.
+export function refused(all: {Facts}): {{Refusal}}
+    local known = families(all)
+    const dropped = droppedIn(known, all)
     local out: {{Refusal}} = {}
     for index, facts in ipairs(all) do
         local found: {Refusal} = {}
         for _, link in ipairs(facts.links) do
             -- One store is one refusal, however many types its value may have.
             local last = found[#found]
-            local place: string? = nil
-            for family in pairs(closed(known, link.from, link.to)) do
-                if drops[family] ~= nil and (place == nil or family < place) then
-                    place = family
-                end
-            end
-            if place ~= nil and (last == nil or last.link.at.offset ~= link.at.offset) then
+            local place = familyOf(known, dropped, link)
+            local drop = place ~= nil and dropped.at[place] or nil
+            if drop ~= nil and (last == nil or last.link.at.offset ~= link.at.offset) then
                 found[
                     #found + 1
                 ] = {
                     link = link,
                     back = wayBack(known, link),
-                    drop = assert(drops[place]),
-                    dropIn = assert(dropIn[place])
+                    drop = drop,
+                    dropIn = assert(dropped.module[place as string])
                 }
             end
         end

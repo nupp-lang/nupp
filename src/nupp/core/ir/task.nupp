@@ -1,0 +1,246 @@
+--[[
+What a running task of the typed IR's interpreter is: a program, and a stack of frames.
+
+A frame is one call of a function. It holds the function's values by number and the
+operation it is at. A call leaves the frame at the call's operation, which says where the
+results go and which edge an error takes, so nothing of a call is on the host's own stack
+and a task can be kept, looked at or dropped between any two operations.
+]]
+local graphs = require("nupp.core.ir.graph")
+local objects = require("nupp.core.ir.objects")
+local units = require("nupp.core.ir.unit")
+
+--- A function of the host: it is given what the call passes and gives what the call
+--- takes. It raises what the call raises, as a value of the interpreter or the text of
+--- an error.
+export type HostFunction = function(task: any, arguments: {any}): {any}
+
+--- A unit ready to run.
+export record Program
+    unit: units.Unit
+    functions: {[string]: graphs.Graph}
+    host: {[string]: HostFunction}
+
+    --- The function that is a member of a type, by the type and then the member.
+    methods: {[integer]: {[string]: string}}
+
+    shapes: {[integer]: objects.Shape}
+
+    --- The module's variables by field ID.
+    variables: {[integer]: any}
+
+    heap: objects.Heap
+
+    --- The metatable of strings, or nil.
+    strings: objects.Object?
+end
+
+--- A call of a function.
+export record Frame
+    graph: graphs.Graph
+    values: {[integer]: any}
+
+    --- The operation to run next, or the call it waits for.
+    at: integer
+
+    --- The closure it is a call of.
+    closure: objects.Object?
+
+    --- The object it is the drop of, and what `Task.floor` was before.
+    drops: objects.Object?
+
+    floor: integer
+
+    --- The pack it was passed, for a call of a dynamic value, whose results are a pack
+    --- too.
+    pack: objects.Object?
+
+    --- What the caller takes of the pack it gives, or nil for all of it: `first` for
+    --- the first value, `truth` for whether that is true, or `none`.
+    takes: string?
+
+    --- The error it is given to handle, for a call of a handler.
+    handles: objects.Raised?
+
+    --- The error it was given last and still has, which one from a drop is added to.
+    raised: objects.Raised?
+end
+
+export record Task
+    program: Program
+    frames: {Frame}
+
+    --- `ready`, `yielded`, `waiting`, `paused`, `done`, `failed`, `dropped`, or
+    --- `exhausted` where its budget is.
+    status: string
+
+    --- What it gave: its results, what it yields or waits for, or its error.
+    gives: {any}
+
+    --- The operations it can still begin, or less than 0 for no limit. It stops at the
+    --- same operation every time, which a program run while compiling needs.
+    budget: integer
+
+    cancelled: boolean
+
+    --- Whether it stops at its next safe point.
+    pausing: boolean
+
+    --- How much of `Heap.ending` an outer drop left to be ended after it.
+    floor: integer
+
+    --- The errors of drops and of cleanup that had none to be added to.
+    lost: {string}
+end
+
+--- The first operand of operation `at` is number 0.
+export function operand(f: Frame, at: integer, index: integer): any
+    local g = f.graph
+    local value = f.values[g.operands[g.operandStarts[at] + index]]
+    if value == nil then
+        objects.refuse(("%s: operation %d reads a value that isn't there"):format(g.name, at))
+    end
+
+    return value
+end
+
+--- Every operand of operation `at` from `first` on.
+export function operandsFrom(f: Frame, at: integer, first: integer): {any}
+    local out: {any} = {}
+    for index = first, f.graph.operandCounts[at] - 1 do
+        out[#out + 1] = operand(f, at, index)
+    end
+
+    return out
+end
+
+--- Gives operation `at` its result number `index`, from 0.
+export function give(f: Frame, at: integer, index: integer, value: any): nil
+    local g = f.graph
+    f.values[g.defined[g.resultStarts[at] + index]] = value
+end
+
+--- The shape of type `number`.
+export function shapeOf(program: Program, number: integer): objects.Shape
+    local known = program.shapes[number]
+    if known ~= nil then
+        return known as objects.Shape
+    end
+    local row = program.unit.types.rows[number]
+    local ids: {integer}, owned: {integer} = {}, {}
+    for _, field in ipairs(row.fields) do
+        ids[#ids + 1] = field.id
+        if field.holds == "own" then
+            owned[#owned + 1] = field.id
+        end
+    end
+    local elements: graphs.Holding = row.holds
+    if row.kind == "pack" or row.kind == "function" then
+        elements = "own"
+    elseif row.kind ~= "list" and row.kind ~= "cell" then
+        elements = "plain"
+    end
+    local shape = objects.Shape(
+        type = number,
+        kind = row.kind,
+        ids = ids,
+        owned = owned,
+        elements = elements,
+        drop = (program.methods[number] or {})[units.DROP]
+    )
+    program.shapes[number] = shape
+
+    return shape
+end
+
+--- The number of the type of kind `kind` that is made of nothing.
+export function typeNamed(program: Program, kind: string): integer
+    return graphs.typeOf(program.unit.types, kind)
+end
+
+--- `value`, of type `number`, as a dynamic value. An optional is what is in it.
+export function dynamicOf(program: Program, number: integer, value: any): any
+    local row = program.unit.types.rows[number]
+    if row.kind == "any" then
+        return value
+    elseif row.kind == "nil" or value is objects.Dynamic then
+        return row.kind == "nil" and objects.NIL or value
+    elseif row.kind == "optional" then
+        if value is objects.Some then
+            return dynamicOf(program, row.of[1], value.value)
+        end
+
+        return objects.NIL
+    end
+
+    return objects.Dynamic(type = number, value = value)
+end
+
+--- What `held` holds as a value of type `number`, or nil where it holds another type.
+export function heldAs(program: Program, number: integer, held: any): any
+    local row = program.unit.types.rows[number]
+    if row.kind == "any" then
+        return held
+    elseif row.kind == "optional" then
+        if not (held is objects.Dynamic) then
+            return objects.NIL
+        end
+        local value = heldAs(program, row.of[1], held)
+
+        return value ~= nil and objects.Some(value = value) or nil
+    elseif held is objects.Dynamic then
+        if held.type == number then
+            return held.value
+        end
+
+        return nil
+    end
+
+    return row.kind == "nil" and objects.NIL or nil
+end
+
+--- A dynamic value of the type of kind `kind`, which is made of nothing.
+export function valueOf(program: Program, kind: string, value: any): any
+    return objects.Dynamic(type = typeNamed(program, kind), value = value)
+end
+
+--- A dynamic value of `text`.
+export function textOf(program: Program, text: string): any
+    return valueOf(program, "string", text)
+end
+
+--- A dynamic value of the function `name`, without captures.
+export function functionOf(program: Program, name: string): any
+    return valueOf(program, "function", objects.Code(name = name))
+end
+
+--- A pack of `values`.
+export function packOf(program: Program, values: {any}): objects.Object
+    local pack = objects.make(program.heap, shapeOf(program, typeNamed(program, "pack")), nil)
+    for index, value in ipairs(values) do
+        pack.fields[index - 1] = value
+    end
+    pack.count = #values
+
+    return pack
+end
+
+--- The text of an error, with what drops added to it.
+export function describe(program: Program, raised: objects.Raised): string
+    local value = raised.value
+    local text = "nil"
+    if value is objects.Dynamic then
+        local kind = program.unit.types.rows[value.type].kind
+        local held = value.value
+        text = (kind == "string" or type(held) == "number" or type(held) == "boolean") and tostring(held)
+            or "a " .. kind
+    end
+    if raised.place ~= "" then
+        text = raised.place .. ": " .. text
+    end
+    for _, note in ipairs(raised.notes) do
+        text ..= "\n" .. note
+    end
+
+    return text
+end

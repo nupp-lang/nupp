@@ -32,6 +32,14 @@ export const COUNT = 24
 --- Where after its header a list has how many elements there is room for.
 export const ROOM = 32
 
+--- Where after its header the object of a function has its code's address, and then
+--- what it captures.
+export const ENTRY = 32
+
+export const CAPTURES = 40
+
+const WORD_BYTES = state.WORD_BITS // state.BYTE_BITS
+
 --- A part of a value: its machine kind, where it is from the value's start, its bits in
 --- memory, and whether those are read with a sign.
 local type Part = {
@@ -107,6 +115,7 @@ local function flatten(w: Walk, number: integer, holds: Holding): nil
         end
         w.offset = align(w.offset, whole)
     elseif kind == "optional" and marked(w.types.rows[row.of[1]].kind) then
+        w.offset = align(w.offset, alignmentOf(w.types, row.of[1]))
         put(w, ir.I8, state.BYTE_BITS, false)
         flatten(w, row.of[1], holds)
     elseif kind == "optional" then
@@ -131,9 +140,13 @@ local function walk(types: Types, number: integer, holds: Holding, from: integer
 end
 
 alignmentOf = function(types: Types, number: integer): integer
+    local row = types.rows[number]
+    if row.kind ~= "struct" then
+        return walk(types, number, "plain", 0).align
+    end
     local most: integer = 1
-    for _, field in ipairs(types.rows[number].fields) do
-        most = math.max(most, walk(types, field.type, "plain", 0).align)
+    for _, field in ipairs(row.fields) do
+        most = math.max(most, alignmentOf(types, field.type))
     end
 
     return most
@@ -193,32 +206,62 @@ export function partsOfField(l: Lowering, number: integer, id: integer): (intege
     error(("typed IR: %s has no field %d"):format(l.types.rows[number].name, id), 0)
 end
 
---- What the runtime is to know of an object of type `number`, a record or a list.
+-- Adds to `made` what a value of type `number` at its end lets go of.
+local function extend(made: Table, types: Types, number: integer, holds: Holding): nil
+    local w = walk(types, number, holds, made.size)
+    for _, each in ipairs(w.claimed) do
+        local into = each.dynamic and made.dynamic or made.references
+        into[#into + 1] = w.parts[each.part].offset
+    end
+    for _, part in ipairs(w.weak) do
+        made.weak[#made.weak + 1] = w.parts[part].offset
+    end
+    made.size = w.offset
+end
+
+local function emptyTable(size: integer): Table
+    return {size = size, stride = 0, references = {}, weak = {}, dynamic = {}}
+end
+
+--- What the runtime is to know of an object of type `number`: a record, a cell or a
+--- list.
 export function tableOf(types: Types, number: integer): Table
     local row = types.rows[number]
-    local made: Table = {size = HEADER, stride = 0, references = {}, weak = {}, dynamic = {}}
-
-    local function note(w: Walk): nil
-        for _, each in ipairs(w.claimed) do
-            local into = each.dynamic and made.dynamic or made.references
-            into[#into + 1] = w.parts[each.part].offset
-        end
-        for _, part in ipairs(w.weak) do
-            made.weak[#made.weak + 1] = w.parts[part].offset
-        end
-    end
-
     if row.kind == "list" then
-        made.size, made.stride = ROOM + state.WORD_BITS // state.BYTE_BITS, strideOf(types, row.of[1])
-        note(walk(types, row.of[1], row.holds, 0))
+        local made = emptyTable(0)
+        extend(made, types, row.of[1], row.holds)
+        made.size, made.stride = ROOM + WORD_BYTES, strideOf(types, row.of[1])
         return made
     end
-    for _, field in ipairs(row.fields) do
-        local w = walk(types, field.type, field.holds, made.size)
-        note(w)
-        made.size = w.offset
+    local made = emptyTable(HEADER)
+    if row.kind == "cell" then
+        extend(made, types, row.of[1], row.holds)
     end
-    made.size = align(made.size, state.WORD_BITS // state.BYTE_BITS)
+    for _, field in ipairs(row.fields) do
+        extend(made, types, field.type, field.holds)
+    end
+    made.size = align(made.size, WORD_BYTES)
 
     return made
+end
+
+--- The same of a function's object with captures of types `captures`.
+export function closureTable(types: Types, captures: {integer}): Table
+    local made = emptyTable(CAPTURES)
+    for _, number in ipairs(captures) do
+        extend(made, types, number, "own")
+    end
+    made.size = align(made.size, WORD_BYTES)
+
+    return made
+end
+
+--- Where capture `index` of those is in the object.
+export function captureAt(types: Types, captures: {integer}, index: integer): integer
+    local offset: integer = CAPTURES
+    for before = 1, index - 1 do
+        offset = walk(types, captures[before], "own", offset).offset
+    end
+
+    return align(offset, alignmentOf(types, captures[index]))
 end

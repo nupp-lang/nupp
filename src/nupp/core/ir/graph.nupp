@@ -118,6 +118,10 @@ export type Graph = {
     origins: {integer},
     loaned: {boolean},
 
+    --- For a parameter that is an unfinished object: which of its fields are filled, by
+    --- ID from the least.
+    filled: {[integer]: {integer}},
+
     -- Blocks: the run of parameters and the run of operations.
     parameterStarts: {integer},
     parameterCounts: {integer},
@@ -166,7 +170,10 @@ export type Defined = {
     type: integer,
     mode: integer,
     origin: integer,
-    loaned: boolean
+    loaned: boolean,
+
+    --- For a block's parameter: the fields an unfinished object has.
+    filled: {integer}?
 }
 
 const PLAIN_KINDS: {
@@ -236,6 +243,33 @@ export function plain(all: Types, number: integer): boolean
     return true
 end
 
+-- The plain scalars a dynamic value holds in its own bits, whatever they are.
+const UNBOXED: {
+    [string]: boolean
+} = {
+    ["nil"] = true,
+    bool = true,
+    i8 = true,
+    i16 = true,
+    i32 = true,
+    u8 = true,
+    u16 = true,
+    u32 = true,
+    f32 = true,
+    f64 = true
+}
+
+--- Whether a value of type `number` can need a box to be a dynamic one, as a wide
+--- integer and a struct can. Something has to own the box.
+export function boxed(all: Types, number: integer): boolean
+    local row = all.rows[number]
+    if row.kind == "optional" then
+        return boxed(all, row.of[1])
+    end
+
+    return row.kind == "struct" or plain(all, number) and not UNBOXED[row.kind]
+end
+
 --- A graph for a function called `name`, with no blocks.
 export function new(name: string, signature: Signature): Graph
     return {
@@ -245,6 +279,7 @@ export function new(name: string, signature: Signature): Graph
         modes = {},
         origins = {},
         loaned = {},
+        filled = {},
         parameterStarts = {},
         parameterCounts = {},
         firsts = {},
@@ -295,8 +330,12 @@ export function block(g: Graph, parameters: {Defined}): (integer, {integer})
             type = each.type,
             mode = each.mode,
             origin = each.origin > 0 and base + each.origin or each.origin,
-            loaned = each.loaned
+            loaned = each.loaned,
+            filled = nil
         })
+        if each.filled ~= nil then
+            g.filled[ids[index]] = each.filled as {integer}
+        end
     end
     local number = #g.firsts + 1
     g.parameterStarts[number], g.parameterCounts[number] = append(g.defined, ids), #ids

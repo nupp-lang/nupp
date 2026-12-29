@@ -1,0 +1,589 @@
+-- What Nupp's backend makes of function values, the unit's constants, module variables,
+-- dynamic values and packs in the portable typed IR (nupp.core.lowering.own.typed).
+const continuations = require("nupp.core.lowering.own.typed.continuations")
+const dynamic = require("nupp.core.lowering.own.typed.dynamic")
+const functions = require("nupp.core.lowering.own.typed.functions")
+const graph = require("nupp.core.ir.graph")
+const lowering = require("nupp.core.lowering.own.typed")
+const oracle = require("nupp.compiler.backend.oracle")
+const shapes = require("nupp.core.lowering.own.typed.shapes")
+const state = require("nupp.core.lowering.own.typed.state")
+const unit = require("nupp.core.lowering.own.typed.unit")
+const {type Graph} = require("nupp.core.ir.graph")
+const {
+    begin,
+    claims,
+    each,
+    emit,
+    get,
+    letGo,
+    living,
+    NIL_WORD,
+    object,
+    raising,
+    ref,
+    set,
+    takes,
+    type Heap
+} = require("nupp.core.lowering.own.typed.trialheap")
+const {
+    captured,
+    CONSTANTS,
+    constants,
+    CONTEXT,
+    FUEL,
+    LAYOUT,
+    number,
+    own,
+    plain,
+    reason,
+    VARIABLES,
+    world,
+    type Answer
+} = require("nupp.core.lowering.own.typed.trial")
+
+local test = require("assert")
+
+local M = {}
+
+const OBJECT = 0x7ffd000000000000
+const TRUE = 0x7ffb000000000000
+const FALSE = 0x7ffa000000000000
+
+-- Gives the run's context its constants: each word is the constant's place from 1, or
+-- for one of `held`, what that says.
+local function fill(h: Heap, held: {[string]: integer}): nil
+    set(h, CONTEXT + LAYOUT.constants, 8, CONSTANTS)
+    for index, name in ipairs(constants) do
+        set(h, CONSTANTS + (index - 1) * 8, 8, held[name] or index)
+    end
+end
+
+-- A function value of a number, a shared variable and a text, and a call of it.
+function M.aFunctionValueHasItsCaptures(): nil
+    local k = world()
+    local i16, text, callable = number(k, "i16"), number(k, "string"), graph.typeOf(k.all, "function")
+    local maybe = graph.typeOf(k.all, "optional", {text})
+    local cell = graph.typeOf(k.all, "cell", {maybe}, "own")
+    captured["tests.inner"] = {i16, cell, text}
+    local g, p = begin(
+        "outer",
+        {takes(i16, graph.PLAIN), takes(maybe, graph.OWN), takes(text, graph.OWN)},
+        {takes(callable, graph.OWN)},
+        true
+    )
+    local shared = emit(g, "cell", maybe, {p[2]}, {own(cell)}, {owner = "shared"}, {{to = 2, passes = {p[3]}}})
+    local made = emit(
+        g,
+        "closure",
+        0,
+        {p[1], shared, p[3]},
+        {own(callable)},
+        {
+            name = "tests.inner",
+            owner = "shared",
+            signature = {
+                parameters = {takes(i16, graph.PLAIN), takes(cell, graph.OWN), takes(text, graph.OWN)},
+                results = {},
+                fails = false,
+                suspends = false,
+                frees = false
+            }
+        },
+        {{to = 3, passes = {}}}
+    )
+    emit(g, "return", 0, {made}, {})
+    raising(k, g, {text})
+    raising(k, g)
+
+    -- Puts what it is given in the variable, and gives the number, the text and itself.
+    local inner, q = begin(
+        "tests.inner",
+        {takes(maybe, graph.OWN)},
+        {takes(i16, graph.PLAIN), takes(text, graph.OWN), takes(callable, graph.OWN)},
+        false
+    )
+    local count = emit(inner, "capture", i16, {}, {plain(i16)}, {field = 1})
+    local variable = emit(inner, "capture", cell, {}, {ref(cell, 0)}, {field = 2})
+    local name = emit(inner, "capture", text, {}, {ref(text, 0)}, {field = 3})
+    local itself = emit(inner, "capture", callable, {}, {ref(callable, 0)}, {field = 0})
+    emit(inner, "replace", maybe, {variable, q[1]}, {}, {path = {}})
+    local named = emit(inner, "claim", text, {name}, {own(text)})
+    local kept = emit(inner, "claim", callable, {itself}, {own(callable)})
+    emit(inner, "return", 0, {count, named, kept}, {})
+
+    local values: {integer} = {}
+    each(k, g, function(h: Heap, call: function({integer}): Answer): nil
+        fill(h, {})
+        local first, name_ = object(h, text), object(h, text)
+        local value = call({-7, first, name_}).values[1]
+        test.eq(living(h), 4)
+        test.eq(get(h, value + shapes.CAPTURES, 2), 65536 - 7)
+        test.eq(get(h, value + shapes.CAPTURES + 16, 8), name_)
+        test.eq(get(h, get(h, value + shapes.CAPTURES + 8, 8) + shapes.HEADER, 8), first)
+        letGo(h, value)
+        test.eq(living(h), 0)
+        h.full = true
+        test.eq(reason(call({-7, object(h, text), object(h, text)})), state.REASONS.memory)
+        test.eq(living(h), 0)
+    end)
+    each(k, inner, function(h: Heap, call: function({integer}): Answer): nil
+        local variable_, name_, new = object(h, cell), object(h, text), object(h, text)
+        local old = object(h, text)
+        set(h, variable_ + shapes.HEADER, 8, old)
+        local value = object(h, callable)
+        set(h, value + shapes.CAPTURES, 2, 9)
+        set(h, value + shapes.CAPTURES + 8, 8, variable_)
+        set(h, value + shapes.CAPTURES + 16, 8, name_)
+        values = call({new, value}).values
+        test.eq(values[1], 9)
+        test.eq(values[2], name_)
+        test.eq(values[3], value)
+        test.eq(claims(h, name_), 2)
+        test.eq(claims(h, value), 2)
+        test.eq(h.gone[old], true)
+        test.eq(get(h, variable_ + shapes.HEADER, 8), new)
+    end)
+end
+
+-- A call of a function value, and one of a method, which are told apart by what they
+-- pass.
+function M.aCallFindsItsCode(): nil
+    local k = world()
+    local i64, callable = number(k, "i64"), graph.typeOf(k.all, "function")
+    local shape = graph.intern(k.all, {
+        kind = "record",
+        name = "tests.Shape",
+        of = {},
+        lanes = 0,
+        holds = "plain",
+        fields = {}
+    })
+    local does = {
+        parameters = {takes(i64, graph.PLAIN)},
+        results = {takes(i64, graph.PLAIN)},
+        fails = true,
+        suspends = false,
+        frees = false
+    }
+    local g, p = begin(
+        "calls",
+        {takes(callable, graph.REF), takes(shape, graph.REF), takes(i64, graph.PLAIN)},
+        {takes(i64, graph.PLAIN), takes(i64, graph.PLAIN)},
+        true
+    )
+    local a = emit(g, "call.value", 0, {p[1], p[3]}, {plain(i64)}, {signature = does}, {{to = 2, passes = {}}})
+    local b = emit(g, "call.interface", 0, {p[2], a}, {plain(i64)}, {signature = does, name = "tests.Area.area"}, {
+        {to = 2, passes = {}}
+    })
+    emit(g, "return", 0, {a, b}, {})
+    raising(k, g)
+    local value: integer, receiver: integer = 0, 0
+    each(
+        k,
+        g,
+        function(h: Heap, call: function({integer}): Answer): nil
+            fill(h, {["method tests.Area.area"] = 31})
+            value, receiver = object(h, callable), object(h, shape)
+            set(h, value + shapes.ENTRY, 8, 5000)
+            local made = call({value, receiver, 6}).values
+            test.eq(made[1], 60)
+            test.eq(made[2], 61)
+            test.eq(call({value, receiver, 1}).failed, 77)
+        end,
+        {
+            ["at 5000"] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+                test.eq(#arguments, 2)
+                test.eq(arguments[2], value)
+
+                return arguments[1] * 10, arguments[1] == 1 and 77 or 0
+            end,
+            [functions.METHOD] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+                test.eq(arguments[1], receiver)
+                test.eq(arguments[2], 31)
+
+                return 6000, 0
+            end,
+            ["at 6000"] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+                test.eq(#arguments, 2)
+                test.eq(arguments[1], receiver)
+
+                return arguments[2] + 1, 0
+            end
+        }
+    )
+end
+
+function M.constantsAndVariablesAreTheUnits(): nil
+    local k = world()
+    local i64, text = number(k, "i64"), number(k, "string")
+    local g, p = begin(
+        "module",
+        {takes(text, graph.OWN)},
+        {takes(text, graph.OWN), takes(i64, graph.PLAIN), takes(i64, graph.PLAIN)},
+        false
+    )
+    local hello = emit(g, "const.string", 0, {}, {ref(text, 0)}, {constant = "hello"})
+    local length = emit(g, "length", text, {hello}, {plain(i64)})
+    local old = emit(g, "module.load", text, {}, {ref(text, 0, true)}, {field = 3})
+    local kept = emit(g, "claim", text, {old}, {own(text)})
+    emit(g, "module.replace", text, {p[1]}, {}, {field = 3})
+    local type_ = emit(g, "const.type", 0, {}, {plain(i64)}, {type = text})
+    emit(g, "return", 0, {kept, length, type_}, {})
+    each(k, g, function(h: Heap, call: function({integer}): Answer): nil
+        local hello_, held, new = object(h, text), object(h, text), object(h, text)
+        set(h, hello_ + shapes.COUNT, 8, 5)
+        fill(h, {["string hello"] = hello_, ["module "] = VARIABLES, [("type %d"):format(text)] = 77})
+        set(h, VARIABLES + 32, 8, held)
+        local made = call({new}).values
+        test.eq(made[1], held)
+        test.eq(made[2], 5)
+        test.eq(made[3], 77)
+        test.eq(claims(h, held), 1)
+        test.eq(get(h, VARIABLES + 32, 8), new)
+    end)
+end
+
+-- A value goes into a dynamic one and comes out, and only as what it is.
+function M.aDynamicValueKeepsWhatItHolds(): nil
+    local k = world()
+    local any_, bool = graph.typeOf(k.all, "any"), number(k, "bool")
+    local text = number(k, "string")
+    local maybe = graph.typeOf(k.all, "optional", {text})
+
+    -- Gives the word of a `type_`, whether it is one of `other`, whether it is truthy
+    -- and what comes out as a `type_`.
+    local function through(type_: integer, other: integer): Graph
+        local owned = not graph.plain(k.all, type_)
+        local g, p = begin(
+            "through",
+            {takes(type_, owned and graph.OWN or graph.PLAIN)},
+            {
+                takes(any_, graph.OWN),
+                takes(bool, graph.PLAIN),
+                takes(bool, graph.PLAIN),
+                takes(type_, owned and graph.OWN or graph.PLAIN)
+            },
+            true
+        )
+        local word = emit(g, "any.of", type_, {p[1]}, {own(any_)}, {owner = "unique"})
+        local again = emit(g, "claim", any_, {word}, {own(any_)})
+        local is = emit(g, "any.is", any_, {word}, {plain(bool)}, {type = other})
+        local truthy = emit(g, "any.truthy", 0, {word}, {plain(bool)})
+        local out = emit(g, "any.to", type_, {again}, {owned and own(type_) or plain(type_)}, nil, {
+            {to = 2, passes = {word, again}}
+        })
+        emit(g, "return", 0, {word, is, truthy, out}, {})
+        raising(k, g, {any_, any_})
+
+        return g
+    end
+
+    local function holds(h: Heap, word: integer, type_: integer): boolean
+        if word == NIL_WORD then
+            return k.all.rows[type_].kind == "optional"
+        elseif word >> 48 ~= 0x7ffd then
+            return false
+        end
+
+        return h.of[word & 0xffffffffffff] == text
+    end
+
+    local heap: Heap? = nil
+    local more = {
+        [dynamic.IS] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            return holds(heap as Heap, arguments[1], arguments[2]) and 1 or 0, 0
+        end,
+        [dynamic.BOX] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            return arguments[1] + 1000 * arguments[2], 0
+        end,
+        [dynamic.UNBOX] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            return arguments[1] - 1000 * number(k, "i64"), 0
+        end
+    }
+
+    local function run(type_: integer, other: integer, body: function(Heap, function({integer}): Answer): nil): nil
+        each(
+            k,
+            through(type_, other),
+            function(h: Heap, call: function({integer}): Answer): nil
+                heap = h
+                body(h, call)
+            end,
+            more
+        )
+    end
+
+    local f64 = number(k, "f64")
+    local one = oracle.encode(1.5, 6)
+    run(f64, f64, function(_: Heap, call: function({integer}): Answer): nil
+        test.eq(table.concat(call({one}).values, " "), ("%d 1 1 %d"):format(one, one))
+        -- Any float that isn't a number has one word, which is no tag.
+        for _, bits in ipairs({0x7ffd000000000010, -1, 0x7ff0000000000001}) do
+            local made = call({bits}).values
+            test.eq(made[1], 0x7ff8000000000000)
+            test.eq(made[2], 1)
+        end
+        local least = oracle.encode(-1.0 / 0.0, 6)
+        test.eq(call({least}).values[1], least)
+        test.eq(call({least}).values[2], 1)
+    end)
+    run(bool, f64, function(_: Heap, call: function({integer}): Answer): nil
+        test.eq(table.concat(call({1}).values, " "), ("%d 0 1 1"):format(TRUE))
+        test.eq(table.concat(call({0}).values, " "), ("%d 0 0 0"):format(FALSE))
+    end)
+    run(text, bool, function(h: Heap, call: function({integer}): Answer): nil
+        local held = object(h, text)
+        test.eq(table.concat(call({held}).values, " "), ("%d 0 1 %d"):format(OBJECT | held, held))
+        test.eq(claims(h, held), 2)
+    end)
+    run(maybe, text, function(h: Heap, call: function({integer}): Answer): nil
+        local held = object(h, text)
+        test.eq(table.concat(call({held}).values, " "), ("%d 1 1 %d"):format(OBJECT | held, held))
+        test.eq(table.concat(call({0}).values, " "), ("%d 0 0 0"):format(NIL_WORD))
+    end)
+    -- A small number is in the word with its type, so another type's isn't it.
+    local i32, u8 = number(k, "i32"), number(k, "u8")
+    run(i32, i32, function(_: Heap, call: function({integer}): Answer): nil
+        test.eq(table.concat(call({-5}).values, " "), ("%d 1 1 -5"):format(0x7ffe0005fffffffb))
+    end)
+    run(u8, i32, function(_: Heap, call: function({integer}): Answer): nil
+        test.eq(table.concat(call({200}).values, " "), ("%d 0 1 200"):format(0x7ffe0002000000c8))
+    end)
+    run(graph.typeOf(k.all, "optional", {i32}), i32, function(_: Heap, call: function({integer}): Answer): nil
+        test.eq(table.concat(call({1, 7}).values, " "), ("%d 1 1 1 7"):format(0x7ffe000500000007))
+        local none = call({0, 7}).values
+        test.eq(table.concat({none[1], none[2], none[3], none[4]}, " "), ("%d 0 0 0"):format(NIL_WORD))
+    end)
+
+    local g, p = begin("only", {takes(any_, graph.OWN)}, {takes(bool, graph.PLAIN)}, true)
+    local out = emit(g, "any.to", bool, {p[1]}, {plain(bool)}, nil, {{to = 2, passes = {p[1]}}})
+    emit(g, "return", 0, {out}, {})
+    raising(k, g, {any_})
+    each(k, g, function(h: Heap, call: function({integer}): Answer): nil
+        test.eq(call({TRUE}).values[1], 1)
+        test.eq(call({FALSE}).values[1], 0)
+        local held = object(h, text)
+        for _, word in ipairs({NIL_WORD, one, 0, OBJECT | held}) do
+            test.eq(reason(call({word})), state.REASONS.type)
+        end
+        test.eq(living(h), 0)
+    end)
+end
+
+function M.aPackIsARunOfValues(): nil
+    local k = world()
+    local any_, pack, i64 = graph.typeOf(k.all, "any"), graph.typeOf(k.all, "pack"), number(k, "i64")
+    local g, p = begin(
+        "pack",
+        {takes(any_, graph.OWN), takes(any_, graph.OWN), takes(i64, graph.PLAIN)},
+        {takes(i64, graph.PLAIN), takes(any_, graph.OWN), takes(pack, graph.OWN)},
+        false
+    )
+    local made = emit(g, "pack.make", 0, {p[1], p[2]}, {own(pack)}, {owner = "shared"})
+    local count = emit(g, "pack.count", 0, {made}, {plain(i64)})
+    local value = emit(g, "pack.get", 0, {made, p[3]}, {ref(any_, made)})
+    local kept = emit(g, "claim", any_, {value}, {own(any_)})
+    emit(g, "return", 0, {count, kept, made}, {})
+    local heap: Heap? = nil
+    each(
+        k,
+        g,
+        function(h: Heap, call: function({integer}): Answer): nil
+            heap = h
+            for index, expected in ipairs({11, 22, NIL_WORD, NIL_WORD}) do
+                local values = call({11, 22, index == 4 and -1 or index - 1}).values
+                test.eq(values[1], 2)
+                test.eq(values[2], expected)
+            end
+        end,
+        {
+            [dynamic.PACK] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+                local h = heap as Heap
+                local made_ = object(h, pack)
+                set(h, made_ + shapes.COUNT, 8, arguments[1])
+                set(h, made_ + shapes.ELEMENTS, 8, 9000)
+
+                return made_, 0
+            end
+        }
+    )
+end
+
+-- A function value that waits keeps itself first, and reads its captures again after.
+function M.aFunctionValueGoesOnWithItsCaptures(): nil
+    local k = world()
+    local i64 = number(k, "i64")
+    captured["tests.waits"] = {i64}
+    local does = {
+        parameters = {takes(i64, graph.PLAIN)},
+        results = {takes(i64, graph.PLAIN)},
+        fails = true,
+        suspends = true,
+        frees = true
+    }
+    local g = graph.new("tests.waits", does)
+    local _, p = graph.block(g, {plain(i64)})
+    local two = emit(g, "const", i64, {}, {plain(i64)}, {constant = 2})
+    emit(g, "poll", 0, {}, {}, {point = 1}, {{to = 2, passes = {}}, {to = 3, passes = {}}})
+    local held = emit(g, "capture", i64, {}, {plain(i64)}, {field = 1})
+    local sum = emit(g, "mul.wrapping", i64, {held, p[1]}, {plain(i64)})
+    emit(g, "jump", 0, {}, {}, nil, {{to = 4, passes = {sum, two}}})
+    raising(k, g)
+    graph.block(g, {})
+    emit(g, "dropped", 0, {}, {})
+    -- Another block that reads the capture.
+    local _, q = graph.block(g, {plain(i64), plain(i64)})
+    local more = emit(g, "capture", i64, {}, {plain(i64)}, {field = 1})
+    local both = emit(g, "add.wrapping", i64, {more, q[1]}, {plain(i64)})
+    emit(g, "return", 0, {emit(g, "add.wrapping", i64, {both, q[2]}, {plain(i64)})}, {})
+    local after = lowering.resume(g, k.all, LAYOUT, 12)
+    local stops = false
+    each(
+        k,
+        g,
+        function(h: Heap, call: function({integer}): Answer): nil
+            local value = object(h, i64)
+            set(h, value + shapes.CAPTURES, 8, 100)
+            stops = false
+            test.eq(call({3, value}).values[1], 402)
+            stops = true
+            test.eq(call({3, value}).failed, state.SUSPENDED)
+            test.eq(get(h, 9000, 8), value)
+            test.eq(get(h, 9008, 8), 3)
+            local made = oracle.run(after as any, {CONTEXT, 9000, 1, 0, 0}, h.memory, {} as any, FUEL)
+            test.eq(made.word, 402)
+            test.eq(made.word2, 0)
+        end,
+        {
+            [dynamic.TASKS .. "poll"] = function(_: {integer}, _: oracle.Memory): (integer, integer)
+                return stops and state.SUSPENDED or 0, 0
+            end,
+            [continuations.SAVE] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+                test.eq(table.concat(arguments, " "), "1 1 2")
+
+                return 9000, 0
+            end
+        }
+    )
+end
+
+-- Text is joined from where the operands are left, and what they lend stays lent. A
+-- call of the core library says how many operands it has.
+function M.textIsJoinedAndTheLibraryCalled(): nil
+    local k = world()
+    local text, f64 = number(k, "string"), number(k, "f64")
+    local library = {
+        parameters = {takes(text, graph.REF)},
+        results = {takes(f64, graph.PLAIN)},
+        fails = true,
+        suspends = false,
+        frees = false
+    }
+    local g, p = begin(
+        "joins",
+        {takes(text, graph.REF), takes(text, graph.REF)},
+        {takes(text, graph.OWN), takes(f64, graph.PLAIN)},
+        true
+    )
+    local joined = emit(g, "string.concat", 0, {p[1], p[2], p[1]}, {own(text)}, {owner = "unique"}, {
+        {to = 2, passes = {}}
+    })
+    local size = emit(g, "call.library", 0, {p[2]}, {plain(f64)}, {name = "SIZE", signature = library}, {
+        {to = 3, passes = {joined}}
+    })
+    emit(g, "return", 0, {joined, size}, {})
+    raising(k, g)
+    raising(k, g, {text})
+    local heap: Heap? = nil
+    local fails = false
+    each(
+        k,
+        g,
+        function(h: Heap, call: function({integer}): Answer): nil
+            heap, fails = h, false
+            local a, b = object(h, text), object(h, text)
+            local made = call({a, b})
+            test.eq(made.values[2], oracle.encode(2.5, 6))
+            test.eq(living(h), 3)
+            letGo(h, made.values[1])
+            fails = true
+            test.eq(call({a, b}).failed, 77)
+            test.eq(living(h), 2)
+        end,
+        {
+            [functions.CONCAT] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+                local h = heap as Heap
+                local place = CONTEXT + LAYOUT.results
+                test.eq(arguments[1], 3)
+                test.eq(get(h, place, 8), get(h, place + 16, 8))
+                test.eq(claims(h, get(h, place + 8, 8)), 1)
+
+                return object(h, text), 0
+            end,
+            ["nupp.runtime.core.library.SIZE.1"] = function(_: {integer}, _: oracle.Memory): (integer, integer)
+                set(heap as Heap, CONTEXT + LAYOUT.results, 8, oracle.encode(2.5, 6))
+
+                return fails and 77 or 0, 0
+            end
+        }
+    )
+end
+
+-- A unit's functions share the run of constants, and each is lowered with what the
+-- others capture.
+function M.aUnitIsLoweredWhole(): nil
+    local k = world()
+    local i64, text, callable = number(k, "i64"), number(k, "string"), graph.typeOf(k.all, "function")
+    local inner = begin("inner", {}, {takes(i64, graph.PLAIN)}, false)
+    emit(inner, "return", 0, {emit(inner, "capture", i64, {}, {plain(i64)}, {field = 2})}, {})
+    local outer, p = begin(
+        "outer",
+        {takes(text, graph.OWN), takes(i64, graph.PLAIN)},
+        {takes(callable, graph.OWN)},
+        true
+    )
+    local made = emit(
+        outer,
+        "closure",
+        0,
+        p,
+        {own(callable)},
+        {
+            name = "inner",
+            owner = "shared",
+            signature = {
+                parameters = {takes(text, graph.OWN), takes(i64, graph.PLAIN)},
+                results = {},
+                fails = false,
+                suspends = false,
+                frees = false
+            }
+        },
+        {{to = 2, passes = {}}}
+    )
+    emit(outer, "return", 0, {made}, {})
+    raising(k, outer)
+    local whole = unit.lower(
+        {
+            types = k.all,
+            module = "tests",
+            functions = {inner, outer},
+            entry = "",
+            methods = {},
+            imports = {},
+            variables = {i64, text},
+            features = {}
+        },
+        512,
+        640
+    )
+    test.eq(#whole.functions, 2)
+    test.eq(next(whole.resumed), nil)
+    test.eq(#whole.constants, 1)
+    test.eq(whole.constants[1].kind .. " " .. whole.constants[1].key, "closure inner")
+    test.eq(whole.variables[2] - whole.variables[1], 8)
+    test.eq((whole.captures.inner as shapes.Table).size, shapes.CAPTURES + 16)
+end
+
+return M

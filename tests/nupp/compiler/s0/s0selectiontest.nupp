@@ -464,3 +464,34 @@ block0(v0: i64):
 
     return "a mask of 63 bits and an offset that wraps are selected"
 end
+
+-- In a function larger than a branch on a condition reaches, one passes over a branch
+-- that reaches anywhere.
+export function branchesAcrossALargeFunction(): string
+    local text = "function %large(i64, i64) -> i64 tail {\nblock0(v0: i64, v1: i64):\n"
+        .. "    v2 = icmp eq v0, v1\n    brif v2, block2(v0), block1()\nblock1:\n"
+        .. (
+            "    store.i64 v1, v0+81985529216486895\n"
+        ):rep(40) .. "    jump block2(v1)\nblock2(v3: i64):\n    return v3\n}\n"
+    for _, reach in ipairs({1000, 100}) do
+        local f = reader.read(text)[1]
+        local words = selector.run(f, allocate.run(f, selector.target()), false, nil, reach).words
+        assert(#words > 100 and #words < 1000, "S0 select: a function between the two")
+        local found = 0
+        for at, word in ipairs(words) do
+            if word & 0xff000010 == 0x54000000 then
+                found += 1
+                local offset = word >> 5 & 0x7ffff
+                if reach == 100 then
+                    local over = words[at + 1]
+                    assert(offset == 2 and over >> 26 == 5, "S0 select: a condition passes over a branch")
+                    offset = (over & 0x3ffffff) + 1
+                end
+                assert(offset > 100 and at + offset <= #words, "S0 select: a branch across the function")
+            end
+        end
+        assert(found == 1, "S0 select: one branch on a condition")
+    end
+
+    return "branches reach across a function of any size"
+end

@@ -49,6 +49,87 @@ local function expect(source: string, expected: string): nil
     test.eq(fields(facts.links) .. "; " .. fields(refused), expected)
 end
 
+-- What the program `source` is says of each store whose types lead back to its holder,
+-- as `field: reason`, and the groups those with one owner are in.
+local function judged(source: string): (string, {any})
+    local module = functionfacts.checked("cycles", source)
+    local facts: any = analysis.ownershipFacts((module as any).result)
+    local all: any = ownershipcycles.verdicts({facts})
+    local out: {string} = {}
+    for index, each in ipairs(all.stores[1]) do
+        out[index] = source:sub(each.at.offset, each.at.offset + each.at.length - 1) .. ": " .. each.reason
+    end
+    local groups: {any} = {}
+    for _, group in pairs(all.groups) do
+        groups[#groups + 1] = group
+    end
+
+    return table.concat(out, ", "), groups
+end
+
+function M.eachStoreHasAReason(): nil
+    local reasons, groups = judged(
+        NODE
+        .. [[
+local function grow(parent: Node, other: Node): nil
+    local child = made(1)
+    child.parent = parent
+    parent.children[1] = made(2)
+    parent.previous = other
+end
+return grow
+]]
+    )
+    test.eq(reasons, "parent: new_holder, parent: new_value, previous: common_owner")
+    test.eq(#groups, 1)
+    test.eq(#groups[1], 1)
+    test.eq(groups[1][1]:match("^Node"), "Node")
+end
+
+function M.aStoreIntoAFamilyThatLosesMembersIsRefused(): nil
+    local reasons, groups = judged(
+        NODE
+        .. [[
+local function grow(parent: Node, other: Node): nil
+    parent.previous = other
+end
+local function cut(parent: Node): nil
+    parent.next = nil
+end
+return {grow = grow, cut = cut}
+]]
+    )
+    test.eq(reasons, "previous: refused")
+    test.eq(#groups, 0)
+end
+
+function M.anObjectThatLastsClaimsNothing(): nil
+    local reasons = judged(
+        [[
+local record Item
+    other: Item?
+    all: {Item}
+end
+local every: {Item} = {}
+local function add(): Item
+    local item = Item(other = nil, all = {})
+    every[#every + 1] = item
+
+    return item
+end
+local function link(one: Item, two: Item, some: {Item}): nil
+    one.other = two
+    one.all = some
+end
+local function cut(one: Item): nil
+    one.other = nil
+end
+return {add = add, link = link, cut = cut}
+]]
+    )
+    test.eq(reasons, "every: new_value, other: lasting, all: types_apart")
+end
+
 function M.aTreeWithParentPointersNeedsNothing(): nil
     expect(
         NODE
