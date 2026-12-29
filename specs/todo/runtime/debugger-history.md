@@ -24,7 +24,7 @@ the [first release](debugger.md).
 ## Requirements
 
 - R1. Replaying a recording gives the program's own state at every snapshot,
-  in every tier, or stops at the first place it can't and says so.
+  in both execution modes, or stops at the first place it can't and says so.
 - R2. A replay repeats no outside effect.
 - R3. `changed` names the store that last changed what it was asked about. It
   skips part of a recording only where the program provably didn't store
@@ -95,13 +95,13 @@ the hash the snapshot recorded.
 `+N` in a moment counts the instructions the interpreter ran after the event.
 Counting instructions costs too much to do while recording, so replay runs in
 the interpreter and the count exists only there. That needs the interpreter
-and each compiled tier to agree on all a program can see. The differential
+and both native profiles to agree on all a program can see. The differential
 suites hold them to it, and the replay's comparison catches what they miss.
 
 A collection can run at a different point in a replay. Weak references and
 finalizers can see one, so a recording has the collection's place as an event
 and a replay collects there and nowhere else. Both use one liveness table,
-taken from the bytecode, for what a frame still holds.
+taken from verified IR, for what a frame still holds.
 
 ### `changed`
 
@@ -224,7 +224,7 @@ graph TD
 - [ ] `history-replayed` Replay to the same state (**PHASE**)
   - [ ] `history-replay-matches` Match the original at every snapshot (R1, R2)
     - Depends on spec: `nupp-native-runtime`
-    - The conformance programs and the game and server fixtures replay to the same state at every snapshot, when recorded in the interpreter and in each compiled tier on `main` by then.
+    - The conformance programs and the game and server fixtures replay to the same state at every snapshot, when recorded in the interpreter and in both native profiles on `main` by then.
     - A collection, a weak reference it clears and a finalizer it runs happen at the same event in the replay.
     - A test counts each outside effect across the program and three replays, and finds each once.
   - [ ] `history-divergence` Stop where a replay goes wrong (R1, R4)
@@ -240,6 +240,6 @@ graph TD
     - Door: one-way: adds `trace` to the MCP tools and `nupp debug`.
     - A line that runs 1,000 times answers in pages of 64 whose moments `state` takes, and an expression that changes the program is refused with where it did.
 - [ ] `history-measured` Decide when recording is on (**PHASE**)
-  - The frame and server fixtures run with recording off and on in each tier on `main` by then, and the record under `docs/evidence/` gives throughput, p99, p999, the longest frame and bytes per second for each.
+  - The frame and server fixtures run with recording off and on in each execution mode, and the record under `docs/evidence/` gives throughput, p99, p999, the longest frame and bytes per second for each.
   - The debugging tier of `evals/` runs with these operations and without them, and the record names each one that raised neither the fix rate nor lowered the cost.
   - (**MANUAL**) The project's owner decides from that record whether `nupp mcp` records the runs it starts by default.

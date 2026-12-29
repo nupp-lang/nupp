@@ -5,6 +5,11 @@ category: Runtime
 
 # Core suspension
 
+For the target [native calling convention](../../../todo/compiler/native-code.md#suspension),
+suspension records logical continuations. The [save format](../portable-snapshots.md)
+excludes native addresses, stack layouts and interpreter slots.
+The material below records the current runtime and its earlier design.
+
 ## Design
 
 The native runtime and worker gates passed. This note specifies the logical continuation contract. Use coroutine.suspend and coroutine.host for the public surface, and the worker plan for coordinated restore.

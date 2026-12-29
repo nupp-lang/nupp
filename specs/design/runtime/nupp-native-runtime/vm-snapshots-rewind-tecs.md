@@ -5,6 +5,11 @@ category: Runtime
 
 # Nupp snapshots, runtime replacement, rewind, and Tecs migration
 
+The [portable snapshot contract](../portable-snapshots.md) governs new
+saves, deltas and resumes. Native pages and frame layouts can accelerate
+local rewind. They cannot define a durable save.
+The material below records the current runtime and its earlier design.
+
 ## Requirements
 
 Requirements for snapshots, replacement, history, replay and the Tecs migration

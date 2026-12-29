@@ -48,7 +48,7 @@ read, and not to resume: `SetIdx` may have grown its table before it raised.
 For each opcode, the generator of the runtime's handlers follows every path to
 each raise and records whether a store, an allocation or a call came before
 it. The table it writes, `runtime/core/raiseeffects.nupp`, has one row for each
-raise of each opcode. Every tier raises through the same handlers, so one table
+raise of each opcode. Each execution mode follows the same raise rules, so one table
 serves all of them, and a handler that changes regenerates it.
 
 At a failure the runtime takes a snapshot as well as the report when all of
@@ -202,7 +202,7 @@ graph TD
     - A copy of a program with an open file, a timer and a child process restores with none of the three touched outside, checked by watching the file, and the process table on each platform.
     - Hostile restore policies, cleanups and evaluated expressions that try to write a file, connect, start a process, read a file outside the project and read the environment each fail, on Linux, macOS and Windows.
   - [ ] `copies-bindings` Admit C functions by a list (R3)
-    - A call of a binding off the list fails where the VM makes it, from the interpreter and from each compiled tier, and so does a call through an address read from memory.
+    - A call of a binding off the list fails where the VM makes it, from the interpreter and from both native profiles, and so does a call through an address read from memory.
     - A test reads the list and finds each entry's reason and its test.
   - [ ] `copies-limits` End a copy that takes too much (R5)
     - An expression that never ends, one that allocates without end and a restore policy that never returns each end with an answer that says which limit it met, and leave no process on any platform.

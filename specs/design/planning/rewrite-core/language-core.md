@@ -7,7 +7,7 @@ category: Language
 
 The language core is the set of semantics the rewritten compiler core
 implements: values, types, dispatch, errors, effects and compile-time
-evaluation. Typed bytecode, the handlers, placement and reclamation are
+evaluation. Typed IR, execution, placement and reclamation are
 written against this contract and cite its sections.
 
 ## Design
@@ -21,7 +21,7 @@ first complete implementation.
 
 Date: 2026-12-23
 
-Related: [typed bytecode](typed-bytecode.md#design),
+Related: [portable IR](typed-bytecode.md#design),
 [handlers and staging](handlers-and-staging.md#design),
 [storage and reclamation](placement-and-collector.md#design),
 [incremental compiler](incremental-compiler.md#design).
@@ -440,12 +440,11 @@ rather than an `any`. Ordinary code never sees `any` in a hot path.
 ### Coroutines
 
 Calls use ordinary syntax without `async` or `await`. A suspended task
-retains its frame pages and pending drops, so it is data a
-snapshot can capture. The checker already infers which functions may suspend
+keeps logical frames and pending drops for capture. The checker already infers which functions may suspend
 ([suspension](../../../../docs/learn/runtime/concurrency/suspension.md),
 [`nosuspend`](../../../../src/nupp/compiler/check/nosuspend.nupp)), and a
 function type's `noYield` qualifier carries the fact across a module boundary.
-That fact is part of a module's interface and of each function's bytecode, so
+That fact is part of a module's interface and of each function's IR, so
 only a function that may suspend gets a resumable frame. A coroutine may not
 yield across a foreign call.
 
@@ -498,7 +497,7 @@ The checker proves them by abstract interpretation over the function's SSA
 form, with no solver, and caches each function's obligations so they
 invalidate incrementally. A predicate it cannot prove becomes a runtime check
 at the point it is needed, never an assumption. A proved bound removes the
-corresponding bounds or overflow check in every tier.
+corresponding bounds or overflow check in native and interpreted execution.
 
 The surface syntax for predicate refinements is owned by the language owner
 and written in its own spec. The existing interface `satisfies` tests, which
@@ -508,7 +507,7 @@ today, are a separate feature and keep their name.
 ### Compile-time evaluation
 
 A `comptime do ... end` block whose every value is known runs on the
-interpreter derived from the handlers, under a fuel limit and with no I/O
+build host's IR interpreter, under a fuel limit and with no I/O
 outside declared inputs. A function parameter declared `comptime` takes a value
 known at compile time, and the function is specialized per distinct value,
 cached by the value's hash, with a cap per function reported as a diagnostic.
@@ -524,10 +523,15 @@ comptime block records what it read, so it reruns only when that changes.
 
 ### Run-time evaluation
 
-Compiling and evaluating Nupp source while a program runs stays. The evaluated
-code is checked against the signature the caller declares for it, and values
-cross that boundary typed. Where machine code cannot be generated at run time,
-as on consoles and Wasm, evaluated code runs on the interpreter.
+A host with the front end and optional interpreter can check source
+against its declared imports and run the resulting
+[portable IR](typed-bytecode.md). It never compiles native code at run
+time. A native-only host can admit compatible prebuilt plugins under host
+policy. Refuse unsupported inputs before initialization.
+
+A suspended task, including one inside a plugin, can resume on a different
+supported machine with compatible definitions and resource providers.
+See [portable snapshots](../../runtime/portable-snapshots.md).
 
 ### Deferred decisions
 
@@ -539,10 +543,9 @@ its default unless a measurement in that spec gives a reason to change it:
 | Worker memory model | One heap per worker; owned values transfer, immutable data is shared through the frozen region and `freeze`; shared buffers allow atomics | Workers and storage |
 | Data races | Only `Send` types cross workers, derived from their fields as [Sharing between workers](#sharing-between-workers) says | Workers |
 | Capabilities | Authority is handed in as values, with no ambient `io` or `os` | Porting the standard library |
-| Plugin ABI | Versioned typed bytecode, verified at load | Plugins |
 | SIMD types | Fixed widths such as `f32x4` and `f32x8`, a native-width type, and 128 bits as the portable floor | Vectorization |
 | GPU subset | Plain data only: no dynamic allocation, closures or strings | WebGPU kernels |
-| Hot reload | Bodies change freely; a type change needs a migration | Hot reload |
+| Hot reload | Preserve live revisions or migrate each affected frame | Hot reload |
 | Integer `/` | Defined only on floats; `//` and `%` are floor division and modulo on both | Editions phase 1 |
 | Half-open ranges | The numeric `for` keeps inclusive bounds; `for i in range(n)` counts 0 to `n - 1`, and compiles to that loop | Editions phase 1 |
 

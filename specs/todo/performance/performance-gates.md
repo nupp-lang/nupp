@@ -50,13 +50,12 @@ compiler emits one, is unavailable, and an unavailable gate is not a pass.
 | --- | --- | --- |
 | `throughput-checkpoint` | Are We Fast Yet, with HotSpot limited to its C1 baseline compiler | Geometric mean of Nupp's time over the reference's at or below 1.0 |
 | `throughput` | Are We Fast Yet, with the managed-runtime references | Geometric mean at or below 1.0 against the faster reference on each benchmark |
-| `stencil-speedup` | Are We Fast Yet, interpreted and in [stitched code](../compiler/stencil-tier.md#the-speedup-gate) | Geometric mean of the interpreter's time over stitched code's at or above 2.0 |
 | `native-throughput` | Benchmarks Game subset, with the native reference | Geometric mean at or below 1.2 |
 | `tail-latency` | Frame and server fixtures, with the native reference | p99 and p999 each at or below 1.1 times the reference's |
 | `collector-fallbacks` | Fallback report of the idiomatic fixtures | No fallback on a hot path |
 | `rebuild` | Compile fixtures | The rebuild budgets in [Targets](#targets) |
 
-Every ratio but `stencil-speedup`'s is Nupp over the reference, so lower is
+Every time ratio is Nupp over the reference, so lower is
 better, and the report gives each ratio's 95% confidence interval beside the
 point estimate. A report's `passed` or `failed` says whether the target is met,
 and nothing else reads it.
@@ -245,8 +244,8 @@ long benchmark does not hide a short one's hot functions. The report comes
 from `nupp bc --fallbacks` over the fixture's sources, and over a standard
 library file when one of its functions is hot.
 
-The profile counts bytecode instructions, not time: the program runs in a
-thread stepped 1,009 instructions at a time, and each stop counts the function
+Use the direct interpreter to sample every 1,009 IR operations. Each
+stop counts the function
 the innermost frame is in. The result is then the same on every machine, but
 the time a library call spends in native code counts for nothing. The server
 fixture's program is its request handling without the socket.

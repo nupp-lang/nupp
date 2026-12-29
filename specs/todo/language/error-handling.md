@@ -595,7 +595,7 @@ graph TD
   - [ ] `errors-protected-removed` Delete the protected call functions (R9)
     - Door: one-way: removes two public globals programs outside this repository call.
     - `pcall` and `xpcall` are gone from the prelude, the runtime and the
-      bytecode, a call to either reports a diagnostic whose help names
+      IR. A call to either reports a diagnostic whose help names
       the replacements, and neither the pack nor the exit suffix
       reference describes them.
     - The library inventory has no row for either.

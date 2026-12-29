@@ -60,7 +60,7 @@ provide the corresponding static disjoint-borrow contract.
 - Jobs run native entries compiled ahead of time. Effectful
   borrowed helper calls are outside this plan.
 - `partition-worker-lane-jobs` waits on the
-  [optimizing tier](../compiler/optimizing-tier.md#ahead-of-time-code),
+  [offline optimizer](../compiler/optimizing-tier.md#ahead-of-time-code),
   which compiles those entries ahead of time on the new core.
 - [Allocator policy](../../done/standard-library/allocator.md#design) remains independent. Existing owners and
   preallocated scratch suffice for the first workloads. A borrowed job never

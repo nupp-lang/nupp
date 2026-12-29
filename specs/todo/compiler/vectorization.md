@@ -14,8 +14,8 @@ Compiled code computes on several lanes at once. This is E6 of the
 operations to the graph and both backends, and `pe/vectorize.nupp`, which
 goes with the core-form route.
 
-The open phases work on tier 2's graph, which release builds use too. Its
-[optimizing tier](optimizing-tier.md#passes) spec brings the two vector passes
+The open phases work on the typed graph, which release builds use too. Its
+[offline optimizer](optimizing-tier.md#passes) spec brings the two vector passes
 these phases extend, so they wait on it. Tests build a small graph and read
 what a pass left, as `vectorpassestest` does, and the random check
 (`tests/compiler/checks/passes.nupp`) holds each pass and both backends to the
@@ -102,9 +102,9 @@ graph TD
   - It rewrites a float64 sum only where a named relaxation contract permits reassociation. Without one the loop stays scalar, and a test shows its result is bit-identical with the pass on and off.
   - `boundscheck.nupp` proves every lane of each new form over a span, and refuses it with its margin one short.
   - The random check draws each shape, with empty arrays, lengths that leave a remainder, NaN and signed zero among the cases, and agrees with the scalar loop with the pass on and off on both architectures.
-  - The backend comparison has one workload for each shape, rendered from the same graph by `src/nupp/core/stencils/render.nupp` for the pinned `clang -O2`. Its speed is recorded and stops nothing.
+  - The backend comparison has one workload for each shape, rendered from the same graph in a test-only harness for the pinned `clang -O2`. Its speed is recorded and stops nothing.
 - [ ] `simd-native-route` Compile explicit `nupp.simd` values to the vector operations (**PHASE**)
-  - Operations on explicit `nupp.simd` values reach tier 2's graph as its vector operations, for the integer and float lanes the standard surface declares, and `backend/arm64/memory.nupp` and `backend/x64/memory.nupp` select them. A width the target has no register for is several vectors.
+  - Operations on explicit `nupp.simd` values reach the typed graph as its vector operations, for the integer and float lanes the standard surface declares, and `backend/arm64/memory.nupp` and `backend/x64/memory.nupp` select them. A width the target has no register for is several vectors.
   - Compiled code calls the scalar lane runtime (`src/nupp/compiler/vm/scalarlanes.nupp`) only for an operation or width the target does not select. A test lists those and shows that compiled code for every other operation makes no such call.
   - Compiled and interpreted runs of the suites under `tests/integration/simd/` agree bit for bit, and the interpreter keeps the scalar lane runtime.
   - A vector a program holds across a call or under pressure is kept, in a spill slot of its own size that `backend/allocationcheck.nupp` checks.

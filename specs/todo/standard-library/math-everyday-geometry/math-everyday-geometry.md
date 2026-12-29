@@ -250,7 +250,7 @@ for all of it comes from the one route in the
 and GPU kernels are built by `gpu-map-kernels` in
 [gpu-kernels](../../../done/compiler/gpu-kernels.md#tasks).
 In [vectorization](../../compiler/vectorization.md#tasks), `graph-vectorize` brings the first integer vector operations,
-the optimizing tier's `opt-slp` float lanes, and `simd-native-route` compiles explicit
+the offline optimizer's `opt-slp` float lanes, and `simd-native-route` compiles explicit
 `nupp.simd` values to them. The batch forms are written with explicit `nupp.simd` values
 (`geometry-simd-batches`) and run on the scalar lane runtime until
 `simd-native-route` lands; `geometry-simd-native` then checks their native

@@ -22,7 +22,7 @@ packs wait on two routes that don't exist yet:
   [vectorization](../compiler/vectorization.md#tasks)
   build it: `graph-vectorize` brings the first vector operations to the
   graph stage and their NEON selection, `vector-x86-64` their SSE2
-  selection, the optimizing tier's `opt-slp` float lanes and vector stores,
+  selection, the offline optimizer's `opt-slp` float lanes and vector stores,
   `vector-loop-shapes` narrower integer lanes, and `simd-native-route` compiles explicit `nupp.simd` values to those
   operations. No other emitter compiles explicit SIMD.
 - **The Wasm packs wait on a graph-to-Wasm backend, not yet specified.** Wasm
@@ -33,7 +33,7 @@ The Wasm route has no task in any spec. The SIMD route ends at
 [vectorization](../compiler/vectorization.md#tasks). Each phase
 starts with a manual task that a person ticks once its route has landed.
 Vectorization itself waits on the
-[optimizing tier](../compiler/optimizing-tier.md#design), so these packs
+[offline optimizer](../compiler/optimizing-tier.md#design), so these packs
 wait on it too.
 
 ### The packs

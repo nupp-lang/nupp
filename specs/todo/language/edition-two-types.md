@@ -66,7 +66,7 @@ typed calling convention keep their two register classes.
 Arithmetic computes in 64 bits and then checks that the result fits its
 width, or rounds it to `f32`. Rounding a `f64` result of one `f32` operation
 gives the `f32` result exactly for `+`, `-`, `*`, `/` and the square root. The
-opcodes the [typed bytecode](../../design/planning/rewrite-core/typed-bytecode.md#typed-opcodes)
+operations the [portable typed IR](../../design/planning/rewrite-core/typed-bytecode.md#typed-opcodes)
 contract names, such as `ADD.I32` and `MUL.F32`, do both in one step, and
 come later where a measurement asks for them.
 

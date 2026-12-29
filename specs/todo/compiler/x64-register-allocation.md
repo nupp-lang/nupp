@@ -7,11 +7,10 @@ projected: true
 
 ## Design
 
-Release builds compile with tier 2 and the owned backends on x86-64 and ARM64,
-so this is the allocator both use there. It takes more time than code compiled
-at run time can, which keeps the
-[linear scan](optimizing-tier.md#register-allocation) tier 2 has. Its eventual
-target is `clang -O2` on the same graph on both architectures, as the
+Both targets can spend more time allocating registers in release
+builds. The development profile keeps the faster
+[linear scan](optimizing-tier.md#register-allocation). Compare release
+code with `clang -O2` on the same graph on both architectures as the
 [owned backend](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design)
 says. A comparison is recorded and stops nothing: a phase lands when its code is
 right and its counts are no worse.
@@ -20,7 +19,7 @@ right and its counts are no worse.
 
 | Part | Where |
 | --- | --- |
-| Input | Tier 2's graph (`src/nupp/compiler/vm/graphflat.nupp`), lowered by `backend/nativegraph.nupp` to the machine IR of `backend/ir.nupp` |
+| Input | The typed graph (`src/nupp/compiler/vm/graphflat.nupp`), lowered by `backend/nativegraph.nupp` to the machine IR of `backend/ir.nupp` |
 | Allocator | `backend/allocate.nupp`: linear scan over SSA intervals, with edge moves |
 | Checker | `backend/allocationcheck.nupp`: replays an allocation and proves what each use reads |
 | Registers and conventions | The `allocate` field of each `Backend` record, from `backend/arm64/target.nupp` and `backend/x64/target.nupp` |
@@ -48,7 +47,7 @@ conformance functions the `tiers` check compiles
 summing loop, and one compiler function. For both architectures, report the
 bytes of code, the arena loads and stores, the bytes of frame and the refusals,
 beside the same counts from `clang -O2` on the graph's C rendering
-(`src/nupp/core/stencils/render.nupp`), under
+in the comparison harness, under
 [`docs/evidence/backend-quality/`](../../../docs/evidence/backend-quality/README.md).
 A small paired run confirms that better counts improve the workload.
 
@@ -56,7 +55,7 @@ Every phase keeps the random check (`tests/compiler/checks/passes.nupp`) and the
 `tiers` check passing on both architectures, with every register and with few,
 and the allocation checker accepts each allocation.
 
-These phases wait on the [optimizing tier](optimizing-tier.md#design).
+These phases wait on the [offline optimizer](optimizing-tier.md#design).
 
 <!-- task-graph -->
 ```mermaid

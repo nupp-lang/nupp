@@ -26,7 +26,7 @@ plan without edits to the source.
 **Decision of 29 December 2026.** This replaces the generational collector,
 the opt-in `@nogc` effect and the collector-free target switch in the core
 rewrite. It applies to the compiler itself, language server, libraries,
-loaded code and every shipping tier. The current runtime still collects.
+loaded code and both execution modes. The current runtime still collects.
 The implementation order is in the
 [core plan](../../../todo/planning/rewrite-core.md#phases). The
 [compiler and language server examples](../ownership-evidence.md#two-ownership-decisions)
@@ -50,7 +50,7 @@ costs before claiming a throughput or latency win.
 A conforming build never searches from roots to discover garbage, marks or
 sweeps, reconstructs the heap graph in batches, or runs a cycle detector to
 find what can die. No dynamic call, failed proof, allocation limit, plugin,
-debug setting or choice of tier turns one on. A reference count on an
+debug setting or choice of executor turns one on. A reference count on an
 independently shared owner is allowed. Releasing its last claim executes a
 known destructor. Walking the outgoing fields of a dying value to drop them
 is bounded by the ownership it releases.
@@ -119,8 +119,8 @@ updated for an ordinary read or a borrow covered by a live owner.
 
 Extend the existing checker, effect summaries, typed lowering, placement
 report, handlers and image verifier. Do not build another source compiler.
-All tiers consume one verified plan. See
-[typed bytecode](typed-bytecode.md#placement-in-the-bytecode).
+Both executors consume one verified plan. See
+[portable typed IR](typed-bytecode.md#placement-in-the-bytecode).
 
 1. Build control flow including exceptional exits, cancellation, captures,
    callback calls, suspension and stores through aliases. Track values and
@@ -186,15 +186,11 @@ Check before committing the mutation. An incompatible loaded unit or
 foreign operation fails admission before it can expose a dangling edge.
 Unknown calls must conservatively allow retention until verified.
 
-**Open compatibility issue.** A general mutable graph can acquire strong
-cycles after publication and detach subgraphs indefinitely. Joining
-everything to a session or process would let retention grow without bound.
-There is no general solution in the prototype. Test cross-revision cycles,
-callbacks and dynamic stores against existing legal programs. If a bounded
-plan cannot preserve them, block the edition switch and bring the precise
-source restriction or alternative representation to language review. The
-decision to remove GC does not authorize silently rejecting those programs,
-leaking cycles or adding a periodic graph pass.
+If no bounded common owner or valid order can be proved for a strong
+store, refuse it and explain the closing edge. Show where a weak field
+or shared owner could express the intended relationship. Test detachment
+after publication and cache eviction. Never coalesce a growing session
+at run time or silently weaken an edge.
 
 ### Regions
 
@@ -227,7 +223,7 @@ once the old contents are accounted for.
 Keep a record's restore policy discoverable even in a frame, nested field
 or region. If an encoding cannot record its type and policy, keep a typed
 object in stable independent storage until that support lands. A snapshot
-must never silently bypass its policy because a tier changed placement.
+must never silently bypass its policy because placement changed.
 
 ### Untraced space
 
@@ -261,8 +257,9 @@ page cannot give a new object the identity of a saved one.
 
 ### Snapshots and rewind
 
-Save logical identities, object layouts, strong and weak links, task frames,
-result destinations, region extents, initialized fields and pending cleanup.
+See [portable snapshots](../../runtime/portable-snapshots.md) for the wire
+contract. Save logical identities, schemas, links, task frames,
+result destinations, region membership, initialized fields and pending cleanup.
 Do not persist addresses, physical stack slots of optimized code, live RC
 values or allocator queues. A capture may share immutable pages with a
 running program only while the backing has a live claim.
@@ -286,24 +283,18 @@ across suspension.
 
 ### Execution tiers
 
-**Keep the JIT.** The interpreter is complete on its own. On platforms that
-permit executable memory, tier 1 can stitch stencils and tier 2 can compile
-hot functions. Ahead-of-time builds and targets that deny executable memory
-use the same lifetime contract. See
-[handlers and staging](handlers-and-staging.md#deopt-and-recovery).
-
-Inlining can turn a shared result into a local. A guard must exit before an
-observable action or resume after it with that action recorded. Recovery
-materializes one object per identity, redirects all aliases and transfers
-each live claim and pending drop exactly once. Snapshot, throw, cancellation
-and debugger exits must work even when no physical object existed before
-the exit. A profile can choose code to compile. It cannot establish safety.
+Both Nupp native builds and direct IR interpretation implement one
+verified plan. The optional interpreter never supplies a missing native
+slow path. At each named continuation keep enough information to restore
+one object per identity, all live claims and exactly the pending drops.
+Verify alternating native and interpreted saves across architectures.
+See [execution](handlers-and-staging.md#deopt-and-recovery).
 
 ### Frozen start-up region
 
 Comptime results and immutable assets use the snapshot encoding in the
-image. Map the frozen region read-only. A durable save identifies the
-image and offset, and never resolves that offset against another image.
+image. Map the frozen region read-only. A durable save uses a stable
+logical object ID and content revision. Resolve the target location anew.
 
 ### Shared immutable heap
 
@@ -321,7 +312,7 @@ a reference beyond a call must acquire a checked handle and release it.
 
 ### Weak references
 
-Code must observe the same weak results on replay in every tier.
+Code must observe the same weak results on replay in each executor.
 An observable last use is a semantic boundary. A compiler cannot advance
 or delay weak invalidation across an observation by removing an allocation
 or extending a spill's lifetime. Preserve weak state in recorded history.
@@ -355,7 +346,7 @@ Eliminating avoidable shared allocations on hot paths is a performance goal.
 | --- | --- | --- |
 | Front end and tools | Parser, binding, type checking, queries and language server protocol | Check field copies and writable places. Invalidate clients of changed ownership facts |
 | Compiler | Existing call effects, typed lowering and result destinations | Infer owners, prove internal edges, schedule drops and verify the plan |
-| Execution | Interpreter, stencil JIT, optimizing tier and AOT | Implement one set of transfer and release operations, including recovery |
+| Execution | Native builds and optional IR execution | Implement one set of transfer and release operations, including recovery |
 | Runtime | Allocators, task stacks, history cards and snapshot policies | Replace collection with region release, unique drops, shared claims and weak handles |
 | Bootstrap | Pinned seed and supported image decoders | Validate or reconstruct plans before running old images, then prove self-hosting |
 

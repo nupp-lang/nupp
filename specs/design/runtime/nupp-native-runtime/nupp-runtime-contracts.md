@@ -5,6 +5,12 @@ category: Runtime
 
 # Nupp runtime contracts
 
+The [core plan](../../../todo/planning/rewrite-core.md) replaces the
+execution model with one portable typed IR, ahead-of-time native code
+and optional direct interpretation. [Portable saves](../portable-snapshots.md)
+work without runtime compilation or an interpreter.
+The material below records the current runtime and its earlier design.
+
 ## Design
 
 These are the architecture contracts for the
