@@ -42,9 +42,8 @@ linear scan, so neither changes the other's code.
 ### Measuring
 
 Measure each change alone, on the same graph. The graphs are those of the
-conformance functions the `tiers` check compiles
-(`tests/compiler/checks/tiercodes.nupp`), one function with many calls, one
-summing loop, and one compiler function. For both architectures, report the
+conformance functions, one function with many calls, one summing loop, and one
+compiler function. For both architectures, report the
 bytes of code, the arena loads and stores, the bytes of frame and the refusals,
 beside the same counts from `clang -O2` on the graph's C rendering
 in the comparison harness, under

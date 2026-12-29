@@ -1,0 +1,301 @@
+--[[
+The code a program's image carries, compiled ahead of time (nupp.core.native.section),
+as the program runs it. Nothing is compiled while a program runs: what has no code here
+is interpreted.
+
+`attach` maps the image's code before the program starts, and notes in one table where
+each function's code is. It then has the entry's dispatch table send a typed function's
+first instruction, typed calls, returns and the jumps that close loops to handlers of
+native/corec/releasesites.c. The interpreter's own handlers stay as they are, so a
+program without such code runs nothing of this.
+
+Those handlers ask here for the code to go on in. The code leaves for the runtime at a
+typed call, a return, a back edge where there is something to do (stop a cancelled
+program, charge a budget or run finalizers) and an instruction it has no code for.
+`resume` says where it goes on: in the code of the function called or returned to, in
+its own code after the interpreter ran the one instruction, or in the interpreter, from
+wherever the program is then.
+
+The header of a function's code says where each instruction can be entered
+(compiledcode.Compiled), which is wherever the frame holds every slot.
+
+A function that gets a breakpoint loses its code for good, and so does every function
+once stores mark snapshot cards, which its code doesn't (nupp.runtime.core.breakpoints).
+The pages stay mapped, for whoever is in them.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
+const access = require("nupp.runtime.core.frameaccess")
+const breakpoints = require("nupp.runtime.core.breakpoints")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+const compiled = require("nupp.runtime.core.compiledcode")
+const frames = require("nupp.runtime.core.frames")
+const finalizers = require("nupp.runtime.core.guestfinalizers")
+const guestops = require("nupp.runtime.core.guestops")
+const guestscope = require("nupp.runtime.core.guestscope")
+const typedstorage = require("nupp.runtime.core.typedstorage")
+
+--- What the functions for each site answer besides the address of code to run:
+--- go on interpreting, the frame of a call is active, the entry failed, or
+--- interpret one instruction of a function whose code goes on after it.
+const INTERPRET: uint64 = 0ULL
+
+const STARTED: uint64 = 1ULL
+const FAILED: uint64 = 2ULL
+const STEP: uint64 = 3ULL
+
+const WORD_BYTES: uint64 = 8ULL
+const OFFSET_BYTES: uint64 = 4ULL
+const INSTRUCTION_SHIFT: uint64 = 4ULL
+
+-- Where a jump has the slot it tests and how far it goes, and a typed call
+-- the slot of its closure and the function it calls.
+const TESTED: int64 = 1
+const CLOSURE: int64 = 1
+const DISPLACEMENT: int64 = 4
+const CALLED: int64 = 8
+
+local function field(services: voidptr, name: int64): uint64
+    return native.load64(services, name)
+end
+
+-- The address of the code of the function `frame` runs, or 0 when it has none.
+local function codeOf(services: voidptr, frame: voidptr): uint64
+    return breakpoints.codeOf(services, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))
+end
+
+-- The address of the code for the instruction at `pc` of the function `frame` runs,
+-- whose code is at `held`, or INTERPRET when it has none there.
+local function codeAt(frame: voidptr, pc: voidptr, held: uint64): uint64
+    local code = native.pointer(held)
+    local index = (
+        native.address(pc) - native.load64(frame, native.fieldOffset<frames.Frame>("code"))
+    ) >> INSTRUCTION_SHIFT
+    if index >= native.load64(code, native.fieldOffset<compiled.Compiled>("instructions")) then
+        return INTERPRET
+    end
+    local offset = native.word(
+        native.load32(code, native.index(native.sizeOf<compiled.Compiled>() + index * OFFSET_BYTES))
+    )
+
+    return native.chooseWord(offset ~= 0ULL, held + offset, INTERPRET)
+end
+
+--- The first instruction of the typed function `frame` runs, at `pc`: the address of
+--- its code, or INTERPRET.
+export function enter(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    local held = codeOf(native.loadPointer(ctx, context.SERVICE_SCOPE), frame)
+    if held == 0ULL then
+        return INTERPRET
+    end
+
+    return codeAt(frame, pc, held)
+end
+
+-- The opcode of the instruction at `pc`.
+local function opcodeAt(pc: voidptr): uint64
+    return native.word(native.load8(pc, 0))
+end
+
+-- What is in the value slot of `frame` the instruction at `pc` names in its
+-- byte `operand`.
+local function valueAt(frame: voidptr, pc: voidptr, operand: int64): uint64
+    return native.load64(
+        native.loadPointer(frame, native.fieldOffset<frames.Frame>("values")),
+        native.index(native.word(native.load8(pc, operand)) * WORD_BYTES)
+    )
+end
+
+-- The loop header the instruction at `pc` in `frame` goes back to, or 0 when
+-- it goes on instead.
+local function headerFrom(frame: voidptr, pc: voidptr): uint64
+    local displacement = native.load32(pc, DISPLACEMENT)
+    local opcode = opcodeAt(pc)
+    if displacement >= 0 or opcode ~= opcodes.JMP and opcode ~= opcodes.JMP_IF and opcode ~= opcodes.JMP_IF_NOT then
+        return 0ULL
+    end
+    if opcode ~= opcodes.JMP then
+        local tested = valueAt(frame, pc, TESTED)
+        local isFalse = tested == values.NIL or tested == values.FALSE
+        if isFalse ~= (opcode == opcodes.JMP_IF_NOT) then
+            return 0ULL
+        end
+    end
+
+    return native.address(native.offset(pc, (native.index(native.word(displacement)) + 1) << 4))
+end
+
+-- What `backEdge` answers for a jump to `header`.
+local function goingBack(ctx: voidptr, frame: voidptr, header: uint64): uint64
+    local held = codeOf(native.loadPointer(ctx, context.SERVICE_SCOPE), frame)
+    if held == 0ULL or finalizers.quiet(ctx) ~= 1ULL then
+        return INTERPRET
+    end
+
+    return codeAt(frame, native.pointer(header), held)
+end
+
+--- The instruction at `pc` in `frame`, a jump that goes back when it is taken:
+--- the address of its loop header's code, or INTERPRET.
+export function backEdge(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    local header = headerFrom(frame, pc)
+    if header == 0ULL then
+        return INTERPRET
+    end
+
+    return goingBack(ctx, frame, header)
+end
+
+--- The typed call at `pc` in `frame` (nupp.runtime.typed.handlers.call), done as the
+--- interpreter's handler does it: STARTED when the frame of that call is the active
+--- one, or FAILED when the call is refused.
+export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    if guestops.charge(ctx, frame, pc) ~= 1ULL then
+        return FAILED
+    end
+    local target = native.load64(pc, CALLED)
+    local callee = valueAt(frame, pc, CLOSURE)
+    guestops.checkpoint(ctx, frame, pc)
+    local child = guestops.prepareTyped(ctx, frame, pc, callee, target)
+    if child == 0ULL then
+        guestops.typedRefused(ctx, frame, pc, callee)
+
+        return FAILED
+    end
+    local s = native.loadPointer(ctx, context.STATE)
+    if frames.publish(s, frame, native.pointer(child), guestops.resume(ctx, frame, pc)) ~= 1ULL then
+        guestops.failure(ctx, guestops.INVALID)
+
+        return FAILED
+    end
+    access.refresh(s, native.pointer(child), ctx)
+
+    return STARTED
+end
+
+--- Whether the function `frame` runs has code. Every return asks this of the frame it
+--- goes back to.
+export function runs(ctx: voidptr, frame: voidptr): boolean
+    return codeOf(native.loadPointer(ctx, context.SERVICE_SCOPE), frame) ~= 0ULL
+end
+
+--- Where code left for the interpreter at `pc` in `frame`, a call STARTED, or one
+--- instruction was interpreted: the address of the code to go on in, when that frame's
+--- function has some there, STEP when it has some but not there, or as `typedCall` or
+--- `enter` answers.
+export function resume(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local held = codeOf(services, frame)
+    if held == 0ULL then
+        return INTERPRET
+    end
+    if field(services, native.fieldOffset<guestscope.Services>("breakpointcount")) ~= 0ULL then
+        return codeAt(frame, pc, held)
+    end
+    if opcodeAt(pc) == opcodes.TYPED_CALLT then
+        return typedCall(ctx, frame, pc)
+    end
+    local header = headerFrom(frame, pc)
+    local code = INTERPRET
+    if header ~= 0ULL then
+        code = goingBack(ctx, frame, header)
+    else
+        code = codeAt(frame, pc, held)
+    end
+    if code == INTERPRET then
+        return STEP
+    end
+
+    return code
+end
+
+-- The words of a native code section's header that say how many functions its table
+-- has and where that is (nupp.core.native.section).
+const SECTION_FUNCTIONS: int64 = 48
+
+const SECTION_TABLE: int64 = 56
+
+-- Maps room for where each of `count` functions' code is: whether there is any.
+local function openTable(services: voidptr, count: uint64): boolean
+    local base = os.mapPages(count * WORD_BYTES)
+    if base == nil then
+        return false
+    end
+    native.store64(services, native.fieldOffset<guestscope.Services>("codetable"), native.address(base as voidptr))
+    native.store64(services, native.fieldOffset<guestscope.Services>("codetablebytes"), count * WORD_BYTES)
+
+    return true
+end
+
+--- Runs what code the program's image carries, from its start: whether it carries any
+--- that is for this runtime.
+export function attach(ctx: voidptr): boolean
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local section = catalog.nativeSection(c, 0ULL)
+    if section == 0ULL then
+        return false
+    end
+    local count = native.load64(native.pointer(section), SECTION_FUNCTIONS)
+    if count > catalog.initialOwners(c) then
+        count = catalog.initialOwners(c)
+    end
+    if count == 0ULL or not breakpoints.redirects(services) then
+        return false
+    end
+    local pages = compiled.runImage(section)
+    if pages == 0ULL then
+        return false
+    end
+    native.store64(services, native.fieldOffset<guestscope.Services>("codepages"), pages)
+    if not openTable(services, count) then
+        return false
+    end
+    local table = native.pointer(section + native.load64(native.pointer(section), SECTION_TABLE))
+    local codes = native.loadPointer(services, native.fieldOffset<guestscope.Services>("codetable"))
+    local id: uint64 = 0ULL
+    while id < count do
+        local offset = native.load64(table, native.index(id * WORD_BYTES))
+        if offset ~= 0ULL then
+            native.store64(codes, native.index(id * WORD_BYTES), pages + offset)
+        end
+        id = id + 1ULL
+    end
+    breakpoints.redirect(ctx)
+
+    return true
+end
+
+-- Reaches what only native/corec's releasesites.c and entry.c, and compiled code, call.
+-- The runtime is emitted by whatever compiler builds it, the pinned seed among them,
+-- and holds what its own functions reach. Nothing makes this call: no operation is 0
+-- here.
+local function reached(ctx: voidptr): uint64
+    local nowhere = native.pointer(0ULL)
+    if attach(ctx) then
+        return 0ULL
+    end
+    if guestops.inlines(ctx, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL) ~= 0ULL then
+        typedstorage.pay(ctx)
+
+        return typedstorage.objectFor(ctx, 0ULL, 0ULL, 0ULL) + typedstorage.laterObject(ctx, 0ULL, 0ULL)
+    end
+    if runs(ctx, nowhere) then
+        return resume(ctx, nowhere, nowhere)
+    end
+
+    return enter(ctx, nowhere, nowhere) + typedCall(ctx, nowhere, nowhere) + backEdge(ctx, nowhere, nowhere)
+end
+
+--- A program's calls for its own code (nupp.runtime.codecalls).
+export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64, c: uint64): uint64
+    if operation == 0ULL then
+        return reached(ctx)
+    end
+
+    return breakpoints.call(ctx, operation, a, b, c)
+end

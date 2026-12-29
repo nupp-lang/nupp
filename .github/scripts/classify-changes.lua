@@ -356,30 +356,6 @@ local rules = {
     {"^tests/tools/bench/process/", {"tests", "measurement"}},
     {"^tests/helpers/benchprocess%.nupp$", {"tests", "measurement"}},
     {"^tests/fixtures/bench_", {"tests", "measurement"}},
-    -- The tier-up suite builds a guest that carries the compiler. These files
-    -- can change its result through lowering, the bridge, the guest scope or
-    -- the fixture itself. The other rules still contribute their own surfaces.
-    {"^src/nupp/compiler/pe/tierup%.nupp$", {"tier-up"}},
-    {"^src/nupp/compiler/pe/graphstage%.nupp$", {"tier-up"}},
-    {"^src/nupp/compiler/backend/x64/", {"tier-up"}},
-    {"^src/nupp/compiler/backend/allocate%.nupp$", {"tier-up"}},
-    {"^src/nupp/compiler/backend/compact%.nupp$", {"tier-up"}},
-    {"^src/nupp/compiler/backend/flatgraph%.nupp$", {"tier-up"}},
-    {"^src/nupp/compiler/backend/nativegraph%.nupp$", {"tier-up"}},
-    {"^src/nupp/compiler/vm/nativeservice%.nupp$", {"tier-up"}},
-    {"^native/corebridge/main%.c$", {"tier-up"}},
-    {"^src/nupp/compiler/backend/arm64/guestentry%.nupp$", {"tier-up"}},
-    {"^src/nupp/compiler/backend/arm64/runtimelink%.nupp$", {"tier-up"}},
-    {"^src/nupp/core/ownedruntime%.nupp$", {"tier-up"}},
-    {"^src/nupp/runtime/core/guestscope%.nupp$", {"tier-up"}},
-    {"^src/nupp/runtime/core/tiering%.nupp$", {"tier-up"}},
-    {"^src/nupp/runtime/core/compiledcode%.nupp$", {"tier-up"}},
-    {"^tests/compiler/pe/petieruptest%.lua$", {"tier-up"}},
-    {"^tests/compiler/pe/x64guestharness%.lua$", {"tier-up"}},
-    {"^tests/helpers/corebridge%.nupp$", {"tier-up"}},
-    {"^tests/compiler/pe/tierup/", {"tier-up"}},
-    {"^tests/compiler/pe/corpus/scalar%.nupp$", {"tier-up"}},
-    {"^tests/compiler/pe/corpus/scalarsamples%.lua$", {"tier-up"}},
     {"^tests/stdlib/serde/json/jsonfuseddifferentialtest%.nupp$", {"tests", "aot"}},
     {"^tests/integration/simd/", {"tests", "aot"}},
     {"^tests/integration/acceptance/", {"tests"}},
@@ -654,13 +630,7 @@ end
 
 -- The Linux x64 backend runs these suites independently of the ARM matrix.
 -- Only a complete suite-only selection can prove that none of them changed.
-local backendSuites = {
-    pegraphemittest = true,
-    pegraphstagetest = true,
-    pesafepointtest = true,
-    pepublishtest = true,
-    petieruptest = true,
-}
+local backendSuites = {pegraphemittest = true, pegraphstagetest = true, pesafepointtest = true,}
 
 local function needsBackend(paths, suites)
     if not suites or suites == "" then
@@ -708,7 +678,6 @@ function classifier.classify(paths, suites, checks)
     if #paths == 0 then
         surfaces.everything = true
         surfaces.measurement = true
-        surfaces["tier-up"] = true
     end
 
     local function everything(why)
@@ -760,7 +729,6 @@ function classifier.classify(paths, suites, checks)
         or surfaces.cli
         or surfaces.editors
         or surfaces.measurement
-        or surfaces["tier-up"]
         or surfaces.evals
     if broadSource then
         select(jobs, "fast-checks", "source changed", reasons)

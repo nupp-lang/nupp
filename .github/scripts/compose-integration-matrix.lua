@@ -19,7 +19,7 @@
 local composer = {}
 
 -- What a platform's lanes leave to the legs that run a group by name.
-local GROUPED = "external-corpus,measurement,tier-up,native-runtime,awaits-core"
+local GROUPED = "external-corpus,measurement,native-runtime,awaits-core"
 -- The fast checks already require canonical formatting for the whole tree.
 if os.getenv("SELECTED_FAST_CHECKS") == "true" then
     GROUPED = GROUPED .. ",tree-format"
@@ -27,7 +27,7 @@ end
 
 -- The surfaces whose suites have legs of their own. A run composes those legs
 -- only when the classifier selected the surface.
-local SURFACES = {["measurement"] = "SELECTED_MEASUREMENT", ["tier-up"] = "SELECTED_TIER_UP"}
+local SURFACES = {["measurement"] = "SELECTED_MEASUREMENT"}
 
 -- These suites own each fixture within its case. Dealing their cases
 -- together prevents the largest suites from setting the runtime of a shard.
@@ -116,21 +116,8 @@ composer.platforms = {
         -- in this runner's memory, as four shared-lane workers do.
         legs = {
             deadline(40, {kind = "gates", title = "native gates"}),
-            -- These two groups ran inside the native gates, one worker and one
-            -- suite after another: 51 minutes, when the next leg took 22 (run
-            -- 51836883374). The tier suite's longest case is 22 minutes of its
-            -- 38, so a third shard would end no sooner. A shard lists the cases
-            -- when it runs, so a new case is dealt with the rest.
-            when(
-                "tier-up",
-                deadline(60, {
-                    kind = "lane",
-                    title = "checked guest tier",
-                    select = "--case-shards=petieruptest",
-                    shards = 2,
-                    jobs = 1
-                })
-            ),
+            -- A shard lists the cases when it runs, so a new case is dealt with
+            -- the rest.
             when(
                 "measurement",
                 deadline(60, {
@@ -293,12 +280,6 @@ composer.platforms = {
             deadline(100, lane("shell", GROUPED .. ",windows-preflight", 8, 0, 2, false, WINDOWS_SHELL_CASES)),
             deadline(65, caseLeg("shell cases", WINDOWS_SHELL_CASES, 7)),
             deadline(60, {kind = "gates", title = "native gates"}),
-            -- The two Win64 tier cases under emulation can take about an hour
-            -- on top of native preparation and the cold x64 bridge build.
-            when(
-                "tier-up",
-                deadline(100, {kind = "win64-tier", title = "checked guest tier"})
-            ),
             {
                 kind = "lane",
                 title = "native preflight",
@@ -307,13 +288,7 @@ composer.platforms = {
                 jobs = 2,
                 timeout = 15
             },
-            deadline(15, {
-                kind = "lane",
-                title = "runner",
-                select = "--case-shards=runnertest",
-                shards = 2,
-                jobs = 2
-            }),
+            deadline(15, {kind = "lane", title = "runner", select = "--case-shards=runnertest", shards = 2, jobs = 2}),
             deadline(45, {
                 kind = "lane",
                 title = "worker channels",
@@ -407,7 +382,7 @@ composer.SLICE_LEGS = 16
 
 --- A platform's legs when a change touches only suite files, or nil when it must run
 --- every lane. A reached suite in a group the lanes leave to their own legs (the
---- external corpus, measurements, tier-up, the native runtime, worker channels,
+--- external corpus, measurements, the native runtime, worker channels,
 --- Windows' preflight) runs every lane. Otherwise the platform runs its native gates;
 --- the legs of the selected `surfaces`; every shard of each lane that deals a reached
 --- suite by case, since those suites are too long for one leg (Windows `bundletest` is

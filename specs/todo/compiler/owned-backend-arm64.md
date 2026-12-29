@@ -69,9 +69,9 @@ code with `x64.place` or arm64 `BL` veneers. `core/x64runtime.nupp`,
 `core/armruntime.nupp` and their neighbours require target modules directly.
 
 [`docs/evidence/backend-quality/`](../../../docs/evidence/backend-quality/README.md)
-records both targets against Clang 23.1.1 at `-O2` through the C rendering
-in `src/nupp/core/stencils/render.nupp`, and `BACKEND_CLANG_VERSION` in
-`scripts/toolchain.pins` pins the version.
+records both targets against Clang 23.1.1 at `-O2` through a C rendering of
+the graph, and `BACKEND_CLANG_VERSION` in `scripts/toolchain.pins` pins the
+version.
 
 ### The record
 

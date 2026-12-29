@@ -51,5 +51,4 @@ The tasks that follow in `snapshot-deltas` are measured against these:
 
 ## Not measured yet
 
-- **Compiled code.** No running game holds compiled code until the guest
-  compiler and graph stitching land, so only the interpreted tier is measured.
+- **Compiled code.** Only the interpreter is measured.

@@ -211,10 +211,6 @@ flags() {
                 echo skip
             fi
             ;;
-        # A stencil's header stands on its own, beside no emitted runtime.
-        native/corec/nuppstencil.h | tests/core/typed/stencils/*)
-            echo "-I$ROOT/native/corec"
-            ;;
         # The C beside the runtime Nupp's own backends build includes that
         # runtime's layout, which scripts/core-c --emit-only writes too.
         native/corec/owned*)

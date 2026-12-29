@@ -37,7 +37,6 @@ const FRAMELESS: {
     ["nupp.runtime.core.guestscope.store"] = true,
     ["nupp.runtime.core.guestops.checkpoint"] = true,
     ["nupp.runtime.core.guestops.inlines"] = true,
-    ["nupp.runtime.core.typedstorage.markStored"] = true,
     ["nupp.runtime.core.typedstorage.objectFor"] = true
 }
 
@@ -676,15 +675,6 @@ local function loadSlot(p: Pass, state: State, id: integer): boolean
     return alias(p, id, site as integer, kind == "value" and VALUE or BITS)
 end
 
--- A guard that fails leaves with the frame, and writes the slots it lists. Its
--- instruction runs again from the start.
-local function guard(p: Pass, state: State, id: integer): boolean
-    show(p, state, true)
-    realOperands(p, state, id)
-
-    return true
-end
-
 -- Starts an object of `site` over, at its allocation.
 local function allocate(p: Pass, state: State, number: integer, id: integer): nil
     local site = p.sites[number]
@@ -736,12 +726,7 @@ local function call(p: Pass, state: State, id: integer): boolean
         return true
     end
     local name = (callee.module as string) .. "." .. (callee.name as string)
-    if callee.module == allocations.STORAGE and callee.name == "markStored" then
-        -- What was allocated since a snapshot is in the next one whole.
-        if virtualOf(p, state, flat.argument(g, id, 2) as integer) ~= 0 then
-            return drop(p, id)
-        end
-    elseif callee.module == allocations.STORAGE and callee.name == STORE_REFERENCE.name then
+    if callee.module == allocations.STORAGE and callee.name == STORE_REFERENCE.name then
         local object = resolved(p, flat.argument(g, id, 3) as integer)
         local site = virtualOf(p, state, object)
         local word = words.known(g, resolved(p, flat.argument(g, id, 4) as integer))
@@ -777,7 +762,6 @@ export function visit(p: Pass, state: State, id: integer): nil
     end
     local done = switch p.graph.operations[id] do
         case "RuntimeCall" -> call(p, state, id)
-        case "Guard" -> guard(p, state, id)
         case "SlotStore" -> storeSlot(p, state, id)
         case "SlotLoad" -> loadSlot(p, state, id)
         case "NativeLoad" -> load(p, state, id)

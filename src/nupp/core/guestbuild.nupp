@@ -144,14 +144,13 @@ local function buildextras(): {string}
     return list
 end
 
--- Native lowering, tier-up and the x64 guest harness also load modules
+-- Native lowering and the x64 guest harness also load modules
 -- outside the CLI's dependency graph. Carry them in the compiler so a
 -- fresh test process can use the image. The worker service stays on disk
 -- for the source admission tests.
 local function compilerextras(): {string}
     local list = buildextras()
     list[#list + 1] = "src/nupp/compiler/clif/graph"
-    list[#list + 1] = "src/nupp/compiler/pe/tierup"
     list[#list + 1] = "src/nupp/compiler/backend/x64/entry"
     list[#list + 1] = "src/nupp/core/ownedruntime"
 
@@ -809,7 +808,7 @@ export function runtimeUnits(root: string, audited: boolean, aot: boolean?): (an
         handlers[STEP_MODULE .. ".step"] = true
     end
     -- The typed step function, generated from the opcode family files
-    -- (nupp.build.declarations) under the generated source root, with tier 2's
+    -- (nupp.build.declarations) under the generated source root, with release code's
     -- builders beside it.
     local typedStep = declarations.write(root, {declarations.STEP_PATH, declarations.BUILDERS_PATH})[1]
     fixtures[

@@ -1,5 +1,5 @@
 --[[
-Tier 2's own operations as the ones the owned backends select, for a function
+The release backend's own operations as the ones the owned backends select, for a function
 whose code is placed.
 
 A slot becomes a load or store in its window, a boxed value its bits, and an
@@ -14,18 +14,15 @@ Whoever called it goes on from there, once it has given back the registers and
 the stack the code ran on: a handler built by another compiler can then follow
 it. A failure returns with the record's handler zero.
 
-Published code has no record of its own (nupp.core.optimize.entries). It is entered
-as stitched code is, with the address of its caller's `stitchedexit` for its first
+Release code has no record of its own (nupp.core.optimize.entries). It is entered
+with the address of its caller's `struct codeexit` for its first
 argument and the `pc` in that record, and leaves in the record where the function
 goes on. The runtime finds the code or handler for that. A failure leaves no `pc`.
 A function has thousands of ways out that write the same record, so they share the
 blocks that do.
 
-Code made ahead of time (nupp.core.native.compile) is entered like published
+Code made ahead of time (nupp.core.native.compile) is entered like release
 code, but its entry leaves the byte of the instruction in place of the `pc`.
-
-A guard that fails leaves the same way: its frame state says what its block
-writes to the frame first and where the interpreter goes on.
 
 A runtime function that can fail takes the service scope after its own
 arguments and leaves its error there. One that cannot takes no notice of an
@@ -55,7 +52,7 @@ export type Place = {
     opcodes: {integer},
 
     --- The address of the exit record, which the code writes up to the word at
-    --- EXIT_HANDLER, or nil for published code.
+    --- EXIT_HANDLER, or nil for release code.
     exits: integer?,
 
     --- Where the guest context holds the address of the dispatch table.
@@ -73,11 +70,7 @@ export type Place = {
 
     --- By block a dispatch comes back to, the byte of the instruction it comes
     --- back at (nupp.core.optimize.construct's `resumes`, and `reachedOf`).
-    resumes: {[integer]: integer},
-
-    --- By instruction whose guard's failures are counted, the address of the word
-    --- that counts them (nupp.core.optimize.guesses).
-    failures: {[integer]: integer}?
+    resumes: {[integer]: integer}
 }
 
 const WORD = 8
@@ -86,11 +79,9 @@ const WORD = 8
 --- the arguments it takes.
 export const EXIT_HANDLER = flat.RESUMED * WORD
 
--- Where a `stitchedexit` (native/corec/stencilcalls.h) holds each of the handler
--- ABI's arguments, and whether a guard failed. It holds no context.
+-- Where a `struct codeexit` (native/corec/releasecalls.h) holds each of the handler
+-- ABI's arguments. It holds no context.
 const LEFT: {integer} = {0, 16, 24, 32, -1, 8}
-
-const LEFT_FAILED = 40
 
 -- The service scope's word that a failure sets.
 const SCOPE_ERROR = "nupp.runtime.core.servicescope.ServiceScope.error"
@@ -121,7 +112,7 @@ local type Lowering = {
     made: {[integer]: boolean},
     read: {[integer]: boolean},
 
-    -- The blocks of the made graph that end published code, by what they do (`shared`),
+    -- The blocks of the made graph that end release code, by what they do (`shared`),
     -- and the one it fails in, or 0.
     ways: {[string]: integer},
     failure: integer
@@ -212,11 +203,11 @@ local function handlerOf(l: Lowering, at: integer, byte: integer?, pc: integer, 
     return load(l, at, "uint64", handlers, slot, WORD)
 end
 
--- The block that leaves published code with the ABI's arguments, which it takes in
+-- The block that leaves release code with the ABI's arguments, which it takes in
 -- order but for the context. The first is an address, or the byte of an instruction
--- when `byByte` says so. `failed` is whether it leaves for a guard.
-local function shared(l: Lowering, byByte: boolean, failed: boolean): integer
-    local name = (byByte and "byte" or "address") .. (failed and " failed" or "")
+-- when `byByte` says so.
+local function shared(l: Lowering, byByte: boolean): integer
+    local name = byByte and "byte" or "address"
     local known = l.ways[name]
     if known ~= nil then
         return known
@@ -238,25 +229,14 @@ local function shared(l: Lowering, byByte: boolean, failed: boolean): integer
             store(l, at, PC, offset, taken[index])
         end
     end
-    if failed then
-        store(l, at, PC, LEFT_FAILED, emit(l, at, "NativeConstant", "uint64", 1))
-    end
     flat.terminate(l.to, at, "fail", {}, {}, 0)
 
     return at
 end
 
 -- Ends block `at` by leaving with the ABI's six arguments, `passed`, the first of
--- which is the address of `byte` of this function where that is known. `failed` is
--- whether it leaves for a guard.
-local function exit(
-    l: Lowering,
-    at: integer,
-    byte: integer?,
-    passed: {integer},
-    failed: boolean,
-    position: integer
-): nil
+-- which is the address of `byte` of this function where that is known.
+local function exit(l: Lowering, at: integer, byte: integer?, passed: {integer}, position: integer): nil
     local record = l.place.exits
     if record == nil then
         local code = l.place.code
@@ -268,7 +248,7 @@ local function exit(
                 sent[#sent + 1] = emit(l, at, "NativeAddress", "uint64", passed[index])
             end
         end
-        flat.terminate(l.to, at, "jump", {}, {shared(l, byte ~= nil and code == nil, failed)}, position)
+        flat.terminate(l.to, at, "jump", {}, {shared(l, byte ~= nil and code == nil)}, position)
         for _, value in ipairs(sent) do
             flat.carry(l.to, flat.edgeOf(l.to, at, 1), value)
         end
@@ -309,7 +289,7 @@ local function leave(l: Lowering, from: integer, at: integer): nil
     for index = 1, flat.RESUMED do
         passed[index] = l.values[g.arguments[start + index - 1] as integer]
     end
-    exit(l, at, codeByte(g, g.arguments[start] as integer), passed, false, g.terminatorPositions[from])
+    exit(l, at, codeByte(g, g.arguments[start] as integer), passed, g.terminatorPositions[from])
 end
 
 -- Instruction `id` of the read graph with its operands renamed, at the end of
@@ -432,56 +412,6 @@ local function runtimeCall(l: Lowering, at: integer, id: integer, last: {[intege
     return goOn(l, at, id, emit(l, at, "NativeICmp", "boolean", problem, none, "=="), failure(l), last)
 end
 
--- Guard `id` of the read graph at the end of block `at`: where it fails, a block
--- of its own writes the slots its state names and has the interpreter go on.
--- Answers the block after it.
-local function guard(l: Lowering, at: integer, id: integer, last: {[integer]: integer}): integer
-    local g = l.from
-    local state = flat.argument(g, id, 2) as flat.FrameState
-    local failed = flat.block(l.to)
-
-    -- What the failing block reads, each passed to it once.
-    local held: {integer} = {}
-    local places: {[integer]: integer} = {}
-    local passed: {integer} = {}
-    for index = 3, g.argumentCounts[id] do
-        local value = l.values[flat.argument(g, id, index) as integer]
-        if value <= g.parameterCount then
-            held[index] = value
-        else
-            if places[value] == nil then
-                places[value] = flat.parameter(l.to, failed, l.to.kinds[value])
-                passed[#passed + 1] = value
-            end
-            held[index] = places[value] as integer
-        end
-    end
-    local arguments: {integer} = {0}
-    if l.place.exits ~= nil then
-        arguments[PC] = instructionAt(l, failed, state.pc)
-    end
-    for index = 2, flat.RESUMED do
-        arguments[index] = held[index + 1]
-    end
-    for index, slot in ipairs(state.slots) do
-        store(l, failed, arguments[state.bases[index]], slot * WORD, held[flat.GUARD_OPERANDS + index])
-    end
-    local counted = not state.seldom and (l.place.failures or {})[g.positions[id]] or nil
-    if counted ~= nil then
-        local count = address(l, failed, counted)
-        local before = load(l, failed, "uint64", count, word(l, failed, 0), WORD)
-        local one = emit(l, failed, "NativeConstant", "uint64", 1)
-        store(l, failed, count, 0, emit(l, failed, "IAdd", "uint64", before, one))
-    end
-    exit(l, failed, state.pc, arguments, true, g.positions[id])
-    local after = goOn(l, at, id, l.values[flat.argument(g, id, 1) as integer], failed, last)
-    for _, value in ipairs(passed) do
-        flat.carry(l.to, flat.edgeOf(l.to, at, 2), value)
-    end
-
-    return after
-end
-
 -- The address instruction `id` names of a function built into the read graph.
 local function functionAddress(l: Lowering, at: integer, id: integer): integer
     local codeOf = l.place.codeOf
@@ -517,8 +447,6 @@ local function instruction(l: Lowering, at: integer, id: integer, last: {[intege
 
     if g.operations[id] == "RuntimeCall" then
         return runtimeCall(l, at, id, last)
-    elseif g.operations[id] == "Guard" then
-        return guard(l, at, id, last)
     end
     local made: integer = switch g.operations[id] do
         case "ValueOf", "ValueBits" -> operand(1)

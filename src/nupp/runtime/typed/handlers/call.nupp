@@ -34,8 +34,6 @@ the window its type names
 const declare = require("nupp.runtime.typed.declare")
 const native = require("nupp.runtime.vm.intrinsics")
 const slots = require("nupp.runtime.vm.slots")
-const heap = require("nupp.runtime.vm.heap")
-const values = require("nupp.runtime.vm.values")
 const ops = require("nupp.runtime.core.guestops")
 const access = require("nupp.runtime.core.frameaccess")
 const frames = require("nupp.runtime.core.frames")
@@ -76,8 +74,7 @@ export const CALLF = declare.family({
     operands = {a = "v", b = "n", c = "n"},
     allocates = true,
     suspends = false,
-    role = "callf",
-    profile = "a"
+    role = "callf"
 })
 
 --- A call of the interface method in method table slot `d`.
@@ -86,8 +83,7 @@ export const CALLI = declare.family({
     operands = {a = "v", b = "n", c = "n", d = "n"},
     allocates = true,
     suspends = false,
-    role = "callf",
-    profile = "a"
+    role = "callf"
 })
 
 --- A call of C through C signature `d`.
@@ -110,25 +106,6 @@ export const CALLT = declare.family({
     suspends = false,
     target = "w"
 })
-
--- The function closure `callee` is of, plus one, or 0 for anything else: what
--- guestops.heapTarget answers. It calls nothing, since a guess comes ahead of
--- everything its handler does.
-local function functionCalled(callee: uint64): uint64
-    if callee & values.TAG_MASK ~= values.TAG_OBJ then
-        return 0ULL
-    end
-    local header = native.pointer(callee & values.PAYLOAD)
-    if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE then
-        return 0ULL
-    end
-    if native.load64(header, native.fieldOffset<heap.Header>("auxLen")) == 0ULL then
-        return 0ULL
-    end
-    local captures = native.pointer(native.load64(header, native.fieldOffset<heap.Header>("auxPtr")))
-
-    return (native.load64(captures, 0) & values.PAYLOAD) + 1ULL
-end
 
 export function call(
     pc: declare.Static<voidptr>,
@@ -206,7 +183,6 @@ export function callf(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    ops.assume(ctx, frame, pc, functionCalled(slots.readValue(frame, regs, fieldA(pc))))
     if ops.charge(ctx, frame, pc) ~= 1ULL then
         return native.fail()
     end
@@ -240,7 +216,6 @@ export function calli(
     ctx: voidptr,
     frame: voidptr
 ): uint64
-    ops.assume(ctx, frame, pc, functionCalled(slots.readValue(frame, regs, fieldA(pc))))
     if ops.charge(ctx, frame, pc) ~= 1ULL then
         return native.fail()
     end

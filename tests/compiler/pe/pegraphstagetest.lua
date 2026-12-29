@@ -251,7 +251,6 @@ local FULL = os.getenv("NUPP_PE_MEASURE") == "1"
 local ITERATIONS = FULL and 10000000 or 1000
 -- A shared machine slows some runs: the least of several is what the code
 -- costs.
-local TEMPLATES = 128
 local ROUNDS = tonumber(os.getenv("NUPP_PE_ROUNDS")) or FULL and 5 or 1
 local COMPILES = FULL and 20 or 1
 local REPORT = paths.root .. "/build/pe-graphstage-measure.md"
@@ -279,13 +278,11 @@ local function composed(s, program, options, timed, entry)
     if not s.graphs[program.code:byte(entry * 16 + 1)] then
         return nil
     end
-    -- Compiled code counts no back edges: its function is compiled already.
     local with = {
         check = not timed,
         entry = entry,
         exitAt = program.exitAt,
         effects = s.effects,
-        context = {[TEMPLATES] = 0},
         machine = harness.target(s, "whole").machine,
     }
     for k, v in pairs(options or {}) do
@@ -1581,91 +1578,6 @@ function M.test_measure()
     local _, machine = harness.shellRun("sysctl -n machdep.cpu.brand_string; uname -sm")
     out[#out + 1] = "\nMachine: " .. machine:gsub("\n", " ")
     harness.write(REPORT, table.concat(out, "\n") .. "\n")
-end
-
---- Loops compiled by a compile service, one long-lived worker sent the
---- handler graphs once, are the code the task itself would have compiled,
---- and run as the interpreter does. `build/pe-background.md` records what
---- the task that asked was held for, against compiling itself.
-function M.test_background()
-    if not harness.arm64() then
-        return
-    end
-    local background = require("nupp.compiler.pe.background")
-    local service = require("nupp.compiler.pe.backgroundservice")
-    local s = extended()
-    local ws = workloads()
-    local options = {speculate = true}
-    local now = os.monotonic or function()
-        return os.time() * 1000
-    end
-    local programs, requests = {}, {}
-    for i, w in ipairs(ws) do
-        programs[i] = program(w)
-        local p = programs[i]
-        -- Only the first request carries the graphs.
-        requests[
-            i
-        ] = background.request(
-            "handlers",
-            i == 1 and s.graphs or nil,
-            p.code,
-            0,
-            #p.code // 16 - 1,
-            options,
-            s.callees or harness.CALLEES,
-            s.dispatch
-        )
-    end
-    -- The task compiles them itself.
-    local inline, inlineMs = {}, {}
-    for i, request in ipairs(requests) do
-        local started = now()
-        inline[i] = background.result(background.compile(request))
-        inlineMs[i] = now() - started
-    end
-    -- The service compiles them.
-    local timings = {}
-    local answers = service.session(requests, now, timings)
-    local out = {
-        "# Compiling on a worker\n",
-        "Milliseconds by the wall clock. One long-lived worker compiles each loop in turn; the first",
-        "request carries the handler graphs, which the worker keeps. Held is how long sending the",
-        "request kept the task that asked.\n",
-        "| loop | request bytes | task compiles it | held | service answers after | words |",
-        "| --- | --- | --- | --- | --- | --- |"
-    }
-    local made = {}
-    for i, w in ipairs(ws) do
-        local answered = background.result(answers[i])
-        test(answered.missing == nil, w.name .. ": the service kept the graphs")
-        test(#answered.code.words == #inline[i].code.words, w.name .. ": the service's code is as long")
-        for at, word in ipairs(inline[i].code.words) do
-            if answered.code.words[at] ~= word then
-                test(false, w.name .. ": word " .. at .. " differs from the service")
-                break
-            end
-        end
-        test(answered.report.rounds == inline[i].report.rounds, w.name .. ": the report crosses")
-        made[programs[i]] = answered.code
-        out[
-            #out + 1
-        ] = (
-            "| %s | %d | %.0f | %.1f | %.0f | %d |"
-        ):format(w.name, #requests[i], inlineMs[i], timings[i].held, timings[i].total, #answered.code.words)
-    end
-    -- The service's code runs as the interpreter does.
-    local dir = scratch()
-    local expected = harness.runInterpreted(s, programs, dir)
-    local actual = harness.runCompiled(s, programs, dir, function(p)
-        return made[p]
-    end)
-    for p in ipairs(programs) do
-        for i, field in ipairs(FIELDS) do
-            test(actual[p][1][i] == expected[p][1][i], ws[p].name .. " from the service: " .. field)
-        end
-    end
-    harness.write(paths.root .. "/build/pe-background.md", table.concat(out, "\n") .. "\n")
 end
 
 return M

@@ -1,6 +1,6 @@
 --[[
 Which value slots a function's bytecode may still read
-(specs/todo/compiler/optimizing-tier.md, "Leaving compiled code"): a slot no path
+(specs/todo/compiler/native-code.md, "Leaving compiled code"): a slot no path
 reads again before it is written needs no value, in any tier.
 
 An error that lands in a frame lands at a call of its own, so every way on from an

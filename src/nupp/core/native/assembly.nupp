@@ -1,6 +1,6 @@
 --[[
 An image's compiled code as assembler text, for a program that may map nothing
-executable, as on consoles and iOS (specs/todo/compiler/optimizing-tier.md,
+executable, as on consoles and iOS (specs/todo/compiler/native-code.md,
 "Ahead-of-time code"). It is the piece its section holds (nupp.core.native.section), byte
 for byte but for what calls the runtime: the addresses that reads are in the program's
 data, since its code cannot be written.

@@ -1,5 +1,0 @@
-local function twice(x: integer): integer
-    return x + x
-end
-
-return twice(13)

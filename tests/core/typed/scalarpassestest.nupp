@@ -1,9 +1,9 @@
--- Tier 2's scalar passes on graphs small enough to read: value numbering and
--- code motion (nupp.core.optimize.numbering), loop-invariant hoisting
--- (nupp.core.optimize.hoisting) and range-check elimination
--- (nupp.core.optimize.ranges) with the checker that proves each removal again
--- (nupp.core.optimize.boundscheck). That a graph means the same after them is the
--- random check's to say (tests/compiler/checks/passes.nupp).
+-- The release backend's scalar passes on graphs small enough to read: value numbering
+-- and code motion (nupp.core.optimize.numbering), loop-invariant hoisting
+-- (nupp.core.optimize.hoisting) and range-check elimination (nupp.core.optimize.ranges)
+-- with the checker that proves each removal again (nupp.core.optimize.boundscheck).
+-- That a graph means the same after them is the random check's to say
+-- (tests/compiler/checks/passes.nupp).
 local test = require("assert")
 
 -- The compiler's own modules are internal to the `nupp` namespace, so the

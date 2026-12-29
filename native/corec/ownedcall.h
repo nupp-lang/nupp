@@ -53,9 +53,9 @@ extern const void *const nupp_owned_dispatch[];
 /** The handler that notes the instruction, then does it. */
 extern const char nuppownedtrace[];
 
-/** The handlers of stitched code's sites (stitchhandlers.c), each by the
- * number stitching.nupp gives it, and last the one that stops the interpreter
- * after an instruction. */
+/** The handlers of the sites that go into compiled code or stop
+ * (releasesites.c), each by the number compiledcode.nupp gives it, and last the
+ * one that stops the interpreter after an instruction. */
 extern const char nuppownedsite0[];
 extern const char nuppownedsite1[];
 extern const char nuppownedsite2[];

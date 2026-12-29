@@ -24,7 +24,7 @@ local arm = require("nupp.compiler.backend.arm64.encode")
 local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
 local graphstage = require("nupp.compiler.pe.graphstage")
-local render = require("nupp.core.stencils.render")
+local render = require("tests.helpers.graphc")
 local H = {}
 
 local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
@@ -45,10 +45,7 @@ local UNLIMITED = -1
 local CALLEES = {
     ["nupp.runtime.core.guestops.charge"] = true,
     ["nupp.runtime.core.guestops.fail"] = true,
-    ["nupp.runtime.core.guestops.cellHeader"] = true,
-    -- Tier-up's counter, which Jmp, JmpIf and JmpIfNot call only where the
-    -- context carries templates: never here.
-    ["nupp.runtime.core.tiering.backEdge"] = true
+    ["nupp.runtime.core.guestops.cellHeader"] = true
 }
 -- What a suite adds to the six derived opcodes: `callees`, by name, which
 -- answer zero in both runs, and `opcodes`, each a {name, code} whose handler
@@ -134,7 +131,6 @@ local function built(handler)
         -- The code of each handler graph the interpreter has run.
         emitted = {},
         dispatch = context.DISPATCH_TABLE.value,
-        templates = context.TEMPLATES.value,
         serviceScope = context.SERVICE_SCOPE.value,
         scopeError = closure.layout.offsets.error,
         auxPtr = assert(targetlayout.of(heap, "aarch64-apple-darwin")).offsets.auxPtr,
@@ -348,9 +344,8 @@ local function compiled(s, program, options, phases)
     if not s.graphs[program.code:byte(entry * 16 + 1)] then
         return nil
     end
-    -- Compiled code counts no back edges: its function is compiled already.
     local destination = target(s, "compiled")
-    local with = {check = true, entry = entry, context = {[s.templates] = 0}, machine = destination.machine}
+    local with = {check = true, entry = entry, machine = destination.machine}
     for k, v in pairs(options or {}) do
         with[k] = v
     end
@@ -571,10 +566,6 @@ local function image(s, entered, code, enter, stopOpcode)
     addOffset(w, 10, 19, HEADER)
     emit(arm.cmp_reg(64, 0, 9))
     emit(arm.csel(64, 0, 10, 31, 0))
-    emit(arm.ret(30))
-    -- tiering.backEdge(ctx, frame, pc, scope): no code to enter.
-    symbols["nupp.runtime.core.tiering.backEdge"] = #w * 4
-    emit(arm.movz(64, 0, 0, 0))
     emit(arm.ret(30))
     -- A suite's extra callees: zero.
     local zero = #w * 4
@@ -846,11 +837,6 @@ void guestops_fail (void *ctx, void *frame, void *pc, uint64_t status, void *s) 
 
 uint64_t guestops_cellHeader (uint64_t value) {
   return value == cellValue ? (uint64_t)(uintptr_t)cellHeaderBytes : 0;
-}
-
-uint64_t tiering_backEdge (void *ctx, void *frame, void *pc, void *s) {
-  (void)ctx; (void)frame; (void)pc; (void)s;
-  return 0;
 }
 
 #if defined(__aarch64__) || defined(_M_ARM64)

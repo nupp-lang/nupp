@@ -17,11 +17,11 @@ const arena = require("nupp.runtime.vm.arena")
 const cards = require("nupp.runtime.vm.snapshotcards")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
+const breakpoints = require("nupp.runtime.core.breakpoints")
 const context = require("nupp.runtime.core.context")
 const strings = require("nupp.runtime.core.corestrings")
 const guestscope = require("nupp.runtime.core.guestscope")
 const guestvalues = require("nupp.runtime.core.guestvalues")
-const stitching = require("nupp.runtime.core.stitching")
 const storagepages = require("nupp.runtime.core.storagepages")
 
 const WORD_BYTES: uint64 = 8ULL
@@ -50,7 +50,7 @@ local function mark(ctx: voidptr, h: heap.Heap*, on: boolean): uint64
         if on then
             storagepages.start(h)
         end
-        if not stitching.remark(ctx) and on then
+        if not breakpoints.remark(ctx) and on then
             cards.trackStores(h, storage, false)
             error("snapshot: this runtime has no stores that mark")
         end

@@ -99,7 +99,11 @@ end
 
 function M.dedicatedWorkerCopiesItsAdmittedCodeOnce(): nil
     local recipe = loader("nupp.runtime.coderecipe")
-    local service = loader("nupp.compiler.pe.backgroundservice")
+    local workers = loader("nupp.runtime.provider.coreworkers")
+    local lanes = loader("nupp.runtime.workerlanes")
+    -- The compiler names the function a typed call hands a worker; this call is
+    -- untyped.
+    local digest = lanes.named(loader("nupp.compiler.hash").digest, "nupp.compiler.hash", "digest")
     loader("tests.helpers.paths")
     assert(next(recipe.sources) ~= nil, "the caller has admitted source code")
 
@@ -109,11 +113,18 @@ function M.dedicatedWorkerCopiesItsAdmittedCodeOnce(): nil
         captures += 1
         return originalCapture()
     end
-    local ok, answers = pcall(service.session, {})
+    local ok, answer = pcall(function()
+        local scope = workers.openscope(nil, nil)
+        local task = scope:worker(digest, "x")
+        local answer = task:await()
+        scope:close()
+
+        return answer
+    end)
     recipe.capture = originalCapture
 
-    assert(ok, answers)
-    check.eq(#answers, 0)
+    assert(ok, answer)
+    check.eq(answer, digest("x"))
     check.eq(captures, 1)
 end
 
