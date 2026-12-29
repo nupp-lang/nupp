@@ -1,0 +1,462 @@
+--[[
+The meaning of each scalar operation of the typed IR, on values as the interpreter has them:
+an integer of any width is its number, a `u64` the integer of the same 64 bits, and an `f32`
+the nearest float that is one. An operation that can fail answers which error it raises
+(`nupp.core.ir.errors`) as its second result.
+]]
+local floatparts = require("nupp.compiler.floatparts")
+local errors = require("nupp.core.ir.errors")
+
+--- The bits and sign of an integer type.
+export type Width = {
+    bits: integer,
+    signed: boolean
+}
+
+--- Every integer type.
+export const WIDTHS: {
+    [string]: Width
+} = {
+    i8 = {bits = 8, signed = true},
+    i16 = {bits = 16, signed = true},
+    i32 = {bits = 32, signed = true},
+    i64 = {bits = 64, signed = true},
+    u8 = {bits = 8, signed = false},
+    u16 = {bits = 16, signed = false},
+    u32 = {bits = 32, signed = false},
+    u64 = {bits = 64, signed = false}
+}
+
+const WORD = 64
+const LOWEST: integer = math.mininteger
+const TWO_TO_63 = 9223372036854775808.0
+
+--- `value`'s low bits as a number of width `width`.
+export function wrap(width: Width, value: integer): integer
+    if width.bits == WORD then
+        return value
+    end
+    local mask: integer = (1 << width.bits) - 1
+    local low: integer = value & mask
+    if width.signed and low >> (width.bits - 1) == 1 then
+        return low - mask - 1
+    end
+
+    return low
+end
+
+--- `a + b` on words, of which the low bits are kept.
+export function plus(a: integer, b: integer): integer
+    return ((a as uint64) + (b as uint64)) as integer
+end
+
+--- `a - b` on words, of which the low bits are kept.
+export function minus(a: integer, b: integer): integer
+    return ((a as uint64) - (b as uint64)) as integer
+end
+
+--- `a * b` on words, of which the low bits are kept.
+export function times(a: integer, b: integer): integer
+    return ((a as uint64) * (b as uint64)) as integer
+end
+
+-- Whether `a` comes before `b` where neither has a sign.
+local function below(a: integer, b: integer): boolean
+    return a ~ LOWEST < b ~ LOWEST
+end
+
+--- Whether `a` comes before `b`.
+export function less(width: Width, a: integer, b: integer): boolean
+    if width.signed or width.bits < WORD then
+        return a < b
+    end
+
+    return below(a, b)
+end
+
+-- `value`, or the error of one that left its width: two numbers narrower than a word
+-- can't leave the word.
+local function fits(width: Width, value: integer): (integer, string?)
+    if wrap(width, value) ~= value then
+        return 0, errors.OVERFLOW
+    end
+
+    return value, nil
+end
+
+export function add(width: Width, a: integer, b: integer): (integer, string?)
+    local sum: integer = plus(a, b)
+    if width.bits < WORD then
+        return fits(width, sum)
+    elseif width.signed then
+        -- Only operands of one sign can leave the width, and then the sum has the
+        -- other.
+        if (a ~ sum) & (b ~ sum) < 0 then
+            return 0, errors.OVERFLOW
+        end
+    elseif below(sum, a) then
+        return 0, errors.OVERFLOW
+    end
+
+    return sum, nil
+end
+
+export function subtract(width: Width, a: integer, b: integer): (integer, string?)
+    local difference: integer = minus(a, b)
+    if width.bits < WORD then
+        return fits(width, difference)
+    elseif width.signed then
+        if (a ~ b) & (a ~ difference) < 0 then
+            return 0, errors.OVERFLOW
+        end
+    elseif below(a, b) then
+        return 0, errors.OVERFLOW
+    end
+
+    return difference, nil
+end
+
+-- The quotient and remainder of two words without a sign, `b` not 0.
+local function divideWords(a: integer, b: integer): (integer, integer)
+    if b < 0 then
+        -- At least half the range, so it goes in once or not at all.
+        if below(a, b) then
+            return 0, a
+        end
+
+        return 1, minus(a, b)
+    elseif a >= 0 then
+        return a // b, a % b
+    end
+    local quotient: integer = ((a >> 1) // b) << 1
+    local rest: integer = minus(a, times(quotient, b))
+    if not below(rest, b) then
+        quotient += 1
+        rest = minus(rest, b)
+    end
+
+    return quotient, rest
+end
+
+export function multiply(width: Width, a: integer, b: integer): (integer, string?)
+    local product: integer = times(a, b)
+    if width.bits < WORD then
+        return fits(width, product)
+    elseif a == 0 or b == 0 then
+        return 0, nil
+    elseif width.signed then
+        -- The lowest number's opposite is itself, which the division would not see.
+        if a == -1 and b == LOWEST or b == -1 and a == LOWEST or product // b ~= a or product % b ~= 0 then
+            return 0, errors.OVERFLOW
+        end
+    elseif divideWords(product, b) ~= a then
+        return 0, errors.OVERFLOW
+    end
+
+    return product, nil
+end
+
+export function negate(width: Width, a: integer): (integer, string?)
+    return subtract(width, 0, a)
+end
+
+--- The quotient rounded down, and what it leaves, which has the divisor's sign.
+export function divide(width: Width, a: integer, b: integer): (integer, integer, string?)
+    if b == 0 then
+        return 0, 0, errors.ZERO_DIVISOR
+    elseif not width.signed and width.bits == WORD then
+        local quotient, rest = divideWords(a, b)
+
+        return quotient, rest, nil
+    elseif b == -1 then
+        local quotient, problem = subtract(width, 0, a)
+
+        return quotient, 0, problem
+    end
+
+    return a // b, a % b, nil
+end
+
+--- What `add` or `subtract` answers, or the end of the width it left by.
+export function saturate(width: Width, a: integer, b: integer, subtracts: boolean): integer
+    local value: integer, problem: string?
+    if subtracts then
+        value, problem = subtract(width, a, b)
+    else
+        value, problem = add(width, a, b)
+    end
+    if problem == nil then
+        return value
+    elseif not width.signed then
+        return subtracts and 0 or wrap(width, -1)
+    end
+    local lowest: integer = LOWEST >> (WORD - width.bits)
+    if width.bits < WORD then
+        lowest = -(1 << (width.bits - 1))
+    end
+
+    return a < 0 and lowest or ~lowest
+end
+
+--- `value` shifted left by `count`, or right without its sign, and the other way by a
+--- count below 0.
+export function shift(width: Width, value: integer, count: integer, right: boolean): integer
+    if count < 0 then
+        return count == LOWEST and 0 or shift(width, value, -count, not right)
+    elseif count >= width.bits then
+        return 0
+    elseif not right then
+        return wrap(width, value << count)
+    end
+    local bits: integer = value
+    if width.bits < WORD then
+        bits = value & ((1 << width.bits) - 1)
+    end
+
+    return wrap(width, bits >> count)
+end
+
+--- `value` shifted right with its top bit.
+export function shiftArithmetic(width: Width, value: integer, count: integer): integer
+    if count < 0 then
+        return shift(width, value, count, true)
+    end
+    local negative = value < 0 or not width.signed and value >> (width.bits - 1) & 1 == 1
+    if count >= width.bits then
+        return negative and wrap(width, -1) or 0
+    end
+    local bits: integer = value >> count
+    if negative and count > 0 then
+        bits = bits | (-1 << (width.bits - count))
+    end
+
+    return wrap(width, bits)
+end
+
+--- How many bits of `value` are set.
+export function ones(width: Width, value: integer): integer
+    local count: integer = 0
+    for at = 0, width.bits - 1 do
+        count += value >> at & 1
+    end
+
+    return count
+end
+
+--- How many bits that are not set come before the first that is, from the top or the
+--- bottom.
+export function zeros(width: Width, value: integer, fromTop: boolean): integer
+    for at = 0, width.bits - 1 do
+        local place = fromTop and width.bits - 1 - at or at
+        if value >> place & 1 == 1 then
+            return at
+        end
+    end
+
+    return width.bits
+end
+
+-- The first integer an `f64` may not have, and the bits it may not have of a word.
+const DIGITS: integer = 1 << 53
+const LOST: integer = (1 << 11) - 1
+
+--- The nearest float of type `kind` to an integer, whose sign is another bit where
+--- `unsigned`.
+export function toFloat(kind: string, value: integer, unsigned: boolean): number
+    local whole, scale = value, 1.0
+    if unsigned and value < 0 then
+        -- Halved with its lowest bit kept, so that it rounds the same way.
+        whole, scale = value >> 1 | value & 1, 2.0
+    end
+    -- An `f64` holds this many digits. For an `f32` the ones past them only say on
+    -- which side of a half it is, which one bit does.
+    if kind == "f32" and (whole >= DIGITS or whole <= -DIGITS) then
+        whole = whole & ~LOST | (whole & LOST ~= 0 and LOST + 1 or 0)
+    end
+
+    return round(kind, whole + 0.0) * scale
+end
+
+--- The integer that `value` is, or the error where none is.
+export function toInteger(width: Width, value: number): (integer, string?)
+    if value ~= value or value % 1.0 ~= 0.0 then
+        return 0, errors.NO_INTEGER
+    end
+    if not width.signed and width.bits == WORD then
+        if value < 0.0 or value >= TWO_TO_63 * 2.0 then
+            return 0, errors.NO_INTEGER
+        elseif value >= TWO_TO_63 then
+            return math.tointeger(value - TWO_TO_63) as integer ~ LOWEST, nil
+        end
+    elseif value < -TWO_TO_63 or value >= TWO_TO_63 then
+        return 0, errors.NO_INTEGER
+    end
+    local whole = math.tointeger(value) as integer
+    if wrap(width, whole) ~= whole then
+        return 0, errors.NO_INTEGER
+    end
+
+    return whole, nil
+end
+
+--- `value` rounded to a float of type `kind`.
+export function round(kind: string, value: number): number
+    if kind == "f32" then
+        return math.f32.narrow(value) as number
+    end
+
+    return value
+end
+
+-- How a float's bits are laid out: its fraction, then its exponent, then its sign.
+local type Layout = {
+    fraction: integer,
+    exponent: integer,
+    bias: integer
+}
+
+const LAYOUTS: {
+    [string]: Layout
+} = {f32 = {fraction = 23, exponent = 8, bias = 127}, f64 = {fraction = 52, exponent = 11, bias = 1023}}
+
+--- The bits of a float of type `kind`. Every NaN has the same ones, since the
+--- interpreter's own numbers show no others.
+export function bitsOf(kind: string, value: number): integer
+    local layout = LAYOUTS[kind] as Layout
+    local special: integer = (1 << layout.exponent) - 1 << layout.fraction
+    if value ~= value then
+        return special | 1 << (layout.fraction - 1)
+    end
+    local sign: integer = 0
+    if value < 0.0 or value == 0.0 and 1.0 / value < 0.0 then
+        sign = 1 << (layout.fraction + layout.exponent)
+        value = -value
+    end
+    if value == 0.0 then
+        return sign
+    elseif value == math.huge then
+        return sign | special
+    end
+    local part, exponent = floatparts.frexp(value)
+    local place: integer = exponent + layout.bias - 1
+    if place <= 0 then
+        -- Too small for a leading 1: the fraction counts steps of the smallest one.
+        local steps = part * 2.0 ^ (layout.fraction + place)
+
+        return sign | math.tointeger(steps) as integer
+    end
+    local digits = math.tointeger(part * 2.0 ^ (layout.fraction + 1)) as integer
+
+    return sign | place << layout.fraction | digits & ((1 << layout.fraction) - 1)
+end
+
+--- The float of type `kind` with those bits.
+export function floatOf(kind: string, bits: integer): number
+    local layout = LAYOUTS[kind] as Layout
+    local largest: integer = (1 << layout.exponent) - 1
+    local place: integer = bits >> layout.fraction & largest
+    local digits: integer = bits & ((1 << layout.fraction) - 1)
+    local negative = bits >> (layout.fraction + layout.exponent) & 1 == 1
+    local value: number
+    if place == largest then
+        value = digits == 0 and math.huge or 0.0 / 0.0
+    elseif place == 0 then
+        -- In two steps, since the smallest power of two alone is less than its half.
+        value = (digits + 0.0) * 2.0 ^ -layout.fraction * 2.0 ^ (1 - layout.bias)
+    else
+        local whole: integer = digits | 1 << layout.fraction
+        value = (whole + 0.0) * 2.0 ^ -layout.fraction * 2.0 ^ (place - layout.bias)
+    end
+
+    return negative and -value or value
+end
+
+-- Past this every float is whole.
+const WHOLE = 4503599627370496.0
+
+--- `value` rounded down.
+export function floor(value: number): number
+    if value ~= value or value >= WHOLE or value <= -WHOLE or value == 0.0 then
+        return value
+    end
+
+    return value - value % 1.0
+end
+
+--- `value` rounded up.
+export function ceil(value: number): number
+    return -floor(-value)
+end
+
+--- `value` rounded toward 0.
+export function trunc(value: number): number
+    return value < 0.0 and ceil(value) or floor(value)
+end
+
+-- `a + b`, and what rounding it lost.
+local function twoSum(a: number, b: number): (number, number)
+    local sum = a + b
+    local part = sum - a
+
+    return sum, a - (sum - part) + (b - part)
+end
+
+-- `a + b` rounded to the neighbor with an odd last digit where it isn't exact, so that
+-- rounding the answer once more rounds the sum itself.
+local function sumToOdd(a: number, b: number): number
+    local sum, lost = twoSum(a, b)
+    if lost == 0.0 or lost ~= lost then
+        return sum
+    end
+    local bits = bitsOf("f64", sum)
+    if bits & 1 == 1 then
+        return sum
+    end
+    local away = (lost > 0.0) == (sum > 0.0)
+
+    return floatOf("f64", away and bits + 1 or bits - 1)
+end
+
+-- Splits a float into two of half as many digits.
+const SPLITTER = 134217729.0
+
+local function split(value: number): (number, number)
+    local wide = value * SPLITTER
+    local high = wide - (wide - value)
+
+    return high, value - high
+end
+
+-- Where splitting overflows, or a product's low part is lost.
+const LARGE = 2.0 ^ 500
+const SMALL = 2.0 ^ -400
+
+--- `a * b + c`, rounded once, of type `kind`.
+export function fma(kind: string, a: number, b: number, c: number): number
+    local product = a * b
+    if kind == "f32" then
+        -- Two of 24 digits have an exact product in 53.
+        return round(kind, sumToOdd(product, c))
+    elseif a == 0.0 or b == 0.0 or a - a ~= 0.0 or b - b ~= 0.0 then
+        return product + c
+    elseif c - c ~= 0.0 then
+        return c
+    end
+    -- Scaled by powers of two, which lose nothing, until no part overflows.
+    local x, y, z, scale = a, b, c, 1.0
+    if math.abs(x) > LARGE or math.abs(y) > LARGE or math.abs(product) > LARGE or math.abs(c) > LARGE then
+        local part = 2.0 ^ -270
+        x, y, z, scale = x * part, y * part, z * part * part, 2.0 ^ 540
+    elseif math.abs(product) < SMALL and math.abs(c) < SMALL then
+        local part = 2.0 ^ 270
+        x, y, z, scale = x * part, y * part, z * part * part, 2.0 ^ -540
+    end
+    local high = x * y
+    local xh, xl = split(x)
+    local yh, yl = split(y)
+    local low = xl * yl - (high - xh * yh - xl * yh - xh * yl)
+    local th, tl = twoSum(z, low)
+    local vh, vl = twoSum(high, th)
+
+    return (vh + sumToOdd(tl, vl)) * scale
+end

@@ -1,0 +1,343 @@
+--[[
+Values and storage as the typed IR's interpreter has them, and what claims and places do.
+
+A scalar is the host's number or boolean and a string the host's string, which outlives
+everything. Anything else is one of the records here. Nil is `NIL`, so that the host's own
+nil only ever means that a value isn't there: one that was taken, or a field nobody
+initialized. A program that reads one of those is wrong, and is stopped by `refuse` rather
+than by an error it could catch.
+
+A value is never written to. A place is, so a struct is copied on its way in and out of one.
+
+An object counts its claims. When the last one ends it waits in `Heap.ending`, and the
+interpreter ends what waits there before its next operation, since an end can run a function
+of the program.
+]]
+local graphs = require("nupp.core.ir.graph")
+local errors = require("nupp.core.ir.errors")
+
+--- How values of a type are laid out.
+export record Shape
+    --- Its type, by number, and that type's kind.
+    type: integer
+
+    kind: string
+
+    --- The fields in order, by ID, and those of them that hold a claim.
+    ids: {integer}
+
+    owned: {integer}
+
+    --- How the elements of a list, or the one place of a cell, hold their values.
+    elements: graphs.Holding
+
+    --- The function that runs before one is freed, or nil.
+    drop: string?
+end
+
+--- An object: a record, list, cell, closure, pack or region.
+export record Object
+    shape: Shape
+
+    --- Its fields by ID, or its elements from 0.
+    fields: {[integer]: any}
+
+    --- How many elements it has.
+    count: integer
+
+    claims: integer
+
+    --- Whether its drop function ran, and whether it was freed.
+    dropped: boolean
+
+    ended: boolean
+
+    --- What frees it instead of its last claim.
+    region: Object?
+
+    --- A region's objects, in the order they were made.
+    members: {Object}
+
+    --- A closure's function.
+    code: string
+end
+
+--- A struct.
+export record Struct
+    shape: Shape
+    fields: {[integer]: any}
+end
+
+--- An optional with a value in it.
+export record Some
+    value: any
+end
+
+--- A dynamic value with its type.
+export record Dynamic
+    type: integer
+    value: any
+end
+
+--- A function that captures nothing.
+export record Code
+    name: string
+end
+
+--- A vector's or a mask's lanes, from 1.
+export record Lanes
+    values: {any}
+end
+
+--- A place that was lent: a field or element of what `fields` is.
+export record Place
+    fields: {[integer]: any}
+    key: integer
+end
+
+--- What a weak slot holds.
+export record Weak
+    object: Object
+end
+
+--- An error: a dynamic value, where it was raised, and what drops said that failed
+--- since.
+export record Raised
+    value: any
+    place: string
+    notes: {string}
+
+    --- Whether the handler for it ran, where there is one.
+    handled: boolean
+end
+
+--- What `NIL` is.
+export record Nothing
+    name: string
+end
+
+--- Nil, as an optional or a dynamic value holds it.
+export const NIL = Nothing(name = "nil")
+
+--- The objects of a program that is running.
+export record Heap
+    --- How many there are.
+    live: integer
+
+    --- Those whose last claim ended, the next one to be freed last.
+    ending: {Object}
+end
+
+--- Stops a program that does what the verifier refuses.
+export function refuse(what: string): never
+    error("typed IR: " .. what, 0)
+end
+
+--- An object with no value in it and one claim, or `region`'s.
+export function make(heap: Heap, shape: Shape, region: Object?): Object
+    local object = Object(
+        shape = shape,
+        fields = {},
+        count = 0,
+        claims = 1,
+        dropped = false,
+        ended = false,
+        region = region,
+        members = {},
+        code = ""
+    )
+    heap.live += 1
+    if region ~= nil then
+        region.members[#region.members + 1] = object
+    end
+
+    return object
+end
+
+-- The object whose claims keep `object`: its region, for one in a region.
+local function keeper(object: Object): Object
+    local held = object
+    while held.region ~= nil do
+        held = held.region as Object
+    end
+
+    return held
+end
+
+--- One more claim on what `value` holds.
+export function claim(value: any): nil
+    if value is Object then
+        local held = keeper(value)
+        if held.ended then
+            refuse("a claim on an object that ended")
+        end
+        held.claims += 1
+    elseif value is Struct then
+        for _, id in ipairs(value.shape.owned) do
+            claim(value.fields[id])
+        end
+    elseif value is Some then
+        claim(value.value)
+    elseif value is Dynamic then
+        claim(value.value)
+    elseif value is Raised then
+        claim(value.value)
+    end
+end
+
+--- Ends one claim on what `value` holds.
+export function release(heap: Heap, value: any): nil
+    if value is Object then
+        local held = keeper(value)
+        if held.claims <= 0 then
+            refuse("a release past the last claim")
+        end
+        held.claims -= 1
+        if held.claims == 0 and not held.dropped then
+            heap.ending[#heap.ending + 1] = held
+        end
+    elseif value is Struct then
+        -- The last one put there ends first, which is the last field.
+        for _, id in ipairs(value.shape.owned) do
+            release(heap, value.fields[id])
+        end
+    elseif value is Some then
+        release(heap, value.value)
+    elseif value is Dynamic then
+        release(heap, value.value)
+    elseif value is Raised then
+        release(heap, value.value)
+    end
+end
+
+--- Frees `object`: what it holds loses its claims, and a region's objects go with it.
+export function free(heap: Heap, object: Object): nil
+    if object.ended then
+        refuse("an object that ended twice")
+    elseif object.region == nil and object.claims ~= 0 then
+        refuse("a drop that keeps its object")
+    end
+    object.ended = true
+    heap.live -= 1
+    local shape = object.shape
+    for _, id in ipairs(shape.owned) do
+        local value = object.fields[id]
+        if value ~= nil then
+            release(heap, value)
+        end
+    end
+    if shape.elements == "own" then
+        for at = 0, object.count - 1 do
+            local value = object.fields[at]
+            if value ~= nil then
+                release(heap, value)
+            end
+        end
+    end
+    object.fields = {}
+    for _, member in ipairs(object.members) do
+        free(heap, member)
+    end
+    object.members = {}
+end
+
+--- `value` for a place of its own, or out of one.
+export function copied(value: any): any
+    if value is Struct then
+        local fields: {[integer]: any} = {}
+        for _, id in ipairs(value.shape.ids) do
+            fields[id] = copied(value.fields[id])
+        end
+
+        return Struct(shape = value.shape, fields = fields)
+    elseif value is Some then
+        return Some(value = copied(value.value))
+    end
+
+    return value
+end
+
+-- Where `base` keeps its fields.
+local function inside(base: any): {[integer]: any}
+    if base is Object then
+        if base.ended then
+            refuse("a place in an object that ended")
+        end
+
+        return base.fields
+    elseif base is Struct then
+        return base.fields
+    end
+
+    return refuse("a place in a value that has none")
+end
+
+--- Where the place is that `path` leads to from `base`, taking `indexes` in turn, or
+--- the error of an index that is outside.
+export function locate(base: any, path: {integer}, indexes: {integer}): (Place?, string?)
+    local fields: {[integer]: any}, key: integer = {}, 0
+    if base is Place then
+        fields, key = base.fields, base.key
+    else
+        fields = inside(base)
+        -- A cell has one place.
+        if #path == 0 then
+            return Place(fields = fields, key = key), nil
+        end
+    end
+    local taken: integer = 0
+    for at, step in ipairs(path) do
+        local held: any = base
+        if at > 1 or base is Place then
+            held = fields[key]
+        end
+        fields = inside(held)
+        key = step
+        if step == graphs.AT then
+            taken += 1
+            key = indexes[taken]
+            if not (held is Object) or key < 0 or key >= (held as Object).count then
+                return nil, errors.OUT_OF_BOUNDS
+            end
+        end
+    end
+
+    return Place(fields = fields, key = key), nil
+end
+
+--- What `place` holds.
+export function read(place: Place): any
+    local value = place.fields[place.key]
+    if value == nil then
+        refuse("a read of a place that has no value")
+    end
+
+    return value
+end
+
+--- The object `weak` links to, with a claim, or nil where it is gone.
+export function follow(weak: any): any
+    if weak is Weak then
+        local held = keeper(weak.object)
+        if held.claims > 0 and not held.ended then
+            claim(weak.object)
+
+            return Some(value = weak.object)
+        end
+    end
+
+    return NIL
+end
+
+--- Whether two references are one object.
+export function same(a: any, b: any): boolean
+    if a is Dynamic and b is Dynamic then
+        return same(a.value, b.value)
+    elseif a is Code and b is Code then
+        return a.name == b.name
+    elseif a is Object or b is Object or a is Raised or b is Raised then
+        return rawequal(a, b)
+    end
+
+    return a == b
+end
