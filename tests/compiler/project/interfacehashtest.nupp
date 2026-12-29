@@ -233,6 +233,7 @@ end
 
 const STEPS = [[
 const counter = require("counter")
+local type Counter = counter.Counter
 const Counter = counter.Counter
 
 function Counter.step(borrows self: Counter, by: integer): integer
