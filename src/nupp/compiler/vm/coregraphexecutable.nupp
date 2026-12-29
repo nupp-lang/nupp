@@ -652,24 +652,18 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             return true
         end
         local first = immediateOperands[op] or 0
-        local narrowed = coretyping.narrowing(op, args, known, expected)
-        local classes: {string?} = {}
-        for index = first + 1, #args do
-            classes[index] = typedClass[args[index]] or narrowed ~= nil and narrowed[args[index]] or nil
-        end
-        local name, result, converts = coretyping.rule(op, args, classes)
-        if name == nil or result ~= "v" and typedClass[dst as integer] ~= result then
-            -- A typed destination here is a number by its checked kind,
-            -- which the operation makes tagged and `unboxMade` unboxes. An
-            -- untyped one is made by an operation that must wrap
-            -- (coretyping.classes) and whose typed form would trap.
+        local name, result, converts, narrowed = coretyping.form(
+            op,
+            args,
+            dst,
+            first,
+            typedClass,
+            known,
+            expected,
+            wrapping
+        )
+        if name == nil then
             return false
-        end
-        if dst ~= nil and wrapping[dst as integer] then
-            if coretyping.TRAPPING[name as string] then
-                return false
-            end
-            name = coretyping.WRAPPING[name as string] or name
         end
         local negated = typedbranches.negates(name as string, args, minus)
         if negated ~= nil then
