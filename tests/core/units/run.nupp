@@ -1419,8 +1419,8 @@ local function claimSurvivors(steps: any): ...any
     return count
 end
 
--- What claimunits.weakFields leaves: the same changes, followed here. A weak field reads
--- as nil when nothing strong leads to its object from a root.
+-- What claimunits.weakFields leaves: the same changes, followed here. A weak field
+-- reads as nil when nothing strong leads to its object from a root.
 local function weakFieldSurvivors(steps: any): ...any
     local roots: any, x: any = {}, 88172645463325252
 

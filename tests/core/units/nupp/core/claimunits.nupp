@@ -3,8 +3,8 @@
 -- release, weak indexes that forget an object with its last claim, and random programs
 -- without rings. Weak tables lose an entry with the object it names, and are freed with
 -- entries in them. A weak field reads as nil after its object's last release, whichever
--- of the two goes first. Each answers counts run.nupp works out on its own, plus a billion
--- for every check that failed.
+-- of the two goes first. Each answers counts run.nupp works out on its own, plus a
+-- billion for every check that failed.
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")

@@ -45,7 +45,8 @@ const LINK_BYTES: uint64 = 24ULL
 const FEWEST_LINKS: uint64 = 8ULL
 
 --- Links in open addressing by the object they name: its address, the table's and the
---- entry's key, or `FIELD_HOLDER` and a field's slot. An address of zero is an empty bucket. Zeroed storage holds none.
+--- entry's key, or `FIELD_HOLDER` and a field's slot. An address of zero is an empty
+--- bucket. Zeroed storage holds none.
 export struct Links
     base: uint64
     mask: uint64
@@ -313,7 +314,8 @@ local function clearEntry(h: heap.Heap*, links: Links*, o: heap.Header*, key: ui
     end
 end
 
---- Clears every weak entry and field that names the object `o`, whose last claim just ended.
+--- Clears every weak entry and field that names the object `o`, whose last claim just
+--- ended.
 export function clear(h: heap.Heap*, links: Links*, o: heap.Header*): nil
     @unsafe do
         if o.color as uint64 ~= LINKED then
