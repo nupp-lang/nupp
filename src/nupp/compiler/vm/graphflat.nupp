@@ -43,11 +43,13 @@ export type Operation = {
 
 --- Where the interpreter goes on when a `Guard` fails: the byte of the
 --- instruction, and the slots whose values follow, each its place in its
---- window and the position of the ABI argument that window starts at.
+--- window and the position of the ABI argument that window starts at. `seldom` is one
+--- that guesses nothing: the instruction does something there that it seldom does.
 export type FrameState = {
     pc: integer,
     slots: {integer},
-    bases: {integer}
+    bases: {integer},
+    seldom: boolean?
 }
 
 export type Graph = {

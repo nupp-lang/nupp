@@ -54,9 +54,9 @@ const WAITING: integer = 2
 
 const WAITING_BYTES: integer = 16777216
 
--- The largest function worth compiling, in instructions: a compile takes some 10 ms for
--- each, and nothing else is made meanwhile.
-const LARGEST: integer = 4000
+-- The largest function worth reading, in instructions: one with more has a graph over
+-- what `publish` lets one start with.
+const LARGEST: integer = 600
 
 --- How often a function is entered, or goes round a loop, before a program that isn't a
 --- test asks for it. That is a millisecond or so, where a compile takes hundreds, and

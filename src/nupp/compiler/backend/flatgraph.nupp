@@ -80,7 +80,10 @@ local type Lowering = {
     booleans: {[boolean]: integer},
 
     -- The import of each callee's qualified name.
-    imports: {[string]: integer}
+    imports: {[string]: integer},
+
+    -- Whether the current block makes a call seldom made.
+    rare: boolean
 }
 
 local function unsupported(what: string): never
@@ -272,7 +275,8 @@ local function vector(l: Lowering, id: integer, name: string, result: integer): 
 end
 
 -- Calls the runtime function instruction `id` declares.
-local function call(l: Lowering, id: integer, result: integer): nil
+-- Answers whether the call is seldom made.
+local function call(l: Lowering, id: integer, result: integer): boolean
     local declaration = flat.argument(l.g, id, 1)
     local symbol = declaration.module .. "." .. declaration.name
     local returned = declaration.result == "nil" and 0 or machineKind(declaration.result)
@@ -294,6 +298,8 @@ local function call(l: Lowering, id: integer, result: integer): nil
         arguments[index - 1] = operand(l, id, index)
     end
     ir.instruction(l.f, ir.OP_CALL, result, returned, arguments, 0, import as integer)
+
+    return declaration.rare == true
 end
 
 local function boolean_(l: Lowering, result: integer, value: boolean): nil
@@ -396,7 +402,10 @@ local function instruction(l: Lowering, id: integer): nil
             ir.append(l.f, op, result, kind, 1, operand(l, id, 1), 0, 0, 0, 0)
             yield nil
         end
-        case "RuntimeCall" -> call(l, id, result)
+        case "RuntimeCall" -> do
+            l.rare = call(l, id, result) or l.rare
+            yield nil
+        end
         case "NativeVLoad", "NativeVStore", "NativeVSplat", "NativeVBinary", "NativeVPair", "NativeVReduceI" -> vector(
             l,
             id,
@@ -444,6 +453,48 @@ local function terminator(l: Lowering, at: integer, numbers: {[integer]: integer
     else
         unsupported("the exit " .. name)
     end
+end
+
+-- The blocks of `f` that seldom run: those that make a call seldom made (`cold`) or
+-- fail, those only such blocks enter, and those that go only to such blocks.
+local function seldom(f: ir.Function, cold: {[integer]: boolean}): {[integer]: boolean}
+    local entering: {{integer}} = {}
+    for block = 1, #f.blockStart do
+        entering[block] = {}
+    end
+
+    -- Whether every one of `blocks` is one, and there are some.
+    local function all(blocks: {integer}): boolean
+        for _, block in ipairs(blocks) do
+            if not cold[block] then
+                return false
+            end
+        end
+
+        return #blocks > 0
+    end
+
+    local leaving: {{integer}} = {}
+    for block, last in ipairs(f.blockEnd) do
+        leaving[block] = {}
+        for edge = f.firstEdge[last], f.firstEdge[last] + f.nedges[last] - 1 do
+            local into = f.edgeTarget[edge]
+            leaving[block][#leaving[block] + 1] = into
+            entering[into][#entering[into] + 1] = block
+        end
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for block = 2, #f.blockStart do
+            if not cold[block] and (all(entering[block]) or all(leaving[block])) then
+                cold[block], changed = true, true
+            end
+        end
+    end
+    cold[1] = nil
+
+    return cold
 end
 
 -- The blocks something reaches, the first ahead of the rest in their order.
@@ -494,7 +545,8 @@ export function lower(g: Graph, name: string, chained: boolean): ir.Function
     for id = 1, #g.kinds do
         named[id] = 0
     end
-    local l: Lowering = {g = g, f = f, named = named, last = 0, words = {}, booleans = {}, imports = {}}
+    local l: Lowering = {g = g, f = f, named = named, last = 0, words = {}, booleans = {}, imports = {}, rare = false}
+    local cold: {[integer]: boolean} = {}
     local kept = reachable(g)
     local numbers: {[integer]: integer} = {}
 
@@ -523,7 +575,7 @@ export function lower(g: Graph, name: string, chained: boolean): ir.Function
     end
     for number, at in ipairs(kept) do
         f.blockStart[number] = #f.op + 1
-        l.words, l.booleans = {}, {}
+        l.words, l.booleans, l.rare = {}, {}, false
         local id = g.heads[at]
         while id ~= 0 do
             instruction(l, id)
@@ -531,7 +583,11 @@ export function lower(g: Graph, name: string, chained: boolean): ir.Function
         end
         terminator(l, at, numbers, chained)
         f.blockEnd[number] = #f.op
+        if l.rare or g.terminators[at] == "fail" then
+            cold[number] = true
+        end
     end
+    f.cold = seldom(f, cold)
 
     return f
 end

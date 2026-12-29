@@ -7,6 +7,11 @@ A guard that fails counts itself at its site. A site whose guess was wrong
 `LIMIT` times is never guessed at again, whatever it sees afterward, so a function
 is compiled again for it once.
 
+Code also leaves for the interpreter in place of what an instruction seldom does, as a
+table without the field it asks for. The runtime counts each time by instruction, after
+the sites, and has the function compiled again once one has left `STRAYED` times: that
+one then does all it may do in tier 2.
+
 A call of a value is built in as each function it usually runs, whose identity the code
 tests (nupp.core.optimize.inline). Such a test is no guess that can fail, so what the
 site counted of each function is all that chooses them.
@@ -38,6 +43,15 @@ const FIRST_TARGET = 6
 -- How rare what a site saw may be to be one of its targets: once in this many times.
 const USUAL = 16
 
+--- How many times an instruction leaves before it may no more.
+export const STRAYED = 64
+
+-- The instructions counted, each one more than its index and how many times it left,
+-- and after them how many times any other did.
+const STRAYS = 4
+const STRAY_WORDS = 2
+const STRAYS_WORDS = STRAYS * STRAY_WORDS + 1
+
 const WORD_BYTES = 8
 
 --- One site: what it saw last, or 0 for nothing to be assumed; how many times in a
@@ -55,7 +69,42 @@ export type Site = {
 
 --- How many words the profile that starts with `head`, its first `HEAD_WORDS`, has.
 export function wordsIn(head: {integer}): integer
-    return HEAD_WORDS + head[2] * LOOP_WORDS + head[3] * SITE_WORDS
+    return HEAD_WORDS + head[2] * LOOP_WORDS + head[3] * SITE_WORDS + STRAYS_WORDS
+end
+
+--- How often code left at the instructions of a function, the first of which is 1, and
+--- at all those there was no room to count.
+export type Strays = {
+    counts: {[integer]: integer},
+    others: integer
+}
+
+--- What `word`, as for `sitesOf`, says of where code left, or nil where nothing counts
+--- it.
+export function straysOf(word: function(integer): integer?): Strays?
+    local loops, sites = word(1), word(2)
+    if loops == nil or sites == nil then
+        return nil
+    end
+    local first = HEAD_WORDS + (loops as integer) * LOOP_WORDS + (sites as integer) * SITE_WORDS
+    local others = word(first + STRAYS * STRAY_WORDS)
+    if others == nil then
+        return nil
+    end
+    local strays: Strays = {counts = {}, others = others as integer}
+    for index = 0, STRAYS - 1 do
+        local position = word(first + index * STRAY_WORDS) as integer
+        if position ~= 0 then
+            strays.counts[position] = word(first + index * STRAY_WORDS + 1) as integer
+        end
+    end
+
+    return strays
+end
+
+--- Whether the instruction at `position` may leave for what it seldom does.
+export function mayLeave(strays: Strays?, position: integer): boolean
+    return strays ~= nil and strays.others < STRAYED and (strays.counts[position] or 0) < STRAYED
 end
 
 -- What the site whose words start at `first` usually sees, the most usual first.

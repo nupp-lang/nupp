@@ -321,6 +321,7 @@ export function scopeFor(b: Builder, callee: Callee, position: integer, target: 
         },
         frame = staged.temporary(b, "voidptr"),
         closure = staged.temporary(b, "uint64"),
+        calledFrom = staged.valueVariable(b, staged.readByte(b, (position - 1) * staged.INSTRUCTION_BYTES, 1)),
         parameters = callee.parameters,
         results = callee.results,
         boxed = boxed and callee.accepts or nil

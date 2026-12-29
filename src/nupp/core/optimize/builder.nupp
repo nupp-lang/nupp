@@ -29,13 +29,14 @@ const {type Graph} = require("nupp.compiler.vm.graphflat")
 --- A runtime function a handler calls. Its effect is `pure`; `safepoint`, which
 --- may collect and so reads the frame; `read`, which reads state no slot holds;
 --- `write`, which may change such state too; or `opaque`, which may do anything,
---- collect and write the frame among them.
+--- collect and write the frame among them. `rare` is one seldom made.
 export type Runtime = {
     module: string,
     name: string,
     params: {string},
     result: string,
-    effect: string
+    effect: string,
+    rare: boolean?
 }
 
 --- The operands of a function's instructions, each a column by instruction:
@@ -77,6 +78,9 @@ export type Scope = {
     bases: {[integer]: integer},
     frame: integer,
     closure: integer,
+
+    --- The slot variable of its caller that the closure was called from.
+    calledFrom: integer,
 
     --- How many value, integer and float parameters it has, and the class of each of
     --- its results. A call of a value passes boxed values alone, however many it has:
@@ -127,6 +131,9 @@ export type Builder = {
     --- The instruction being built, for source positions.
     position: integer,
 
+    --- The name of the instruction ahead of it, which says what it is likely given.
+    previous: string,
+
     --- What is assumed here, never changed in place.
     facts: Facts,
 
@@ -159,6 +166,13 @@ export type Builder = {
     --- nothing is to be assumed (nupp.core.optimize.construct).
     assumed: function(integer): integer?,
 
+    --- Whether the instruction being built may leave tier 2 for what it seldom does;
+    --- the block it starts in, and the blocks of it that do anything that running it
+    --- again would do twice.
+    leaves: function(integer): boolean,
+    first: integer,
+    acted: {[integer]: boolean},
+
     -- Per block: the slots written since the last flush for them, and the scopes it
     -- has one for.
     written: {{[integer]: integer}},
@@ -169,6 +183,13 @@ export type Builder = {
     -- nothing yet.
     frames: {[integer]: {integer}},
     fresh: {[integer]: Scope},
+
+    -- By value that is a parameter, its place among its block's.
+    places: {[integer]: integer},
+
+    --- The values that are a program's own: none is a word a runtime function
+    --- answers in place of one (nupp.core.optimize.expansions).
+    plain: {[integer]: boolean},
 
     -- Per block, the constants made in it by kind and value.
     constants: {{[string]: integer}},
@@ -277,6 +298,7 @@ export function new(operands: Operands, goTo: function(integer): nil): Builder
         bases = {[VALUE_SLOT] = other(REGS), [INTEGER_SLOT] = other(INTS), [FLOAT_SLOT] = other(FLOATS)},
         frame = other(FRAME),
         closure = 0,
+        calledFrom = 0,
         parameters = {},
         results = {}
     }
@@ -291,8 +313,14 @@ export function new(operands: Operands, goTo: function(integer): nil): Builder
         expand = function(_: Runtime, _: {integer}): integer?
             return nil
         end,
+        leaves = function(_: integer): boolean
+            return false
+        end,
+        first = 0,
+        acted = {},
         current = 0,
         position = 0,
+        previous = "",
         facts = {},
         goTo = goTo,
         definitions = {},
@@ -314,6 +342,8 @@ export function new(operands: Operands, goTo: function(integer): nil): Builder
         frames = {},
         fresh = {},
         constants = {},
+        places = {},
+        plain = {},
         resumes = {}
     }
 end
@@ -327,6 +357,16 @@ export function newBlock(b: Builder): integer
     b.written[at] = {}
 
     return at
+end
+
+-- Whether nothing reaches block `at`, nor will. What is built there is dropped.
+local function unreached(b: Builder, at: integer): boolean
+    return b.closed[at] and #b.incoming[at] == 0 and not b.reloads[at]
+end
+
+--- Whether what is built here is never run: the block has ended, or nothing reaches it.
+export function stopped(b: Builder): boolean
+    return b.current == 0 or unreached(b, b.current)
 end
 
 --- Fills block `at` from here on.
@@ -357,6 +397,10 @@ end
 --- Ends the current block with terminator `name`.
 export function terminate(b: Builder, name: string, values: {any}, targets: {integer}): nil
     local from = b.current
+    if stopped(b) then
+        b.current = 0
+        return
+    end
     flat.terminate(b.graph, from, name, values, targets, b.position)
     for index, target in ipairs(targets) do
         reached(b, target, from, flat.edgeOf(b.graph, from, index))
@@ -412,6 +456,21 @@ local function baseOf(b: Builder, variable: integer): integer
     return scope.bases[variable % CLASSES] as integer
 end
 
+-- A value of `kind` for block `at`, which nothing reaches.
+local function nothing(b: Builder, at: integer, kind: string): integer
+    local g = b.graph
+    if kind == "boolean" then
+        return g.results[flat.append(g, at, "NativeBoolean", kind, b.position, false)]
+    end
+    local word = g.results[flat.append(g, at, "NativeConstant", kind == "int64" and kind or "uint64", b.position, 0)]
+    if kind == "int64" or kind == "uint64" then
+        return word
+    end
+    local name = kind == "value" and "ValueOf" or kind == "float64" and "NativeFloatFromBits" or "NativePointer"
+
+    return g.results[flat.append(g, at, name, kind, b.position, word)]
+end
+
 -- The value of `variable` on entry to block `at`.
 local function entryValue(b: Builder, at: integer, variable: integer): integer
     local entries = b.entries[at]
@@ -420,6 +479,9 @@ local function entryValue(b: Builder, at: integer, variable: integer): integer
         return known as integer
     end
     local g = b.graph
+    if unreached(b, at) then
+        return nothing(b, at, kindOf(b, variable))
+    end
     if b.reloads[at] and isSlot(variable) then
         local base = entryValue(b, at, baseOf(b, variable))
         local loaded = flat.prepend(g, at, "SlotLoad", kindOf(b, variable), b.position, base, variable // CLASSES)
@@ -431,6 +493,7 @@ local function entryValue(b: Builder, at: integer, variable: integer): integer
         error(("graph builder: block %d reads variable %d, which nothing defines"):format(at, variable), 0)
     end
     local id = flat.parameter(g, at, kindOf(b, variable))
+    b.places[id] = #b.carriers[at] + 1
     entries[variable] = id
     local carriers = b.carriers[at]
     carriers[#carriers + 1] = variable
@@ -516,6 +579,7 @@ export function write(b: Builder, variable: integer, id: integer): nil
     local held = use(b, id)
     b.definitions[b.current][variable] = held
     if isSlot(variable) then
+        b.acted[b.current] = true
         b.written[b.current][variable] = held
         if b.facts[variable] ~= nil then
             b.facts = without(b.facts, function(known: integer): boolean
@@ -578,6 +642,11 @@ export function begin(b: Builder, at: integer): nil
     end
 end
 
+--- The variable of value slot `slot` of the current scope.
+export function valueVariable(b: Builder, slot: integer): integer
+    return scoped(b, valueSlot(slot))
+end
+
 --- What calls `scope`, which is built into it.
 export function callerOf(b: Builder, scope: Scope): Scope
     return b.scopes[scope.caller] as Scope
@@ -585,7 +654,7 @@ end
 
 --- Whether the current block has a frame for scope `scope`: MADE, UNMADE or EITHER.
 export function frameState(b: Builder, scope: Scope): integer
-    return scope.depth == 0 and MADE or (b.frames[b.current] as {integer})[scope.depth]
+    return (scope.depth == 0 or stopped(b)) and MADE or (b.frames[b.current] as {integer})[scope.depth]
 end
 
 --- Says that the current block has `state` of a frame for each scope from `first` deep
@@ -697,6 +766,11 @@ export function constant(b: Builder, kind: string, known: any): integer
     return id
 end
 
+-- The words a runtime function answers in place of a value: that it failed, called
+-- something or found nothing (nupp.runtime.core.guestindex).
+const FIRST_ANSWER = 0x7ffd000000000000
+const LAST_ANSWER = 0x7ffd000000000002
+
 -- The operations that undo each other: a word read as bits and back.
 const INVERSES: {
     [string]: string
@@ -744,6 +818,87 @@ const COMPARISONS: {
     [string]: boolean
 } = {["=="] = true, ["~="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
 
+-- How many blocks back a value is looked for.
+const BACK = 6
+
+-- What `id` is where it is the same constant on every way here, or nil.
+local function knownValue(b: Builder, id: integer, back: integer): any
+    local g = b.graph
+    local definition = g.definitions[id]
+    if definition ~= 0 then
+        local name = g.operations[definition]
+        if name == "NativeConstant" or name == "NativeBoolean" then
+            return flat.argument(g, definition, 1)
+        end
+
+        return nil
+    end
+    local place, home = b.places[id], g.homes[id]
+    if place == nil or back == 0 or not b.closed[home] then
+        return nil
+    end
+    local held: any = nil
+    for _, edge in ipairs(b.incoming[home]) do
+        local carried = g.carriedCounts[edge] >= place and flat.carriedOf(g, edge, place as integer) or 0
+        local known: any = nil
+        if carried ~= 0 then
+            known = knownValue(b, carried, back - 1)
+        end
+        if known == nil or held ~= nil and held ~= known then
+            return nil
+        end
+        held = known
+    end
+
+    return held
+end
+
+-- Whether `id` is one of `Builder.plain` on every way here.
+local function isPlain(b: Builder, id: integer, back: integer): boolean
+    if b.plain[id] then
+        return true
+    end
+    local g = b.graph
+    local definition = g.definitions[id]
+    if definition ~= 0 and g.operations[definition] == "NativeConstant" then
+        local known = flat.argument(g, definition, 1) as integer
+
+        return known < FIRST_ANSWER or known > LAST_ANSWER
+    end
+    local place, home = b.places[id], g.homes[id]
+    if place == nil or back == 0 or not b.closed[home] then
+        return false
+    end
+    for _, edge in ipairs(b.incoming[home]) do
+        local carried = g.carriedCounts[edge] >= place and flat.carriedOf(g, edge, place as integer) or 0
+        if carried == 0 or not isPlain(b, carried, back - 1) then
+            return false
+        end
+    end
+
+    return #b.incoming[home] > 0
+end
+
+-- Whether the words `left` and `right` are equal, where that is known.
+local function equality(b: Builder, left: integer, right: integer): boolean?
+    local known = knownValue(b, right, BACK)
+    if known == nil then
+        return nil
+    end
+    local other = knownValue(b, left, BACK)
+    if other ~= nil then
+        return other == known
+    elseif math.type(known) == "integer"
+        and known >= FIRST_ANSWER
+        and known <= LAST_ANSWER
+        and isPlain(b, left, BACK)
+    then
+        return false
+    end
+
+    return nil
+end
+
 --- Selects `yes` where `condition` holds and `no` where it does not.
 export function select(b: Builder, condition: integer, yes: integer, no: integer): integer
     local chosen, declined = use(b, yes), use(b, no)
@@ -777,6 +932,13 @@ export function binary(b: Builder, op: string, left: integer, right: integer): i
     local first, second = use(b, left), use(b, right)
     local kind = b.graph.kinds[first]
     if COMPARISONS[op] then
+        if (op == "==" or op == "~=") and kind ~= "float64" then
+            local equal = equality(b, first, second)
+            if equal ~= nil then
+                return constant(b, "boolean", equal == (op == "=="))
+            end
+        end
+
         return compute(b, kind == "float64" and "NativeFCmp" or "NativeICmp", "boolean", first, second, op)
     end
     if op == "and" or op == "or" then
@@ -851,6 +1013,7 @@ end
 
 --- Stores `id` in the `width` bytes at `distance` from `base`.
 export function store(b: Builder, width: integer, base: integer, distance: integer, id: integer): nil
+    b.acted[b.current] = true
     flat.append(b.graph, b.current, "NativeStore", nil, b.position, use(b, base), use(b, distance), use(b, id), width)
 end
 
@@ -945,10 +1108,8 @@ end
 --- Starts block `at`, which nothing more reaches, unless nothing did.
 export function settle(b: Builder, at: integer): nil
     if #b.incoming[at] == 0 then
-        -- A block no path reaches still ends, since every block does.
         b.current = at
-        b.closed[at] = true
-        terminate(b, "fail", {}, {})
+        b.closed[at], b.reloads[at] = true, false
         return
     end
     seal(b, at)
@@ -987,6 +1148,9 @@ export function invoke(b: Builder, callee: Runtime, values: {integer}): integer
             end
         end
     end
+    if callee.effect ~= "pure" and callee.effect ~= "read" then
+        b.acted[b.current] = true
+    end
     local list: {any} = {callee}
     for index, id in ipairs(values) do
         list[index + 1] = use(b, id)
@@ -1008,6 +1172,13 @@ export function invoke(b: Builder, callee: Runtime, values: {integer}): integer
         reach(b, after)
         b.reloads[after] = true
         settle(b, after)
+        -- Each closure is where the frame holds it now: a collection looks nowhere
+        -- else.
+        local scope = b.scope
+        while scope.depth > 0 do
+            write(b, scope.closure, convert(b, "ValueBits", "uint64", read(b, scope.calledFrom)))
+            scope = callerOf(b, scope)
+        end
         b.facts = without(b.facts, function(known: integer): boolean
             return known % CLASSES == VALUE_SLOT
         end)
@@ -1018,12 +1189,27 @@ end
 
 --- As `invoke`, or the same answer without the call where that is known to be faster.
 export function call(b: Builder, callee: Runtime, values: {integer}): integer
+    if stopped(b) then
+        return callee.result ~= "nil" and nothing(b, b.current, callee.result) or 0
+    end
+
     return b.expand(callee, values) or invoke(b, callee, values)
 end
 
 --- Branches on `condition`: goes on where it holds, and answers the block
 --- that runs where it does not.
 export function branch(b: Builder, condition: integer): integer
+    local known = knownValue(b, condition, BACK)
+    if known ~= nil or stopped(b) then
+        local here, other = b.current, newBlock(b)
+        seal(b, other)
+        if known == false then
+            b.current = other
+            return here
+        end
+
+        return other
+    end
     local holds, fails = newBlock(b), newBlock(b)
     terminate(b, "branch", {use(b, condition)}, {holds, fails})
     seal(b, holds)
@@ -1038,19 +1224,13 @@ export function fail(b: Builder): nil
     terminate(b, "fail", {}, {})
 end
 
---- A handler's `ops.assume` of what `make` builds. Where a profile answers for
---- this instruction, guards that it is that, and answers it as a constant.
---- Elsewhere answers it as it is, or builds nothing for one that is not `wanted`.
----
---- A handler assumes before it does anything else, so nothing is repeated when
---- the interpreter runs the instruction again.
-export function guess(b: Builder, make: function(): integer, wanted: boolean): integer
-    local answer = b.scope.depth == 0 and b.assumed(b.position) or nil
-    if answer == nil then
-        return wanted and make() or 0
+-- Goes on where `condition` holds, and elsewhere has the interpreter run this
+-- instruction from its start.
+local function guard(b: Builder, condition: integer, seldom: boolean): nil
+    if stopped(b) then
+        return
     end
-    local condition = binaryKnown(b, "==", make(), answer, false)
-    local state: flat.FrameState = {pc = (b.position - 1) * INSTRUCTION_BYTES, slots = {}, bases = {}}
+    local state: flat.FrameState = {pc = (b.position - 1) * INSTRUCTION_BYTES, slots = {}, bases = {}, seldom = seldom}
     local operands: {any} = {condition, state, regs(b), ints(b), floats(b), ctx(b), frame(b)}
     local id = flat.appendList(b.graph, b.current, "Guard", nil, b.position, operands)
     local at = b.current
@@ -1063,8 +1243,52 @@ export function guess(b: Builder, make: function(): integer, wanted: boolean): i
     b.guards[
         #b.guards + 1
     ] = {block = at, before = id, written = written, scopes = scopesTo(b, b.scope), earlier = b.flushed[at]}
+end
+
+--- A handler's `ops.assume` of what `make` builds. Where a profile answers for
+--- this instruction, guards that it is that, and answers it as a constant.
+--- Elsewhere answers it as it is, or builds nothing for one that is not `wanted`.
+---
+--- A handler assumes before it does anything else, so nothing is repeated when
+--- the interpreter runs the instruction again.
+export function guess(b: Builder, make: function(): integer, wanted: boolean): integer
+    local answer = b.scope.depth == 0 and b.assumed(b.position) or nil
+    if answer == nil then
+        return wanted and make() or 0
+    end
+    guard(b, binaryKnown(b, "==", make(), answer, false), false)
 
     return constant(b, "uint64", answer)
+end
+
+--- Whether the interpreter may do this instruction over in place of what comes next.
+export function mayLeave(b: Builder): boolean
+    if b.scope.depth > 0 or stopped(b) or not b.leaves(b.position) then
+        return false
+    end
+    -- Nothing may have been done on any way here from where the instruction starts.
+    local seen: {[integer]: boolean} = {[b.current] = true}
+    local work: {integer} = {b.current}
+    while #work > 0 do
+        local at = table.remove(work) as integer
+        if b.acted[at] then
+            return false
+        end
+        for _, from in ipairs(at ~= b.first and b.sources[at] or {}) do
+            if not seen[from] then
+                seen[from] = true
+                work[#work + 1] = from
+            end
+        end
+    end
+
+    return true
+end
+
+--- Has the interpreter do this instruction over, and goes on in no block.
+export function turnBack(b: Builder): nil
+    guard(b, constant(b, "boolean", false), true)
+    terminate(b, "fail", {}, {})
 end
 
 --- Leaves compiled code by a dispatch with the six arguments `values`, and
@@ -1072,6 +1296,10 @@ end
 --- built into its caller's graph has a frame of its own by then, which goes on in the
 --- function's own code: what comes back here is the return to the function compiled.
 export function leave(b: Builder, values: {integer}, resumes: {integer}): nil
+    if stopped(b) then
+        b.current = 0
+        return
+    end
     if b.scope.depth > 0 then
         if frameHere(b) ~= MADE then
             b.makeFrames()
@@ -1207,6 +1435,12 @@ export function finish(b: Builder): Graph
     for _, point in ipairs(b.flushes) do
         for _, slot in ipairs(unwritten(point, pending)) do
             writeBack(b, point, slot, heldAt(b, point, slot))
+        end
+    end
+    -- Every block ends, and one nothing reaches holds nothing.
+    for at = 1, #b.graph.heads do
+        if unreached(b, at) then
+            flat.empty(b.graph, at)
         end
     end
 

@@ -50,6 +50,10 @@ export type Request = {
     --- What to guess at an instruction (nupp.core.optimize.guesses).
     assumed: (function(integer): integer?)?,
 
+    --- Whether an instruction may leave for what it seldom does
+    --- (nupp.core.optimize.construct).
+    leaves: (function(integer): boolean)?,
+
     --- The functions the call of a value usually runs.
     targets: (function(integer): {integer})?,
 
@@ -59,6 +63,11 @@ export type Request = {
 
     --- Whether its stores of raw words mark snapshot cards.
     marks: boolean?,
+
+    --- The most operations its graph may have as built, or nil for any number. One with
+    --- more is refused, with `TOO_LARGE` in the problem, before any pass takes time on
+    --- it.
+    most: integer?,
 
     --- Leaves out the passes, for a test.
     plain: boolean?,
@@ -73,6 +82,9 @@ export type Request = {
     --- steps took to the refusals' `phases`.
     emit: function(Result, Maps): any
 }
+
+--- What the problem says of a function refused for its size.
+export const TOO_LARGE = "too many to compile while others wait"
 
 export function none(): Refusals
     return {functions = {}, rules = {}, phases = {}}
@@ -103,11 +115,21 @@ export function run(refusals: Refusals, request: Request): any
             flowOf = request.flowOf,
             start = request.start,
             assumed = request.assumed,
+            leaves = request.leaves,
             targets = request.targets,
             callee = request.callee,
             marks = request.marks,
             phases = spent
         })
+        if request.most ~= nil and #built.graph.operations > request.most then
+            rule = "size"
+            error(
+                (
+                    "%d instructions make %d operations, %s"
+                ):format(#request.instructions, #built.graph.operations, TOO_LARGE),
+                0
+            )
+        end
         rule = "guards"
         local started = phases.now()
         guards.check(built)

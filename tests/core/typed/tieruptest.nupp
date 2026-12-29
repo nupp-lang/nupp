@@ -303,6 +303,75 @@ return all
     end
 end
 
+-- Fields and strings are compared in the code itself. What that can't answer the
+-- interpreter does, from the start of the instruction: a string made while the program
+-- runs, a field that is missing or was removed, a table that grew, a size of another
+-- kind, and an item past the end of its list. One item in `FEW` is such a one.
+const ITEMS = [[
+local type Item = {kind: any, size: any, parts: any}
+local function made(at: integer, odd: boolean): Item
+    local item: any = {kind = at % 3 == 0 and "leaf" or "branch", size = at, parts = {at, at + 1}}
+    if odd then
+        local way = at // FEW % 6
+        if way == 0 then
+            item.kind = "le" .. tostring(at):sub(1, 0) .. "af"
+        elseif way == 1 then
+            item.size = nil
+        elseif way == 2 then
+            item = {parts = {at, at, at}, more = 1}
+        elseif way == 3 then
+            item.size = at + 0.5
+        elseif way == 4 then
+            for extra = 1, 20 do
+                item["x" .. extra] = extra
+            end
+        else
+            item.parts = {}
+        end
+    end
+    return item
+end
+
+local function look(items: {Item}): string
+    local leaves: integer = 0
+    local size: any = 0
+    local missing: integer = 0
+    for _, item in ipairs(items) do
+        if item.kind == "leaf" then
+            leaves = leaves + 1
+        end
+        if item.size == nil then
+            missing = missing + 1
+        else
+            size = size + item.size
+        end
+        if item.parts[2] == nil then
+            missing = missing + 100
+        end
+    end
+    return leaves .. " " .. tostring(size) .. " " .. missing
+end
+
+local items: {Item} = {}
+for at = 1, 600 do
+    items[at] = made(at, at % FEW == 0)
+end
+local all: {string} = {}
+for round = 1, 60 do
+    all[#all + 1] = look(items)
+end
+return table.concat(all, ",")
+]]
+
+function M.whatCodeSeldomDoesTheInterpreterDoes(): nil
+    same((ITEMS:gsub("FEW", "97")), 1)
+end
+
+-- Each such path is soon taken too often, and the function is made again with it.
+function M.whatCodeOftenDoesIsMadePartOfIt(): nil
+    same((ITEMS:gsub("FEW", "3")), 2)
+end
+
 -- What is built into a loop boxes its results, those that fit in a value without the
 -- runtime and the rest with it.
 function M.resultsOfEverySizeAreBoxed(): nil
