@@ -836,6 +836,12 @@ export function load(b: Builder, kind: string, width: integer, base: integer, di
     return compute(b, "NativeLoad", kind, use(b, base), use(b, distance), width)
 end
 
+--- The word at `distance` from `base` as it is now, which another thread may have
+--- written since it was last read.
+export function poll(b: Builder, base: integer, distance: integer): integer
+    return compute(b, "Poll", "uint64", use(b, base), use(b, distance))
+end
+
 --- Stores `id` in the `width` bytes at `distance` from `base`.
 export function store(b: Builder, width: integer, base: integer, distance: integer, id: integer): nil
     flat.append(b.graph, b.current, "NativeStore", nil, b.position, use(b, base), use(b, distance), use(b, id), width)

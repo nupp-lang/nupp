@@ -265,6 +265,12 @@ export function context(ev: any, p: any, owner: any, operand: any): any
     ctx.knownStep = function(node: any): any
         return ev.knownSteps and ev.knownSteps[node]
     end
+    -- The profile made `value` by operation `op` of `node` on one of several paths,
+    -- whose values meet in the one it answers for `node`: what the evaluator records of
+    -- that one is this one's too.
+    ctx.repeated = function(node: any, op: string, value: any): nil
+        ev.repeated(node, op, value)
+    end
     -- The pack of extra arguments of a variadic function: its parameter
     -- after the fixed ones, which every block reads.
     ctx.varargPack = function(): integer

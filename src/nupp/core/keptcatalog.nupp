@@ -628,6 +628,92 @@ export function readersOf(kept: any, seeds: {[string]: boolean}): {[string]: boo
     return found
 end
 
+-- Whether `start` leads back to itself through what `inputs` visits of each entry.
+local function loops(
+    entries: {[string]: any},
+    start: string,
+    inputs: function(any, function(string): nil): nil
+): boolean
+    local seen: {[string]: boolean} = {}
+    local pending: {string} = {start}
+
+    local function visit(name: string): nil
+        if not seen[name] then
+            seen[name] = true
+            pending[#pending + 1] = name
+        end
+    end
+
+    while #pending > 0 and not seen[start] do
+        local entry = entries[table.remove(pending) as string]
+        if entry ~= nil then
+            inputs(entry, visit)
+        end
+    end
+
+    return seen[start] == true
+end
+
+-- The modules whose callable facts the check of an entry read.
+local function factInputs(entry: any, visit: function(string): nil): nil
+    for _, dependency in ipairs(entry.deps) do
+        local name = FACTS[dependency.name] and factModule(dependency.key)
+        if name then
+            visit(name)
+        end
+    end
+end
+
+--- Whether the modules `seeds` should first be checked against the kept interfaces of
+--- everything else, those that import them included: one of them is in an import cycle,
+--- which would otherwise be checked whole, and what that check finds can be trusted.
+---
+--- It can when nothing about a seed rests on what the kept modules say of the seed
+--- itself. Written types hold no such loop, and a callable fact does only when fact
+--- reads lead from the seed back to it: a function that stopped raising would still be
+--- said to raise, by a caller kept from when it did. `checked` holds the records of
+--- seeds checked since, whose reads replace the kept ones.
+export function checksAlone(kept: any, seeds: {[string]: any}, checked: {[string]: any}?): boolean
+    local entries: {[string]: any} = {}
+    for name, entry in pairs(kept.record.outside) do
+        entries[name] = entry
+    end
+    for name, entry in pairs(kept.byName) do
+        entries[name] = entry
+    end
+    for name in pairs(seeds) do
+        entries[name] = checked ~= nil and checked[name] or entries[name]
+    end
+    local cyclic = false
+    for name in pairs(seeds) do
+        if entries[name] == nil or entries[name].path:sub(-5) ~= ".nupp" or loops(entries, name, factInputs) then
+            return false
+        end
+        cyclic = cyclic or loops(entries, name, inputModules)
+    end
+
+    return cyclic
+end
+
+--- Offers the kept interfaces of a build that checks only `seeds`. Those that name a
+--- seed's declarations stand for as long as its interface does, which the build finds
+--- out. A seed's own image only declares its types, for the others to name.
+export function interfacesAround(
+    kept: any,
+    seeds: {[string]: any}
+): function(string, {[string]: boolean}, {[string]: boolean}?): any
+    local reader = interfaceReader(kept, {})
+
+    return function(name: string, compatible: {[string]: boolean}, retained: {[string]: boolean}?): any
+        local saved = reader(name, compatible, retained)
+        if saved ~= nil and seeds[name] ~= nil then
+            saved.declares = true
+        end
+
+        return saved
+    end
+end
+
 -- Publishes the worker changes only after the pieces have linked and been kept.
 export function replace(
     root: string,

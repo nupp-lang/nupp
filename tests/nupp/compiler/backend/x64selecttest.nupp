@@ -148,3 +148,21 @@ export function aBranchInReachTakesOneByte(): string
 
     return "a branch takes four bytes only out of reach"
 end
+
+export function anOffsetAtTheLimitOfAWordIsNotFolded(): string
+    local bytes = selected(
+        [[
+function %wrapped(i64) -> i64 tail {
+block0(v0:i64):
+    v1 = iconst.i64 24
+    v2 = iadd.i64 v0, v1
+    v3 = load.i64 v2+9223372036854775807
+    return v3
+}
+]]
+    )
+    -- `mov rax, 0x7fffffffffffffff`
+    assert(count(bytes, "\x48\xb8\xff\xff\xff\xff\xff\xff\xff\x7f") == 1, "the offset is moved to a register")
+
+    return "an offset that would wrap stays apart from the address"
+end

@@ -68,7 +68,7 @@ end
 local function answer(source: string, display: string): (string?, string?, string?)
     executable.useTyped(TYPED)
     local compiled, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
-    executable.useTyped(false)
+    executable.useTyped(nil)
     if not compiled then
         return nil, "the compiler faulted", tostring(bytes)
     elseif bytes == nil then
@@ -139,25 +139,10 @@ end
 -- what its failures say. Such a failure is counted and is not one of the
 -- check's. The file fails the check once it passes, which asks for its row to
 -- be removed.
-const PENDING: {[string]: string} = {["niltestpairs.nupp"] = "attempt to perform arithmetic on a nil value"}
-
--- Families a run leaves out on the typed interpreter, and why: they fail too often to
--- say anything else. NUPP_RANDOM_SEED still runs them.
-const HELD: {
-    [string]: string
-} = {numbers = "typed code unboxes a nil in a chain of tests on two values (niltestpairs.nupp)"}
-
-local EXPLORES = os.getenv("NUPP_RANDOM_SEED") ~= nil
+const PENDING: {[string]: string} = {}
 
 local refusals: integer = 0
 local waiting: integer = 0
-local held: integer = 0
-
-local function isHeld(program: programs.Program): boolean
-    local scenario = program.scenarios[1]
-
-    return TYPED and not EXPLORES and scenario ~= nil and HELD[scenario.family] ~= nil
-end
 
 -- Whether a failure of `program` is one PENDING knows: only 64-bit words
 -- overflow where they should not.
@@ -184,7 +169,7 @@ local passed: {[integer]: boolean} = {}
 local batched: {[integer]: boolean} = {}
 
 -- Runs the batch of `seeds` that starts at `at`. 64-bit words stay out while
--- they are known to fail, and so do held families: each would fail its whole batch.
+-- they are known to fail: each would fail its whole batch.
 local function runBatch(seeds: {integer}, at: integer): nil
     local members: {integer} = {}
     local drawn: {programs.Program} = {}
@@ -192,7 +177,7 @@ local function runBatch(seeds: {integer}, at: integer): nil
         local seed = seeds[index]
         batched[seed] = true
         local program = programs.generate(seed)
-        if not isHeld(program) and not pending(program, "integer overflow") then
+        if not pending(program, "integer overflow") then
             members[#members + 1] = seed
             drawn[#drawn + 1] = program
         end
@@ -219,10 +204,6 @@ end
 local function runSeed(seed: integer): nil
     local display = ("random%d.nupp"):format(seed)
     local program = programs.generate(seed)
-    if isHeld(program) then
-        held += 1
-        return
-    end
     local expected = table.concat(assert(programs.expected(program)), "\n")
     local how, detail = wrong(programs.source(program), expected, display)
     if how == nil then
@@ -377,14 +358,8 @@ end
 print(
     (
         "random programs: %d ran, %d refused, %d waiting on a known bug, %d failed"
-    ):format(check.completed - held, refusals, waiting, #failures)
+    ):format(check.completed, refusals, waiting, #failures)
 )
-if held > 0 then
-    print(("random programs: %d left out"):format(held))
-    for family, why in pairs(HELD) do
-        print(("  `%s`: %s"):format(family, why))
-    end
-end
 if STITCHED then
     local counts = stitcher.report()
     print(("random programs: %d functions stitched, %d refused"):format(counts.stitched, #counts.refused))

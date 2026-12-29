@@ -433,17 +433,21 @@ export function dispatch(state: any): {string}
         string
     } = {
         "/* The handler each of the 256 opcodes dispatches to, as the guest shim's",
-        "   table has it (nupp.compiler.backend.arm64.guestentry). Emitted by nupp.compiler.cemit. */",
-        "#include \"" .. state.prefixes[handlers.STEP_MODULE] .. ".h\""
+        "   table has it (nupp.compiler.backend.arm64.guestentry). Emitted by nupp.compiler.cemit. */"
     }
-    if state.prefixes[handlers.TYPED_STEP_MODULE] ~= nil then
-        lines[#lines + 1] = "#include \"" .. state.prefixes[handlers.TYPED_STEP_MODULE] .. ".h\""
+    for _, module in ipairs({handlers.STEP_MODULE, handlers.TYPED_STEP_MODULE}) do
+        if state.prefixes[module] ~= nil then
+            lines[#lines + 1] = "#include \"" .. state.prefixes[module] .. ".h\""
+        end
+    end
+    local cnames: {[string]: string} = {}
+    for _, handler in ipairs(state.derived) do
+        cnames[handler.name] = handler.cname
     end
     lines[#lines + 1] = ""
     lines[#lines + 1] = "const nupp_handler nupp_dispatch[256] = {"
     for index = 1, 256 do
-        local name = state.dispatch[index]
-        lines[#lines + 1] = "    " .. state.prefixes[handlers.moduleOf(name)] .. "_" .. name .. ","
+        lines[#lines + 1] = "    " .. (cnames[state.dispatch[index] as string] as string) .. ","
     end
     lines[#lines + 1] = "};"
 

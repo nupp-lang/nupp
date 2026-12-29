@@ -119,9 +119,21 @@ build_bundled() {
     rm -rf "$output/.bridge"
 }
 
+# The runtime half: a kept one where its inputs are the same (core-runtime-store), else
+# built and then kept, unless an input changed while it was.
 stage_runtime() (
     output=$runtime_stage
+    store="$ROOT/scripts/core-runtime-store"
+    named=
+    [ ! -f "$store" ] || named=$(sh "$store" key "$1" "$2" 2>/dev/null) || named=
+    if [ -n "$named" ] && sh "$store" restore "$named" "$output"; then
+        echo "guest runtime: reused, its inputs are the same"
+        exit 0
+    fi
     build_runtime "$@"
+    if [ -n "$named" ] && [ "$(sh "$store" key "$1" "$2" 2>/dev/null)" = "$named" ]; then
+        sh "$store" keep "$named" "$output" || echo "guest runtime: could not be kept"
+    fi
 ) > "$runtime_log" 2>&1
 
 # The compiler half waits for the runtime half's facts until runtime_done
@@ -291,8 +303,8 @@ build_catalog() {
         [ ! -f "$runtime.exe" ] || runtime="$runtime.exe"
         compiler="$output/compiler.bundle"
         NUPP_CORE_RUNTIME="$runtime" NUPP_CORE_COMPILER="$compiler" \
-            "$runtime" "$compiler" /dev/null /dev/null run \
-            "$ROOT/scripts/order-core-facts.lua" "$facts" "$facts.ordered" "$output/.catalog-facts-incompatible"
+            "$runtime" "$compiler" /dev/null /dev/null __core-facts \
+            "$facts" "$facts.ordered" "$output/.catalog-facts-incompatible"
         mv -f "$facts.ordered" "$facts"
     fi
 }

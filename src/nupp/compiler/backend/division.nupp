@@ -1,0 +1,187 @@
+--[[
+Division and remainder of 64-bit words by a constant, without the processor's divide
+instruction, which takes several times as long as everything here together.
+
+A power of two is a shift or a mask. Truncating a signed quotient toward zero takes what
+rounding down would miss, added first to a dividend below zero. Any other divisor is a
+multiplication that keeps the high half of the product, and a shift (Granlund and
+Montgomery, "Division by Invariant Integers using Multiplication", 1994). The multipliers
+are found as Warren's Hacker's Delight finds them.
+]]
+
+const ir = require("nupp.compiler.backend.ir")
+const literal = require("nupp.compiler.backend.literal")
+
+const WORD_BITS = 64
+const HALF: uint64 = 0x8000000000000000ULL
+
+--- What takes the operations. `emit` adds `op` on two values and answers the value it
+--- gives. It is told of the operation that gives the answer, which is always the last.
+export type Sink = {
+    emit: function(integer, integer, integer, boolean): integer,
+    constant: function(integer): integer
+}
+
+-- A multiplier and what follows it: how far the product's high half is shifted, and
+-- whether the multiplier is short of its 65th bit.
+local type Multiplier = {
+    factor: integer,
+    shift: integer,
+    wide: boolean
+}
+
+-- `value` without its sign, as a machine word: the smallest integer stays as it is.
+local function sizeOf(value: integer): integer
+    return value < 0 and literal.subtract(0, value) or value
+end
+
+local function powerOfTwo(size: integer): boolean
+    return size & literal.subtract(size, 1) == 0
+end
+
+-- The multiplier for an unsigned division by `divisor`, no power of two.
+local function unsignedMultiplier(divisor: integer): Multiplier
+    local d = divisor as uint64
+    local limit = 0ULL - 1ULL - (0ULL - d) % d
+    local q1, q2 = HALF // limit, (HALF - 1ULL) // d
+    local r1, r2 = HALF - q1 * limit, HALF - 1ULL - q2 * d
+    local power: integer = WORD_BITS - 1
+    local wide = false
+    repeat
+        power += 1
+        if r1 >= limit - r1 then
+            q1, r1 = q1 * 2ULL + 1ULL, r1 * 2ULL - limit
+        else
+            q1, r1 = q1 * 2ULL, r1 * 2ULL
+        end
+        if r2 + 1ULL >= d - r2 then
+            wide = wide or q2 >= HALF - 1ULL
+            q2, r2 = q2 * 2ULL + 1ULL, r2 * 2ULL + 1ULL - d
+        else
+            wide = wide or q2 >= HALF
+            q2, r2 = q2 * 2ULL, r2 * 2ULL + 1ULL
+        end
+        local rest = d - 1ULL - r2
+        local again = power < WORD_BITS * 2 and (q1 < rest or q1 == rest and r1 == 0ULL)
+    until not again
+
+    return {factor = (q2 + 1ULL) as integer, shift = power - WORD_BITS, wide = wide}
+end
+
+-- The multiplier for a signed division by `divisor`, whose size is no power of two.
+local function signedMultiplier(divisor: integer): Multiplier
+    local d = sizeOf(divisor) as uint64
+    local top = divisor < 0 and HALF + 1ULL or HALF
+    local limit = top - 1ULL - top % d
+    local q1, q2 = HALF // limit, HALF // d
+    local r1, r2 = HALF - q1 * limit, HALF - q2 * d
+    local power: integer = WORD_BITS - 1
+    repeat
+        power += 1
+        q1, r1 = q1 * 2ULL, r1 * 2ULL
+        if r1 >= limit then
+            q1, r1 = q1 + 1ULL, r1 - limit
+        end
+        q2, r2 = q2 * 2ULL, r2 * 2ULL
+        if r2 >= d then
+            q2, r2 = q2 + 1ULL, r2 - d
+        end
+        local rest = d - r2
+        local again = q1 < rest or q1 == rest and r1 == 0ULL
+    until not again
+    local factor = (q2 + 1ULL) as integer
+
+    return {factor = divisor < 0 and literal.subtract(0, factor) or factor, shift = power - WORD_BITS, wide = false}
+end
+
+-- How far 1 is shifted to be `size`, a power of two that may be the top bit.
+local function log2(size: integer): integer
+    local shift: integer = 0
+    while 1 << shift ~= size do
+        shift += 1
+    end
+
+    return shift
+end
+
+local function unsigned(sink: Sink, value: integer, divisor: integer, remainder: boolean): integer
+    if powerOfTwo(divisor) then
+        if remainder then
+            return sink.emit(ir.OP_BAND, value, sink.constant(literal.subtract(divisor, 1)), true)
+        end
+
+        return sink.emit(ir.OP_USHR, value, sink.constant(log2(divisor)), true)
+    end
+    local by = unsignedMultiplier(divisor)
+    local quotient = sink.emit(ir.OP_UMULHI, value, sink.constant(by.factor), not remainder and by.shift == 0)
+    if by.wide then
+        -- The 65th bit is one more dividend, added without a carry out of the word.
+        local rest = sink.emit(ir.OP_ISUB, value, quotient, false)
+        local half = sink.emit(ir.OP_USHR, rest, sink.constant(1), false)
+        quotient = sink.emit(ir.OP_IADD, half, quotient, false)
+        quotient = sink.emit(ir.OP_USHR, quotient, sink.constant(by.shift - 1), not remainder)
+    elseif by.shift > 0 then
+        quotient = sink.emit(ir.OP_USHR, quotient, sink.constant(by.shift), not remainder)
+    end
+    if not remainder then
+        return quotient
+    end
+    local whole = sink.emit(ir.OP_IMUL, quotient, sink.constant(divisor), false)
+
+    return sink.emit(ir.OP_ISUB, value, whole, true)
+end
+
+local function signed(sink: Sink, value: integer, divisor: integer, remainder: boolean): integer
+    local size = sizeOf(divisor)
+    if powerOfTwo(size) then
+        local shift = log2(size)
+        local sign = sink.emit(ir.OP_SSHR, value, sink.constant(WORD_BITS - 1), false)
+        local missed = sink.emit(ir.OP_USHR, sign, sink.constant(WORD_BITS - shift), false)
+        local raised = sink.emit(ir.OP_IADD, value, missed, false)
+        if remainder then
+            local whole = sink.emit(ir.OP_BAND, raised, sink.constant(literal.subtract(0, size)), false)
+
+            return sink.emit(ir.OP_ISUB, value, whole, true)
+        end
+        local quotient = sink.emit(ir.OP_SSHR, raised, sink.constant(shift), divisor > 0)
+        if divisor > 0 then
+            return quotient
+        end
+
+        return sink.emit(ir.OP_ISUB, sink.constant(0), quotient, true)
+    end
+    local by = signedMultiplier(divisor)
+    local quotient = sink.emit(ir.OP_SMULHI, value, sink.constant(by.factor), false)
+    -- A multiplier past what a signed word holds came out with the other sign.
+    if divisor > 0 and by.factor < 0 then
+        quotient = sink.emit(ir.OP_IADD, quotient, value, false)
+    elseif divisor < 0 and by.factor > 0 then
+        quotient = sink.emit(ir.OP_ISUB, quotient, value, false)
+    end
+    if by.shift > 0 then
+        quotient = sink.emit(ir.OP_SSHR, quotient, sink.constant(by.shift), false)
+    end
+    local below = sink.emit(ir.OP_USHR, quotient, sink.constant(WORD_BITS - 1), false)
+    quotient = sink.emit(ir.OP_IADD, quotient, below, not remainder)
+    if not remainder then
+        return quotient
+    end
+    local whole = sink.emit(ir.OP_IMUL, quotient, sink.constant(divisor), false)
+
+    return sink.emit(ir.OP_ISUB, value, whole, true)
+end
+
+--- Writes `op`, a division or remainder of `value` by `divisor`, into `sink`. Answers
+--- the value it gives, or nil where the instruction is to be used: for another
+--- operation, and for the divisors 0, 1 and -1.
+export function byConstant(sink: Sink, op: integer, value: integer, divisor: integer): integer?
+    if divisor >= -1 and divisor <= 1 then
+        return nil
+    elseif op == ir.OP_UDIV or op == ir.OP_UREM then
+        return unsigned(sink, value, divisor, op == ir.OP_UREM)
+    elseif op == ir.OP_SDIV or op == ir.OP_SREM then
+        return signed(sink, value, divisor, op == ir.OP_SREM)
+    end
+
+    return nil
+end

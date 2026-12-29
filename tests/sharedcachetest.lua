@@ -85,7 +85,7 @@ function M.test_a_selection_answers_only_for_the_libraries_it_was_made_with()
     os.remove(home, true)
 end
 
--- One compiler makes typed code, a release or neither from the same case.
+-- One compiler makes typed code, untyped code or a release from the same case.
 function M.test_a_selection_answers_only_for_the_kind_of_build_it_was_made_by()
     local home = os.tmpname()
     os.remove(home)
@@ -95,11 +95,11 @@ function M.test_a_selection_answers_only_for_the_kind_of_build_it_was_made_by()
         if not selectioncache.keep(paths.root, parts, {programs = {{code = "\0"}}}, {version = 8}) then
             test.suite.skip("needs a compiler that can name itself")
         end
-        withVariables({NUPP_CORE_TYPED = "0"}, function()
-            test.eq(selectioncache.lookup(paths.root, parts).programs[1].code, "\0", "0 asks for nothing")
-        end)
         withVariables({NUPP_CORE_TYPED = "1"}, function()
-            test.eq(selectioncache.lookup(paths.root, parts), nil, "typed code misses")
+            test.eq(selectioncache.lookup(paths.root, parts).programs[1].code, "\0", "1 asks for nothing more")
+        end)
+        withVariables({NUPP_CORE_TYPED = "0"}, function()
+            test.eq(selectioncache.lookup(paths.root, parts), nil, "untyped code misses")
             assert(selectioncache.keep(paths.root, parts, {programs = {{code = "\1"}}}, {version = 8}))
             test.eq(selectioncache.lookup(paths.root, parts).programs[1].code, "\1")
         end)

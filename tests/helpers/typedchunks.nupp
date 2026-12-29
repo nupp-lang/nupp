@@ -1,5 +1,5 @@
 --[[
-Programs for the typed interpreter (nupp run --core typed): compiled by the chunk
+Programs for the typed interpreter (nupp.runtime.typed): compiled by the chunk
 compiler with the typed lowering on (nupp.compiler.vm.coretyping), loaded and run in
 this process, where the runtime dispatches the typed opcodes beside today's, and what
 their chunks hold.
@@ -22,7 +22,7 @@ export function compiled(source: any, typed: any, lua: boolean?): (any, any)
     local display = ("typedrun%d.%s"):format(serial, lua and "lua" or "nupp")
     executable.useTyped(typed)
     local ok, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
-    executable.useTyped(false)
+    executable.useTyped(nil)
     assert(ok, bytes)
     assert(bytes, problem)
 

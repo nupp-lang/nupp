@@ -45,7 +45,7 @@ local function multiply(a: integer, b: integer): integer
 end
 
 local function mask(width: integer): integer
-    return width == 64 and -1 or (1 << width) - 1
+    return width == 64 and -1 or ~(-1 << width)
 end
 
 local function signed(value: integer, width: integer): integer
@@ -325,7 +325,7 @@ export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hook
             end
         elseif op == 19 then
             while a ~= 0 do
-                a, result = a & (a - 1), result + 1
+                a, result = a & subtract(a, 1), result + 1
             end
         elseif op == 20 or op == 21 then
             result = compare(aux, a, b, operandKind, op == 21) and 1 or 0
@@ -428,7 +428,7 @@ export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hook
             if slots[aux] == nil then
                 return finish(INVALID, 0)
             end
-            result = slots[aux] + f.imm[pc]
+            result = add(slots[aux], f.imm[pc])
         elseif op >= 47 and op <= 50 then
             if hooks.call == nil then
                 return finish(UNSUPPORTED, op)
@@ -467,8 +467,8 @@ export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hook
         elseif op == 54 then
             return finish(TRAP, f.imm[pc])
         elseif op == ir.OP_VLOAD then
-            local address = a + b + f.imm[pc]
-            local low, high = readWord(memory, address), readWord(memory, address + 8)
+            local address = add(add(a, b), f.imm[pc])
+            local low, high = readWord(memory, address), readWord(memory, add(address, 8))
             if low == nil or high == nil then
                 return finish(BOUNDS, 0)
             end
@@ -479,9 +479,9 @@ export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hook
             local left, right = highs[f.args[at]], highs[f.args[at + 1]]
             result, highs[resultId] = combined(f.imm[pc], aux, a, b), combined(f.imm[pc], aux, left, right)
         elseif op == ir.OP_VREDUCE then
-            result = a + highs[f.args[at]]
+            result = add(a, highs[f.args[at]])
         elseif op == ir.OP_VSTORE then
-            local address = b + f.imm[pc]
+            local address = add(b, f.imm[pc])
             if readWord(memory, address) == nil or readWord(memory, address + 8) == nil then
                 return finish(BOUNDS, 0)
             end

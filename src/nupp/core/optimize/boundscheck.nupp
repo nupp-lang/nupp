@@ -14,6 +14,7 @@ refuses what it cannot prove.
 ]]
 
 const flat = require("nupp.compiler.vm.graphflat")
+const machine = require("nupp.compiler.backend.literal")
 const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 const COUNT_AT = 32
@@ -273,7 +274,7 @@ local function ordered(
     return false
 end
 
--- The value `id` is a constant more or less than, and that constant.
+-- The value `id` is a constant more or less than, and that constant as a machine word.
 local function shifted(p: Proof, id: integer): (integer, integer)
     local amount: integer = 0
     id = bare(p, id)
@@ -284,14 +285,15 @@ local function shifted(p: Proof, id: integer): (integer, integer)
         if constant == nil then
             break
         end
-        amount += name == "IAdd" and constant as integer or -(constant as integer)
+        amount = name == "IAdd" and machine.add(amount, constant as integer)
+            or machine.subtract(amount, constant as integer)
         id = bare(p, operand(p, definition, 1))
     end
 
     return id, amount
 end
 
--- Whether `more` is a span's count and no more than `amount` over, so that
+-- Whether `more` is a span's count less `amount`, above zero, or less more, so that
 -- `amount` and one can be added to what is below it: a span's elements are in
 -- memory, so its count is far below the largest integer.
 local function leavesRoom(p: Proof, more: integer, amount: integer): boolean
@@ -301,8 +303,7 @@ local function leavesRoom(p: Proof, more: integer, amount: integer): boolean
     return load ~= 0
         and flat.argument(p.g, load, 3) == ELEMENT
         and literal(p, operand(p, load, 2)) == COUNT_AT
-        and less <= 0
-        and amount <= -less
+        and less <= -amount
 end
 
 local atLeastZero: function(Proof, integer, {[integer]: boolean}): boolean
@@ -379,8 +380,8 @@ local type Element = {
 
 -- Whether compare `compare` puts the element `ahead` of `index` inside the span
 -- at `span` in block `at`. One of words does where it orders that very index. One
--- of signed integers does where `index` is not below zero and it orders that below
--- the count, less at least `ahead`.
+-- of signed integers does where `index` is not below zero, `ahead` isn't either, and
+-- it orders the index below the count less at least `ahead`.
 local function proves(p: Proof, compare: integer, at: integer, span: integer, index: integer, ahead: integer): boolean
     local signed = false
     local root, amount = shifted(p, index)
@@ -389,8 +390,8 @@ local function proves(p: Proof, compare: integer, at: integer, span: integer, in
         local whole, over = shifted(p, more)
         local count = giving(p, whole, "NativeLoad")
         signed = not words
-        local reaches = words and further == amount + ahead and over == 0
-            or not words and further == amount and over <= -ahead
+        local reaches = words and further == machine.add(amount, ahead) and over == 0
+            or not words and further == amount and ahead >= 0 and over <= -ahead
 
         return count ~= 0
             and reaches

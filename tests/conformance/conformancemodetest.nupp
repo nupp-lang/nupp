@@ -1,7 +1,7 @@
--- That the suites ran on what they were asked to. NUPP_CORE_TYPED=1 runs them for the
--- typed interpreter, and NUPP_CORE_JIT=1 with it as stitched code. Where the runtime
--- runs neither, the lowering leaves the typed form out without a word, so a run could
--- pass every suite and have tried nothing new.
+-- That the suites ran on what they were asked to. They run on the typed interpreter
+-- unless NUPP_CORE_TYPED=0, and with NUPP_CORE_JIT=1 as stitched code. Where the
+-- runtime runs neither, the lowering leaves the typed form out without a word, so a run
+-- could pass every suite and have tried nothing new.
 local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 local typedchunks = require("tests.helpers.typedchunks")
@@ -10,6 +10,7 @@ local typedchunks = require("tests.helpers.typedchunks")
 -- by name when it runs.
 local loader: any = require
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local service: any = loader("nupp.core.stitch.service")
 
 const SOURCE = [[
@@ -31,14 +32,14 @@ function M.programsAreTypedWhenTheRunIs(): nil
     local bytes, problem = corechunk.compileProgram(SOURCE, "mode.nupp", "@mode.nupp", "mode")
     assert(bytes, problem)
     local typed = #typedchunks.typedFunctions(bytes as string)
-    test.eq(typed > 0, os.getenv("NUPP_CORE_TYPED") == "1", "the programs hold typed functions")
+    test.eq(typed > 0, executable.typedRequested(), "the programs hold typed functions")
 end
 
 function M.programsAreStitchedWhenTheRunIs(): nil
     local before = service.report().stitched as integer
     test.eq(conformance.run(SOURCE), 110)
     local made = (service.report().stitched as integer) - before
-    local asked = os.getenv("NUPP_CORE_TYPED") == "1" and os.getenv("NUPP_CORE_JIT") == "1"
+    local asked = executable.typedRequested() and os.getenv("NUPP_CORE_JIT") == "1"
     test.eq(made > 0, asked, "the programs ran stitched")
 end
 

@@ -29,6 +29,31 @@ export const LIMIT = 10
 export function origin(): Point
     return Point(x = 0)
 end
+
+export function drop(takes p: Point): nil
+    local _ = p.x
+end
+]]
+
+-- A restore policy, which the checker wraps in a call that loads a module.
+const POLICY = [[
+
+export record Meter
+    name: string
+end
+
+export record Reading
+    name: string
+end
+
+export const policy = %s.policy<Meter, Reading>({
+    capture = function(value: Meter): Reading
+        return Reading(name = value.name)
+    end,
+    prepare = function(state: Reading, _: %s.RestoreContext): Meter
+        return Meter(name = state.name)
+    end,
+})
 ]]
 
 local function readFile(path: string): string
@@ -576,17 +601,24 @@ function M.anAliasOfAGlobalsMemberLoadsNoModule(): nil
     end)
 end
 
---- `source` moved to imports, formatted, beside the shapes module.
+--- `source` moved to imports, formatted, beside the shapes module and one named `io`.
 local function migrated(source: string): (string, any)
     local text, warnings = "", nil
-    withProject({["src/geom/shapes.nupp"] = SHAPES, ["src/app.nupp"] = source}, function(dir: string): nil
-        local path = dir .. "/src/app.nupp"
-        local plan, why = migrate.plan(source, path, "imports", envOf(dir))
-        testAssert.eq(why, nil)
-        text, warnings = fmt.format(plan.text, "app.nupp"), plan.warnings
-        local again = migrate.plan(text, path, "imports", envOf(dir))
-        testAssert.eq(again.text, text, "a second run changes nothing")
-    end)
+    withProject(
+        {
+            ["src/geom/shapes.nupp"] = SHAPES,
+            ["src/geom/io.nupp"] = SHAPES,
+            ["src/app.nupp"] = source
+        },
+        function(dir: string): nil
+            local path = dir .. "/src/app.nupp"
+            local plan, why = migrate.plan(source, path, "imports", envOf(dir))
+            testAssert.eq(why, nil)
+            text, warnings = fmt.format(plan.text, "app.nupp"), plan.warnings
+            local again = migrate.plan(text, path, "imports", envOf(dir))
+            testAssert.eq(again.text, text, "a second run changes nothing")
+        end
+    )
 
     return text, warnings
 end
@@ -616,6 +648,18 @@ function M.requiresBecomeImports(): nil
         {
             "local sh = require(\"geom.shapes\")\n\nexport function at(shapes: integer): integer\n    return sh.LIMIT + shapes\nend\n",
             "import geom\n\nexport function at(shapes: integer): integer\n    return geom.shapes.LIMIT + shapes\nend\n"
+        },
+        {
+            "local saves = require(\"nupp.snapshot\")\n" .. POLICY:format("saves", "saves"),
+            "import nupp.snapshot\n" .. POLICY:format("snapshot", "snapshot")
+        },
+        {
+            "local held = require(\"geom.io\")\n\nexport function at(file: io.File): integer\n    return held.LIMIT\nend\n",
+            "import geom\n\nexport function at(file: io.File): integer\n    return geom.io.LIMIT\nend\n"
+        },
+        {
+            "local shapes = require(\"geom.shapes\")\n\nexport type Held = affine(shapes.Point, shapes.drop)\n",
+            "import geom.shapes\n\nexport type Held = affine(shapes.Point, shapes.drop)\n"
         },
     }
     for _, case in ipairs(cases) do

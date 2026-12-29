@@ -6,11 +6,17 @@
 const native = require("nupp.runtime.vm.intrinsics")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
 
+-- A compiler whose blocks have no layouts, the pinned seed included, holds the runtime
+-- it builds to these two by name (nupp.core.guestartifact). Nothing else reads them.
 export const DEBUG_FORMAT: uint64 = 1ULL
 export const DEBUG_HEADER_WORDS: uint64 = 6ULL
+export const DEBUG_BLOCK_FORMAT: uint64 = 2ULL
+export const DEBUG_BLOCK_HEADER_WORDS: uint64 = 8ULL
 export const DEBUG_FUNCTION_WORDS: uint64 = 6ULL
 export const DEBUG_CLASS_WORDS: uint64 = 4ULL
 export const DEBUG_FIELD_WORDS: uint64 = 3ULL
+export const DEBUG_LAYOUT_WORDS: uint64 = 6ULL
+export const DEBUG_MEMBER_WORDS: uint64 = 3ULL
 export const DEBUG_VARIABLE_WORDS: uint64 = 7ULL
 export const DEBUG_RANGE_WORDS: uint64 = 5ULL
 export const COLUMN_SHIFT: uint64 = 32ULL
@@ -27,6 +33,10 @@ export const IN_FLOAT: uint64 = 3ULL
 export const IN_CAPTURE: uint64 = 4ULL
 export const IS_CONSTANT: uint64 = 5ULL
 export const UNAVAILABLE: uint64 = 6ULL
+export const IN_OBJECT: uint64 = 7ULL
+export const WORD_VALUE: uint64 = 1ULL
+export const WORD_INTEGER: uint64 = 2ULL
+export const WORD_FLOAT: uint64 = 3ULL
 export const CONSTANT_NIL: uint64 = 1ULL
 export const CONSTANT_FALSE: uint64 = 2ULL
 export const CONSTANT_TRUE: uint64 = 3ULL
@@ -41,6 +51,8 @@ const FUNCTIONS: uint64 = 2ULL
 const CLASSES: uint64 = 3ULL
 const FUNCTIONS_AT: uint64 = 4ULL
 const CLASSES_AT: uint64 = 5ULL
+const LAYOUTS: uint64 = 6ULL
+const LAYOUTS_AT: uint64 = 7ULL
 const FUNCTION_NAME: uint64 = 0ULL
 const FUNCTION_PATH: uint64 = 1ULL
 const FUNCTION_INSTRUCTIONS: uint64 = 2ULL
@@ -53,6 +65,15 @@ const CLASS_FIELDS_AT: uint64 = 3ULL
 const FIELD_NAME: uint64 = 0ULL
 const FIELD_TYPE: uint64 = 1ULL
 const FIELD_FLAGS: uint64 = 2ULL
+const LAYOUT_AT: uint64 = 0ULL
+const LAYOUT_NAME: uint64 = 1ULL
+const LAYOUT_REFS: uint64 = 2ULL
+const LAYOUT_RAWS: uint64 = 3ULL
+const LAYOUT_MEMBERS: uint64 = 4ULL
+const LAYOUT_MEMBERS_AT: uint64 = 5ULL
+const MEMBER_NAME: uint64 = 0ULL
+const MEMBER_WORD: uint64 = 1ULL
+const MEMBER_OFFSET: uint64 = 2ULL
 const VARIABLE_NAME: uint64 = 0ULL
 const VARIABLE_TYPE: uint64 = 1ULL
 const VARIABLE_KIND: uint64 = 2ULL
@@ -66,6 +87,8 @@ const RANGE_AT: uint64 = 3ULL
 const RANGE_VALUE: uint64 = 4ULL
 -- The most captures a closure has.
 const CAPTURES: uint64 = 255ULL
+-- The most words of each kind a typed object has (nupp.runtime.core.storagelayout).
+const OBJECT_WORDS: uint64 = 255ULL
 -- Counts past this are no program's, and would overflow a size.
 const COUNT_BOUND: uint64 = 16777216ULL
 
@@ -97,6 +120,8 @@ local function placed(block: uint64, bytes: uint64, row: uint64): boolean
         return at < opcodes.REGISTER_CAPACITY
     elseif place == IN_CAPTURE then
         return at < CAPTURES
+    elseif place == IN_OBJECT then
+        return at < opcodes.REGISTER_CAPACITY and word(row, RANGE_VALUE) < word(block, LAYOUTS)
     elseif place == IS_CONSTANT then
         return at >= CONSTANT_NIL
             and at <= CONSTANT_STRING
@@ -165,21 +190,60 @@ local function classes(block: uint64, bytes: uint64, at: uint64, count: uint64):
     return true
 end
 
+-- Whether each layout says where it is, and has its fields among its words.
+local function layouts(block: uint64, bytes: uint64, at: uint64, count: uint64): boolean
+    local index: uint64 = 0ULL
+    while index < count do
+        local from = at + index * DEBUG_LAYOUT_WORDS * 8ULL
+        local row = block + from
+        local refs, raws = word(row, LAYOUT_REFS), word(row, LAYOUT_RAWS)
+        local members, membersAt = word(row, LAYOUT_MEMBERS), word(row, LAYOUT_MEMBERS_AT)
+        if word(row, LAYOUT_AT) ~= from
+            or not named(block, bytes, word(row, LAYOUT_NAME))
+            or refs > OBJECT_WORDS
+            or raws > OBJECT_WORDS
+            or not holds(bytes, membersAt, members, DEBUG_MEMBER_WORDS)
+        then
+            return false
+        end
+        local number: uint64 = 0ULL
+        while number < members do
+            local member = block + membersAt + number * DEBUG_MEMBER_WORDS * 8ULL
+            local held, offset = word(member, MEMBER_WORD), word(member, MEMBER_OFFSET)
+            if word(member, MEMBER_NAME) == 0ULL
+                or not named(block, bytes, word(member, MEMBER_NAME))
+                or held < WORD_VALUE
+                or held > WORD_FLOAT
+                or offset >= refs + raws
+                or (held == WORD_VALUE) ~= (offset < refs)
+            then
+                return false
+            end
+            number = number + 1ULL
+        end
+        index = index + 1ULL
+    end
+
+    return true
+end
+
 --- The bytes of the debug block at address `block`, which has `room` bytes to be
 --- in and describes `owners` functions, or 0 where it does not hold.
 export function admitted(block: uint64, room: uint64, owners: uint64): uint64
-    if room < DEBUG_HEADER_WORDS * 8ULL then
+    if room < DEBUG_BLOCK_HEADER_WORDS * 8ULL then
         return 0ULL
     end
     local bytes = word(block, BYTES)
     if bytes % 8ULL ~= 0ULL
         or bytes > room
-        or bytes < DEBUG_HEADER_WORDS * 8ULL
-        or word(block, FORMAT) ~= DEBUG_FORMAT
+        or bytes < DEBUG_BLOCK_HEADER_WORDS * 8ULL
+        or word(block, FORMAT) ~= DEBUG_BLOCK_FORMAT
         or word(block, FUNCTIONS) ~= owners
         or not holds(bytes, word(block, FUNCTIONS_AT), owners, DEBUG_FUNCTION_WORDS)
         or not holds(bytes, word(block, CLASSES_AT), word(block, CLASSES), DEBUG_CLASS_WORDS)
         or not classes(block, bytes, word(block, CLASSES_AT), word(block, CLASSES))
+        or not holds(bytes, word(block, LAYOUTS_AT), word(block, LAYOUTS), DEBUG_LAYOUT_WORDS)
+        or not layouts(block, bytes, word(block, LAYOUTS_AT), word(block, LAYOUTS))
     then
         return 0ULL
     end
@@ -347,4 +411,47 @@ end
 
 export function slot(range: uint64): uint64
     return word(range, RANGE_AT)
+end
+
+--- The layout of the object an IN_OBJECT range has its variable in: the address of a
+--- row, which says enough by itself for the functions below.
+export function layout(block: uint64, range: uint64): uint64
+    return block + word(block, LAYOUTS_AT) + word(range, RANGE_VALUE) * DEBUG_LAYOUT_WORDS * 8ULL
+end
+
+--- The string that names the record of layout `row`, as an address or 0.
+export function layoutName(row: uint64): uint64
+    return text(row - word(row, LAYOUT_AT), word(row, LAYOUT_NAME))
+end
+
+--- How many reference and raw words an object of layout `row` has.
+export function layoutRefs(row: uint64): uint64
+    return word(row, LAYOUT_REFS)
+end
+
+export function layoutRaws(row: uint64): uint64
+    return word(row, LAYOUT_RAWS)
+end
+
+--- How many fields layout `row` names.
+export function members(row: uint64): uint64
+    return word(row, LAYOUT_MEMBERS)
+end
+
+local function memberRow(row: uint64, index: uint64): uint64
+    return row - word(row, LAYOUT_AT) + word(row, LAYOUT_MEMBERS_AT) + index * DEBUG_MEMBER_WORDS * 8ULL
+end
+
+--- Field `index` of layout `row`: its name, as the address of a string, what its word
+--- is and which word of the object that is.
+export function memberName(row: uint64, index: uint64): uint64
+    return text(row - word(row, LAYOUT_AT), word(memberRow(row, index), MEMBER_NAME))
+end
+
+export function memberWord(row: uint64, index: uint64): uint64
+    return word(memberRow(row, index), MEMBER_WORD)
+end
+
+export function memberOffset(row: uint64, index: uint64): uint64
+    return word(memberRow(row, index), MEMBER_OFFSET)
 end

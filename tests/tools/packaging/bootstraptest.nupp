@@ -671,7 +671,7 @@ end
 -- selected only for the settings it was built with, in its checkout and from the store.
 function M.aCoreCompilerIsReusedOnlyWithItsSettings(): nil
     local dir, plant, cli, builds, selfBuild, runtime = sharedCheckouts()
-    const TYPED = "NUPP_CORE_TYPED=1"
+    const UNTYPED = "NUPP_CORE_TYPED=0"
 
     local function held(path: string): string
         local text = assert(readFile(dir .. "/" .. path), path) as string
@@ -685,32 +685,32 @@ function M.aCoreCompilerIsReusedOnlyWithItsSettings(): nil
 
     local ok, problem = pcall(function()
         cli("a", ("install '%s' '%s/seed.bundle'"):format(runtime, dir))
-        assert(select(2, cli("a", "current", TYPED)), "a pair installed by hand is run as it is")
+        assert(select(2, cli("a", "current", UNTYPED)), "a pair installed by hand is run as it is")
         local output, built = cli("a", "build")
         assert(built and builds() == 1, output)
         local plain = selected("a")
         assert(held("a/.nupp/core-cli/" .. plain .. "/settings") == "end", "a build says it had no settings")
 
-        assert(not select(2, cli("b", "select", TYPED)), "the store has no typed compiler to select")
+        assert(not select(2, cli("b", "select", UNTYPED)), "the store has no untyped compiler to select")
         assert(select(2, cli("b", "select")) and selected("b") == plain, "but it has the ordinary one")
-        output, built = cli("b", "run version", TYPED)
+        output, built = cli("b", "run version", UNTYPED)
         assert(built and builds() == 2, output)
-        local typed = selected("b")
-        assert(typed ~= plain, "a typed compiler is another generation")
-        assert(held("b/.nupp/core-cli/" .. typed .. "/settings") == "typed=1 end", "and says it is typed")
+        local untyped = selected("b")
+        assert(untyped ~= plain, "an untyped compiler is another generation")
+        assert(held("b/.nupp/core-cli/" .. untyped .. "/settings") == "typed=0 end", "and says it is untyped")
 
         assert(not select(2, cli("b", "current")), "it is not the ordinary compiler")
-        cli("b", "run version", TYPED .. " NUPP_CORE_AUTO_REBUILD=0")
+        cli("b", "run version", UNTYPED .. " NUPP_CORE_AUTO_REBUILD=0")
         cli("b", "run version", "NUPP_CORE_AUTO_REBUILD=0")
-        assert(selected("b") == typed, "a command told not to rebuild runs what is selected")
+        assert(selected("b") == untyped, "a command told not to rebuild runs what is selected")
         cli("b", "run version")
         assert(selected("b") == plain, "an ordinary command goes back to the ordinary compiler")
-        cli("b", "run version", TYPED)
-        assert(selected("b") == typed, "and a typed one to the typed compiler")
+        cli("b", "run version", UNTYPED)
+        assert(selected("b") == untyped, "and an untyped one to the untyped compiler")
         assert(builds() == 2, "neither builds again")
 
         for _, setting in ipairs({
-            TYPED,
+            UNTYPED,
             "NUPP_CORE_RELEASE=1",
             "NUPP_FRAME_ARRAYS=0",
             "NUPP_TASK_STACKS=0",
@@ -720,7 +720,7 @@ function M.aCoreCompilerIsReusedOnlyWithItsSettings(): nil
             assert(not select(2, cli("a", "current", setting)), setting .. " builds another compiler")
         end
         for _, setting in ipairs({
-            "NUPP_CORE_TYPED=0",
+            "NUPP_CORE_TYPED=1",
             "NUPP_CORE_RELEASE=",
             "NUPP_FRAME_ARRAYS=1",
             "NUPP_CORE_C_FLAGS=' '",
@@ -748,7 +748,7 @@ function M.aCoreCompilerIsReusedOnlyWithItsSettings(): nil
         assert(not select(2, cli("b", "select")), "a stored compiler without settings was selected")
         plant("store/sources/" .. held("store/" .. plain .. "/source"), plain .. "\n")
         assert(not select(2, cli("b", "select")), "nor by its sources alone")
-        assert(selected("b") == typed, "a refused compiler changes no selection")
+        assert(selected("b") == untyped, "a refused compiler changes no selection")
         output, built = cli("b", "run version")
         assert(built and builds() == 4, "it is built again: " .. output)
         assert(os.remove(dir .. "/b/.nupp/core-cli/" .. selected("b") .. "/settings"))

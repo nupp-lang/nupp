@@ -5,6 +5,7 @@
 -- however consistently the encoder, admission and dispatch move with it.
 local test = require("assert")
 local paths = require("tests.helpers.paths")
+local untyped = require("tests.helpers.untyped").untyped
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local corechunk = require("nupp.compiler.vm.corechunk")
 local guestlayout = require("nupp.core.guestlayout")
@@ -155,7 +156,9 @@ function M.anUntypedFunctionAdmitsOnlyTheShippedIds()
     for _, row in ipairs(SHIPPED) do
         shipped[row[3]] = true
     end
-    local chunk = assert(corechunk.compile("local a = ...\nreturn a, 7123", "ids", "=ids"))
+    local chunk = untyped(function()
+        return assert(corechunk.compile("local a = ...\nreturn a, 7123", "ids", "=ids"))
+    end)
     assert(load(chunk, "=ids", "b"))
     local at = assert(instruction(chunk, 0), "no constant to alter")
     for id = 0, 255 do

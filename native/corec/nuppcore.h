@@ -298,6 +298,31 @@ static inline void slots_writeFloat (void *frame, void *window, int64_t slot,
 #define NUPP_CARD_TABLE 32
 #define NUPP_CARD_SHIFT 9
 
+/* Where a string's length is, checked there too. */
+#define NUPP_STRING_TAGS UINT64_C(0x7fff000000000000)
+#define NUPP_STRING_OBJECT UINT64_C(0x7ffd000000000000)
+#define NUPP_STRING_INTEGER UINT64_C(0x7fff000000000000)
+#define NUPP_STRING_KIND 1
+#define NUPP_STRING_LENGTH 24
+
+/* What a loop's jump back reads to see that the runtime has nothing to do
+   there, as `goingBack` in nupp.runtime.core.stitching finds it;
+   stitchhandlers.c checks these against the runtime's. */
+#define NUPP_BACK_REMAINING 0
+#define NUPP_BACK_CANCELLED 8
+#define NUPP_BACK_STATUS 16
+#define NUPP_BACK_SERVICES 120
+#define NUPP_BACK_HEAP 56
+#define NUPP_BACK_FINALFRAME 672
+#define NUPP_BACK_STITCHED 880
+#define NUPP_BACK_BREAKPOINTS 936
+#define NUPP_BACK_PROFILING 1000
+#define NUPP_BACK_PENDING 392
+#define NUPP_BACK_PENDINGHEAD 400
+#define NUPP_BACK_COUNT 8
+#define NUPP_BACK_FUNCTION 24
+#define NUPP_BACK_UNLIMITED UINT64_MAX
+
 /* The next instruction's handler, through the context's dispatch table. */
 #define NUPP_DISPATCH_TABLE 40
 #define NUPP_DISPATCH(pc, regs, ints, floats, ctx, frame)                      \

@@ -1,0 +1,9 @@
+-- Writes the builders the random pass check needs (`passbuilders.nupp`) to the file
+-- named.
+local builders = require("tests.compiler.checks.passbuilders")
+
+local arguments: any = (_G as any).arg
+local path = assert(arguments[1], "passprepare.nupp takes the file to write") as string
+local file = assert(io.open(path, "wb"))
+file:write(builders.compiled())
+file:close()

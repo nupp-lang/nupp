@@ -18,11 +18,13 @@ const strings = require("nupp.runtime.core.corestrings")
 const exactintegerlibrary = require("nupp.runtime.core.exactintegerlibrary")
 const guesterrors = require("nupp.runtime.core.guesterrors")
 const guestnumbers = require("nupp.runtime.core.guestnumbers")
+const gueststorage = require("nupp.runtime.core.gueststorage")
 const gueststrings = require("nupp.runtime.core.gueststrings")
 const librarycalls = require("nupp.runtime.core.librarycalls")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const access = require("nupp.runtime.core.frameaccess")
 const catalog = require("nupp.runtime.core.guestcatalog")
+const storagelibrary = require("nupp.runtime.core.storagelibrary")
 const context = require("nupp.runtime.core.context")
 const frames = require("nupp.runtime.core.frames")
 const guestarith = require("nupp.runtime.core.guestarith")
@@ -207,6 +209,8 @@ local function direct(ctx: voidptr, id: uint64, a: uint64, b: uint64, c: uint64)
         return ints.isInteger(a) and (id == bitlibrary.BNOT or ints.isInteger(b))
     elseif id == librarycalls.STRING_BYTE or id == librarycalls.STRING_SUB then
         return strings.header(a) ~= 0ULL and position(b) and position(c)
+    elseif id == storagelibrary.STORAGE_LOAD then
+        return gueststorage.loadable(a, b, c)
     elseif id == librarycalls.LANDED then
         local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
 
@@ -249,6 +253,8 @@ export function library(ctx: voidptr, frame: voidptr, pc: voidptr, regs: voidptr
         answer = gueststrings.bytes(ctx, a, b, c, guestscope.RESULTS_ONE)
     elseif id == librarycalls.STRING_SUB then
         answer = gueststrings.sub(ctx, a, b, c)
+    elseif id == storagelibrary.STORAGE_LOAD then
+        answer = gueststorage.loadat(ctx, a, b, c)
     elseif id == librarycalls.TYPE then
         answer = guesterrors.typeName(ctx, a)
     end

@@ -38,7 +38,7 @@ FORMAT=nupp-core-cli-1
 LOCK="$CLI/build.lock"
 # What a core compiler is built from, beside the compiler that builds it.
 SOURCES='src templates nupp.lua package.nupp vm native/corebridge native/corec native/httpcurl native/crc native/markdown
-scripts/core-cli scripts/core-self-build scripts/order-core-facts.lua scripts/available-memory
+scripts/core-cli scripts/core-self-build scripts/core-runtime-store scripts/shared-cache scripts/available-memory
 scripts/core-owned
 scripts/core-bridge scripts/core-bridge-builtins scripts/core-bridge-windows.sh
 scripts/core-http-windows-sdk.sh scripts/core-http-linux-sdk.sh scripts/native-libraries
@@ -80,7 +80,8 @@ STORE_KEEP=8
 build_settings() (
     set -f
     is() { if [ "$2" = "$3" ]; then printf '%s=%s ' "$1" "$3"; fi; }
-    is typed "${NUPP_CORE_TYPED:-}" 1
+    # A release is typed whatever NUPP_CORE_TYPED says.
+    [ "${NUPP_CORE_RELEASE:-}" = 1 ] || is typed "${NUPP_CORE_TYPED:-}" 0
     is release "${NUPP_CORE_RELEASE:-}" 1
     is frame-arrays "${NUPP_FRAME_ARRAYS:-}" 0
     is task-stacks "${NUPP_TASK_STACKS:-}" 0

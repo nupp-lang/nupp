@@ -20,6 +20,7 @@ const specialize = require("nupp.core.stencils.specialize")
 const variants = require("nupp.core.stencils.variants")
 const opcodes = require("nupp.core.bytecode.opcodes")
 const tables = require("nupp.core.stencils.tables")
+const values = require("nupp.runtime.vm.values")
 local declarations = require("nupp.build.declarations")
 local fs = require("nupp.compiler.fs")
 local handlers = require("nupp.compiler.pe.handlers")
@@ -156,10 +157,51 @@ local function mark(): Source
     )
 end
 
+-- The number of the failure path of a stencil that has the runtime do its instruction
+-- only at times.
+const CALL: integer = 1
+
+-- The stencil of `opcode` whose C is what `body` answers, given the function that has
+-- the runtime do the instruction.
+local function mostly(opcode: any, body: function(call: string): string): Source
+    local name = opcode.constant .. "__0"
+    local call = name .. "_cold" .. tostring(CALL)
+    local made = written(opcode, true, body(call))
+    made.stencil.graph = {blocks = {{id = CALL}}}
+    made.stencil.cold = {[CALL] = true}
+    made.text = "NUPP_STENCIL_COLD "
+        .. call
+        .. " (NUPP_STENCIL_PARAMS) {\n  NUPP_STENCIL_HAVE(nuppstitchstep);\n}\n\n"
+        .. (
+            made.text as string
+        )
+
+    return made
+end
+
+-- Jumps back in a loop when `taken`, a condition in C, or always without one, and goes
+-- on otherwise.
+local function back(opcode: any, taken: string?): Source
+    return mostly(opcode, function(call: string): string
+        local body = "  NUPP_STENCIL_BACK(" .. call .. ");\n"
+        if taken == nil then
+            return body
+        end
+
+        return "  uint64_t tested = NUPP_SLOT_WORD(NUPP_HOLE_SLOT_V_A, 0);\n\n" .. "  if (!(" .. (
+            taken as string
+        ) .. ")) {\n" .. "    NUPP_MUSTTAIL return NUPP_HOLE_NEXT(NUPP_STENCIL_ARGS);\n" .. "  }\n\n" .. body
+    end)
+end
+
+-- Whether what a jump tests is false, in C.
+local FALSE_TEST = "tested == " .. tostring(values.NIL) .. " || tested == " .. tostring(values.FALSE)
+
 --- Every stencil of `from` (`runtime`), in opcode order, each opcode's
 --- generic one first, then the one that leaves, the one that has the
 --- interpreter run an instruction, the one that marks, the one that loads a
---- constant and the one that makes a library call.
+--- constant, the one that makes a library call, the one that reads a length and those
+--- that jump back in a loop.
 --- @raises string at the position of a handler a stencil cannot be made of
 export function sources(from: any): {Source}
     local out: {Source} = {}
@@ -186,6 +228,12 @@ export function sources(from: any): {Source}
     out[#out + 1] = mark()
     out[#out + 1] = have(variants.CONSTANT, "nuppstitchconstant")
     out[#out + 1] = have(variants.LIBRARY, "nuppstitchlibrary")
+    out[#out + 1] = mostly(variants.LENGTH, function(call: string): string
+        return "  NUPP_STENCIL_LENGTH(" .. call .. ");\n"
+    end)
+    out[#out + 1] = back(variants.BACK)
+    out[#out + 1] = back(variants.BACK_IF, "!(" .. FALSE_TEST .. ")")
+    out[#out + 1] = back(variants.BACK_IF_NOT, FALSE_TEST)
 
     return out
 end

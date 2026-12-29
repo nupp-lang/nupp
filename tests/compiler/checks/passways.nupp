@@ -300,7 +300,7 @@ local function run(g: Graph, program: Program, resumes: boolean, memory: {intege
                     )
                 end
                 local counter = COUNTERS + (g.positions[id] as integer) % 2 * WORD
-                graphs.writeMemory(memory, counter, WORD, graphs.readMemory(memory, counter, WORD) + 1)
+                graphs.writeMemory(memory, counter, WORD, graphs.add(graphs.readMemory(memory, counter, WORD), 1))
                 record(arguments, true)
 
                 return "a guard fails"
@@ -311,7 +311,7 @@ local function run(g: Graph, program: Program, resumes: boolean, memory: {intege
 
                     return "a call fails"
                 end
-                values[g.results[id]] = operand(2) + 1
+                values[g.results[id]] = graphs.add(operand(2), 1)
             elseif name == "CodeAddress" then
                 values[g.results[id]] = CODE + (flat.argument(g, id, 1) as integer)
             elseif name ~= "Guard" then
@@ -387,7 +387,7 @@ local function runLowered(label: string, f: any, memory: {integer}): nil
             return oracle.OK, 0, 0
         end
 
-        return oracle.OK, passed[1] + 1, 0
+        return oracle.OK, graphs.add(passed[1], 1), 0
     end
 
     local hooks = oracle.Hooks()

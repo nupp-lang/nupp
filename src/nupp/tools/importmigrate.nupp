@@ -41,10 +41,12 @@ local function parentOf(path: string): string?
 end
 
 -- The literal path `node` requires, and whether it calls the global `require` at
--- all: a call with no path chooses one while running.
+-- all: a call with no path chooses one while running. A call the checker put in, as
+-- around a snapshot policy, is not in the source.
 local function required(node: any): (string?, boolean)
     if node == nil
         or node.kind ~= "call"
+        or node.inserted
         or node.obj.kind ~= "name"
         or node.obj.token.text ~= "require"
         or node.obj.token.missing
@@ -238,12 +240,23 @@ export function plan(source: string, path: string, env: any): (migrate.Plan?, st
     -- The binding the first name of a type such as `sh.Point` stands for.
     local qualifiers: {[any]: any} = {}
 
+    -- What the statements that go call their modules and types.
+    local boundNames: {[string]: boolean} = {}
+    for _, binding in ipairs(bindings) do
+        boundNames[binding.token.text] = true
+    end
+
     local function globals(node: any): nil
         if type(node) ~= "table" or cst.isToken(node) then
             return
         end
         if node.kind == "tname" and node.qualifierDefinition ~= nil then
             qualifiers[cst.firstToken(node)] = node.qualifierDefinition
+        end
+        -- `io.File` reads the `io` every file has, though no expression names it.
+        if node.kind == "tname" and node[2] ~= nil and cst.isToken(node[2]) and node[2].text == "." then
+            local first = (cst.firstToken(node) as Token).text
+            taken[first] = taken[first] or not boundNames[first]
         end
         if node.kind == "name" and node.token and not node.token.missing and not ours[node.token.definition] then
             taken[node.token.text] = taken[node.token.text] or node.token.text ~= "require"

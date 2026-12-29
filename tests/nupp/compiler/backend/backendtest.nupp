@@ -8,6 +8,7 @@ const family = require("nupp.compiler.backend.family")
 const graph = require("nupp.compiler.vm.graph")
 const ir = require("nupp.compiler.backend.ir")
 const sink = require("nupp.compiler.backend.nativegraph")
+const transport = require("nupp.core.transportbundle")
 
 const CALLEE = "nupp.runtime.core.guestops.charge"
 const DISPATCH_OFFSET = 64
@@ -61,6 +62,13 @@ local function lowers(backend: Backend, triple: string): nil
         assert(word >= 0 and word <= 0xffffffff, name .. ": placed code is words")
     end
     assert(not pcall(backend.write.place, code, CODE_AT, {}), name .. ": an unbound callee is refused")
+
+    if code.bytes == nil then
+        code.bytes = transport.wordBytes(code.words as {integer})
+    end
+    local joined = backend.write.join(code, CODE_AT, {[CALLEE] = NEAR})
+    assert(joined == transport.wordBytes(near), name .. ": bytes are placed as words are")
+    assert(not pcall(backend.write.join, code, CODE_AT, {}), name .. ": an unbound callee is refused")
 end
 
 export function eachBackendLowersAGraph(): string

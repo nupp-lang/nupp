@@ -18,6 +18,11 @@ local localrecord = require("nupp.compiler.vm.localrecord")
 local recordscalars = require("nupp.compiler.vm.recordscalars")
 local M = {}
 
+-- `input` derived for today's interpreter, whose instructions this suite reads.
+local function derived(input, version)
+    return executable.fromChecked(input, version, nil, false)
+end
+
 local function checked(text, profile)
     local path, name = "=core_executable.nupp", "core_executable"
     local parsed = parser.parse(text, path)
@@ -68,7 +73,7 @@ end
 
 local function emittedRecords(input)
     local owner = program.select(input.catalog, "core_executable", "compute")
-    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local output = derived(input, 8).functions[owner.id + 1]
     local allocations = 0
     for _, instruction in ipairs(output.instructions) do
         if instruction[1] == "NewTable" then
@@ -109,7 +114,7 @@ function M.reservesFrameArraySlotsForAProvenDynamicRead()
 
     local snapshot = target.capture()
     input.catalog.runtimeTarget = snapshot
-    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local output = derived(input, 8).functions[owner.id + 1]
     local read, allocation = nil, false
     for _, instruction in ipairs(output.instructions) do
         if instruction[1] == "FrameGet" then
@@ -146,7 +151,7 @@ function M.derivationUsesTheTargetsCapturedFacts()
         assert(fs.writeFile(path, after))
 
         local function emitsFrameRead()
-            local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+            local output = derived(input, 8).functions[owner.id + 1]
             for _, instruction in ipairs(output.instructions) do
                 if instruction[1] == "FrameGet" then
                     return true
@@ -177,7 +182,7 @@ return compute(1, function(_: {any}): nil end)
         route.profile()
     )
     local owner = program.select(input.catalog, "core_executable", "compute")
-    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local output = derived(input, 8).functions[owner.id + 1]
     local allocations = 0
     for _, instruction in ipairs(output.instructions) do
         assert(instruction[1] ~= "FrameGet")
@@ -225,7 +230,7 @@ return compute(1, 17, 31)
         route.profile()
     )
     local owner = program.select(input.catalog, "core_executable", "compute")
-    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local output = derived(input, 8).functions[owner.id + 1]
     local counts, reserve, read = {}, nil, nil
     for _, instruction in ipairs(output.instructions) do
         counts[instruction[1]] = (counts[instruction[1]] or 0) + 1
@@ -273,7 +278,7 @@ return compute(1, 17, function(_: {any}): nil end), kept(1, 17)
         ):format(table.concat(elements, ", "), table.concat(elements, ", ")),
         route.profile()
     )
-    local functions = executable.fromChecked(input, 8).functions
+    local functions = derived(input, 8).functions
 
     local function counts(name)
         local owner = program.select(input.catalog, "core_executable", name)
@@ -904,7 +909,7 @@ end
 function M.completeBooleanAndNilInitializersRetainActualClosureAndCall()
     for _, fixture in ipairs({{"boolean", "true"}, {"nil", "nil"}}) do
         local input = identity(fixture[1], fixture[2])
-        local output = executable.fromChecked(input)
+        local output = derived(input)
         executable.validate(output)
         test.eq(#output.functions, #input.catalog.owners)
         test.eq(output.frameDepth, 2)
@@ -933,7 +938,7 @@ function M.completeBooleanAndNilInitializersRetainActualClosureAndCall()
 end
 
 function M.discardedResultsStillReserveOneSlotAndPreserveCalls()
-    local output = executable.fromChecked(
+    local output = derived(
         checked(
             [[
 local function identity(value: boolean): boolean return value end
@@ -953,7 +958,7 @@ return identity(true)
 end
 
 function M.liveThroughValuesStayOutsideCallWindow()
-    local output = executable.fromChecked(
+    local output = derived(
         checked(
             [[
 local function identity(value: boolean): boolean return value end
@@ -1016,7 +1021,7 @@ return make
 ]]
     )
     local owner = program.select(input.catalog, "core_executable", "make")
-    local output = executable.fromChecked(input, 8).functions[owner.id + 1]
+    local output = derived(input, 8).functions[owner.id + 1]
     local found = {}
     for pc, instruction in ipairs(output.instructions) do
         if instruction[1] == "NewClosure" then
@@ -1040,7 +1045,7 @@ end
 function M.absentReturnsRefuseIncludingUnusedCatalogOwners()
     refuses(
         function()
-            executable.fromChecked(checked("local function unused(): nil return end\nreturn true"))
+            derived(checked("local function unused(): nil return end\nreturn true"))
         end,
         "return values"
     )
@@ -1053,7 +1058,7 @@ function M.flaggedArgumentCountsAndPhysicalOverflowRefuse()
     end
     refuses(
         function()
-            executable.fromChecked(
+            derived(
                 checked(
                     "local function many(" .. table.concat(
                         params,
@@ -1079,7 +1084,7 @@ function M.flaggedArgumentCountsAndPhysicalOverflowRefuse()
     end
     refuses(
         function()
-            executable.fromChecked(
+            derived(
                 checked(
                     "local function wide(" .. table.concat(
                         wide,
@@ -1159,7 +1164,7 @@ function M.protectedCallsEncodeTheirOptionalSpreadRegister()
 end
 
 function M.copiedOrMutatedExecutableDoesNotRetainCheckedBinding()
-    local output = executable.fromChecked(identity("boolean", "true"))
+    local output = derived(identity("boolean", "true"))
     local fake = {}
     for key, value in pairs(output) do
         fake[key] = value
@@ -1217,7 +1222,7 @@ function M.loopCarriedValuesKeepTheirSlots()
         {{name = "core_executable", path = "=core_executable.nupp", parsed = parsed, diagnostics = diagnostics}},
         "core_executable"
     )
-    local output = executable.fromChecked(program.compile(p, route.profile()), 8)
+    local output = derived(program.compile(p, route.profile()), 8)
     executable.validate(output)
     local loops = 0
     for _, fn in ipairs(output.functions) do

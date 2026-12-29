@@ -44,11 +44,12 @@ const frameclosures = require("nupp.compiler.vm.frameclosures")
 const placement = require("nupp.compiler.placement")
 const slotassignment = require("nupp.compiler.vm.slotassignment")
 
---- An object the typed interpreter builds: its record's declaration key, the text
---- that names its fields and where each is (`describe`), the `NEW` opcode and class
---- that place it, and its reference and raw word counts. A parameter's class is
+--- An object the typed interpreter builds: its record's name and declaration key, the
+--- text that names its fields and where each is (`describe`), the `NEW` opcode and
+--- class that place it, and its reference and raw word counts. A parameter's class is
 --- `param`, and nothing builds it.
 export record Object
+    name: string
     type: string
     fields: string
     opcode: string
@@ -265,6 +266,7 @@ export function layout(made: constructionsites.Construction): Object?
     end
 
     return Object(
+        name = made.name,
         type = made.key,
         fields = describe(made.key, offsets, words),
         opcode = proof.opcode as string,
@@ -820,6 +822,7 @@ end
 -- An object laid out as `like`, of class `class`.
 local function another(like: Object, class: string): Object
     return Object(
+        name = like.name,
         type = like.type,
         fields = like.fields,
         opcode = like.opcode,

@@ -1,0 +1,282 @@
+-- scripts/core-runtime-store, which keeps the runtime half of a self-build for the next
+-- one: what names a kept runtime, that a damaged one is not used, and that
+-- scripts/core-self-build builds a runtime only when there is none to take.
+local loader: any = require
+local test: any = loader("assert")
+local fs: any = loader("nupp.compiler.fs")
+local process: any = loader("nupp.compiler.process")
+local scratchdir: any = loader("tests.helpers.scratchdir")
+local windows: any = package.config:sub(1, 1) == "\\"
+
+const ROOT = (loader("tests.helpers.paths").absoluteTests as string) .. "/.."
+const SCRIPTS = {"core-runtime-store", "core-self-build", "shared-cache", "host-machine"}
+const EXECUTABLE_MODE = 493
+
+local M = {}
+
+local function read(path: string): string?
+    return fs.readFile(path) as string?
+end
+
+local function write(path: string, text: string): nil
+    assert(fs.mkdir(fs.dirname(path)))
+    assert(fs.writeFile(path, text))
+end
+
+-- A core that emits a runtime, a compiler and the facts, and logs what it is asked for.
+const CORE = [[#!/bin/sh
+case "$1" in --catalog-runtime) exit 0 ;; esac
+case "$4" in
+    __core-prelude-bindings) exit 0 ;;
+    __core-facts) cp "$5" "$6" ;;
+    __core-c)
+        echo runtime >> "$NUPP_COMPILER_ROOT/build/asked"
+        cat "$NUPP_COMPILER_ROOT/src/nupp/runtime/a.nupp" > "$5/generated.c"
+        if [ -f "$NUPP_COMPILER_ROOT/build/edit" ]; then
+            echo edited > "$NUPP_COMPILER_ROOT/src/nupp/runtime/a.nupp"
+        fi
+        echo facts > "$NUPP_CORE_RUNTIME_FACTS"
+        ;;
+    __core-compiler)
+        echo compiler >> "$NUPP_COMPILER_ROOT/build/asked"
+        while [ ! -f "$NUPP_CORE_RUNTIME_DONE" ]; do sleep 0.05; done
+        test -s "$NUPP_CORE_RUNTIME_FACTS" || exit 1
+        cat "$NUPP_COMPILER_ROOT/src/nupp/compiler/a.nupp" > "$5/compiler.bundle"
+        ;;
+esac
+]]
+
+-- A bridge that runs as the core does and holds the sources it was linked from.
+const BRIDGE = [[
+set -eu
+mkdir -p "$NUPP_CORE_BRIDGE_DIR/lib"
+cp "$NUPP_CORE_RUNTIME" "$NUPP_CORE_BRIDGE_DIR/nupp-core"
+sed 's/^/# /' "${1#--c-runtime=}/generated.c" >> "$NUPP_CORE_BRIDGE_DIR/nupp-core"
+echo library > "$NUPP_CORE_BRIDGE_DIR/lib/libone.1"
+ln -s libone.1 "$NUPP_CORE_BRIDGE_DIR/lib/libone"
+printf '%s\n' "$NUPP_CORE_BRIDGE_DIR"
+]]
+
+-- A checkout with a source of each kind, its store beside it, and what runs a script
+-- there.
+local function checkout(): (string, any)
+    local dir: string = scratchdir.make()
+    for _, name in ipairs(SCRIPTS) do
+        write(dir .. "/checkout/scripts/" .. name, assert(read(ROOT .. "/scripts/" .. name)))
+    end
+    write(dir .. "/checkout/scripts/available-memory", "echo 16384\n")
+    write(dir .. "/checkout/scripts/core-bridge", BRIDGE)
+    for _, path in ipairs({
+        "src/nupp/runtime/a.nupp",
+        "src/nupp/compiler/a.nupp",
+        "src/nupp/compiler/project/builtins.nupp",
+        "src/nupp/core/a.nupp",
+        "src/nupp/tools/a.nupp",
+        "src/nupp/cli/a.nupp",
+        "src/bytes/a.nupp",
+        "vm/prelude/a.nupp",
+        "native/a.c",
+        "nupp.lua",
+        "package.nupp"
+    }) do
+        write(dir .. "/checkout/" .. path, "one\n")
+    end
+    write(dir .. "/checkout/.gitignore", "/build\n")
+    write(dir .. "/checkout/build/asked", "")
+    write(dir .. "/runtime", CORE)
+    assert(loader("nupp.runtime.filesystem").chmod(dir .. "/runtime", EXECUTABLE_MODE))
+    write(dir .. "/compiler.bundle", "NUPPCORE one")
+    local made = process.capture({"git", "init", "-q"}, {cwd = dir .. "/checkout"})
+    assert(made == 0, "no repository")
+
+    return dir, function(arguments: {string}, settings: {string}?): (integer, string)
+        local command = {"env", "NUPP_CACHE_HOME=" .. dir .. "/cache", "NUPP_CC=sh"}
+        for _, setting in ipairs(settings or {}) do
+            command[#command + 1] = setting
+        end
+        command[#command + 1] = "sh"
+        for _, argument in ipairs(arguments) do
+            command[#command + 1] = argument
+        end
+        local status, output = process.capture(command, {cwd = dir .. "/checkout"})
+
+        return status as integer, output as string
+    end
+end
+
+function M.aRuntimeIsNamedByWhatItIsMadeFrom(): nil
+    if windows then
+        return
+    end
+    local dir, run = checkout()
+
+    local function key(settings: {string}?): string
+        local status, output = run(
+            {"scripts/core-runtime-store", "key", dir .. "/runtime", dir .. "/compiler.bundle"},
+            settings
+        )
+        assert(status == 0, output)
+
+        return assert(output:match("(%x+)\n$")) as string
+    end
+
+    local ok, problem = pcall(function(): nil
+        local first = key()
+        test.eq(#first, 64)
+        test.eq(key(), first, "the same inputs name the same runtime")
+        for _, path in ipairs({"src/nupp/compiler/a", "src/nupp/core/a", "src/nupp/tools/a", "src/nupp/cli/a"}) do
+            write(dir .. "/checkout/" .. path .. ".nupp", "two\n")
+            test.eq(key(), first, path .. " is no part of a runtime")
+        end
+        for _, path in ipairs({
+            "src/nupp/runtime/a.nupp",
+            "src/nupp/runtime/new.nupp",
+            "src/nupp/compiler/project/builtins.nupp",
+            "src/bytes/a.nupp",
+            "vm/prelude/a.nupp",
+            "native/a.c",
+            "package.nupp",
+            "scripts/core-bridge"
+        }) do
+            local before = read(dir .. "/checkout/" .. path)
+            write(dir .. "/checkout/" .. path, "two\n")
+            test.ne(key(), first, path .. " is part of a runtime")
+            if before == nil then
+                os.remove(dir .. "/checkout/" .. path)
+            else
+                write(dir .. "/checkout/" .. path, before as string)
+            end
+            test.eq(key(), first, path .. " as it was")
+        end
+        for _, setting in ipairs({
+            "NUPP_CORE_TYPED=1",
+            "NUPP_CORE_C_FLAGS=-O1",
+            "NUPP_CORE_OWNED=1",
+            "NUPP_A_SETTING_ADDED_LATER=1",
+            "CFLAGS=-O1"
+        }) do
+            test.ne(key({setting}), first, setting .. " may change a runtime")
+        end
+        for _, setting in ipairs({"NUPP_NATIVE_JOBS=7", "NUPP_CORE_BUILD_JOBS=3", "NUPP_CORE_AUTO_REBUILD=0"}) do
+            test.eq(key({setting}), first, setting .. " changes no runtime")
+        end
+        write(dir .. "/compiler.bundle", "NUPPCORE two")
+        test.ne(key(), first, "another builder makes another runtime")
+        for _, setting in ipairs({"NUPP_CORE_RUNTIME_STORE=0", "NUPP_CORE_NATIVE_CODE=/a.c"}) do
+            local status = run({"scripts/core-runtime-store", "key", dir .. "/runtime", dir .. "/compiler.bundle"}, {
+                setting
+            })
+            test.ne(status, 0, setting .. " keeps nothing")
+        end
+    end)
+    scratchdir.remove(dir)
+    assert(ok, problem)
+end
+
+function M.aSelfBuildTakesAKeptRuntime(): nil
+    if windows then
+        return
+    end
+    local dir, run = checkout()
+
+    local function build(name: string, settings: {string}?): string
+        write(dir .. "/checkout/build/asked", "")
+        local status, output = run(
+            {"scripts/core-self-build", "core", dir .. "/runtime", dir .. "/compiler.bundle", dir .. "/" .. name},
+            settings
+        )
+        assert(status == 0, output)
+        local asked: {string} = {}
+        for line in (assert(read(dir .. "/checkout/build/asked")) as string):gmatch("[^\n]+") do
+            asked[#asked + 1] = line
+        end
+        table.sort(asked)
+
+        return table.concat(asked, " ")
+    end
+
+    local function same(a: string, b: string): boolean
+        return process.capture({"diff", "-r", dir .. "/" .. a, dir .. "/" .. b}) == 0
+    end
+
+    local ok, problem = pcall(function(): nil
+        test.eq(build("first"), "compiler runtime")
+        test.eq(build("second"), "compiler", "the runtime was kept")
+        assert(same("first", "second"), "a build that takes it writes the same files")
+        write(dir .. "/checkout/src/nupp/compiler/a.nupp", "two\n")
+        test.eq(build("edited"), "compiler", "an edit to the compiler takes it too")
+        test.eq(read(dir .. "/edited/compiler.bundle"), "two\n")
+        test.eq(read(dir .. "/edited/runtime"), read(dir .. "/first/runtime"))
+        test.eq(build("asked", {"NUPP_CORE_RUNTIME_STORE=0"}), "compiler runtime", "none is taken when told not to")
+
+        -- One cut short is a miss, and is replaced.
+        local kept = assert(fs.listFiles(dir .. "/cache/runtimes")[1]) as string
+        local bytes = assert(read(kept)) as string
+        write(kept, bytes:sub(1, #bytes // 2))
+        test.eq(build("damaged"), "compiler runtime")
+        assert(same("edited", "damaged"))
+        -- So is one whose bytes changed.
+        bytes = assert(read(kept)) as string
+        local changed, count = bytes:gsub("# one", "# two")
+        assert(count > 0, "the runtime is in the kept file")
+        write(kept, changed)
+        test.eq(build("changed"), "compiler runtime")
+        assert(same("edited", "changed"))
+
+        -- A source edited while its runtime is built names no runtime.
+        write(dir .. "/checkout/src/nupp/runtime/a.nupp", "three\n")
+        write(dir .. "/checkout/build/edit", "")
+        test.eq(build("raced"), "compiler runtime")
+        os.remove(dir .. "/checkout/build/edit")
+        write(dir .. "/checkout/src/nupp/runtime/a.nupp", "three\n")
+        test.eq(build("after"), "compiler runtime", "what the edit raced with was not kept")
+    end)
+    scratchdir.remove(dir)
+    assert(ok, problem)
+end
+
+-- What the store leaves out of a runtime's name, no runtime module may require.
+function M.noRuntimeModuleRequiresACompilerOne(): nil
+    local queue: {string} = {}
+    local seen: {[string]: boolean} = {}
+
+    local function visit(path: string, by: string): nil
+        assert(
+            not path:match("^src/nupp/compiler/")
+            and not path:match("^src/nupp/core/")
+            and not path:match("^src/nupp/tools/")
+            and not path:match("^src/nupp/cli/"),
+            path .. ", which " .. by .. " requires, is not in the key of scripts/core-runtime-store"
+        )
+        if not seen[path] then
+            seen[path] = true
+            queue[#queue + 1] = path
+        end
+    end
+
+    for _, directory in ipairs({"core", "vm", "typed"}) do
+        local base = ROOT .. "/src/nupp/runtime/" .. directory
+        for _, path in ipairs(fs.listFiles(base)) do
+            local relative = (path as string):match("/(src/nupp/runtime/.*%.nupp)$")
+            if relative ~= nil then
+                visit(relative as string, "the runtime")
+            end
+        end
+    end
+    assert(#queue > 0, "no runtime module found")
+    local at: integer = 1
+    while at <= #queue do
+        local text = assert(read(ROOT .. "/" .. queue[at])) as string
+        for name in text:gmatch("require%(\"([%w_%.]+)\"%)") do
+            local relative = "src/" .. (name:gsub("%.", "/"))
+            for _, suffix in ipairs({".nupp", "/init.nupp"}) do
+                if fs.exists(ROOT .. "/" .. relative .. suffix) then
+                    visit(relative .. suffix, queue[at])
+                end
+            end
+        end
+        at += 1
+    end
+end
+
+return M
