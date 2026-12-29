@@ -10,183 +10,18 @@ local operations = require("nupp.core.ir.operations")
 local scalars = require("nupp.core.ir.scalars")
 local units = require("nupp.core.ir.unit")
 local verify = require("nupp.core.ir.verify")
+local reader = require("nupp.core.ir.reader")
 local wire = require("nupp.core.ir.wire")
 
-const FIRST_BYTES = 16
+const refuse, number, count, among = reader.refuse, reader.number, reader.count, reader.among
+const text, typeNumber, word = reader.text, reader.typeNumber, reader.word
+
+local type Reader = reader.Reader
+
 const SIGNED: integer = 0x80000000
 
 -- How deep a list of constants can hold others.
 const NESTED = 4
-
-local record Reader
-    bytes: string
-
-    -- The next byte, and the last one of the section.
-    at: integer
-    last: integer
-
-    -- What is being read, for an error.
-    what: string
-    strings: {string}
-    signatures: {graphs.Signature}
-    typeCount: integer
-end
-
-local function refuse(r: Reader, why: string): never
-    error(("typed IR unit: %s %s"):format(r.what, why), 0)
-end
-
-local function number(r: Reader): integer
-    local at = r.at
-    if at + wire.NUMBER_BYTES - 1 > r.last then
-        refuse(r, "is cut short")
-    end
-    r.at = at + wire.NUMBER_BYTES
-    local a: integer, b: integer = r.bytes:byte(at, at + 1)
-    local c: integer, d: integer = r.bytes:byte(at + 2, at + 3)
-
-    return a | b << 8 | c << 16 | d << 24
-end
-
--- A count of things that have at least `size` numbers each.
-local function count(r: Reader, size: integer): integer
-    local value = number(r)
-    if value > (r.last - r.at + 1) // (size * wire.NUMBER_BYTES) then
-        refuse(r, ("counts %d things and has no room for them"):format(value))
-    end
-
-    return value
-end
-
--- A number from `low` to `high`.
-local function among(r: Reader, low: integer, high: integer, name: string): integer
-    local value = number(r)
-    if value < low or value > high then
-        refuse(r, ("has %s %d, which there isn't"):format(name, value))
-    end
-
-    return value
-end
-
-local function text(r: Reader): string
-    return r.strings[among(r, 1, #r.strings, "string")]
-end
-
-local function typeNumber(r: Reader): integer
-    return among(r, 1, r.typeCount, "type")
-end
-
-local function word(r: Reader): integer
-    local low = number(r)
-
-    return low | number(r) << 32
-end
-
-local function strings(r: Reader): nil
-    local total = count(r, 1)
-    local lengths: {integer} = {}
-    for index = 1, total do
-        lengths[index] = number(r)
-    end
-    for index, length in ipairs(lengths) do
-        if length > r.last - r.at + 1 then
-            refuse(r, "are cut short")
-        end
-        r.strings[index] = r.bytes:sub(r.at, r.at + length - 1)
-        r.at += length
-    end
-end
-
-const HOLDINGS: {[string]: boolean} = {plain = true, own = true, inner = true, weak = true}
-
-local function holding(r: Reader): graphs.Holding
-    local value = text(r)
-    if not HOLDINGS[value] then
-        refuse(r, "holds a value as " .. value)
-    end
-
-    return value as graphs.Holding
-end
-
--- How many types each kind is made of. The kinds that aren't here are made of none.
-const MADE_OF: {[string]: integer} = {optional = 1, vector = 1, list = 1, map = 2, set = 1, cell = 1, place = 1}
-
-const KINDS: {[string]: boolean} = {}
-for kind in (
-    "i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 bool string any pack error region table bytes "
-    .. "coroutine ptr mask nil optional vector list map set cell place function record struct interface"
-):gmatch("%S+") do
-    KINDS[kind as string] = true
-end
-
-local function typeRow(r: Reader, index: integer): graphs.Type
-    local kind, name, lanes, holds = text(r), text(r), number(r), holding(r)
-    if not KINDS[kind] then
-        refuse(r, "has a type of the kind " .. kind)
-    elseif lanes > 0 and kind ~= "vector" and kind ~= "mask" or lanes == 0 and kind == "vector" or lanes > 64 then
-        refuse(r, ("has a %s of %d lanes"):format(kind, lanes))
-    end
-    local of: {integer} = {}
-    for each = 1, count(r, 1) do
-        -- Only what is ahead of it, so that none is made of itself.
-        of[each] = among(r, 1, index - 1, "type")
-    end
-    if kind ~= "function" and kind ~= "record" and kind ~= "struct" and #of ~= (MADE_OF[kind] or 0) then
-        refuse(r, ("has a %s made of %d types"):format(kind, #of))
-    end
-    local fields: {graphs.Field} = {}
-    local seen: {[integer]: boolean} = {}
-    for each = 1, count(r, 4) do
-        local field: graphs.Field = {id = number(r), name = text(r), type = typeNumber(r), holds = holding(r)}
-        if field.id == graphs.AT or seen[field.id] then
-            refuse(r, ("has a type with field %d twice"):format(field.id))
-        end
-        seen[field.id], fields[each] = true, field
-    end
-    if #fields > 0 and kind ~= "record" and kind ~= "struct" then
-        refuse(r, ("has a %s with fields"):format(kind))
-    end
-
-    return {kind = kind, name = name, lanes = lanes, holds = holds, of = of, fields = fields}
-end
-
--- Refuses a struct that holds itself, which would have no size.
-local function sized(r: Reader, all: graphs.Types): nil
-    -- 1 for one being looked at, and 2 for one that is known to end.
-    local state: {[integer]: integer} = {}
-
-    local function visit(index: integer): nil
-        if state[index] == 2 then
-            return nil
-        elseif state[index] == 1 then
-            refuse(r, ("have %s, which holds itself"):format(all.rows[index].name))
-        end
-        state[index] = 1
-        local row = all.rows[index]
-        if row.kind == "struct" then
-            for _, field in ipairs(row.fields) do
-                visit(field.type)
-            end
-        elseif row.kind == "optional" then
-            visit(row.of[1])
-        end
-        state[index] = 2
-    end
-
-    for index = 1, #all.rows do
-        visit(index)
-    end
-end
-
-local function types(r: Reader, all: graphs.Types): nil
-    r.typeCount = count(r, 6)
-    for index = 1, r.typeCount do
-        if graphs.intern(all, typeRow(r, index)) ~= index then
-            refuse(r, ("have type %d twice"):format(index))
-        end
-    end
-    sized(r, all)
-end
 
 local function passed(r: Reader): {graphs.Passed}
     local out: {graphs.Passed} = {}
@@ -197,7 +32,7 @@ local function passed(r: Reader): {graphs.Passed}
     return out
 end
 
-local function signatures(r: Reader): nil
+local function signatures(r: Reader, all: {graphs.Signature}): nil
     for index = 1, count(r, 3) do
         local flags = among(r, 0, wire.FAILS | wire.SUSPENDS | wire.FREES, "flags")
         local signature: graphs.Signature = {
@@ -212,23 +47,23 @@ local function signatures(r: Reader): nil
                 refuse(r, ("borrow from parameter %d, which there isn't"):format(each.from))
             end
         end
-        r.signatures[index] = signature
+        all[index] = signature
     end
 end
 
-local function signature(r: Reader): graphs.Signature
-    return r.signatures[among(r, 1, #r.signatures, "signature")]
+local function signature(r: Reader, all: {graphs.Signature}): graphs.Signature
+    return all[among(r, 1, #all, "signature")]
 end
 
 const IMPORTS: {[string]: boolean} = {unit = true, library = true, foreign = true}
 
-local function manifest(r: Reader, unit: units.Unit): nil
+local function manifest(r: Reader, unit: units.Unit, all: {graphs.Signature}): nil
     unit.module, unit.entry = text(r), text(r)
     for index = 1, count(r, 1) do
         unit.features[index] = text(r)
     end
     for index = 1, count(r, 3) do
-        unit.imports[index] = {name = text(r), kind = text(r), signature = signature(r)}
+        unit.imports[index] = {name = text(r), kind = text(r), signature = signature(r, all)}
         if not IMPORTS[unit.imports[index].kind] then
             refuse(r, "imports from " .. unit.imports[index].kind)
         end
@@ -265,7 +100,7 @@ end
 -- What the texts of an immediate can be, where only some are.
 const CHOICES: {[string]: {[string]: boolean}} = {order = {eq = true, ne = true, lt = true, le = true}}
 
-local function immediates(r: Reader): graphs.Immediates
+local function immediates(r: Reader, all: {graphs.Signature}): graphs.Immediates
     local mask = number(r)
     local out: {[string]: any} = {}
     for _, part in ipairs(wire.PARTS) do
@@ -289,7 +124,7 @@ local function immediates(r: Reader): graphs.Immediates
             elseif part.is == "type" then
                 out[part.name] = typeNumber(r)
             elseif part.is == "signature" then
-                out[part.name] = signature(r)
+                out[part.name] = signature(r, all)
             else
                 out[part.name] = constant(r, 0)
             end
@@ -311,10 +146,10 @@ local function take(r: Reader, used: integer, each: integer, total: integer, nam
     return used + 1
 end
 
-local function graph(r: Reader): graphs.Graph
+local function graph(r: Reader, all: {graphs.Signature}): graphs.Graph
     local name = text(r)
     r.what = "function " .. name
-    local g = graphs.new(name, signature(r))
+    local g = graphs.new(name, signature(r, all))
     local values, blocks, rows = number(r), number(r), number(r)
     local edges, reads, held = number(r), number(r), number(r)
     -- Of numbers this small the sum is exact.
@@ -397,7 +232,7 @@ local function graph(r: Reader): graphs.Graph
     for _ = 1, held do
         -- In order, so that none has two.
         before = among(r, before + 1, rows, "operation")
-        g.immediates[before] = immediates(r)
+        g.immediates[before] = immediates(r, all)
     end
 
     return g
@@ -406,72 +241,35 @@ end
 --- The unit that `bytes` are. Nothing has held its functions to the verifier yet.
 --- @raises string when they are none
 export function decode(bytes: string): units.Unit
-    local r = Reader(
-        bytes = bytes,
-        at = 1,
-        last = #bytes,
-        what = "the header",
-        strings = {},
-        signatures = {},
-        typeCount = 0
-    )
-    if bytes:sub(1, #wire.MAGIC) ~= wire.MAGIC then
-        refuse(r, "isn't one of a unit")
-    end
-    r.at = #wire.MAGIC + 1
-    local format = number(r)
-    if format ~= wire.FORMAT then
-        refuse(r, ("has format %d, and this reads %d"):format(format, wire.FORMAT))
-    end
-    local total = number(r)
-    if total > (r.last - r.at + 1) // wire.ROW_BYTES then
-        refuse(r, "is cut short")
-    end
     local unit = units.new("")
-    local place: integer = FIRST_BYTES + total * wire.ROW_BYTES + 1
-    local row = r.at
+    local all: {graphs.Signature} = {}
     local reached: integer = 0
-    for index = 1, total do
-        r.at, r.last, r.what = row, #bytes, "the header"
-        local kind, flags, length = number(r), number(r), number(r)
-        local digest = bytes:sub(r.at, r.at + wire.DIGEST_BYTES - 1)
-        row += wire.ROW_BYTES
-        r.what = "section " .. tostring(index)
-        if length > #bytes - place + 1 then
-            refuse(r, "is cut short")
-        elseif wire.digest(bytes:sub(place, place + length - 1)) ~= digest then
-            refuse(r, "isn't what its digest says")
+
+    local function section(r: Reader, kind: integer): boolean
+        if kind < wire.STRINGS or kind > wire.FUNCTION then
+            return false
+        elseif kind ~= reached + 1 and not (kind == wire.FUNCTION and reached == wire.FUNCTION) then
+            -- Each is there once and in order, but for functions.
+            refuse(r, "is out of its place")
         end
-        r.at, r.last = place, place + length - 1
-        place += length
-        if kind >= wire.STRINGS and kind <= wire.FUNCTION then
-            -- Each once and in order, but for functions.
-            if kind ~= reached + 1 and not (kind == wire.FUNCTION and reached == wire.FUNCTION) then
-                refuse(r, "is out of its place")
-            end
-            reached = kind
-            if kind == wire.STRINGS then
-                strings(r)
-            elseif kind == wire.TYPES then
-                types(r, unit.types)
-            elseif kind == wire.SIGNATURES then
-                signatures(r)
-            elseif kind == wire.MANIFEST then
-                manifest(r, unit)
-            else
-                unit.functions[#unit.functions + 1] = graph(r)
-            end
-            if r.at ~= r.last + 1 then
-                refuse(r, "has bytes past its end")
-            end
-        elseif flags & wire.OPTIONAL == 0 then
-            refuse(r, ("is of the kind %d, which this can't read"):format(kind))
+        reached = kind
+        if kind == wire.STRINGS then
+            reader.strings(r)
+        elseif kind == wire.TYPES then
+            reader.types(r, unit.types)
+        elseif kind == wire.SIGNATURES then
+            signatures(r, all)
+        elseif kind == wire.MANIFEST then
+            manifest(r, unit, all)
+        else
+            unit.functions[#unit.functions + 1] = graph(r, all)
         end
+
+        return true
     end
-    r.what = "the unit"
-    if place ~= #bytes + 1 then
-        refuse(r, "has bytes past its end")
-    elseif reached < wire.MANIFEST then
+
+    local r = reader.whole(bytes, "typed IR unit", wire.MAGIC, wire.FORMAT, section)
+    if reached < wire.MANIFEST then
         refuse(r, "has no manifest")
     end
 

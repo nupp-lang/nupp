@@ -1,0 +1,236 @@
+--[[
+Reads the parts that the typed IR's wire formats share (nupp.core.ir.wire). The bytes can be
+anything. Every count is held to the bytes that are left before room is made for what it
+counts, and every number to what it numbers.
+]]
+local graphs = require("nupp.core.ir.graph")
+local wire = require("nupp.core.ir.wire")
+
+--- Bytes that are being read, and what they have named so far.
+export record Reader
+    bytes: string
+
+    -- The next byte, and the last one of the section.
+    at: integer
+    last: integer
+
+    -- What the bytes are and which part is being read, for an error.
+    of: string
+    what: string
+    strings: {string}
+    typeCount: integer
+end
+
+--- Refuses the bytes.
+export function refuse(r: Reader, why: string): never
+    error(("%s: %s %s"):format(r.of, r.what, why), 0)
+end
+
+--- The next number.
+export function number(r: Reader): integer
+    local at = r.at
+    if at + wire.NUMBER_BYTES - 1 > r.last then
+        refuse(r, "is cut short")
+    end
+    r.at = at + wire.NUMBER_BYTES
+    local a: integer, b: integer = r.bytes:byte(at, at + 1)
+    local c: integer, d: integer = r.bytes:byte(at + 2, at + 3)
+
+    return a | b << 8 | c << 16 | d << 24
+end
+
+--- A count of things that have at least `size` numbers each.
+export function count(r: Reader, size: integer): integer
+    local value = number(r)
+    if value > (r.last - r.at + 1) // (size * wire.NUMBER_BYTES) then
+        refuse(r, ("counts %d things and has no room for them"):format(value))
+    end
+
+    return value
+end
+
+--- A number from `low` to `high`.
+export function among(r: Reader, low: integer, high: integer, name: string): integer
+    local value = number(r)
+    if value < low or value > high then
+        refuse(r, ("has %s %d, which there isn't"):format(name, value))
+    end
+
+    return value
+end
+
+--- The next string, by its number.
+export function text(r: Reader): string
+    return r.strings[among(r, 1, #r.strings, "string")]
+end
+
+--- The next type, by its number.
+export function typeNumber(r: Reader): integer
+    return among(r, 1, r.typeCount, "type")
+end
+
+--- The next 64 bits.
+export function word(r: Reader): integer
+    local low = number(r)
+
+    return low | number(r) << 32
+end
+
+--- The section of strings.
+export function strings(r: Reader): nil
+    local total = count(r, 1)
+    local lengths: {integer} = {}
+    for index = 1, total do
+        lengths[index] = number(r)
+    end
+    for index, length in ipairs(lengths) do
+        if length > r.last - r.at + 1 then
+            refuse(r, "are cut short")
+        end
+        r.strings[index] = r.bytes:sub(r.at, r.at + length - 1)
+        r.at += length
+    end
+end
+
+const HOLDINGS: {[string]: boolean} = {plain = true, own = true, inner = true, weak = true}
+
+local function holding(r: Reader): graphs.Holding
+    local value = text(r)
+    if not HOLDINGS[value] then
+        refuse(r, "holds a value as " .. value)
+    end
+
+    return value as graphs.Holding
+end
+
+-- How many types each kind is made of. The kinds that aren't here are made of none.
+const MADE_OF: {[string]: integer} = {optional = 1, vector = 1, list = 1, map = 2, set = 1, cell = 1, place = 1}
+
+const KINDS: {[string]: boolean} = {}
+for kind in (
+    "i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 bool string any pack error region table bytes "
+    .. "coroutine ptr mask nil optional vector list map set cell place function record struct interface"
+):gmatch("%S+") do
+    KINDS[kind as string] = true
+end
+
+local function typeRow(r: Reader, index: integer): graphs.Type
+    local kind, name, lanes, holds = text(r), text(r), number(r), holding(r)
+    if not KINDS[kind] then
+        refuse(r, "has a type of the kind " .. kind)
+    elseif lanes > 0 and kind ~= "vector" and kind ~= "mask" or lanes == 0 and kind == "vector" or lanes > 64 then
+        refuse(r, ("has a %s of %d lanes"):format(kind, lanes))
+    end
+    local of: {integer} = {}
+    for each = 1, count(r, 1) do
+        -- Only what is ahead of it, so that none is made of itself.
+        of[each] = among(r, 1, index - 1, "type")
+    end
+    if kind ~= "function" and kind ~= "record" and kind ~= "struct" and #of ~= (MADE_OF[kind] or 0) then
+        refuse(r, ("has a %s made of %d types"):format(kind, #of))
+    end
+    local fields: {graphs.Field} = {}
+    local seen: {[integer]: boolean} = {}
+    for each = 1, count(r, 4) do
+        local field: graphs.Field = {id = number(r), name = text(r), type = typeNumber(r), holds = holding(r)}
+        if field.id == graphs.AT or seen[field.id] then
+            refuse(r, ("has a type with field %d twice"):format(field.id))
+        end
+        seen[field.id], fields[each] = true, field
+    end
+    if #fields > 0 and kind ~= "record" and kind ~= "struct" then
+        refuse(r, ("has a %s with fields"):format(kind))
+    end
+
+    return {kind = kind, name = name, lanes = lanes, holds = holds, of = of, fields = fields}
+end
+
+-- Refuses a struct that holds itself, which would have no size.
+local function sized(r: Reader, all: graphs.Types): nil
+    -- 1 for one being looked at, and 2 for one that is known to end.
+    local state: {[integer]: integer} = {}
+
+    local function visit(index: integer): nil
+        if state[index] == 2 then
+            return nil
+        elseif state[index] == 1 then
+            refuse(r, ("have %s, which holds itself"):format(all.rows[index].name))
+        end
+        state[index] = 1
+        local row = all.rows[index]
+        if row.kind == "struct" then
+            for _, field in ipairs(row.fields) do
+                visit(field.type)
+            end
+        elseif row.kind == "optional" then
+            visit(row.of[1])
+        end
+        state[index] = 2
+    end
+
+    for index = 1, #all.rows do
+        visit(index)
+    end
+end
+
+--- The section of types, which are added to `all`, where there are none.
+export function types(r: Reader, all: graphs.Types): nil
+    r.typeCount = count(r, 6)
+    for index = 1, r.typeCount do
+        if graphs.intern(all, typeRow(r, index)) ~= index then
+            refuse(r, ("have type %d twice"):format(index))
+        end
+    end
+    sized(r, all)
+end
+
+--- What reads one section: its kind, whose bytes are the reader's from `at` to `last`.
+--- It answers false for a kind it doesn't know.
+export type Section = function(r: Reader, kind: integer): boolean
+
+--- Reads the sections of `bytes` in turn. `of` is what they are, for an error.
+--- @raises string that says what is wrong
+export function whole(bytes: string, of: string, magic: string, format: integer, section: Section): Reader
+    local r = Reader(bytes = bytes, at = 1, last = #bytes, of = of, what = "the header", strings = {}, typeCount = 0)
+    if bytes:sub(1, #magic) ~= magic then
+        refuse(r, "isn't one")
+    end
+    r.at = #magic + 1
+    local found = number(r)
+    if found ~= format then
+        refuse(r, ("has format %d, and this reads %d"):format(found, format))
+    end
+    local total = number(r)
+    if total > (r.last - r.at + 1) // wire.ROW_BYTES then
+        refuse(r, "is cut short")
+    end
+    local row = r.at
+    local place: integer = row + total * wire.ROW_BYTES
+    for index = 1, total do
+        r.at, r.last, r.what = row, #bytes, "the header"
+        local kind, flags, length = number(r), number(r), number(r)
+        local digest = bytes:sub(r.at, r.at + wire.DIGEST_BYTES - 1)
+        row += wire.ROW_BYTES
+        r.what = "section " .. tostring(index)
+        if length > #bytes - place + 1 then
+            refuse(r, "is cut short")
+        elseif wire.digest(bytes:sub(place, place + length - 1)) ~= digest then
+            refuse(r, "isn't what its digest says")
+        end
+        r.at, r.last = place, place + length - 1
+        place += length
+        if section(r, kind) then
+            if r.at ~= r.last + 1 then
+                refuse(r, "has bytes past its end")
+            end
+        elseif flags & wire.OPTIONAL == 0 then
+            refuse(r, ("is of the kind %d, which this can't read"):format(kind))
+        end
+    end
+    r.what = "the whole"
+    if place ~= #bytes + 1 then
+        refuse(r, "has bytes past its end")
+    end
+
+    return r
+end
