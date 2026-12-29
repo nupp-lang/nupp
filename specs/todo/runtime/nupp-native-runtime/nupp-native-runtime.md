@@ -239,7 +239,8 @@ graph TD
       - Following the Tecs snapshot plan, tests rewind to any retained snapshot on each of two independent branches, and the oldest snapshot past the retention bound is dropped.
       - A segment kept as recorded inputs between keyframes seeks to the state of an independent full capture at every tick, within the history byte budget. Keep the fixture, budget and expected states for the delta comparison. If deltas already exist, compare both representations over that fixture.
     - [ ] `snapshot-history-replay` Replay from a snapshot without repeating external effects
-      - Following the Tecs snapshot plan, a replay from a retained snapshot reaches the same state as the first run, and a test shows each external effect happens once.
+      - Following the Tecs snapshot plan, exact replay from a retained snapshot reaches the same state as the first run. Each external effect happens once across all replays.
+      - Expose a private cursor and immutable checkpoint chain to [patched replay](../../../design/runtime/patched-replay.md). Two cursors advance independently. Attempted outputs never reach live providers. A debugger copy cannot be promoted to live play.
   - [ ] `cancellation-stale` Reject stale completions across teardown and restore
     - Exercise cancellation at checkpoints and stale native completions across worker teardown, restore and replacement.
 ### Latency and performance measurement

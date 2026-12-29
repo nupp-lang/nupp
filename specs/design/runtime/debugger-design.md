@@ -24,7 +24,7 @@ Each operation answers one whole question:
 | `overview` | What did this run do, and where did it fail? | Any run | First release |
 | `state` | What were the stack, variables and objects at this moment? | Any moment | First release |
 | `eval` | What does this expression give at this moment? | A throwaway copy | [Copies](#copies) |
-| `try` | Which of these patches fixes it from here? | Throwaway copies | [Copies](#copies) |
+| `try` | What happens with each edit under the recorded inputs? | Isolated branches | [Patched replay](#patched-replay) |
 | `changed` | What last changed this value? | A recording | [History](#history) |
 | `trace` | What were these expressions each time this line ran? | A recording | [History](#history) |
 | `control` | Attach to, pause, resume or stop a live program | A live program | [Live programs](#live-programs-and-editors) |
@@ -37,11 +37,11 @@ raised that to 73.1%. Editors still get stepping and breakpoints.
 
 ### Runs and moments
 
-A **run** is one execution, with a short random name such as `k7f2`. A
-**moment** is a point in it, written `k7f2@412`: the number of an event, and
-where needed `+N` for the instructions the interpreter runs after that event
-in a replay. Failures, pauses, snapshots and inputs are events. In a run
-without a recording only its failures are events, so its first is `k7f2@1`.
+A **run** identifies one execution. A **moment** such as `k7f2@412`
+names an event in a run. Append `+N` for the IR operations the interpreter
+runs after that event on the recorded revision. A recording can include
+inputs, tick boundaries, snapshots, pauses and failures. Without a
+recording only failures are events, so the first is `k7f2@1`.
 
 Names carry all the state. MCP has no sessions from
 [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
@@ -70,9 +70,10 @@ those marks only in code compiled for recording or rewind.
 | Holds | The stack, variables and objects they reach, up to a limit | A full snapshot |
 | Allowed | At every error no program code takes | With no C call on the stack, no error traveling, no cleanup begun and no outside operation pending |
 | Runs program code | Never | Only the restore policies a normal capture runs |
-| Serves | `overview`, `state` | Those, `eval` and `try` |
+| Serves | `overview`, `state` | Those, `eval` and exact resume |
 
-A report can't be resumed. The runtime's rule stays as
+`try` can use earlier history even when the failure itself has only a
+report. A report cannot resume. The runtime's rule stays as
 [runtime contracts 10.4](nupp-native-runtime/nupp-runtime-contracts.md) has
 it: a checkpoint needs a safepoint outside a propagating error. A generated
 table says, for each place a handler raises, whether anything was stored,
@@ -93,9 +94,9 @@ run answers at one of two levels:
 
 - A person sets the level. No operation takes it as an argument, so no
   request can raise it.
-- Some values are withheld at both levels, and never reach a file: fields
+- Some values stay out of replies, reports and exports. Fields
   marked `@debug(redact = true)`, credentials in HTTP headers, and strings
-  holding an environment variable's value. They show their type and
+  holding an environment value are withheld. They show their type and
   `withheld`, and an `eval` that reads one fails.
 - Withholding isn't a guarantee. A secret copied out of its field into an
   ordinary string looks like any other string. `structure` is for data that
@@ -119,7 +120,7 @@ run answers at one of two levels:
 
 ### Copies
 
-`eval` and `try` restore a snapshot into a separate process and discard it.
+`eval` and `try` run in separate processes and discard their copies.
 The process starts with restricted providers already installed, before it
 reads the snapshot, because a restore reaches outside too:
 [`coregames`](../../../src/nupp/runtime/provider/coregames.nupp) reopens files
@@ -132,17 +133,24 @@ list is by library and function and is checked where the VM makes the call.
 An `@effects` declaration admits nothing, since the compiler records it
 without proof. `eval` refuses `@unsafe`.
 
-`try` applies patches through hot reload, so it changes bodies and not types,
-and starts before the patched function was entered.
+### Patched replay
+
+`try` restores the original revision, verifies the recording up to a safe
+point and activates a body edit before the affected call. The copy can
+produce different state and output. Its external inputs still have to
+match. Compare candidates at a shared logical boundary. Without history,
+report a fresh run separately.
+
+See [patched replay](patched-replay.md) for the rewind search, replacement
+rules, input matching and native verification.
 
 ### History
 
-A recording is a snapshot every so often and everything that came in between.
-Replaying a call's return values isn't enough, because a read can also fill a
-buffer. Each provider records every effect the program can see: results and
-errors, each range of program memory it wrote with the bytes, handles it
-made, and callbacks in order. Exact replay ends at a call to any other
-provider, and the answer names it.
+Record checkpoints and ordered events. A read can fill a buffer as
+well as return a result. Record errors, logical writes, handle identities
+and callbacks in order. Use offsets only within logical byte buffers.
+A provider that cannot reproduce its observations ends exact replay
+at the call. Identify the provider in the result.
 
 `changed` takes a path, looked up again at each point in time, or one
 object's field. A path is the default, so pointing `state` at another object
@@ -152,9 +160,13 @@ value couldn't have changed there. A mark made by each store, or by the first
 write to a protected page, proves it. A comparison of an interval's two ends
 doesn't: a value can go 0, 1, 0.
 
-Each execution mode leaves the same variables out of a snapshot, by one liveness table
-taken from the IR. Resume entries follow it too, so state and weak
-references match on replay.
+Native code and the interpreter use the same IR liveness table for
+capture and resume. Check canonical state and weak observations during
+exact replay. For a patched branch, check its prefix exactly and report
+later differences. See [recording transfer][transfer] for an
+owner-authorized copy on another host.
+
+[transfer]: ../../todo/runtime/debugger-history.md#recording-transfer
 
 Recording stays off by default until its cost is measured: throughput, p99,
 p999 and the longest frame on the frame and server fixtures, in both execution modes,
@@ -178,14 +190,17 @@ Each has its own spec:
 
 | Part | Adds | Waits on |
 | --- | --- | --- |
-| [Copies](../../todo/runtime/debugger-copies.md) | Restorable stops, restricted providers, `eval`, `try` | The table of raises with no effect before them; [`snapshot-policies`](../../todo/runtime/snapshot-policies.md#tasks) for restore policies; a test that resuming the original raises the same error and runs each cleanup once |
+| [Copies](../../todo/runtime/debugger-copies.md) | Restorable stops, restricted providers, `eval` | The table of raises with no effect before them; [`snapshot-policies`](../../todo/runtime/snapshot-policies.md#tasks) for restore policies; a test that resuming the original raises the same error and runs each cleanup once |
 | [History](../../todo/runtime/debugger-history.md) | Recordings, `changed`, `trace` | [`snapshot-cards`](../../todo/runtime/snapshot-cards.md#tasks); `snapshot-dirty-tracking` and `snapshot-delta-capture` in [snapshot policies](../../todo/runtime/snapshot-policies.md#tasks); `snapshot-history-replay` in the [native runtime plan](../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#tasks); providers that record every effect |
+| [Patched replay](patched-replay.md) | `try` and native comparison | [Copies](../../todo/runtime/debugger-copies.md#try), [history](../../todo/runtime/debugger-history.md#replaying) and [native reload](../../todo/compiler/native-code.md#patched-replay) |
 | [Live programs](../../todo/runtime/debugger-live.md) | The debug service, `control`, the local socket, the editor adapter | The parking stop; [native stops](../../todo/compiler/native-code.md#suspension) |
 | [Optimized code](../../todo/runtime/debugger-optimized.md) | Reports, stops and optimized frames | [Logical frames](../../todo/compiler/optimizing-tier.md#tasks) and native location maps |
 
 ### Limits
 
-- Replay needs the same build, processor type and floating-point behavior.
+- Exact replay requires the same semantic revisions, compatible numeric
+  behavior and complete recorded observations. A different machine or
+  build profile can run it. Instruction-level queries require an IR host.
 - Another worker's messages are recorded and its insides are not. Debugging
   that worker means recording it too.
 - A GPU kernel or a C function is one step.

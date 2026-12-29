@@ -60,9 +60,16 @@ Adding metadata alone leaves code and register allocation unchanged.
 
 Serialize [logical state](../../design/runtime/portable-snapshots.md)
 at a supported suspension point. An inspection-only location cannot
-become a save by copying registers. Replay requires compatible program
-revisions and recorded effects. A native-only host can resume locally
+become a save by copying registers. Exact replay uses the recorded
+revisions and observations. A native-only host can resume locally
 without an interpreter.
+
+For [patched replay](../../design/runtime/patched-replay.md), map an
+inlined invocation to the physical caller that needs replacement.
+Rewind before the affected caller if it still contains the old body.
+Expose a common logical activation point across both profiles or refuse
+the comparison. Inspect the first difference at a shared observation
+point even if the edit removes the original instruction.
 
 ### Rejected alternatives
 
@@ -116,3 +123,4 @@ graph TD
   - [ ] `optimized-replay` Replay a recording made in optimized code (R5)
     - Depends on spec: `debugger-history`
     - The frame and server fixtures recorded in optimized code replay in the interpreter to the same state at every snapshot, weak references among it.
+    - Inline a patched call into two different callers and park one inside the affected region. Require an earlier boundary or refusal. A successful replay observes the edit through both callers, with no extra cleanup or stale entry.

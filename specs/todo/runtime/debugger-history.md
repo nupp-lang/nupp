@@ -23,7 +23,7 @@ the [first release](debugger.md).
 
 ## Requirements
 
-- R1. Replaying a recording gives the program's own state at every snapshot,
+- R1. Exact replay gives the original state at every snapshot,
   in both execution modes, or stops at the first place it can't and says so.
 - R2. A replay repeats no outside effect.
 - R3. `changed` names the store that last changed what it was asked about. It
@@ -33,19 +33,29 @@ the [first release](debugger.md).
   than the recording, or beyond a call that wasn't recorded.
 - R5. Recording is off unless asked for, and a program that isn't recorded
   runs the code it runs today.
-- R6. Withheld values reach no recording that outlives its run's process
-  unencrypted, and no answer.
+- R6. Keep withheld data out of replies and exports. Protect local
+  recording data with the process key.
+- R7. Separate inputs from output comparisons and internal execution.
+  Preserve an immutable recording across patched branches.
+- R8. Support owner-authorized transfer of eligible recordings between
+  compatible hosts. A local recording stays private by default.
 
 ## Design
 
 ### A recording
 
-A recording is a list of events in order, and a snapshot every so often. An
-event has a number, which a moment names. Events are:
+A recording identifies the original semantic revisions, source maps,
+schemas, deterministic settings, provider contracts and logical worker
+and resource identities. A checkpoint records its base and event cursor.
+Record events in order with their logical boundaries and dependencies.
 
-- what an outside operation gave the program;
-- a message from another worker;
-- a snapshot, a failure and a pause.
+- Record environmental inputs, time, entropy, callbacks and worker
+  deliveries. Link completions to the requests that caused them.
+- Keep attempted outputs for comparison. Classify a pure output only
+  when its provider guarantees no observable response or later dependency.
+- Identify snapshots, tick boundaries, failures, pauses and code changes.
+  An unavailable revision or unsupported observation marks a replay gap.
+- Recompute ordinary internal state changes by executing the code.
 
 Task switches aren't events. They happen at a park or a checkpoint, in an
 order that follows from the events. The scheduler's random order is off while
@@ -59,21 +69,20 @@ the program's start. After that one is taken at the first event 100 ms of
 running after the last, and not while a C function or a cleanup is on the
 stack.
 
-Some runtimes have no stores that mark: one built without clang, and any
-runtime while it traces allocation sites. `record` is refused there before
-the program starts, with that reason, and the program can still run without
-it.
+A build without history support refuses `record` before starting.
+Recording uses prebuilt marking entries or interpreter dispatch.
+No compiler needs to be present in the application.
 
 ### What an outside operation gives
 
-A result isn't all a call leaves behind. For each call to a provider, the
-recording keeps:
+Record each provider call in causal order.
 
-- its results, or its error;
-- every range of the program's memory it wrote, with the bytes;
-- each handle it made, by an identity the replay gives a stand-in for;
-- each callback it ran, in order with the memory writes, and what the callback
-  was passed.
+- Identify the provider, operation, arguments, occurrence and dependencies.
+- Retain results or the error.
+- Name each write by logical destination, bounds and values. Use byte
+  ranges for byte buffers and portable schemas for typed data.
+- Give each new handle an identity for the replay stand-in.
+- Record callbacks and arguments in order with memory writes.
 
 A provider declares these where it is bound. The wrapper that records them and
 the one that replays them come from the one declaration, so they can't
@@ -81,27 +90,42 @@ disagree. A program's own C binding has none, and its first call ends exact
 replay. The event says so, with the binding's name, and what comes before it
 still replays.
 
-Each worker has its own recording. To another worker's, its messages are
-events.
+Each worker has its own recording. Other workers appear as recorded
+services. An edit inside a worker requires its own recording. A branch
+cannot use a reply from another worker after changing the request.
 
 ### Replaying
 
-A replay starts a [copy](debugger-copies.md#the-copys-process) at a snapshot
-and feeds it events. An operation other than the one the recording has next,
-or with other arguments, is a **divergence**: the replay stops there, and the
-answer names both. At each snapshot the replay's state is compared with it, by
-the hash the snapshot recorded.
+Exact replay starts a [copy](debugger-copies.md#the-copys-process)
+from an intact checkpoint. Check recorded revisions, settings and
+provider versions first. Consume ordered events including worker
+messages and host completions. Suppress real effects and reproduce
+the recorded responses. Compare operations, arguments, output and
+canonical state at the recorded boundaries. A missing, extra or
+altered observation stops exact replay at the first mismatch.
 
-`+N` in a moment counts the instructions the interpreter ran after the event.
-Counting instructions costs too much to do while recording, so replay runs in
-the interpreter and the count exists only there. That needs the interpreter
-and both native profiles to agree on all a program can see. The differential
-suites hold them to it, and the replay's comparison catches what they miss.
+A native host can resume at a logical point. Instruction queries such
+as `+N` count IR operations during direct interpretation of the recorded
+revision. They require the optional interpreter on the debugger host.
+Use common IR liveness, owner releases, weak observations and pending
+cleanup in both modes. Compare logical state independently of addresses,
+registers, allocation counters and physical reference counts.
 
-A collection can run at a different point in a replay. Weak references and
-finalizers can see one, so a recording has the collection's place as an event
-and a replay collects there and nowhere else. Both use one liveness table,
-taken from verified IR, for what a frame still holds.
+### Patched branches
+
+Pin the original checkpoint chain, code revisions and ordered events
+while a branch reads them. Give each copy independent mutable state and
+a cursor. Charge retained bases and private data to the applicable
+budgets. Refuse an attempt that cannot retain its prefix. Release pins
+on every exit. Keep every branch separate from the recorded run.
+
+Follow exact replay to activation. Then apply the input rules in
+[patched replay](../../design/runtime/patched-replay.md).
+Compare outputs and state at common boundaries without requiring them
+to equal the original. Validate a provider call and its dependencies
+before applying any recorded result, callback, handle or buffer write.
+A gap or unmatched request stops the branch. Report unused inputs and
+the last boundary reached. Never run a real provider to fill a gap.
 
 ### `changed`
 
@@ -148,12 +172,35 @@ of the replay would be of another program.
 
 ### What a recording keeps
 
-A recording is part of its run, and counts toward the run's space. It holds
-the program's memory, so it can't leave out a withheld field the way a report
-does: replay needs it. Snapshots and events are encrypted with a key that
-lives in the server's process, or in the shell's for `nupp run --record`, and
-isn't written. The recording ends with that process, and the run's reports
-stay.
+A recording counts toward its run's space. Replay may need withheld
+fields. Encrypt local checkpoints, events and branch data with a key
+held only by the recording process. On exit discard the key and local
+recording. Keep only the permitted reports. Expire complete intervals
+and their dependents together. Never leave a delta without its base.
+
+### Recording transfer
+
+A portable save alone cannot reproduce later events. An owner can
+explicitly authorize a bounded export for an approved debugger host.
+A normal recording request or a call to `try` grants no export authority.
+Keep the original disclosure ceiling. The recipient can narrow it.
+Make the export while the owner still has the recording key. An
+expired local recording cannot be recovered from a failure report.
+
+Package a complete checkpoint, required deltas, events and dependencies
+through the requested boundary, source identities, semantic manifest,
+provider schemas, comparison hashes and coverage limits. Use logical
+data throughout. Omit executable code and local handles. Resolve code
+and matching sources separately on the receiving host.
+
+Only recordings approved for transfer can leave the process. Refuse
+withheld data, opaque values without an export policy, gaps and missing
+bases. Never erase required values to make a recording transferable.
+Treat all memory as sensitive even when field names look harmless.
+Protect the bundle for its intended recipient with confidentiality and
+integrity. Never export the local process key. Validate authority, size,
+integrity, revisions and capabilities before restoring in an isolated
+copy. No live connection or control permission travels with the bundle.
 
 | | Limit |
 | --- | --- |
@@ -167,8 +214,8 @@ stay.
 - **Recording every store.** It costs a write to a log beside each store.
 - **Hardware watchpoints.** There are four on most processors, they watch an
   address and not a path, and an object can move to another.
-- **Running the program again without a recording.** The failure may not
-  happen twice.
+- **Calling a fresh run a replay.** Without recorded inputs the failure
+  may never happen again.
 - **Keeping recordings on by default.** Their cost isn't known. The last task
   measures it, and a person decides.
 
@@ -184,6 +231,10 @@ graph TD
     history_replay_matches["history-replay-matches Match the original at every snapshot (R1, R2)"]
     history_divergence["history-divergence Stop where a replay goes wrong (R1, R4)"]
   end
+  subgraph phase_history_branches["history-branches Supply recordings for patched replay"]
+    history_inputs["history-inputs Preserve ordered observations across branches (R2, R7)"]
+    history_transfer["history-transfer Move authorized recordings (R6, R8)"]
+  end
   subgraph phase_history_answers["history-answers Answer changed and trace"]
     history_changed["history-changed Find the store that changed a value (R3, R4)"]
     history_trace["history-trace Show expressions each time a line runs (R4)"]
@@ -198,7 +249,9 @@ graph TD
   history_recording --> history_withheld
   history_withheld --> history_replay_matches
   history_replay_matches --> history_divergence
-  history_divergence --> history_changed
+  history_divergence --> history_inputs
+  history_inputs --> history_transfer
+  history_transfer --> history_changed
   history_changed --> history_trace
   history_trace --> history_measured
   spec_snapshot_cards --> history_recording
@@ -225,11 +278,20 @@ graph TD
   - [ ] `history-replay-matches` Match the original at every snapshot (R1, R2)
     - Depends on spec: `nupp-native-runtime`
     - The conformance programs and the game and server fixtures replay to the same state at every snapshot, when recorded in the interpreter and in both native profiles on `main` by then.
-    - A collection, a weak reference it clears and a finalizer it runs happen at the same event in the replay.
+    - The last owner release, weak invalidation and pending cleanup agree at logical boundaries across hosts and profiles with different storage layouts. No collector event is required.
     - A test counts each outside effect across the program and three replays, and finds each once.
   - [ ] `history-divergence` Stop where a replay goes wrong (R1, R4)
     - A replay with one event altered, and one of a program that reads memory it never wrote through `@unsafe`, each stop at the first difference and name it.
     - A program's own C binding ends exact replay at its first call, and a moment before the call still answers.
+- [ ] `history-branches` Supply recordings for patched replay (**PHASE**)
+  - [ ] `history-inputs` Preserve ordered observations across branches (R2, R7)
+    - Exercise an independent input, a pure notification, a socket write with a result, a worker response, a clock read and a callback that fills a buffer. Check logical IDs and ranges across both targets.
+    - Withhold, reorder and change a request. Never consume a later response, reuse a cancelled handle or apply a partial write. A skipped independent output is a difference only after activation. The same change during exact replay stops it.
+    - Force eviction while two branches read a shared delta chain. Check cursors, accounting, pin release on failure and independent cleanup.
+  - [ ] `history-transfer` Move authorized recordings (R6, R8)
+    - Door: one-way: the recording bundle carries portable state and events beyond the recording process.
+    - Import an authorized fixture on a compatible host with different machine bytes. Verify every retained checkpoint and the disclosure ceiling. The original local key stays private and expires normally.
+    - Refuse an unauthorized export, a withheld field, an opaque provider, a missing base, a wrong recipient and a modified bundle. No failed import runs code, invokes a provider or publishes state.
 - [ ] `history-answers` Answer `changed` and `trace` (**PHASE**)
   - [ ] `history-changed` Find the store that changed a value (R3, R4)
     - Door: one-way: adds `changed` to the MCP tools and `nupp debug`.
