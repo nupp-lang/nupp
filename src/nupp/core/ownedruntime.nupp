@@ -89,7 +89,16 @@ const STITCHING_CONSTANTS: {
 const CONSTANTS: {
     {string}
 } = {
-    {CORE_MODULES .. "chunkopcodes", "CHUNKOPCODES", "JMP", "JMP_IF", "JMP_IF_NOT"},
+    {
+        CORE_MODULES .. "chunkopcodes",
+        "CHUNKOPCODES",
+        "JMP",
+        "JMP_IF",
+        "JMP_IF_NOT",
+        "TYPED_CALLT",
+        "TYPED_RET_I",
+        "TYPED_RET_N"
+    },
     {CORE_MODULES .. "stitchindex", "STITCHINDEX", "DONE", "FAILED", "CALLED", "STEP"},
     {
         VM_MODULES .. "heap",

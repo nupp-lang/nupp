@@ -18,10 +18,11 @@ A back edge does the same.
 
 A typed call enters its function past the first instruction, so it is the call
 that has the function stitched, from the caller's frame, before it is made.
-Stitched code calls the runtime at a typed call and an instruction it has no stencil
-for (nuppstitchstep in native/corec/stitchhandlers.c). At a back edge it does when
+Stitched code calls the runtime at a typed call or return and an instruction it has no
+stencil for (nuppstitchstep in native/corec/stitchhandlers.c). The common call and
+return are nupp.runtime.core.directcalls'; `within` makes the call that one leaves. At a back edge it does when
 one of the words `nuppstencilquiet` in native/corec/nuppstencil.h reads says that
-there is something to do. `within` makes the typed call. It goes on at the loop's
+there is something to do, and then goes on at the loop's
 header when the interpreter has nothing to do at the back edge: stop a cancelled
 program, charge a budget or run finalizers (gueststep). Otherwise the interpreter's
 handler runs the one instruction. The code goes on after it, or in the code of the function called or
@@ -80,6 +81,7 @@ const opcodes = require("nupp.runtime.core.chunkopcodes")
 const cards = require("nupp.runtime.vm.snapshotcards")
 const compiled = require("nupp.runtime.core.compiledcode")
 const frames = require("nupp.runtime.core.frames")
+const directcalls = require("nupp.runtime.core.directcalls")
 const finalizers = require("nupp.runtime.core.guestfinalizers")
 const guestops = require("nupp.runtime.core.guestops")
 const guestscope = require("nupp.runtime.core.guestscope")
@@ -259,6 +261,7 @@ local function finish(ctx: voidptr, services: voidptr, frame: voidptr): nil
         native.load64(native.pointer(at), native.fieldOffset<compiled.Stitched>("region"))
     )
     native.store64(native.pointer(state), 0, at)
+    native.store64(native.pointer(tiercode.entryAt(services, target)), 0, 0ULL)
 end
 
 -- Calls `callee` from the instruction at `pc` of `frame`, which runs again
@@ -331,14 +334,6 @@ local function answered(ctx: voidptr, services: voidptr, frame: voidptr, pc: voi
     return asking == 0ULL
 end
 
--- What the catalog `c` holds of function `id`.
-local function infoOf(c: voidptr, id: uint64): voidptr
-    return native.offset(
-        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos")),
-        native.index(id * native.sizeOf<frames.FunctionInfo>())
-    )
-end
-
 -- The index of the instruction at `pc` of the function `frame` runs.
 local function indexOf(frame: voidptr, pc: voidptr): uint64
     return (native.address(pc) - native.load64(frame, native.fieldOffset<frames.Frame>("code"))) >> INSTRUCTION_SHIFT
@@ -367,17 +362,6 @@ local function ask(ctx: voidptr, services: voidptr, frame: voidptr, pc: voidptr)
     end
 
     return answer
-end
-
--- Counts an entry of function `id`.
-local function countEntry(ctx: voidptr, id: uint64): nil
-    tiercode.attend(native.loadPointer(ctx, context.SERVICE_SCOPE))
-    local count = profiles.entered(ctx, id)
-    if tiercode.turnsHot(count) then
-        local info = infoOf(native.loadPointer(ctx, context.CATALOG), id)
-        local entry = catalog.typedEntry(native.loadPointer(info, native.fieldOffset<frames.FunctionInfo>("code")))
-        tiercode.heat(native.loadPointer(ctx, context.SERVICE_SCOPE), id, entry, 0ULL, count)
-    end
 end
 
 -- Counts a back edge of `frame` to the loop header at `header`.
@@ -423,7 +407,7 @@ end
 export function enter(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     local answer = entering(ctx, frame, pc)
     if answer ~= STARTED and answer ~= FAILED then
-        countEntry(ctx, functionOf(frame))
+        directcalls.countEntry(ctx, functionOf(frame))
     end
 
     return answer
@@ -664,7 +648,7 @@ export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
         return FAILED
     end
     access.refresh(s, native.pointer(child), ctx)
-    countEntry(ctx, functionOf(native.pointer(child)))
+    directcalls.countEntry(ctx, functionOf(native.pointer(child)))
 
     return STARTED
 end
@@ -905,17 +889,22 @@ local function heat(services: voidptr, calls: uint64): nil
     native.store64(services, native.fieldOffset<guestscope.Services>("stitchcall"), more)
 end
 
--- Makes room for each function's state: whether there is any.
+-- Makes room for each function's state, and where a call enters it (tiercode.entryAt):
+-- whether there is any.
 local function openStates(services: voidptr): boolean
     if field(services, native.fieldOffset<guestscope.Services>("stitched")) ~= 0ULL then
         return true
     end
-    local base = os.mapPages(tiercode.FUNCTIONS * WORD_BYTES)
+    local base = os.mapPages(tiercode.FUNCTIONS * WORD_BYTES * 2ULL)
     if base == nil then
         return false
     end
     native.store64(services, native.fieldOffset<guestscope.Services>("stitched"), native.address(base as voidptr))
-    native.store64(services, native.fieldOffset<guestscope.Services>("stitchedbytes"), tiercode.FUNCTIONS * WORD_BYTES)
+    native.store64(
+        services,
+        native.fieldOffset<guestscope.Services>("stitchedbytes"),
+        tiercode.FUNCTIONS * WORD_BYTES * 2ULL
+    )
 
     return true
 end
@@ -1077,7 +1066,7 @@ local function described(ctx: voidptr, id: uint64, part: uint64): uint64
 
         return values.TAG_OBJ | guestscope.stringConstant(ctx, id, word)
     end
-    local info = infoOf(c, id)
+    local info = directcalls.infoOf(c, id)
     local at = native.load64(info, native.fieldOffset<frames.FunctionInfo>("code"))
     local finish = at + (
         native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount")) << INSTRUCTION_SHIFT
@@ -1126,7 +1115,7 @@ local function mark(ctx: voidptr, fn: uint64, index: uint64, set: boolean): uint
         return values.NIL
     end
     local actual = id - 1ULL
-    local info = infoOf(native.loadPointer(ctx, context.CATALOG), actual)
+    local info = directcalls.infoOf(native.loadPointer(ctx, context.CATALOG), actual)
     if index >= native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount")) then
         return values.NIL
     end
@@ -1189,7 +1178,7 @@ local function requestOf(ctx: voidptr, id: uint64, which: uint64): uint64
         return values.NIL
     end
     local body = reload.body(c, id)
-    local info = infoOf(c, body)
+    local info = directcalls.infoOf(c, body)
     local answer = native.load64(info, native.fieldOffset<frames.FunctionInfo>("code"))
     if which == 1ULL then
         answer = native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
@@ -1266,7 +1255,7 @@ local function request(ctx: voidptr, which: uint64): uint64
 
         return native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
     end
-    local info = infoOf(
+    local info = directcalls.infoOf(
         native.loadPointer(ctx, context.CATALOG),
         field(services, native.fieldOffset<guestscope.Services>("stitchtarget"))
     )
@@ -1337,6 +1326,8 @@ local function reached(ctx: voidptr): uint64
         or current(ctx, nowhere)
         or stitched(ctx, nowhere)
         or returns(0ULL)
+        or directcalls.call(ctx, nowhere, nowhere) ~= 0ULL
+        or directcalls.leave(ctx, nowhere, nowhere) ~= 0ULL
     then
         return within(ctx, nowhere, nowhere)
     end
