@@ -73,9 +73,9 @@ before the switch.
 A region can own cyclic data. Track only external obligations on its
 boundary. Do not collapse a whole workspace into a region. Between owners
 require a proof of acyclicity or a verified order at a dynamic boundary.
-For the unresolved case of mutation after publication, see
-[cycles](../../design/planning/rewrite-core/placement-and-collector.md#cycles).
-The compatibility task below blocks deletion until that case is resolved.
+A store with neither is refused, by the
+[cycle rule](../../design/planning/rewrite-core/placement-and-collector.md#cycles).
+The compatibility tasks below build that rule, and deletion waits for them.
 
 ### Stores and history
 
@@ -100,7 +100,9 @@ During development run old and new images separately against the same
 oracles. Convert libraries, compiler caches, the language server, native
 handles, tasks and loaded chunks before removing the old route. The pinned
 seed must remain readable and able to build the next compiler throughout.
-No new manifest key or lifetime syntax is required.
+No new manifest key or lifetime syntax is required. The one new word is
+`weak` on a field. The compiler's own sources can use it only after a seed
+that understands it is pinned, so its checker and storage land first.
 
 ### Deleted
 
@@ -123,7 +125,8 @@ graph TD
     ownership_queue["ownership-queue Bound deferred storage work (R6)"]
   end
   subgraph phase_ownership_compatibility["ownership-compatibility Preserve graph semantics (R1, R6)"]
-    ownership_mutable_cycles["ownership-mutable-cycles Resolve cycles after publication"]
+    ownership_weak_fields["ownership-weak-fields Add weak fields"]
+    ownership_mutable_cycles["ownership-mutable-cycles Refuse stores that could close a ring"]
     ownership_revisions["ownership-revisions Bound compiler and server retention"]
     collector_verification_modes["collector-verification-modes Verify ownership in stress builds"]
   end
@@ -160,7 +163,8 @@ graph TD
   collector_untraced_space --> ownership_runtime
   ownership_runtime --> collector_barrier_elision
   collector_barrier_elision --> ownership_queue
-  ownership_queue --> ownership_mutable_cycles
+  ownership_queue --> ownership_weak_fields
+  ownership_weak_fields --> ownership_mutable_cycles
   ownership_mutable_cycles --> ownership_revisions
   ownership_revisions --> collector_verification_modes
   collector_verification_modes --> collector_safepoint_elision
@@ -202,9 +206,15 @@ graph TD
   - [ ] `ownership-queue` Bound deferred storage work (R6)
     - Exercise overload, cancellation and shutdown. Verify backpressure at a documented byte limit, immediate weak invalidation and no deferred application cleanup.
 - [ ] `ownership-compatibility` Preserve graph semantics (R1, R6) (**PHASE**)
-  - [ ] `ownership-mutable-cycles` Resolve cycles after publication
+  - [ ] `ownership-weak-fields` Add weak fields
+    - Door: one-way: `weak` before a field's name becomes part of the language.
+    - Parse, format and check a [weak field](../../design/planning/rewrite-core/language-core.md#weak-fields-and-ownership-rings). A field whose type isn't an optional shared reference is refused with a fix. A field, local or method named `weak` still compiles.
+    - A read after the last release gives nil on every tier, also when the object's storage was reused. A read keeps the object alive until the result's last use. Copies, snapshots and replay preserve the field.
+  - [ ] `ownership-mutable-cycles` Refuse stores that could close a ring
     - Test a self-cycle, mutual references, cyclic closures, a callback linking two older owners, weak cache back edges and a detached cycle per edit. Preserve strong identity and show bounded retained bytes without runtime graph discovery.
-    - A failure to handle an existing legal program blocks cutover. Record any required source change in the language contract for approval before implementing it.
+    - A refusal names the path back and offers a `weak` field and a region as fixes. Stores of new objects and stores within one owner pass without either.
+    - A store through `any` that breaks the owner order raises before it changes anything. Count how many do so in the compiler's own test run.
+    - Fix every store this refuses in the compiler, its libraries and Tecs before cutover. Move values that lead back to a weak table's key into the key.
   - [ ] `ownership-revisions` Bound compiler and server retention
     - Hold old results, syntax trees, tokens and sessions across edits, replacement, cancellation and close. Compare released and retained samples to the same control, with a fixed cache, reader count and history depth.
     - Test the compiler and server without source ownership annotations. Include fresh diagnostics, semantic tokens, formatting and the stdio protocol.

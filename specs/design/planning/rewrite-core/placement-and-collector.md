@@ -186,15 +186,29 @@ Check before committing the mutation. An incompatible loaded unit or
 foreign operation fails admission before it can expose a dangling edge.
 Unknown calls must conservatively allow retention until verified.
 
-**Open compatibility issue.** A general mutable graph can acquire strong
-cycles after publication and detach subgraphs indefinitely. Joining
-everything to a session or process would let retention grow without bound.
-There is no general solution in the prototype. Test cross-revision cycles,
-callbacks and dynamic stores against existing legal programs. If a bounded
-plan cannot preserve them, block the edition switch and bring the precise
-source restriction or alternative representation to language review. The
-decision to remove GC does not authorize silently rejecting those programs,
-leaking cycles or adding a periodic graph pass.
+**Decided.** Nupp refuses a store that could make independently owned objects
+own each other in a ring. It neither leaks such a ring nor searches for one.
+
+1. A new object can always move into a container. Nothing can lead back from
+   it yet.
+2. Objects with one owner can point at each other freely, at no cost. The
+   compiler infers that owner, or the program puts them in one `Region<T>`.
+3. Where the field types allow a ring and neither case is proved, the checker
+   refuses the store. Its message shows the path back. It offers both fixes,
+   a [weak field](language-core.md#weak-fields-and-ownership-rings) and a
+   region.
+4. The same rule covers a stored closure, through what it captures.
+5. A store through `any` is checked when it runs. The check compares the two
+   owners' order, reads no other object, and raises before anything changes.
+
+A static count found 357 candidate stores among the compiler's 26,714, and
+25 among 3,108 in Tecs. Many store a call's new result, which the first case
+settles once the callee's summary says so. Another 5,919 of the compiler's
+stores go through `any`. How many of those would raise is unknown until the
+check runs in a test build.
+
+Joining possible rings into one group was rejected. A bounded cache would
+keep every entry it evicts for as long as any one entry lives.
 
 ### Regions
 

@@ -294,6 +294,45 @@ return a.value
 end)
 
 conformance.case(
+    "language-core#weak-fields-and-ownership-rings",
+    "a weak field gives nil once the last owner lets go",
+    function(): nil
+        local source = [[
+local record Entry
+    label: int64
+    weak older: Entry?
+end
+local first: Entry? = Entry(label = 1, older = nil)
+local second = Entry(label = 2, older = first)
+assert(second.older ~= nil)
+first = nil
+return second.older == nil
+]]
+        test.eq(conformance.run(source), true)
+    end,
+    COLLECTOR
+)
+
+conformance.case(
+    "language-core#weak-fields-and-ownership-rings",
+    "a store that could close a ring is refused",
+    function(): nil
+        local source = [[
+local record Entry
+    label: int64
+    %solder: Entry?
+end
+local function link(newer: Entry, older: Entry): nil
+    newer.older = older
+end
+return link
+]]
+        conformance.refuses(source:format("weak "), source:format(""))
+    end,
+    COLLECTOR
+)
+
+conformance.case(
     "language-core#methods-follow-their-declaration",
     "a record's methods follow its declaration",
     function(): nil

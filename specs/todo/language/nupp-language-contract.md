@@ -338,6 +338,12 @@ selection, pacing controls and hooks that force a collector cycle.
 Ordinary calls keep their syntax across suspension. No source lifetime
 annotations, `async` or `await` are required.
 
+One source restriction comes with reclamation. A store that could make
+independently owned objects own each other in a ring is an error, unless one
+direction is a `weak` field or both objects share a region. The
+[cycle rule](../../design/planning/rewrite-core/placement-and-collector.md#cycles)
+has the details. No collector is left to free such a ring.
+
 ### Numeric operations
 
 Keep ordinary scalar math and the existing `math.f32`, `math.i32`,
