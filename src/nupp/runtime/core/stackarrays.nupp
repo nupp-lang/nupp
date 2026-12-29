@@ -102,7 +102,7 @@ export function get(ctx: voidptr, frame: voidptr, pc: voidptr, array: uint64, ke
     return result
 end
 
---- The element `key`, value slot `keySlot`'s, names of the value slots from `first`,
+--- The element value slot `keySlot` names of the value slots from `first`,
 --- for value slot `into`, nil past their end. `form` is as `get` takes it.
 export function slot(
     ctx: voidptr,
@@ -110,7 +110,6 @@ export function slot(
     pc: voidptr,
     into: uint64,
     keySlot: uint64,
-    key: uint64,
     first: uint64,
     form: uint64
 ): uint64
@@ -122,7 +121,7 @@ export function slot(
 
         return guestindex.FAILED
     end
-    local index = framearrays.position(key)
+    local index = framearrays.position(native.load64(slotAt(frame, keySlot), 0))
     local result = values.NIL
     if index > 0ULL and index <= length then
         result = native.load64(slotAt(frame, first + index - 1ULL), 0)

@@ -24,7 +24,6 @@ const ops = require("nupp.runtime.core.guestops")
 const access = require("nupp.runtime.core.frameaccess")
 const guestarith = require("nupp.runtime.core.guestarith")
 const guestindex = require("nupp.runtime.core.guestindex")
-const guestmeta = require("nupp.runtime.core.guestmeta")
 const guestoperators = require("nupp.runtime.core.guestoperators")
 local {fieldA, fieldB, fieldC, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
 
@@ -112,17 +111,7 @@ export function addV(
     local right = slots.readValue(frame, regs, fieldC(pc))
     local result = guestarith.arithmetic(guestarith.ADD, left, right)
     if result == values.NIL or result == values.TRUE or result == values.FALSE then
-        result = guestoperators.arithmetic(
-            ctx,
-            frame,
-            pc,
-            guestarith.ADD,
-            guestmeta.META_ADD,
-            result,
-            left,
-            right,
-            native.word(fieldA(pc))
-        )
+        result = guestoperators.arithmetic(ctx, frame, pc, guestarith.ADD, left, right, native.word(fieldA(pc)))
     end
     if result == guestindex.FAILED then
         return native.fail()
@@ -154,17 +143,7 @@ export function subV(
     local right = slots.readValue(frame, regs, fieldC(pc))
     local result = guestarith.arithmetic(guestarith.SUB, left, right)
     if result == values.NIL or result == values.TRUE or result == values.FALSE then
-        result = guestoperators.arithmetic(
-            ctx,
-            frame,
-            pc,
-            guestarith.SUB,
-            guestmeta.META_SUB,
-            result,
-            left,
-            right,
-            native.word(fieldA(pc))
-        )
+        result = guestoperators.arithmetic(ctx, frame, pc, guestarith.SUB, left, right, native.word(fieldA(pc)))
     end
     if result == guestindex.FAILED then
         return native.fail()
@@ -196,17 +175,7 @@ export function mulV(
     local right = slots.readValue(frame, regs, fieldC(pc))
     local result = guestarith.arithmetic(guestarith.MUL, left, right)
     if result == values.NIL or result == values.TRUE or result == values.FALSE then
-        result = guestoperators.arithmetic(
-            ctx,
-            frame,
-            pc,
-            guestarith.MUL,
-            guestmeta.META_MUL,
-            result,
-            left,
-            right,
-            native.word(fieldA(pc))
-        )
+        result = guestoperators.arithmetic(ctx, frame, pc, guestarith.MUL, left, right, native.word(fieldA(pc)))
     end
     if result == guestindex.FAILED then
         return native.fail()
@@ -238,17 +207,7 @@ export function modV(
     local right = slots.readValue(frame, regs, fieldC(pc))
     local result = guestarith.arithmetic(guestarith.MOD, left, right)
     if result == values.NIL or result == values.TRUE or result == values.FALSE then
-        result = guestoperators.arithmetic(
-            ctx,
-            frame,
-            pc,
-            guestarith.MOD,
-            guestmeta.META_MOD,
-            result,
-            left,
-            right,
-            native.word(fieldA(pc))
-        )
+        result = guestoperators.arithmetic(ctx, frame, pc, guestarith.MOD, left, right, native.word(fieldA(pc)))
     end
     if result == guestindex.FAILED then
         return native.fail()

@@ -32,22 +32,19 @@ local function faulted(ctx: voidptr, frame: voidptr, pc: voidptr, fault: uint64,
     return guestindex.FAILED
 end
 
---- What `left` and `right` make under `operation` of `guestarith`, given `inline`, what
---- `guestarith.arithmetic` answered: a number, or one of nil, true and false for
---- operands it leaves. `meta` is the operation's metamethod, whose result lands in slot
---- `into`.
+--- What `left` and `right` make under `operation` of `guestarith`, whose metamethod's
+--- result lands in slot `into`.
 export function arithmetic(
     ctx: voidptr,
     frame: voidptr,
     pc: voidptr,
     operation: uint64,
-    meta: uint64,
-    inline: uint64,
     left: uint64,
     right: uint64,
     into: uint64
 ): uint64
-    local result = inline
+    -- A number, or one of nil, true and false for operands it leaves.
+    local result = guestarith.arithmetic(operation, left, right)
     if result == values.NIL then
         result = guestarith.wideresult(ctx, operation, left, right)
     end
@@ -76,12 +73,20 @@ export function arithmetic(
         if route == values.TRUE then
             return guestsetops.operate(ctx, setoperations.DIFFERENCE, left, right)
         elseif route ~= values.NIL then
-            return guestindex.routed(ctx, frame, pc, route, setoperations.DIFFERENCE, left, right, into, 0ULL)
+            return guestindex.routed(
+                ctx,
+                frame,
+                pc,
+                route,
+                left,
+                right,
+                into | setoperations.DIFFERENCE << guestindex.OPERATION_BITS
+            )
         end
     end
-    local callee = guestmeta.binaryMeta(ctx, meta, left, right)
+    local callee = guestmeta.binaryMeta(ctx, guestmeta.META_ADD + operation, left, right)
     if callee ~= 0ULL then
-        return guestindex.called(ctx, frame, pc, callee, left, right, into, 0ULL)
+        return guestindex.called(ctx, frame, pc, callee, left, right, into)
     end
 
     return faulted(ctx, frame, pc, guestscope.FAULT_ARITH, left, right)
@@ -111,16 +116,17 @@ export function order(
         meta = guestmeta.META_LE
         setOperation = setoperations.SUBSET
     end
+    local truth = into | guestindex.TRUTH
     -- Sets order by inclusion, or by their metatable's route.
     local route = guestsetops.route(ctx, setOperation, left, right)
     if route == values.TRUE then
         return guestsetops.operate(ctx, setOperation, left, right)
     elseif route ~= values.NIL then
-        return guestindex.routed(ctx, frame, pc, route, setOperation, left, right, into, 1ULL)
+        return guestindex.routed(ctx, frame, pc, route, left, right, truth | setOperation << guestindex.OPERATION_BITS)
     end
     local callee = guestmeta.binaryMeta(ctx, meta, left, right)
     if callee ~= 0ULL then
-        return guestindex.called(ctx, frame, pc, callee, left, right, into, 1ULL)
+        return guestindex.called(ctx, frame, pc, callee, left, right, truth)
     end
 
     return faulted(ctx, frame, pc, guestscope.FAULT_COMPARE, left, right)
@@ -134,7 +140,7 @@ export function length(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64,
         if not tables.isSet(header) then
             local callee = guestmeta.binaryMeta(ctx, guestmeta.META_LEN, value, values.NIL)
             if callee ~= 0ULL then
-                return guestindex.called(ctx, frame, pc, callee, value, value, into, 0ULL)
+                return guestindex.called(ctx, frame, pc, callee, value, value, into)
             end
         end
 

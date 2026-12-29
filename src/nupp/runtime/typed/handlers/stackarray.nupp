@@ -146,7 +146,6 @@ export function frameget(
         pc,
         native.word(fieldA(pc)),
         native.word(fieldB(pc)),
-        slots.readValue(frame, regs, fieldB(pc)),
         native.word(fieldC(pc)),
         native.word(fieldD(pc))
     )
