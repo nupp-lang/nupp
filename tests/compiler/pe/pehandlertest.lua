@@ -926,6 +926,14 @@ function M.aGuestDispatchesTypedOpcodes()
     byName[next(typed)] = nil
     local ok, problem = pcall(guestlayout.dispatch, byName, typed)
     test(not ok and tostring(problem):find("has no handler", 1, true), tostring(problem))
+    -- A program with an instruction the runtime lacks is refused before it runs.
+    local program = {}
+    for name, id in pairs(typed) do
+        program[#program + 1] = {code = string.char(id) .. ("\0"):rep(15)}
+    end
+    guestlayout.requireHandlers(program, names, typed)
+    ok, problem = pcall(guestlayout.requireHandlers, program, guestbuild.dispatchedHandlers(runtime()))
+    test(not ok and tostring(problem):find("no handler for opcode", 1, true), tostring(problem))
 end
 
 return M

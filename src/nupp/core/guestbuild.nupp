@@ -3348,6 +3348,7 @@ export function projectGuest(
     end
     local cache = require("nupp.core.sharedcache").directory("kernels")
     local held = runtime("normal", cache, false)
+    guestlayout.requireHandlers(compiled.functions, held.handlers, held.typed)
 
     local resolved = {}
     for qualified, owner in pairs(held.owners) do
@@ -3495,6 +3496,9 @@ export function guest(
     local held = runtime(mode, cacheDirectory, audited == true, aot)
     timings.compile = (timings.compile or 0) + compiled - began
     timings.runtime = (timings.runtime or 0) + os.clock() - compiled
+    local names = case.version >= 8 and held.handlers or handlerNames(caseName, case.version)
+    local typed = case.version >= 8 and held.typed or nil
+    guestlayout.requireHandlers(cached.functions, names, typed)
     local resolved = {}
     for name, owner in pairs(held.owners) do
         resolved[name] = {owner = owner}
@@ -3509,8 +3513,8 @@ export function guest(
         selected = held.codes,
         scopes = held.scopes,
         executable = cached,
-        handlers = case.version >= 8 and held.handlers or handlerNames(caseName, case.version),
-        typed = case.version >= 8 and held.typed or nil,
+        handlers = names,
+        typed = typed,
         caseName = caseName,
         audited = audited == true,
         refusals = {},
