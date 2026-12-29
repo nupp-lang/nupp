@@ -12,6 +12,7 @@ local paths = require("tests.helpers.paths")
 local graph = require("nupp.compiler.vm.graph")
 local service = require("nupp.compiler.vm.nativeservice")
 local guestbuild = require("nupp.core.guestbuild")
+local guestlayout = require("nupp.core.guestlayout")
 local corebytecode = require("nupp.compiler.vm.corebytecode")
 local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
@@ -816,6 +817,126 @@ function M.theCountersCostIsMeasured()
     local file = assert(io.open(REPORT, "wb"))
     file:write(table.concat(rows, "\n") .. "\n")
     file:close()
+end
+
+-- `session` with some of its functions replaced, for a runtime that differs from a built
+-- one in those alone.
+local function sessionWith(session, changes)
+    local changed = {}
+    for name, value in pairs(session) do
+        changed[name] = value
+    end
+    for name, value in pairs(changes) do
+        changed[name] = value
+    end
+
+    return changed
+end
+
+-- `text` with `from` replaced, which it holds once.
+local function swapped(text, from, to)
+    local at, stop = text:find(from, 1, true)
+    assert(at and not text:find(from, stop + 1, true), from)
+
+    return text:sub(1, at - 1) .. to .. text:sub(stop + 1)
+end
+
+-- The typed step function takes over an instruction by having an arm of its number, once
+-- the step function has none. Here LISTLEN takes the number Len leaves.
+function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
+    local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
+    -- The edited modules go under a source root of their own, each where its name says, so
+    -- the project finds them by their names.
+    local include = "build/pehandlertest"
+    local len, listlen = opcode("Len"), opcode("LISTLEN")
+    for _, fixture in ipairs(fixtures) do
+        local text
+        if fixture.moduleName == handlers.STEP_MODULE then
+            text = swapped(source(fixture.path), "export const LEN = " .. len, "")
+            text = swapped(text, "elseif opcode == LEN then", "elseif opcode == 256 then")
+        elseif fixture.moduleName == handlers.TYPED_STEP_MODULE then
+            text = swapped(source(fixture.path), " LISTLEN=" .. listlen .. " ", " LISTLEN=" .. len .. " ")
+            text = swapped(text, "opcode == " .. listlen .. " then", "opcode == " .. len .. " then")
+        end
+        if text ~= nil then
+            fixture.include = include
+            fixture.path = ("%s/%s/%s.nupp"):format(paths.root, include, (fixture.moduleName:gsub("%.", "/")))
+            assert(fs.mkdir(fs.dirname(fixture.path)) or fs.exists(fs.dirname(fixture.path)))
+            local file = assert(io.open(fixture.path, "wb"))
+            file:write(text)
+            file:close()
+        end
+    end
+    local moved = service.buildUnits(fixtures, roots, handlerRoots)
+
+    local names, held = guestbuild.dispatchedHandlers(moved), {}
+    for _, name in ipairs(names) do
+        held[name] = true
+    end
+    test(not held.Len and held.Invalid, "the step function no longer handles Len")
+    test.eq(#names, #guestbuild.dispatchedHandlers() - 1, "it handles every other instruction")
+    local dispatch = guestlayout.dispatchNames(held, handlers.typedDispatch(moved))
+    test.eq(dispatch[len + 1], "LISTLEN")
+    test.eq(dispatch[listlen + 1], "Invalid")
+    local g = handlers.dispatched(moved, "LISTLEN")
+    graph.verify(g)
+    test.eq(canonical(g, true), canonical(handlers.dispatched(runtime(), "LISTLEN"), true))
+    local ok, problem = pcall(handlers.dispatched, moved, "Len")
+    test(not ok and tostring(problem):find("no arm for Len", 1, true), tostring(problem))
+
+    -- A number both have an arm for is refused.
+    local both = sessionWith(moved.session, {
+        tree = function(name)
+            return (name == handlers.STEP_MODULE and runtime() or moved).session.tree(name)
+        end
+    })
+    ok, problem = pcall(handlers.typedDispatch, {catalog = moved.catalog, session = both})
+    test(not ok and tostring(problem):find("an id the step function handles", 1, true), tostring(problem))
+
+    -- Without the step function, the typed one derives Invalid too.
+    local alone = {
+        catalog = moved.catalog,
+        session = sessionWith(moved.session, {
+            has = function(name)
+                return name ~= handlers.STEP_MODULE and moved.session.has(name)
+            end
+        })
+    }
+    test.eq(table.concat(guestbuild.dispatchedHandlers(alone), " "), "Invalid")
+    test.eq(handlers.moduleOf("Invalid", alone), handlers.TYPED_STEP_MODULE)
+    test.eq(callees(handlers.dispatched(alone, "Invalid")), "nupp.runtime.core.guestops.fail")
+end
+
+-- A guest's entry installs the typed handlers beside the others: its program is typed
+-- wherever the compiler that built it is.
+function M.aGuestDispatchesTypedOpcodes()
+    local typed = handlers.typedDispatch(runtime())
+    local names = guestbuild.dispatchedHandlers(runtime())
+    for name in pairs(typed) do
+        names[#names + 1] = name
+    end
+    local byName = {}
+    for index, name in ipairs(names) do
+        byName[name] = index * 4
+    end
+    local dispatch = guestlayout.dispatch(byName, typed)
+    test.eq(#dispatch, 256)
+    test(next(typed) ~= nil, "the typed step function has opcodes")
+    for name, id in pairs(typed) do
+        test.eq(dispatch[id + 1], byName[name], name)
+        test(dispatch[id + 1] ~= byName.Invalid, name .. " is refused")
+    end
+    byName[next(typed)] = nil
+    local ok, problem = pcall(guestlayout.dispatch, byName, typed)
+    test(not ok and tostring(problem):find("has no handler", 1, true), tostring(problem))
+    -- A program with an instruction the runtime lacks is refused before it runs.
+    local program = {}
+    for name, id in pairs(typed) do
+        program[#program + 1] = {code = string.char(id) .. ("\0"):rep(15)}
+    end
+    guestlayout.requireHandlers(program, names, typed)
+    ok, problem = pcall(guestlayout.requireHandlers, program, guestbuild.dispatchedHandlers(runtime()))
+    test(not ok and tostring(problem):find("no handler for opcode", 1, true), tostring(problem))
 end
 
 return M

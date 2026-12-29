@@ -9,6 +9,7 @@ local test = require("assert")
 local loader: any = require
 local liveness: any = loader("nupp.core.optimize.liveness")
 local graphs = require("tests.compiler.checks.passgraphs")
+local builders = require("tests.compiler.checks.passbuilders")
 local objects = require("tests.compiler.checks.passobjects")
 const {type Checked, type Instruction} = require("tests.compiler.checks.passobjects")
 
@@ -20,18 +21,30 @@ const SEED = 1
 -- The functions of each run of random ones.
 const FUNCTIONS = 40
 
+local ready: boolean = false
+
+-- As `objects.check`, with the builders it takes, which the first use compiles.
+local function checked(code: {Instruction}, seed: integer): Checked
+    if not ready then
+        objects.use(builders.compiled())
+        ready = true
+    end
+
+    return objects.check(code, seed)
+end
+
 local function check(code: {Instruction}): Checked
     code[#code + 1] = {"RET.V", 0}
-    local checked = objects.check(code, SEED)
-    test.eq(checked.refused, nil)
+    local found = checked(code, SEED)
+    test.eq(found.refused, nil)
 
-    return checked
+    return found
 end
 
 local function requireMade(code: {Instruction}, before: integer, after: integer): nil
-    local checked = check(code)
-    test.eq(checked.before, before)
-    test.eq(checked.after, after)
+    local found = check(code)
+    test.eq(found.before, before)
+    test.eq(found.after, after)
 end
 
 function M.anObjectOnlyItsFieldsAreReadOfIsNotMade(): nil
@@ -160,16 +173,16 @@ end
 -- for one: each has a slot for the object and none for the bits.
 function M.anObjectAndItsBitsAreOneThroughLoops(): nil
     for _, seed in ipairs({10402, 10457, 10727, 10946, 11404, 11451}) do
-        test.eq(objects.check(objects.generate(graphs.random(seed)), seed).refused, nil)
+        test.eq(checked(objects.generate(graphs.random(seed)), seed).refused, nil)
     end
 end
 
 function M.randomFunctionsMeanTheSameWithFewerObjects(): nil
     local before, after = 0, 0
     for seed = 1, FUNCTIONS do
-        local checked = objects.check(objects.generate(graphs.random(seed)), seed)
-        before += checked.before
-        after += checked.after
+        local found = checked(objects.generate(graphs.random(seed)), seed)
+        before += found.before
+        after += found.after
     end
     assert(after * 5 <= before * 4, ("%d objects of %d are still made"):format(after, before))
 end

@@ -79,9 +79,7 @@ export const sink: {value: any} = {value = nil}
 --- measurement is of nothing.
 ---
 --- The store is to a field of this module's `sink`, which is visible outside the
---- measured body and so cannot be removed. Nothing checks that this stays true as the
---- VM's compiler changes; a collapse in the reported durations is the only signal,
---- which is why it is worth reading them.
+--- measured body and so cannot be removed.
 ---
 --- @param value whatever the measured body produced
 export function keep(value: any): nil

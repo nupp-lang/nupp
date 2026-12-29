@@ -71,9 +71,9 @@ interpreter loop in C.
 Comptime runs in the compiler's process. `comptime/render.nupp` writes a checked
 body as a chunk and `comptime/execute.nupp` runs it, holding its budget and
 diagnostics ([`comptime/init.nupp`](../../../src/nupp/compiler/comptime/init.nupp)).
-`quote` writes a result as Lua source, and
-`taggedprofile.comptime` loads it back. Quoting refuses a table reachable by
-two paths, NaN and the infinities (`NUPP2413`).
+The checker writes a result as a frozen region
+([`core/bytecode/frozen.nupp`](../../../src/nupp/core/bytecode/frozen.nupp)),
+which the program reads where it first reaches the block.
 
 | Directory | Lines |
 | --- | ---: |
@@ -704,11 +704,6 @@ interpreter, with `NUPP_CORE_JIT` unset on both, is recorded by
 
 ### Deleted
 
-The last phase deletes:
-
-- `quote` and the `comptime` hook of `vm/taggedprofile.nupp`, with
-  `NUPP2413`'s refusals of sharing, cycles and non-finite floats.
-
 The step function and the untyped bytecode stay until the new core builds the
 compiler, as the [deletion schedule](../planning/rewrite-core.md#deletion-schedule)
 says.
@@ -866,11 +861,10 @@ graph TD
   - [ ] `interp-queries` Add the lowering, instantiation and comptime query kinds
     - Waits on `incr-query-kinds`, `incr-signatures`, `incr-facts` and `incr-bodies` of [incremental-core](incremental-core.md#tasks), and on none of its other tasks.
     - Each is a query kind file under `src/nupp/compiler/queries/`, and after the private body edit in `bench/compiler-reuse/edits.py` only the edited function's lowering query reruns.
-- [ ] `interp-deletions` Delete the all-known evaluator (**PHASE**)
-  - [ ] `interp-delete-interpret` Delete `pe/interpret.nupp` and the comptime evaluator (R9)
-    - `pe/interpret.nupp`, `quote` and the `comptime` hook of `vm/taggedprofile.nupp` are gone, `pe/evaluate.nupp` folds through the comptime entry, and `nupp fixpoint --runtime core` passes.
-    - Done: `pe/interpret.nupp` is gone and `pe/evaluate.nupp` folds through the comptime entry. `quote` and the hook wait on `interp-frozen-encoding`, and the `Differential` job on `interp-random-programs`.
-    - The `Differential` job is gone with `pecappeddifferentialtest`, and `.github/review.md` names `interp-random-programs`'s leg in its place.
+- [x] `interp-deletions` Delete the all-known evaluator (**PHASE**)
+  - [x] `interp-delete-interpret` Delete `pe/interpret.nupp` and the comptime evaluator (R9)
+    - No evaluator of core form besides `pe/evaluate.nupp` exists, it folds through the comptime entry, a comptime result reaches the program from its frozen region, and `nupp fixpoint --runtime core` passes.
+    - Generated programs are checked by `interp-random-programs`'s leg, which `.github/review.md` names, and by no job of their own.
 - [ ] `interp-references` Hold typed objects behind `any` and interfaces (**PHASE**)
   - [ ] `interp-typed-references` Give an `any` and an interface value typed objects
     - An `any` or an interface value may hold a typed object with its type id, and `ANYCAST.REF` narrows one to a record type, refusing another type, each in an in-process test.

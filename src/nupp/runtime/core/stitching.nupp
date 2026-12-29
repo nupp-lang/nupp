@@ -18,12 +18,13 @@ A back edge does the same.
 
 A typed call enters its function past the first instruction, so it is the call
 that has the function stitched, from the caller's frame, before it is made.
-Stitched code calls the runtime at a typed call, a back edge, and an instruction it
-has no stencil for (nuppstitchstep in native/corec/stitchhandlers.c). `within`
-makes the typed call. It goes on at the loop's header when the interpreter has
-nothing to do at the back edge: stop a cancelled program, charge a budget or run
-finalizers (gueststep). Otherwise the interpreter's handler runs the one
-instruction. The code goes on after it, or in the code of the function called or
+Stitched code calls the runtime at a typed call and an instruction it has no stencil
+for (nuppstitchstep in native/corec/stitchhandlers.c). At a back edge it does when
+one of the words `nuppstencilquiet` in native/corec/nuppstencil.h reads says that
+there is something to do. `within` makes the typed call. It goes on at the loop's
+header when the interpreter has nothing to do at the back edge: stop a cancelled
+program, charge a budget or run finalizers (gueststep). Otherwise the interpreter's
+handler runs the one instruction. The code goes on after it, or in the code of the function called or
 returned to. After a yield or an error, or where there is no code, the interpreter
 goes on from wherever the program is then.
 
@@ -183,6 +184,26 @@ local function staged(frame: voidptr): voidptr
     )
 end
 
+-- Takes the program's instruction limit away while the stitcher or the requester runs:
+-- what they do isn't the program's, and either would use up a task's slice, or raise
+-- the error of a limit where only it would catch it.
+local function unlimit(ctx: voidptr, services: voidptr): nil
+    local remaining = native.load64(ctx, context.REMAINING)
+    if remaining ~= context.UNLIMITED then
+        native.store64(services, native.fieldOffset<guestscope.Services>("stitchlimit"), remaining + 1ULL)
+        native.store64(ctx, context.REMAINING, context.UNLIMITED)
+    end
+end
+
+-- Gives the program back the limit `unlimit` took.
+local function limit(ctx: voidptr, services: voidptr): nil
+    local remaining = field(services, native.fieldOffset<guestscope.Services>("stitchlimit"))
+    if remaining ~= 0ULL then
+        native.store64(services, native.fieldOffset<guestscope.Services>("stitchlimit"), 0ULL)
+        native.store64(ctx, context.REMAINING, remaining - 1ULL)
+    end
+end
+
 -- Ends the call `start` made from `frame`: what it answered.
 local function complete(services: voidptr, frame: voidptr): uint64
     local slot = staged(frame)
@@ -209,7 +230,8 @@ end
 -- code it published, nil for a function to ask about again once it has run as much as
 -- it had, or anything else for one that cannot be stitched, and from the function that
 -- asks for tier 2 code, the word its answer will be left in.
-local function finish(services: voidptr, frame: voidptr): nil
+local function finish(ctx: voidptr, services: voidptr, frame: voidptr): nil
+    limit(ctx, services)
     local target = field(services, native.fieldOffset<guestscope.Services>("stitchtarget"))
     local asking = field(services, native.fieldOffset<guestscope.Services>("asking"))
     local answer = complete(services, frame)
@@ -282,6 +304,7 @@ local function stitch(ctx: voidptr, services: voidptr, frame: voidptr, pc: voidp
         tiercode.refuse(tiercode.stateAt(services, id))
     elseif answer == STARTED then
         native.store64(services, native.fieldOffset<guestscope.Services>("stitchtarget"), id)
+        unlimit(ctx, services)
     end
 
     return answer
@@ -298,12 +321,12 @@ end
 -- its call from the instruction at `pc` in `frame` has returned there: whether it was
 -- the stitcher's. The instruction was counted before that call, but not before the
 -- other, which is made first: one that runs once can still have its function stitched.
-local function answered(services: voidptr, frame: voidptr, pc: voidptr): boolean
+local function answered(ctx: voidptr, services: voidptr, frame: voidptr, pc: voidptr): boolean
     if not returned(services, frame, pc) then
         return false
     end
     local asking = field(services, native.fieldOffset<guestscope.Services>("asking"))
-    finish(services, frame)
+    finish(ctx, services, frame)
 
     return asking == 0ULL
 end
@@ -339,6 +362,7 @@ local function ask(ctx: voidptr, services: voidptr, frame: voidptr, pc: voidptr)
     if answer == STARTED then
         native.store64(services, native.fieldOffset<guestscope.Services>("stitchtarget"), hot - 1ULL)
         native.store64(services, native.fieldOffset<guestscope.Services>("asking"), 1ULL)
+        unlimit(ctx, services)
     end
 
     return answer
@@ -346,6 +370,7 @@ end
 
 -- Counts an entry of function `id`.
 local function countEntry(ctx: voidptr, id: uint64): nil
+    tiercode.attend(native.loadPointer(ctx, context.SERVICE_SCOPE))
     local count = profiles.entered(ctx, id)
     if tiercode.turnsHot(count) then
         local info = infoOf(native.loadPointer(ctx, context.CATALOG), id)
@@ -361,6 +386,7 @@ local function countLoop(ctx: voidptr, frame: voidptr, header: voidptr): nil
         local index = indexOf(frame, header)
         tiercode.heat(native.loadPointer(ctx, context.SERVICE_SCOPE), functionOf(frame), index, index)
     end
+    tiercode.leaveBe(native.loadPointer(ctx, context.SERVICE_SCOPE), functionOf(frame))
 end
 
 -- What `enter` answers.
@@ -370,7 +396,7 @@ local function entering(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     if state == 0ULL then
         return INTERPRET
     end
-    local resumed = answered(services, frame, pc)
+    local resumed = answered(ctx, services, frame, pc)
     tiercode.collect(services, functionOf(frame))
     local asking = ask(ctx, services, frame, pc)
     if asking ~= INTERPRET then
@@ -447,7 +473,7 @@ local function goingBack(ctx: voidptr, frame: voidptr, pc: voidptr, header: uint
         return INTERPRET
     end
     -- Before the interpreter runs a finalizer from the slot the stitcher answered in.
-    local resumed = answered(services, frame, pc)
+    local resumed = answered(ctx, services, frame, pc)
     if finalizers.quiet(ctx) ~= 1ULL then
         return INTERPRET
     end
@@ -595,7 +621,7 @@ end
 --- call is refused.
 export function typedCall(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    local resumed = answered(services, frame, pc)
+    local resumed = answered(ctx, services, frame, pc)
     local c = native.loadPointer(ctx, context.CATALOG)
     local target = native.load64(pc, CALLED)
     if target < native.load64(c, native.fieldOffset<catalog.Catalog>("count")) then
@@ -734,7 +760,7 @@ export function resume(ctx: voidptr, frame: voidptr, pc: voidptr, failed: uint64
         return INTERPRET
     end
     if guessAnswered(services, frame, pc) then
-        finish(services, frame)
+        finish(ctx, services, frame)
 
         return pastGuess(services, frame, pc)
     end

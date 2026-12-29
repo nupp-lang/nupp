@@ -112,7 +112,6 @@ local editionindex = require("nupp.compiler.check.editionindex")
 local editionutf8 = require("nupp.compiler.check.editionutf8")
 local editionwidths = require("nupp.compiler.check.editionwidths")
 local COMPILER_SURFACES = require("nupp.compiler.check.surfaces").COMPILER_SURFACES
-local RECEIVER_INTRINSICS = require("nupp.compiler.check.receiverintrinsics")
 
 --- Whether a callee names a trusted task-scope constructor.
 --- Qualified paths and function aliases retain the identity of `coroutine.scope`.
@@ -202,38 +201,6 @@ local function debugFormatPlan(format: string): any
     end
 
     return nil
-end
-
--- Whether a call is `keep` on a receiver statically known to hold the module
--- `debug.bench` returns. Recognized on the same terms as zoneIntrinsic above, and for
--- the same reason: the sink exists to make a measured value escape, and a call in the
--- measured loop is the cost it must not add.
-local function keepIntrinsic(c, callee): boolean
-    if not callee or not F.DotIndex.is(c.view, callee) or not syntaxview.read(c.view, callee, "name") then
-        return false
-    end
-    local benchModule = RECEIVER_INTRINSICS[syntaxview.read(c.view, callee, "name").text]
-    if benchModule ~= "debug.bench" then
-        return false
-    end
-    local base = syntaxview.read(c.view, callee, "obj")
-    if not base or not F.NameExpr.is(c.view, base) or not base.token then
-        return false
-    end
-    local baseType = c.lookupVar(base.token.text)
-    if not baseType then
-        return false
-    end
-    local benchType = c.env and c.env.resolveModule and c.env.resolveModule(c.env, benchModule)
-    if not benchType then
-        return false
-    end
-    local owner = rawType(baseType)
-    if owner.tag == "nominal" then
-        owner = owner.origin or owner
-    end
-
-    return owner == benchType
 end
 
 --- A type, as nupp.compiler.types builds them.
@@ -732,17 +699,6 @@ export function install(c: state.Checker): state.ExprHandlers
                 node.logModule = sourceIdentity and sourceIdentity:match("^(.*)%.[^.]+$") or "debug.log"
                 node.logFormatIntrinsic = debugFormatPlan(literalString(format) or "")
             end
-        end
-        -- One positional argument and nothing else: the sink stores exactly the value
-        -- it was handed, so a table call, a string call, or a pack would be storing
-        -- something other than what the source wrote.
-        if not argTable
-            and not argStr
-            and #argExprs == 1
-            and positionalOnly(c.view, argExprs)
-            and keepIntrinsic(c, callee)
-        then
-            node.keepIntrinsic = true
         end
         local intrinsic = ownershipIntrinsic(c, callee)
         if intrinsic then

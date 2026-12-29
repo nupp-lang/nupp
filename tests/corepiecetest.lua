@@ -607,6 +607,11 @@ function M.catalogPiecesRelocateTheirEncodedInstructions()
         test.eq(fn.blockPCs, nil)
     end
     test.eq(writer.encode(linked, {0}, 16, nil).bytes, writer.encode(expected, {0}, 16, nil).bytes)
+
+    -- A rebuild's workers keep the same pieces a cold build does.
+    local rebuilt = corelink.link(corepiece.compile(catalog, nil, nil, false), "pieces.main")
+    test.eq(rebuilt.functions[1].instructions, nil)
+    same(rebuilt, linked)
 end
 
 function M.legacySeedCatalogKeepsTheCheckedProgram()

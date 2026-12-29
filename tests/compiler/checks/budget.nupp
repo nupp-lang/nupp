@@ -1,21 +1,27 @@
 --[[
-A compiler check's cases against the time its command has left.
+A compiler check's cases against the time its command has.
 
-`.github/scripts/run-compiler-check.lua` starts a check's command, kills it 60 s
-after it started and holds it to the floor in its file under
-`tests/compiler/checks/`. This is the side inside the command. It stops starting
-cases 50 s in, leaving the case in flight and the exit the rest, so a check that
-slowed down ends on its own and names what it did not reach. It writes a journal
-line for each case, from which the runner counts the cases completed and names
-the ones a kill left unreached. Run by hand it has no limit, since nothing kills it.
+`.github/scripts/run-compiler-check.lua` starts a check's command, gives it 60 s for its
+cases, or the `limit` its file gives, and holds it to the floor in its file under
+`tests/compiler/checks/`. This is the side inside the command. The time starts when the
+check opens its budget, since loading the compiler takes most of a minute on a hosted
+runner and is not what a check is for. No case starts in the last sixth of the time,
+which is for the case in flight and the exit, so a check that slowed down ends on its
+own and names what it did not reach. It writes a journal line for each case, from which
+the runner counts the cases completed and names the ones a kill left unreached. Run by
+hand it has no limit, since nothing kills it.
 ]]
 
---- How long after its command started a check stops starting cases, in
---- milliseconds.
-export const STOP = 50000
+--- The milliseconds a check whose file gives no limit has once it has loaded, and
+--- the part of its time, at the end, in which it starts no case. The checks with longer
+--- limits have longer cases.
+export const LIMIT = 60000
+
+export const LAST = 1 / 6
 
 --- Writes one journal line: `planned`, `started`, `passed`, `failed` or
---- `unreached`, and the case's name.
+--- `unreached`, and the case's name, or `opened` and how many milliseconds the check
+--- took to load.
 export type Journal = function(string, string): nil
 
 --- One check's cases and the time they have.
@@ -35,30 +41,79 @@ export record Budget
     notReached: {string}
 end
 
---- A budget whose command started at `started` on `clock`.
-export function new(clock: function(): number, started: number, journal: Journal): Budget
-    return Budget(clock = clock, deadline = started + STOP, journal = journal, completed = 0, notReached = {})
+--- A budget whose time starts at `started` on `clock` and ends `limit` milliseconds
+--- later.
+export function new(clock: function(): number, started: number, journal: Journal, limit: number?): Budget
+    return Budget(
+        clock = clock,
+        deadline = started + (limit or LIMIT) * (1 - LAST),
+        journal = journal,
+        completed = 0,
+        notReached = {}
+    )
 end
 
---- A budget for this process: the start time and journal the runner passes in
---- `NUPP_CHECK_STARTED` and `NUPP_CHECK_JOURNAL`, or, run by hand, no deadline
---- and no journal. The runner first runs a check only to load
---- it, with `NUPP_CHECK_PREPARE` set, and that run ends here.
+local function readAll(path: string): string?
+    local file = io.open(path, "rb")
+    if file == nil then
+        return nil
+    end
+    local text = file:read("*a") as string
+    file:close()
+
+    return text
+end
+
+--- What `make` answers, which the run that only loads the check makes and keeps in the
+--- file `path` for the timed run after it. Run by hand, a check makes it every time.
+export function prepared(path: string, make: function(): string): string
+    if os.getenv("NUPP_CHECK_STARTED") ~= nil then
+        local kept = readAll(path)
+        if kept ~= nil then
+            return kept
+        end
+    end
+    -- What an earlier run kept is not to be read should this fail.
+    os.remove(path)
+    local made = make()
+    local file = assert(io.open(path, "wb"))
+    file:write(made)
+    file:close()
+
+    return made
+end
+
+--- A budget for this process: the start time, limit and journal the runner passes in
+--- `NUPP_CHECK_STARTED`, `NUPP_CHECK_LIMIT` and `NUPP_CHECK_JOURNAL`, or, run by hand,
+--- no deadline and no journal. The runner first runs a check only to load it, with
+--- `NUPP_CHECK_PREPARE` set, and that run ends here.
 export function open(): Budget
     if os.getenv("NUPP_CHECK_PREPARE") ~= nil then
         os.exit(0)
     end
-    local started = tonumber(os.getenv("NUPP_CHECK_STARTED") or "") or math.huge
+    local started = tonumber(os.getenv("NUPP_CHECK_STARTED") or "")
     local path = os.getenv("NUPP_CHECK_JOURNAL")
     local opener: any = io.open
     local file: any = path ~= nil and assert(opener(path, "ab")) or nil
 
-    return new(os.monotonic, started, function(event: string, name: string): nil
+    local function journal(event: string, name: string): nil
         if file ~= nil then
             file:write(event, "\t", name, "\n")
             file:flush()
         end
-    end)
+    end
+
+    local now = os.monotonic()
+    if started ~= nil then
+        journal("opened", ("%.0f"):format(now - started))
+    end
+
+    return new(
+        os.monotonic,
+        started ~= nil and now or math.huge,
+        journal,
+        tonumber(os.getenv("NUPP_CHECK_LIMIT") or "") as number?
+    )
 end
 
 --- Names a case the check means to run, so a kill can say it was not reached.

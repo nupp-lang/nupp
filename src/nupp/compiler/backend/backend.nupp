@@ -86,7 +86,8 @@ export type Call = {
 }
 
 --- One function's machine code: `words` where instructions are words, and
---- `bytes` where they are not.
+--- `bytes` where they are not. `Write.join` takes the first as `bytes` too, the least
+--- significant of each word first, since text is quicker to keep and to send.
 export type Code = {
     machine: string,
     words: {integer}?,
@@ -106,6 +107,10 @@ export type Write = {
     --- `address`, and a callee its calls cannot reach goes through a veneer
     --- after the code.
     place: function(code: Code, address: integer, symbols: {[string]: integer}): {integer},
+
+    --- What `place` gives as bytes, for `code` that has `bytes` and whose calls
+    --- all reach what they call.
+    join: function(code: Code, address: integer, symbols: {[string]: integer}): string,
 
     --- The most bytes `place` takes for `code`, which calls `callees`
     --- different functions.

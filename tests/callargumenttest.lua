@@ -9,7 +9,10 @@ local codec = require('nupp.compiler.vm.coregraphcodec')
 local M = {}
 
 local function checked(source, moduleName)
-    local path, name = '=call_arguments.nupp', moduleName or 'nupp.core.callarguments'
+    -- The compiler checks a library module it carries under the module's own name. A
+    -- source with that name and another path is a program's, which can't use `rawget`.
+    local name = moduleName or 'nupp.core.callarguments'
+    local path = moduleName or '=call_arguments.nupp'
     local parsed = parser.parse(
         source
         or [[

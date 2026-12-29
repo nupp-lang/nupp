@@ -112,6 +112,9 @@ export type Graph = {
 -- instruction of the function being compiled, and `FunctionAddress` of one of the
 -- function a typed call names.
 --
+-- `Poll` reads the word an offset past an address that another thread may write, so
+-- each one reads it again, whatever was read before it.
+--
 -- `Guard` goes on where its first operand holds and otherwise has the
 -- interpreter go on at the instruction its second, a FrameState, names. After
 -- them come the handler ABI's arguments but the first, and then the value of
@@ -124,6 +127,7 @@ const ADDED: {
     CodeAddress = {result = "I", operands = {"#"}, variadic = false, effect = "pure"},
     FunctionAddress = {result = "I", operands = {"#", "#"}, variadic = false, effect = "pure"},
     SlotLoad = {result = "*", operands = {"i", "#"}, variadic = false, effect = "read"},
+    Poll = {result = "I", operands = {"i", "i"}, variadic = false, effect = "read"},
     SlotStore = {result = "-", operands = {"i", "a", "#"}, variadic = false, effect = "write"},
     RuntimeCall = {result = "*", operands = {"#"}, variadic = true, effect = "call"},
     Guard = {result = "-", operands = {"i", "#"}, variadic = true, effect = "guard"}

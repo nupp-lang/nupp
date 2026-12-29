@@ -215,20 +215,19 @@ function M.codeGoesOnAfterAnInstructionWithoutAStencil(): nil
     local before = service.traffic()
     same(
         [[
-local function measure(text: string): integer
-    local first = #text
-    local second = #text
-    return first * 10 + second
+local function join(first: any, second: any): any
+    local sum = first + second
+    return sum + second
 end
 
-return measure("abc")
+return join(1, 2)
 ]],
-        33,
+        5,
         2
     )
-    local length = bytecode.describe("Len").id as integer
-    local ran = (service.traffic().done[length] or 0) as integer - (before.done[length] or 0) as integer
-    assert(ran >= 2, "the code was left at the first length")
+    local add = bytecode.describe("Add").id as integer
+    local ran = (service.traffic().done[add] or 0) as integer - (before.done[add] or 0) as integer
+    assert(ran >= 2, "the code was left at the first one")
 end
 
 -- What the interpreter runs for stitched code may raise an error, yield, call back
@@ -644,6 +643,351 @@ out[#out + 1] = tostring((pcall(follow, {2, 9}, 1, 5)))
 return table.concat(out, " ")
 ]==]
     same(source, "4 2 c far d 7.75 false false", 3)
+end
+
+-- Loops of `turns` turns that call nothing, one of each kind, and one that asks its
+-- caller to do something on turn `at` and answers how many it took.
+const LOOPS = [[
+local record Loops
+    count: function(turns: integer): integer
+    halve: function(turns: integer): integer
+    ask: function(turns: integer, at: integer, begin: function(): nil): integer
+    wait: function(turns: integer, state: {[string]: boolean}): integer
+end
+
+local function count(turns: integer): integer
+    local total: integer = 0
+    for i = 1, turns do
+        total = total + i
+    end
+    return total
+end
+
+local function halve(turns: integer): integer
+    local left: integer = turns
+    repeat
+        left = left - 2
+    until left <= 0
+    return left
+end
+
+local function ask(turns: integer, at: integer, begin: function(): nil): integer
+    local total: integer = 0
+    for i = 1, turns do
+        if i == at then
+            begin()
+        end
+        total = total + 1
+    end
+    return total
+end
+
+local function wait(turns: integer, state: {[string]: boolean}): integer
+    local total: integer = 0
+    while total < turns and not state.done do
+        total = total + 1
+    end
+    return total
+end
+
+return Loops(count = count, halve = halve, ask = ask, wait = wait)
+]]
+
+-- Runs `work` with LOOPS' functions stitched. False when this runtime stitches
+-- nothing.
+local function inLoops(work: function(any): nil): nil
+    allow("1")
+    if not service.start(nil, 1) then
+        allow("0")
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    local ok, problem = pcall(function(): nil
+        local loops = run(LOOPS)
+        local before = service.report().stitched as integer
+        loops.count(2)
+        loops.halve(4)
+        loops.ask(2, 0, function(): nil
+        end)
+        loops.wait(2, {done = false})
+        local made = (service.report().stitched as integer) - before
+        assert(made >= 4, "its loops are stitched: " .. table.concat(service.report().refused, "; "))
+        work(loops)
+    end)
+    service.stop()
+    allow("0")
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+-- How often the runtime has made a jump for stitched code.
+local function jumps(): integer
+    local done = service.traffic().done
+    local total: integer = 0
+    for _, name in ipairs({"Jmp", "JmpIf", "JmpIfNot"}) do
+        total += (done[bytecode.describe(name).id as integer] or 0) as integer
+    end
+
+    return total
+end
+
+function M.aLoopJumpsBackWithoutTheRuntime(): nil
+    inLoops(function(loops: any): nil
+        local before = jumps()
+        test.eq(loops.count(20000), 200010000)
+        test.eq(loops.halve(20001), -1)
+        test.eq(loops.wait(20000, {done = false}), 20000)
+        local made = jumps() - before
+        assert(made < 100, ("the runtime made %d jumps"):format(made))
+    end)
+end
+
+-- A string's length needs no runtime. Anything else's is what the interpreter says.
+function M.aStringsLengthIsReadInStitchedCode(): nil
+    inLoops(function(): nil
+        local measure = run([[
+return function(what: any): integer
+    return #what
+end
+]])
+        measure("")
+        local length = bytecode.describe("Len").id as integer
+        local before = service.traffic().done[length] or 0
+        for _, text in ipairs({"", "a", ("ab"):rep(20), ("abc"):rep(5000)}) do
+            local size = #text
+            test.eq(measure(text), size)
+        end
+        test.eq(service.traffic().done[length] or 0, before, "the runtime read none")
+        test.eq(measure({4, 5, 6}), 3)
+        test.eq(
+            measure(
+                legacy.set({}, {
+                    __len = function(): integer
+                        return 9
+                    end
+                })
+            ),
+            9
+        )
+        for _, wrong in ipairs({5, true, 2.5}) do
+            local ok, problem = pcall(measure, wrong)
+            assert(not ok and tostring(problem):find("length") ~= nil, tostring(problem))
+        end
+    end)
+end
+
+function M.aLoopRunsAFinalizerThatComesDueInIt(): nil
+    inLoops(function(loops: any): nil
+        local state: any = {done = false}
+        local weak: any = legacy.set({}, {__mode = "v"})
+        coroutine.wrap(function(): nil
+            weak[1] = legacy.set({}, {
+                __gc = function(): nil
+                    state.done = true
+                end
+            })
+        end)()
+
+        -- Allocates until a collection has found the table dead, without a loop, which
+        -- would run the finalizer.
+        local function collect(turns: integer): nil
+            if weak[1] ~= nil and turns > 0 then
+                state.kept = ("x"):rep(1048576 + turns)
+                collect(turns - 1)
+            end
+        end
+
+        collect(400)
+        test.eq(weak[1], nil, "the table is dead")
+        local turns = loops.wait(1000000, state)
+        assert(state.done, "its finalizer ran")
+        assert(turns < 1000000, "in the loop")
+    end)
+end
+
+function M.aLoopIsChargedAndStoppedAtItsLimit(): nil
+    local bounded = legacy.rawget(_G, "__nupp_with_instruction_budget")
+    if bounded == nil then
+        test.suite.skip("this runtime limits no instructions")
+        return
+    end
+
+    -- The least limit a loop of 300 turns ends within.
+    local function least(count: any): integer
+        local low: integer, high: integer = 0, 4096
+        while low + 1 < high do
+            local limit = (low + high) // 2
+            local ok, answer = pcall(
+                bounded,
+                function(): integer
+                    return count(300)
+                end,
+                limit
+            )
+            if ok then
+                test.eq(answer, 45150)
+                high = limit
+            else
+                test.contains(tostring(answer), "instruction limit exceeded")
+                low = limit
+            end
+        end
+
+        return high
+    end
+
+    local interpreted = least(run(LOOPS).count)
+    assert(interpreted >= 299 and interpreted < 4096, "a turn is charged: " .. tostring(interpreted))
+    inLoops(function(loops: any): nil
+        test.eq(least(loops.count), interpreted, "stitched code charges what the interpreter does")
+
+        -- One that is stitched while the limit holds.
+        local count = run(LOOPS).count
+        local before = service.report().stitched as integer
+        local refused = #service.report().refused
+        local ok, problem = pcall(
+            bounded,
+            function(): integer
+                return count(20000)
+            end,
+            1000
+        )
+        assert(not ok, "the limit holds while a function is stitched")
+        test.contains(tostring(problem), "instruction limit exceeded")
+        assert(service.report().stitched as integer > before, "it was stitched")
+        test.eq(#service.report().refused, refused, table.concat(service.report().refused, "; "))
+    end)
+end
+
+-- A task runs a slice of instructions at a time where something may stop it, as a
+-- checkpoint does.
+function M.aLoopLetsOthersRunWhenItsSliceIsOver(): nil
+    local ok, snapshot = pcall(loader, "nupp.runtime.provider.coresnapshot")
+    if not ok then
+        test.suite.skip("this compiler carries no snapshots")
+        return
+    end
+
+    -- The slices of 500 instructions that a loop of 19,900 turns takes.
+    local function slices(count: any): integer
+        local task = coroutine.create(function(): integer
+            return count(19900)
+        end)
+        local taken: integer = 0
+        repeat
+            local outcome = snapshot.stepThread(task, 500)
+            taken += 1
+            assert(outcome[1] == 1 or outcome[1] == 5, tostring(outcome[2]))
+            if outcome[1] == 1 then
+                test.eq(outcome[2], 198014950)
+            end
+        until outcome[1] == 1
+
+        return taken
+    end
+
+    local interpreted = slices(run(LOOPS).count)
+    assert(interpreted >= 40, ("%d slices"):format(interpreted))
+    inLoops(function(loops: any): nil
+        test.eq(slices(loops.count), interpreted, "stitched code stops as often")
+        test.eq(slices(run(LOOPS).count), interpreted, "stitching a function takes none of its task's slices")
+    end)
+end
+
+function M.aLoopStopsAtABreakpointSetInIt(): nil
+    inLoops(function(loops: any): nil
+        local stops: {integer} = {}
+        local count: integer = 0
+        local answer = loops.ask(100, 40, function(): nil
+            while service.setBreakpoint(
+                loops.ask,
+                count + 1,
+                (function(at: integer): any
+                    return function(): nil
+                        stops[at] = (stops[at] or 0) + 1
+                    end
+                end)(count + 1)
+            ) do
+                count = count + 1
+            end
+        end)
+        for at = 1, count do
+            service.clearBreakpoint(loops.ask, at)
+        end
+        test.eq(answer, 100)
+        assert(count > 0, "a breakpoint was set")
+        local most: integer = 0
+        for _, times in pairs(stops) do
+            most = math.max(most, times)
+        end
+        assert(most >= 59 and most <= 61, ("%d turns stopped"):format(most))
+        test.eq(service.report().failed, nil)
+    end)
+end
+
+function M.aLoopIsCountedOnceTheProgramRecords(): nil
+    inLoops(function(loops: any): nil
+        local recording = false
+        local answer = loops.ask(100, 40, function(): nil
+            recording = service.record(true)
+        end)
+        service.record(false)
+        test.eq(answer, 100)
+        if not recording then
+            test.suite.skip("this runtime records no profiles")
+            return
+        end
+        local turns = service.recorded(loops.ask, 4) as integer
+        assert(turns >= 59 and turns <= 61, ("%d turns were recorded"):format(turns))
+    end)
+end
+
+function M.aLoopMarksSnapshotCardsOnceTheProgramAsks(): nil
+    local ok, problem = pcall(writes.mark, true)
+    if not ok then
+        test.suite.skip(tostring(problem))
+        return
+    end
+    writes.mark(false)
+    inLoops(function(loops: any): nil
+        local fill = run(
+            [[
+local record Node
+    value: integer
+end
+
+local nodes: {Node} = {}
+for i = 1, 4000 do
+    nodes[i] = Node(value = i)
+end
+
+return function(at: integer, begin: function(): nil): integer
+    local total: integer = 0
+    for i, node in ipairs(nodes) do
+        if i == at then
+            begin()
+        end
+        node.value = node.value + 1
+        total = total + 1
+    end
+    return total
+end
+]]
+        )
+        fill(0, function(): nil
+        end)
+        local answer = fill(1000, function(): nil
+            -- Stitching it again would make objects, which are on cards too.
+            service.stop()
+            writes.mark(true)
+            writes.take()
+        end)
+        local marked = #writes.objects(writes.take()) // 2
+        writes.mark(false)
+        test.eq(answer, 4000)
+        assert(marked >= 3000, ("%d of 3001 records written since are taken"):format(marked))
+    end)
 end
 
 -- The function was entered before the stitcher was installed, so only its back

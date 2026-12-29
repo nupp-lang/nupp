@@ -1,0 +1,46 @@
+--[[
+`nupp __core-facts FACTS ORDERED REFUSAL`: what a stage does last with the facts its
+runtime published (scripts/core-self-build). It writes them to ORDERED with their keys in
+order, since a seed may not have ordered them and stages are compared by their bytes. It
+says why in REFUSAL when the compiler running it can't build programs for them: such a
+compiler can build its replacement, and is never selected.
+]]
+const codec = require("nupp.compiler.project.nativeplaincodec")
+const fs = require("nupp.compiler.fs")
+const guestartifact = require("nupp.core.guestartifact")
+
+const USAGE = "nupp: usage: __core-facts FACTS ORDERED REFUSAL\n"
+const USAGE_STATUS = 2
+
+-- A builder from before the zstd binding leaves the provider's foreign calls
+-- unresolved, so each side is opened, which calls into the library.
+local function probeCompression(): nil
+    const zstd = require("nupp.runtime.provider.zstd")
+    local encoder = zstd.format:createencoder(nil)
+    encoder:close()
+    local decoder = zstd.format:createdecoder(nil)
+    decoder:close()
+end
+
+--- Runs the command with `argv`, the arguments after its name.
+--- @return the process exit status
+export function main(argv: {string}): integer
+    local source, ordered, refusal = argv[1], argv[2], argv[3]
+    if source == nil or ordered == nil or refusal == nil then
+        io.stderr:write(USAGE)
+
+        return USAGE_STATUS
+    end
+    local text = assert(fs.readFile(source as string)) as string
+    local facts: any = codec.decode(text)
+    assert(fs.writeFile(ordered as string, codec.encode(facts, true)))
+    local compatible, reason = pcall(function(): nil
+        guestartifact.checkCatalogFacts(facts.facts)
+        probeCompression()
+    end)
+    if not compatible then
+        assert(fs.writeFile(refusal as string, tostring(reason) .. "\n"))
+    end
+
+    return 0
+end

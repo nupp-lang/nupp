@@ -36,6 +36,9 @@ export type Shape = {
     --- What is added to the counter for the index.
     ahead: integer?,
 
+    --- What is taken from that.
+    back: integer?,
+
     --- Whether the access has its own bounds check, or cites the loop's compare.
     checked: boolean?,
 
@@ -97,7 +100,10 @@ export function loop(shape: Shape): any
     end
 
     local function indexOf(at: integer, counter: integer): integer
-        return shape.ahead == nil and counter or add(g, at, counter, shape.ahead as integer)
+        local index = shape.ahead == nil and counter or add(g, at, counter, shape.ahead as integer)
+
+        return shape.back == nil and index
+            or emit(g, at, "ISub", "int64", index, constant(g, at, shape.back as integer))
     end
 
     local function read(at: integer, counter: integer): integer

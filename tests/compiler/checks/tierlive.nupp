@@ -41,6 +41,7 @@ local graphstage: any = loader("nupp.compiler.pe.graphstage")
 local lower: any = loader("nupp.core.optimize.lower")
 local storage: any = loader("nupp.runtime.storage")
 local targetlayout: any = loader("nupp.compiler.targetlayout")
+local layouts: any = loader("nupp.build.declarations.layouts")
 local transport: any = loader("nupp.core.transportbundle")
 local x64: any = loader("nupp.compiler.backend.x64.encode")
 
@@ -165,39 +166,23 @@ local function eachSymbol(image: string, visit: function(string, integer): nil):
     end
 end
 
-local structs: {[string]: {[string]: integer}} = {}
+-- The source of runtime module `name`.
+local function sourceOf(name: string): string
+    return readFile("src/" .. name:gsub("%.", "/") .. ".nupp")
+end
 
--- The bytes of each type a struct's field may have.
-const FIELD_BYTES: {[string]: integer} = {boolean = 1, uint8 = 1, uint16 = 2, uint32 = 4, uint64 = WORD, int64 = WORD}
+local offsets: {[string]: integer} = {}
 
--- The byte of `field_` in struct `name` of the runtime module `moduleName`, read
--- from its source: each field is aligned to its size, as C lays it out.
-local function offsetOf(moduleName: string, name: string, field_: string): integer
-    local key = moduleName .. "." .. name
-    local offsets = structs[key]
-    if offsets == nil then
-        local source = readFile("src/" .. moduleName:gsub("%.", "/") .. ".nupp")
-        local body = assert(source:match("\nexport struct " .. name .. "\n(.-)\nend\n"), "no struct " .. key)
-        local found: {[string]: integer} = {}
-        local offset: integer = 0
-        for line in (body .. "\n"):gmatch("([^\n]*)\n") do
-            local declared, kind = line:match("^    ([%w_]+): ([%w.]+%*?)%??$")
-            if declared ~= nil then
-                -- One of another type leaves those after it unknown.
-                local pointer = (kind as string):sub(-1) == "*"
-                local bytes = pointer and WORD or FIELD_BYTES[kind as string] or 1 << 40
-                offset = (offset + bytes - 1) // bytes * bytes
-                found[declared as string] = offset
-                offset += bytes
-            end
-        end
-        offsets = found
-        structs[key] = found
+-- The byte of `field_` in struct `name` of the runtime module `moduleName`, or the
+-- bytes of the struct without one, read from its source.
+local function offsetOf(moduleName: string, name: string, field_: string?): integer
+    local key = moduleName .. "." .. name .. "." .. (field_ or "")
+    if offsets[key] == nil then
+        local offset = layouts.offsetOf(sourceOf(moduleName), name, field_, sourceOf)
+        offsets[key] = assert(offset, "no field " .. key) as integer
     end
-    local offset = (offsets as {[string]: integer})[field_] or -1
-    assert(offset >= 0 and offset < 1 << 20, "no field " .. key .. "." .. field_)
 
-    return offset
+    return offsets[key] as integer
 end
 
 --- The runtime this process runs on.
@@ -625,10 +610,15 @@ export function profileAt(live: Live, id: integer): integer
     return peek(catalogWord(live, "plans") + id * (field_ + WORD) + field_)
 end
 
+-- What compiled code knows as `text`: a field's byte, or the bytes of a struct, whose
+-- name starts with a capital as no module's does.
 local function layout(text: string): integer
-    local moduleName, name, field_ = text:match("^(.*)%.([^.]+)%.([^.]+)$")
+    local moduleName, name, field_ = text:match("^(.*)%.(%u[^.]*)%.([^.]+)$")
+    if moduleName == nil then
+        moduleName, name = text:match("^(.*)%.([^.]+)$")
+    end
 
-    return offsetOf(moduleName as string, name as string, field_ as string)
+    return offsetOf(moduleName as string, name as string, field_)
 end
 
 -- The address the owned backend's code calls runtime function `name` at.

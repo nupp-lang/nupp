@@ -1,8 +1,8 @@
 #!/bin/sh
 # Run the tier 2 check (tests/compiler/checks/tiers.nupp) as PARTS processes,
-# each comparing its share of the cases: one takes over two minutes for them all
-# on a fast Mac, and a check has one. Fails when any of them does. The run that
-# only loads the check does it once for them all.
+# each comparing its share of the cases, since one takes many minutes for them all.
+# Fails when any of them does. The run that only loads the check does it once for
+# them all.
 set -u
 
 PARTS=4
