@@ -11,6 +11,21 @@ still holds something, and an instruction finds its operands in the order
 they were computed.
 ]]
 
+const opcodes = require("nupp.core.bytecode.opcodes")
+local bytecode = require("nupp.compiler.vm.corebytecode")
+
+--- The opcodes with a stencil, in the order of the opcode table. One that took the
+--- number of an untyped instruction has none: the stitcher knows those by what it takes
+--- for them below, and has the interpreter run the rest.
+export const LIST: {any} = {}
+
+const typedIds = bytecode.typedIds()
+for _, opcode in ipairs(opcodes.LIST) do
+    if typedIds[opcode.name] ~= nil then
+        LIST[#LIST + 1] = opcode
+    end
+end
+
 --- The most variants an opcode has besides its generic one.
 export const LIMIT: integer = 8
 

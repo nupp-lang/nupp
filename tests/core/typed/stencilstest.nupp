@@ -85,7 +85,7 @@ end
 
 function M.theShippedTablesHaveEveryVariant(): nil
     local wanted: any = {}
-    for _, op in ipairs(opcodes.LIST) do
+    for _, op in ipairs(variants.LIST) do
         for _, one in ipairs(variants.of(op)) do
             wanted[#wanted + 1] = op.name .. " " .. one.name
         end

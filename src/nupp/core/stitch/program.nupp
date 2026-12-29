@@ -11,7 +11,6 @@ makes a typed call, since that is where the function it calls is
 stitched (nupp.runtime.core.stitching).
 ]]
 
-const opcodes = require("nupp.core.bytecode.opcodes")
 const variants = require("nupp.core.stencils.variants")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
@@ -110,7 +109,7 @@ const NOT_TAKEN: {
 
 local byName: {[string]: any} = {}
 local typed: {[integer]: any} = {}
-for _, opcode in ipairs(opcodes.LIST) do
+for _, opcode in ipairs(variants.LIST) do
     byName[opcode.name] = opcode
     if not opcode.extended then
         typed[opcode.number] = opcode

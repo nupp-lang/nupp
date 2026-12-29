@@ -29,10 +29,10 @@ replace it then.
 const opcodes = require("nupp.core.bytecode.opcodes")
 
 --- The opcode that selects the extended space.
-export const EXT = 255
+export const EXT = 243
 
 --- The prefix that widens the next instruction's operands.
-export const WIDE = 254
+export const WIDE = 242
 
 --- The forms an opcode's fields give it.
 export type Form = "ABC" | "AsBx" | "sJ" | "extended"

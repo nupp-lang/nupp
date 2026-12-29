@@ -18,29 +18,19 @@ local coreform = require("nupp.compiler.pe.coreform")
 local handlers = require("nupp.compiler.pe.handlers")
 local handlergraph = require("nupp.compiler.cemit.handlergraph")
 local fs = require("nupp.compiler.fs")
-local sink = require("nupp.compiler.backend.nativegraph")
-local allocate = require("nupp.compiler.backend.allocate")
-local selector = require("nupp.compiler.backend.arm64.select")
-local units = require("nupp.compiler.pe.units")
-local basegraph = require("nupp.compiler.vm.nativegraph")
-local cleanup = require("nupp.compiler.vm.nativecleanup")
 local M = {}
 
 local windows = package.config:sub(1, 1) == "\\"
 local SOURCE = paths.root .. "/src/"
-local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
+local DERIVED = {"Move", "Nil", "Not", "GetCell"}
 -- The handlers that call no runtime function, whose graphs match exactly.
 local STRAIGHT = {"Move", "Nil", "Not"}
 -- The shipped handlers of DERIVED, as the native build lowered them before
 -- the derived ones replaced them.
 local SHIPPED = dofile(paths.tests .. "/compiler/pe/shippedhandlers.lua")
--- The handlers whose back edges will count toward tier-up, and what they
--- call there (nupp.runtime.core.tiering), which counts nothing until the
--- graph stage compiles. Their counter is exempt from the size
--- gate the shipped handlers set (Decision 13), and is measured instead.
-local COUNTED = {Jmp = true, JmpIf = true, JmpIfNot = true}
+-- What a handler that counts back edges toward tier-up calls
+-- (nupp.runtime.core.tiering).
 local COUNTER = "nupp.runtime.core.tiering.backEdge"
-local REPORT = paths.root .. "/build/pe-tierup-measure.md"
 
 -- A uint64 constant `name` of runtime module `module`, from its source.
 local function constant(module, name)
@@ -232,16 +222,7 @@ function M.stepOpcodesAreTheTablesNumbers()
     test.eq(exported.MOVE.value, opcode("Move"))
     test.eq(exported.NIL.value, opcode("Nil"))
     test.eq(exported.NOT.value, opcode("Not"))
-    test.eq(exported.JMP_IF.value, opcode("JmpIf"))
-    test.eq(exported.JMP_IF_NOT.value, opcode("JmpIfNot"))
     test.eq(exported.GET_CELL.value, opcode("GetCell"))
-    test.eq(exported.K.value, opcode("K"))
-    test.eq(exported.ADD.value, opcode("Add"))
-    test.eq(exported.SUB.value, opcode("Sub"))
-    test.eq(exported.LT.value, opcode("Lt"))
-    test.eq(exported.LE.value, opcode("Le"))
-    test.eq(exported.JMP.value, opcode("Jmp"))
-    test.eq(exported.RET.value, opcode("Ret"))
 end
 
 function M.moveDecodesWritesAdvancesAndDispatches()
@@ -264,7 +245,7 @@ end
 -- The evaluator's frames and safepoints name values the graph stage renumbers,
 -- so a handler graph that a compiler keeps or is sent carries none.
 function M.derivedGraphsKeepNoneOfTheEvaluatorsRecords()
-    for _, name in ipairs({"CallK", "Add", "Jmp"}) do
+    for _, name in ipairs({"GetIdx", "SetIdx", "Eq"}) do
         local g = derive(name)
         test.eq(g.safepoints, nil, name)
         test.eq(g.frames, nil, name)
@@ -313,9 +294,9 @@ local function callees(g)
     return table.concat(found, " ")
 end
 
--- The dispatched handlers, by name: every handler a runtime dispatches.
+-- The handlers the step function has an arm for, and Invalid, by name.
 local function dispatched()
-    local names = guestbuild.dispatchedHandlers()
+    local names = guestbuild.dispatchedHandlers(runtime())
     table.sort(names)
 
     return names
@@ -362,12 +343,10 @@ function M.everyDispatchedHandlerDerives()
                 local g = derive(name)
                 graph.verify(g)
                 test.eq(g.native.abi, "handler", name)
-                -- Only the counted handlers count and enter compiled code.
-                if not COUNTED[name] then
-                    test(not callees(g):find(COUNTER, 1, true), name .. " counts back edges")
-                    for _, block in ipairs(g.blocks) do
-                        test(block.term.kind ~= "enter", name .. " enters compiled code")
-                    end
+                -- Only the typed jumps count and enter compiled code.
+                test(not callees(g):find(COUNTER, 1, true), name .. " counts back edges")
+                for _, block in ipairs(g.blocks) do
+                    test(block.term.kind ~= "enter", name .. " enters compiled code")
                 end
             end)
             if not ok then
@@ -411,12 +390,6 @@ function M.derivedHandlersCallTheRuntimesOperations()
             names[#names + 1] = call[1]
             signatures[call[1]] = call[2]
         end
-        -- The counted handlers call the counter beside what the shipped
-        -- ones called.
-        if COUNTED[name] then
-            names[#names + 1] = COUNTER
-            table.sort(names)
-        end
         test.eq(callees(derived), table.concat(names, " "), name)
         for _, block in ipairs(derived.blocks) do
             for at, op in ipairs(block.op) do
@@ -424,15 +397,11 @@ function M.derivedHandlersCallTheRuntimesOperations()
                     local declaration = block.args[at][1]
                     local qualified = declaration.moduleName .. "." .. declaration.name
                     test(declaration.service ~= nil, name)
-                    if qualified ~= COUNTER then
-                        test.eq(serialize(declaration.service), signatures[qualified], name .. " " .. qualified)
-                    end
+                    test.eq(serialize(declaration.service), signatures[qualified], name .. " " .. qualified)
                 end
             end
         end
     end
-    test.eq(callees(derive("JmpIf")), "nupp.runtime.core.guestops.charge " .. COUNTER)
-    test.eq(callees(derive("JmpIfNot")), "nupp.runtime.core.guestops.charge " .. COUNTER)
     test.eq(callees(derive("GetCell")), "nupp.runtime.core.guestops.cellHeader nupp.runtime.core.guestops.fail")
 end
 
@@ -674,149 +643,10 @@ function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo()
     require("tests.helpers.scratchdir").remove(dir)
 end
 
--- The arms baseline stitching added derive, verify as issued, and dispatch
--- on more than one path: a metamethod call, a finalizer or a return resumes
--- another frame.
-function M.theBaselineArmsDerive()
-    graph.verify(derive("K"))
-    for _, name in ipairs({"Add", "Sub", "Lt", "Le", "Jmp", "Ret"}) do
-        local g = derive(name)
-        graph.verify(g)
-        local dispatches = 0
-        for _, block in ipairs(g.blocks) do
-            if block.term.kind == "dispatch" then
-                dispatches = dispatches + 1
-            end
-        end
-        test(dispatches > 1, name .. " dispatches on its paths")
-    end
-end
-
 -- The states tier-up spells out are the service scope's.
 function M.tieringsStatesAreTheServiceScopes()
     test.eq(constant("nupp.runtime.core.tiering", "UNASKED"), constant("nupp.runtime.core.guestscope", "JIT_UNASKED"))
     test.eq(constant("nupp.runtime.core.tiering", "OFF"), constant("nupp.runtime.core.guestscope", "JIT_OFF"))
-end
-
--- The guards immediately around the step function's tier-up calls.
-local function counterLines()
-    local lines, n, previous = {}, 0, ""
-    for line in (source(modulePath(handlers.STEP_MODULE)) .. "\n"):gmatch("([^\n]*)\n") do
-        n = n + 1
-        if line:match("^%s*local code = tiering%.backEdge%(") then
-            assert(previous:match("^%s*if .- then$"), "tier-up call lacks a guard")
-            lines[n - 1] = true
-        end
-        previous = line
-    end
-
-    return lines
-end
-
--- Drops the `if` statements at `lines` from every statement list under
--- `node`, a core form: how many it dropped.
-local function strip(node, lines, seen)
-    if seen[node] then
-        return 0
-    end
-    seen[node] = true
-    local dropped = 0
-    if #node > 0 then
-        local kept = {}
-        for _, item in ipairs(node) do
-            if type(item) == "table" and item.kind == "if" and lines[item.line] then
-                dropped = dropped + 1
-            else
-                kept[#kept + 1] = item
-            end
-        end
-        for i = #node, 1, -1 do
-            node[i] = nil
-        end
-        table.move(kept, 1, #kept, 1, node)
-    end
-    for _, item in ipairs(node) do
-        if type(item) == "table" then
-            dropped = dropped + strip(item, lines, seen)
-        end
-    end
-    -- The fields that hold statements: a function's and a loop's body, an
-    -- `if`'s arms and a loop's step.
-    for _, key in ipairs({"body", "yes", "no", "step"}) do
-        if type(node[key]) == "table" then
-            dropped = dropped + strip(node[key], lines, seen)
-        end
-    end
-
-    return dropped
-end
-
--- A handler's ARM64 code from the owned backend, its callees lowered as
--- the unit runner lowers them (nupp.core.unitrunner): its instruction count.
-local function instructions(g, name)
-    local build = runtime()
-    local owners, resolved = {}, {}
-    for _, owner in ipairs(service.owners(build.catalog)) do
-        owners[owner.scope.name .. "." .. owner.name] = owner
-    end
-    local scoped = cleanup.profile(basegraph)
-    for _, block in ipairs(g.blocks) do
-        for at, op in ipairs(block.op) do
-            local declaration = op == "NativeLeafCall" and block.args[at][1]
-            local callee = declaration and declaration.moduleName .. "." .. declaration.name
-            if callee and not resolved[callee] then
-                local owner = assert(owners[callee], callee)
-                owner.nativeABI = owner.nativeABI or "leaf"
-                local options = service.options(build.catalog, owner)
-                local profile = service.needsCleanup(service.signature(owner, options)) and scoped or basegraph
-                resolved[callee] = {graph = units.graph(owner, options, profile), owner = owner}
-            end
-        end
-    end
-    local f = sink.compilerGraph(
-        g,
-        name,
-        build.session.module(handlers.STEP_MODULE).exports.step,
-        resolved,
-        build.session.module("nupp.runtime.core.context")
-    ).machine
-
-    return #selector.run(f, allocate.run(f, selector.target())).words
-end
-
--- What the counter costs (Decision 13): each counted handler derived from
--- the step function as it is and with the counter's guarded statements
--- dropped, both lowered through the owned backend. The counter costs each
--- some instructions, and the report says how many.
-function M.theCountersCostIsMeasured()
-    local lines = counterLines()
-    local s = step()
-    local without = coreform.desugar(s.parsed.root, modulePath(handlers.STEP_MODULE))
-    local guards = 0
-    for _ in pairs(lines) do
-        guards = guards + 1
-    end
-    test.eq(guards, 2, "Jmp's guard, and the one JmpIf and JmpIfNot share")
-    test.eq(strip(without.functions, lines, {}), guards, "each guard dropped once")
-    local rows = {
-        "# Tier-up counter cost",
-        "",
-        "ARM64 instructions of each derived handler from the owned backend, with",
-        "and without tier-up's counter (`pehandlertest`, theCountersCostIsMeasured).",
-        "",
-        "| handler | without the counter | with it | the counter |",
-        "| --- | ---: | ---: | ---: |"
-    }
-    for _, name in ipairs({"Jmp", "JmpIf", "JmpIfNot"}) do
-        local before = instructions(handlers.derive(without, opcode(name), runtime()).graph, name)
-        local after = instructions(derive(name), name)
-        test(after > before, name .. " counts its back edges")
-        rows[#rows + 1] = ("| %s | %d | %d | %d |"):format(name, before, after, after - before)
-    end
-    assert(fs.mkdir(paths.root .. "/build") or fs.exists(paths.root .. "/build"))
-    local file = assert(io.open(REPORT, "wb"))
-    file:write(table.concat(rows, "\n") .. "\n")
-    file:close()
 end
 
 -- `session` with some of its functions replaced, for a runtime that differs from a built
@@ -833,69 +663,27 @@ local function sessionWith(session, changes)
     return changed
 end
 
--- `text` with `from` replaced, which it holds once.
-local function swapped(text, from, to)
-    local at, stop = text:find(from, 1, true)
-    assert(at and not text:find(from, stop + 1, true), from)
-
-    return text:sub(1, at - 1) .. to .. text:sub(stop + 1)
-end
-
 -- The typed step function takes over an instruction by having an arm of its number, once
--- the step function has none. Here LISTLEN takes the number Len leaves.
+-- the step function has none, as LEN.V has for Len.
 function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
-    local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
-    local directory = paths.root .. "/build/pehandlertest"
-    assert(fs.mkdir(directory) or fs.exists(directory))
-    local len, listlen = opcode("Len"), opcode("LISTLEN")
-    for _, fixture in ipairs(fixtures) do
-        local text
-        if fixture.moduleName == handlers.STEP_MODULE then
-            text = swapped(source(fixture.path), "export const LEN = " .. len, "")
-            text = swapped(text, "elseif opcode == LEN then", "elseif opcode == 256 then")
-        elseif fixture.moduleName == handlers.TYPED_STEP_MODULE then
-            text = swapped(source(fixture.path), " LISTLEN=" .. listlen .. " ", " LISTLEN=" .. len .. " ")
-            text = swapped(text, "opcode == " .. listlen .. " then", "opcode == " .. len .. " then")
-        end
-        if text ~= nil then
-            fixture.path = directory .. "/" .. fixture.moduleName:match("[^.]+$") .. ".nupp"
-            local file = assert(io.open(fixture.path, "wb"))
-            file:write(text)
-            file:close()
-        end
-    end
-    local moved = service.buildUnits(fixtures, roots, handlerRoots)
-
-    local names, held = guestbuild.dispatchedHandlers(moved), {}
+    local names, held = guestbuild.dispatchedHandlers(runtime()), {}
     for _, name in ipairs(names) do
         held[name] = true
     end
-    test(not held.Len and held.Invalid, "the step function no longer handles Len")
-    test.eq(#names, #guestbuild.dispatchedHandlers() - 1, "it handles every other instruction")
-    local dispatch = guestlayout.dispatchNames(held, handlers.typedDispatch(moved))
-    test.eq(dispatch[len + 1], "LISTLEN")
-    test.eq(dispatch[listlen + 1], "Invalid")
-    local g = handlers.dispatched(moved, "LISTLEN")
-    graph.verify(g)
-    test.eq(canonical(g, true), canonical(handlers.dispatched(runtime(), "LISTLEN"), true))
-    local ok, problem = pcall(handlers.dispatched, moved, "Len")
+    test(not held.Len and held.Invalid and held.Move, "the step function handles Move and no Len")
+    local dispatch = guestlayout.dispatchNames(held, handlers.typedDispatch(runtime()))
+    test.eq(dispatch[opcode("Len") + 1], "LEN_V")
+    test.eq(dispatch[opcode("Move") + 1], "Move")
+    graph.verify(handlers.dispatched(runtime(), "LEN_V"))
+    local ok, problem = pcall(handlers.dispatched, runtime(), "Len")
     test(not ok and tostring(problem):find("no arm for Len", 1, true), tostring(problem))
-
-    -- A number both have an arm for is refused.
-    local both = sessionWith(moved.session, {
-        tree = function(name)
-            return (name == handlers.STEP_MODULE and runtime() or moved).session.tree(name)
-        end
-    })
-    ok, problem = pcall(handlers.typedDispatch, {catalog = moved.catalog, session = both})
-    test(not ok and tostring(problem):find("an id the step function handles", 1, true), tostring(problem))
 
     -- Without the step function, the typed one derives Invalid too.
     local alone = {
-        catalog = moved.catalog,
-        session = sessionWith(moved.session, {
+        catalog = runtime().catalog,
+        session = sessionWith(runtime().session, {
             has = function(name)
-                return name ~= handlers.STEP_MODULE and moved.session.has(name)
+                return name ~= handlers.STEP_MODULE and runtime().session.has(name)
             end
         })
     }

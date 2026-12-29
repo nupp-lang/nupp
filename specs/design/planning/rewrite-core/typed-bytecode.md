@@ -50,7 +50,7 @@ do not fit:
 | `sJ` | `op:8 sj:24` | Unconditional jumps |
 | `AsBx` | `op:8 a:8 sbx:16` | Fused compare-and-branch with a short offset |
 
-Opcode 255 is `EXT`. Its next byte selects one of 256 extended opcodes, and
+Opcode 243 is `EXT`. Its next byte selects one of 256 extended opcodes, and
 its operands follow in a second word. The primary space holds what runs
 hot: integer and float arithmetic at 32 and 64 bits, compares, moves,
 branches, loads and stores, calls and returns. The extended space holds
