@@ -42,7 +42,7 @@ local function answer(source: string, typed: boolean, edition: integer): any
         true,
         edition
     )
-    executable.useTyped(false)
+    executable.useTyped(nil)
     assert(ok, tostring(bytes))
     assert(bytes, tostring(problem) .. "\n" .. source)
     local value, failure = load(bytes as string, "@" .. name .. ".nupp", "b")

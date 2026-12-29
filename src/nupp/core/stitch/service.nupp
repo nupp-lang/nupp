@@ -36,9 +36,6 @@ const MACHINES: {[string]: string} = {aarch64 = "arm64", x86_64 = "x64"}
 const WORD_BYTES: integer = program.WORD_BYTES
 const OFFSET_BYTES: integer = 4
 
--- compiledcode.Stitched: the pages it is in, and how many instructions have an
--- offset after it.
-const HEADER_BYTES: integer = 16
 const CODE_ALIGNMENT: integer = 16
 
 -- How much is mapped at once for stitched code, and compiledcode.StitchedRegion
@@ -136,8 +133,7 @@ end
 -- and the code's.
 local function place(source: Code, made: Stitched): (integer, integer)
     local offsets: {string} = {}
-    local start = HEADER_BYTES + #made.positions * OFFSET_BYTES
-    start += -start % CODE_ALIGNMENT
+    local start = stitch.headerBytes(#made.positions)
     for index, position in ipairs(made.positions) do
         local enters = position.entry and source.instructions[index].opcode ~= variants.LEAVE
         offsets[index] = patch.bytes(enters and start + position.offset or 0, OFFSET_BYTES)

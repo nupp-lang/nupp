@@ -18,6 +18,9 @@
 -- expected line that holds both answers, `s1f1 2 = 5 || s1f1 2 raised overflow`, is met
 -- by either on the typed interpreter and by the first on today's.
 --
+-- The functions of numbers also run as a Lua file, where a uint64 is an integer and
+-- every integer wraps.
+--
 -- Set NUPP_RANDOM_SEED to start at a seed alone, and NUPP_RANDOM_PROGRAMS to
 -- explore for longer. A failure is shrunk and printed as a corpus file.
 --
@@ -37,6 +40,7 @@ const FIXED = 60
 const FROM_COMMIT = 300
 const BATCH = 10
 const FAILURES = 5
+const AS_LUA = "as a Lua file, "
 
 -- NUPP_RANDOM_CORE=today asks today's interpreter instead, which says whether
 -- a failure is the typed one's alone.
@@ -68,7 +72,7 @@ end
 local function answer(source: string, display: string): (string?, string?, string?)
     executable.useTyped(TYPED)
     local compiled, bytes, problem = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
-    executable.useTyped(false)
+    executable.useTyped(nil)
     if not compiled then
         return nil, "the compiler faulted", tostring(bytes)
     elseif bytes == nil then
@@ -88,6 +92,9 @@ local function answer(source: string, display: string): (string?, string?, strin
     return tostring(value)
 end
 
+local luaCalls: integer = 0
+local luaWrapped: integer = 0
+
 -- What is wrong with `source` against the lines it should log: how it failed
 -- and the detail, or nil twice.
 local function wrong(source: string, expected: string, display: string): (string?, string?)
@@ -96,6 +103,29 @@ local function wrong(source: string, expected: string, display: string): (string
         return how, detail
     elseif not numbers.agrees(logged ?? "", expected, TYPED) then
         return "it logged the wrong lines", "expected:\n" .. expected .. "\nlogged:\n" .. (logged ?? "")
+    end
+
+    return nil, nil
+end
+
+-- What is wrong with `program`, as `wrong` answers it, and the same of the functions it
+-- has for a Lua file, whose integers wrap wherever they run.
+local function wrongProgram(program: programs.Program, expected: string, display: string): (string?, string?)
+    local how, detail = wrong(programs.source(program), expected, display)
+    if how ~= nil then
+        return how, detail
+    end
+    local text, lines = programs.lua(program)
+    if text == nil or lines == nil then
+        return nil, nil
+    end
+    luaCalls += select(2, lines:gsub("[^\n]+", ""))
+    luaWrapped += select(2, lines:gsub("raised overflow", ""))
+    local logged, failed, said = answer(text, (display:gsub("%.nupp$", ".lua")))
+    if failed ~= nil then
+        return AS_LUA .. failed, said
+    elseif not numbers.agrees(logged ?? "", lines, false) then
+        return AS_LUA .. "it logged the wrong lines", "expected:\n" .. lines .. "\nlogged:\n" .. (logged ?? "")
     end
 
     return nil, nil
@@ -139,25 +169,10 @@ end
 -- what its failures say. Such a failure is counted and is not one of the
 -- check's. The file fails the check once it passes, which asks for its row to
 -- be removed.
-const PENDING: {[string]: string} = {["niltestpairs.nupp"] = "attempt to perform arithmetic on a nil value"}
-
--- Families a run leaves out on the typed interpreter, and why: they fail too often to
--- say anything else. NUPP_RANDOM_SEED still runs them.
-const HELD: {
-    [string]: string
-} = {numbers = "typed code unboxes a nil in a chain of tests on two values (niltestpairs.nupp)"}
-
-local EXPLORES = os.getenv("NUPP_RANDOM_SEED") ~= nil
+const PENDING: {[string]: string} = {}
 
 local refusals: integer = 0
 local waiting: integer = 0
-local held: integer = 0
-
-local function isHeld(program: programs.Program): boolean
-    local scenario = program.scenarios[1]
-
-    return TYPED and not EXPLORES and scenario ~= nil and HELD[scenario.family] ~= nil
-end
 
 -- Whether a failure of `program` is one PENDING knows: only 64-bit words
 -- overflow where they should not.
@@ -184,7 +199,7 @@ local passed: {[integer]: boolean} = {}
 local batched: {[integer]: boolean} = {}
 
 -- Runs the batch of `seeds` that starts at `at`. 64-bit words stay out while
--- they are known to fail, and so do held families: each would fail its whole batch.
+-- they are known to fail: each would fail its whole batch.
 local function runBatch(seeds: {integer}, at: integer): nil
     local members: {integer} = {}
     local drawn: {programs.Program} = {}
@@ -192,13 +207,13 @@ local function runBatch(seeds: {integer}, at: integer): nil
         local seed = seeds[index]
         batched[seed] = true
         local program = programs.generate(seed)
-        if not isHeld(program) and not pending(program, "integer overflow") then
+        if not pending(program, "integer overflow") then
             members[#members + 1] = seed
             drawn[#drawn + 1] = program
         end
     end
     local all = programs.joined(drawn)
-    if wrong(programs.source(all), linesOf(all), "batch.nupp") == nil then
+    if wrongProgram(all, linesOf(all), "batch.nupp") == nil then
         for _, seed in ipairs(members) do
             passed[seed] = true
         end
@@ -219,12 +234,8 @@ end
 local function runSeed(seed: integer): nil
     local display = ("random%d.nupp"):format(seed)
     local program = programs.generate(seed)
-    if isHeld(program) then
-        held += 1
-        return
-    end
     local expected = table.concat(assert(programs.expected(program)), "\n")
-    local how, detail = wrong(programs.source(program), expected, display)
+    local how, detail = wrongProgram(program, expected, display)
     if how == nil then
         return
     end
@@ -237,7 +248,7 @@ local function runSeed(seed: integer): nil
     end
     local smallest = programs.shrink(program, function(candidate: programs.Program): boolean
         local lines = table.concat(programs.expected(candidate) ?? {}, "\n")
-        local again, said = wrong(programs.source(candidate), lines, display)
+        local again, said = wrongProgram(candidate, lines, display)
 
         return again == how
             and sameFailure(how, detail, said)
@@ -246,7 +257,11 @@ local function runSeed(seed: integer): nil
     end)
     local lines = table.concat(assert(programs.expected(smallest)), "\n")
     local source = programs.source(smallest)
-    local _, why = wrong(source, lines, display)
+    local _, why = wrongProgram(smallest, lines, display)
+    if how:sub(1, #AS_LUA) == AS_LUA then
+        local text, logs = programs.lua(smallest)
+        source, lines = assert(text), assert(logs)
+    end
     error(
         (
             "seed %d: %s: %s\ncheck this in under %s/:\n%s"
@@ -376,15 +391,9 @@ for index, seed in ipairs(seeds) do
 end
 print(
     (
-        "random programs: %d ran, %d refused, %d waiting on a known bug, %d failed"
-    ):format(check.completed - held, refusals, waiting, #failures)
+        "random programs: %d ran, %d calls in Lua files (%d wrap), %d refused, %d waiting on a known bug, %d failed"
+    ):format(check.completed, luaCalls, luaWrapped, refusals, waiting, #failures)
 )
-if held > 0 then
-    print(("random programs: %d left out"):format(held))
-    for family, why in pairs(HELD) do
-        print(("  `%s`: %s"):format(family, why))
-    end
-end
 if STITCHED then
     local counts = stitcher.report()
     print(("random programs: %d functions stitched, %d refused"):format(counts.stitched, #counts.refused))

@@ -40,7 +40,8 @@ enum codeoperation {
   CODE_HANDLER,
   CODE_ADD,
   CODE_COUNT,
-  CODE_IMAGE
+  CODE_IMAGE,
+  CODE_SHARE
 };
 
 /* The sites CODE_HANDLER answers for without the JIT, since the program that
@@ -91,8 +92,9 @@ static void droprecords (struct coderecord *records, size_t *count,
 }
 
 /* The pages CODE_MAP answered and CODE_FREE has not unmapped, each with
- * whether CODE_PROTECT has sealed them. Any thread may map, seal, free or
- * store, so they are read and changed under a lock. */
+ * whether CODE_PROTECT has sealed them, and the words CODE_SHARE shares. Any
+ * thread may map, seal, free, share or store, so they are read and changed
+ * under a lock. */
 struct codepages {
   uintptr_t start;
   size_t bytes;
@@ -234,6 +236,23 @@ static uint64_t storecode (void *code, uint64_t word, size_t width) {
   return allowed;
 }
 
+/* Lets stores reach the word at `code`, for `bytes` of it, or no more for 0:
+ * whether it did. */
+static uint64_t shareword (void *code, uint64_t bytes) {
+  if (!code || ((uintptr_t)code & (sizeof(uint64_t) - 1)) ||
+      (bytes && bytes != sizeof(uint64_t))) {
+    return 0;
+  }
+
+  if (bytes) {
+    return !keepcodepages(code, sizeof(uint64_t));
+  }
+
+  dropcodepages(code, sizeof(uint64_t));
+
+  return 1;
+}
+
 /* The tier-up channel's half of nupp_core_code: nothing here maps, protects
  * or frees. */
 static uint64_t codechannel (uint64_t operation, void *code, uint64_t bytes) {
@@ -290,6 +309,8 @@ static uint64_t codechannel (uint64_t operation, void *code, uint64_t bytes) {
       return storecode(code, bytes, sizeof(uint32_t));
     case CODE_STORE64:
       return storecode(code, bytes, sizeof(uint64_t));
+    case CODE_SHARE:
+      return shareword(code, bytes);
 #ifdef NUPP_CORE_CATALOG_RUNTIME
     case CODE_CALL:
       return code ? nuppstencilcall(code, bytes) : 0;

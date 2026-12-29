@@ -100,6 +100,10 @@ local function carriedNumber(g: Graph, flow: Flow, numbers: Numbers, at: integer
     for _, edge in ipairs(flow.edges[at]) do
         local number = numbers.values[flat.carriedOf(g, edge, index)]
         parts[#parts + 1] = tostring(number)
+        -- What a loop brings around unchanged is what it came in with.
+        if number == id then
+            number = nil
+        end
         if number ~= nil and same == nil then
             same = number
         elseif number ~= nil and number ~= same then
@@ -127,6 +131,9 @@ local function memoryOnEntry(flow: Flow, numbers: Numbers, at: integer): integer
     local same: integer? = nil
     for _, from in ipairs(flow.sources[at]) do
         local number = numbers.memory[from]
+        if number == own then
+            number = nil
+        end
         if number ~= nil and same == nil then
             same = number
         elseif number ~= nil and number ~= same then
@@ -173,7 +180,7 @@ local function numbered(g: Graph, flow: Flow): Numbers
                 local number = result
                 if effect == "write" or effect == "call" then
                     memory = id
-                elseif result ~= 0 then
+                elseif result ~= 0 and g.operations[id] ~= "Poll" then
                     local key = keyOf(g, numbers, id, memory)
                     if numbers.first[key] == nil then
                         numbers.first[key] = result

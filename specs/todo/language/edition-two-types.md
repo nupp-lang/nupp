@@ -126,6 +126,12 @@ take keys out, and stops the program when it adds one. Any key type
 that satisfies `Hash` works, and `NaN` is refused where it is inserted. The
 operators `Set` has today keep their meaning.
 
+Lists of numbers and booleans keep them unboxed, and so does the index that
+says where each such key is, a packed list of integers that two library calls
+read and make (`keyindex.nupp`). So a collection reads nothing of a map of
+numbers but its record. Any other key is found through a table, which a
+collection does read.
+
 ### Until the flip
 
 The repository's own library is edition 1 until the flip, so an edition 2
@@ -205,9 +211,9 @@ graph TD
 
 ## Tasks
 
-- [ ] `values-cases` Run a conformance case as edition 2 (**PHASE**)
+- [x] `values-cases` Run a conformance case as edition 2 (**PHASE**)
   - A case names its edition, and `conformance.run`, `refuses`, `traps` and `opcodes` compile its programs in it, including one that declares a record. The cases "number is not a type", "integer division by zero traps" and "an export without a written type is refused" run without their pending marks.
-- [ ] `values-types` Build numbers, structs and arrays (**PHASE**) (**PARALLEL**)
+- [x] `values-types` Build numbers, structs and arrays (**PHASE**) (**PARALLEL**)
   - [x] `values-numbers` Compute in every width
     - [x] `values-number-locals` Allow every width as a value (R1)
       - Each of the ten types is a local, a parameter, a result, a record field and a captured variable, and an in-process test checks each at both ends of its range, plain and typed.
@@ -229,7 +235,7 @@ graph TD
       - An in-process test counts the copies a program makes: none for a callee that only reads, and one where either side is written while both are live.
     - [x] `values-struct-migrate` Flag the sites whose meaning changes (R2, R5)
       - `nupp migrate --edition 2` flags each binding, argument and store after which either side is written, and rewrites none of them, with an in-process test of a flagged and an unflagged site for each.
-  - [ ] `values-arrays` Give arrays a type of their own
+  - [x] `values-arrays` Give arrays a type of their own
     - [x] `values-array-type` Name, build and bound arrays (R3)
       - `Array<T>` works as a local, field, parameter and result for numbers, structs, records, strings and optionals, with literals, `#`, indexing and `for i, x in a`.
       - An index out of bounds stops the program, including a store at `#a`.
@@ -237,11 +243,11 @@ graph TD
     - [x] `values-array-library` Grow and search arrays in library code (R3)
       - Door: one-way: `Array`'s methods become public.
       - `push`, `pop`, `insert`, `remove`, `clear`, `sort`, `find` and `slice` are Nupp code with doc comments and tests, and "array growth is library code over element access" passes without its pending mark.
-    - [ ] `values-array-opcodes` Read and write elements in typed code (R3)
+    - [x] `values-array-opcodes` Read and write elements in typed code (R3)
       - The typed code of a loop that sums an `Array<i64>` or an `Array<f64>` makes no call for an element and holds `LISTGET` of that type, and one that fills it holds `LISTSET`.
       - The task's pull request gives the loop's time beside the same loop over a list in edition 1, interpreted and compiled.
       - "a proved index needs no bounds check" is written with `Array<i64>`, asks that the array's own check is gone, and passes without its pending mark.
-    - [ ] `values-array-collected` Trace, save and send arrays by their layout (R3)
+    - [x] `values-array-collected` Trace, save and send arrays by their layout (R3)
       - A full collection over 100,000 arrays of numbers reads none of their elements, counted by `gcstats`, and "an array of scalars is never traced" names the files that do it.
       - A snapshot, a recording and a worker transfer each round trip arrays of numbers, structs and records.
     - [x] `values-array-inline` Store structs inline and lend spans (R2, R3)
@@ -252,12 +258,12 @@ graph TD
       - Door: one-way: edition 2 programs that name `table.Array` stop compiling.
       - `Columns<T>` shares the indexing and iteration interfaces, the tests of `table.Array`'s columnar layout pass on it, and `table.Array` in edition 2 is an error that names the replacement for its layout.
 - [ ] `values-maps` Give maps and sets types of their own (**PHASE**)
-  - [ ] `values-map-hash` Build hashed maps and sets (R4)
+  - [x] `values-map-hash` Build hashed maps and sets (R4)
     - Door: one-way: `Map`, `Set`, `HashMap` and `HashSet` become root names of edition 2.
     - `HashMap` and `HashSet` are Nupp code over the method protocol, keep insertion order across removal and growth, give `nil` for a missing key, refuse `NaN`, and iterate in the same order after a snapshot is restored.
     - Their storage is arrays, so a full collection never reads a map or set of scalars, counted by `gcstats`.
     - The case "a literal takes the type its context expects" passes without its pending mark, and today's set operator tests pass on `HashSet`.
-  - [ ] `values-map-sorted` Build sorted maps and sets (R4)
+  - [x] `values-map-sorted` Build sorted maps and sets (R4)
     - Door: one-way: `SortedMap` and `SortedSet` become root names of edition 2.
     - Both iterate by their key's `Ord` after random insertions and removals checked against a sorted array, and `Ordered` in a bound accepts them and refuses a map that promises no order.
 - [ ] `values-one-form` Leave one way to write each (**PHASE**)

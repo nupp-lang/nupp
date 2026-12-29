@@ -16,7 +16,8 @@
 --
 -- One with a site the interpreter keeps a profile of is run once more with a guess
 -- at each, a guard that holds for one function and fails for any other, and once
--- for each site with a guess there that is always wrong. One more program is guessed
+-- for each site with a guess there that is always wrong, up to `MISTAKES` of them,
+-- since a function of many sites is a long one to compile. One more program is guessed
 -- at from its own profile until the guess has been wrong for the last time.
 --
 -- What takes long is not what is checked: compiling the generated builders and
@@ -30,7 +31,6 @@
 local loader: any = require
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local compiling: any = loader("nupp.core.optimize.compile")
-local construct: any = loader("nupp.core.optimize.construct")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local declarations: any = loader("nupp.build.declarations")
 local described: any = loader("nupp.core.bytecode.opcodes")
@@ -117,7 +117,7 @@ local type Case = {
 local function compile(source: string, display: string): string?
     executable.useTyped(true)
     local ok, bytes = pcall(corechunk.compileProgram, source, display, "@" .. display, "main")
-    executable.useTyped(false)
+    executable.useTyped(nil)
 
     return ok and bytes as string? or nil
 end
@@ -315,9 +315,17 @@ local type Form = "built" | "passed" | "collecting" | "partial" | "guessed" | "m
 -- What no call site ever calls.
 const NOTHING = 1 << 40
 
--- Which site of each function the "mistaken" form guesses wrong, and the most sites a
--- function had.
+-- How many sites of a function the "mistaken" form guesses wrong, one at a time.
+const MISTAKES = 4
+
+-- Which of those it guesses wrong now, and the most sites a function had.
 local mistaken: integer, mostSites: integer = 1, 0
+
+-- Which of a function's `count` sites the "mistaken" form guesses wrong now: each in
+-- turn, or `MISTAKES` spread through them where it has more.
+local function wrongSite(count: integer): integer
+    return count <= MISTAKES and mistaken or 1 + (mistaken - 1) * count // MISTAKES
+end
 
 local guardCount: integer = 0
 
@@ -437,8 +445,9 @@ local function install(id: integer, form: Form): nil
             return
         end
         guessedAt, guessedEnd = at, at + count * INSTRUCTION_BYTES
+        local wrong = sites[wrongSite(#sites)]
         assumed = function(position: integer): integer
-            return form == "mistaken" and position == sites[mistaken] and NOTHING or guessAt(id)
+            return form == "mistaken" and position == wrong and NOTHING or guessAt(id)
         end
     end
 
@@ -576,7 +585,7 @@ local function compare(case_: Case): nil
     for _, form in ipairs({"built", "passed", "collecting", "partial", "guessed"} as {Form}) do
         compareForm(case_, form, expected)
     end
-    while mistaken <= mostSites do
+    while mistaken <= math.min(mostSites, MISTAKES) do
         compareForm(case_, "mistaken", expected)
         mistaken += 1
     end
@@ -747,12 +756,13 @@ end
 conformance.interpreted()
 os.execute("mkdir -p build/compiler-checks")
 local chunk: string, cases: {Case} = "", {}
-if arg[1] ~= nil then
-    local file = assert(io.open(arg[1], "rb"))
+local arguments: any = (_G as any).arg
+if arguments[1] ~= nil then
+    local file = assert(io.open(arguments[1], "rb"))
     local source = file:read("a") as string
     file:close()
     chunk = builderChunk()
-    cases[1] = assert(programCase(arg[1], source), "the compiler refuses " .. arg[1])
+    cases[1] = assert(programCase(arguments[1], source), "the compiler refuses " .. arguments[1])
 else
     os.remove(os.getenv("NUPP_CHECK_PREPARE") ~= nil and KEPT or "")
     chunk, cases = prepared()
@@ -866,4 +876,5 @@ end
 for _, name in ipairs(check.notReached) do
     print("not reached: " .. name)
 end
-os.exit(failed == 0 and 0 or 1)
+-- Its limit is long enough for every case, so one left out is a failure too.
+os.exit(failed == 0 and #check.notReached == 0 and 0 or 1)

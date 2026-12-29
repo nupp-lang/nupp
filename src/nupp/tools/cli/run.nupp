@@ -92,14 +92,11 @@ local function runProgram(options: any, directory: string): integer
     if not path then
         return usageError("a program file is required")
     end
-    if values.core ~= nil and values.core ~= "typed" then
-        return usageError("--core takes `typed`")
-    end
     if values.writeProfile == "" then
         return usageError("--write-profile needs an output path")
     end
     -- Only typed functions are profiled, since only they are compiled ahead of time.
-    if values.core == "typed" or values.writeProfile ~= nil then
+    if values.writeProfile ~= nil then
         require("nupp.compiler.vm.coregraphexecutable").useTyped(true)
     end
     local watching = values.watch == true
@@ -332,11 +329,6 @@ local record Run
     --- from.
     @cli(value = "FILE")
     writeProfile: string?
-
-    --- The interpreter to run on: `typed` holds the numbers the checker
-    --- typed unboxed, in the typed core's registers.
-    @cli(value = "INTERPRETER")
-    core: string?
 
     --- Program to compile and run.
     @cli(positional = "FILE")

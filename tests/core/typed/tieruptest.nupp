@@ -48,7 +48,7 @@ end
 local function typed(work: function(): ...any): (any, any)
     executable.useTyped(true)
     local ok, first, second = pcall(work)
-    executable.useTyped(false)
+    executable.useTyped(nil)
     if not ok then
         error(first, 0)
     end
@@ -183,66 +183,66 @@ return all
     end
 end
 
--- A loop that turns hot on its last turn has the program ask for tier 2 at the next
--- call, the only one of a function that the call is to have stitched too. Which turn is
--- the last to be counted depends on how the loop is compiled, so there is one of each.
+-- A loop chosen for tier 2 on its last turn has the program ask at the next call, the
+-- only one of a function that the call is to have stitched too: a loop is hot at 256
+-- turns, and nothing else running, 16 of those choose it. Which turn is the last to be
+-- counted depends on how the loop is compiled, so there is one of each. Each runs with
+-- a tier 2 of its own, or the turns of one would count against the next.
 function M.askingForTierTwoLeavesAFunctionItsFirstCall(): nil
-    const FIRST, LAST = 254, 258
-    local parts: {string} = {"return function(): integer\n    local total: integer = 0\n"}
+    const FIRST, LAST = 269, 273
+    local parts: {string} = {"local all: {function(): integer} = {}\n"}
     for turns = FIRST, LAST do
         parts[
             #parts + 1
         ] = (
             [[
-    local function spin%d(n: integer): integer
+do
+    local function spin(n: integer): integer
         local sum: integer = 0
         for i = 1, n do
             sum = sum + i
         end
         return sum
     end
-    local function once%d(n: integer): integer
+    local function once(n: integer): integer
         return n * 2
     end
-    total = total + spin%d(%d)
-    total = total + once%d(total)
-]]
-        ):format(turns, turns, turns, turns, turns)
+    all[#all + 1] = function(): integer
+        local total: integer = spin(%d)
+        return total + once(total)
     end
-    parts[#parts + 1] = "    return total\nend\n"
+end
+]]
+        ):format(turns)
+    end
+    parts[#parts + 1] = "return all\n"
     local source = table.concat(parts)
-    local made: integer = 0
     -- The compiler's own functions may be typed too. What asking runs of them is
     -- stitched by the second program.
     for _ = 1, 2 do
-        local work = run(source)
-        local expected = work()
-        work = run(source)
-        allow("1")
-        if not stitcher.start(nil, 1) then
-            allow("0")
-            test.suite.skip("this runtime runs no stitched code")
-            return
+        local works: {function(): integer} = run(source)
+        local made: integer = 0
+        for index, plain in ipairs(run(source) as {function(): integer}) do
+            local expected = plain()
+            local stitched: integer = 0
+            local value, counts = tiered(true, 1, function(): any
+                local before = stitcher.report().stitched as integer
+                local answer = works[index]()
+                stitched = (stitcher.report().stitched as integer) - before
+
+                return answer
+            end)
+            if counts == nil then
+                test.suite.skip("this compiler carries no tier 2")
+                return
+            end
+            test.eq(value, expected)
+            test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+            assert(stitched >= 3, ("%d of its 3 functions were stitched"):format(stitched))
+            made += counts.made as integer
         end
-        if not optimizer.start(true) then
-            stitcher.stop()
-            allow("0")
-            test.suite.skip("this compiler carries no tier 2")
-            return
-        end
-        local before = stitcher.report().stitched as integer
-        local ok, value = pcall(work)
-        made = (stitcher.report().stitched as integer) - before
-        local counts = optimizer.stop()
-        stitcher.stop()
-        if not ok then
-            error(value, 0)
-        end
-        test.eq(value, expected)
-        assert(counts.made > 0, "a loop turned hot")
+        assert(made > 0, "a loop turned hot")
     end
-    local functions = 1 + 2 * (LAST - FIRST + 1)
-    assert(made >= functions, ("%d of %d functions were stitched"):format(made, functions))
 end
 
 -- It is entered once, so only its loop can turn it hot.
@@ -433,6 +433,91 @@ return last
 ]],
         1
     )
+end
+
+-- While the worker makes a function its loop runs without the runtime, which then
+-- counts nothing, and the worker wakes it to go on in what it made.
+function M.aLoopRunsFreelyWhileItWaits(): nil
+    const TURNS = 30000000
+    local source = [[
+local function work(n: integer): integer
+    local total: integer = 7
+    for i = 1, n do
+        total = total ~ i * 5
+    end
+    return total
+end
+(_G as any).]]
+        .. WATCHED
+        .. [[ = work
+
+return work(]]
+        .. TURNS
+        .. [[)
+]]
+    -- Before the other: the function watched is the last program's.
+    local expected = run(source)
+    local value, counts = optimized(source, false)
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(value, expected)
+    assert(counts.made >= 1, "nothing was made")
+    -- It is the stitched code that runs freely, and it may come to that late.
+    assert(counted() < TURNS // 10, ("the lower tiers counted %d turns"):format(counted()))
+end
+
+-- Of functions as hot as each other, the one that runs most is made first.
+function M.whatRunsMostIsMadeFirst(): nil
+    -- Lines no function of the compiler is on, which may be asked for too.
+    const BEFORE = 20000
+    const OFTEN, SELDOM, END = BEFORE + 1, BEFORE + 4, BEFORE + 7
+    local source = (
+        "\n"
+    ):rep(
+        BEFORE
+    )
+        .. [[
+local function often(n: integer): integer
+    return n * 3 + 1
+end
+local function seldom(n: integer): integer
+    return n - 5
+end
+local total: integer = 0
+for i = 1, 255 do
+    total = total + often(i) + seldom(i)
+end
+local function mostly(n: integer): integer
+    local sum: integer = 0
+    sum = sum + often(n) + often(n + 1) + often(n + 2)
+    sum = sum + often(n + 3) + often(n + 4) + often(n + 5)
+    return sum + seldom(n)
+end
+for i = 1, 200 do
+    total = total + mostly(i)
+end
+return total
+]]
+    local expected = run(source)
+    local value, counts = optimized(source, true)
+    if counts == nil then
+        test.suite.skip("this compiler carries no tier 2")
+        return
+    end
+    test.eq(value, expected)
+    local all = table.concat(counts.asked as {string}, "\n")
+    local first = ""
+    for text in all:gmatch("line (%d+)") do
+        local line = tonumber(text) or 0
+        if first == "" and line >= OFTEN and line < END then
+            first = line < SELDOM and "often" or "seldom"
+        end
+    end
+    test.eq(first, "often", "what was asked for first, of:\n" .. all)
+    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
 end
 
 -- A benchmark's result is what stops its work from being removed.

@@ -63,7 +63,7 @@ end
 
 local function inspected(files, name, text, within, typed)
     local dir, top = project(files, within)
-    local ok, result, problem = pcall(coreinspect.inspect, dir, dir .. "/" .. name, text, typed)
+    local ok, result, problem = pcall(coreinspect.inspect, dir, dir .. "/" .. name, text, typed == true)
     removeTree(top)
     assert(not fs.exists(top), "the project is removed")
     assert(ok, tostring(result))

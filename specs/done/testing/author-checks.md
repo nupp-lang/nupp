@@ -119,9 +119,11 @@ module instances exercise `src/nupp/compiler/pe/` and
 `src/nupp/compiler/pe/` and `src/nupp/compiler/s0/`. A change touching
 one of those folders touches that kind's area.
 
-A skip names a case and a written reason, in
-`tests/compiler/pe/differentialskips.lua`. A skipped case still runs:
-its failure is listed, and a skipped case that passes fails the run,
+The random programs check (`tests/compiler/checks/randomprograms.nupp`)
+has since replaced this differential, its job and its file of skips.
+
+A skip names a case and a written reason, in one file. A skipped case
+still runs: its failure is listed, and a skipped case that passes fails the run,
 since its skip has outlived its reason. A skip with no reason fails. The
 job summary lists every skip.
 

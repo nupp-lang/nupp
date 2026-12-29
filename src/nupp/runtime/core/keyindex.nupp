@@ -1,0 +1,224 @@
+-- The index of an edition 2 map or set (nupp.runtime.hashentries): where the entry of a
+-- number or boolean key is, in a packed list of integers, which no collection reads.
+--
+-- The list has a power of two of slots. A slot holds the place of a key in the list of
+-- keys, 0 when it never held one, or REMOVED. A key is looked for from the slot its
+-- value hashes to, one slot after another until a slot that never held one. The hash
+-- is of the value alone, so an index still holds after a snapshot is restored.
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const tables = require("nupp.runtime.core.coretables")
+const ints = require("nupp.runtime.core.coreintegers")
+const collector = require("nupp.runtime.vm.collector")
+const corestorage = require("nupp.runtime.core.corestorage")
+const guestmeta = require("nupp.runtime.core.guestmeta")
+const guestscope = require("nupp.runtime.core.guestscope")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+
+const WORD_BYTES: uint64 = 8ULL
+
+-- What a slot holds whose key was taken out: the integer -1.
+const REMOVED: uint64 = 0xffffffffffffffffULL
+
+const MOST_SLOTS: uint64 = 0x80000000ULL
+
+-- What a key is compared by: an integer's bits, with every float that equals one
+-- among them, or the value itself of any other float and of a boolean.
+const INTEGER: uint64 = 1ULL
+const OTHER: uint64 = 2ULL
+
+-- Which of the two `value` is, or 0 for one no index holds.
+local function formOf(value: uint64): uint64
+    if value & values.QNAN ~= values.QNAN then
+        if ints.integralFloat(value) then
+            return INTEGER
+        end
+        return OTHER
+    elseif value == values.TRUE or value == values.FALSE then
+        return OTHER
+    elseif ints.isInteger(value) then
+        return INTEGER
+    end
+
+    return 0ULL
+end
+
+-- The bits `value`, of form `form`, is compared by.
+local function bitsOf(value: uint64, form: uint64): uint64
+    if form == OTHER then
+        return value
+    elseif value & values.QNAN ~= values.QNAN then
+        return ints.floatToBits(value)
+    end
+
+    return ints.bitsOf(value)
+end
+
+-- The slot, from 0, that `bits` are looked for from. Both halves count, since the bits
+-- of a float that is no integer differ in the upper one.
+local function firstSlot(bits: uint64, mask: uint64): uint64
+    local mixed = (bits ~ (bits >> 32)) * values.HASH_MULTIPLIER
+
+    return (mixed >> 32) & mask
+end
+
+local function word(base: uint64, at: uint64): uint64
+    return @unsafe native.load64(native.pointer(base), native.index(at * WORD_BYTES))
+end
+
+-- Whether entry `at`, from 0, of the list of keys `keys` equals the key of these bits.
+-- `kind` is what the list is packed as, 0 for not at all, and `base` its elements.
+local function holds(kind: uint64, base: uint64, at: uint64, form: uint64, bits: uint64): boolean
+    if kind == corestorage.INT64 then
+        return form == INTEGER and word(base, at) == bits
+    elseif kind == tables.PACKED_BOOLEAN then
+        local held = values.FALSE
+        if @unsafe native.load8(native.pointer(base), native.index(at)) ~= 0 then
+            held = values.TRUE
+        end
+        return held == bits and form == OTHER
+    end
+    -- A packed float's bits are its value.
+    local held = word(base, at)
+    if form == OTHER then
+        return held == bits
+    end
+
+    return formOf(held) == INTEGER and bitsOf(held, INTEGER) == bits
+end
+
+local function listof(value: uint64): uint64
+    local list = guestmeta.tableof(value)
+    if list == 0ULL then
+        error("an index and its keys are lists")
+    end
+
+    return list
+end
+
+--- Where `key` is by the index `index` of the list `keys`: the slot, from 1, that holds
+--- its place, or less than zero for a key with none, the slot to put it in. Where the
+--- index has no slots, the last place in `keys` that holds it, or 0. Also 0 for a value
+--- that is no number or boolean, and for NaN.
+export function place(index: uint64, keys: uint64, key: uint64): uint64
+    local form = formOf(key)
+    if form == 0ULL then
+        return values.TAG_INTEGER
+    end
+    local bits = bitsOf(key, form)
+    local slots, list = listof(index), listof(keys)
+    local kind, base, used = tables.packedkind(list), tables.listBase(list), tables.listLength(list)
+    local count = tables.listLength(slots)
+    if count == 0ULL then
+        while used ~= 0ULL do
+            if holds(kind, base, used - 1ULL, form, bits) then
+                return values.TAG_INTEGER | used
+            end
+            used = used - 1ULL
+        end
+        return values.TAG_INTEGER
+    end
+    if tables.packedkind(slots) ~= corestorage.INT64 or count & (count - 1ULL) ~= 0ULL then
+        error("an index is a list of a power of two of integers")
+    end
+    local places = tables.listBase(slots)
+    local slot = firstSlot(bits, count - 1ULL)
+    local free: uint64 = 0ULL
+    local seen: uint64 = 0ULL
+    while seen < count do
+        local at = word(places, slot)
+        if at == 0ULL then
+            if free == 0ULL then
+                free = slot + 1ULL
+            end
+            seen = count
+        elseif at == REMOVED then
+            if free == 0ULL then
+                free = slot + 1ULL
+            end
+        elseif at <= used and holds(kind, base, at - 1ULL, form, bits) then
+            return values.TAG_INTEGER | (slot + 1ULL)
+        end
+        slot = (slot + 1ULL) & (count - 1ULL)
+        seen = seen + 1ULL
+    end
+
+    return values.TAG_INTEGER | ((0ULL - free) & values.PAYLOAD)
+end
+
+-- A new list of `count` integers, all zero.
+local function zeros(ctx: voidptr, count: uint64): uint64
+    local h = guestvalues.guestheap(ctx)
+    local list = guestscope.newpacked(ctx, corestorage.INT64, count)
+    local root = collector.scopeOpen(h)
+    collector.scopePush(h, values.TAG_OBJ | list)
+    local at: uint64 = 1ULL
+    while at <= count do
+        if tables.packedkind(list) ~= corestorage.INT64
+            or not tables.storePacked(h, list, at, 0ULL)
+            and tables.set(h, list, values.TAG_INTEGER | at, values.TAG_INTEGER) ~= tables.OK
+        then
+            collector.scopeClose(h, root)
+            error("not enough memory")
+        end
+        at = at + 1ULL
+    end
+    tables.drain(h)
+    collector.scopeClose(h, root)
+
+    return list
+end
+
+-- Puts entry `at`, from 0, of the list of keys in the index whose slots are at
+-- `places`, if it is a number or a boolean.
+local function enter(places: uint64, mask: uint64, kind: uint64, base: uint64, at: uint64): nil
+    local form, bits = OTHER, 0ULL
+    if kind == corestorage.INT64 then
+        form, bits = INTEGER, word(base, at)
+    elseif kind == tables.PACKED_BOOLEAN then
+        bits = values.FALSE
+        if @unsafe native.load8(native.pointer(base), native.index(at)) ~= 0 then
+            bits = values.TRUE
+        end
+    else
+        form = formOf(word(base, at))
+        if form == 0ULL then
+            return
+        end
+        bits = bitsOf(word(base, at), form)
+    end
+    local slot = firstSlot(bits, mask)
+    local left = mask
+    while word(places, slot) ~= 0ULL do
+        if left == 0ULL then
+            error("an index has more slots than keys")
+        end
+        slot = (slot + 1ULL) & mask
+        left = left - 1ULL
+    end
+    @unsafe native.store64(native.pointer(places), native.index(slot * WORD_BYTES), at + 1ULL)
+end
+
+--- A new index of `count` slots, a power of two, of the entries of the list `keys` that
+--- are numbers or booleans and that `live` says are still in, each key there once.
+export function build(ctx: voidptr, keys: uint64, live: uint64, count: uint64): uint64
+    local slots = ints.bitsOf(count)
+    if slots == 0ULL or slots > MOST_SLOTS or slots & (slots - 1ULL) ~= 0ULL then
+        error("an index has a power of two of slots")
+    end
+    local list, lives = listof(keys), listof(live)
+    local used = tables.listLength(list)
+    local index = zeros(ctx, slots)
+    -- Nothing below collects: a wide integer in the list is read where it is.
+    local places = tables.listBase(index)
+    local kind, base = tables.packedkind(list), tables.listBase(list)
+    local at: uint64 = 0ULL
+    while at < used do
+        if tables.get(lives, values.TAG_INTEGER | (at + 1ULL)) == values.TRUE then
+            enter(places, slots - 1ULL, kind, base, at)
+        end
+        at = at + 1ULL
+    end
+
+    return values.TAG_OBJ | index
+end

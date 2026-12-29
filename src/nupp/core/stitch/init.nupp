@@ -115,6 +115,11 @@ local type State = {
 }
 
 const SLOT_BYTES: integer = 8
+
+-- compiledcode.Stitched: the pages it is in, and how many instructions have an
+-- offset after it.
+const HEADER_BYTES: integer = 16
+const OFFSET_BYTES: integer = 4
 const CONSTANT_LIMIT: integer = 0x80000000
 const ALIGNMENT: integer = 16
 
@@ -139,6 +144,14 @@ end
 -- The bytes that take `offset` to a multiple of ALIGNMENT.
 local function padding(offset: integer): integer
     return -offset % ALIGNMENT
+end
+
+--- How far before the code of `instructions` instructions what the runtime reads of it
+--- starts (compiledcode.Stitched).
+export function headerBytes(instructions: integer): integer
+    local bytes = HEADER_BYTES + instructions * OFFSET_BYTES
+
+    return bytes + padding(bytes)
 end
 
 local function chunk(state: State, name: string, operands: {[string]: integer}, address: integer): Chunk
@@ -569,6 +582,7 @@ local function write(
             case "TARGET" -> at.side == nil and landing(state, at.lands) or state.sides[at.side as integer][1].offset
             case "CONSTANT" -> at.constants[filling.place] as integer
             case "data" -> data
+            case "HEADER" -> -headerBytes(#source.instructions)
             case "INTEGERS" -> source.values * SLOT_BYTES
             case "FLOATS" -> (source.values + source.integers) * SLOT_BYTES
             else -> fail("nothing fills " .. filling.name)

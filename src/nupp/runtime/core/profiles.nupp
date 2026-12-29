@@ -85,6 +85,12 @@ end
 
 -- Whether anything is recorded.
 local function recording(ctx: voidptr): boolean
+    return native.load64(servicesOf(ctx), native.fieldOffset<guestscope.Services>("recording")) ~= 0ULL
+end
+
+-- Whether jumps back are counted, and so what sites see is recorded: neither is while
+-- tier 2 has no room for another function (nupp.runtime.core.tiercode).
+local function listening(ctx: voidptr): boolean
     return native.load64(servicesOf(ctx), native.fieldOffset<guestscope.Services>("profiling")) ~= 0ULL
 end
 
@@ -275,6 +281,7 @@ export function begin(ctx: voidptr, on: boolean): nil
     if on then
         held = 1ULL
     end
+    native.store64(servicesOf(ctx), native.fieldOffset<guestscope.Services>("recording"), held)
     native.store64(servicesOf(ctx), native.fieldOffset<guestscope.Services>("profiling"), held)
 end
 
@@ -348,7 +355,7 @@ end
 --- instruction at `pc` in `frame` saw `value`, and answers it. A site that sees
 --- 0 saw something nothing is to be assumed of.
 export function assume(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64): uint64
-    if not recording(ctx) then
+    if not listening(ctx) then
         return value
     end
     local profile = profileOf(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))

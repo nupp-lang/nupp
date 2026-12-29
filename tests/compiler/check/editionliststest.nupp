@@ -28,7 +28,7 @@ local function run(source: string, typed: boolean): any
         true,
         2
     )
-    executable.useTyped(false)
+    executable.useTyped(nil)
     if not ok then
         error(bytes, 0)
     elseif bytes == nil then

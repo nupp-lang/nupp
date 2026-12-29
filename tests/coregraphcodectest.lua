@@ -85,7 +85,7 @@ return flip(3, 8, 1)
 ]],
         8
     )
-    local compiled = executable.fromChecked(checked, 8)
+    local compiled = executable.fromChecked(checked, 8, nil, false)
     local detached = copy(normalized)
     semantic.semantic(detached)
     local cycled, hasCall = false, false

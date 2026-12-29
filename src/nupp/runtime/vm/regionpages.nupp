@@ -607,6 +607,30 @@ export function close(pool: uint64): nil
     end
 end
 
+--- Whether a region of `pool` holds the `bytes` at `address`: for a reader that can't
+--- trust the address, since a dropped region's may no longer be mapped.
+export function holds(pool: uint64, address: uint64, bytes: uint64): boolean
+    if pool == 0ULL then
+        return false
+    end
+    @unsafe do
+        local region = poolAt(pool).live
+        while region ~= 0ULL do
+            local at = regionAt(region).blocks
+            while at ~= 0ULL do
+                local b = blockAt(at)
+                if address >= b.first and address <= b.cursor and bytes <= b.cursor - address then
+                    return true
+                end
+                at = b.next
+            end
+            region = regionAt(region).older
+        end
+    end
+
+    return false
+end
+
 -- ---- what the collector reads ------------------------------------------------------
 
 --- The traced block after `block` in the regions of `pool`, the first for 0, or 0 when

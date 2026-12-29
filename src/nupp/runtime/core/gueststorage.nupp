@@ -320,11 +320,9 @@ local function fieldaddress(ctx: voidptr, subject: uint64, kind: uint64, offset:
     return address + ints.bitsOf(offset)
 end
 
--- A struct field's value read in place (STORAGE_LOAD): the element of
--- `kind` at byte `offset` of `subject`, with no view of it made. A pointer
--- field loads as its address.
-export function loadat(ctx: voidptr, subject: uint64, kind: uint64, offset: uint64): uint64
-    local base = fieldaddress(ctx, subject, kind, offset)
+-- The value of the element of `kind`, an integer, at `base`. A pointer's is its
+-- address.
+local function scalarat(ctx: voidptr, kind: uint64, base: uint64): uint64
     local code = ints.bitsOf(kind)
     if code == corestorage.POINTER then
         code = corestorage.UINT64
@@ -335,6 +333,32 @@ export function loadat(ctx: voidptr, subject: uint64, kind: uint64, offset: uint
         tables.drain(h)
         return value
     end
+end
+
+--- Whether `loadat` reads the element of `kind` at byte `offset` of `subject` from
+--- storage, and raises nothing but for want of memory.
+export function loadable(subject: uint64, kind: uint64, offset: uint64): boolean
+    if not corestorage.isstorage(subject) or not ints.isInteger(kind) or not ints.isInteger(offset) then
+        return false
+    end
+    local object = subject & values.PAYLOAD
+    local width = corestorage.elementwidth(ints.bitsOf(kind))
+
+    return width ~= 0ULL
+        and not corestorage.isblock(ints.bitsOf(kind))
+        and corestorage.readable(object, ints.bitsOf(offset), width)
+end
+
+-- A struct field's value read in place (STORAGE_LOAD): the element of
+-- `kind` at byte `offset` of `subject`, with no view of it made. A pointer
+-- field loads as its address.
+export function loadat(ctx: voidptr, subject: uint64, kind: uint64, offset: uint64): uint64
+    return scalarat(ctx, kind, fieldaddress(ctx, subject, kind, offset))
+end
+
+--- As `loadat`, where `loadable` is so.
+export function loadchecked(ctx: voidptr, subject: uint64, kind: uint64, offset: uint64): uint64
+    return scalarat(ctx, kind, corestorage.storagebase(subject & values.PAYLOAD) + ints.bitsOf(offset))
 end
 
 -- Checks that a scalar can be written through `subject`, writable storage or an

@@ -174,3 +174,48 @@ block0(v0: i64, v1: f64):
 
     return "memory, stack alignment, select, branches, fuel, traps and injected call cases passed"
 end
+
+-- What a machine word does at its limits, where arithmetic on integers raises in
+-- typed code.
+export function wordsWrapAtTheirLimits(): string
+    local largest = math.maxinteger
+    local smallest = math.mininteger
+
+    local function answer(name: string, kind: integer, operand: integer, words: {integer}): integer
+        local f = operation({ir.opcode(name), kind, operand, 0, 0, 0, 0, #words, 0})
+        local result = oracle.run(f, words, memory(), hooks(), 10)
+        assert(result.status == oracle.OK, name)
+
+        return result.word
+    end
+
+    assert(answer("iadd", ir.I64, ir.I64, {largest, 1}) == smallest, "iadd")
+    assert(answer("isub", ir.I64, ir.I64, {smallest, 1}) == largest, "isub")
+    assert(answer("imul", ir.I64, ir.I64, {smallest, -1}) == smallest, "imul")
+    assert(answer("popcnt", ir.I64, ir.I64, {smallest}) == 1, "popcnt of the smallest")
+    assert(answer("popcnt", ir.I64, ir.I64, {-1}) == 64, "popcnt of every bit")
+    assert(answer("sshr", ir.I64, ir.I64, {smallest, 63}) == -1, "sshr by 63")
+    assert(answer("sshr", ir.I64, ir.I64, {largest, 63}) == 0, "sshr of the largest by 63")
+    local wide = oracle.encode(1e300, ir.F64)
+    assert(answer("fcvt_to_sint_sat", ir.I64, ir.F64, {wide}) == largest, "a conversion above every integer")
+    wide = oracle.encode(-1e300, ir.F64)
+    assert(answer("fcvt_to_sint_sat", ir.I64, ir.F64, {wide}) == smallest, "a conversion below every integer")
+    local sum = [[
+function %sum(i64) -> i64 tail {
+block0(v0: i64):
+    v1 = vload.i64x2 v0
+    v2 = vreduce.i64x2 add v1
+    return v2
+}
+]]
+    local lanes = memory()
+    for at = 1, 7 do
+        lanes.bytes[at] = 255
+    end
+    lanes.bytes[8], lanes.bytes[9] = 127, 1
+    local h = hooks()
+    assert(oracle.run(reader.read(sum)[1], {0}, lanes, h, 10).word == smallest, "a sum of lanes")
+    assert(oracle.run(reader.read(sum)[1], {largest}, lanes, h, 10).status == oracle.BOUNDS, "an address that wraps")
+
+    return "arithmetic, counts, shifts, conversions and lanes wrap at a word's limits"
+end

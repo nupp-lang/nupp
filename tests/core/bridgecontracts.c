@@ -272,6 +272,18 @@ static void codestorecontract (void) {
   assert(nupp_core_code(CODE_STORE64, other, 5) == 1);
   assert(nupp_core_code(CODE_FREE, other, 16) == 1);
   assert(!nupp_core_code(CODE_STORE64, other, 5));
+
+  /* A shared word takes stores until it no longer is, and none beside it. */
+  assert(!nupp_core_code(CODE_SHARE, NULL, 8));
+  assert(!nupp_core_code(CODE_SHARE, &records[1], 16));
+  assert(!nupp_core_code(CODE_SHARE, (unsigned char *)&records[1] + 4, 8));
+  assert(nupp_core_code(CODE_SHARE, &records[1], 8) == 1);
+  assert(nupp_core_code(CODE_STORE64, &records[1], 1) == 1);
+  assert(!nupp_core_code(CODE_STORE64, &records[2], 1));
+  assert(!nupp_core_code(CODE_STORE64, (unsigned char *)&records[1] + 4, 1));
+  assert(nupp_core_code(CODE_SHARE, &records[1], 0) == 1);
+  assert(!nupp_core_code(CODE_STORE64, &records[1], 5));
+  assert(records[1] == 1 && records[2] == 9);
 }
 
 /* With the JIT on, code is added to sealed pages: what is there already stays

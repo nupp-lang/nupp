@@ -23,12 +23,14 @@ export type Text = {
 
 --- One function to make code of, and the address of the word to answer in. Every list
 --- of words that `request` has is empty when it is sent: the function's are in `text`,
---- and those of each it calls in `called`, by the same id.
+--- and those of each it calls in `called`, by the same id. The word at `alarm` is set
+--- once it is answered.
 export type Task = {
     request: publish.Request,
     text: Text,
     called: {[integer]: Text},
-    answer: integer
+    answer: integer,
+    alarm: integer
 }
 
 --- Empties what `task` has as text of its lists, for it to be sent.
@@ -60,6 +62,9 @@ export type Counts = {
     --- Each function refused: its name, the rule it broke and what was wrong.
     refused: {string},
 
+    --- What was asked for, in order: when, the function and the line it starts at.
+    asked: {string},
+
     --- How many were asked for and neither made nor refused, as the program ended
     --- first.
     dropped: integer,
@@ -76,7 +81,14 @@ export type Counts = {
 
 --- What nothing was made or refused of.
 export function none(): Counts
-    return {made = 0, inlined = 0, refused = {}, dropped = 0, reading = 0.0, seconds = 0.0, phases = {}}
+    return {made = 0, inlined = 0, refused = {}, asked = {}, dropped = 0, reading = 0.0, seconds = 0.0, phases = {}}
+end
+
+-- Answers `task`, and wakes the program's loops, which don't look for an answer while
+-- there is none.
+local function reply(task: Task, answer: integer): nil
+    pages.storeWord(task.answer, answer)
+    pages.wake(task.alarm)
 end
 
 --- Makes the code `task` asks for with `kit` and answers it, noting in `counts` what
@@ -101,7 +113,7 @@ export function run(kit: publish.Kit, refusals: compile.Refusals, task: Task, co
             and ("%s: %s: %s"):format(refused.name, refused.rule, refused.problem)
             or tostring(answer)
     end
-    pages.storeWord(task.answer, ok and answer as integer or publish.REFUSED)
+    reply(task, ok and answer as integer or publish.REFUSED)
     counts.seconds += phases.now() - started
 end
 
@@ -115,7 +127,7 @@ local function makeAll(borrows input: coroutine.Receiver<Task>, refusals: compil
             break
         end
         if kit == nil then
-            pages.storeWord((task as Task).answer, publish.REFUSED)
+            reply(task as Task, publish.REFUSED)
         else
             unpack(task as Task)
             run(kit, refusals, task as Task, counts)

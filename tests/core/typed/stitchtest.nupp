@@ -479,11 +479,25 @@ function M.aJumpOnAComparisonIsReadAsOne(): nil
     test.eq(operands.a, 2)
 end
 
-function M.onlyAForwardJumpIsStitched(): nil
+function M.aJumpBackLooksAtTheRuntimeFirst(): nil
     test.eq((readAs("Jmp", {})), "JMP")
-    local code = running({wide("ENTER", 1, 0, 0, 0, 0), jumping("Jmp", 0, -1)}, 1, 1)
-    test.eq(code.instructions[2].opcode.name, "STEP")
-    test.eq(code.instructions[2].target, nil)
+    for _, name in ipairs({"Jmp", "JmpIf", "JmpIfNot"}) do
+        local code = running(
+            {wide("ENTER", 1, 0, 0, 0, 0), {UNTYPED, 0}, jumping(name, 2, -2), wide("RET.I", 0, 0, 0, 0, 0)},
+            3,
+            1
+        )
+        local jump = code.instructions[3]
+        test.eq(jump.opcode.name, name, "none of the typed ones, which do not look")
+        test.eq(jump.target, 2)
+        for _, machine in ipairs(MACHINES) do
+            local found = stencil(machine, name .. " generic")
+            assert(touches(found.main, "NUPP_HOLE_TARGET"), machine .. " jumps itself")
+            assert(touches(found.main, "NUPP_HOLE_HEADER"), machine .. " looks whether its code is current")
+            assert(touches(found.cold[1], "nupp.stitch.step"), machine .. " has the runtime do it otherwise")
+            test.eq(stitched(machine, code).positions[2].entry, true, machine)
+        end
+    end
 end
 
 function M.onlyALibraryCallThatAnswersAtOnceHasAStencil(): nil

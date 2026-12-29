@@ -294,11 +294,6 @@ local function derivation(runtime: Runtime): any
     if held ~= nil then
         return held
     end
-    local byName: {[string]: integer} = {}
-    local named: {[integer]: boolean} = {}
-    for name, id in pairs(corebytecode.opcodeIds()) do
-        byName[name], named[id] = id, true
-    end
     local opcode: {[string]: integer} = {}
     local arms: {[integer]: boolean} = {}
     local m: any = nil
@@ -309,7 +304,7 @@ local function derivation(runtime: Runtime): any
             arms[code] = true
         end
     end
-    for name, code in pairs(byName) do
+    for name, code in pairs(corebytecode.opcodeIds()) do
         if arms[code] then
             opcode[name] = code
         end
@@ -321,14 +316,13 @@ local function derivation(runtime: Runtime): any
         typedModule = coreform.desugar(typedTree.root, runtime.session.module(TYPED_STEP_MODULE).path)
         typed = typedOpcodes(typedTree)
         for _, code in pairs(typed) do
-            need(not named[code], "the typed opcode " .. code .. " takes an id the step function names")
-            named[code] = true
+            need(not arms[code], "the typed opcode " .. code .. " takes an id the step function handles")
+            arms[code] = true
         end
     end
-    -- Invalid fills every slot no opcode names: the step function with a
-    -- byte none of its arms takes.
+    -- Invalid fills every slot no arm takes: a step function with such a byte.
     for byte = 0, 255 do
-        if not named[byte] and not arms[byte] then
+        if not arms[byte] then
             opcode.Invalid = byte
             break
         end
@@ -345,11 +339,30 @@ export function typedDispatch(runtime: Runtime): {[string]: integer}
     return derivation(runtime).typed
 end
 
+--- Those of the handlers `names` that `runtime`'s step function derives, in their
+--- order: each it has an arm for, and `Invalid`. An opcode whose arm it lacks is a
+--- typed one's or nothing's, so the typed step function takes over an instruction by
+--- having an arm of its number once this one has none.
+export function handled(runtime: Runtime, names: {string}): {string}
+    local opcode = derivation(runtime).opcode
+    local out: {string} = {}
+    for _, name in ipairs(names) do
+        if opcode[name] ~= nil then
+            out[#out + 1] = name
+        end
+    end
+
+    return out
+end
+
 --- The module dispatched handler `name` is derived from. The step
 --- function's handlers are named as its opcodes are, in mixed case (`K`
---- among them); a typed opcode's is its constant's name, in upper case.
-export function moduleOf(name: string): string
+--- among them); a typed opcode's is its constant's name, in upper case. In a
+--- `runtime` without the step function, every handler is the typed one's.
+export function moduleOf(name: string, runtime: Runtime?): string
     if #name > 1 and name:upper() == name then
+        return TYPED_STEP_MODULE
+    elseif runtime ~= nil and not runtime.session.has(STEP_MODULE) then
         return TYPED_STEP_MODULE
     end
 
@@ -374,6 +387,9 @@ export function dispatched(runtime: Runtime, name: string): any
         return derive(held.typedModule, code, runtime, TYPED_STEP_MODULE).graph
     end
     local opcode = need(held.opcode[name], "the step function has no arm for " .. name)
+    if held.m == nil then
+        return derive(held.typedModule, opcode, runtime, TYPED_STEP_MODULE).graph
+    end
 
     return derive(held.m, opcode, runtime).graph
 end

@@ -43,9 +43,9 @@ Use each row this way:
   run those examples again. When the row failed, did not run or is
   missing, run them by hand. A `nupp` example's stated output, and a
   `:norun` block, are still the review's.
-- **Differential.** It runs the cases it lists and no others. Cases under
-  "Not reached", "Skipped and failing" and each skip's reason are the
-  review's to weigh, and so is a wrong result no case covers.
+- **Random programs.** The `randomprograms` leg of the compiler checks runs
+  generated programs on the interpreter against answers worked out apart from
+  it. A wrong result from a form it does not generate is the review's.
 - **Compiler checks.** A leg passes only when its check completed its
   floor of cases within 60 s. The cases it lists as not reached are the
   review's to weigh, and so is what its file's paths do not select.

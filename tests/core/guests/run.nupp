@@ -325,7 +325,7 @@ local CASES: any = {
     {"tablesfrozen", 0x7FFF000000000FFF},
     -- Packed array parts (runtime Decision 15): kinds, switches, the table
     -- library and the collector; then what Lua sees of them, as a checksum.
-    {"tablespacked", 0x7FFF0000000007FF},
+    {"tablespacked", 0x7FFF000000000FFF},
     {"tablespackedsemantics", 0x7FFF00000DEDBD01},
     {"tablesset", 0x7FFF000000000001},
     {"setoperators", 0x7FFF000000000001},
@@ -916,6 +916,9 @@ local SOURCES: any = {
     },
     testrunner = {"tests/groups.nupp", "tests/corewarnlogtest.lua", "tests/helpers/providerstate.nupp"}
 }
+-- The Nupp files among them a program reads with `loadfile`, as Lua, rather than
+-- requires.
+local LOADED_AS_TEXT: any = {["tests/groups.nupp"] = true}
 -- The program arguments a case is run with, after the bridge's own.
 -- The bench entry measures one case, writes its record as JSON on standard
 -- output, and writes the record file it always writes nowhere.
@@ -1540,7 +1543,14 @@ local function sourceChunk(path: any): nil
     os.execute("mkdir -p " .. quote(OUT .. "/chunks"))
     local _: any, build: any = compiler()
     local began: any = os.time()
-    local contents: any, problem: any = build.sourceChunk(path)
+    local contents: any, problem: any
+    if LOADED_AS_TEXT[path] then
+        local bytes: any
+        bytes, problem = loader("nupp.compiler.vm.corechunk").compile(text, path, "@" .. path)
+        contents = bytes and chunkfiles.contents(text, bytes)
+    else
+        contents, problem = build.sourceChunk(path)
+    end
     print(("compiled %s in %ds%s"):format(path, os.time() - began, contents and "" or ": " .. tostring(problem)))
     -- A refusal is kept too, so the core does not compile the text again.
     write(kept, contents or chunkfiles.refusedcontents(text, tostring(problem)))

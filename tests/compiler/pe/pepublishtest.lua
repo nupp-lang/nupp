@@ -118,7 +118,8 @@ function M.anX64TierUpRequestPublishesItsCode()
     local script = paths.tests .. "/compiler/pe/publish/nupp/core/x64publication.nupp"
     local status, output = process.captureIsolated({paths.root .. "/bin/nupp", "run", script}, {
         cwd = paths.root,
-        env = {NUPP_CORE_JIT = "1", NUPP_COMPILER_ROOT = paths.root},
+        -- The script reads the loop's untyped bytecode.
+        env = {NUPP_CORE_JIT = "1", NUPP_CORE_TYPED = "0", NUPP_COMPILER_ROOT = paths.root},
         timeoutMs = 600000
     })
     test.eq(status, 0, output)

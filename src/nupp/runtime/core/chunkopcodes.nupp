@@ -1085,6 +1085,8 @@ export function borrows(id: uint64): boolean
         or id == 258ULL
         or id == 277ULL
         or id == 283ULL
+        or id == 290ULL
+        or id == 291ULL
 end
 
 -- Whether opcode `op` stores a raw word into an object that may be collected, whose

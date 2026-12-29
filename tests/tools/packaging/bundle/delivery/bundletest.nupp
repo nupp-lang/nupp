@@ -1895,7 +1895,7 @@ return {
 }
 ]],
         ["src/picks.nupp"] = [[
-export function second(xs: {i64}): i64
+export function second(xs: Array<i64>): i64
     return xs[1]
 end
 ]],
@@ -1904,7 +1904,7 @@ end
         ] = [[
 local picks = require("picks")
 
-local xs: {i64} = {10, 20, 30}
+local xs: Array<i64> = {10, 20, 30}
 print(xs[0], picks.second(xs))
 ]],
     })

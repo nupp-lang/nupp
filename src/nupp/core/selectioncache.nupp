@@ -56,11 +56,6 @@ const LIBRARIES = {
     "NUPP_SSL_LIBRARY",
     "NUPP_CURL_LIBRARY"
 }
--- The variables that, set to 1, make typed code of the same sources, and a release
--- (`typedRequested` in nupp.compiler.vm.coregraphexecutable, `requested` in
--- nupp.core.native.release). Asking those would load the compiler, which a run whose
--- selections are all kept never does.
-const BUILDS = {"NUPP_CORE_TYPED", "NUPP_CORE_RELEASE"}
 const REPORTING = {"EMIT_SURVEY", "EMIT_TRACE", "EMIT_STUBS", "DEBUG_REGS", "NUPP_CORE_SYMBOLS", "NUPP_MIR_OUT"}
 const GENERATION = "/(%x+)/compiler%.image$"
 const GENERATION_LENGTH = 64
@@ -136,16 +131,15 @@ local function keyOf(root: string, parts: {string}, target: coretarget.Snapshot?
     for index, variable in ipairs(LIBRARIES) do
         libraries[index] = variable .. "=" .. (os.getenv(variable) or "")
     end
-    local builds: {string} = {}
-    for index, variable in ipairs(BUILDS) do
-        builds[index] = os.getenv(variable) == "1" and variable or ""
-    end
+    -- What kind of build it is, as `typedRequested` in
+    -- nupp.compiler.vm.coregraphexecutable and `requested` in nupp.core.native.release
+    -- say. Asking those would load the compiler, which a run whose selections are all
+    -- kept never does.
+    local release = os.getenv("NUPP_CORE_RELEASE") == "1"
+    local kind = release and "release" or os.getenv("NUPP_CORE_TYPED") == "0" and "untyped" or "typed"
 
     return contentDigest(
-        table.concat(
-            {common, identity, table.concat(libraries, "\1"), table.concat(builds, "\1"), table.concat(parts, "\0")},
-            "\0"
-        )
+        table.concat({common, identity, table.concat(libraries, "\1"), kind, table.concat(parts, "\0")}, "\0")
     ) .. ".bin"
 end
 
