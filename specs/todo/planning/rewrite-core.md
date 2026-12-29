@@ -5,15 +5,13 @@ category: Planning
 # Rewrite the compiler core
 
 Nupp extends the existing compiler with verified ownership, typed bytecode
-and shared handlers for the interpreter, optional JIT and ahead-of-time
-builds. The checker, project model, tooling, graph stage, owned backend
-and library move to the new semantics through the edition migration.
+and shared handlers for the interpreter and ahead-of-time builds. There is
+no JIT. The checker, project model, tooling, graph stage and library move to the new semantics through the edition migration.
 
 ## Requirements
 
-- Define every operation's meaning once, in handlers. The interpreter, the
-  stencil tier, the optimizing tier, ahead-of-time builds and comptime are all
-  derived from those handlers, and nothing restates their semantics by hand.
+- Define every operation's meaning once, in handlers. The interpreter,
+  ahead-of-time builds and comptime are all derived from those handlers, and nothing restates their semantics by hand.
 - Keep the core easy to read and extend. An instruction, a handler variant
   or a backend is added in its own files without editing a shared dispatch
   file, and that structure costs nothing at run time, because the build
@@ -28,13 +26,13 @@ and library move to the new semantics through the edition migration.
 - Reach the targets in [Gates](#gates) after that, by proving lifetimes and
   eliminating unnecessary storage and reference traffic.
 - Run without GC in every target, including the compiler, language server,
-  interpreter, optional JIT, ahead-of-time builds and dynamically loaded
+  interpreter, ahead-of-time builds and dynamically loaded
   code. Infer ownership without lifetime annotations. See the
   [decision](../../design/planning/rewrite-core/placement-and-collector.md)
   and [evidence](../../design/planning/ownership-evidence.md).
   The existing runtime remains a migration baseline until cutover.
 - Rebuild after a body edit in about the time it takes to start, by
-  invalidating per declaration and building dev binaries from stencils.
+  invalidating per declaration and per function.
 - Keep the stage-zero rules in [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler):
   `src/` uses only what the pinned image understands, and the runtime loads
   the pinned image's format until the pin moves past it.
@@ -48,8 +46,8 @@ and library move to the new semantics through the edition migration.
 
 The ownership contract governs all new work. Checked tasks record the
 implementation at the time they landed.
-Changing storage policy does not restart the checker, editor, existing
-typed lowering, stencil JIT or optimizing tier. Extend their contracts,
+Changing storage policy does not restart the checker, editor or existing
+typed lowering. Extend their contracts,
 then remove the collecting execution path after bootstrap and parity.
 
 ### Contracts
@@ -62,7 +60,7 @@ replaces.
 | --- | --- |
 | [Language core](../../design/planning/rewrite-core/language-core.md) | Numbers and untyped constants, 0-based indexing, `T?`, UTF-8 strings and `bytes`, nominal records and structs, structural interfaces, the method protocol, collections, errors, closures, module state, effects, refinements, comptime |
 | [Typed bytecode](../../design/planning/rewrite-core/typed-bytecode.md) | Instruction encoding, typed opcodes, frame layouts, generics, placement opcodes, debug tables, versioning, verification, the image format |
-| [Handlers and staging](../../design/planning/rewrite-core/handlers-and-staging.md) | Handlers as the one semantics, static and dynamic values, `assume`, builder functions, the interpreter, specialized opcodes, stencils, the optimizing tier, deoptimization, profile-guided ahead-of-time builds |
+| [Handlers and staging](../../design/planning/rewrite-core/handlers-and-staging.md) | Handlers as the one semantics, static and dynamic values, builder functions, the interpreter, specialized opcodes, ahead-of-time builds |
 | [Storage and reclamation](../../design/planning/rewrite-core/placement-and-collector.md) | Inferred owners, regions, result storage, explicit destruction, independent sharing, cycle safety, history and worker transfer |
 | [Incremental compiler](../../design/planning/rewrite-core/incremental-compiler.md) | Queries per declaration, early cutoff, flat interned data, arenas, parallel checking, per-function code units and image patching |
 
@@ -78,8 +76,7 @@ scripts that report each gate.
 | Gate | Measured on | Eventual target | Measured by |
 | --- | --- | --- | --- |
 | Rebuild | The compile fixtures | The [rebuild budgets](../performance/performance-gates.md#targets), such as 0.1 s from a body edit to the first diagnostic and 0.5 s to a runnable dev binary | `core-rebuild-measured` |
-| Throughput checkpoint | Are We Fast Yet | Geometric mean at or below 1.0 of HotSpot limited to its C1 tier | `opt-checkpoint-measured` |
-| Stencil speedup | The generated interpreter on the same fixtures | At least 2x the interpreter. The earlier stitching attempt recorded in partial-evaluation-compiler Decision 11 was no faster than the interpreter because untyped operands went through frame memory | `stencil-measured` |
+| Throughput checkpoint | Are We Fast Yet | Geometric mean at or below 1.0 of HotSpot limited to its C1 tier | `core-throughput-measured` |
 | Throughput | Are We Fast Yet, at steady state | Geometric mean at or below 1.0 of the managed-runtime reference | `core-throughput-measured` |
 | Native throughput | Idiomatic Benchmarks Game programs | Geometric mean at or below 1.2 of the native reference | `core-throughput-measured` |
 | Tail latency | The 60 Hz game fixture and a libuv server under load | p99 and p999 at or below 1.1 of the native reference | `core-latency-measured` |
@@ -120,8 +117,8 @@ core has replaced by then.
 | 2 | Conformance suite in Nupp, Lua tests retired or ported, runner ported, suite budgets | The suite is in Nupp, and no Lua test of retired semantics remains |
 | 3 | Typed bytecode, handlers, generated interpreter, placement in bytecode, comptime on the interpreter, incremental queries | The conformance suite passes on the interpreter |
 | 3b | Ownership summaries, verified placement and drops, snapshot cards and regions | A Tecs frame rewinds without annotations |
-| 4 | Clang-built stencils on both architectures, dev builds from stencils, the compiler built by the new core | The compiler builds itself on the new core, and fixpoint passes |
-| 5 | Optimizing tier from staged handlers, partial escape analysis, profile-guided ahead-of-time builds, the arm64 owned backend | The conformance suite passes on tier 2 and in release builds |
+| 4 | The incremental core, the compiler built by the new core | The compiler builds itself on the new core, and fixpoint passes |
+| 5 | Native code through LLVM IR and clang, in place of Nupp's own backend | The conformance suite passes in release builds |
 | 6 | Nontracing owners, frozen data, release queues and worker transfer | All tiers pass conformance, retention checks and fixpoint with no collector linked |
 
 Phases 0 to 2 have member specs now. Each later phase starts with a task
@@ -138,14 +135,14 @@ is still needed.
 | 1 | The old edition, the `edition` key and the migration tool, once nothing in the repository uses them |
 | 3 | The all-known evaluator and the comptime evaluator built on it, once comptime runs on the new interpreter |
 | 4 | The untyped bytecode and the `gueststep` handlers, once the compiler builds itself on the new core, and the per-module query graph, interface images and record-tree syntax, once every check runs through declaration queries |
-| 5 | The core-form route (`pe/evaluate.nupp`'s per-construct rules, `pe/policy.nupp`) and generated C, once the conformance suite and fixpoint pass on the optimizing tier without them |
+| 5 | The core-form route (`pe/evaluate.nupp`'s per-construct rules, `pe/policy.nupp`) and generated C, once the conformance suite and fixpoint pass without them |
 | 6 | Tracing, remembered sets, collector barriers, finalizers and experimental runtime graph discovery after bootstrap and parity checks |
 
 ### Line budget
 
 The compiler is about 197,000 lines today, and the pieces this rewrite
 replaces are about 90,000 of them. The new core (bytecode, handlers,
-lowering, staging and the tiers) is held to 45,000 lines, checked at each
+lowering and staging) is held to 45,000 lines, checked at each
 phase's duplication and structure pass. With the deletion schedule the
 compiler peaks near 242,000 lines in phase 5 and ends near 152,000.
 
@@ -157,9 +154,9 @@ the waits its own spec names are met.
 
 | Stage | Specs | Why this place |
 | --- | --- | --- |
-| 1 | rewrite-core and its member specs: performance-gates, editions-and-migration, edition-two-types, test-suite-reset, then core-interpreter, incremental-core, nogc, snapshot-cards, regions, stencil-tier, optimizing-tier, owned-backend-arm64 and collector-and-barrier as their phases write them | Every later task runs on the new core. |
+| 1 | rewrite-core and its member specs: performance-gates, editions-and-migration, edition-two-types, test-suite-reset, then core-interpreter, incremental-core, nogc, snapshot-cards, regions, native-code and collector-and-barrier as their phases write them | Every later task runs on the new core. |
 | 2 | nupp-text-patterns (except specialization), snapshot-policies (except dirty tracking and delta capture), nupp-language-contract's library and diagnostic tasks, associated-types-adoption, nupp-workspaces, nupp-api-on-main, os-filesystem, compression, copy-reduction, debugger's first release | They do not depend on the route being replaced. |
-| 3 | vectorization, x64-register-allocation, nupp-text-patterns specialization, parallel-game-storage worker-lane jobs, simd-and-wasm-packs, math-everyday-geometry, task-queues-and-progress, workers-and-channels, error-handling, effect-bounds, imports, write-tracking | They wait to be re-pointed at the optimizing tier and the ownership runtime, or are language features, which wait for core-interpreter. |
+| 3 | nupp-text-patterns specialization, parallel-game-storage worker-lane jobs, simd-and-wasm-packs, math-everyday-geometry, task-queues-and-progress, workers-and-channels, error-handling, effect-bounds, imports, write-tracking | They wait on native code and the ownership runtime, or are language features, which wait for core-interpreter. |
 
 device-track and performance-tuning have no stage. Take device-track whenever
 someone is free for it, and a tuning step whenever a tier it measures has
@@ -177,19 +174,19 @@ These are the waits between specs beyond each member spec's own:
 - snapshot-policies' `snapshot-dirty-tracking` and `snapshot-delta-capture`
   wait on snapshot-cards, which marks what each store changes.
 - The ownership runtime (`collector-and-barrier`) builds on snapshot-cards
-  and the verified plans in `nogc`. Final removal waits on regions, the
-  optimizing tier and the arm64 backend. The filenames keep existing
+  and the verified plans in `nogc`. Final removal waits on regions and
+  native-code. The filenames keep existing
   links and dependencies stable.
 - debugger's first release waits on no other spec. debugger-copies waits on
   snapshot-policies, debugger-history on snapshot-cards and snapshot-policies,
-  debugger-live on stencil-tier, and debugger-optimized on optimizing-tier.
+  and debugger-live on core-interpreter.
 - write-tracking, effect-bounds, error-handling and imports wait on
   core-interpreter, and on no performance gate.
 - performance-tuning waits on the tier each of its phases measures, and nothing
   waits on it.
-- nupp-text-patterns' regex specialization, parallel-game-storage,
-  vectorization and x64-register-allocation wait on optimizing-tier where
-  they named graph-stage, compiled-tiers or `guest-aot`.
+- nupp-text-patterns' regex specialization, parallel-game-storage and
+  simd-and-wasm-packs wait on native-code where they named graph-stage,
+  compiled-tiers or `guest-aot`.
 
 ```mermaid
 graph TD
@@ -199,12 +196,9 @@ graph TD
   editions_and_migration --> test_suite_reset["test-suite-reset"]
   performance_gates --> core_interpreter["core-interpreter"]
   performance_gates --> incremental_core["incremental-core"]
-  core_interpreter --> stencil_tier["stencil-tier"]
-  incremental_core --> stencil_tier
-  stencil_tier --> optimizing_tier["optimizing-tier"]
-  stencil_tier --> owned_backend_arm64["owned-backend-arm64"]
-  optimizing_tier --> collector_and_barrier["collector-and-barrier"]
-  owned_backend_arm64 --> collector_and_barrier
+  core_interpreter --> native_code["native-code"]
+  incremental_core --> native_code
+  native_code --> collector_and_barrier["collector-and-barrier"]
   core_interpreter --> nogc["nogc"]
   core_interpreter --> snapshot_cards["snapshot-cards"]
   nogc --> regions["regions"]
@@ -213,7 +207,7 @@ graph TD
   snapshot_policies --> regions
   nogc --> collector_and_barrier
   regions --> collector_and_barrier
-  optimizing_tier --> stage_three["stage 3 specs"]
+  native_code --> stage_three["stage 3 specs"]
 ```
 
 ### Spec triage
@@ -227,12 +221,12 @@ is deleted, not kept as a pointer.
 | core-design-tables-and-objects, struct-references | Deleted. The language core replaces them. |
 | nupp-native-runtime | Narrowed. Its core tasks (values, records, numbers, image, collector, tiers, `hot-reload`, `benchmark-suite`, `target-parity`) leave it for the phase 5 and 6 specs. Its TLS, task, reactor, process, I/O, HTTP, snapshot history and LSP tasks stay. |
 | rewrite-nupp | Deleted. This spec takes over the landing order and folds in `rewrite-nupp-runtime`. |
-| vectorization, x64-register-allocation | Wait on the optimizing tier, whose `opt-retarget-specs` wrote them against its graph. Register allocation is the allocator that release builds need on both architectures. |
+| stencil-tier, optimizing-tier, owned-backend-arm64, vectorization, x64-register-allocation, debugger-optimized | Deleted with the JIT. native-code replaces them. |
 | nupp-language-contract | Revised. Its requirement to keep tables, dynamic values and protected calls, and its `.lua` input, give way to the language core. Its library and diagnostic tasks continue. |
 | nupp-runtime-contracts, vm-snapshots-rewind-tecs | Kept as the records of the current core, which source comments cite. The contracts replace their bytecode, value, collector and dirty-tracking sections when the current core is deleted. |
 | snapshot-policies | Continues, except `snapshot-dirty-tracking` and `snapshot-delta-capture`, which wait on snapshot-cards. |
 | nupp-text-patterns | Rewritten as text matching: the string helpers and `regex` on UTF-8 strings, the retirement of Lua patterns at edition 2, and regex specialization, which waits on rewrite-core. |
-| parallel-game-storage, simd-and-wasm-packs | Their waits on graph-stage, compiled-tiers and `guest-aot` wait on rewrite-core until optimizing-tier exists, then move to it. Specialization tasks pause. |
+| parallel-game-storage, simd-and-wasm-packs | Their waits on graph-stage, compiled-tiers and `guest-aot` wait on native-code. Specialization tasks pause. |
 | compiler-checks | Deleted. Its goal is folded into test-suite-reset. |
 | nupp-workspaces | Continues. editions-and-migration owns the manifest format. |
 | associated-types-adoption, copy-reduction, device-track and the other standard library specs | Continue unchanged. |
@@ -254,21 +248,20 @@ include the ones this table gives it.
 | Task | Goes to | Why |
 | --- | --- | --- |
 | `value-layouts` | Not needed | Typed values carry no tags and tables retire, so numeric subtypes, packed array switches and their equality have no layout left to verify. Equality and identity are conformance cases. |
-| `image-identity` | optimizing-tier `opt-native-section` | Code identity, source positions, plugin loading and the pinned format's decoder are checked where the loader reads the native code section. |
+| `image-identity` | Done | Code identity, source positions, plugin loading and the pinned format's decoder are checked where the loader reads the native code section. |
 | `memory-stress` | collector-and-barrier | Test retention across repeated edits, cancellation and release. |
 | `byte-types` | collector-and-barrier | Bytes are untraced storage, and shared backing is the shared immutable heap. |
 | `nominal-metadata` | Not needed | Interface images are deleted in phase 4, and declaration queries carry nominal identity instead. |
 | `schema-roots` | Not needed | Prototypes, weak modes and metamethod roots go with metatables, whose collector paths phase 6 deletes. |
-| `number-model`, `number-model-sized`, `number-model-fma` | optimizing-tier `opt-scalar-differential` | The conformance suite holds the interpreter to the number model, and tier 2 is held to the interpreter on those cases, `fma` rounding included. |
+| `number-model`, `number-model-sized`, `number-model-fma` | native-code | The conformance suite holds the interpreter to the number model, and native code is held to the interpreter on those cases, `fma` rounding included. |
 | `records-structs`, `records-structs-layout`, `records-structs-writes` | Not needed | The language core replaces the struct-reference design, its record and struct sections have conformance cases, and the lowering takes layouts from types. |
-| `hot-reload` | optimizing-tier `opt-hot-reload` | Inlined bodies are tier 2's to invalidate. |
+| `hot-reload` | Done | A call built into its caller tests which body the function has now. |
 | `benchmark-suite` | Not needed | performance-gates pins the references, the workloads and the reports. |
 | `generational-gc`, `allocation-fast-path`, `gc-tuning` | collector-and-barrier | Retire generational tuning. Measure allocation and destruction instead. |
-| `frame-layouts` | optimizing-tier `opt-safepoint-maps` | Frame and region storage is rooted through frame layout tables in the interpreter and through safepoint maps in tier 2. |
-| `backend-quality` | performance-tuning `opt-backend-quality` | Tier 2's graphs are what the owned backends are compared with `clang -O2` on. |
-| `graph-optimizations` | performance-tuning `opt-graph-optimizations` | Frame write-back, typed calls and grouped exits are tier 2's. |
-| `result-destinations` | optimizing-tier `opt-result-destinations` | Caller-owned destinations are built where tier 2 compiles calls. |
-| `target-parity`, no-codegen delivery | optimizing-tier `opt-jit-free` | Release and profile-guided code run with executable mappings denied. |
+| `frame-layouts` | native-code | Frame and region storage is rooted through frame layout tables in the interpreter, and native code writes the same frame. |
+| `backend-quality`, `graph-optimizations` | Not needed | clang compiles native code. |
+| `result-destinations` | native-code | Caller-owned destinations are built where native code compiles calls. |
+| `target-parity`, no-codegen delivery | Done | Release code runs with executable mappings denied. |
 | `target-parity`, browser, Wasm, GPU and console ABI runs | Not needed | No spec in this plan builds a Wasm or console backend, and GPU kernels are gpu-kernels' to cover. |
 | `rewrite-nupp-runtime` | Not needed | It only waited for nupp-native-runtime, which keeps its own tasks. |
 
@@ -313,18 +306,19 @@ graph TD
   subgraph phase_core_stencil_plan["core-stencil-plan Write the stencil tier spec"]
     core_stencil_plan["core-stencil-plan Write the stencil tier spec"]
   end
-  subgraph phase_core_rebuild_gate["core-rebuild-gate Land the incremental core and the stencil tier"]
+  subgraph phase_core_rebuild_gate["core-rebuild-gate Land the incremental core"]
     core_incremental_landed["core-incremental-landed Land the incremental core"]
-    core_stencils_landed["core-stencils-landed Land the stencil tier"]
   end
   subgraph phase_core_optimizing_plan["core-optimizing-plan Write the optimizing tier specs"]
     optimizing_tier_spec["optimizing-tier-spec Write the optimizing tier spec"]
     owned_backend_arm64_spec["owned-backend-arm64-spec Write the arm64 owned backend spec"]
     core_runtime_tasks_moved["core-runtime-tasks-moved Take over the native runtime's core tasks"]
   end
-  subgraph phase_core_throughput_gate["core-throughput-gate Land the optimizing tier and the arm64 backend"]
-    core_optimizing_landed["core-optimizing-landed Land the optimizing tier"]
-    core_arm64_landed["core-arm64-landed Land the arm64 owned backend"]
+  subgraph phase_core_native_plan["core-native-plan Write the native code spec"]
+    core_native_plan["core-native-plan Write the native code spec"]
+  end
+  subgraph phase_core_native_landed["core-native-landed Land native code through LLVM"]
+    core_native_landed["core-native-landed Land native code through LLVM"]
   end
   subgraph phase_core_collector_plan["core-collector-plan Write the collector and barrier spec"]
     core_collector_plan["core-collector-plan Write the collector and barrier spec"]
@@ -347,6 +341,7 @@ graph TD
   spec_stencil_tier[["spec stencil-tier"]]
   spec_optimizing_tier[["spec optimizing-tier"]]
   spec_owned_backend_arm64[["spec owned-backend-arm64"]]
+  spec_native_code[["spec native-code"]]
   spec_collector_and_barrier[["spec collector-and-barrier"]]
   spec_nogc[["spec nogc"]]
   spec_snapshot_cards[["spec snapshot-cards"]]
@@ -361,15 +356,14 @@ graph TD
   incremental_core_spec --> core_interpreter_landed
   core_interpreter_landed --> core_stencil_plan
   core_stencil_plan --> core_incremental_landed
-  core_incremental_landed --> core_stencils_landed
-  core_stencils_landed --> optimizing_tier_spec
-  core_stencils_landed --> owned_backend_arm64_spec
-  core_stencils_landed --> core_runtime_tasks_moved
-  optimizing_tier_spec --> core_optimizing_landed
-  owned_backend_arm64_spec --> core_optimizing_landed
-  core_runtime_tasks_moved --> core_optimizing_landed
-  core_optimizing_landed --> core_arm64_landed
-  core_arm64_landed --> core_collector_plan
+  core_incremental_landed --> optimizing_tier_spec
+  core_incremental_landed --> owned_backend_arm64_spec
+  core_incremental_landed --> core_runtime_tasks_moved
+  optimizing_tier_spec --> core_native_plan
+  owned_backend_arm64_spec --> core_native_plan
+  core_runtime_tasks_moved --> core_native_plan
+  core_native_plan --> core_native_landed
+  core_native_landed --> core_collector_plan
   core_collector_plan --> core_nogc_landed
   core_nogc_landed --> core_snapshot_cards_landed
   core_snapshot_cards_landed --> core_regions_landed
@@ -384,11 +378,10 @@ graph TD
   incremental_core_spec --> spec_incremental_core
   spec_incremental_core --> core_incremental_landed
   core_stencil_plan --> spec_stencil_tier
-  spec_stencil_tier --> core_stencils_landed
   optimizing_tier_spec --> spec_optimizing_tier
-  spec_optimizing_tier --> core_optimizing_landed
   owned_backend_arm64_spec --> spec_owned_backend_arm64
-  spec_owned_backend_arm64 --> core_arm64_landed
+  core_native_plan --> spec_native_code
+  spec_native_code --> core_native_landed
   core_collector_plan --> spec_collector_and_barrier
   spec_collector_and_barrier --> core_collector_landed
   spec_nogc --> core_nogc_landed
@@ -431,13 +424,10 @@ graph TD
   - Writes spec: `specs/todo/compiler/stencil-tier.md`
   - The spec has `## Requirements`, `## Design` and `## Tasks`, builds clang-built stencils on arm64 and x86-64 and dev builds from them, and has the compiler build itself on the new core.
   - Its last phase deletes the untyped bytecode and the `gueststep` handlers.
-- [ ] `core-rebuild-gate` Land the incremental core and the stencil tier (**PHASE**)
+- [ ] `core-rebuild-gate` Land the incremental core (**PHASE**)
   - [ ] `core-incremental-landed` Land the incremental core
     - Depends on spec: `incremental-core`
     - A body edit invalidates only the queries that read what changed, and an unchanged signature stops invalidation at the function.
-  - [ ] `core-stencils-landed` Land the stencil tier
-    - Depends on spec: `stencil-tier`
-    - The compiler builds itself on the new core, and a dev build after a body edit re-stitches only the changed function.
 - [x] `core-optimizing-plan` Write the optimizing tier specs (**PHASE**) (**PARALLEL**)
   - [x] `optimizing-tier-spec` Write the optimizing tier spec
     - Writes spec: `specs/todo/compiler/optimizing-tier.md`
@@ -450,13 +440,13 @@ graph TD
   - [x] `core-runtime-tasks-moved` Take over the native runtime's core tasks
     - Each core task the triage removed from `nupp-native-runtime` (values, records, numbers, image, collector, tiers, `hot-reload`, `benchmark-suite`, `target-parity`) and `rewrite-nupp-runtime` is a task of optimizing-tier or collector-and-barrier, or is recorded in this spec as not needed with the reason.
     - Paused waits on rewrite-core in nupp-text-patterns' `text-regex-specialized`, parallel-game-storage, vectorization and x64-register-allocation name optimizing-tier instead.
-- [ ] `core-throughput-gate` Land the optimizing tier and the arm64 backend (**PHASE**)
-  - [ ] `core-optimizing-landed` Land the optimizing tier
-    - Depends on spec: `optimizing-tier`
-    - The conformance suite passes on the tier, the core-form route and generated C are gone, and `nupp fixpoint --runtime core` passes.
-  - [ ] `core-arm64-landed` Land the arm64 owned backend
-    - Depends on spec: `owned-backend-arm64`
-    - The optimizing tier runs on arm64 with the same graph as on x86-64.
+- [x] `core-native-plan` Write the native code spec (**PHASE**)
+  - Writes spec: `specs/todo/compiler/native-code.md`
+  - The spec says what makes native code, that nothing makes any at run time, and deletes the untyped core.
+  - Each core task the triage removed from `nupp-native-runtime` has its place in [Moved runtime tasks](#moved-runtime-tasks).
+- [ ] `core-native-landed` Land native code through LLVM (**PHASE**)
+  - Depends on spec: `native-code`
+  - The conformance suite passes in release builds that clang compiled from Nupp's LLVM IR, the untyped core and Nupp's own backend are gone, and `nupp fixpoint --runtime core` passes.
 - [x] `core-collector-plan` Write the collector and barrier spec (**PHASE**)
   - Writes spec: `specs/todo/runtime/collector-and-barrier.md`
   - The spec has `## Requirements`, `## Design` and `## Tasks`, and builds the shared barrier, untraced storage, the frozen start-up region, time-sliced collection and safepoint elision the placement contract fixes.

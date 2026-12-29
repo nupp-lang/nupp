@@ -7,9 +7,9 @@ category: Compiler
 
 Each opcode of the [typed bytecode](typed-bytecode.md) has one handler,
 written once in Nupp, and that handler is the definition of the operation.
-The interpreter, specialized opcodes, stencils, tier 2, ahead-of-time code
-and comptime are all derived from the handlers by staging, so no second
-implementation of the language exists.
+The interpreter, specialized opcodes, native code and comptime are all derived
+from the handlers, so no second implementation of the language exists. There is
+no JIT.
 
 ## Design
 
@@ -17,7 +17,7 @@ This contract supersedes the design in the
 [partial-evaluation compiler](../../../done/compiler/partial-evaluation-compiler.md#design)
 and absorbs the recovery and partial escape contracts of allocation
 elimination. The [rewrite plan](../../../todo/planning/rewrite-core.md#phases)
-builds it across `core-interpreter`, `stencil-tier` and `optimizing-tier`.
+builds it across `core-interpreter` and `native-code`.
 
 ### Decisions kept and changed
 
@@ -28,12 +28,9 @@ From the partial-evaluation compiler:
 | D1, the definitional interpreter is canonical | Kept. The handlers are that interpreter |
 | D2, the core form is input to an evaluator | Changed. No core-form evaluator exists. The checker lowers to typed bytecode, and every later stage reads bytecode |
 | D3, the evaluator does not optimize | Kept for builder functions. Optimization stays in graph passes |
-| D5, profiles never become verifier facts | Kept |
-| D6 and D7, inlined calls stay observable and failed guards exit to a lower tier | Kept, as [Deopt and recovery](#deopt-and-recovery) |
+| D5, D6 and D7, profiles, speculation and guards that exit to a lower tier | Dropped with the JIT. Inlined calls stay observable |
 | D8, comptime keeps the all-known evaluator | Changed. Comptime runs on the interpreter, as [Comptime](#comptime) |
-| D10 and D11, one compiled tier with no copy-and-patch | Changed. Stencils return as tier 1, as [Stencils](#stencils) says |
-| D12 and D13, the bridge publishes code and tier-up follows contracts 5.3 | Kept |
-| D15, speculate on code, not on value types | Kept. Types make value speculation unnecessary |
+| D10 to D13 and D15, a compiled tier at run time, its publication and what it speculates on | Dropped. Native code is made ahead of time only, as [Ahead-of-time code](#ahead-of-time-code) says |
 
 ### Handlers define the language
 
@@ -63,8 +60,7 @@ end
 
 handler CALLI(pc: static Pc, frame: Frame)
     const receiver = frame.ref(pc.b)
-    const ty = assume(receiver.typeId, pc.profile.receiver)
-    const target = ty.method(pc.methodSlot)
+    const target = methods(receiver.typeId).method(pc.methodSlot)
     frame.setWindow(pc.a, call(target, frame.window(pc.a, pc.argc)))
     return next(pc)
 end
@@ -82,31 +78,23 @@ handler that would specialize forever or not at all fails to compile.
 Language-level `comptime` and static parameters use the same mechanism, as
 [language core](language-core.md) says.
 
-Static values come from three places only:
+Static values come from two places only:
 
 - **The bytecode:** the opcode, its operands, its successor positions and
   its constant pool entries.
 - **Static types:** a nominal record's layout, type id and method table, and
   a struct's field offsets.
-- **`assume`:** a guarded assumption on a runtime value.
 
-`assume(value, profile)` is the only way a runtime value becomes static.
-In the interpreter and in stencils it returns `value` unchanged, and the
-interpreter records what it observed in the site's profile. In tier 2 it
-emits a guard against the profile's answer, and the continuation treats
-the value as static. A failed guard exits with the frame state at that
-bytecode position.
+A runtime value never becomes static. Nothing is guessed from a profile, so
+compiled code has no guard that can fail and nothing to recover from.
 
 ### Specialization keys and termination
 
-Tier 2 specializes a function by walking its bytecode. Each point is keyed
-by the bytecode position and the set of facts assumed on the way there. A
-position takes at most a fixed number of fact sets, four by default. Past
-that cap it generalizes: it drops the assumed facts and takes the generic
-path. A loop over dynamic data is never unrolled, and a loop over static
-data must range over a finite static set, which the handler lint checks.
-These rules make termination structural and bound code size by function
-size times handler size. No unroll or inline budget decides them.
+A function is compiled by one walk over its bytecode, and each instruction is
+built once for each state of the frames of what is inlined around it. A loop
+over dynamic data is never unrolled, and a loop over static data must range
+over a finite static set, which the handler lint checks. These rules make
+termination structural and bound code size by function size times handler size.
 
 ### Frames virtualize by construction
 
@@ -120,7 +108,7 @@ clean up.
 
 The build compiles each handler a second time into a builder function. Its
 static parts run immediately, and each dynamic operation appends a node to
-the graph under construction. Building a tier 2 graph is one linear walk
+the graph under construction. Building a graph is one linear walk
 over a function's bytecode, calling the builder of each instruction in
 native code. It is never an interpretation of the interpreter, so it costs
 what a hand-written lowering pass costs. The graph builder keeps its
@@ -145,8 +133,7 @@ need:
 - allocation on the fast path is only the opcode's own allocation;
 - slow paths are runtime calls;
 - no handler calls the evaluator or another handler recursively;
-- a static loop ranges over a finite static set;
-- `assume` applies only to an operand with a profile site.
+- a static loop ranges over a finite static set.
 
 ### Source layout and extension
 
@@ -166,7 +153,7 @@ structure that makes that possible costs nothing at run time.
 - **Generated, never written by hand.** A generator in `src/` collects the
   declarations at build time and writes the opcode numbering, decoder,
   verifier table, `nupp bc` names, interpreter dispatch, specialized-opcode
-  table, stencil list and builder registry. Its output is closed: a dense
+  table and builder registry. Its output is closed: a dense
   `switch` and constant tables, the code someone would write by hand, with
   no registration or lookup by name at run time. The generator follows the
   stage-zero rules like the rest of `src/`, and its output is not checked
@@ -198,23 +185,19 @@ Adding a backend adds a directory.
 
 | Output | Built from the handlers by | Runs |
 | --- | --- | --- |
-| Interpreter | Treating every value as dynamic, with operands decoded at run time | Comptime, debugging, code loaded at run time where no JIT is allowed |
-| Specialized opcodes | Specializing a handler on facts a site observed, ahead of time | The interpreter rewriting sites in place on platforms without a JIT |
-| Stencils | Specializing each handler on its opcode, operand locations and types, with holes for values | Cold code on JIT platforms and dev builds |
-| Tier 2 | Running builder functions over a function's bytecode | Hot JIT code |
-| Release AOT | Tier 2 with facts from types alone | Release binaries and consoles |
-| Profile-guided AOT | Tier 2 with facts from recorded profiles | Release binaries with no warm-up |
-| Comptime | The interpreter, or stencils on the build host | Compile-time evaluation |
+| Interpreter | Treating every value as dynamic, with operands decoded at run time | Comptime, debugging, plugins and all other code loaded at run time |
+| Specialized opcodes | Specializing a handler on facts a site observed, ahead of time | The interpreter, at the sites that saw them |
+| Ahead-of-time code | Running builder functions over a function's bytecode, with facts from types alone | Release binaries and consoles |
+| Comptime | The interpreter on the build host | Compile-time evaluation |
 
 #### Specialized opcodes
 
-A JIT-free platform still specializes. When a site such as `CALLI` or
+The interpreter still specializes. When a site such as `CALLI` or
 `ANYCAST` keeps observing the same receiver type, the interpreter runs a
 specialized handler there: the generic handler specialized on the observed
 fact, generated ahead of time with its guard inside. A miss goes back to the
 generic one. The choice lives in the site's profile record, beside the
-bytecode, because the runtime and stitched code both read the instruction a
-frame waits at. Records are data, so consoles and iOS allow it. This is
+bytecode, because the runtime reads the instruction a frame waits at. Records are data, so consoles and iOS allow it. This is
 quickening ([Brunthaler](#sources)), as
 Dalvik's quickened field and virtual-call instructions did for statically
 typed bytecode. Typed bytecode leaves few such sites: only calls
@@ -226,118 +209,27 @@ typed WebAssembly bytecode, guided by side tables the validator computes,
 competitive with interpreters that translate first and without their
 translation cost at start-up.
 
-#### Stencils
-
-A stencil is a handler specialized on its opcode and operand locations,
-compiled once to machine code with relocations left where operands,
-constants and jump targets go. Compiling a function is copying its
-instructions' stencils and patching their holes, as copy-and-patch does
-([Xu and Kjolstad](#sources)):
-
-- **Values stay in registers between stencils.** A fixed register
-  convention passes recently defined slots in registers, and variants exist
-  for operands in a register, a slot or a constant.
-- **Variants are capped.** A set of variants per opcode is generated, and
-  operand combinations outside it use a generic stencil that reads the
-  frame.
-- **No stencil is written by hand.** A slow stencil is fixed by changing
-  its handler or the generator.
-- **Stencils are rebuilt from the handlers on every build.** Where they
-  are cached, CI regenerates them and compares the bytes.
-- **Clang builds the first stencils** from a C rendering of each handler's
-  graph, the same rendering `clang-comparison` keeps outside generated C.
-  The owned backend replaces it once it emits relocatable stencils.
-
-Stencil boundaries are bytecode boundaries, and tiers 0 and 1 share the
-canonical frame layout. Moving between them at a deopt or an on-stack
-replacement is a jump.
-
-**Prior evidence.** Baseline compilers for statically typed bytecode, such
-as V8's Liftoff and Wasmtime's Winch for WebAssembly and HotSpot's C1 for
-Java, show what one fast pass over typed code reaches, and
-[Xu and Kjolstad](#sources) measured copy-and-patch on WebAssembly against
-Liftoff. The partial-evaluation compiler built a stitched
-baseline (`baseline-stitch`) and measured it no faster than the interpreter
-(`baseline-measure`, Decision 11). Its templates read and wrote every operand
-through the frame windows, on untyped opcodes whose handlers dispatch on
-tags, so stitching removed only dispatch. This tier differs in what that
-measurement lacked: typed opcodes with no tag checks, operand-location
-variants, and values kept in registers across stencils.
-
-**Target.** Stencil code runs at least twice as fast as the interpreter by
-geometric mean on the workload suite, and stitching a dev build meets the
-[rebuild gate](../../../todo/planning/rewrite-core.md#gates). Both are eventual
-targets. The tier lands once it is correct, and is then
-[tuned](../../../todo/performance/performance-tuning.md#design).
-
-#### Tier 2
-
-Tier 2 runs the builder functions over a function's bytecode, with facts
-from types and from the profiles tiers 0 and 1 recorded. It produces a graph
-for the graph stage, which the owned backend lowers. The graph stage keeps
-its design: a typed closed-block control-flow graph whose blocks take
-parameters (`src/nupp/compiler/vm/graph.nupp`). Its storage moves from
-tables to flat arrays, as
-[incremental compiler](incremental-compiler.md) requires, and parameters
-default to typed classes instead of the boxed `v` class.
-
-To reach the [throughput targets](../../../todo/planning/rewrite-core.md#gates), tier
-2 carries:
-
-- devirtualization from the function a call names first and from profiles
-  second, as [Devirtualization](#devirtualization) says, with inlining through
-  every resolved call;
-- global value numbering and code motion ([Click](#sources));
-- hoisting of loop-invariant code;
-- range-check elimination where refinements leave a check
-  ([Bodík et al.](#sources));
-- partial escape analysis and scalar replacement ([Stadler et al.](#sources)),
-  placing more objects than the bytecode's static placement does;
-- superword-level vectorization ([Larsen and Amarasinghe](#sources)) beside
-  the explicit SIMD the source writes;
-- linear scan register allocation on SSA form ([Wimmer and Franz](#sources))
-  for code compiled at run time, and a stronger allocator for release AOT,
-  whose eventual target is the owned backend's,
-  [`clang -O2` on the same graph](../../compiler/partial-evaluation-compiler/nupp-owned-backend.md#purpose).
-
-Speculation follows Graal's model of guards with frame states
-([Duboscq et al.](#sources)).
-
-#### Devirtualization
-
-Most calls in a typed program have one target the compiler can prove. A
-generic function is compiled per instantiation, so a call on a type
-parameter's method is direct. A typed call names its function. Every other call
-takes one from a value or a method table.
-
-The types a program constructs don't settle those calls. A cast through `any`, a
-replaced method and code loaded at run time can each bring a receiver that no
-analysis of the program's types saw. So neither rapid type analysis
-([Bacon and Sweeney](#sources)) nor class hierarchy analysis
-([Dean et al.](#sources)) resolves a call without a test.
-
-A profile covers them instead. Tier 2 builds in the few functions a call usually
-runs. Ahead of each copy, one test holds which closure the call has and which
-body that function has now, so hot reload and plugins need no invalidation.
-Where every test fails, the ordinary call is made.
-
 #### Ahead-of-time code
 
-Release AOT is tier 2 with types as the only facts, so it contains no
-guards. Profile-guided AOT feeds tier 2 profiles recorded from earlier tier 1
-and tier 2 runs, so a release binary speculates without warming up. Android's
-ART compiles statically typed bytecode the same way, ahead of time from
-profiles recorded on earlier runs, on devices where code generated at run
-time is restricted. Its
-guards exit to the interpreter or to stencils. Exits run existing code and
-generate none, so profile-guided AOT works on consoles. AOT code is stored
-in the image's native code section, by function id and for one runtime and
-backend version, and entered like code compiled at run time.
+Native code is made when a program is built, with types as the only facts, so
+it contains no guards and generates none at run time. It leaves for the
+interpreter where a call, a wait or a poll does, with the canonical frame
+written out. It is stored in the image's native code section, by function id and
+for one runtime and backend version.
+
+Most calls in a typed program have one target the compiler can prove: a
+generic function is compiled per instantiation, and a typed call names its
+function. A small target is built into its caller behind one test of which
+closure the call has and which body that function has now, so hot reload needs
+no invalidation. Where the test fails, the ordinary call is made.
+
+LLVM is to make this code. [Native code](../../../todo/compiler/native-code.md#design)
+says what makes it until then.
 
 #### Comptime
 
 A `comptime` block, an `@comptime` function and a static parameter's
-specialization run on the interpreter, or on stencils on the build host.
+specialization run on the interpreter on the build host.
 Budgets count calls and back edges, never time, so results are
 deterministic. A result enters the program through the image's frozen region
 in the snapshot's typed encoding. That replaces quoting through source
@@ -349,70 +241,22 @@ the evaluator of calls with all their arguments known is gone.
 
 ### Tiers by platform
 
-| Platform | Code built ahead of time | Code loaded at run time | Deopt target |
-| --- | --- | --- | --- |
-| Desktop with JIT | Release or profile-guided AOT. Dev builds stitch stencils at build time | Stitched on first call, compiled by tier 2 when hot | A tier 1 frame |
-| Consoles and iOS | Release or profile-guided AOT | Interpreter with specialized opcodes | The interpreter |
-| Wasm | AOT to Wasm | Interpreter with specialized opcodes | The interpreter |
-
-On Wasm only functions flagged as suspending compile as resumable state
-machines. Browsers can compile and instantiate Wasm modules at run time,
-so a run-time tier there is a later option and is not part of this plan.
-
-### Tier-up
-
-Counters on function entry and loop headers in tiers 0 and 1 request
-compilation. A background worker compiles each request
-(built in `optimizing-tier`), and the bridge publishes the code
-(Decision 12). A long-running loop moves into tier 2 at its header by
-on-stack replacement ([Fink and Qian](#sources)).
-
-### Deopt and recovery
-
-The JIT remains optional. Every handler implements the verified
-[storage plan](placement-and-collector.md#placement-in-bytecode), including
-the interpreter on hosts that forbid executable mappings. Specialization
-can remove operations only with a proof that preserves ownership on every
-exit. The profiler never decides how long a reference is valid.
-
-A failed guard writes the canonical frame and resumes at its bytecode
-position in tier 1, or in the interpreter where no tier 1 exists. After a
-fixed number of failures at one guard, tier 2 recompiles the function
-without that assumption and marks the site so it is not assumed again. It
-never recompiles in a loop.
-
-The recovery contracts carry over from allocation elimination:
-
-- **Exit placement.** An exit sits only at a guarded operation, which
-  decides before any store, barrier, call or allocation, so resuming repeats
-  nothing.
-- **Recipes by slot kind.** Each live value is written to its canonical
-  slot by kind.
-- **Transfer ownership once.** Recovery keeps each backing owner live
-  through materialization. Record completed moves, releases and drops
-  before changing tiers. A retry cannot repeat a cleanup or a history mark.
-- **Materialization keeps identity.** A virtual object is allocated once and
-  every alias refers to it.
-- **Inlined bodies recover every logical frame,** innermost to outermost.
-- **Conditional escape allocates only where it escapes.**
-
-Deoptimization rebuilds frames as in [Hölzle et al.](#sources), and escape
-analysis rematerializes objects at exits as in
-[Kotzmann and Mössenböck](#sources).
+| Platform | Code built ahead of time | Code loaded at run time |
+| --- | --- | --- |
+| Desktop and server | Native code in release builds, and the interpreter in dev builds | The interpreter |
+| Consoles and iOS | Native code | The interpreter |
+| Wasm | Wasm | The interpreter |
 
 ### Debugging and profiling
 
-Stencil boundaries are bytecode boundaries, so breakpoints and stepping
-map one to one in tier 1. A tier 2 frame being debugged deoptimizes to tier 1
-first. A sampling profiler walks canonical frames through the frame layout
-tables. On Linux compiled code is published to `perf` through its map and
-jitdump interfaces, and on other platforms through their JIT symbol
-interfaces.
+Breakpoints and stepping run in the interpreter, whose dispatch table sends an
+instruction with a breakpoint to a handler that stops first. A function with a
+breakpoint loses its compiled code until it has none. A sampling profiler walks
+canonical frames through the frame layout tables.
 
 ### Deleted
 
-The rewrite deletes, as `core-interpreter`, `stencil-tier` and
-`optimizing-tier` land:
+The rewrite deletes, as `core-interpreter` and `native-code` land:
 
 - `pe/interpret.nupp`, the all-known evaluator;
 - the per-construct rules of `pe/evaluate.nupp` and the core form
@@ -420,7 +264,9 @@ The rewrite deletes, as `core-interpreter`, `stencil-tier` and
 - the unroll and inline heuristics of `pe/policy.nupp`;
 - the route from core form to graph;
 - generated C (`compiler/cemit/`) and `__core-c`;
-- the step function and tag-dispatching guest operations it calls.
+- the step function and tag-dispatching guest operations it calls;
+- both JIT tiers: stencils and their stitcher, and the optimizing tier with its
+  profiles, guards and recovery.
 
 ### Rejected alternatives
 
@@ -446,9 +292,10 @@ The rewrite deletes, as `core-interpreter`, `stencil-tier` and
 - **Sea of nodes.** The graph stage is already a control-flow graph in SSA
   form, and V8 is moving from sea of nodes to the same shape in
   Turboshaft.
-- **Stitching a whole module at load.** Machine code for cold code costs
-  memory and start-up time, which is why V8 added the Ignition interpreter.
-  Stitching on first call avoids both.
+- **A JIT.** Stencils were stitched on a hot call and an optimizing tier
+  compiled behind them. The cost of profiles, guards, recovery and publishing
+  code on every platform was too high for what dynamic code gained. Stencils
+  come back only if a profile of real plugins calls for them.
 
 ### Sources
 
@@ -462,33 +309,8 @@ The rewrite deletes, as `core-interpreter`, `stencil-tier` and
   2018).
 - Würthinger, Wimmer, Humer, Wöß et al., "Practical Partial Evaluation for
   High-Performance Dynamic Language Runtimes", PLDI 2017.
-- Xu and Kjolstad, "Copy-and-Patch Compilation: A Fast Compilation
-  Algorithm for High-Level Languages and Bytecode", *PACMPL* 5 (OOPSLA
-  2021).
 - Brunthaler, "Inline Caching Meets Quickening", ECOOP 2010.
 - Titzer, "A Fast In-Place Interpreter for WebAssembly", *PACMPL* 6
   (OOPSLA 2022).
-- Bacon and Sweeney, "Fast Static Analysis of C++ Virtual Function Calls",
-  OOPSLA 1996.
-- Dean, Grove and Chambers, "Optimization of Object-Oriented Programs Using
-  Static Class Hierarchy Analysis", ECOOP 1995.
-- Hölzle, Chambers and Ungar, "Debugging Optimized Code with Dynamic
-  Deoptimization", PLDI 1992.
-- Fink and Qian, "Design, Implementation and Evaluation of Adaptive
-  Recompilation with On-Stack Replacement", CGO 2003.
-- Kotzmann and Mössenböck, "Escape Analysis in the Context of Dynamic
-  Compilation and Deoptimization", VEE 2005.
-- Stadler, Würthinger and Mössenböck, "Partial Escape Analysis and Scalar
-  Replacement for Java", CGO 2014.
-- Click, "Global Code Motion / Global Value Numbering", PLDI 1995.
-- Bodík, Gupta and Sarkar, "ABCD: Eliminating Array Bounds Checks on
-  Demand", PLDI 2000.
-- Larsen and Amarasinghe, "Exploiting Superword Level Parallelism with
-  Multimedia Instruction Sets", PLDI 2000.
-- Wimmer and Franz, "Linear Scan Register Allocation on SSA Form", CGO
-  2010.
-- Duboscq, Würthinger, Stadler, Wimmer et al., "An Intermediate
-  Representation for Speculative Optimizations in a Dynamic Compiler", VMIL
-  2013.
 - Braun, Buchwald, Hack et al., "Simple and Efficient Construction of
   Static Single Assignment Form", CC 2013.

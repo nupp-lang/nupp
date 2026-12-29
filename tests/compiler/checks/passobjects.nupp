@@ -5,7 +5,7 @@ interpreter of that graph with a heap.
 
 The heap is what makes a mistake show. A collection frees every object that no slot of
 the frame leads to, as the runtime's does, and reading a freed one is an error. Whatever
-may look at the frame, a call that may do anything, a failed guard or an exit, notes all
+may look at the frame, a call that may do anything or an exit, notes all
 that the slots the bytecode may still read lead to, by the order it is found in and not
 by address, and then changes some of it. Two graphs mean the same when they note the
 same.
@@ -76,20 +76,6 @@ const STAND_INS: {[string]: function(any, integer): nil} = {
     KSTR = function(b: any, pc: integer): nil
         staged.call(b, COLLECT, {staged.ctx(b)})
         staged.writeIntegerSlot(b, 0, staged.constant(b, "int64", pc))
-        b.goTo(pc + staged.INSTRUCTION_BYTES)
-    end,
-
-    -- A guess about integer slot `a`, which holds or leaves for good.
-    ["KV"] = function(b: any, pc: integer): nil
-        staged.guess(
-            b,
-            function(): integer
-                local held = staged.readIntegerBits(b, staged.readSigned32(b, pc, 4))
-
-                return staged.binaryKnown(b, "&", held, 15, false)
-            end,
-            false
-        )
         b.goTo(pc + staged.INSTRUCTION_BYTES)
     end,
 
@@ -242,7 +228,7 @@ end
 write = function(w: Writing, depth: integer): nil
     for _ = 1, 1 + w.next_(4) do
         w.left -= 1
-        local sort = w.left > 0 and w.next_(22) or 1
+        local sort = w.left > 0 and w.next_(21) or 1
         if sort <= 5 then
             allocate(w)
         elseif sort <= 7 then
@@ -269,13 +255,11 @@ write = function(w: Writing, depth: integer): nil
             w.sure[to] = true
         elseif sort == 15 then
             put(w, {"KSTR", 0, 0})
-        elseif sort == 16 then
-            put(w, {"KV", 0, w.next_(SLOTS)})
-        elseif sort == 17 and w.next_(2) == 1 then
+        elseif sort == 16 and w.next_(2) == 1 then
             put(w, {"YIELD.V", 0, 0})
-        elseif sort == 18 then
+        elseif sort == 17 then
             useFrame(w)
-        elseif sort <= 20 and depth > 0 then
+        elseif sort <= 19 and depth > 0 then
             choose(w, depth)
         elseif depth > 0 then
             loop(w, depth)
@@ -304,14 +288,9 @@ local function flowOf(name: string): any
     return {flow = bytecode.describe(name).flow}
 end
 
---- The graph the builders make of `code`, with a guess at each guard.
+--- The graph the builders make of `code`.
 export function build(code: {Instruction}): Graph
-    return construct.build(code, assert(made, "no builders were given"), {
-        flowOf = flowOf,
-        assumed = function(position: integer): integer?
-            return code[position][1] == "KV" and 1 or nil
-        end
-    }).graph
+    return construct.build(code, assert(made, "no builders were given"), {flowOf = flowOf}).graph
 end
 
 ---------------------------------------------------------------------------
@@ -545,17 +524,6 @@ local function call(r: Running, id: integer, given: {integer}): integer
     error("no meaning for the call of " .. (callee.module as string) .. "." .. name, 0)
 end
 
--- Leaves by guard `id`: its slots go in the frame.
-local function abandon(r: Running, id: integer, held: {integer}): nil
-    local state = flat.argument(r.graph, id, 2)
-    for index, slot in ipairs(state.slots as {integer}) do
-        local value = held[flat.argument(r.graph, id, flat.GUARD_OPERANDS + index) as integer]
-        local window = held[flat.argument(r.graph, id, (state.bases[index] as integer) + 1) as integer]
-        setWord(r, window + slot * WORD, value)
-    end
-    look(r, "guard", r.graph.positions[id], true)
-end
-
 --- Runs `g`, whose bytecode may still read the slots `living` says, and notes what
 --- onlookers see. `seed` is for what they do.
 --- @raises string when it reads a freed object or does not end
@@ -600,12 +568,6 @@ export function run(g: Graph, living: any, seed: integer): Noted
                 local result = call(r, id, operands)
                 if g.results[id] ~= 0 then
                     held[g.results[id]] = result
-                end
-            elseif name == "Guard" then
-                if held[flat.argument(g, id, 1) as integer] == 0 then
-                    abandon(r, id, held)
-
-                    return answer()
                 end
             elseif name == "CodeAddress" then
                 held[g.results[id]] = 0

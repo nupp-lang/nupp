@@ -9,7 +9,7 @@ writing the bookkeeping at every store and without paying for reads. An
 indexed write calls the collection's `__indexmut`, a read calls `__index`,
 and a library `Tracked` wrapper records the writes in a dirty set whose
 granularity is a type parameter. A loop over a large column marks its range
-once, whether it borrows the range as a span or the optimizing tier
+once, whether it borrows the range as a span or native code
 coalesces its per-element marks.
 
 ```nupp
@@ -53,10 +53,10 @@ positions.dirty:clear()
   `__indexmut` marks the key's row, its `__index` marks nothing, and its
   `writable(first, count)` marks the range once and returns a writable
   span that borrows the wrapper.
-- R6. The optimizing tier replaces the per-row marks a counted loop makes
+- R6. Native code replaces the per-row marks a counted loop makes
   with one `markrange` before the loop, wherever the loop marks
   consecutive rows on every iteration and does not read the dirty set, and
-  every tier leaves the same dirty set.
+  the interpreter leaves the same dirty set.
 - R7. A benchmark measures what marking costs on a 10,000-row column loop
   at each granularity, against the same loop untracked.
 
@@ -128,7 +128,7 @@ columns and `ColumnBit` for singletons, and a column that turns out to
 need precision moves to `RowBits` alone.
 
 `Dirty` is sealed so the laws in R4 hold by construction, which is what
-lets the optimizing tier rewrite marks without proving anything about the
+lets the compiler rewrite marks without proving anything about the
 implementation. A new granularity, such as a sparse list of rows for a
 huge column that rarely changes, is another implementation in the module.
 
@@ -189,19 +189,19 @@ for index = 0, #positions - 1 do
 end
 ```
 
-After inlining `__indexmut`, the optimizing tier sees a `mark(index)` on
+After inlining `__indexmut`, the compiler sees a `mark(index)` on
 the induction variable in every iteration. When a counted loop marks a
 `Dirty` set with an affine function of its induction variable of stride
 one on every path through its body, and nothing in the loop reads that
-set, the tier removes the marks and emits one `markrange` over the
+set, it removes the marks and emits one `markrange` over the
 loop's rows before it. The test that nothing reads the set uses the
 loop's effect summary. Hoisting before the loop is the same over-marking
 the span path does, so an early exit leaves a superset.
 
 The rewrite is keyed on the declaration identity of `Dirty.mark` and
 `Dirty.markrange`, as the compiler's other intrinsics are, so a local
-function named `mark` is never rewritten. The interpreter and the
-stencil tier mark row by row, and by R4 every tier leaves the same set.
+function named `mark` is never rewritten. The interpreter
+marks row by row, and by R4 leaves the same set.
 A loop the rule does not match, such as one that writes every other row
 or only some rows, keeps its marks, which is correct and costs a bit
 operation per write.
@@ -258,7 +258,7 @@ graph TD
     write_tracking_bench["write-tracking-bench Measure marking cost (R7)"]
   end
   spec_core_interpreter[["spec core-interpreter"]]
-  spec_optimizing_tier[["spec optimizing-tier"]]
+  spec_native_code[["spec native-code"]]
   write_tracking_indexmut --> write_tracking_seed_release
   write_tracking_seed_release --> write_tracking_pin_move
   write_tracking_pin_move --> write_tracking_dirty
@@ -266,7 +266,7 @@ graph TD
   write_tracking_tracked --> write_tracking_hoist
   write_tracking_hoist --> write_tracking_bench
   spec_core_interpreter --> write_tracking_indexmut
-  spec_optimizing_tier --> write_tracking_hoist
+  spec_native_code --> write_tracking_hoist
 ```
 <!-- /task-graph -->
 
@@ -311,13 +311,13 @@ graph TD
       granularity to start from.
 - [ ] `write-tracking-coalesce` Coalesce per-row marks (**PHASE**)
   - [ ] `write-tracking-hoist` Hoist loop marks into one range (R6)
-    - Depends on spec: `optimizing-tier`
-    - The design's row-by-row loop compiles under tier 2 to one
+    - Depends on spec: `native-code`
+    - The design's row-by-row loop compiles in a release build to one
       `markrange` before the loop and no mark inside it, and a loop that
       reads the dirty set, skips rows or marks on only some paths keeps
       its marks, in in-process tests.
-    - A randomized test runs tracked loops in the interpreter, the
-      stencil tier and tier 2 and finds the same dirty set from each.
+    - A randomized test runs tracked loops in the interpreter and
+      in native code and finds the same dirty set from each.
   - [ ] `write-tracking-bench` Measure marking cost (R7)
     - `bench/write-tracking.bench.nupp` times a 10,000-row column update
       untracked, through `writable`, and row by row at each granularity,

@@ -23,7 +23,7 @@ const turns = ['direct', 'packet'];
 const executionTier = 'Core guest interpreter';
 const callMechanism = 'libffi';
 const env = {...process.env};
-for (const name of ['NUPP_CORE_JIT', 'GC_STATS', 'NUPP_ALLOCATION_STATS', 'NUPP_ALLOCATION_SITES']) {
+for (const name of ['GC_STATS', 'NUPP_ALLOCATION_STATS', 'NUPP_ALLOCATION_SITES']) {
     delete env[name];
 }
 

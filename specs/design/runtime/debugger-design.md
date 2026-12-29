@@ -50,11 +50,11 @@ on which connection asked.
 
 ### Ordinary code pays nothing
 
-A function compiles to the same bytecode, stencils and optimized code
+A function compiles to the same bytecode and native code
 whether or not debugging exists or is asked for: no added check, saved value,
 spill, poll or store. What a debugger needs from compiled code it takes at
 the points where the frame is already whole. Two limits follow. A counted
-loop with no poll finishes before a pause takes effect, and in optimized code
+loop with no poll finishes before a pause takes effect, and in native code
 a variable nothing reads again shows as gone.
 
 Recording is the one exception, and it is a separate compile option.
@@ -164,8 +164,8 @@ with it on and off.
 
 A debug service on its own worker reads a program parked at a stop, and never
 allocates on that program's heap. A stop is a poll with a request waiting, or
-a breakpoint. `LEAVE` already hands a breakpoint to the interpreter in the
-[stencil tier](../../todo/compiler/stencil-tier.md), but today's hook calls a
+a breakpoint. The interpreter's dispatch table already sends a breakpoint to
+its handler, but today's hook calls a
 function on the heap it inspects, so stopping needs one that parks instead.
 
 Editors connect through the
@@ -180,8 +180,7 @@ Each has its own spec:
 | --- | --- | --- |
 | [Copies](../../todo/runtime/debugger-copies.md) | Restorable stops, restricted providers, `eval`, `try` | The table of raises with no effect before them; [`snapshot-policies`](../../todo/runtime/snapshot-policies.md#tasks) for restore policies; a test that resuming the original raises the same error and runs each cleanup once |
 | [History](../../todo/runtime/debugger-history.md) | Recordings, `changed`, `trace` | [`snapshot-cards`](../../todo/runtime/snapshot-cards.md#tasks); `snapshot-dirty-tracking` and `snapshot-delta-capture` in [snapshot policies](../../todo/runtime/snapshot-policies.md#tasks); `snapshot-history-replay` in the [native runtime plan](../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#tasks); providers that record every effect |
-| [Live programs](../../todo/runtime/debugger-live.md) | The debug service, `control`, the local socket, the editor adapter | The parking stop; [`stencil-tier`](../../todo/compiler/stencil-tier.md#tasks) |
-| [Optimized code](../../todo/runtime/debugger-optimized.md) | Reports, stops and frames in tier 2 | Guards and exits in the [optimizing tier](../../todo/compiler/optimizing-tier.md#tasks), and its rules for writing a frame out |
+| [Live programs](../../todo/runtime/debugger-live.md) | The debug service, `control`, the local socket, the editor adapter | The parking stop |
 
 ### Limits
 

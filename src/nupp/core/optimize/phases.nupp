@@ -1,14 +1,14 @@
 --[[
-The seconds each step of tier 2's compiles took, by the step's name, so that
+The seconds each step of the release backend's compiles took, by the step's name, so that
 what checking costs is known apart from what compiling does
-(specs/todo/compiler/optimizing-tier.md, "Checking compiled code").
+(specs/todo/compiler/native-code.md, "Checking compiled code").
 ]]
 
 export type Phases = {[string]: number}
 
 -- The steps that check what the others made. `check` is the allocation's
 -- (nupp.compiler.pe.graphstage).
-const CHECKS = {"verify", "guards", "bounds", "safepoints", "check"}
+const CHECKS = {"verify", "bounds", "safepoints", "check"}
 
 const MILLISECONDS: number = 1000.0
 

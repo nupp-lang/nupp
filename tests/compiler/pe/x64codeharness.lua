@@ -8,7 +8,6 @@ local JUMP, JE, JNE = "\xe9", "\x0f\x84", "\x0f\x85"
 local CHARGE = "nupp.runtime.core.guestops.charge"
 local FAIL = "nupp.runtime.core.guestops.fail"
 local CELL_HEADER = "nupp.runtime.core.guestops.cellHeader"
-local BACK_EDGE = "nupp.runtime.core.tiering.backEdge"
 
 return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, stopOpcode, systemV, measure)
     local b = code.new()
@@ -269,7 +268,6 @@ return function(s, layout, ops, emittedHandlers, program, compiled, enteredAt, s
     bin("\x0f\x44", RAX, R11)
     resume()
 
-    symbols[BACK_EDGE] = b.size
     for name in pairs(layout.extraCallees) do
         symbols[name] = b.size
     end

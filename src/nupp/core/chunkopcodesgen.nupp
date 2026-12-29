@@ -3,7 +3,6 @@ local typedtable = require("nupp.core.bytecode.opcodes")
 local typedpool = require("nupp.core.bytecode.pool")
 local objectrules = require("nupp.core.bytecode.objectrules")
 local corelibrary = require("nupp.compiler.vm.corelibrary")
-local variants = require("nupp.core.stencils.variants")
 
 -- The bits of a shape (see the generated module's header).
 const FUNCTION_OPERAND = 256
@@ -23,8 +22,6 @@ const VECTOR_REGISTERS = 32
 -- (nupp.core.bytecode.pool.KINDS) from this bit, or 0 for none.
 const POOL_SHIFT = 40
 const POOL_MASK = 7
--- An opcode with a profile site (nupp.runtime.core.profiles).
-const PROFILED = 32768
 -- Where an instruction's wide operands sit, as the recipes place them.
 const WORD_FIELD = 8
 const WORD_BYTES = 8
@@ -46,12 +43,6 @@ for _, typed in ipairs(typedtable.LIST) do
     if typed.pool ~= "" then
         POOLS[typed.name] = typed.pool
     end
-end
-
--- The typed opcodes that keep a profile of an operand.
-const SITES: {[string]: boolean} = {}
-for _, typed in ipairs(typedtable.LIST) do
-    SITES[typed.name] = typed.profile ~= nil
 end
 
 -- The code of pool entry kind `kind`.
@@ -160,9 +151,6 @@ local function shape(description: any): integer
     if description.flow == "next" or description.flow == "branch" then
         bits = bits | FALLS
     end
-    if SITES[description.name] then
-        bits = bits | PROFILED
-    end
 
     return bits
 end
@@ -250,17 +238,23 @@ local function lookup(name: string, rows: {any}, words: function(any): integer):
     return lines
 end
 
+--- Whether `opcode` stores a raw word into an object that may be collected, whose value
+-- slot is its first operand: such a store has no barrier to mark a snapshot card.
+local function storesRaw(opcode: any): boolean
+    return opcode.role == "store.gc" and (opcode.name as string):find(".V.", 1, true) == nil
+end
+
 --- The lines of `storesRaw`, which answers whether a typed opcode stores a raw word
---- into an object that may be collected.
+-- into an object that may be collected.
 local function rawStores(): {string}
     local lines = {
         "-- Whether opcode `op` stores a raw word into an object that may be collected, whose",
-        "-- value slot is its first byte (nupp.core.stencils.variants).",
+        "-- value slot is its first byte.",
         "export function storesRaw(op: uint64): boolean"
     }
     local tests: {string} = {}
     for _, opcode in ipairs(typedtable.LIST) do
-        if not opcode.extended and variants.storesRaw(opcode) then
+        if not opcode.extended and storesRaw(opcode) then
             tests[#tests + 1] = "op == " .. opcode.number .. "ULL"
         end
     end
@@ -322,8 +316,6 @@ export function source(): string
         "export const INTEGER_REGISTERS: uint64 = " .. INTEGER_REGISTERS .. "ULL",
         "export const FLOAT_REGISTERS: uint64 = " .. FLOAT_REGISTERS .. "ULL",
         "export const VECTOR_REGISTERS: uint64 = " .. VECTOR_REGISTERS .. "ULL",
-        "-- A typed opcode with a profile site (nupp.runtime.core.profiles).",
-        "export const PROFILED: uint64 = " .. PROFILED .. "ULL",
         "-- The kind of typed pool entry a typed opcode's signed word names, by its",
         "-- code from this bit; 0 for none.",
         "export const POOL_SHIFT: uint64 = " .. POOL_SHIFT .. "ULL",

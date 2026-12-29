@@ -1,5 +1,5 @@
 --[[
-The graph tier 2 builds and optimizes: closed blocks as
+The graph the release backend builds and optimizes: closed blocks as
 nupp.compiler.vm.graph's, kept in flat arrays. A value, an instruction, a
 block and an edge are each a number, and every fact about one is an entry of a
 column at that number, so building and walking a graph allocates no table for
@@ -35,21 +35,8 @@ export type Operation = {
     variadic: boolean,
 
     --- `pure`; `trap`, pure where it runs but undefined for some operands;
-    --- `read` or `write` of memory; `call`, which may do anything; or `guard`,
-    --- which leaves the function where its condition does not hold, so what
-    --- comes after it may rest on it.
+    --- `read` or `write` of memory; or `call`, which may do anything.
     effect: string
-}
-
---- Where the interpreter goes on when a `Guard` fails: the byte of the
---- instruction, and the slots whose values follow, each its place in its
---- window and the position of the ABI argument that window starts at. `seldom` is one
---- that guesses nothing: the instruction does something there that it seldom does.
-export type FrameState = {
-    pc: integer,
-    slots: {integer},
-    bases: {integer},
-    seldom: boolean?
 }
 
 export type Graph = {
@@ -108,19 +95,14 @@ export type Graph = {
     carried: {integer}
 }
 
--- The operations tier 2's graph adds. A slot is read and written through the
--- base of its class's window, `RuntimeCall`'s first operand is its declaration
+-- The operations the release backend's graph adds. A slot is read and written through
+-- the base of its class's window, `RuntimeCall`'s first operand is its declaration
 -- ({module, name, params, result, effect}), `CodeAddress` is the address of an
 -- instruction of the function being compiled, and `FunctionAddress` of one of the
 -- function a typed call names.
 --
 -- `Poll` reads the word an offset past an address that another thread may write, so
 -- each one reads it again, whatever was read before it.
---
--- `Guard` goes on where its first operand holds and otherwise has the
--- interpreter go on at the instruction its second, a FrameState, names. After
--- them come the handler ABI's arguments but the first, and then the value of
--- each slot the state lists, which the frame does not hold yet.
 const ADDED: {
     [string]: Operation
 } = {
@@ -131,8 +113,7 @@ const ADDED: {
     SlotLoad = {result = "*", operands = {"i", "#"}, variadic = false, effect = "read"},
     Poll = {result = "I", operands = {"i", "i"}, variadic = false, effect = "read"},
     SlotStore = {result = "-", operands = {"i", "a", "#"}, variadic = false, effect = "write"},
-    RuntimeCall = {result = "*", operands = {"#"}, variadic = true, effect = "call"},
-    Guard = {result = "-", operands = {"i", "#"}, variadic = true, effect = "guard"}
+    RuntimeCall = {result = "*", operands = {"#"}, variadic = true, effect = "call"}
 }
 
 -- The effect of each shared operation that is not pure.
@@ -207,10 +188,6 @@ const EDGES: {[string]: integer} = {jump = 1, branch = 2, ["return"] = 0, fail =
 --- How many of the first parameters of a block a `leave` resumes at come from
 --- the dispatch that resumes it: the handler ABI's arguments.
 export const RESUMED = 6
-
---- The operands of a `Guard` ahead of its slots' values: the condition, the
---- state, and the ABI's arguments but `pc`.
-export const GUARD_OPERANDS = 2 + RESUMED - 1
 
 -- The room a run of parameters or arguments starts with once it moves.
 const FIRST_ROOM = 4

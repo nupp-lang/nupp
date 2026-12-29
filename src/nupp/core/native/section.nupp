@@ -1,13 +1,13 @@
 --[[
 The image's native code section: functions of the image compiled ahead of time
-for one kind of processor (specs/todo/compiler/optimizing-tier.md, "Ahead-of-time
+for one kind of processor (specs/todo/compiler/native-code.md, "Ahead-of-time
 code"). What goes in it is its caller's choice (nupp.core.native.release).
 
 The runtime runs it as it is. Its code is one piece that holds no address of its
 own: a function reads where its bytecode is from its frame, and calls the runtime
 through a table of addresses at the piece's end. So loading an image maps the
 piece once, fills that table and notes where each function's code is, whatever
-the number of functions (native/corec/nativecode.c, nupp.runtime.core.stitching's
+the number of functions (native/corec/nativecode.c, nupp.runtime.core.releasecode's
 `attach`). Where nothing may be mapped executable, the piece is linked into the
 program instead (nupp.core.native.assembly).
 
@@ -24,11 +24,10 @@ is a multiple of eight, from the section's start unless it says otherwise.
               header is, or 0 for a function that has no code here
     names     where each name is, and its bytes: a function of the runtime's
     code      its bytes and 0, as all pages of compiled code begin
-              (nupp.runtime.core.compiledcode's StitchedRegion); each function; what
+              (nupp.runtime.core.compiledcode's CodeRegion); each function; what
               calls the runtime; and the addresses, one for each name
 
-A function is its header (compiledcode.Stitched): 0, or 1 for one that guesses, as
-all code that guesses has (nupp.runtime.core.tiercode), how many instructions it has, and
+A function is its header (compiledcode.Compiled): 0, how many instructions it has, and
 how far from the header each can be entered, in 32 bits, 0 where it cannot.
 Its code is after that.
 
@@ -38,7 +37,7 @@ the backend: the layouts of its structs, and what each handler does.
 
 local fingerprint = require("nupp.compiler.project.fingerprint")
 const graphstage = require("nupp.compiler.pe.graphstage")
-const patch = require("nupp.core.stitch.patch")
+const encoding = require("nupp.core.optimize.encoding")
 const stubs = require("nupp.core.native.stubs")
 const {type Compiled} = require("nupp.core.native.compile")
 
@@ -104,7 +103,7 @@ end
 local function words(list: {integer}): string
     local out: {string} = {}
     for index, value in ipairs(list) do
-        out[index] = patch.bytes(value, WORD)
+        out[index] = encoding.bytes(value, WORD)
     end
 
     return table.concat(out)
@@ -121,10 +120,10 @@ local function headerOf(compiled: Compiled): string
     local offsets: {string} = {}
     for index = 1, compiled.instructions do
         local at = compiled.entries[index]
-        offsets[index] = patch.bytes(at ~= nil and start + at or 0, HALF)
+        offsets[index] = encoding.bytes(at ~= nil and start + at or 0, HALF)
     end
 
-    return padded(words({compiled.guarded and 1 or 0, compiled.instructions}) .. table.concat(offsets), ALIGNMENT)
+    return padded(words({0, compiled.instructions}) .. table.concat(offsets), ALIGNMENT)
 end
 
 --- Puts `functions` together, each by its image's function id from 1, for an image of

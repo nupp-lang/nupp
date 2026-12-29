@@ -1,6 +1,6 @@
 --[[
 Whether an allocation keeps every value where it says it is
-(specs/todo/compiler/optimizing-tier.md, "Checking compiled code").
+(specs/todo/compiler/native-code.md, "Checking compiled code").
 
 `run` goes over the function's blocks once, holding what each register and slot
 has as the allocation's own words would leave it, and refuses a use, an edge or a

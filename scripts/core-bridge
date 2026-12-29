@@ -45,7 +45,7 @@ if [ -n "$owned_runtime" ]; then
     [ -z "${NUPP_CORE_NATIVE_CODE:-}" ] || die 'the owned runtime runs no compiled code of an image'
     # entry.c and its neighbours, and the runtime's assembler text.
     owned_defines="-DNUPP_CORE_CATALOG_RUNTIME -DNUPP_CORE_OWNED_RUNTIME"
-    owned_sources="entry.c edges.c ownedruntime.c ownedcall.S stencilcalls.c stitchhandlers.c nativecode.c nativelinked.c"
+    owned_sources="entry.c edges.c ownedruntime.c ownedcall.S releasecalls.c releasesites.c nativecode.c nativelinked.c"
 fi
 if [ "$sanitize" = thread ]; then
     case "$platform" in
@@ -226,9 +226,9 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
     compile_win64 -DNUPP_CORE_NET -iquote "$common" \
         "$tests/netbridgecontracts.c" "$common/netbridge.c" "$common/tcp.c" \
         "$common/streamio.c" "$common/udp.c" "$common/uv.c" -o "$stage_native/net.exe"
-    compile_win64 -Dnuppabiprobe=nupp_core_test_abi "$tests/stencilcontracts.c" \
-        "$tests/bridge-abi-win64.S" -o "$stage_native/stencil.exe"
-    for probe in socket-broker bridge-loader bridge-abi process tcp net stencil; do
+    compile_win64 -Dnuppabiprobe=nupp_core_test_abi "$tests/releasecontracts.c" \
+        "$tests/bridge-abi-win64.S" -o "$stage_native/release.exe"
+    for probe in socket-broker bridge-loader bridge-abi process tcp net release; do
         "$stage/$probe.exe" >&2
     done
     printf '%s\n' "$stage"
@@ -411,10 +411,10 @@ if [ "$test" = 1 ]; then
     check_floor "$OUT/nupp-core-contracts$pending"
     mv "$OUT/nupp-core-contracts$pending" "$OUT/nupp-core-contracts"
     "$OUT/nupp-core-contracts" >&2
-    compile "$ROOT/tests/core/stencilcontracts.c" "$abi_probe" -o "$OUT/nupp-stencil-contracts$pending"
-    check_floor "$OUT/nupp-stencil-contracts$pending"
-    mv "$OUT/nupp-stencil-contracts$pending" "$OUT/nupp-stencil-contracts"
-    "$OUT/nupp-stencil-contracts" >&2
+    compile "$ROOT/tests/core/releasecontracts.c" "$abi_probe" -o "$OUT/nupp-release-contracts$pending"
+    check_floor "$OUT/nupp-release-contracts$pending"
+    mv "$OUT/nupp-release-contracts$pending" "$OUT/nupp-release-contracts"
+    "$OUT/nupp-release-contracts" >&2
     compile -Wl,-rpath,"$rpath" -iquote "$common" "$ROOT/tests/core/workercontracts.c" \
         "$common/worker.c" "$common/channel.c" "$common/reports.c" \
         ${defaults:+"$defaults"} "$stage/lib/$uv_name" -o "$OUT/nupp-worker-contracts$pending"

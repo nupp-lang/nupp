@@ -132,10 +132,8 @@ function M.select(paths, suites)
         if surfaces[surface] then
             local excludeGroups = {}
             if not surfaces.everything and not surfaces.unclassified then
-                for _, group in ipairs({"measurement", "tier-up"}) do
-                    if not surfaces[group] then
-                        excludeGroups[#excludeGroups + 1] = group
-                    end
+                if not surfaces.measurement then
+                    excludeGroups[1] = "measurement"
                 end
             end
             return {all = true, groups = {}, excludeGroups = excludeGroups, fixpoint = selection.jobs.fixpoint == true,}
@@ -148,9 +146,6 @@ function M.select(paths, suites)
     if surfaces.measurement then
         groups[#groups + 1] = "measurement"
         suites = {"benchtest", "benchprojectstest"}
-    end
-    if surfaces["tier-up"] then
-        groups[#groups + 1] = "tier-up"
     end
     -- An unhandled classifier surface must never turn into an empty green run.
     if surfaces.evals or #groups == 0 then

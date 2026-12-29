@@ -1,4 +1,5 @@
--- A compiler check: tier 2's passes and the owned backends on random graphs.
+-- A compiler check: the release backend's passes and the owned backends on random
+-- graphs.
 --
 -- Each case is a graph (`passgraphs.nupp`) and a few inputs. What the graph
 -- gives and leaves in memory, by an interpreter that shares nothing with the
@@ -11,16 +12,16 @@
 --     allocation checked, once with every register and once with few;
 --   * as machine code, for the processor this runs on.
 --
--- Two graphs in three hold only what the backends take. The third holds the
--- operations tier 2 adds, its slots, runtime calls and exits, and is held to
--- the passes alone. Some of the first are loops over a span and some are sums of
--- arrays, for the passes no other random graph would give work.
+-- Two graphs in three hold only what the backends take. The third holds the operations
+-- the release backend adds, its slots, runtime calls and exits, and is held to the
+-- passes alone. Some of the first are loops over a span and some are sums of arrays,
+-- for the passes no other random graph would give work.
 --
 -- One case in four is followed by a random function that allocates
 -- (`passobjects.nupp`), which must do the same for whoever sees its objects with the
 -- passes and without, while fewer objects are made.
 --
--- One case in two is followed by random code that leaves early, in each way tier 2's
+-- One case in two is followed by random code that leaves early, in each way release
 -- code can (`passways.nupp`).
 --
 -- What takes long and is the same for every case is made by the run that only loads the

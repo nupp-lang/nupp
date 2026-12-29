@@ -9,12 +9,7 @@
 # host provides jq, the target toolchain and the workflow's pinned Node,
 # Teal corpus and GPU driver where required. NUPP_LOCAL_HISTORY can name
 # the platform's suite timings. Keep caches outside the checkout and use
-# a stable checkout path so retained compiler pieces can match. Windows
-# ARM64 hosts provide NUPP_LOCAL_WIN64_SETUP, a shell fragment selecting
-# their MSVC x64 SDK only inside the Win64 tier test subprocess.
-# To run those two cases on a native Windows x64 host, install an executable
-# nupp-validation-host-win64 beside the host adapter on the coordinator.
-# It takes the same arguments and input. ARM64 still runs every native leg.
+# a stable checkout path so retained compiler pieces can match.
 # Set NUPP_LOCAL_TEST_JOBS on a memory-constrained host to replace the
 # runner's automatic worker count. Explicit matrix counts still apply.
 # A Linux ARM64 host with room for two groups of workers can set
@@ -98,16 +93,11 @@ end
 local selected = classifier.withMacosSmoke(classifier.classify(paths, suites), false)
 print(classifier.encode(selected))
 print(table.concat(selected.proofs, " "))
--- The combined measurement group on earlier trunks includes tier-up.
-local tier = classifier.classify({"tests/compiler/pe/petieruptest.lua"})
-assert(tier.surfaces["tier-up"] or tier.surfaces.measurement)
-print(tier.surfaces["tier-up"] and "tier-up" or "measurement")
 print(suites)
 LUA
 selection=$(head -1 "$work/selection")
 proofs=$(sed -n '2p' "$work/selection")
-tier=$(sed -n '3p' "$work/selection")
-suites=$(sed -n '4p' "$work/selection")
+suites=$(sed -n '3p' "$work/selection")
 fast=$(jq -er '."fast-checks"|tostring' <<< "$selection")
 (cd "$work" && SELECTED_FAST_CHECKS="$fast" luajit - "$selection" "$suites") <<'LUA' > "$work/legs"
 local composer = dofile("composer.lua")
@@ -128,7 +118,7 @@ for _, platform in ipairs(composer.platforms) do
     end
 end
 LUA
-jq -es --arg tier "$tier" --argjson jobs "$selection" --arg proofs "$proofs" '
+jq -es --argjson jobs "$selection" --arg proofs "$proofs" '
     add |
     if (keys == ["linux", "windows-arm64"]) then
         {linux, windows: .["windows-arm64"], windowsTarget:"aarch64-pc-windows-gnullvm"}
@@ -144,7 +134,7 @@ jq -es --arg tier "$tier" --argjson jobs "$selection" --arg proofs "$proofs" '
        ($jobs|del(.surfaces)|keys) != ["compiler-checks","docs-site","fast-checks","fixpoint","gpu-linux","gpu-windows",
                                      "linux-integration","linux-x64","macos-integration","macos-smoke","proofs","windows-integration"]
     then error("unsupported validation matrix") else . end |
-    {jobs:$jobs, proofs:$proofs, windowsTarget, tierGroup:$tier, linux:(if $jobs["linux-integration"] then .linux else [] end),
+    {jobs:$jobs, proofs:$proofs, windowsTarget, linux:(if $jobs["linux-integration"] then .linux else [] end),
      windows:(if $jobs["windows-integration"] then .windows else [] end)}' "$work/legs" > "$work/plan"
 if $plan; then cat "$work/plan"; exit; fi
 [[ $(git rev-parse HEAD) == "$candidate" && -z $(git status --porcelain) ]] || unavailable "expected a clean candidate"
@@ -207,29 +197,6 @@ strength() (
 
 selected() { jq -e --arg name "$1" '.jobs[$name] == true' "$planfile" >/dev/null; }
 surface() { jq -e --arg name "$1" '.jobs.surfaces | index($name) != null' "$planfile" >/dev/null; }
-
-# The Windows ARM64 compiler also checks Win64 execution. Keep its SDK
-# and target out of subsequent native ARM64 suites.
-win64_tier() (
-    local bridge ffi
-    if [[ $1 == aarch64-pc-windows-gnullvm ]]; then
-        [[ -r ${NUPP_LOCAL_WIN64_SETUP:-} ]] || { echo "missing Win64 SDK setup" >&2; exit 2; }
-        source "$NUPP_LOCAL_WIN64_SETUP"
-        export NUPP_NATIVE_TARGET=x86_64-pc-windows-msvc
-    fi
-    if [[ $1 == aarch64-pc-windows-gnullvm || $split_tier == true ]]; then
-        bridge=$(sh scripts/core-bridge --win64-contracts)
-        ffi=$(NUPP_CC=cl sh scripts/native-libraries libffi)
-        NUPP_TEST_WIN64_LIBFFI=$(cygpath -m "$ffi/lib/libnuppffi.dll")
-        export NUPP_TEST_WIN64_LIBFFI
-        NUPP_CORE_BRIDGE=$(cygpath -m "$bridge/nupp-core.exe")
-        export NUPP_CORE_BRIDGE
-    fi
-    [[ -n ${NUPP_CORE_BRIDGE:-} ]] || exit 2
-    ./bin/nupp test --jobs=1 --fresh \
-        --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
-        --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
-)
 
 # Dispatch whole groups. Each still checks its full deal and runs every shard.
 run_lane() {
@@ -348,8 +315,7 @@ matrix() {
                     loads=(0 0)
                 fi
                 if [[ $platform == windows ]]; then ./bin/nupp check; fi
-                # Share the tested Win64 bridge with tier-up and shell cases.
-                # An ARM64 host selects a separate x64 bridge in win64_tier.
+                # Share the tested Win64 bridge with the shell cases.
                 if [[ "$target" == x86_64-pc-windows-msvc ]]; then
                     bridge=$(sh scripts/core-bridge --test)
                     NUPP_CORE_BRIDGE=$(cygpath -m "$bridge/nupp-core.exe")
@@ -373,13 +339,9 @@ matrix() {
                 NUPP_XMLTS="$xml" NUPP_COMPILER_ROOT="$root" \
                     ./bin/nupp test --fresh --scope=all --jobs=1 --group=external-corpus
                 if [[ $platform == linux ]]; then
-                    for group in measurement tier-up; do
-                        if surface "$group"; then
-                            ./bin/nupp test --fresh --scope=all --jobs=1 --group="$group"
-                        fi
-                    done
-                elif [[ $split_tier == false ]] && jq -e '.tierGroup as $g | .jobs.surfaces | index($g) != null' "$planfile" >/dev/null; then
-                    win64_tier "$target"
+                    if surface measurement; then
+                        ./bin/nupp test --fresh --scope=all --jobs=1 --group=measurement
+                    fi
                 fi
                 ;;
             lane|native-core)
@@ -412,14 +374,6 @@ backend() {
         --case=pegraphstagetest/test_the_emitted_interpreter_agrees_with_the_shipped_handlers \
         --case=pegraphstagetest/aFunctionCanExitAtEveryInstructionBoundary \
         --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice
-    # Publication starts a compiler with a ten-minute deadline. Run it
-    # before the checked guest builds a full runtime in the parent process.
-    ./bin/nupp test --jobs=1 --fresh --case=pepublishtest/anX64TierUpRequestPublishesItsCode
-    ./bin/nupp test --jobs=1 --fresh --case=pepublishtest/anX64GuestRunsACheckedProgram
-    # Both tier-up fixtures can share the suite's checked x64 runtime.
-    ./bin/nupp test --jobs=1 --fresh \
-        --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
-        --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
 }
 
 # The driver is read from the trusted base. Keep the ordinary path when
@@ -442,17 +396,10 @@ cold_fixpoint() {
 
 worker() {
     set -euo pipefail
-    local target=$1 base=$2 candidate=$3 split_tier=$4
+    local target=$1 base=$2 candidate=$3
     command -v jq >/dev/null || exit 2
     [[ $(git rev-parse HEAD) == "$candidate" && $(sh scripts/stage0-runtime --host) == "$target" ]] || exit 2
     git merge-base --is-ancestor "$base" "$candidate" || exit 2
-    if [[ $split_tier == true && $target == x86_64-pc-windows-msvc ]]; then
-        # Git Bash on ARM can also target x64 under emulation.
-        case "$(sh scripts/host-machine)" in
-            MINGW*:x86_64|MSYS*:x86_64|CYGWIN*:x86_64) ;;
-            *) exit 2 ;;
-        esac
-    fi
     git diff --exit-code HEAD
     # A fixed checkout can use the selected LuaRocks for all CLI calls.
     if [[ "$target" == *-pc-windows-* ]]; then
@@ -501,13 +448,8 @@ worker() {
     case "$target" in
         x86_64-unknown-linux-gnu) backend ;;
         x86_64-pc-windows-msvc|aarch64-pc-windows-gnullvm)
-            if [[ $split_tier == true && $target == x86_64-pc-windows-msvc ]]; then
-                win64_tier "$target" | tee "$tmp/tier.log"
-                grep -q '^2 tests, 2 passed, 0 skipped, 0 failed ' "$tmp/tier.log" || exit 2
-            else
-                if selected gpu-windows; then .github/scripts/test-gpu-conformance-windows.sh; fi
-                if selected windows-integration; then matrix windows; fi
-            fi
+            if selected gpu-windows; then .github/scripts/test-gpu-conformance-windows.sh; fi
+            if selected windows-integration; then matrix windows; fi
             ;;
         aarch64-apple-darwin)
             scripts/core-bridge --test
@@ -571,29 +513,21 @@ if selected macos-smoke; then targets+=(aarch64-apple-darwin); fi
 # With Bash 3, expanding an empty array under nounset fails.
 if (( ${#targets[@]} == 0 )); then exit 0; fi
 adapter=$(command -v nupp-validation-host) || unavailable "no local host adapter"
-split_tier=false
-if [[ $adapter == /* && -f $adapter-win64 && -x $adapter-win64 ]] &&
-   jq -e '.windowsTarget == "aarch64-pc-windows-gnullvm" and any(.windows[]; .kind == "gates")
-          and .tierGroup == "tier-up" and (.jobs.surfaces | index("tier-up") != null)' "$planfile" >/dev/null; then
-    targets+=(x86_64-pc-windows-msvc)
-    split_tier=true
-fi
 pids=()
 for target in "${targets[@]}"; do
     {
         echo 'set -eu; tmp=$(mktemp -d); planfile=$tmp/plan'
         echo "trap 'rm -rf \"\$tmp\"' EXIT"
-        declare -f selected surface compiler_slot bootstrap strength win64_tier run_lane run_lane_list parallel_lanes run_queued_lanes matrix backend cold_fixpoint worker
+        declare -f selected surface compiler_slot bootstrap strength run_lane run_lane_list parallel_lanes run_queued_lanes matrix backend cold_fixpoint worker
         if [[ "$target" == aarch64-unknown-linux-gnu && -s "$work/cases" ]]; then
             printf 'printf "%%s\\n" %q > "$tmp/cases"\n' "$(cat "$work/cases")"
         fi
         printf "cat > \"\$planfile\" <<'PLAN'\n"
         cat "$planfile"
         echo PLAN
-        printf 'worker %q %q %q %q </dev/null\n' "$target" "$base" "$candidate" "$split_tier"
+        printf 'worker %q %q %q </dev/null\n' "$target" "$base" "$candidate"
     } > "$work/$target.sh"
     host=$adapter
-    if [[ $split_tier == true && $target == x86_64-pc-windows-msvc ]]; then host=$adapter-win64; fi
     "$host" "$target" "$base" "$candidate" < "$work/$target.sh" > "$work/$target.log" 2>&1 &
     pids+=("$!")
 done

@@ -220,7 +220,6 @@ jobs:
           SELECTED_WINDOWS_ARM64: ${{ steps.classify.outputs.windows-integration }}
           SELECTED_WINDOWS_ARM64_COMPILER: ${{ steps.classify.outputs.gpu-windows }}
           SELECTED_MEASUREMENT: ${{ contains(steps.classify.outputs.selection, '"measurement"') }}
-          SELECTED_TIER_UP: ${{ contains(steps.classify.outputs.selection, '"tier-up"') }}
           MACOS_FULL: ${{ env.NUPP_CI_MACOS_MODE == 'full' }}
           # The core's regression legs: a change the classifier gives the
           # `core` surface, or one whose reach it cannot narrow.
@@ -589,10 +588,6 @@ jobs:
     env:
       NUPP_CI_HANDOFF_NAME: ${{ needs.build-linux-x64.outputs.compiler-artifact }}
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        check: [graphs, guest, recovery, publication, hot-loops]
     steps:
       - name: Check out the repository
         uses: actions/checkout@v5
@@ -604,7 +599,6 @@ jobs:
         run: test "$(sh scripts/stage0-runtime --host)" = x86_64-unknown-linux-gnu
 
       - name: Run the x86-64 encoder and graph differentials
-        if: matrix.check == 'graphs'
         run: |
           ./bin/nupp test pegraphemittest --fresh
           ./bin/nupp test --jobs=1 --fresh \
@@ -615,22 +609,6 @@ jobs:
             --case=pegraphstagetest/test_the_emitted_interpreter_agrees_with_the_shipped_handlers \
             --case=pegraphstagetest/aFunctionCanExitAtEveryInstructionBoundary \
             --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice
-
-      - name: Run the x86-64 checked guest
-        if: matrix.check == 'guest'
-        run: ./bin/nupp test --jobs=1 --fresh --case=pepublishtest/anX64GuestRunsACheckedProgram
-
-      - name: Run x86-64 interpreter recovery
-        if: matrix.check == 'recovery'
-        run: ./bin/nupp test --jobs=1 --fresh --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter
-
-      - name: Run x86-64 code publication
-        if: matrix.check == 'publication'
-        run: ./bin/nupp test --jobs=1 --fresh --case=pepublishtest/anX64TierUpRequestPublishesItsCode
-
-      - name: Run x86-64 checked hot loops
-        if: matrix.check == 'hot-loops'
-        run: ./bin/nupp test --jobs=1 --fresh --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
 
   # Every other suite runs on arm64 only. These two build whole projects with
   # the x86-64 compiler, as a user on that host would.
@@ -966,10 +944,9 @@ jobs:
             build/core-guests/jobs*/pool.log
           if-no-files-found: ignore
 
-      # The benchmark runner's process suites and the checked guest tier have
-      # legs of their own, which the composer leaves out when the classifier did
-      # not select their surface. Every path that can move what those suites
-      # answer reaches it (`classify-changes.lua`). The rest of the bench
+      # The benchmark runner's process suites have legs of their own, which the
+      # composer leaves out when the classifier did not select their surface.
+      # Every path that can move what those suites answer reaches it (`classify-changes.lua`). The rest of the bench
       # surface is not gated: `benchtest` runs in the lanes on every change.
       #
       # One shard of one lane. `core_pattern` already pipes to systemd-coredump
@@ -1112,25 +1089,6 @@ jobs:
           path: ${{ runner.temp }}/nupp-worker-dumps
           if-no-files-found: ignore
           retention-days: 7
-
-      - name: Select the Win64 SDK on the Windows ARM64 runner
-        if: matrix.kind == 'win64-tier'
-        shell: pwsh
-        run: ./.github/scripts/select-msvc-x64.ps1
-
-      - name: Run the Windows x64 checked guest tier
-        if: matrix.kind == 'win64-tier'
-        shell: bash
-        run: |
-          # The tier cases use the Win64 executor and its libuv-backed worker.
-          export NUPP_NATIVE_TARGET=x86_64-pc-windows-msvc
-          bridge=$(sh scripts/core-bridge --win64-contracts)
-          ffi=$(NUPP_CC=cl sh scripts/native-libraries libffi)
-          export NUPP_TEST_WIN64_LIBFFI="$(cygpath -m "$ffi/lib/libnuppffi.dll")"
-          export NUPP_CORE_BRIDGE="$(cygpath -m "$bridge/nupp-core.exe")"
-          ./bin/nupp test --jobs=1 --fresh \
-            --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter \
-            --case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter
 
       - name: Record this shard's suite timings
         continue-on-error: true

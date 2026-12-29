@@ -4048,8 +4048,7 @@ local function buildX64Startup(systemV: boolean): any
         "src/nupp/runtime/vm/os.nupp",
         "src/nupp/compiler/vm/nativeservice.nupp",
         "src/nupp/compiler/vm/nativeos.nupp",
-        "native/corebridge/main.c",
-        "native/corebridge/codechannel.h"
+        "native/corebridge/main.c"
     }
     if systemV then
         policy[#policy + 1] = "native/corebridge/hostposix.h"

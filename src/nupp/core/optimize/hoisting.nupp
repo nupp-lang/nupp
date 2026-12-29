@@ -19,17 +19,16 @@ const {type Flow, type Loop} = require("nupp.core.optimize.flow")
 const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 -- What is known of a loop: its blocks, whether anything in it may write
--- memory, whether a turn may end at a guard, and by block whether every turn and
+-- memory, and by block whether every turn and
 -- every way out passes it.
 local type Turns = {
     inside: {[integer]: boolean},
     writes: boolean,
-    guarded: boolean,
     always: {[integer]: boolean}
 }
 
 local function turnsOf(g: Graph, flow: Flow, loop: Loop): Turns
-    local turns: Turns = {inside = {}, writes = false, guarded = false, always = {}}
+    local turns: Turns = {inside = {}, writes = false, always = {}}
     for _, at in ipairs(loop.blocks) do
         turns.inside[at] = true
     end
@@ -40,7 +39,6 @@ local function turnsOf(g: Graph, flow: Flow, loop: Loop): Turns
         while id ~= 0 do
             local effect = numbering.effectOf(g, id)
             turns.writes = turns.writes or effect == "write" or effect == "call"
-            turns.guarded = turns.guarded or effect == "guard"
             id = g.nexts[id]
         end
         turns.writes = turns.writes or g.terminators[at] == "leave"
@@ -73,10 +71,8 @@ local function invariant(g: Graph, turns: Turns, id: integer): boolean
     local effect = numbering.effectOf(g, id)
     if effect == "write" or effect == "call" or effect == "read" and turns.writes then
         return false
-    elseif (effect ~= "pure" or g.operations[id] == "RuntimeCall")
-        and (turns.guarded or not turns.always[g.owners[id]])
-    then
-        -- What may trap or read behind a guard may rest on it.
+    elseif (effect ~= "pure" or g.operations[id] == "RuntimeCall") and not turns.always[g.owners[id]] then
+        -- What may trap or read may rest on what comes before it.
         return false
     end
     local fixed = true
