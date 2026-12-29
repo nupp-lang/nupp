@@ -323,7 +323,7 @@ export function select(
     if dispatched and #dispatched > 0 then
         for _, handler in ipairs(dispatched) do
             local name = stepHandlers.qualified(handler)
-            local stepModule = stepHandlers.moduleOf(handler)
+            local stepModule = stepHandlers.moduleOf(handler, {catalog = build.catalog, session = build.session})
             local stepName = stepModule .. ".step"
             stepOwners[name] = assert(byName[stepName], "dispatched handlers without the step function")
             assert(not byName[name], "dispatched handler shadows an owner: " .. name)

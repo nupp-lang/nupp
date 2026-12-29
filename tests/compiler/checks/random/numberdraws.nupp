@@ -937,6 +937,35 @@ local function hash(names: Names, out: {Statement}): nil
     bind(names, name, of, true)
 end
 
+-- Two operators in a row over locals that typed code holds unboxed, as it does a word
+-- made from an integer. The compiler asks them of the runtime together first, and has
+-- them run one at a time after, so both ways must give the same bits.
+local function inARow(names: Names, out: {Statement}): nil
+    local draw = names.draw
+    local of: Kind = draw(4) == 1 and "i" or "w"
+    local leaves: {Expression} = {}
+    for index = 1, 3 do
+        if index > 1 and draw(4) == 1 then
+            leaves[index] = literal(draw, of)
+        else
+            local name = fresh(names, "w")
+            local value = expressionOf(names, "i", 2)
+            out[#out + 1] = declared("local", name, of, of == "i" and value or expression("cast", "w", {value}))
+            bind(names, name, of, true)
+            leaves[index] = named(name, of)
+        end
+    end
+    -- Any one of them may come first.
+    local first = table.remove(leaves, draw(3))
+    leaves[3] = first
+    local inner, outer = ARITHMETIC[draw(#ARITHMETIC)], ARITHMETIC[draw(3)]
+    local pair = expression("op", of, {leaves[1], leaves[2]}, inner)
+    local parts = draw(2) == 1 and {pair, leaves[3]} or {leaves[3], pair}
+    local name = fresh(names, "v")
+    out[#out + 1] = declared("local", name, of, expression("op", of, parts, outer))
+    bind(names, name, of, true)
+end
+
 -- Finds the largest or smallest of what an expression gives over a loop, some of it
 -- nil.
 local function best(names: Names, out: {Statement}, depth: integer): nil
@@ -1050,7 +1079,9 @@ local function add(names: Names, out: {Statement}, depth: integer): nil
         return hash(names, out)
     elseif choice == 16 then
         return best(names, out, depth)
-    elseif choice >= 19 then
+    elseif choice == 19 then
+        return inARow(names, out)
+    elseif choice > 19 then
         return guarded(names, out, depth)
     elseif choice >= 17 then
         return checked(names, out)

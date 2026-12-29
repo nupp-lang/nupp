@@ -628,7 +628,7 @@ function M.linuxX64KeepsTheBackendUnlessOnlyUnrelatedSuitesChanged(): nil
 
     -- A dependent suite reaches the backend even if it was not edited directly.
     local workflow = compilerWorkflow()
-    local job = assert(workflow:match("\n  owned%-backend%-linux%-x64:(.-)\n  differential:"))
+    local job = assert(workflow:match("\n  owned%-backend%-linux%-x64:(.-)\n  compiler%-checks:"))
 
     local function keeps(name: any): any
         local reached = ci.classify({path}, names .. " " .. name)
@@ -646,7 +646,7 @@ function M.linuxX64KeepsTheBackendUnlessOnlyUnrelatedSuitesChanged(): nil
 end
 
 function M.linuxX64BackendCasesHaveSeparateRunners(): nil
-    local job = assert(compilerWorkflow():match("\n  owned%-backend%-linux%-x64:(.-)\n  differential:"))
+    local job = assert(compilerWorkflow():match("\n  owned%-backend%-linux%-x64:(.-)\n  compiler%-checks:"))
     local matrix = assert(job:match("check: %[(.-)%]"))
     local expected = {
         guest = "pepublishtest/anX64GuestRunsACheckedProgram",

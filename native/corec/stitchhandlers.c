@@ -19,6 +19,7 @@
 #include "context.h"
 #include "frameaccess.h"
 #include "frames.h"
+#include "guestscope.h"
 #include "heap.h"
 #include "servicescope.h"
 #include "stitching.h"
@@ -139,6 +140,33 @@ _Static_assert(NUPP_CARD_LARGEBACK == HEAP_LARGE_PREFIX - HEAP_LARGE_CARD,
 _Static_assert(NUPP_CARD_CHUNK == HEAP_CHUNK_MASK, "chunk");
 _Static_assert(NUPP_CARD_TABLE == OFFSET(heap_ChunkHeader, cards), "cards");
 _Static_assert(NUPP_CARD_SHIFT == HEAP_SNAPSHOT_CARD_SHIFT, "shift");
+
+/* The same for the stencil that reads a string's length. */
+_Static_assert(NUPP_STRING_KIND == HEAP_KIND_STR, "string");
+_Static_assert(NUPP_STRING_LENGTH == OFFSET(heap_Header, auxLen), "length");
+
+/* The same for the stencils that jump back in a loop. */
+_Static_assert(NUPP_BACK_REMAINING == CONTEXT_REMAINING, "remaining");
+_Static_assert(NUPP_BACK_CANCELLED == CONTEXT_CANCELLED, "cancelled");
+_Static_assert(NUPP_BACK_STATUS == CONTEXT_STATUS, "status");
+_Static_assert(NUPP_BACK_UNLIMITED == CONTEXT_UNLIMITED, "unlimited");
+_Static_assert(NUPP_BACK_SERVICES == CONTEXT_SERVICE_SCOPE, "services");
+_Static_assert(NUPP_BACK_HEAP == OFFSET(guestscope_Services, heap), "heap");
+_Static_assert(NUPP_BACK_FINALFRAME == OFFSET(guestscope_Services, finalframe),
+               "final frame");
+_Static_assert(NUPP_BACK_STITCHED == OFFSET(guestscope_Services, stitched),
+               "stitched");
+_Static_assert(NUPP_BACK_BREAKPOINTS ==
+                   OFFSET(guestscope_Services, breakpointcount),
+               "breakpoints");
+_Static_assert(NUPP_BACK_PROFILING == OFFSET(guestscope_Services, profiling),
+               "profiling");
+_Static_assert(NUPP_BACK_PENDING == OFFSET(heap_Heap, pending), "pending");
+_Static_assert(NUPP_BACK_PENDINGHEAD == OFFSET(heap_Heap, pendinghead),
+               "pending head");
+_Static_assert(NUPP_BACK_COUNT == OFFSET(heap_Words, count), "count");
+_Static_assert(NUPP_BACK_FUNCTION == OFFSET(frames_Frame, functionId),
+               "function");
 
 /* Has `next` name the active frame, where it starts. */
 static void enterframe (void *ctx, struct stitchedexit *next) {

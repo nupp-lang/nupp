@@ -13,6 +13,7 @@ itself, and a block makes a constant once.
 ]]
 
 const ir = require("nupp.compiler.backend.ir")
+const division = require("nupp.compiler.backend.division")
 const nativevectors = require("nupp.compiler.backend.nativevectors")
 const flat = require("nupp.compiler.vm.graphflat")
 const recipes = require("nupp.compiler.vm.machinerecipes")
@@ -300,6 +301,39 @@ local function boolean_(l: Lowering, result: integer, value: boolean): nil
     l.booleans[value] = result
 end
 
+-- Lowers instruction `id`, operation `op` on two words, without dividing where it is a
+-- division by a constant. Answers whether it was.
+local function divided(l: Lowering, id: integer, op: integer): boolean
+    if op < ir.OP_UDIV or op > ir.OP_SREM then
+        return false
+    end
+    local divisor = constantOf(l.g, flat.argument(l.g, id, 2))
+    if divisor == nil then
+        return false
+    end
+    local made = division.byConstant(
+        {
+            emit = function(operation: integer, first: integer, second: integer, _: boolean): integer
+                local value = fresh(l)
+                ir.append(l.f, operation, value, ir.I64, 2, first, second, 0, 0, 0)
+
+                return value
+            end,
+            constant = function(value: integer): integer
+                return word(l, value)
+            end
+        },
+        op,
+        operand(l, id, 1),
+        divisor as integer
+    )
+    if made ~= nil then
+        l.named[l.g.results[id]] = made as integer
+    end
+
+    return made ~= nil
+end
+
 -- Lowers instruction `id`.
 local function instruction(l: Lowering, id: integer): nil
     local g = l.g
@@ -314,13 +348,16 @@ local function instruction(l: Lowering, id: integer): nil
         l.named[value] = l.booleans[flat.argument(g, id, 1) == true] as integer
         return
     end
+    local same = SAME[name]
+    if same ~= nil and divided(l, id, same as integer) then
+        return
+    end
     local result: integer = 0
     local kind: integer = 0
     if value ~= 0 then
         result, kind = fresh(l), machineKind(g.kinds[value])
         l.named[value] = result
     end
-    local same = SAME[name]
     if same ~= nil then
         local count = g.argumentCounts[id]
         ir.append(

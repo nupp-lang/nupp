@@ -41,6 +41,10 @@ export type Plan = {
 -- The entry's mapped and scratch extents. Every runtime record comes from
 -- the checked scopes of the build target.
 export const DISPATCH_BYTES = 256 * 8
+
+-- The bytes of one instruction, whose first is its opcode.
+const INSTRUCTION_BYTES: integer = 16
+
 export const FRAME_DISPATCH_OFFSET = DISPATCH_BYTES
 export const AOT_DIGEST_OFFSET = FRAME_DISPATCH_OFFSET + 8
 export const AOT_DIGEST_SCRATCH = 64
@@ -210,7 +214,33 @@ export function dispatchNames(handlers: {[string]: boolean}, typed: {[string]: i
     return dispatch
 end
 
-export function dispatch(byName: {[string]: integer}): {integer}
+--- Refuses a program with an instruction the runtime has no handler for, which would
+--- end it at that instruction: `functions` are the program's, and `handlers` and
+--- `typed` what the runtime carries, as `dispatchNames` takes them.
+export function requireHandlers(functions: {any}, handlers: {string}, typed: {[string]: integer}?): nil
+    local held: {[string]: boolean} = {}
+    for _, name in ipairs(handlers) do
+        held[name] = typed == nil or typed[name] == nil
+    end
+    local names = dispatchNames(held, typed)
+    for id, fn in ipairs(functions) do
+        for at = 1, #fn.code, INSTRUCTION_BYTES do
+            local opcode = string.byte(fn.code, at) as integer
+            if names[opcode + 1] == "Invalid" then
+                error(
+                    (
+                        "guest runtime: no handler for opcode %d, instruction %d of function %d"
+                    ):format(opcode, (at - 1) // INSTRUCTION_BYTES, id),
+                    0
+                )
+            end
+        end
+    end
+end
+
+-- The table a guest's entry installs: where in its code each opcode's handler is, from
+-- `byName`. `typed` places the typed step function's opcodes, by name, at their ids.
+export function dispatch(byName: {[string]: integer}, typed: {[string]: integer}?): {integer}
     local dispatch = {}
     for index = 1, 256 do
         dispatch[index] = assert(byName.Invalid)
@@ -219,6 +249,9 @@ export function dispatch(byName: {[string]: integer}): {integer}
         if byName[name] then
             dispatch[id + 1] = byName[name]
         end
+    end
+    for name, id in pairs(typed or {}) do
+        dispatch[id + 1] = assert(byName[name], "typed opcode " .. name .. " has no handler")
     end
 
     return dispatch

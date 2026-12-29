@@ -1,6 +1,8 @@
 --- The passes tier 2 runs, in order. The check on random graphs
 --- (`tests/compiler/checks/passes.nupp`) runs each one in this list alone, so
 --- a pass joins the check by joining the list.
+const arithmetic = require("nupp.core.optimize.arithmetic")
+
 const cleanup = require("nupp.core.optimize.cleanup")
 
 const escape = require("nupp.core.optimize.escape")
@@ -10,6 +12,7 @@ const loopvectors = require("nupp.core.optimize.loopvectors")
 const numbering = require("nupp.core.optimize.numbering")
 const ranges = require("nupp.core.optimize.ranges")
 const superwords = require("nupp.core.optimize.superwords")
+const turns = require("nupp.core.optimize.turns")
 const phases = require("nupp.core.optimize.phases")
 
 const {type Living} = require("nupp.core.optimize.liveness")
@@ -32,8 +35,10 @@ export const PASSES: {
 } = {
     {name = "forward-parameters", run = cleanup.forwardParameters},
     {name = "remove-allocations", run = escape.run},
+    {name = "split-turns", run = turns.run},
     {name = "number-values", run = numbering.run},
     {name = "hoist-invariants", run = hoisting.run},
+    {name = "reduce-arithmetic", run = arithmetic.run},
     {name = "remove-decided", run = ranges.run},
     {name = "join-blocks", run = joining.run},
     {name = "vectorize-loops", run = loopvectors.run, vectors = true},

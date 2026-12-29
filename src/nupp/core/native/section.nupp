@@ -36,10 +36,10 @@ The digest of the runtime stands for what is built into code and says nothing of
 the backend: the layouts of its structs, and what each handler does.
 ]]
 
+local fingerprint = require("nupp.compiler.project.fingerprint")
 const graphstage = require("nupp.compiler.pe.graphstage")
 const patch = require("nupp.core.stitch.patch")
 const stubs = require("nupp.core.native.stubs")
-const transport = require("nupp.core.transportbundle")
 const {type Compiled} = require("nupp.core.native.compile")
 
 --- The section's first word, "nuppcode", and the version of this layout.
@@ -163,7 +163,7 @@ export function assemble(target: Target, functions: {[integer]: Compiled}, count
         local compiled = functions[id]
         if compiled ~= nil then
             local start = headers[id] + headerBytes(compiled.instructions) + #compiled.prologue
-            local body = transport.wordBytes(graphstage.place(compiled.body, start, symbols))
+            local body = graphstage.join(compiled.body, start, symbols)
             assert(#body == aligned(compiled.bytes, HALF), "native code: a function outgrew its place")
             parts[#parts + 1] = headerOf(compiled)
             parts[#parts + 1] = padded(compiled.prologue .. body, ALIGNMENT)
@@ -183,20 +183,21 @@ export function assemble(target: Target, functions: {[integer]: Compiled}, count
     }
 end
 
--- FNV-1a's numbers for 64 bits.
-const SEED: uint64 = 0xcbf29ce484222325ULL
-const PRIME: uint64 = 0x100000001b3ULL
+local contentDigest = fingerprint.contentDigest(true)
+
+-- How much of a digest an identity holds: 60 bits, in hexadecimal digits.
+const IDENTITY_DIGITS: integer = 15
 
 --- Which code `piece` is: never 0, which stands for none.
 export function identity(piece: Piece): integer
-    local hash = SEED ~ (piece.target.runtime as uint64)
-    for _, text in ipairs({words(piece.headers), table.concat(piece.names, "\0"), piece.code}) do
-        for at = 1, #text do
-            hash = (hash ~ (text:byte(at) as uint64)) * PRIME
-        end
-    end
+    local digest = contentDigest(
+        table.concat(
+            {tostring(piece.target.runtime), words(piece.headers), table.concat(piece.names, "\0"), piece.code},
+            "\0"
+        )
+    )
 
-    return (hash as integer) & math.maxinteger | 1
+    return assert(math.tointeger(tonumber(digest:sub(1, IDENTITY_DIGITS), 16))) | 1
 end
 
 --- The section that holds `piece`.

@@ -109,6 +109,18 @@ function M.generatingTwiceGivesTheSameBytes(): nil
     test(step:find("Static<", 1, true) == nil)
 end
 
+-- A handler that enters native code ends there, and in compiled code it leaves for the
+-- instruction that code would run.
+function M.aHandlerMayEndByEnteringNativeCode(): nil
+    local entering = FAMILY:gsub("return native%.dispatch%(nextWord%(pc%), regs", function(): string
+        return "return native.enter(regs, nextWord(pc), regs"
+    end)
+    local sources: any = {list = HEADER .. "NOP\n", families = {["fields.nupp"] = FIELDS, ["sample.nupp"] = entering}}
+    local step = declarations.generate(sources, {declarations.STEP_PATH})[declarations.STEP_PATH]
+    test(step:find("return native.enter(regs, (pc), regs", 1, true) ~= nil)
+    test(declarations.buildersFor(sources):find("staged.leave(b, ", 1, true) ~= nil)
+end
+
 -- What `generate` raises when the sample handler's body is `body`, its
 -- `pc` is declared `pcType` and its family allocates when `allocates` is.
 local function handlerRefusal(body: string, pcType: string?, allocates: boolean?): string

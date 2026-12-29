@@ -903,6 +903,9 @@ export function sourcesAt(root: string): Sources
 
     readRuntime(builders.SCOPES)
     readRuntime(builders.CATALOGS)
+    readRuntime(builders.SERVICES)
+    readRuntime(builders.HEAPS)
+    readRuntime(builders.STORAGES)
     for _, path in ipairs(fs.listFiles(directory)) do
         local name = fs.basename(path)
         if name:match("%.nupp$") then

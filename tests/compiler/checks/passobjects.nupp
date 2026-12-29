@@ -17,8 +17,6 @@ local loader: any = require
 local cleanup: any = loader("nupp.core.optimize.cleanup")
 local construct: any = loader("nupp.core.optimize.construct")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
-local corechunk: any = loader("nupp.compiler.vm.corechunk")
-local declarations: any = loader("nupp.build.declarations")
 local escape: any = loader("nupp.core.optimize.escape")
 local flat: any = loader("nupp.compiler.vm.graphflat")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
@@ -51,24 +49,6 @@ const RAWS = 2
 -- count its loops.
 const SLOTS = 5
 const LOOPS = 3
-
-const HELD = {
-    "KINT",
-    "ADD.I64",
-    "JMP",
-    "JLT.I64",
-    "MOV.V",
-    "ISNIL.V",
-    "JF.V",
-    "NEW.GC",
-    "NEW.FRAME",
-    "LOADF.I64",
-    "LOADF.V",
-    "STOREF.I64.GC",
-    "STOREF.V.GC",
-    "STOREF.I64.FRAME",
-    "STOREF.V.FRAME"
-}
 
 local function runtime(name: string, params: {string}, result: string, effect: string): any
     return {module = "check", name = name, params = params, result = result, effect = effect}
@@ -124,27 +104,17 @@ const STAND_INS: {[string]: function(any, integer): nil} = {
 
 local made: any = nil
 
--- The builders of `HELD` with those of `STAND_INS`, compiled the first time a function
--- needs them.
-local function builders(): any
-    if made == nil then
-        local only: {[string]: boolean} = {}
-        for _, name in ipairs(HELD) do
-            only[name] = true
-        end
-        local text = declarations.buildersFor(declarations.sourcesAt("."), only)
-        local bytes, problem = corechunk.compileModule(text, "src/nupp/core/optimize/builders.nupp")
-        assert(bytes ~= nil, problem)
-        local module, failure = load(bytes, "@builders.nupp", "b")
-        assert(failure == nil, failure)
-        local found: any = (type(module) == "function" and (module as any)() or module as any).BY_NAME
-        for name, builder in pairs(STAND_INS) do
-            found[name] = builder
-        end
-        made = found
+--- Has functions built with `compiled`, the bytecode `passbuilders.nupp` makes, and the
+--- builders of `STAND_INS`. Nothing here is built before this.
+--- @raises string where it is no such bytecode
+export function use(compiled: string): nil
+    local module, failure = load(compiled, "@builders.nupp", "b")
+    assert(failure == nil, failure)
+    local found: any = (type(module) == "function" and (module as any)() or module as any).BY_NAME
+    for name, builder in pairs(STAND_INS) do
+        found[name] = builder
     end
-
-    return made
+    made = found
 end
 
 ---------------------------------------------------------------------------
@@ -336,7 +306,7 @@ end
 
 --- The graph the builders make of `code`, with a guess at each guard.
 export function build(code: {Instruction}): Graph
-    return construct.build(code, builders(), {
+    return construct.build(code, assert(made, "no builders were given"), {
         flowOf = flowOf,
         assumed = function(position: integer): integer?
             return code[position][1] == "KV" and 1 or nil
