@@ -23,6 +23,7 @@ const placement = require("nupp.compiler.placement")
 const slotassignment = require("nupp.compiler.vm.slotassignment")
 const typedentries = require("nupp.compiler.vm.typedentries")
 const typedrecords = require("nupp.compiler.vm.typedrecords")
+const unboxreasons = require("nupp.compiler.vm.unboxreasons")
 
 -- The registers of a class a function that takes or gives typed objects may use,
 -- which leaves the calls' windows and its loops' regions room.
@@ -46,6 +47,7 @@ export type Facts = {
     classes: {[integer]: string},
     wraps: {[integer]: boolean},
     expected: {[integer]: string},
+    reasons: {[integer]: integer},
     constructions: {[integer]: constructionsites.Construction},
     cleaners: {[integer]: integer},
     methods: {[integer]: integer},
@@ -62,7 +64,8 @@ export type Facts = {
 --- calls pass and the interface methods they call. `versions` is the version of a
 --- generic each of its calls runs, by contract, and `version` its own key when it is
 --- one (nupp.compiler.vm.genericversions). `captured` holds the values that may be
---- cells in another frame's storage, and `captures`, by id, what each function whose
+--- cells in another frame's storage, `reasons` says what each value unboxed is read for
+--- (nupp.compiler.vm.unboxreasons), and `captures`, by id, what each function whose
 --- closures may go in this one's does with its captures.
 export type Typing = {
     id: integer,
@@ -72,6 +75,7 @@ export type Typing = {
     classes: {[integer]: string},
     wraps: {[integer]: boolean},
     expected: {[integer]: string},
+    reasons: {[integer]: integer},
     entries: {[integer]: typedentries.Entry},
     constructions: {[integer]: constructionsites.Construction},
     read: typedrecords.Reader,
@@ -191,6 +195,14 @@ export function facts(
         classes = classes,
         wraps = wraps,
         expected = typed.expected,
+        reasons = (next(classes) ~= nil or next(typed.expected) ~= nil) and unboxreasons.of(
+            g,
+            function(term: any): {string}?
+                local called = callee(term)
+
+                return called ~= nil and called.paramKinds or nil
+            end
+        ) or {},
         constructions = constructions,
         cleaners = cleaners,
         methods = interfacecalls.of(g),
@@ -245,6 +257,7 @@ export function typing(
         classes = known.classes,
         wraps = known.wraps,
         expected = known.expected,
+        reasons = known.reasons,
         entries = entries,
         constructions = typedrecords.madeAt(read, known.constructions),
         read = read,

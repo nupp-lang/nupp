@@ -243,7 +243,7 @@ function M.nothingElseReadsAnObject(): nil
     refused("a cell", changed(code, 4, {"NewCell", 3, 2}))
     refused("arithmetic", changed(code, 4, {"Add", 3, 2, 1}))
     refused("a test", changed(code, 4, {"Not", 3, 2}))
-    refused("an unboxing", changed(code, 4, {"UNBOX.I", 0, 2}))
+    refused("an unboxing", changed(code, 4, {"UNBOX.I", 0, 2, 0}))
     refused("a yield", changed(code, 4, {"YIELD.V", 3, 2}))
     refused("a panic", changed(code, 7, {"PANIC", 2}))
     refused("a return of several", changed(code, 7, {"RetN", 1, 2}))
