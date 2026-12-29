@@ -3211,9 +3211,6 @@ export function install(c: state.Checker): Ops
             end
             if node.cdefCall and c.ownershipKind(actualForCheck) == "pinned" then
                 actualForCheck = rawType(actualForCheck)
-                if not syntaxview.isToken(argNodes[j]) then
-                    argNodes[j].passPinnedPointer = true
-                end
             end
             local ok, why, reported
             if constInferenceFailed then

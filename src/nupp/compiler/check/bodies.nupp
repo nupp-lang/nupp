@@ -441,7 +441,8 @@ export function install(c: state.Checker, store: Store): Ops
         for _, field in ipairs(WALKED) do
             body[field] = plain(record.fields[field])
         end
-        body.mutatesCapturedEntries, body.mutatesCapturedPaths = nil, nil
+        body.mutatesCapturedEntries = nil
+        body.mutatesCapturedPaths = nil
         for name, paths in pairs(record.capturedPaths) do
             local entry = c.rootScope.vars[name]
             if entry then

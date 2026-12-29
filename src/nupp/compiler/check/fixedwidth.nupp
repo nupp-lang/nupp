@@ -263,7 +263,6 @@ export function install(c: state.Checker): Ops
         if rawTarget == T.float and node and F.NumberLit.is(view, node) then
             local value = tonumber((F.NumberLit.token(view, node).text:gsub("_", ""):gsub("[Ll]+$", "")))
             if value ~= nil then
-                node.wideIntegerLiteralTag = nil
                 node.wideIntegerLiteralText = nil
                 node.inferredType = T.literal(value + 0.0, T.float)
                 return true, nil, false
@@ -292,7 +291,6 @@ export function install(c: state.Checker): Ops
                 and literal.tag == "literal"
                 and type(literal.constant) == "number"
             then
-                node.wideIntegerLiteralTag = rawTarget.tag
                 node.wideIntegerLiteralText = math.type(literal.constant) == "integer" and tostring(literal.constant)
                     or ("%.0f"):format(literal.constant)
             end

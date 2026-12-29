@@ -442,7 +442,6 @@ export function install(c: state.Checker): state.StatHandlers
 
         elseif written == "inline" then
             if valid and targetBody then
-                (targetBody as any).declaredInline = true
                 c.inlining.declared(target, targetBody)
             end
             if stat.stat then

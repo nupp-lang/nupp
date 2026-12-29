@@ -1844,7 +1844,10 @@ export function install(c: state.Checker): state.StatHandlers
                 table.insert(body.body, 1, captureStat)
             end
             local previous = S.field(view, captureStat, "exprs") or {}
-            captureStat.names, captureStat.types, captureStat.exprs, captureStat.automaticOwners = {}, {}, {}, {}
+            captureStat.names = {}
+            captureStat.types = {}
+            captureStat.exprs = {}
+            captureStat.automaticOwners = {}
             for j, capture in ipairs(S.items(view, captures)) do
                 local value: any = previous[j]
                 if not (value and S.field(view, value, "token") == S.field(view, capture, "token")) then
@@ -2586,7 +2589,6 @@ export function install(c: state.Checker): state.StatHandlers
                 member = memberTok and memberTok.text
             end
         end
-        stat.ownerNominal = owner
         if owner and memberTok then
             membersoutside.refuseStranger(c, stat, owner, memberTok)
         elseif ownerKey and memberTok then
@@ -2699,11 +2701,6 @@ export function install(c: state.Checker): state.StatHandlers
         -- namespace rather than the value path answers for it.
         if not S.field(view, fname, "method") and not owner and ownerKey and memberTok then
             c.applyFacts({[ownerKey .. "." .. memberTok.text] = ft})
-        end
-        if owner and owner.declKind == "struct" then
-            -- reified receivers get their members through ffi.metatype
-            stat.structOwner = owner.runtimePath or ownerKey
-            stat.memberName = member
         end
         local contract = owner and member and owner.metamethods and owner.metamethods[member] or nil
         if contract then

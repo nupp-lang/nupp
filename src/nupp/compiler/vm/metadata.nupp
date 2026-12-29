@@ -1213,7 +1213,8 @@ export function expand(root: any, moduleName: string?): any
                 current[index] = nil
             end
             current.obj, current.args = lowered.obj, lowered.args
-            current.soaLayout, current.soaOperation = nil, nil
+            current.soaLayout = nil
+            current.soaOperation = nil
             for _, child in ipairs(lowered) do
                 current[#current + 1] = child
             end

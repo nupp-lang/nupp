@@ -588,7 +588,8 @@ export function install(
         -- dropping the clause and linking the code in is the fix.
         local authoredLibrary = stringLiteral(fromLib)
         stat.resolvedLibrary = authoredLibrary
-        stat.nativeLibraryName, stat.nativeLibraryProblem = nil, nil
+        stat.nativeLibraryName = nil
+        stat.nativeLibraryProblem = nil
         local libraries = c.env and c.env.nativeLibraryBindings
         local libraryBinding = authoredLibrary and libraries and libraries[authoredLibrary]
         if libraryBinding then
