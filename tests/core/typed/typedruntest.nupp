@@ -5,6 +5,7 @@
 local loader: any = require
 local test = require("assert")
 local conformance = require("tests.helpers.conformance")
+local fs: any = loader("nupp.compiler.fs")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local {
     compiled,
@@ -3064,6 +3065,36 @@ end
 
 -- A function that holds no number is typed as well, the program's own included, so
 -- compiled code takes every function there is.
+-- The opcodes the step function of untyped code still handles: a typed function runs
+-- none of them, so the step function can go when untyped code does.
+function M.typedFunctionsRunOnlyTypedHandlers(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local step = assert(fs.readFile("src/nupp/runtime/core/gueststep.nupp"))
+    local old: {[integer]: string} = {}
+    for name, number in step:gmatch("\nexport const ([%u_]+) = (%d+)") do
+        old[math.tointeger(tonumber(number)) as integer] = name
+    end
+    test(next(old) ~= nil, "the step function names its opcodes")
+    local ids: any, typed: any = bytecode.opcodeIds(), bytecode.typedIds()
+    const corpus = "tests/compiler/checks/random/corpus"
+    local seen: {[string]: boolean} = {}
+    for _, path in ipairs(fs.listFiles(corpus)) do
+        for name in pairs(conformance.opcodes(assert(fs.readFile(path)), true)) do
+            local number = ids[name] or typed[name]
+            test.eq(old[number], nil, ("%s runs %s"):format(path, name))
+            seen[name] = true
+        end
+    end
+    local names: {string} = {}
+    for name in pairs(seen) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    test(seen.CALLF and seen.LibCall and seen.Ret, "calls and returns are among " .. table.concat(names, " "))
+end
+
 function M.everyFunctionIsTyped(): nil
     if not runtimeRunsTyped() then
         test.suite.skip("the runtime does not dispatch the typed opcodes")

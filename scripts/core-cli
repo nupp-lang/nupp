@@ -864,6 +864,8 @@ case "${1:-}" in
         # generation, since a chunk is the compiler's that compiled it, and
         # so never one a parent command on another generation named.
         NUPP_CORE_CHUNK_CACHE="$CLI/chunks/${package##*/}"
+        # The chunks there are typed, and their key says nothing of it.
+        [ "${NUPP_CORE_TYPED:-}" != 0 ] || NUPP_CORE_CHUNK_CACHE="$NUPP_CORE_CHUNK_CACHE/untyped"
         if [ ! -d "$NUPP_CORE_CHUNK_CACHE" ]; then
             mkdir -p "$NUPP_CORE_CHUNK_CACHE" 2>/dev/null || NUPP_CORE_CHUNK_CACHE=
         fi

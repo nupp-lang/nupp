@@ -1,0 +1,99 @@
+--[[
+Calls the program doesn't write: a module's chunk, run the first time the module is
+required, and an owner's destructor, run where the owner's scope ends. Each may start a
+call, and the program then goes on in its frame, and may suspend there.
+
+| Opcode | Operands |
+| --- | --- |
+| `REQUIRE.V` | `a` defined as the value of module `d` |
+| `DESTROY` | destructor `a` called with the owner in slot `b`, unless that is nil |
+]]
+
+const declare = require("nupp.runtime.typed.declare")
+const native = require("nupp.runtime.vm.intrinsics")
+const slots = require("nupp.runtime.vm.slots")
+const ops = require("nupp.runtime.core.guestops")
+const access = require("nupp.runtime.core.frameaccess")
+const guestindex = require("nupp.runtime.core.guestindex")
+const guestmodules = require("nupp.runtime.core.guestmodules")
+local {fieldA, fieldB, fieldD, nextInstruction} = require("nupp.runtime.typed.handlers.fields")
+
+--- Value slot `a` holding what module `d` answers.
+export const REQUIRE = declare.family({
+    name = "REQUIRE",
+    types = {"V"},
+    operands = {a = "out v", d = "n"},
+    allocates = true,
+    suspends = true
+})
+
+--- The destructor in value slot `a` called with the owner in value slot `b`.
+export const DESTROY = declare.family({
+    name = "DESTROY",
+    operands = {a = "v", b = "v"},
+    allocates = true,
+    suspends = true
+})
+
+export function requireV(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    local result = guestmodules.value(ctx, frame, pc, native.word(fieldD(pc)), native.word(fieldA(pc)))
+    if result == guestindex.FAILED then
+        return native.fail()
+    elseif result == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+    slots.writeValue(frame, regs, fieldA(pc), result)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function destroy(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    local result = guestmodules.destroy(
+        ctx,
+        frame,
+        pc,
+        slots.readValue(frame, regs, fieldA(pc)),
+        slots.readValue(frame, regs, fieldB(pc))
+    )
+    if result == guestindex.FAILED then
+        return native.fail()
+    elseif result == guestindex.CALLED then
+        local s = native.pointer(ops.state(ctx))
+        local current = native.pointer(access.active(s))
+        local currentValues = native.pointer(access.values(s, current))
+        local currentIntegers = native.pointer(access.integers(s, current))
+        local currentFloats = native.pointer(access.floats(s, current))
+        local currentPC = native.pointer(access.pc(s, current))
+        access.refresh(s, current, ctx)
+
+        return native.dispatch(currentPC, currentValues, currentIntegers, currentFloats, ctx, current)
+    end
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end

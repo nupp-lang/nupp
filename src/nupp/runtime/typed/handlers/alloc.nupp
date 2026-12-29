@@ -140,6 +140,35 @@ export const NEWCELL_FRAME = declare.family({
     suspends = false
 })
 
+--- Value slot `a` holding a collected empty table.
+export const NEWTABLE_GC = declare.family({
+    name = "NEWTABLE",
+    suffix = "GC",
+    operands = {a = "out v"},
+    allocates = true,
+    suspends = false
+})
+
+--- Value slot `a` holding a collected closure of function `w` over the `c` values after
+--- window slot `b`.
+export const NEWCLOSURE_GC = declare.family({
+    name = "NEWCLOSURE",
+    suffix = "GC",
+    operands = {a = "out v", b = "n", c = "n", w = "n"},
+    allocates = true,
+    suspends = false,
+    target = "w"
+})
+
+--- Value slot `a` holding a collected cell of value slot `b`.
+export const NEWCELL_GC = declare.family({
+    name = "NEWCELL",
+    suffix = "GC",
+    operands = {a = "out v", b = "v"},
+    allocates = true,
+    suspends = false
+})
+
 --- Integer slot `a` holding where the region it opens starts.
 export const REGION_OPEN = declare.family({
     name = "REGION",
@@ -363,6 +392,68 @@ export function newcellFrame(
         return native.fail()
     end
     slots.writeValue(frame, regs, fieldA(pc), object)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function newtableGc(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    slots.writeValue(frame, regs, fieldA(pc), values.TAG_OBJ | guestscope.newTable(ctx))
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function newclosureGc(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    local closure = ops.collectedClosure(
+        ctx,
+        frame,
+        pc,
+        native.word(fieldB(pc)),
+        native.word(fieldC(pc)),
+        native.word(fieldWInteger(pc))
+    )
+    if closure == 0ULL then
+        return native.fail()
+    end
+    slots.writeValue(frame, regs, fieldA(pc), closure)
+
+    return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
+end
+
+export function newcellGc(
+    pc: declare.Static<voidptr>,
+    regs: voidptr,
+    ints: voidptr,
+    floats: voidptr,
+    ctx: voidptr,
+    frame: voidptr
+): uint64
+    -- guestops.charge records why.
+    if ops.charge(ctx, frame, pc) ~= 1ULL then
+        return native.fail()
+    end
+    slots.writeValue(frame, regs, fieldA(pc), guestscope.collectedCell(ctx, slots.readValue(frame, regs, fieldB(pc))))
 
     return native.dispatch(nextInstruction(pc), regs, ints, floats, ctx, frame)
 end

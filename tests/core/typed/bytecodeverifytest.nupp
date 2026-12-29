@@ -51,7 +51,7 @@ local FIXTURES = (function(): any
     end
     list[#list + 1] = fixture(240, "YIELD", {}, nil, nil, true)
     list[#list + 1] = fixture(241, "K.POOL", {field("i", "def", 1), field("k", "use", 4)}, nil, "i64")
-    list[#list + 1] = fixture(242, "XADD", {field("x", "def", 1), field("x", "use", 2), field("x", "use", 3)})
+    list[#list + 1] = fixture(239, "XADD", {field("x", "def", 1), field("x", "use", 2), field("x", "use", 3)})
 
     return words.opcodeTable(list)
 end)()
@@ -174,10 +174,10 @@ end
 function M.everyWordDecodesToAnOpcodeTheTableHolds(): nil
     refused(
         fn(VALID, nil, function(made: any): nil
-            made.code[6] = 0
+            made.code[6] = 232
         end),
         5,
-        "no opcode is numbered 0"
+        "no opcode is numbered 232"
     )
     refused(
         fn(VALID, nil, function(made: any): nil

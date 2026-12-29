@@ -1,0 +1,56 @@
+--[[
+Requiring a module and destroying an owner, for the handlers of
+`nupp.runtime.typed.handlers.modules`. Each answers as `nupp.runtime.core.guestindex`
+does.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const guestindex = require("nupp.runtime.core.guestindex")
+const modules = require("nupp.runtime.core.modules")
+const texts = require("nupp.runtime.core.guesttexts")
+const ops = require("nupp.runtime.core.guestops")
+
+--- What module `target` answers. From catalog version 8 a module's chunk runs when it
+--- is first required, as a call whose result lands in slot `into`.
+export function value(ctx: voidptr, frame: voidptr, pc: voidptr, target: uint64, into: uint64): uint64
+    if modules.lazy(ctx) ~= 1ULL then
+        local eager = ops.moduleValue(ctx, frame, pc, target)
+        if eager == 0ULL then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+
+            return guestindex.FAILED
+        end
+
+        return eager
+    end
+    local loaded = modules.cached(ctx, target)
+    if loaded ~= 0ULL then
+        return loaded
+    end
+    ops.checkpoint(ctx, frame, pc)
+    if modules.begin(ctx, frame, pc, target, into) == 1ULL then
+        return guestindex.CALLED
+    end
+    -- A require cycle runs out of frames as Lua's does.
+    if texts.overflow(ctx) == 1ULL then
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+    else
+        ops.failure(ctx, ops.INVALID)
+    end
+
+    return guestindex.FAILED
+end
+
+--- Calls `destructor` with `owned`, whose result nothing reads; nil for an optional
+--- owner that holds nothing.
+export function destroy(ctx: voidptr, frame: voidptr, pc: voidptr, destructor: uint64, owned: uint64): uint64
+    if owned == values.NIL then
+        return values.NIL
+    end
+    local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+
+    return guestindex.calledOnce(ctx, frame, pc, destructor, owned, count - 1ULL)
+end

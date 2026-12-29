@@ -818,12 +818,12 @@ graph TD
     - An instantiation is lowered once per build and shared across same-layout type arguments, and a cold one takes the dictionary variant, each shown by an in-process test.
   - [x] `interp-verifier` Verify images by one linear pass (R5)
     - The verifier checks every rule in [verification and trust](../../design/planning/rewrite-core/typed-bytecode.md#verification-and-trust), and an in-process test feeds it one image breaking each rule.
-- [ ] `interp-handlers` Write the handlers and generate the interpreter (**PHASE**) (**PARALLEL**)
+- [x] `interp-handlers` Write the handlers and generate the interpreter (**PHASE**) (**PARALLEL**)
   - [x] `interp-handlers-scalar` Write the control, arithmetic, compare and convert handlers (R1, R2)
     - Every declaration in those families has a handler and a conformance case, and integer forms trap on overflow where `WADD` and `SADD` wrap and saturate.
   - [x] `interp-handlers-memory` Write the field, element and allocation handlers (R4)
     - Each storage class allocates in its own storage, the collector finds roots through frame layout tables at every safepoint, and an in-process test collects during a frame that holds every reference kind.
-  - [ ] `interp-handlers-calls` Write the call, failure and dynamic-edge handlers (R2)
+  - [x] `interp-handlers-calls` Write the call, failure and dynamic-edge handlers (R2)
     - `CALLC` calls C through its signature id, `PANIC` unwinds to the task or worker boundary running cleanup records in order, and `ANYCAST` is the only handler that reads a type id.
   - [x] `interp-handlers-suspend` Write the suspension handlers
     - A suspended frame is written in the canonical form, resumed by the scheduler, and walked by a snapshot, each in an in-process test.
@@ -831,7 +831,7 @@ graph TD
     - Every vector declaration has a handler and a conformance case at each width, with masked tails.
   - [x] `interp-typed-calls` Pass arguments and results in typed slots (R2)
     - A recursive integer function called through `CALLT` boxes nothing between its calls, an in-process test calls one body from typed and untyped code with the same results, and admission refuses a chunk breaking each rule of [typed calls and returns](#typed-calls-and-returns).
-  - [ ] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
+  - [x] `interp-dispatch` Generate the interpreter and its typed boundary (R1)
     - `nupp run` runs a program on the generated interpreter, built by both the generated-C and the owned backends, and a call between today's core and the new one converts each argument once by its declared type.
     - A function cast from `any` to a function type is safe to call with any signature, as [calls through a function value](#calls-through-a-function-value) says. In-process tests call functions through wrong signatures and use the results in typed arithmetic, a record field read and an index. Typed code is not the default before this holds.
   - [x] `interp-new-instruction` Add `POPCNT` through its family file alone (R3)
