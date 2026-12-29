@@ -2317,7 +2317,12 @@ function M.typedFunctionsRunOnlyTypedHandlers(): nil
             seen[name] = true
         end
     end
-    test(seen.CallK and seen.LibCall and seen.Ret, "calls and returns are among them")
+    local names: {string} = {}
+    for name in pairs(seen) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+    test(seen.CALLF and seen.LibCall and seen.Ret, "calls and returns are among " .. table.concat(names, " "))
 end
 
 function M.everyFunctionIsTyped(): nil
