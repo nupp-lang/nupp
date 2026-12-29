@@ -845,8 +845,9 @@ end
 -- the step function has none. Here LISTLEN takes the number Len leaves.
 function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
     local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
-    local directory = paths.root .. "/build/pehandlertest"
-    assert(fs.mkdir(directory) or fs.exists(directory))
+    -- The edited modules go under a source root of their own, each where its name says, so
+    -- the project finds them by their names.
+    local include = "build/pehandlertest"
     local len, listlen = opcode("Len"), opcode("LISTLEN")
     for _, fixture in ipairs(fixtures) do
         local text
@@ -858,7 +859,9 @@ function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
             text = swapped(text, "opcode == " .. listlen .. " then", "opcode == " .. len .. " then")
         end
         if text ~= nil then
-            fixture.path = directory .. "/" .. fixture.moduleName:match("[^.]+$") .. ".nupp"
+            fixture.include = include
+            fixture.path = ("%s/%s/%s.nupp"):format(paths.root, include, (fixture.moduleName:gsub("%.", "/")))
+            assert(fs.mkdir(fs.dirname(fixture.path)) or fs.exists(fs.dirname(fixture.path)))
             local file = assert(io.open(fixture.path, "wb"))
             file:write(text)
             file:close()
