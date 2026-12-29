@@ -1125,6 +1125,11 @@ local nextCapabilityIdentity: integer = 0
 local identityNamespace = ""
 local constArena: {[string]: ConstTerm} = {}
 
+-- Every type, pack and constant made here, and each one made is appended at once. So
+-- they all live as long as the process, no reference to one has to keep it, and types
+-- may lead back to each other in any way (`nupp.compiler.lastingobjects`).
+local everyMade: {any} = {}
+
 local function flowIdentity(value: any): integer
     if value == nil then
         return 0
@@ -1547,15 +1552,13 @@ local function packOrder(a: Pack, b: Pack): boolean
     return a.id < b.id
 end
 
---- Records `made` under `key` and gives it an id, unless the key is already taken.
+--- Records `made` under `key` and gives it an id.
 ---
---- @param key the canonical key; identical structure gives identical keys
---- @param made the type to keep when the key is not there yet
+--- @param key the canonical key, which `internedType` has just found nothing under;
+---     identical structure gives identical keys
+--- @param made the type to keep
 local function intern(key: string, made: Type): Type
-    local found = arena[key]
-    if found then
-        return found
-    end
+    everyMade[#everyMade + 1] = made
     made.id = inheritedMarks(key) .. serial("t")
     arena[key] = made
 
@@ -2594,8 +2597,10 @@ function constructors.capability(t: Type, facts: CapabilityFacts?): Capability
         local id = "none:loans=:anchors=:retentions="
         local found = capabilityArena[id]
         if not found then
-            found = Capability(id = id, loans = {}, anchors = {}, retentions = {})
-            capabilityArena[id] = found
+            local made = Capability(id = id, loans = {}, anchors = {}, retentions = {})
+            everyMade[#everyMade + 1] = made
+            capabilityArena[id] = made
+            return made
         end
         return found
     end
@@ -2658,6 +2663,7 @@ function constructors.capability(t: Type, facts: CapabilityFacts?): Capability
         return found
     end
     local made = Capability(id = id, obligation = obligation, loans = loans, anchors = anchors, retentions = retentions)
+    everyMade[#everyMade + 1] = made
     capabilityArena[id] = made
 
     return made
@@ -3104,6 +3110,7 @@ function constructors.pack(head: {Type}?, tail: PackTail?, modes: {string}?, nam
         end
     end
     local made = Pack(tag = "pack", head = copied, modes = ms, tail = tail)
+    everyMade[#everyMade + 1] = made
     if named then
         made.names = copiedNames
     end
@@ -3120,6 +3127,7 @@ export function packvar(name: string, identity: string?): PackVar
         return found
     end
     local made = PackVar(tag = "packvar", name = name, identity = identity)
+    everyMade[#everyMade + 1] = made
     made.id = "!p" .. serial("pv")
     packVarArena[key] = made
 
@@ -3142,6 +3150,7 @@ function constructors.constLiteral(domain: string, value: string | boolean | int
         return found as ConstLiteral
     end
     local made = ConstLiteral(tag = "constLiteral", domain = domain, value = value)
+    everyMade[#everyMade + 1] = made
     made.id = serial("c")
     constArena[key] = made
 
@@ -3157,6 +3166,7 @@ export function constvar(name: string, domain: string, identity: string?): Const
         return found as ConstVar
     end
     local made = ConstVar(tag = "constVar", name = name, domain = domain, identity = identity)
+    everyMade[#everyMade + 1] = made
     made.id = "!c" .. serial("c")
     constArena[key] = made
 
@@ -3174,6 +3184,7 @@ export function constOp(operation: string, operands: {ConstTerm}): ConstOp
         return found as ConstOp
     end
     local made = ConstOp(tag = "constOp", operation = operation, operands = operands)
+    everyMade[#everyMade + 1] = made
     made.id = inheritedMarks(key) .. serial("c")
     constArena[key] = made
 
@@ -3278,6 +3289,7 @@ export function packUnion(alternatives: {Pack}): Pack
         return found
     end
     local made = Pack(tag = "pack", head = {}, modes = {}, alternatives = flat)
+    everyMade[#everyMade + 1] = made
     made.id = key
     packArena[key] = made
 
@@ -4449,6 +4461,7 @@ export function nominal(name: string, declKind: string, declarationKey: string?)
         nestedTypes = {},
         declarationKey = declarationKey
     )
+    everyMade[#everyMade + 1] = t
     t.id = "nominal#" .. identityNamespace .. nominalCounter .. "(" .. name .. ")"
     if shared then
         declaredNominals[declarationKey as string] = t

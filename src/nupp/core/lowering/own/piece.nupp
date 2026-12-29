@@ -1,0 +1,143 @@
+--[[
+The functions Nupp's own backend compiled as one piece of code that holds no address, which
+an image's section carries (nupp.core.native.section) or a program links
+(nupp.core.lowering.own.assembly).
+]]
+
+const graphstage = require("nupp.compiler.pe.graphstage")
+const encoding = require("nupp.core.optimize.encoding")
+const section = require("nupp.core.native.section")
+const stubs = require("nupp.core.lowering.own.stubs")
+const {type Target} = require("nupp.core.native.section")
+
+const WORD: integer = 8
+const HALF: integer = 4
+const ALIGNMENT: integer = 16
+
+--- A function of the runtime's that code calls, and whether it answers a boolean.
+export type Call = {
+    name: string,
+    boolean: boolean
+}
+
+--- A function's code. It is plain data, so it can be kept from one build to the next.
+export type Compiled = {
+    --- How many instructions the function has, and by instruction from 1, how far into
+    --- the code it can be entered there.
+    instructions: integer,
+    entries: {[integer]: integer},
+
+    --- The way in and out, and what it goes to, which the backend puts in place
+    --- (nupp.compiler.backend.backend's `Code`) in `bytes` bytes.
+    prologue: string,
+    body: any,
+    bytes: integer,
+    calls: {Call}
+}
+
+--- The code of a section and how it is put together.
+export type Piece = {
+    target: Target,
+
+    --- Its bytes, with nothing where the addresses go.
+    code: string,
+
+    --- By function id from 1, how far into it the function's header is, or 0.
+    headers: {integer},
+
+    --- The runtime's functions it calls and whether each answers a boolean, how far
+    --- into it the code that calls each is, and how far in the first one's address
+    --- goes.
+    names: {string},
+    booleans: {[string]: boolean},
+    stubs: {integer},
+    slots: integer
+}
+
+-- How many bytes a function of `instructions` instructions has ahead of its code.
+local function headerBytes(instructions: integer): integer
+    return section.aligned(section.FUNCTION_WORDS * WORD + instructions * HALF, ALIGNMENT)
+end
+
+-- The header of `compiled`.
+local function headerOf(compiled: Compiled): string
+    local start = headerBytes(compiled.instructions)
+    local offsets: {string} = {}
+    for index = 1, compiled.instructions do
+        local at = compiled.entries[index]
+        offsets[index] = encoding.bytes(at ~= nil and start + at or 0, HALF)
+    end
+
+    return section.padded(section.wordsOf({0, compiled.instructions}) .. table.concat(offsets), ALIGNMENT)
+end
+
+--- Puts `functions` together, each by its image's function id from 1, for an image of
+--- `count` functions.
+export function assemble(target: Target, functions: {[integer]: Compiled}, count: integer): Piece
+    local names: {string} = {}
+    local booleans: {[string]: boolean} = {}
+    local headers: {integer} = {}
+    local at = section.REGION_WORDS * WORD
+    for id = 1, count do
+        headers[id] = 0
+        local compiled = functions[id]
+        if compiled ~= nil then
+            headers[id] = at
+            at += headerBytes(compiled.instructions) + section.aligned(#compiled.prologue + compiled.bytes, ALIGNMENT)
+            for _, call in ipairs(compiled.calls) do
+                if booleans[call.name] == nil then
+                    booleans[call.name] = call.boolean
+                    names[#names + 1] = call.name
+                end
+            end
+        end
+    end
+    -- The same functions make the same section, whichever was compiled first.
+    table.sort(names)
+    local width = stubs.widthOf(target.machine)
+    local slots = at + #names * width
+    local calls: {string}, places: {integer}, symbols: {[string]: integer} = {}, {}, {}
+    for index, name in ipairs(names) do
+        local place = at + (index - 1) * width
+        places[index], symbols[name] = place, place
+        calls[index] = stubs.of(target.machine, slots + (index - 1) * WORD - place, booleans[name] == true)
+    end
+    local parts: {string} = {section.wordsOf({slots + #names * WORD, 0})}
+    for id = 1, count do
+        local compiled = functions[id]
+        if compiled ~= nil then
+            local start = headers[id] + headerBytes(compiled.instructions) + #compiled.prologue
+            local body = graphstage.join(compiled.body, start, symbols)
+            assert(#body == section.aligned(compiled.bytes, HALF), "native code: a function outgrew its place")
+            parts[#parts + 1] = headerOf(compiled)
+            parts[#parts + 1] = section.padded(compiled.prologue .. body, ALIGNMENT)
+        end
+    end
+    parts[#parts + 1] = table.concat(calls)
+    parts[#parts + 1] = ("\0"):rep(#names * WORD)
+
+    return {
+        target = target,
+        code = table.concat(parts),
+        headers = headers,
+        names = names,
+        booleans = booleans,
+        stubs = places,
+        slots = slots
+    }
+end
+
+--- Which code `piece` is: never 0, which stands for none.
+export function identity(piece: Piece): integer
+    return section.identityOf({
+        tostring(piece.target.runtime),
+        section.wordsOf(piece.headers),
+        table.concat(piece.names, "\0"),
+        piece.code
+    })
+end
+
+--- The section that holds `piece`.
+export function encode(piece: Piece): string
+    return section.encode(piece, section.BACKEND, identity(piece))
+end

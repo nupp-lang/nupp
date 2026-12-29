@@ -1,40 +1,23 @@
 --[[
-The graph stage, as a prototype: partial evaluation whose input is a native
-graph (specs/done/compiler/partial-evaluation-compiler.md, "Graph stage").
-`compose` compiles a run of bytecode instructions into one handler-ABI native
-graph by specializing each instruction's derived handler graph
-(nupp.compiler.pe.handlers) on the instruction it runs:
+The passes over native graphs, and their way to machine code through the owned
+backend.
 
-- every instruction read (`ProgramLoad`) is known, so operand decoding folds
-  and the branches that test operands are pruned;
-- a `dispatch` to a pc inside the run becomes a jump to that instruction's
-  code, and any other stays a dispatch: an exit into the interpreter;
-- a read or write of the value window at a known slot becomes a read or
-  write of an SSA value (`promote`). The window is read once, at entry, and
-  written back before a call and before an exit, only the slots that may
-  have changed since the last write.
-
-Guest semantics are not restated here: the rules below are one per native
-operation, and what an instruction means is its handler graph.
-
-`emit` lowers such a graph through the owned backend to machine code, and
-`place` binds that code's calls where it is put. They are the whole route
-from a composed graph to code that runs: a compile ahead of time and one at
-run time both call them.
+A graph is a unit's as the native service lowered it, or a handler's, derived
+from the step function (nupp.compiler.pe.handlers) or lowered from bytecode.
+`foldUnit` and `inlineUnit` are what a unit build runs: a small callee's body in
+place of its call, what that settles, and for a handler `promote`, which makes
+each read or write of the value window at a known slot a read or write of an SSA
+value. The window is read once, at entry, and written back before a call and
+before an exit, only the slots that may have changed since the last write.
 
 The value window is the whole of a function's recoverable state: it is in
 memory before every call that could park the task, collect or write a slot,
 and before every exit. So a safepoint and an exit need no record beyond the
-pc the handlers already pass: the interpreter resumes there on the window
-as it is. Under `options.reread` the window is also read again after such a
-call. Without it a call is assumed to leave the window as it found it,
-which holds for the handlers' `charge`, `fail`, `cellHeader` and
-`backEdge`: a compile of opcodes whose calls nobody has held to that asks
-for the reads.
+pc the handlers already pass. Where `g.reread` is set the window is also read
+again after such a call.
 
-A composed graph has one entry, the instruction `options.entry` names, so
-a function entered at several has a graph for each. Every recoverable
-value is in the window at a safepoint.
+`emit` lowers a graph through the owned backend to machine code, and `place`
+binds that code's calls where it is put.
 ]]
 
 const {type Backend} = require("nupp.compiler.backend.backend")
@@ -47,51 +30,22 @@ local flatgraph = require("nupp.compiler.backend.flatgraph")
 local graph = require("nupp.compiler.vm.graph")
 local graphcommon = require("nupp.compiler.pe.graphcommon")
 local graphinline = require("nupp.compiler.pe.graphinline")
-local graphloops = require("nupp.compiler.pe.graphloops")
 local graphpasses = require("nupp.compiler.pe.graphpasses")
 local graphprune = require("nupp.compiler.vm.graphprune")
 local graphrules = require("nupp.compiler.pe.graphrules")
-local graphshape = require("nupp.compiler.pe.graphshape")
 local graphsimplify = require("nupp.compiler.pe.graphsimplify")
 local policy = require("nupp.compiler.pe.policy")
 local sink = require("nupp.compiler.backend.nativegraph")
-local vectorize = require("nupp.compiler.pe.vectorize")
 
-local PC: integer = graphcommon.PC
 local PARAMS: integer = graphcommon.PARAMS
-local PURE: {[string]: boolean} = graphcommon.PURE
 local shallow = graphcommon.shallow
 local append = graphcommon.append
-local constant = graphcommon.constant
 local mapped = graphcommon.mapped
-local mappedList = graphcommon.mappedList
 local renameTerm = graphcommon.renameTerm
 local definitions = graphcommon.definitions
 local flow = graphcommon.flow
 local malformed = graphcommon.malformed
-local known = graphrules.known
-local pcOf = graphrules.pcOf
-local evaluate = graphrules.evaluate
 local writingCall = graphrules.writingCall
-local integerTests = graphrules.integerTests
-local coldEdges = graphrules.coldEdges
-local compact = graphinline.compact
-
---- The bytes of one instruction.
-export const INSTRUCTION_BYTES = 16
-
---- What calling leaf graph `callee` can do to memory: "reads" when it has
---- no store, no frame write and no call of its own, nil when it may write.
-export function summarize(callee: any): string?
-    return graphrules.summarize(callee)
-end
-
---- A copy of native graph `h` in which each call `resolve` answers a leaf
---- graph for, given the call's declaration, is that graph's blocks, the
---- calls they make included, up to `limit` calls.
-export function inline(h: any, resolve: any, limit: integer?): any
-    return graphinline.inline(h, resolve, limit)
-end
 
 -- The value window, a parameter of the handler ABI.
 const WINDOW = 2
@@ -308,7 +262,7 @@ export function promote(g: any): boolean
     return true
 end
 
---- The graph stage's passes by name (nupp.compiler.pe.graphpasses).
+--- The passes by name (nupp.compiler.pe.graphpasses).
 export const PASSES: any = {
     promote = {
         name = "promote",
@@ -318,22 +272,7 @@ export const PASSES: any = {
     },
     merge = {name = "merge", run = graphsimplify.merge},
     literals = {name = "literals", run = graphsimplify.literals},
-    number = {name = "number", run = graphsimplify.number},
-    unnegate = {name = "unnegate", run = graphsimplify.unnegate},
     thread = {name = "thread", run = graphsimplify.thread},
-    decide = {name = "decide", run = graphsimplify.decide},
-    bits = {name = "bits", run = graphshape.bits},
-    forward = {name = "forward", run = graphsimplify.forward},
-    disjoin = {name = "disjoin", run = graphshape.disjoin},
-    sink = {name = "sink", run = graphshape.sink},
-    choose = {name = "choose", run = graphsimplify.choose},
-    peel = {name = "peel", run = graphloops.peel},
-    hoist = {name = "hoist", run = graphloops.hoist},
-    rotate = {name = "rotate", run = graphloops.rotate},
-    carry = {name = "carry", run = graphloops.carry},
-    orient = {name = "orient", run = graphshape.orient},
-    split = {name = "split", run = graphsimplify.split},
-    vectorize = {name = "vectorize", run = vectorize.run},
     parameters = {name = "parameters", run = graphsimplify.parameters},
     prune = {name = "prune", run = graphsimplify.prune}
 }
@@ -341,89 +280,18 @@ export const PASSES: any = {
 -- What a pass may ask of the manager's cache.
 const ANALYSES: any = {definitions = definitions, flow = flow}
 
--- Leaves a graph without what nothing reads. Every pipeline ends so: the
--- backend takes no parameter that is one value.
-const TIDY: any = {name = "tidy", passes = {"merge", "parameters", "prune"}, required = true}
-
--- The passes that feed each other, to a fixed point.
-const SIMPLIFY: any = {
-    name = "simplify",
-    passes = {
-        "merge",
-        "literals",
-        "number",
-        "unnegate",
-        "prune",
-        "split",
-        "thread",
-        "decide",
-        "bits",
-        "forward",
-        "choose"
-    },
-    rounds = 4
-}
-
 --- The machine names `emit` accepts.
 export const MACHINE = "aarch64"
 
 export const X86_64 = "x86_64"
 
---- The pipelines a caller chooses between. `quick` is for code that must be
---- ready soon: the window promoted and nothing else looked for. `full`
---- repeats the passes that feed each other.
-export const PIPELINES: any = {
-    quick = {{name = "promote", passes = {"promote"}, required = true}, TIDY},
-    full = {
-        {name = "promote", passes = {"promote"}, required = true},
-        SIMPLIFY,
-        {name = "peel", passes = {"peel"}},
-        SIMPLIFY,
-        {name = "hoist", passes = {"hoist", "prune", "number"}, rounds = 32},
-        SIMPLIFY,
-        {name = "rotate", passes = {"rotate"}},
-        SIMPLIFY,
-        {name = "carry", passes = {"carry"}, rounds = 8},
-        SIMPLIFY,
-        {name = "shape", passes = {"disjoin", "sink", "literals"}, rounds = 12},
-        -- What the reshaped graph settles: a test of a value that is now
-        -- one of two literals on every way into its block, and a test an
-        -- edge decides by the literals it brings.
-        {name = "settle", passes = {"bits", "thread", "merge", "number", "prune"}, rounds = 6},
-        -- After every pass that reshapes a loop: none of them knows a
-        -- vector, and the loops this makes are as it wants them.
-        {name = "vectorize", passes = {"vectorize"}},
-        {name = "orient", passes = {"orient"}},
-        TIDY
-    }
-}
-
---- Runs pipeline `options.pipeline` (a name of `PIPELINES` or a pipeline,
---- `full` when absent) over `g`, and answers the manager's report.
---- `options.disabled`, `options.budget` and `options.check` are the
---- manager's; `options.check = true` asks that every pass leave a closed
---- graph. Vectorization requires an `options.machine` with vector selection.
-export function optimize(g: any, options: any?): any
-    local opts: any = options or {}
-    local pipeline = opts.pipeline or "full"
-    if type(pipeline) == "string" then
-        pipeline = assert(PIPELINES[pipeline], "graph stage: no pipeline " .. pipeline)
-    end
-
-    local disabled = opts.disabled
-    local passes = PASSES
-    if opts.machine == X86_64 then
-        passes = shallow(PASSES)
-        passes.vectorize = {name = "vectorize", run = vectorize.x64}
-    elseif opts.machine ~= MACHINE then
-        disabled = shallow(disabled or {})
-        disabled.vectorize = true
-    end
-
-    return graphpasses.run(g, passes, pipeline, {
-        disabled = disabled,
-        budget = opts.budget,
-        check = opts.check and malformed or nil,
+--- Runs `options.pipeline` over `g`, and answers the manager's report. `options.budget`
+--- and `options.check` are the manager's; `options.check = true` asks that every pass
+--- leave a closed graph.
+export function optimize(g: any, options: any): any
+    return graphpasses.run(g, PASSES, options.pipeline, {
+        budget = options.budget,
+        check = options.check and malformed or nil,
         makers = ANALYSES
     })
 end
@@ -515,309 +383,6 @@ export function inlineUnit(g: any, resolve: any, decisions: any): integer
     return graphinline.inlineInPlace(g, candidate, 128, true)
 end
 
---- Removes from `g` what the full pipeline finds, but for promotion.
-export function clean(g: any): nil
-    optimize(g, {disabled = {promote = true}})
-end
-
--- The count of `measure` an operation adds to.
-const MEASURED: {
-    [string]: string
-} = {
-    FrameSlotRead = "slotReads",
-    FrameSlotWrite = "slotWrites",
-    ProgramLoad = "programLoads",
-    NativeLeafCall = "calls",
-    NativeHelperCall = "calls"
-}
-
---- What a graph holds: its blocks, its instructions, and how many of them
---- read or write the frame's windows, read the instruction, call and leave.
-export function measure(g: any): any
-    local out: any = {
-        blocks = #g.blocks,
-        instructions = 0,
-        slotReads = 0,
-        slotWrites = 0,
-        programLoads = 0,
-        calls = 0,
-        exits = 0
-    }
-    for _, b in ipairs(g.blocks) do
-        out.instructions = out.instructions + #b.op
-        for _, op in ipairs(b.op) do
-            local counted = MEASURED[op]
-            if counted ~= nil then
-                out[counted] = out[counted] + 1
-            end
-        end
-        if b.term.kind ~= "jump" and b.term.kind ~= "branch" then
-            out.exits = out.exits + 1
-        end
-    end
-
-    return out
-end
-
---- Instructions `first` to `last`, numbered from 0, of bytecode `code` as
---- one handler-ABI native graph entered at instruction `options.entry`
---- (`first` when absent: a function has one such graph for each
---- instruction it is entered at, holding what that entry reaches) with the
---- handler ABI's arguments a dispatch to it passes. `graphs` holds the
---- derived handler graph of each opcode that has one; an instruction
---- without one, or outside the run, is an exit: a dispatch to its pc.
---- `options.exitAt` forces that same exit at a selected instruction.
---- `options.requireLoop` returns nil if the graph has no cycle before optimization.
---- `options.promote = false` leaves the value window in memory,
---- `options.reread` has `promote` read the window again after a call that
---- may write it,
---- `options.inline` is `inline`'s resolver for the handlers' calls, and
---- `options.speculate` leaves by the edges `coldEdges` finds. The graph is
---- then optimized (`optimize`, which takes `options.pipeline`, `disabled`,
---- `budget`, `check` and `machine`), and the second result is its report.
-export function compose(
-    graphs: {[integer]: any},
-    code: string,
-    first: integer,
-    last: integer,
-    options: any?
-): (any, any)
-    assert(
-        first >= 0 and last >= first and (last + 1) * INSTRUCTION_BYTES <= #code,
-        "graphstage: instructions outside the code"
-    )
-    -- The instruction the code is entered at.
-    local origin: integer = options ~= nil and options.entry or first
-    assert(origin >= first and origin <= last, "graphstage: entry outside the instructions")
-    local exitAt: integer? = options ~= nil and options.exitAt or nil
-    assert(exitAt == nil or exitAt >= first and exitAt <= last, "graphstage: exit outside the instructions")
-    local model = assert(
-        graphs[string.byte(code, origin * INSTRUCTION_BYTES + 1)],
-        "graphstage: the entry instruction has no handler graph"
-    )
-    local g = graph.newNative(model.native.params, model.native.result, model.native.abi)
-    -- The code is the step function's, as each handler is.
-    g.source = model.source
-    g.effects = options ~= nil and options.effects or nil
-    g.reread = options ~= nil and options.reread == true
-    local base = origin * INSTRUCTION_BYTES
-    local entry = graph.block(g)
-    local entries: {[integer]: integer} = {}
-    local pending: {integer} = {}
-
-    local function interpreterExit(args: {integer}): any
-        return {kind = "dispatch", args = args, edges = {}, pos = 0, leaves = true}
-    end
-
-    -- The block instruction `i`'s code starts at.
-    local function entryOf(i: integer): integer
-        if entries[i] == nil then
-            entries[i] = graph.block(g).id
-            pending[#pending + 1] = i
-        end
-
-        return entries[i] as integer
-    end
-
-    local function compiled(i: integer): boolean
-        return i >= first and i <= last and graphs[string.byte(code, i * INSTRUCTION_BYTES + 1)] ~= nil
-    end
-
-    -- Each opcode's handler graph, with the helpers it calls inlined.
-    local prepared: {[integer]: any} = {}
-
-    local function handler(opcode: integer): any
-        if prepared[opcode] == nil then
-            local h = graphs[opcode]
-            if options ~= nil and options.inline ~= nil then
-                h = inline(h, options.inline)
-            end
-            prepared[opcode] = h
-        end
-
-        return prepared[opcode]
-    end
-
-    if exitAt == origin then
-        entry.term = interpreterExit({1, 2, 3, 4, 5, 6})
-    else
-        entry.term = {kind = "jump", edges = {{target = entryOf(origin), args = {}}}, pos = 0}
-    end
-    while #pending > 0 do
-        local i = table.remove(pending) as integer
-        local h = handler(string.byte(code, i * INSTRUCTION_BYTES + 1) as integer)
-        local pc = (i - origin) * INSTRUCTION_BYTES
-        local lat, runs, taken = evaluate(h, code, base, pc, options and options.context)
-        local cold: any = {}
-        if options ~= nil and options.speculate then
-            cold = coldEdges(h, runs, taken, options.integers and integerTests(h) or nil)
-            -- What still runs once the cold edges leave.
-            local reached: any = {[1] = true}
-            local work: {integer} = {1}
-            while #work > 0 do
-                local bi = table.remove(work) as integer
-                local term = h.blocks[bi].term
-                if term.kind == "jump" or term.kind == "branch" then
-                    for ei, e in ipairs(term.edges) do
-                        local follows = (taken[bi] == nil or taken[bi] == ei) and not (cold[bi] and cold[bi][ei])
-                        if follows and not reached[e.target] then
-                            reached[e.target] = true
-                            work[#work + 1] = e.target
-                        end
-                    end
-                end
-            end
-            runs = reached
-        end
-        local blocks: {[integer]: any} = {[1] = g.blocks[entries[i]]}
-        for bi in ipairs(h.blocks) do
-            if runs[bi] and bi > 1 then
-                blocks[bi] = graph.block(g)
-            end
-        end
-        local values: any = {}
-        for v = 1, PARAMS do
-            values[v] = v
-        end
-        local current: any = nil
-        local pcIn: any = {}
-        local constantIn: any = {}
-
-        -- A value of the handler as this code spells it. The pc is this
-        -- instruction's, made from the entry's in each block that reads it.
-        local function map(v: integer): integer
-            local b = current
-            local k = v > PARAMS and known(lat[v]) or nil
-            if k ~= nil then
-                -- A value known here is known wherever it is read, a
-                -- parameter of a block included.
-                local key = b.id * 0x100000000 + v
-                if constantIn[key] == nil then
-                    constantIn[key] = constant(g, b, k as integer, h.exactTypes[v])
-                end
-
-                return constantIn[key]
-            elseif v ~= PC or pc == 0 then
-                return values[v]
-            end
-            if pcIn[b.id] == nil then
-                local address = graph.nativeValue(g, "uint64")
-                append(b, "NativeAddress", address, {PC})
-                local sum = graph.nativeValue(g, "uint64")
-                append(b, "IAdd", sum, {address, constant(g, b, pc, "uint64")})
-                local id = graph.nativeValue(g, "voidptr")
-                append(b, "NativePointer", id, {sum})
-                pcIn[b.id] = id
-            end
-
-            return pcIn[b.id]
-        end
-
-        for bi, hb in ipairs(h.blocks) do
-            if runs[bi] then
-                local b = blocks[bi]
-                for _, p in ipairs(hb.params) do
-                    values[p] = graph.nativeValue(g, h.exactTypes[p])
-                    b.params[#b.params + 1] = values[p]
-                end
-            end
-        end
-        for bi, hb in ipairs(h.blocks) do
-            if runs[bi] then
-                local b = blocks[bi]
-                current = b
-                for at, op in ipairs(hb.op) do
-                    local dst = hb.dst[at]
-                    local k = dst ~= 0 and (PURE[op] or op == "NativeLoad") and known(lat[dst]) or nil
-                    if k ~= nil then
-                        values[dst] = constant(g, b, k as integer, h.exactTypes[dst])
-                    else
-                        assert(op ~= "ProgramLoad", "graphstage: an instruction read left in the code")
-                        local id: integer = 0
-                        if dst ~= 0 then
-                            id = graph.nativeValue(g, h.exactTypes[dst])
-                            values[dst] = id
-                        end
-                        append(b, op, id, mapped(op, hb.args[at], map))
-                    end
-                end
-                local term = shallow(hb.term)
-                local kind = term.kind
-                if kind == "jump" or kind == "branch" then
-                    local edges: {any} = {}
-                    for ei, e in ipairs(hb.term.edges) do
-                        if cold[bi] and cold[bi][ei] then
-                            -- Leave: the interpreter runs this instruction.
-                            local leave = graph.block(g)
-                            current = leave
-                            -- `leaves`: through the dispatch table, never to
-                            -- this code's own entry for that instruction.
-                            leave.term = interpreterExit({map(PC), 2, 3, 4, 5, 6})
-                            current = b
-                            edges[#edges + 1] = {target = leave.id, args = {}}
-                        elseif taken[bi] == nil or taken[bi] == ei then
-                            edges[#edges + 1] = {target = blocks[e.target].id, args = mappedList(e.args, map)}
-                        end
-                    end
-                    term.edges = edges
-                    if kind == "branch" and taken[bi] ~= nil then
-                        term.kind, term.value = "jump", nil
-                    elseif kind == "branch" then
-                        term.value = map(term.value)
-                    end
-                else
-                    -- A dispatch, or an entry into compiled code at a pc,
-                    -- which continues there as a dispatch does.
-                    local at = kind == "enter" and 2 or 1
-                    local target = (kind == "dispatch" or kind == "enter") and pcOf(lat[hb.term.args[at]]) or nil
-                    local same = target ~= nil and (target as integer) % INSTRUCTION_BYTES == 0
-                    for p = 2, PARAMS do
-                        same = same and hb.term.args[at + p - 1] == p
-                    end
-                    local to = same and origin + (target as integer) // INSTRUCTION_BYTES or -1
-                    if same and to == exitAt then
-                        local args: {integer} = {}
-                        for p = 1, PARAMS do
-                            args[p] = map(hb.term.args[at + p - 1])
-                        end
-                        term = interpreterExit(args)
-                    elseif same and compiled(to) then
-                        term = {kind = "jump", edges = {{target = entryOf(to), args = {}}}, pos = 0}
-                    else
-                        if term.args then
-                            term.args = mappedList(hb.term.args, map)
-                        end
-                        if term.value then
-                            term.value = map(term.value)
-                        end
-                        term.edges = term.edges and {} or nil
-                    end
-                end
-                term.pos = 0
-                b.term = term
-            end
-        end
-    end
-    local opts: any = options or {}
-    if opts.requireLoop == true and not graphloops.hasCycle(g) then
-        return nil, nil
-    end
-    local disabled = opts.disabled
-    if opts.promote == false then
-        disabled = shallow(disabled or {})
-        disabled.promote = true
-    end
-    local report = optimize(g, {
-        pipeline = opts.pipeline,
-        disabled = disabled,
-        budget = opts.budget,
-        check = opts.check,
-        machine = opts.machine
-    })
-
-    return compact(g), report
-end
-
 local function copied(value: any): any
     if type(value) ~= "table" then
         return value
@@ -833,9 +398,9 @@ end
 --- The machine IR `emit` gives the backend of `target` for graph `g`, which is not
 --- changed.
 export function machineOf(g: any, target: any): any
-    -- No catalog issued this graph: a derived handler's is one the native
-    -- service issued for the step function, and a copy or a composition of
-    -- it is not. Its calls are bound by name where the code is placed.
+    -- No catalog issued this graph: a derived handler's is one the native service
+    -- issued for the step function, and a copy of it is not. Its calls are bound
+    -- by name where the code is placed.
     local derived = copied(g)
     derived.nativeService = nil
     for _, b in ipairs(derived.blocks) do
@@ -892,14 +457,12 @@ local function generated(lowered: any, target: any, began: number, phases: {[str
     return code
 end
 
---- Handler-ABI graph `g`, one `compose` answered or a derived handler's
---- own, as machine code through the owned backend, with no step between
---- the graph and the backend. `target` is `{machine, dispatch, name}`:
---- the machine, the byte of the context that holds the dispatch table, and
---- optionally the name the lowering goes by. x86-64 uses System V unless
---- `target.windows` asks for the Windows C ABI.
---- `target.eagerCallSaves` keeps call saves at their definitions. Returns
---- `{words, calls, frameBytes, instructions}`:
+--- Handler-ABI graph `g` as machine code through the owned backend, with no step
+--- between the graph and the backend. `target` is `{machine, dispatch, name}`: the
+--- machine, the byte of the context that holds the dispatch table, and optionally the
+--- name the lowering goes by. x86-64 uses System V unless `target.windows` asks for the
+--- Windows C ABI. `target.eagerCallSaves` keeps call saves at their definitions.
+--- Returns `{words, calls, frameBytes, instructions}`:
 ---
 --- - `words`, the code, entered at its first word with the handler ABI's
 ---   six arguments. It leaves as a handler does: a `dispatch` goes through
@@ -931,33 +494,6 @@ export function emitFlat(g: Graph, target: any, phases: {[string]: number}?): an
     local started = seconds()
 
     return generated(flatgraph.lower(g, target.name or "compiled", true), target, started, phases)
-end
-
---- Composes and lowers an instruction span, recording the processor time
---- for graph construction, each optimization pass and the backend. Returns
---- nil when a required loop has no compiled cycle.
-export function compile(
-    graphs: {[integer]: any},
-    code: string,
-    first: integer,
-    last: integer,
-    options: any,
-    target: any
-): any
-    local began = os.clock()
-    local graph, report = compose(graphs, code, first, last, options)
-    if graph == nil or options.requireLoop and not graphloops.hasCycle(graph) then
-        return nil
-    end
-    local phases: {[string]: number} = {}
-    local optimizing: number = 0
-    for name, pass in pairs(report.passes) do
-        phases[name as string] = pass.seconds as number
-        optimizing = optimizing + (pass.seconds as number)
-    end
-    phases.build = os.clock() - began - optimizing
-
-    return {code = emit(graph, target, phases), last = last, phases = phases}
 end
 
 local function backendOf(code: any): Backend

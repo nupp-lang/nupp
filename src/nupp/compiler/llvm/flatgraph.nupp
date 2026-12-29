@@ -1,0 +1,546 @@
+--[[
+A flat graph (nupp.compiler.vm.graphflat) as a function of LLVM IR.
+
+The graph has been verified (nupp.compiler.vm.graphflatverify), so nothing here checks it
+again. Each value of the graph is one of LLVM's, named after it, each block one of its
+blocks, and a block's parameters are its phis. An address is a `ptr` and every other word
+an `i64`, whose sign is in the operation that reads it, as in the graph.
+
+LLVM leaves some answers undefined that the graph defines. A shift takes the low bits of
+its amount, a float that no integer holds converts to the nearest one, arithmetic wraps,
+and none of LLVM's flags that say otherwise is written. A division that has no answer is
+the graph's to keep from running, as for every backend.
+]]
+
+const flat = require("nupp.compiler.vm.graphflat")
+const modules = require("nupp.compiler.llvm.module")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+const {type Module} = require("nupp.compiler.llvm.module")
+
+const WORD = 8
+const WORD_BITS = 64
+
+-- LLVM's type for each exact kind.
+const TYPES: {
+    [string]: string
+} = {
+    voidptr = "ptr",
+    int64 = "i64",
+    uint64 = "i64",
+    value = "i64",
+    boolean = "i1",
+    float64 = "double",
+    int64x2 = "<2 x i64>",
+    float64x2 = "<2 x double>"
+}
+
+-- The instruction of each operation that is one on two operands of its result's type.
+const BINARY: {
+    [string]: string
+} = {
+    IAdd = "add",
+    ISub = "sub",
+    NativeIMul = "mul",
+    NativeUDiv = "udiv",
+    NativeURem = "urem",
+    NativeSDiv = "sdiv",
+    NativeSRem = "srem",
+    IAnd = "and",
+    IOr = "or",
+    IXor = "xor",
+    FAdd = "fadd",
+    FSub = "fsub",
+    FMul = "fmul",
+    FDiv = "fdiv"
+}
+
+const SHIFTS: {[string]: string} = {IShl = "shl", IShrU = "lshr"}
+
+-- The operations a function of LLVM's does on a float.
+const ROUNDING: {
+    [string]: string
+} = {NativeFloor = "llvm.floor.f64", NativeCeil = "llvm.ceil.f64", NativeSqrt = "llvm.sqrt.f64"}
+
+-- What each comparison is of signed words, of the rest, and of floats. One with a float
+-- that is no number holds only for `~=`.
+const SIGNED: {
+    [string]: string
+} = {["=="] = "eq", ["~="] = "ne", ["<"] = "slt", ["<="] = "sle", [">"] = "sgt", [">="] = "sge"}
+const UNSIGNED: {
+    [string]: string
+} = {["=="] = "eq", ["~="] = "ne", ["<"] = "ult", ["<="] = "ule", [">"] = "ugt", [">="] = "uge"}
+const FLOATS: {
+    [string]: string
+} = {["=="] = "oeq", ["~="] = "une", ["<"] = "olt", ["<="] = "ole", [">"] = "ogt", [">="] = "oge"}
+
+-- The instruction of each of a vector's operators, by the kind of the vector.
+const LANES: {
+    [string]: {[string]: string}
+} = {
+    int64x2 = {add = "add", sub = "sub", ["and"] = "and", ["or"] = "or", xor = "xor"},
+    float64x2 = {add = "fadd", sub = "fsub", mul = "fmul", div = "fdiv"}
+}
+
+--- What a function is written with: the file it goes in, and the symbol of the runtime
+--- function that a call's declaration names.
+export type Options = {
+    module: Module,
+    symbolOf: function(any): string,
+
+    --- The words before the result that say how the function is linked and called, or
+    --- nil for one any file reaches as C does.
+    linkage: string?
+}
+
+-- The state of one function: its graph, the lines of the block being written, by value
+-- its name or the constant it is, and the last name given to what the graph has no
+-- value for.
+local type Writing = {
+    g: Graph,
+    options: Options,
+    lines: {string},
+    named: {[integer]: string},
+    last: integer
+}
+
+local function unsupported(what: string): never
+    error("llvm: nothing to write for " .. what, 0)
+end
+
+local function typeOf(kind: string): string
+    local found = TYPES[kind]
+    if found == nil then
+        unsupported("a " .. kind)
+    end
+
+    return found as string
+end
+
+-- Appends an instruction that gives something, and answers its name.
+local function give(w: Writing, instruction: string): string
+    w.last += 1
+    local name = "%t" .. w.last
+    w.lines[#w.lines + 1] = name .. " = " .. instruction
+
+    return name
+end
+
+-- Value `id` as LLVM's `wanted`. A word and an address are read as each other.
+local function read(w: Writing, id: integer, wanted: string): string
+    local name = w.named[id] as string
+    local held = typeOf(w.g.kinds[id])
+    if held == wanted then
+        return name
+    elseif held == "i64" and wanted == "ptr" then
+        return give(w, ("inttoptr i64 %s to ptr"):format(name))
+    elseif held == "ptr" and wanted == "i64" then
+        return give(w, ("ptrtoint ptr %s to i64"):format(name))
+    end
+
+    return unsupported(("%s read as %s"):format(held, wanted))
+end
+
+-- Operand `index` of instruction `id` as LLVM's `wanted`.
+local function operand(w: Writing, id: integer, index: integer, wanted: string): string
+    return read(w, flat.argument(w.g, id, index) as integer, wanted)
+end
+
+-- The exact kind of operand `index` of instruction `id`.
+local function kindOf(w: Writing, id: integer, index: integer): string
+    return w.g.kinds[flat.argument(w.g, id, index) as integer]
+end
+
+-- Calls LLVM's own function `name`, which gives `result` from one `taken`.
+local function intrinsic(w: Writing, name: string, result: string, taken: string, given: string): string
+    modules.declare(w.options.module, name, ("%s @%s(%s)"):format(result, name, taken))
+
+    return ("call %s @%s(%s %s)"):format(result, name, taken, given)
+end
+
+-- The address `offset` bytes past `base`.
+local function past(w: Writing, base: string, offset: string): string
+    return offset == "0" and base or give(w, ("getelementptr i8, ptr %s, i64 %s"):format(base, offset))
+end
+
+-- The address the access `id` is of: its first operand past by its second.
+local function addressOf(w: Writing, id: integer): string
+    return past(w, operand(w, id, 1, "ptr"), operand(w, id, 2, "i64"))
+end
+
+-- What reads `width` bytes at `address` as `kind`. A shorter word is extended with its
+-- sign when it is four bytes read as signed, as each backend does, and with zeros
+-- otherwise.
+local function load(w: Writing, kind: string, address: string, width: integer): string
+    if width == WORD then
+        return ("load %s, ptr %s, align %d"):format(typeOf(kind), address, WORD)
+    end
+    local bits = width * 8
+    local short = give(w, ("load i%d, ptr %s, align %d"):format(bits, address, width))
+
+    return ("%s i%d %s to i64"):format(kind == "int64" and width == 4 and "sext" or "zext", bits, short)
+end
+
+local function store(w: Writing, kind: string, id: integer, address: string, width: integer): nil
+    local taken = typeOf(kind)
+    local given = read(w, id, taken)
+    if width ~= WORD then
+        given = give(w, ("trunc i64 %s to i%d"):format(given, width * 8))
+        taken = "i" .. width * 8
+    end
+    w.lines[#w.lines + 1] = ("store %s %s, ptr %s, align %d"):format(taken, given, address, width)
+end
+
+local function vector(w: Writing, id: integer, name: string, result: integer): string?
+    local g = w.g
+    if name == "NativeVStore" then
+        local kind = typeOf(kindOf(w, id, 3))
+        local address = addressOf(w, id)
+        w.lines[#w.lines + 1] = ("store %s %s, ptr %s, align %d"):format(kind, operand(w, id, 3, kind), address, WORD)
+
+        return nil
+    elseif name == "NativeVReduceI" then
+        modules.declare(
+            w.options.module,
+            "llvm.vector.reduce.add.v2i64",
+            "i64 @llvm.vector.reduce.add.v2i64(<2 x i64>)"
+        )
+
+        return "call i64 @llvm.vector.reduce.add.v2i64(<2 x i64> " .. operand(w, id, 1, "<2 x i64>") .. ")"
+    end
+    local kind = g.kinds[result]
+    local made = typeOf(kind)
+    if name == "NativeVLoad" then
+        return ("load %s, ptr %s, align %d"):format(made, addressOf(w, id), WORD)
+    elseif name == "NativeVSplat" then
+        local word = flat.argument(g, id, 1) as integer
+
+        return ("bitcast <2 x i64> <i64 %d, i64 %d> to %s"):format(word, word, made)
+    elseif name == "NativeVPair" then
+        local lane = kind == "float64x2" and "double" or "i64"
+        local low, high = operand(w, id, 1, lane), operand(w, id, 2, lane)
+        local first = give(w, ("insertelement %s poison, %s %s, i32 0"):format(made, lane, low))
+
+        return ("insertelement %s %s, %s %s, i32 1"):format(made, first, lane, high)
+    elseif name ~= "NativeVBinary" then
+        unsupported(name)
+    end
+    local operator = (LANES[kind] as {[string]: string})[flat.argument(g, id, 3) as string]
+
+    return ("%s %s %s, %s"):format(operator as string, made, operand(w, id, 1, made), operand(w, id, 2, made))
+end
+
+-- A parameter or result of `kind` as C passes it, which extends a boolean.
+local function passed(kind: string, returned: boolean): string
+    local held = typeOf(kind)
+    if held ~= "i1" then
+        return held
+    end
+
+    return returned and "zeroext i1" or "i1 zeroext"
+end
+
+-- The call of the runtime function instruction `id` declares.
+local function call(w: Writing, id: integer): string
+    local declaration = flat.argument(w.g, id, 1)
+    local result = declaration.result == "nil" and "void" or passed(declaration.result as string, true)
+    local kinds: {string} = {}
+    local given: {string} = {}
+    for index, kind in ipairs(declaration.params as {string}) do
+        kinds[index] = passed(kind, false)
+        given[index] = kinds[index] .. " " .. operand(w, id, index + 1, typeOf(kind))
+    end
+    local symbol = w.options.symbolOf(declaration)
+    local name = modules.nameOf(symbol)
+    modules.declare(w.options.module, symbol, ("%s %s(%s)"):format(result, name, table.concat(kinds, ", ")))
+
+    return ("call %s %s(%s)"):format(result, name, table.concat(given, ", "))
+end
+
+local function comparison(w: Writing, id: integer): string
+    local kind = kindOf(w, id, 1)
+    local held = typeOf(kind)
+    local left, right = operand(w, id, 1, held), operand(w, id, 2, held)
+    local sign = flat.argument(w.g, id, 3) as string
+    if held == "double" then
+        return ("fcmp %s double %s, %s"):format(FLOATS[sign] as string, left, right)
+    end
+
+    return ("icmp %s %s %s, %s"):format((kind == "int64" and SIGNED or UNSIGNED)[sign] as string, held, left, right)
+end
+
+-- What gives the result of instruction `id`, or nil when it gives none and is written.
+local function instruction(w: Writing, id: integer, name: string, result: integer): string?
+    local g = w.g
+    local kind = result ~= 0 and g.kinds[result] or "nil"
+    local held = result ~= 0 and typeOf(kind) or "void"
+
+    return switch name do
+        case "INot" -> ("xor %s %s, -1"):format(held, operand(w, id, 1, held))
+        case "FNeg" -> "fneg double " .. operand(w, id, 1, "double")
+        case "NativeICmp", "NativeFCmp" -> comparison(w, id)
+        case "NativeSelect" -> (
+            "select i1 %s, %s %s, %s %s"
+        ):format(operand(w, id, 1, "i1"), held, operand(w, id, 2, held), held, operand(w, id, 3, held))
+        case "NativeAsWord" -> ("zext i1 %s to i64"):format(operand(w, id, 1, "i1"))
+        case "NativeFloatBits" -> ("bitcast double %s to i64"):format(operand(w, id, 1, "double"))
+        case "NativeFloatFromBits" -> ("bitcast i64 %s to double"):format(operand(w, id, 1, "i64"))
+        case "NativeIntToFloat" -> (
+            "%s i64 %s to double"
+        ):format(kindOf(w, id, 1) == "uint64" and "uitofp" or "sitofp", operand(w, id, 1, "i64"))
+        case "NativeFloatToInt" -> intrinsic(
+            w,
+            kind == "uint64" and "llvm.fptoui.sat.i64.f64" or "llvm.fptosi.sat.i64.f64",
+            "i64",
+            "double",
+            operand(w, id, 1, "double")
+        )
+        case "NativeFloor", "NativeCeil", "NativeSqrt" -> intrinsic(
+            w,
+            ROUNDING[name] as string,
+            "double",
+            "double",
+            operand(w, id, 1, "double")
+        )
+        case "PointerOffset" -> (
+            "getelementptr i8, ptr %s, i64 %s"
+        ):format(operand(w, id, 1, "ptr"), operand(w, id, 2, "i64"))
+        case "NativeLoad" -> load(w, kind, addressOf(w, id), flat.argument(g, id, 3) as integer)
+        case "NativeStore" -> do
+            local address = addressOf(w, id)
+            store(w, kindOf(w, id, 3), flat.argument(g, id, 3) as integer, address, flat.argument(g, id, 4) as integer)
+            yield nil
+        end
+        case "SlotLoad" -> load(
+            w,
+            kind,
+            past(w, operand(w, id, 1, "ptr"), tostring((flat.argument(g, id, 2) as integer) * WORD)),
+            WORD
+        )
+        case "SlotStore" -> do
+            local at = tostring((flat.argument(g, id, 3) as integer) * WORD)
+            local stored = flat.argument(g, id, 2) as integer
+            store(w, g.kinds[stored], stored, past(w, operand(w, id, 1, "ptr"), at), WORD)
+            yield nil
+        end
+        -- Another thread may write the word, and each poll reads it anew.
+        case "Poll" -> ("load atomic volatile i64, ptr %s monotonic, align %d"):format(addressOf(w, id), WORD)
+        case "RuntimeCall" -> call(w, id)
+        case "NativeVLoad", "NativeVStore", "NativeVSplat", "NativeVBinary", "NativeVPair", "NativeVReduceI" -> vector(
+            w,
+            id,
+            name,
+            result
+        )
+        else -> unsupported(name)
+    end
+end
+
+-- The constant or the other value's name that instruction `id` only gives another name
+-- to, or nil when it takes an instruction.
+local function alias(w: Writing, id: integer, name: string, result: integer): string?
+    if name == "NativeConstant" and w.g.kinds[result] ~= "voidptr" then
+        return ("%d"):format(flat.argument(w.g, id, 1) as integer)
+    elseif name == "NativeBoolean" then
+        return tostring(flat.argument(w.g, id, 1) == true)
+    elseif name == "NativeWordCast"
+        or name == "NativePointer"
+        or name == "NativeAddress"
+        or name == "ValueOf"
+        or name == "ValueBits"
+    then
+        return operand(w, id, 1, typeOf(w.g.kinds[result]))
+    end
+
+    return nil
+end
+
+local function write(w: Writing, id: integer): nil
+    local name, result = w.g.operations[id], w.g.results[id]
+    local known = alias(w, id, name, result)
+    if known ~= nil then
+        w.named[result] = known as string
+        return
+    end
+    local made: string?
+    local binary, shift = BINARY[name], SHIFTS[name]
+    if binary ~= nil then
+        local held = typeOf(w.g.kinds[result])
+        made = ("%s %s %s, %s"):format(binary as string, held, operand(w, id, 1, held), operand(w, id, 2, held))
+    elseif shift ~= nil then
+        local amount = give(w, ("and i64 %s, %d"):format(operand(w, id, 2, "i64"), WORD_BITS - 1))
+        made = ("%s i64 %s, %s"):format(shift as string, operand(w, id, 1, "i64"), amount)
+    elseif name == "NativeConstant" then
+        made = ("inttoptr i64 %d to ptr"):format(flat.argument(w.g, id, 1) as integer)
+    else
+        made = instruction(w, id, name, result)
+    end
+    if made == nil then
+        return
+    elseif result == 0 then
+        w.lines[#w.lines + 1] = made as string
+    else
+        w.named[result] = "%v" .. result
+        w.lines[#w.lines + 1] = "%v" .. result .. " = " .. (made as string)
+    end
+end
+
+-- By block, what each block that comes to it passes: its label, and a value for each
+-- parameter.
+local type Arrivals = {[integer]: {{
+    from: string,
+    passed: {string}
+}}}
+
+-- Ends block `at`, and notes in `arrivals` what each of its edges passes. LLVM tells
+-- the edges into a block apart by where they come from, so where both edges of a branch
+-- go to one block the second goes by a block of its own.
+local function leave(w: Writing, at: integer, arrivals: Arrivals): nil
+    local g = w.g
+    local name = g.terminators[at]
+    local lines = w.lines
+    if name == "fail" then
+        -- The caller tests for the failure and reads no result.
+        lines[#lines + 1] = g.result == "nil" and "ret void" or ("ret %s zeroinitializer"):format(typeOf(g.result))
+        return
+    elseif name == "return" then
+        if g.result == "nil" then
+            lines[#lines + 1] = "ret void"
+        else
+            local held = typeOf(g.result)
+            local given = read(w, g.arguments[g.terminatorStarts[at]] as integer, held)
+            lines[#lines + 1] = ("ret %s %s"):format(held, given)
+        end
+        return
+    elseif name ~= "jump" and name ~= "branch" then
+        unsupported("the exit " .. name)
+    end
+    local labels: {string} = {}
+    local split: string? = nil
+    for index = 1, g.edgeCounts[at] do
+        local edge = flat.edgeOf(g, at, index)
+        local target = g.targets[edge]
+        local values: {string} = {}
+        for place = 1, g.carriedCounts[edge] do
+            local wanted = typeOf(g.kinds[flat.parameterOf(g, target, place)])
+            values[place] = read(w, flat.carriedOf(g, edge, place), wanted)
+        end
+        local from = "%b" .. at
+        labels[index] = "%b" .. target
+        if index == 2 and labels[1] == labels[2] then
+            from = "%e" .. at
+            labels[2] = from
+            split = ("e%d:\n  br label %%b%d"):format(at, target)
+        end
+        local arriving = arrivals[target] or {}
+        arrivals[target] = arriving
+        arriving[#arriving + 1] = {from = from, passed = values}
+    end
+    if name == "jump" then
+        lines[#lines + 1] = "br label " .. labels[1]
+    else
+        local condition = read(w, g.arguments[g.terminatorStarts[at]] as integer, "i1")
+        lines[#lines + 1] = ("br i1 %s, label %s, label %s"):format(condition, labels[1], labels[2])
+    end
+    if split ~= nil then
+        lines[#lines + 1] = split as string
+    end
+end
+
+-- The blocks something reaches, each after one that goes to it, and by block how many
+-- edges of those come to it. A block that one edge comes to is after where that is
+-- from.
+local function reachable(g: Graph): ({integer}, {[integer]: integer})
+    local arriving: {[integer]: integer} = {[1] = 0}
+    local finished: {integer} = {}
+    -- The way to the block being looked at, and which edge of each is next.
+    local way: {integer} = {1}
+    local nexts: {integer} = {1}
+    while #way > 0 do
+        local depth = #way
+        local at, index = way[depth], nexts[depth]
+        if index > g.edgeCounts[at] then
+            finished[#finished + 1] = at
+            way[depth], nexts[depth] = nil, nil
+        else
+            nexts[depth] = index + 1
+            local target = g.targets[flat.edgeOf(g, at, index)]
+            local seen = arriving[target]
+            arriving[target] = (seen or 0) + 1
+            if seen == nil then
+                way[depth + 1], nexts[depth + 1] = target, 1
+            end
+        end
+    end
+    local blocks: {integer} = {}
+    for index = #finished, 1, -1 do
+        blocks[#blocks + 1] = finished[index]
+    end
+
+    return blocks, arriving
+end
+
+--- Adds the verified flat graph `g`, which is not changed, to a file as the function
+--- `symbol`, called as C calls one.
+--- @raises string when `g` holds an operation or an exit that has no form here
+export function add(options: Options, g: Graph, symbol: string): nil
+    local w: Writing = {g = g, options = options, lines = {}, named = {}, last = 0}
+    -- An instruction's result has its name once it is written.
+    for id = 1, #g.kinds do
+        if g.definitions[id] == 0 then
+            w.named[id] = "%v" .. id
+        end
+    end
+    local parameters: {string} = {}
+    for id = 1, g.parameterCount do
+        parameters[id] = passed(g.kinds[id], false) .. " %v" .. id
+    end
+    local blocks, arriving = reachable(g)
+    local arrivals: Arrivals = {}
+    local bodies: {{string}} = {}
+    for index, at in ipairs(blocks) do
+        w.lines = {}
+        if arriving[at] == 1 then
+            -- What the one edge passes is what the parameters are.
+            local only = (arrivals[at] as {any})[1]
+            for place = 1, g.parameterCounts[at] do
+                w.named[flat.parameterOf(g, at, place)] = only.passed[place] as string
+            end
+        end
+        local id = g.heads[at]
+        while id ~= 0 do
+            write(w, id)
+            id = g.nexts[id]
+        end
+        leave(w, at, arrivals)
+        bodies[index] = w.lines
+    end
+    local result = g.result == "nil" and "void" or passed(g.result, true)
+    local text: {
+        string
+    } = {
+        (
+            "define %s%s %s(%s) nounwind {"
+        ):format(
+            options.linkage ~= nil and options.linkage .. " " or "",
+            result,
+            modules.nameOf(symbol),
+            table.concat(parameters, ", ")
+        )
+    }
+    for index, at in ipairs(blocks) do
+        text[#text + 1] = "b" .. at .. ":"
+        for place = 1, arriving[at] == 1 and 0 or g.parameterCounts[at] do
+            local id = flat.parameterOf(g, at, place)
+            local from: {string} = {}
+            for way, arrival in ipairs(arrivals[at] or {}) do
+                from[way] = ("[ %s, %s ]"):format(arrival.passed[place], arrival.from)
+            end
+            text[#text + 1] = ("  %%v%d = phi %s %s"):format(id, typeOf(g.kinds[id]), table.concat(from, ", "))
+        end
+        for _, line in ipairs(bodies[index]) do
+            text[#text + 1] = "  " .. line
+        end
+    end
+    text[#text + 1] = "}\n"
+    modules.define(options.module, symbol, table.concat(text, "\n"))
+end

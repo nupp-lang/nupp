@@ -1,45 +1,22 @@
 --[[
 One function's code, made ahead of time (specs/todo/compiler/native-code.md,
-"Ahead-of-time code"). Its types are the only facts, so it guesses nothing. It holds no
-address: the same bytes run wherever they are put (nupp.core.native.section).
+"Ahead-of-time code"). Its types are the only facts, so it guesses nothing. A lowering
+(nupp.core.lowering) writes the machine's part.
 ]]
 
 const compile = require("nupp.core.optimize.compile")
-const entries = require("nupp.core.optimize.entries")
 const flatverify = require("nupp.compiler.vm.graphflatverify")
 const lower = require("nupp.core.optimize.lower")
 const encoding = require("nupp.core.optimize.encoding")
 const phases = require("nupp.core.optimize.phases")
 const publish = require("nupp.core.optimize.publish")
 const source = require("nupp.core.optimize.source")
-const transport = require("nupp.core.transportbundle")
 local context = require("nupp.runtime.core.context")
-local graphstage = require("nupp.compiler.pe.graphstage")
+const {type Lowering, type Made, type Windows} = require("nupp.core.lowering")
 const {type Refusals} = require("nupp.core.optimize.compile")
 const {type Inlined, type Result} = require("nupp.core.optimize.construct")
 const {type Phases} = require("nupp.core.optimize.phases")
 const {type Called, type Kit} = require("nupp.core.optimize.publish")
-
---- A function of the runtime's that code calls, and whether it answers a boolean.
-export type Call = {
-    name: string,
-    boolean: boolean
-}
-
---- A function's code. It is plain data, so it can be kept from one build to the next.
-export type Compiled = {
-    --- How many instructions the function has, and by instruction from 1, how far into
-    --- the code it can be entered there.
-    instructions: integer,
-    entries: {[integer]: integer},
-
-    --- The way in and out, and what it goes to, which the backend puts in place
-    --- (nupp.compiler.backend.backend's `Code`) in `bytes` bytes.
-    prologue: string,
-    body: any,
-    bytes: integer,
-    calls: {Call}
-}
 
 const WORD_BYTES: integer = encoding.WORD_BYTES
 const INSTRUCTION_BYTES: integer = encoding.INSTRUCTION_BYTES
@@ -48,14 +25,17 @@ const BYTE_BITS: integer = 8
 --- The words of an instruction.
 export const WORDS: integer = INSTRUCTION_BYTES // WORD_BYTES
 
--- Where code is that holds no address: each address it is given is a distance from
--- the function's first instruction.
-const NOWHERE: integer = 0
-
 -- What a frame's windows are found by.
 const INTEGERS = "nupp.runtime.core.frames.Frame.integers"
 
 const FLOATS = "nupp.runtime.core.frames.Frame.floats"
+
+--- Where `kit`'s runtime has the addresses of a frame's windows.
+export function windowsOf(kit: Kit): Windows
+    local layout = publish.layoutOf(kit)
+
+    return {integers = layout(INTEGERS), floats = layout(FLOATS)}
+end
 
 -- What a FunctionInfo's `parameterClass` and `resultClass` are of the ENTER's second
 -- word.
@@ -128,8 +108,8 @@ export function calledOf(callee: Callee): Called
     }
 end
 
--- The code of the graph `built`, whose function's opcodes are `opcodes`.
-local function emit(kit: Kit, opcodes: {integer}, built: Result, spent: Phases): Compiled
+-- What `lowering` makes of the graph `built`, whose function's opcodes are `opcodes`.
+local function emit(kit: Kit, opcodes: {integer}, built: Result, lowering: Lowering, spent: Phases): Made
     local where: lower.Place = {
         opcodes = opcodes,
         dispatch = context.DISPATCH_TABLE,
@@ -143,53 +123,29 @@ local function emit(kit: Kit, opcodes: {integer}, built: Result, spent: Phases):
     started = phases.lap(spent, "lower", started)
     flatverify.verify(graph)
     phases.lap(spent, "verify", started)
-    local emitted: any = graphstage.emitFlat(
-        graph,
-        {machine = kit.machine, dispatch = context.DISPATCH_TABLE, check = true},
-        spent
-    )
-    local way = entries.of(kit.machine, NOWHERE, lower.entriesOf(where), emitted.frameBytes as integer, {
-        integers = where.layout(INTEGERS),
-        floats = where.layout(FLOATS)
-    })
-    -- As text the code is quick to send from one thread to another and to keep.
-    local bytes: string
-    if emitted.bytes ~= nil then
-        bytes = emitted.bytes as string
-    else
-        bytes = transport.wordBytes(emitted.words as {integer})
-    end
-    local names, booleans = publish.calledBy(emitted, graph)
-    local calls: {Call} = {}
-    for index, name in ipairs(names) do
-        calls[index] = {name = name, boolean = booleans[name] == true}
-    end
-    local offsets: {[integer]: integer} = {}
-    for byte, offset in pairs(way.offsets) do
-        offsets[byte // INSTRUCTION_BYTES + 1] = offset
-    end
 
-    return {
+    return lowering.lower({
+        graph = graph,
+        machine = kit.machine,
+        windows = windowsOf(kit),
         instructions = #opcodes,
-        entries = offsets,
-        prologue = way.bytes,
-        body = {machine = emitted.machine, bytes = bytes, calls = emitted.calls, frameBytes = emitted.frameBytes},
-        bytes = #bytes,
-        calls = calls
-    }
+        entries = lower.entriesOf(where),
+        spent = spent
+    })
 end
 
---- The code of function `id`, called `name`, whose bytecode is `words`: nil where
---- `refusals` then says why there is none. `called` has what its calls run, to build
---- into it.
+--- What `lowering` makes of function `id`, called `name`, whose bytecode is `words`:
+--- nil where `refusals` then says why there is none. `called` has what its calls run,
+--- to build into it.
 export function run(
     refusals: Refusals,
     kit: Kit,
     id: integer,
     name: string,
     words: {integer},
-    called: {[integer]: Called}
-): Compiled?
+    called: {[integer]: Called},
+    lowering: Lowering
+): Made?
     local ok, instructions, opcodes = pcall(source.read, #words // WORDS, function(index: integer): integer
         return words[index + 1]
     end)
@@ -198,7 +154,7 @@ export function run(
         return nil
     end
 
-    local made: Compiled? = nil
+    local made: Made? = nil
     publish.fitting(refusals, id, next(called) ~= nil, function(into: Refusals, inlines: boolean): nil
         made = compile.run(into, {
             id = id,
@@ -212,9 +168,9 @@ export function run(
                 return found ~= nil and publish.inlinedOf(found) or nil
             end or nil,
             emit = function(built: Result, _: any): any
-                return emit(kit, opcodes, built, into.phases)
+                return emit(kit, opcodes, built, lowering, into.phases)
             end
-        }) as Compiled?
+        }) as Made?
     end)
 
     return made

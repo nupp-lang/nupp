@@ -611,7 +611,7 @@ local function decorateFunction(
         end
     end
     if #returns > 0 then
-        body.rets = returns
+        body.rets ??= returns
         local source = "local function __foreign(): "
         local pieces = {}
         for _, node in ipairs(returns) do
@@ -625,7 +625,7 @@ local function decorateFunction(
         end
     end
     if #overloads > 0 then
-        body.foreignOverloads = overloads
+        body.foreignOverloads ??= overloads
     end
 end
 
@@ -776,7 +776,12 @@ local function decorateBlock(
             decorateNested(child, all, names, warnings, filename, line, dialect)
         end
     end
-    block.stats = semantic
+    -- Every statement is kept, so the list only grows.
+    local stats = block.stats or {}
+    for index, stat in ipairs(semantic) do
+        stats[index] = stat
+    end
+    block.stats ??= stats
 end
 
 decorateNested = function(

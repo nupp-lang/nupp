@@ -107,7 +107,14 @@ Suspension keeps those pages live without making them globally owned.
 | Region | One revision's private syntax data | Last claim on that region |
 | Unique allocation | Escaping record with one owner | Move onward or drop |
 | Shared allocation | Independently retained object or region | Last strong release |
+| Lasting | Interned value the program never lets go of | Exit of the program |
 | Frozen | Image constant or immutable shared data | Image unload or last external claim |
+
+The compiler infers a lasting record type when every module that makes one
+always appends it to its own list that only grows. The compiler's interned
+types qualify today. That holds only until `ownership-revisions` in the
+[ownership plan](../../../todo/runtime/collector-and-barrier.md#tasks) gives
+them a bounded owner, so that memory stays flat across edits.
 
 A proven internal edge has no owner slot, count, publication hint, write
 log or destructor of its own. A field may still need a store for its value,

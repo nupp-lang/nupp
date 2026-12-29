@@ -23,6 +23,7 @@ const placement = require("nupp.compiler.placement")
 const slotassignment = require("nupp.compiler.vm.slotassignment")
 const typedentries = require("nupp.compiler.vm.typedentries")
 const typedrecords = require("nupp.compiler.vm.typedrecords")
+const unboxreasons = require("nupp.compiler.vm.unboxreasons")
 
 -- The registers of a class a function that takes or gives typed objects may use,
 -- which leaves the calls' windows and its loops' regions room.
@@ -46,6 +47,7 @@ export type Facts = {
     classes: {[integer]: string},
     wraps: {[integer]: boolean},
     expected: {[integer]: string},
+    reasons: {[integer]: integer},
     constructions: {[integer]: constructionsites.Construction},
     cleaners: {[integer]: integer},
     methods: {[integer]: integer},
@@ -62,7 +64,8 @@ export type Facts = {
 --- calls pass and the interface methods they call. `versions` is the version of a
 --- generic each of its calls runs, by contract, and `version` its own key when it is
 --- one (nupp.compiler.vm.genericversions). `captured` holds the values that may be
---- cells in another frame's storage, and `captures`, by id, what each function whose
+--- cells in another frame's storage, `reasons` says what each value unboxed is read for
+--- (nupp.compiler.vm.unboxreasons), and `captures`, by id, what each function whose
 --- closures may go in this one's does with its captures.
 export type Typing = {
     id: integer,
@@ -72,6 +75,7 @@ export type Typing = {
     classes: {[integer]: string},
     wraps: {[integer]: boolean},
     expected: {[integer]: string},
+    reasons: {[integer]: integer},
     entries: {[integer]: typedentries.Entry},
     constructions: {[integer]: constructionsites.Construction},
     read: typedrecords.Reader,
@@ -83,18 +87,22 @@ export type Typing = {
 }
 
 --- The registers of the values of `g` that `class` types, or nil when they
---- outgrow a class's window.
-export function registers(g: any, class: {[integer]: string}): Registers?
+--- outgrow a class's window. `entry` is the function's typed entry, when it has one.
+export function registers(g: any, class: {[integer]: string}, entry: typedentries.Entry?): Registers?
     local out = Registers(ints = {}, floats = {}, intCount = 0, floatCount = 0)
     -- A typed parameter, live in every block, keeps a register of its own, in
     -- the order typed calls pass them; every other typed value shares its
     -- class's registers with the values not live beside it, as value slots
-    -- are shared.
-    for value = 1, g.nparams as integer do
-        if class[value] == "i" then
-            out.ints[value], out.intCount = out.intCount, out.intCount + 1
-        elseif class[value] == "f" then
-            out.floats[value], out.floatCount = out.floatCount, out.floatCount + 1
+    -- are shared. One only the body types comes after them.
+    for _, passed in ipairs({true, false}) do
+        for value = 1, g.nparams as integer do
+            if (entry == nil or entry.params[value] == class[value]) ~= passed then
+                continue
+            elseif class[value] == "i" then
+                out.ints[value], out.intCount = out.intCount, out.intCount + 1
+            elseif class[value] == "f" then
+                out.floats[value], out.floatCount = out.floatCount, out.floatCount + 1
+            end
         end
     end
     for _, name in ipairs({"i", "f"}) do
@@ -142,10 +150,21 @@ export function calleeOf(view: any, owners: {any}, term: any): any
     return owners[(contract.target as integer) + 1]
 end
 
+-- The typed entry checked `owner`, whose signature is `signature`, has by its
+-- declaration.
+local function entryBy(owner: any, signature: any): typedentries.Entry?
+    local params: {string} = {}
+    for index, kind in ipairs(owner.paramKinds or {}) do
+        params[index] = coretyping.kindClass(kind) or "v"
+    end
+
+    return typedentries.declared(signature, params, coretyping.kindClass(owner.resultKind) or "v")
+end
+
 --- The facts of `g`, the graph of checked `owner`, whose signature is `signature`.
 --- `callee(term)` is the checked owner of the function invoke `term` calls,
 --- when it is known, and `idOf` the id the graph uses for the function with a program
---- owner id, or nil for one it can't name. The entry is what its own body allows:
+--- owner id, or nil for one it can't name. The entry is what its declaration gives it:
 --- `place` decides which objects it takes and gives. `bound` gives the kinds of the
 --- type parameters of a generic's version, by name, and `generic` is that generic's
 --- checked owner, where `owner` is the version.
@@ -166,19 +185,23 @@ export function facts(
     for value in pairs(checkedkinds.wrapsOf(g)) do
         wraps[value] = true
     end
-    local used = registers(g, classes)
-    if used == nil then
-        classes = {}
-    end
-    local constructions: {[integer]: constructionsites.Construction} = {}
-    for value, made in pairs(constructionsites.of(g)) do
-        constructions[value] = kept(made)
-    end
     -- What names a closure that takes its captures holds the table its factory made
     -- around it (nupp.compiler.vm.ownedclosures), which no typed call can enter, and
     -- the factory calls the closure itself as today's calls do.
     local body = owner.body
     local wrapped = body ~= nil and #(body.takenCaptures or {}) > 0
+    local entry: typedentries.Entry? = not wrapped and entryBy(owner, signature) or nil
+    local used = registers(g, classes, entry)
+    if used == nil then
+        classes = {}
+    end
+    if entry ~= nil and not typedentries.enters(g, entry, classes) then
+        entry = nil
+    end
+    local constructions: {[integer]: constructionsites.Construction} = {}
+    for value, made in pairs(constructionsites.of(g)) do
+        constructions[value] = kept(made)
+    end
     local cleaners: {[integer]: integer} = {}
     for value, cleaner in pairs(constructionsites.cleanupsOf(g)) do
         local id = idOf(cleaner)
@@ -191,13 +214,21 @@ export function facts(
         classes = classes,
         wraps = wraps,
         expected = typed.expected,
+        reasons = (next(classes) ~= nil or next(typed.expected) ~= nil) and unboxreasons.of(
+            g,
+            function(term: any): {string}?
+                local called = callee(term)
+
+                return called ~= nil and called.paramKinds or nil
+            end
+        ) or {},
         constructions = constructions,
         cleaners = cleaners,
         methods = interfacecalls.of(g),
         fits = used ~= nil and used.intCount <= OBJECT_REGISTERS and used.floatCount <= OBJECT_REGISTERS,
         makes = owner.kind == "function",
         captures = frameclosures.captures(g, slotassignment.IMMEDIATE_OPERANDS, typedrecords.aliasesOf),
-        entry = not wrapped and typedentries.entryOf(g, signature, classes) or nil,
+        entry = entry,
         callees = {}
     }
 end
@@ -245,6 +276,7 @@ export function typing(
         classes = known.classes,
         wraps = known.wraps,
         expected = known.expected,
+        reasons = known.reasons,
         entries = entries,
         constructions = typedrecords.madeAt(read, known.constructions),
         read = read,
@@ -363,23 +395,7 @@ end
 
 --- The entry the declaration of checked `owner` gives it, as `typedentries.text` writes
 --- it, when its signature is `signature`: what another module's typed calls take it to
---- have, unless its module publishes otherwise. One that takes any number of arguments
---- has none, as in `typedentries.entryOf`.
+--- have, unless its module publishes otherwise.
 export function declared(owner: any, signature: any): string
-    if signature.variadic then
-        return ""
-    end
-    local kinds: {string} = signature.params
-    local params: {string} = {}
-    for index, kind in ipairs(owner.paramKinds) do
-        params[index] = coretyping.kindClass(kind) or "v"
-        if params[index] == "v" and kinds[index] ~= "value" then
-            return ""
-        end
-    end
-    if #params ~= #kinds then
-        return ""
-    end
-
-    return typedentries.text({params = params, result = coretyping.kindClass(owner.resultKind) or "v"})
+    return typedentries.text(entryBy(owner, signature))
 end

@@ -599,16 +599,7 @@ jobs:
         run: test "$(sh scripts/stage0-runtime --host)" = x86_64-unknown-linux-gnu
 
       - name: Run the x86-64 encoder and graph differentials
-        run: |
-          ./bin/nupp test pegraphemittest --fresh
-          ./bin/nupp test --jobs=1 --fresh \
-            --case=pegraphstagetest/test_x64_encoding \
-            --case=pegraphstagetest/test_x64_scalar_abi \
-            --case=pegraphstagetest/test_x64_relocation \
-            --case=pegraphstagetest/test_x64_arena_return \
-            --case=pegraphstagetest/test_the_emitted_interpreter_agrees_with_the_shipped_handlers \
-            --case=pegraphstagetest/aFunctionCanExitAtEveryInstructionBoundary \
-            --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice
+        run: ./bin/nupp test pegraphemittest --fresh
 
   # Every other suite runs on arm64 only. These two build whole projects with
   # the x86-64 compiler, as a user on that host would.

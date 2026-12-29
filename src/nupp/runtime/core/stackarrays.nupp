@@ -1,0 +1,138 @@
+--[[
+Arrays on a task's data stack and in a frame's own value slots, for the handlers of
+`nupp.runtime.typed.handlers.stackarray`. A read answers `guestindex.FAILED` once the
+frame has recorded a failure.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const dataarrays = require("nupp.runtime.core.dataarrayaccess")
+const framearrays = require("nupp.runtime.core.framearrayaccess")
+const guestindex = require("nupp.runtime.core.guestindex")
+const guestmeta = require("nupp.runtime.core.guestmeta")
+const guestscope = require("nupp.runtime.core.guestscope")
+const tables = require("nupp.runtime.core.coretables")
+const ops = require("nupp.runtime.core.guestops")
+
+const BYTE: uint64 = 255ULL
+const BYTE_BITS: uint64 = 8ULL
+const WORD: uint64 = 8ULL
+
+-- The address of value slot `index` of `frame`.
+local function slotAt(frame: voidptr, index: uint64): voidptr
+    return native.offset(
+        native.loadPointer(frame, native.fieldOffset<frames.Frame>("values")),
+        native.index(index * WORD)
+    )
+end
+
+--- A new array of `length` elements, on the data stack, or a table where the stack has
+--- no room or the code is a loaded chunk's own, or a body it replaced one with: a chunk
+--- is untrusted (nupp.runtime.core.chunkadmission).
+export function create(ctx: voidptr, frame: voidptr, length: uint64): uint64
+    local array: uint64 = 0ULL
+    if native.load64(
+        frame,
+        native.fieldOffset<frames.Frame>("functionId")
+    ) < catalog.initialOwners(native.loadPointer(ctx, context.CATALOG)) then
+        array = dataarrays.reserve(native.pointer(ops.state(ctx)), length)
+    end
+    if array == 0ULL then
+        array = values.TAG_OBJ | guestscope.newTable(ctx)
+    end
+
+    return array
+end
+
+--- Sets element `position` of `array` to `item`; false once the frame has recorded why
+--- not.
+export function put(ctx: voidptr, frame: voidptr, pc: voidptr, array: uint64, position: uint64, item: uint64): boolean
+    local at = dataarrays.element(native.pointer(ops.state(ctx)), array, position)
+    if at ~= 0ULL then
+        -- The values stack is a root marking rescans: no barrier.
+        native.store64(native.pointer(at), 0, item)
+
+        return true
+    end
+    local header = guestmeta.tableof(array)
+    if header == 0ULL then
+        ops.fail(ctx, frame, pc, ops.INVALID)
+
+        return false
+    end
+    -- A fresh table without a metatable: only memory can refuse.
+    if guestmeta.tableSet(ctx, header, values.TAG_INTEGER | position, item) ~= tables.OK then
+        ops.fail(ctx, frame, pc, ops.RESOURCE)
+
+        return false
+    end
+
+    return true
+end
+
+--- The element `key` names of `array`, nil past its end. `form`
+--- holds its length in its low byte, and in the next whether this is the last read.
+export function get(ctx: voidptr, frame: voidptr, pc: voidptr, array: uint64, key: uint64, form: uint64): uint64
+    local s = native.pointer(ops.state(ctx))
+    local stacked = dataarrays.element(s, array, 1ULL) ~= 0ULL
+    local header = guestmeta.tableof(array)
+    if not stacked and header == 0ULL then
+        ops.fail(ctx, frame, pc, ops.INVALID)
+
+        return guestindex.FAILED
+    end
+    local index = framearrays.position(key)
+    local result = values.NIL
+    if index > 0ULL and index <= form & BYTE then
+        local at = dataarrays.element(s, array, index)
+        if at ~= 0ULL then
+            result = native.load64(native.pointer(at), 0)
+        elseif not stacked then
+            result = tables.get(header, values.TAG_INTEGER | index)
+        end
+    end
+    if form >> BYTE_BITS & BYTE ~= 0ULL then
+        -- Nothing reads the array after its last read.
+        dataarrays.pop(s, array)
+    end
+
+    return result
+end
+
+--- The element value slot `keySlot` names of the value slots from `first`,
+--- for value slot `into`, nil past their end. `form` is as `get` takes it.
+export function slot(
+    ctx: voidptr,
+    frame: voidptr,
+    pc: voidptr,
+    into: uint64,
+    keySlot: uint64,
+    first: uint64,
+    form: uint64
+): uint64
+    local length = form & BYTE
+    local clear = form >> BYTE_BITS & BYTE
+    local window = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+    if not framearrays.fits(window, first, length, into, keySlot, clear) then
+        ops.fail(ctx, frame, pc, ops.INVALID)
+
+        return guestindex.FAILED
+    end
+    local index = framearrays.position(native.load64(slotAt(frame, keySlot), 0))
+    local result = values.NIL
+    if index > 0ULL and index <= length then
+        result = native.load64(slotAt(frame, first + index - 1ULL), 0)
+    end
+    if clear ~= 0ULL then
+        local at = first
+        while at < first + length do
+            native.store64(slotAt(frame, at), 0, values.NIL)
+            at = at + 1ULL
+        end
+    end
+
+    return result
+end

@@ -628,9 +628,9 @@ local function select(jobs, name, why, reasons)
     end
 end
 
--- The Linux x64 backend runs these suites independently of the ARM matrix.
--- Only a complete suite-only selection can prove that none of them changed.
-local backendSuites = {pegraphemittest = true, pegraphstagetest = true, pesafepointtest = true,}
+-- The Linux x64 backend runs this suite independently of the ARM matrix.
+-- Only a complete suite-only selection can prove that it didn't change.
+local backendSuites = {pegraphemittest = true}
 
 local function needsBackend(paths, suites)
     if not suites or suites == "" then

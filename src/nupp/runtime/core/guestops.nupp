@@ -343,6 +343,52 @@ export function closureTarget(ctx: voidptr, frame: voidptr, pc: voidptr, target:
     return 1ULL
 end
 
+--- A closure of function `target` over the `captures` values after slot `base`, or zero
+--- for one the frame can't make, whose failure it records.
+export function collectedClosure(
+    ctx: voidptr,
+    frame: voidptr,
+    pc: voidptr,
+    base: uint64,
+    captures: uint64,
+    target: uint64
+): uint64
+    local count = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+    if heapClosures(ctx) ~= 1ULL then
+        local handle: uint64 = 0ULL
+        if base < count and captures == 0ULL then
+            handle = closure(ctx, frame, pc, target)
+        else
+            fail(ctx, frame, pc, INVALID)
+            return 0ULL
+        end
+        if handle == 0ULL then
+            fail(ctx, frame, pc, RESOURCE)
+        end
+
+        return handle
+    end
+    if base + captures >= count or closureTarget(ctx, frame, pc, target) == 0ULL then
+        fail(ctx, frame, pc, INVALID)
+        return 0ULL
+    elseif captures == 0ULL then
+        return guestscope.capturelessClosure(ctx, target)
+    end
+    -- Slot 0 holds the target as an integer immediate; captures follow.
+    local header = guestscope.allocate(ctx, heap.KIND_CLOSURE, captures + 1ULL)
+    local body = native.pointer(native.load64(native.pointer(header), native.fieldOffset<heap.Header>("auxPtr")))
+    local window = native.loadPointer(frame, native.fieldOffset<frames.Frame>("values"))
+    native.store64(body, 0, values.TAG_INTEGER | target)
+    local i: uint64 = 1ULL
+    while i <= captures do
+        native.store64(body, native.index(i * 8ULL), native.load64(window, native.index((base + i) * 8ULL)))
+        i = i + 1ULL
+    end
+    guestscope.initialized(ctx, header)
+
+    return values.TAG_OBJ | header
+end
+
 -- The target of a heap closure value plus one, or zero for anything else.
 export function heapTarget(callee: uint64): uint64
     if callee & values.TAG_MASK ~= values.TAG_OBJ then
@@ -976,6 +1022,39 @@ export function refuseResult(ctx: voidptr, frame: voidptr, pc: voidptr, value: u
     )
     local kind = native.load64(signature, native.fieldOffset<catalog.Signature>("resultKind"))
     guestscope.raise(ctx, texts.checkedResult(ctx, texts.kindText(kind), value), 1ULL)
+    fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+end
+
+-- What `UNBOX` says took the number it did not find, as the compiler writes it
+-- (nupp.compiler.vm.unboxreasons). Any other reason is arithmetic, which is also what
+-- code compiled before it said so has.
+const UNBOXED_COMPARED: uint64 = 1ULL
+const UNBOXED_COMPARED_WITH: uint64 = 2ULL
+const UNBOXED_BITWISE: uint64 = 3ULL
+const UNBOXED_RESULT: uint64 = 4ULL
+const UNBOXED_ARGUMENT: uint64 = 16ULL
+
+-- An unboxing at `pc` of `value`, which is no number: the error of what `reason` says
+-- reads it.
+export function refuseNumber(ctx: voidptr, frame: voidptr, pc: voidptr, reason: uint64, value: uint64): nil
+    if reason == UNBOXED_RESULT then
+        refuseResult(ctx, frame, pc, value)
+        return
+    elseif reason > UNBOXED_ARGUMENT then
+        guestscope.raise(
+            ctx,
+            texts.checkedArgument(ctx, reason - UNBOXED_ARGUMENT, librarytexts.TEXT_NUMBER, 0ULL, value),
+            1ULL
+        )
+    elseif reason == UNBOXED_COMPARED then
+        guesterrors.fault(ctx, guestscope.FAULT_COMPARE, value, values.ONE_BITS)
+    elseif reason == UNBOXED_COMPARED_WITH then
+        guesterrors.fault(ctx, guestscope.FAULT_COMPARE, values.ONE_BITS, value)
+    elseif reason == UNBOXED_BITWISE then
+        guesterrors.fault(ctx, guestscope.FAULT_BITWISE, value, value)
+    else
+        guesterrors.fault(ctx, guestscope.FAULT_ARITH, value, value)
+    end
     fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
 end
 
