@@ -81,10 +81,12 @@ local function testsOf(g: any): {[integer]: Test}
             if op == "Eq" then
                 local args = block.args[at]
                 for side = 1, 2 do
-                    local value, text = asked[args[side]], constants[args[3 - side]]
-                    local kinds = value ~= nil and text ~= nil and answers[args[side]][text] or nil
-                    if kinds ~= nil then
-                        tests[block.dst[at]] = {value = value as integer, kinds = kinds as integer}
+                    local texts, text = answers[args[side]], constants[args[3 - side]]
+                    if texts ~= nil and text ~= nil then
+                        local kinds = texts[text]
+                        if kinds ~= nil then
+                            tests[block.dst[at]] = {value = asked[args[side]] as integer, kinds = kinds}
+                        end
                     end
                 end
             end
@@ -166,7 +168,11 @@ local function prove(g: any): {[integer]: {[integer]: string}}
             end
             for at, param in ipairs(params) do
                 local may = at > offset and carried(args[at - offset]) or ANYTHING
-                first[param] = may ~= ANYTHING and may or nil
+                if may ~= ANYTHING then
+                    first[param] = may
+                else
+                    first[param] = nil
+                end
             end
             known[target] = first
 
@@ -181,7 +187,11 @@ local function prove(g: any): {[integer]: {[integer]: string}}
         for each, now in pairs(held as {[integer]: integer}) do
             local both = now | carried(given[each] or each)
             if both ~= now then
-                (held as {[integer]: integer})[each] = both ~= ANYTHING and both or nil
+                if both ~= ANYTHING then
+                    (held as {[integer]: integer})[each] = both
+                else
+                    (held as {[integer]: integer})[each] = nil
+                end
                 changed = true
             end
         end
@@ -471,10 +481,10 @@ export function missed(g: any, proved: {[integer]: {[integer]: string}}, known: 
     -- given. And each block that passes on or copies a value, with the one before it
     -- for the same value. Both share their numbers.
     local passed: {[integer]: integer} = {}
-    local passedBefore: {[integer]: integer} = {}
+    local passedBefore: {[integer]: integer?} = {}
     local lastPassed: {[integer]: integer} = {}
     local readIn: {integer} = {}
-    local readBefore: {[integer]: integer} = {}
+    local readBefore: {[integer]: integer?} = {}
     local lastRead: {[integer]: integer} = {}
 
     local function read(value: integer, index: integer): integer

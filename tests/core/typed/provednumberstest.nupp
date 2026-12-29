@@ -387,6 +387,11 @@ local function drawn(seed: integer): (any, {[integer]: boolean})
                 put("Eq", asked, put("K", pick(6)))
             end
         end
+        -- Many blocks end by asking what kind of number a value is.
+        if top > 0 and pick(3) ~= 0 then
+            local asked = put("LibCall", corelibrary.id("MATH_TYPE"), some())
+            put("Eq", asked, put("K", pick(2) * FLOAT))
+        end
         blocks[index] = block(index, params, operations, nil)
     end
     for index, each in ipairs(blocks) do
