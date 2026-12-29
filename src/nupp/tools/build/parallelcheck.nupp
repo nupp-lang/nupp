@@ -681,6 +681,11 @@ export function run(input: any): (any?, string?)
                 0
             )
         end
+        -- The key of a type function's result names all it depends on, so it holds
+        -- whatever becomes of the check it was worked out in.
+        if answer.typeFunctions ~= nil then
+            envMod.keepTypeFunctions(inc.env, answer.typeFunctions)
+        end
 
         return answer
     end

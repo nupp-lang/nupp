@@ -1415,6 +1415,59 @@ function M.aWorkerChecksAgainWhatItCheckedBefore(): nil
     assert(os.remove(directory, true))
 end
 
+-- The names of the entries a check left in `path`, sorted. The file's head says where
+-- its index is (`nupp.compiler.project.entryfile`).
+local function entryNames(path: string): {string}
+    local text = assert(fs.readFile(path), "nothing was saved at " .. path) as string
+    local offset = assert(tonumber(text:sub(9, 24), 16)) as integer
+    local length = assert(tonumber(text:sub(25, 40), 16)) as integer
+    local slots: any = store.plain.decode(text:sub(offset + 1, offset + length))
+    local names: {string} = {}
+    for _, name in ipairs(slots[1].keys) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+
+    return names
+end
+
+-- Workers write no cache, so the coordinator saves the type function results they
+-- found.
+function M.typeFunctionResultsWorkersFindAreSaved(): nil
+    local directory = os.tmpname()
+    os.remove(directory)
+    write(directory .. "/nupp.lua", "return {include = {\"src\"}}\n")
+    write(
+        directory .. "/src/gen.nupp",
+        [[
+local M = {}
+@comptime function M.Maybe(T: type): type
+    return types.optional(T)
+end
+return M
+]]
+    )
+    const HELD = {"string", "number", "integer", "boolean"}
+    for index, held in ipairs(HELD) do
+        write(
+            directory .. "/src/use" .. index .. ".nupp",
+            "local gen = require(\"gen\")\nlocal held: gen.Maybe(" .. held .. ") = nil\nreturn held\n"
+        )
+    end
+    const SAVED = directory .. "/build/cache/type-functions.buf"
+    local serialCode, serialReport = coldCheck(directory, {NUPP_CHECK_JOBS = "1"})
+    testAssert.eq(serialCode, 0, "serial fixture: " .. json.encode(serialReport.diagnostics))
+    local serial = entryNames(SAVED)
+    testAssert.eq(#serial, #HELD, "a result for each type")
+    assert(os.remove(SAVED))
+    local code, report = coldCheck(directory, {NUPP_CHECK_JOBS = "2"})
+    testAssert.eq(code, 0, "exit status: " .. json.encode(report.diagnostics))
+    testAssert.eq(report.timing.parallel.mode, "parallel", "still parallel: " .. json.encode(report.timing.parallel))
+    testAssert.eq(stable(entryNames(SAVED)), stable(serial), "the results saved")
+
+    assert(os.remove(directory, true))
+end
+
 -- `"parts." .. name` names no module, and `parts.` is not another name for `parts`.
 function M.aNameWorkedOutAtRunTimeIsNoDependency(): nil
     local directory = tempProject(false)
