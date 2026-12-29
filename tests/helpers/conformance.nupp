@@ -303,6 +303,8 @@ end)()
 
 -- The program after the carrier that calls it with one.
 const CALL_BODY = "return body(1)\n"
+-- The one that only answers with it, since `load` runs a chunk's own instructions.
+const GIVE_BODY = "return body\n"
 
 -- Where a loaded chunk keeps its functions (nupp.runtime.core.guestcatalog):
 -- after a header of three words, the descriptor's words and each function
@@ -618,14 +620,14 @@ end
 --- Whether `load` admits `code`, instructions already encoded, as the body of the
 --- typed function `runCode` writes over, whose claims are `claims`
 --- (nupp.core.bytecode.ownershipplan), or which has none. The rest of the function
---- repeats its last instruction. Nothing is run.
+--- repeats its last instruction, and it is never called.
 ---
 --- @raises string when the code does not fit the carrier
 export function loads(code: string, claims: string?, lands: boolean?): boolean
     if recorded ~= nil then
         error("recorded without running", 0)
     end
-    local chunk = claims ~= nil and claimable(CALL_BODY, "objects") or carrier(CALL_BODY, "objects")
+    local chunk = claims ~= nil and claimable(GIVE_BODY, "objects") or carrier(GIVE_BODY, "objects")
     local shape = bodyOf(chunk)
     local size = shape.instructions * INSTRUCTION
     if #code > size then

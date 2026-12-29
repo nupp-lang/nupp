@@ -1,7 +1,8 @@
 --[[
 The claims a loaded chunk comes with (nupp.runtime.core.ownershipadmission): `load`
 refuses the code or the claims nupp.core.bytecode.ownershipplan's own check does, and
-admits the rest. Nothing is run. Each refused case is an accepted one with one change.
+admits the rest. None of the code is run. Each refused case is an accepted one with one
+change.
 ]]
 local loader: any = require
 local test = require("assert")
@@ -14,6 +15,8 @@ local plans: any = loader("nupp.core.bytecode.ownershipplan")
 local M = {}
 
 const INSTRUCTION = 16
+-- How many arguments the carrier's function takes.
+const ARGUMENTS = 1
 
 local type Run = {
     pc: integer,
@@ -49,7 +52,8 @@ local function encoded(body: {{any}}): string
 end
 
 -- The function of `code` with claims that say it drops `runs`, and its slots, which the
--- carrier decides. The rest of the carrier repeats the last instruction.
+-- carrier decides. Its caller lends it one argument, in slot 1. The rest of the carrier
+-- repeats the last instruction.
 local function functionOf(code: string, runs: {Run}, lands: boolean?, frees: boolean?): any
     local shape = conformance.bodyShape(nil, "objects")
     local filled = code .. code:sub(-INSTRUCTION):rep(shape.instructions - #code // INSTRUCTION)
@@ -57,7 +61,7 @@ local function functionOf(code: string, runs: {Run}, lands: boolean?, frees: boo
     return {
         code = filled,
         entry = 0,
-        parameters = 0,
+        parameters = ARGUMENTS,
         lands = lands == true,
         claims = {slots = shape.values, taken = {}, results = {}, frees = frees ~= false, runs = runs}
     }
@@ -96,10 +100,11 @@ end
 function M.aClaimIsGivenUpOnce(): nil
     needsTypedRuntime()
     local made: {any} = {"BOX.I", 2, 0}
+    local plain: {any} = {"NOT.V", 4, 1}
     accepted("returned", {made, {"NOT.V", 3, 2}, {"Ret", 2}}, {})
-    refused("left behind", {made, {"Ret", 1}}, {})
+    refused("left behind", {made, plain, {"Ret", 4}}, {})
     refused("overwritten", {made, {"BOX.I", 2, 1}, {"Ret", 2}}, {{pc = 2, slots = {2}}, {pc = 3, slots = {}}})
-    accepted("moved", {made, {"SETIDX.V", 1, 1, 2}, {"Ret", 1}}, {})
+    accepted("moved", {made, {"SETIDX.V", 1, 1, 2}, plain, {"Ret", 4}}, {})
     refused("used after it moved", {made, {"SETIDX.V", 1, 1, 2}, {"Ret", 2}}, {})
 end
 
@@ -107,9 +112,10 @@ function M.aBorrowEndsWithItsOwner(): nil
     needsTypedRuntime()
     local made: {any} = {"BOX.I", 2, 0}
     local borrowed: {any} = {"MOV.V", 3, 2}
-    accepted("read before", {made, borrowed, {"NOT.V", 4, 3}, {"SETIDX.V", 1, 1, 2}, {"Ret", 1}}, {})
-    refused("read after", {made, borrowed, {"SETIDX.V", 1, 1, 2}, {"NOT.V", 4, 3}, {"Ret", 1}}, {})
+    accepted("read before", {made, borrowed, {"NOT.V", 4, 3}, {"SETIDX.V", 1, 1, 2}, {"Ret", 4}}, {})
+    refused("read after", {made, borrowed, {"SETIDX.V", 1, 1, 2}, {"NOT.V", 4, 3}, {"Ret", 4}}, {})
     refused("returned as a claim", {made, borrowed, {"Ret", 3}}, {})
+    refused("an argument returned", {{"Ret", 1}}, {})
 end
 
 function M.aFailureDropsWhatItHolds(): nil
@@ -139,7 +145,7 @@ function M.changedClaimsAreHeldToo(): nil
             local same = false
             if read ~= nil and read.slots == fn.claims.slots and #read.taken == 0 and #read.results == 0 then
                 same = plans.check(
-                    {code = fn.code, entry = 0, parameters = 0, lands = false, claims = read},
+                    {code = fn.code, entry = 0, parameters = ARGUMENTS, lands = false, claims = read},
                     CONTEXT
                 ) == nil
             end
