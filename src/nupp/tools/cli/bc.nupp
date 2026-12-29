@@ -19,6 +19,8 @@ local report = require("nupp.tools.cli.report")
 local listing = require("nupp.tools.bytecodelisting")
 local cliModule = require("io.cli")
 
+const STORAGE: {string} = {"frame", "region", "caller", "independent", "owner", "unknown"}
+
 local REPORT_SCHEMA = {
     type = "object",
     description = "The bytecode of one Nupp file, by function.",
@@ -39,6 +41,47 @@ local REPORT_SCHEMA = {
                     reason = {type = "string"},
                 },
                 required = {"function", "firstLine", "site", "reason"},
+            },
+        },
+        ownership = {
+            type = "array",
+            description = "Under --ownership, each value a function builds or a call gives it.",
+            items = {
+                type = "object",
+                properties = {
+                    ["function"] = {type = "string"},
+                    firstLine = {type = "integer", description = "The line the function starts on."},
+                    site = {type = "string", description = "FILE:LINE of the allocation or call."},
+                    kind = {type = "string", enum = {"allocation", "call"}},
+                    what = {type = "string"},
+                    storage = {type = "string", enum = STORAGE, description = "Where the value is."},
+                    owner = {type = "string", description = "Who ends its life."},
+                    destination = {
+                        type = "string",
+                        enum = STORAGE,
+                        description = "The storage a call gives its result, when it gives some."
+                    },
+                    allocates = {
+                        type = "string",
+                        enum = {"never", "sometimes", "always"},
+                        description = "Whether running it takes storage of its own."
+                    },
+                    missed = {type = "boolean", description = "Whether the proofs allow cheaper storage."},
+                    reason = {type = "string"},
+                    cause = {type = "string", description = "FILE:LINE of the use that refused cheaper storage."},
+                },
+                required = {
+                    "function",
+                    "firstLine",
+                    "site",
+                    "kind",
+                    "what",
+                    "storage",
+                    "owner",
+                    "allocates",
+                    "missed",
+                    "reason"
+                },
             },
         },
         functions = {
@@ -119,6 +162,75 @@ local function palette(source: string): listing.Palette
     }
 end
 
+-- The rows of `--fallbacks`, or nil and why there are none.
+local function fallbackRows(coreinspect: any, path: string, source: string): ({any}?, any)
+    local found, unread = coreinspect.fallbacks(".", path, source)
+    if found == nil then
+        return nil, unread
+    end
+    local rows: {any} = {}
+    for index, fallback in ipairs(found as {any}) do
+        rows[
+            index
+        ] = {
+            ["function"] = fallback.name,
+            firstLine = fallback.firstLine,
+            site = ("%s:%d"):format(path, fallback.line),
+            reason = fallback.reason
+        }
+    end
+
+    return rows, nil
+end
+
+local function fallbackLine(row: any): string
+    return ("%s: %s: %s"):format(row.site, row["function"], row.reason)
+end
+
+-- The rows of `--ownership`, or nil and why there are none.
+local function ownershipRows(coreinspect: any, path: string, source: string): ({any}?, any)
+    local found, unread = coreinspect.ownership(".", path, source)
+    if found == nil then
+        return nil, unread
+    end
+    local rows: {any} = {}
+    for index, entry in ipairs(found as {any}) do
+        rows[
+            index
+        ] = {
+            ["function"] = entry.name,
+            firstLine = entry.firstLine,
+            site = ("%s:%d"):format(path, entry.line),
+            kind = entry.kind,
+            what = entry.what,
+            storage = entry.storage,
+            owner = entry.owner,
+            destination = entry.destination,
+            allocates = entry.allocates,
+            missed = entry.missed,
+            reason = entry.reason,
+            cause = entry.cause and ("%s:%d"):format(path, entry.cause) or nil
+        }
+    end
+
+    return rows, nil
+end
+
+local function ownershipLine(row: any): string
+    local words = {
+        ("%s: %s: %s: storage: %s; owner: %s"):format(row.site, row["function"], row.what, row.storage, row.owner)
+    }
+    if row.allocates ~= "never" then
+        words[#words + 1] = row.allocates .. " allocates"
+    end
+    if row.missed then
+        words[#words + 1] = "cheaper storage would do"
+    end
+    words[#words + 1] = row.reason .. (row.cause and row.cause ~= row.site and " at " .. row.cause or "")
+
+    return table.concat(words, "; ")
+end
+
 local function run(options: any): integer
     local positional: {string} = {options.file}
     local paths: {string} = positional
@@ -151,34 +263,29 @@ local function run(options: any): integer
         return fail()
     end
     local coreinspect = require("nupp.compiler.vm.coreinspect")
-    if options.fallbacks then
-        local found, unread = coreinspect.fallbacks(".", path, source)
-        if found == nil then
-            return fail(report.TOOL_FAILED, unread and unread.message or "the file did not lower")
-        end
-        local rows: {any} = {}
-        for index, fallback in ipairs(found) do
-            local site = ("%s:%d"):format(path, fallback.line)
-            rows[
-                index
-            ] = {["function"] = fallback.name, firstLine = fallback.firstLine, site = site, reason = fallback.reason}
-            if not asJson then
-                io.write(("%s: %s: %s\n"):format(site, fallback.name, fallback.reason))
+    if options.fallbacks and options.ownership then
+        return usageError("--fallbacks and --ownership are different reports; choose one")
+    end
+    local rows: {any}? = nil
+    local unread: any = nil
+    if options.ownership then
+        rows, unread = ownershipRows(coreinspect, path, source)
+    elseif options.fallbacks then
+        rows, unread = fallbackRows(coreinspect, path, source)
+    end
+    if rows ~= nil then
+        if asJson then
+            local out: any = {ok = true, file = path, diagnostics = {}, functions = {}}
+            out[options.ownership and "ownership" or "fallbacks"] = rows
+            io.write(report.encode(out) .. "\n")
+        else
+            for _, row in ipairs(rows) do
+                io.write(options.ownership and ownershipLine(row) or fallbackLine(row), "\n")
             end
         end
-        if asJson then
-            io.write(
-                report.encode({
-                    ok = true,
-                    file = path,
-                    diagnostics = {},
-                    functions = {},
-                    fallbacks = rows
-                }) .. "\n"
-            )
-        end
-
         return 0
+    elseif options.fallbacks or options.ownership then
+        return fail(report.TOOL_FAILED, unread and unread.message or "the file did not lower")
     end
     local inspected, refused = coreinspect.inspect(".", path, source)
     if inspected == nil then
@@ -211,6 +318,7 @@ end
 ---     nupp bc src/main.nupp
 ---     nupp bc --json src/main.nupp
 ---     nupp bc --fallbacks src/main.nupp
+---     nupp bc --ownership src/main.nupp
 @cli("bc")
 @derive(cliModule.command)
 local record Bytecode
@@ -221,6 +329,10 @@ local record Bytecode
     --- List each allocation the typed interpreter's form leaves on the collected heap,
     --- and why, in place of the bytecode.
     fallbacks: boolean = false
+
+    --- List where each value a function builds or a call gives it is kept, who owns it
+    --- and why, in place of the bytecode.
+    ownership: boolean = false
 
     --- Columns the listing may use. Defaults to the terminal's width.
     @cli(value = "COLUMNS")

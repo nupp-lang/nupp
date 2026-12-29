@@ -66,10 +66,12 @@ export record Site
     definition: any?
 end
 
---- A class a site did not take, and why.
+--- A class a site did not take, and why. `at` is the use that refused it, where one
+--- did.
 export record Refusal
     class: string
     reason: string
+    at: any?
 end
 
 --- The class a site takes, the opcode that allocates there (nil for an
@@ -485,28 +487,29 @@ export const RULES: {[string]: Unboxing} = {
 }
 
 -- The class a value takes. `never` says why it needs no storage, `needs` why it
--- does, `stays` why it leaves its body, given whether a return is allowed.
-local function place(t: any, never: string?, needs: string, stays: function(returning: boolean): string?): Proof
+-- does, `stays` why it leaves its body and by which use, given whether a return is
+-- allowed.
+local function place(t: any, never: string?, needs: string, stays: function(returning: boolean): (string?, any)): Proof
     local refused: {Refusal} = {}
 
-    local function refuse(class: string, reason: string): nil
-        refused[#refused + 1] = Refusal(class = class, reason = reason)
+    local function refuse(class: string, reason: string, at: any?): nil
+        refused[#refused + 1] = Refusal(class = class, reason = reason, at = at)
     end
 
     if never ~= nil then
         return Proof(class = "unboxed", opcode = nil, reason = never, refused = refused)
     end
     refuse("unboxed", needs)
-    local leaves = stays(false)
+    local leaves, at = stays(false)
     if leaves == nil then
         return Proof(class = "frame", opcode = OPCODES.frame, reason = "it stays in its body", refused = refused)
     end
-    refuse("frame", leaves)
+    refuse("frame", leaves, at)
     refuse("region", "no region scope is named around it")
     if not affine(t) then
         refuse("owned", "it is not affine")
     else
-        local returned = stays(true)
+        local returned, use = stays(true)
         if returned == nil then
             return Proof(
                 class = "owned",
@@ -515,7 +518,7 @@ local function place(t: any, never: string?, needs: string, stays: function(retu
                 refused = refused
             )
         end
-        refuse("owned", returned)
+        refuse("owned", returned, use)
     end
     refuse("shared", "a site never allocates shared storage")
 
@@ -529,9 +532,9 @@ export function decide(queries: Queries, site: Site): Proof
 
     return place(t, unboxed(t) and "a struct is never allocated" or nil, "it is not a struct", |returning| -> do
         if definition == nil then
-            return restores(site.call) or "it is not bound by a local"
+            return restores(site.call) or "it is not bound by a local", site.call
         end
-        return restores(site.call) or escapes(queries, site.body, definition, returning)
+        return restores(site.call) or escapes(queries, site.body, definition, returning), site.call
     end)
 end
 
@@ -539,44 +542,51 @@ end
 -- when they stay in their body.
 const COLLECTED: {[string]: string} = {string = "a string built at run time is interned with the others"}
 
--- Nil when the value of `site` stays in its body, or why it does not.
+-- Nil when the value of `site` stays in its body, or why it does not and the use that
+-- says so.
 local function escaped(
     queries: Queries,
     found: allocationsites.Found,
     site: allocationsites.Site,
     returning: boolean
-): string?
+): (string?, any)
     if site.definition ~= nil then
         for _, use in ipairs(found.uses[site.definition] or {}) do
             local why = use.body ~= site.body and "a nested function names it"
                 or mention(queries, found.parents, use.node, site.kind, returning)
             if why then
-                return why
+                return why, use.node
             end
         end
 
-        return nil
+        return nil, nil
     elseif site.node.kind == "compoundAssign" then
-        return "it is assigned again"
+        return "it is assigned again", site.node
     elseif found.parents[site.node] == nil then
-        return "it is used as a value"
+        return "it is used as a value", site.node
     end
 
-    return mention(queries, found.parents, site.node, site.kind, returning)
+    return mention(queries, found.parents, site.node, site.kind, returning), site.node
 end
 
--- Nil when the value of `site` can go in frame storage, or why it can't.
+-- Nil when the value of `site` can go in frame storage, or why it can't and where.
 local function leaves(
     queries: Queries,
     found: allocationsites.Found,
     site: allocationsites.Site,
     returning: boolean
-): string?
-    return restores(site.node)
-        or escaped(queries, found, site, returning)
-        or COLLECTED[site.kind]
+): (string?, any)
+    local why, at = restores(site.node), site.node
+    if why == nil then
+        why, at = escaped(queries, found, site, returning)
+    end
+    if why ~= nil then
+        return why, at
+    end
+
+    return COLLECTED[site.kind]
         or site.kind == "closure" and affine(site.node.inferredType) and "it owns what it captures"
-        or nil
+        or nil, site.node
 end
 
 -- What each kind of allocation is called in a sentence.

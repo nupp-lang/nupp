@@ -409,7 +409,7 @@ graph TD
     - In-process tests carry the fact through a direct call, an import, recursion and a generic call, and refuse an unknown call, an interface method and a function value.
   - [x] `nogc-library-list` Hold the standard library to its list (R6)
     - A checked-in list names every public standard library function whose report is empty, and an in-process test fails when one gains a fallback or a listed name is missing.
-  - [ ] `ownership-report` Explain inferred storage and ownership (R4, R6)
+  - [x] `ownership-report` Explain inferred storage and ownership (R4, R6)
     - Direct, imported and unknown calls report storage, owner, result destination, reason and source. No annotation or manifest switch is needed.
     - Keep old reports readable and test missed elision separately from executed allocations, including conditional boxes and forwarded results.
 - [ ] `nogc-closures-and-strings` Place closures and strings (**PHASE**)
@@ -419,7 +419,7 @@ graph TD
   - [ ] `nogc-strings` Keep a built string in frame storage (R1)
     - A string in frame storage equals, hashes and sorts as an interned string with the same bytes, by an in-process test.
 - [ ] `ownership-summaries` Infer ownership across calls (R5) (**PHASE**)
-  - [ ] `ownership-effects` Solve field retention and result aliases
+  - [x] `ownership-effects` Solve field retention and result aliases
     - In-process tests distinguish borrowing a container, returning one field, returning a fresh record, replacing a receiver field and retaining an argument through a callback. Cover recursion, generics, imports, interfaces and unknown keys.
     - Changing only an imported body from read to retain invalidates its callers. An unchanged summary stops propagation. Reload refuses stale assumptions.
   - [ ] `ownership-graphs` Infer graph owners and independent readers
@@ -428,6 +428,7 @@ graph TD
 - [ ] `ownership-lowering` Emit and verify destruction (R7, R8) (**PHASE**)
   - [ ] `ownership-values` Lower aggregates with reference fields
     - In-process tests cover strings, arrays, optionals, functions, generics and records in structs. Copies have independent fields, shared payloads keep identity, and nested writes and interface calls preserve the language rules. Only C declarations promise C layout.
+    - Reload refuses an edit that breaks an ownership fact a running caller's code relied on, such as a fresh result, and accepts every other change to those facts.
   - [ ] `ownership-drops` Balance every control-flow edge
     - Verify moves, independent claims, replacement, self-assignment and initialized prefixes on early return, caught error, cancellation and unwind. A proven internal edge emits no retain, release, owner link or graph operation.
   - [ ] `ownership-image` Version the plan and verify loaded code

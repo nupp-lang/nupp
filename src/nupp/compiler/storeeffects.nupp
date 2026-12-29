@@ -20,6 +20,17 @@ const MAX_ROUNDS: integer = 16
 const ELSEWHERE: integer = 1 << MAX_PARAMS
 const ALL_RESULTS: integer = (1 << MAX_RESULTS) - 1
 
+--- What a function does with its parameters but for what the ones it calls do. The
+--- fields are as in `Places`.
+export type Apart = {
+    into: {[integer]: integer},
+    escapes: integer,
+    receives: integer,
+    held: integer,
+    returns: {[integer]: integer},
+    elsewhere: integer
+}
+
 --- Where a function stores its parameters. Masks hold parameter 1 in bit 0.
 export type Places = {
     --- Nothing is known, so every parameter may be anywhere.
@@ -41,7 +52,15 @@ export type Places = {
     returns: {[integer]: integer},
 
     --- The results that may be or hold a value no parameter reaches.
-    elsewhere: integer
+    elsewhere: integer,
+
+    --- For each parameter the function calls, or hands to one that does, the parameters
+    --- each argument may be, hold or lie inside.
+    lends: {[integer]: {[integer]: integer}}?,
+
+    --- The facts but for what those calls do, for a caller that knows the function it
+    --- passes.
+    apart: Apart?
 }
 
 local unknown: Places = {top = true, into = {}, escapes = -1, receives = -1, held = -1, returns = {}, elsewhere = -1}
@@ -65,6 +84,25 @@ export function of(summary: any): Places
     return summary and summary.stores or unknown
 end
 
+local function sameLoans(left: {[integer]: {[integer]: integer}}?, right: {[integer]: {[integer]: integer}}?): boolean
+    if left == nil or right == nil then
+        return left == right
+    end
+    for index = 1, MAX_PARAMS do
+        local one, other = left[index], right[index]
+        if (one == nil) ~= (other == nil) then
+            return false
+        end
+        for argument = 1, MAX_PARAMS do
+            if one ~= nil and other ~= nil and (one[argument] or 0) ~= (other[argument] or 0) then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
 local function sameMasks(left: {[integer]: integer}, right: {[integer]: integer}, limit: integer): boolean
     for index = 1, limit do
         if (left[index] or 0) ~= (right[index] or 0) then
@@ -75,15 +113,52 @@ local function sameMasks(left: {[integer]: integer}, right: {[integer]: integer}
     return true
 end
 
-export function same(left: Places, right: Places): boolean
-    return left == right
-        or left.top == right.top
-        and left.escapes == right.escapes
+local function samePlaces(left: Apart, right: Apart): boolean
+    return left.escapes == right.escapes
         and left.receives == right.receives
         and left.held == right.held
         and left.elsewhere == right.elsewhere
         and sameMasks(left.into, right.into, MAX_PARAMS)
         and sameMasks(left.returns, right.returns, MAX_RESULTS)
+end
+
+export function same(left: Places, right: Places): boolean
+    if left == right then
+        return true
+    end
+    local one, other = left.apart, right.apart
+    if (one == nil) ~= (other == nil) or one ~= nil and other ~= nil and not samePlaces(one, other) then
+        return false
+    end
+
+    return left.top == right.top and samePlaces(left, right) and sameLoans(left.lends, right.lends)
+end
+
+local function widens(before: {[integer]: integer}, after: {[integer]: integer}, limit: integer): boolean
+    for index = 1, limit do
+        if (after[index] or 0) & ~(before[index] or 0) ~= 0 then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- Whether a caller that kept an argument in its frame, trusting `previous`, may call a
+--- function with `replacement`: it keeps, returns or builds something around no more of
+--- its parameters (`nupp.compiler.placement`).
+export function preserves(previous: Places, replacement: Places): boolean
+    if previous.top then
+        return true
+    end
+
+    return not (
+        replacement.top
+        or replacement.escapes & ~previous.escapes ~= 0
+        or replacement.held & ~previous.held ~= 0
+        or widens(previous.into, replacement.into, MAX_PARAMS)
+        or widens(previous.returns, replacement.returns, MAX_RESULTS)
+    )
 end
 
 ----------------------------------------------------------------------------
@@ -111,9 +186,9 @@ local copied: {
     never = true
 }
 
--- Whether a value of this type is copied where it is stored, so it has no storage
--- of its own to follow. A program cannot tell a copied string from a shared one.
-local function isCopied(t: any): boolean
+--- Whether a value of this type is copied where it is stored, so it has no storage
+--- of its own to follow. A program cannot tell a copied string from a shared one.
+export function isCopied(t: any): boolean
     if not t then
         return false
     end
@@ -238,17 +313,129 @@ export function dispatches(call: any): boolean
     return callee and callee.kind == "dotIndex" and declaredKind(callee.obj) == "interface" or false
 end
 
+--- A call's arguments with a method's receiver first, or nil where the checker binds
+--- them in some other order.
+export function arguments(call: any): {any}?
+    local out: {any} = {}
+    if call.kind == "methodCall" then
+        out[1] = call.obj
+    end
+    local args = call.args
+    if not args or args.kind ~= "args" then
+        return nil
+    end
+    if args.table or args.str then
+        out[#out + 1] = args.table or args.str
+        return out
+    end
+    for _, value in ipairs(args.exprs or {}) do
+        if value.kind == "namedArg" or value.kind == "pluckArg" then
+            return nil
+        end
+        out[#out + 1] = value
+    end
+
+    return #out <= MAX_PARAMS and out or nil
+end
+
+-- Visits the parameters of `mask`.
+local function eachBit(mask: integer, visit: function(integer): nil): nil
+    for index = 1, MAX_PARAMS do
+        if mask & (1 << (index - 1)) ~= 0 then
+            visit(index)
+        end
+    end
+end
+
+-- Adds to `places` what function `given` does with the arguments it is lent, each of
+-- `loans` the parameters of `places` that argument may be.
+local function lend(places: Places, loans: {[integer]: integer}, given: Places): nil
+    for argument = 1, MAX_PARAMS do
+        local bit = 1 << (argument - 1)
+        local from = loans[argument] or 0
+        if given.escapes & bit ~= 0 then
+            places.escapes = places.escapes | from
+        end
+        if given.receives & bit ~= 0 then
+            places.receives = places.receives | from
+        end
+        if given.held & bit ~= 0 then
+            places.held = places.held | from
+        end
+        local holders: integer = 0
+        eachBit(given.into[argument] or 0, function(holder: integer): nil
+            holders = holders | (loans[holder] or 0)
+        end)
+        eachBit(from, function(value: integer): nil
+            local others = holders & ~(1 << (value - 1))
+            if others ~= 0 then
+                places.into[value] = (places.into[value] or 0) | others
+            end
+        end)
+    end
+end
+
+-- The facts of a call with `args` to a function that calls what it is passed: `places`,
+-- with what the functions passed really do in place of what they might. `functionOf`
+-- answers the function an argument is, and `forwards` whether the caller answers for an
+-- argument itself.
+local function applied(
+    places: Places,
+    args: {any}?,
+    functionOf: (function(any): any)?,
+    forwards: (function(any): boolean)?
+): Places
+    local lends, apart = places.lends, places.apart
+    if lends == nil or apart == nil or args == nil or functionOf == nil then
+        return places
+    end
+    local out: Places = {
+        top = false,
+        into = {},
+        escapes = apart.escapes,
+        receives = apart.receives,
+        held = apart.held,
+        returns = apart.returns,
+        elsewhere = apart.elsewhere
+    }
+    for index, mask in pairs(apart.into) do
+        out.into[index] = mask
+    end
+    for index = 1, MAX_PARAMS do
+        local loans = lends[index]
+        if loans ~= nil then
+            local passed = args[index]
+            local given = passed and functionOf(passed) or nil
+            local facts = given and given.summary and given.summary.stores or nil
+            if facts ~= nil and not facts.top then
+                lend(out, loans, facts)
+            elseif not passed or forwards == nil or not forwards(passed) then
+                return places
+            end
+        end
+    end
+
+    return out
+end
+
 --- The facts of one call: those of the body it runs where that is known, and what the
 --- callee's type states otherwise. A method's receiver is parameter 1.
 ---
 --- @param known the visible callee, or nil
-export function ofCall(call: any, known: any): Places
+--- @param functionOf the function an argument is, or nil where it is not known
+--- @param forwards whether the caller answers for a function argument itself
+export function ofCall(
+    call: any,
+    known: any,
+    functionOf: (function(any): any)?,
+    forwards: (function(any): boolean)?
+): Places
     if call.constructorEntry then
         return unknown
     end
     local stores = known and not dispatches(call) and known.summary and known.summary.stores
     if stores and not stores.top then
-        return stores
+        return stores.lends and applied(stores, arguments(call), functionOf, forwards) or stores
     end
     if call.kind == "methodCall" then
         return declared(call.signatureType, call.receiverMode or "plain")
@@ -261,7 +448,8 @@ end
 -- What a body does
 ----------------------------------------------------------------------------
 
-local nested: {
+--- The syntax that is a function of its own.
+export const nested: {
     [string]: boolean
 } = {
     localFuncStmt = true,
@@ -271,8 +459,15 @@ local nested: {
     funcExpr = true,
     shortfn = true
 }
-local indexKinds: {[string]: boolean} = {dotIndex = true, bracketIndex = true, safeIndex = true, safeBracket = true}
-local callKinds: {[string]: boolean} = {call = true, methodCall = true, safeCall = true}
+
+--- The syntax that reads a field or an element.
+export const indexKinds: {
+    [string]: boolean
+} = {dotIndex = true, bracketIndex = true, safeIndex = true, safeBracket = true}
+
+--- The syntax that calls.
+export const callKinds: {[string]: boolean} = {call = true, methodCall = true, safeCall = true}
+
 local opaqueKinds: {[string]: boolean} = {bindingEntry = true, vararg = true, yieldStmt = true, deferStmt = true}
 
 -- The syntax that moves a value, beside an operator that may run a method.
@@ -306,7 +501,8 @@ local readers: {
     next = true
 }
 
-local function definition(node: any): any
+--- The binding an expression names, through parentheses and casts.
+export function definition(node: any): any
     while node and (node.kind == "paren" or node.kind == "castExpr") do
         node = node.expr
     end
@@ -318,59 +514,40 @@ export function reads(call: any): boolean
     return readers[call.resolvedGlobal or ""] == true
 end
 
---- A call's arguments with a method's receiver first, or nil where the checker binds
---- them in some other order.
-export function arguments(call: any): {any}?
-    local out: {any} = {}
-    if call.kind == "methodCall" then
-        out[1] = call.obj
-    end
-    local args = call.args
-    if not args or args.kind ~= "args" then
-        return nil
-    end
-    if args.table or args.str then
-        out[#out + 1] = args.table or args.str
-        return out
-    end
-    for _, value in ipairs(args.exprs or {}) do
-        if value.kind == "namedArg" or value.kind == "pluckArg" then
-            return nil
-        end
-        out[#out + 1] = value
-    end
-
-    return #out <= MAX_PARAMS and out or nil
-end
-
--- A record, struct or class of value the caller builds in place.
-local function builds(node: any): boolean
+--- A record, struct or class of value the caller builds in place.
+export function builds(node: any): boolean
     return node.construction and not node.constructorEntry or false
 end
 
-local function expressionAt(exprs: {any}, index: integer): (any, integer)
+--- The expression that gives value `index` of the list `exprs`, and which of its
+--- results that is.
+export function expressionAt(exprs: {any}, index: integer): (any, integer)
     if index <= #exprs then
         return exprs[index], 1
     end
     return exprs[#exprs], index - #exprs + 1
 end
 
---- Infers where one body stores its parameters.
----
---- Assignments, stores and calls all join sets that only grow, so visiting every one
---- until nothing changes finds every place a value can reach in any order they run.
----
---- @param body the function's body node
---- @param contents the syntax it runs
---- @param parameters each parameter's binding and position
---- @param names each parameter's name, `self` first for a method that leaves it out
---- @param resolve the visible callee of a call, or nil
-export function infer(
+-- What `solve` finds of the parameters a body calls: what it lends each one, and
+-- whether that is all it does with every one of them.
+local record Lending
+    loans: {[integer]: {[integer]: integer}}
+    whole: boolean
+end
+
+-- `infer`, leaving out what the parameters the body calls do when `apart`.
+--
+-- Assignments, stores and calls all join sets that only grow, so visiting every one
+-- until nothing changes finds every place a value can reach in any order they run.
+local function solve(
     body: any,
     contents: any,
     parameters: {[any]: integer},
     names: {string},
-    resolve: function(any): any
+    resolve: function(any): any,
+    functionOf: function(any): any,
+    lending: Lending,
+    apart: boolean
 ): Places
     local arity: integer = #names
     if not contents or arity > MAX_PARAMS or body.varargParam then
@@ -580,11 +757,62 @@ export function infer(
         return mask
     end
 
-    local function facts(call: any): Places
-        return ofCall(call, resolve(call))
+    -- The parameter `node` names, or nil once it may be anything else.
+    local function callback(node: any): integer?
+        local binding = definition(node)
+        local index = binding and positions[binding]
+
+        return index and masks[binding] == 1 << (index - 1) and index or nil
     end
 
-    local function argument(args: {any}, index: integer): (any, integer)
+    local function lent(index: integer, argument: integer, mask: integer): nil
+        local loans = lending.loans[index] or {}
+        lending.loans[index] = loans
+        local before = loans[argument] or 0
+        if mask & ~ELSEWHERE & ~before ~= 0 then
+            loans[argument], changed = before | mask & ~ELSEWHERE, true
+        end
+    end
+
+    local argument: function({any}, integer): (any, integer)
+
+    local function forwards(passed: any): boolean
+        return callback(passed) ~= nil
+    end
+
+    local function facts(call: any): Places
+        local known = resolve(call)
+        if not apart then
+            return ofCall(call, known, functionOf)
+        end
+
+        return ofCall(call, known, functionOf, forwards)
+    end
+
+    -- Notes the parameters `call` hands on to a function that calls them, with what
+    -- that one lends each.
+    local function forward(call: any, args: {any}): nil
+        local known = resolve(call)
+        local stores = known
+            and not dispatches(call)
+            and not call.constructorEntry
+            and known.summary
+            and known.summary.stores
+        for index, loans in pairs(stores and stores.lends or {}) do
+            local parameter = args[index] and callback(args[index])
+            if parameter ~= nil then
+                lending.loans[parameter] = lending.loans[parameter] or {}
+                for position, mask in pairs(loans) do
+                    eachBit(mask, function(source: integer): nil
+                        local _, value = argument(args, source)
+                        lent(parameter as integer, position, value)
+                    end)
+                end
+            end
+        end
+    end
+
+    argument = function(args: {any}, index: integer): (any, integer)
         local value = args[index]
         if value then
             return value, valueOf(value, 1)
@@ -712,6 +940,30 @@ export function infer(
             return
         end
         local args = arguments(call)
+        local parameter = call.kind == "call" and callback(call.obj) or nil
+        if args and parameter ~= nil then
+            lending.loans[parameter] = lending.loans[parameter] or {}
+            local all: integer = 0
+            for index = 1, #args do
+                local _, value = argument(args, index)
+                lent(parameter, index, value)
+                all = all | value
+            end
+            if callKinds[args[#args] and args[#args].kind or ""] and not builds(args[#args]) then
+                lending.whole = false
+            end
+            if apart then
+                -- It may still put one argument inside another.
+                for _, value in ipairs(args) do
+                    for _, binding in ipairs(basesOf(value)) do
+                        widen(binding, all | ELSEWHERE)
+                    end
+                end
+                return
+            end
+        elseif args then
+            forward(call, args)
+        end
         local called = args and facts(call) or unknown
         if not args or called.top then
             -- Nothing is known about the callee, so every argument is anywhere now.
@@ -854,6 +1106,49 @@ export function infer(
         return unknown
     end
     places.elsewhere = places.elsewhere & ALL_RESULTS
+    for binding, index in pairs(positions) do
+        if lending.loans[index] ~= nil and masks[binding] ~= 1 << (index - 1) then
+            lending.whole = false
+        end
+    end
+
+    return places
+end
+
+--- Infers where one body stores its parameters.
+---
+--- @param body the function's body node
+--- @param contents the syntax it runs
+--- @param parameters each parameter's binding and position
+--- @param names each parameter's name, `self` first for a method that leaves it out
+--- @param resolve the visible callee of a call, or nil
+--- @param functionOf the function an expression is, or nil
+export function infer(
+    body: any,
+    contents: any,
+    parameters: {[any]: integer},
+    names: {string},
+    resolve: function(any): any,
+    functionOf: function(any): any
+): Places
+    local lending = Lending(loans = {}, whole = true)
+    local places = solve(body, contents, parameters, names, resolve, functionOf, lending, false)
+    if places.top or next(lending.loans) == nil or not lending.whole then
+        return places
+    end
+    lending = Lending(loans = {}, whole = true)
+    local apart = solve(body, contents, parameters, names, resolve, functionOf, lending, true)
+    if not apart.top and lending.whole then
+        places.lends = lending.loans
+        places.apart = {
+            into = apart.into,
+            escapes = apart.escapes,
+            receives = apart.receives,
+            held = apart.held,
+            returns = apart.returns,
+            elsewhere = apart.elsewhere
+        }
+    end
 
     return places
 end
@@ -862,25 +1157,33 @@ end
 -- Running over a module
 ----------------------------------------------------------------------------
 
---- Infers the facts of every function in one module, and leaves them on the
---- summaries its callers and its interface read.
+--- What infers one kind of fact about a function from its body, given what answers the
+--- visible callee of a call and the function an expression is, or neither.
+export type Infer<F> = function(info: any, resolve: function(any): any, functionOf: function(any): any): F
+
+--- Infers one kind of fact about every function in a module, `field` of its summary,
+--- until no callee's facts change: every one starts from `least`, and what has not
+--- settled by the last round is `most`.
 ---
 --- @param functions the module's functions, each with its body and parameters
 --- @param byDefinition the function each binding names
 --- @param known the visible callee of a call through a name
---- @param contentsOf the syntax a body runs
-export function run(
+export function settle<F>(
     functions: {any},
     byDefinition: {[any]: any},
     known: function(any, {[any]: any}): any,
-    contentsOf: function(any): any
+    field: string,
+    least: F,
+    most: F,
+    equal: function(F, F): boolean,
+    inferOne: Infer<F>
 ): nil
     local pending: {[any]: boolean} = {}
     -- The functions that read each function's facts, and so follow a change in them.
     local readersOf: {[any]: {[any]: boolean}} = {}
     for _, info in ipairs(functions) do
         if info.body and not info.restored then
-            info.summary.stores = empty
+            info.summary[field] = least
             pending[info] = true
         end
     end
@@ -892,18 +1195,7 @@ export function run(
             if pending[info] then
                 pending[info] = nil
 
-                local function resolve(call: any): any
-                    if dispatches(call) then
-                        return nil
-                    end
-                    local found: any
-                    if call.kind == "methodCall" then
-                        local selected = call.methodEntry and call.methodEntry.declaration
-                        found = selected and byDefinition[selected]
-                            or call.name and call.name.definition and byDefinition[call.name.definition]
-                    else
-                        found = known(call, byDefinition)
-                    end
+                local function read(found: any): any
                     if found and found.body then
                         local seen = readersOf[found] or {}
                         readersOf[found] = seen
@@ -913,13 +1205,41 @@ export function run(
                     return found
                 end
 
+                local function resolve(call: any): any
+                    if dispatches(call) then
+                        return nil
+                    end
+                    if call.kind == "methodCall" then
+                        local selected = call.methodEntry and call.methodEntry.declaration
+                        return read(
+                            selected and byDefinition[selected]
+                            or call.name and call.name.definition and byDefinition[call.name.definition]
+                        )
+                    end
+
+                    return read(known(call, byDefinition))
+                end
+
+                local function functionOf(node: any): any
+                    while node.kind == "paren" or node.kind == "castExpr" do
+                        node = node.expr
+                    end
+                    if node.kind == "funcExpr" or node.kind == "shortfn" then
+                        return read(byDefinition[node])
+                    end
+                    local binding = definition(node)
+                    if not binding or binding.reassigned or binding.callFactsUnstable then
+                        return nil
+                    end
+
+                    return read(byDefinition[binding])
+                end
+
                 -- A cycle that has not settled by the last round widens, and so does
                 -- everything that reads it.
-                local inferred = round <= MAX_ROUNDS
-                    and infer(info.body, contentsOf(info.body), info.params, info.paramNames, resolve)
-                    or unknown
-                if not same(info.summary.stores, inferred) then
-                    info.summary.stores = inferred
+                local inferred = round <= MAX_ROUNDS and inferOne(info, resolve, functionOf) or most
+                if not equal(info.summary[field] as F, inferred) then
+                    info.summary[field] = inferred
                     for reader in pairs(readersOf[info] or {}) do
                         pending[reader] = true
                     end
@@ -929,7 +1249,25 @@ export function run(
     end
     for _, info in ipairs(functions) do
         if info.body then
-            info.body.effectSummary.stores = info.summary.stores
+            info.body.effectSummary[field] = info.summary[field]
         end
     end
+end
+
+--- Infers where every function of a module stores its parameters, and leaves that on
+--- the summaries its callers and its interface read. `contentsOf` is the syntax a body
+--- runs; the rest is as in `settle`.
+export function run(
+    functions: {any},
+    byDefinition: {[any]: any},
+    known: function(any, {[any]: any}): any,
+    contentsOf: function(any): any
+): nil
+    settle(functions, byDefinition, known, "stores", empty, unknown, same, function(
+        info: any,
+        resolve: function(any): any,
+        functionOf: function(any): any
+    ): Places
+        return infer(info.body, contentsOf(info.body), info.params, info.paramNames, resolve, functionOf)
+    end)
 end
