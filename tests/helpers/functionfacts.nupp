@@ -1,0 +1,41 @@
+-- Checks a module for what its functions' summaries say (nupp.compiler.analysis).
+local loader: any = require
+local parser = loader("nupp.compiler.syntax.parser")
+local check = loader("tests.helpers.fragment")
+local testAssert = loader("assert")
+local HERE: string = loader("tests.helpers.paths").tests
+
+local environment: any
+
+local function env(): any
+    environment = environment or loader("nupp.compiler.project.env").new(HERE .. "/..", {
+        cache = false,
+        memoryOnly = true
+    })
+
+    return environment
+end
+
+export function checked(name: string, source: string): any
+    local filename = "/project/" .. name .. ".nupp"
+    local parsed = parser.parse(source, filename)
+    testAssert.eq(#parsed.errors, 0, "syntax errors")
+    local diagnostics, moduleType, exports = check.check(parsed, filename, env(), {moduleName = name})
+    for _, diagnostic in ipairs(diagnostics) do
+        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
+    end
+
+    return {["interface"] = {type = moduleType}, exports = exports, path = filename, result = parsed}
+end
+
+--- The positions a mask names, the first in bit 0.
+export function positions(mask: integer): string
+    local found: {string} = {}
+    for index = 1, 30 do
+        if mask & (1 << (index - 1)) ~= 0 then
+            found[#found + 1] = tostring(index)
+        end
+    end
+
+    return table.concat(found, ",")
+end
