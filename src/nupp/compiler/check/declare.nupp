@@ -1836,7 +1836,6 @@ export function install(
             movesOwner = movesOwner,
         }
         e.constructorIndex = index
-        e.ownerNominal = n
     end
 
     ---------------------------------------------------------------------

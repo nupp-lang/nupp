@@ -185,6 +185,22 @@ is freed all at once and reused by the next one, without any allocation per
 node. Peak memory is then the signatures and facts plus each worker's scratch
 high-water mark.
 
+What the checker leaves on a syntax node falls into two groups.
+`scripts/checked-fields/find.nupp` lists every read and write, and `group.py`
+sorts the fields by who reads them:
+
+- **Notes** only the checker reads, about 80 fields. They live in the scratch
+  arrays and go when the function's check ends.
+- **Facts** the lowering, the language server or another later pass reads,
+  about 160 fields. They are the function's checked form, one of its outputs,
+  and are kept until whatever asked for it has read them.
+
+Each group has one accessor module, `check/nodenotes.nupp` and `nodefacts.nupp`, which
+`rewrite.py` writes along with every access. The accessors read the node first,
+so the move to arrays changes those two files and no caller. Lowering also builds
+nodes of its own, which no parse numbered: a fact of such a node stays on it, and
+the accessors answer for both.
+
 The disk cache writes the engine's tables in their in-memory layout, one file
 per kind, sealed with a digest of itself. A process maps them read-only and
 reads an entry only when a request reaches it, so a warm check touches the

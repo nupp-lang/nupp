@@ -1,0 +1,186 @@
+-- Lists every read and write of a field a syntax node carries beyond what its
+-- production names, one tab-separated line each: file, line, column, what is done,
+-- field, what the checker says the receiver is ("node", "any", or another type's
+-- name), the receiver's text, and the byte offsets a rewrite needs: where the access
+-- starts, where its receiver ends, where the access ends, and, for the one target of
+-- an assignment of one value, where the value starts and where it ends.
+--
+-- `bin/nupp run scripts/checked-fields/find.nupp LIST`, where LIST names a file a line.
+local loader: any = require
+local incremental: any = loader("nupp.compiler.project.incremental")
+local cst: any = loader("nupp.compiler.syntax.cst")
+local T: any = loader("nupp.compiler.types")
+local productions: any = loader("nupp.compiler.syntax.productions")
+
+local args: any = {...}
+local project: any = incremental.new(".", {config = (dofile as any)("nupp.lua"), cache = false})
+
+-- What the productions name is syntax, whoever reads it.
+local syntactic: {[string]: boolean} = {kind = true}
+for _, production in ipairs(productions.all()) do
+    for _, field in ipairs(production.fields or {}) do
+        syntactic[field.name] = true
+    end
+end
+
+local function classOf(t: any, depth: integer): string
+    if t == nil then
+        return "unknown"
+    elseif t.tag == "any" then
+        return "any"
+    elseif t.tag == "nominal" then
+        return tostring(t.declarationKey):find("syntax/cst.nupp", 1, true) and "node" or tostring(t.name)
+    elseif t.tag == "union" and depth < 4 then
+        local found: string? = nil
+        for _, member in ipairs(t.members) do
+            if member.tag ~= "nil" then
+                local class = classOf(member, depth + 1)
+                if class == "node" or class == "any" then
+                    return class
+                end
+                found = found or class
+            end
+        end
+
+        return found or "nil"
+    elseif t.inner ~= nil and depth < 4 then
+        return classOf(t.inner, depth + 1)
+    end
+
+    return tostring(t.tag)
+end
+
+-- The checked type of `expr`, and of what a cast or parentheses hold.
+local function receiver(expr: any): string
+    local at: any = expr
+    while at ~= nil do
+        local class = classOf(at.inferredType or at.resolvedType or at.token and at.token.inferredType, 0)
+        local inside = (at.kind == "paren" or at.kind == "castExpr") and at.expr or nil
+        if class == "node" or inside == nil then
+            return class
+        end
+        at = inside
+    end
+
+    return "unknown"
+end
+
+local function literal(expr: any): string?
+    local token = expr ~= nil
+        and (expr.kind == "string" or expr.token ~= nil and expr.token.kind == "string")
+        and expr.token
+        or nil
+
+    return token ~= nil and token.text:match("^[\"'](.*)[\"']$") or nil
+end
+
+for path in io.lines(args[1] as string) do
+    local result: any = project.checkFile(path)
+    local root: any = (result.result or result).root
+    local written: {[any]: string} = {}
+    local assigned: {[any]: any} = {}
+
+    local function starts(node: any): string
+        return node ~= nil and tostring(cst.firstToken(node).offset) or "-"
+    end
+
+    -- The offset after its last byte.
+    local function ends(node: any): string
+        local token = node ~= nil and cst.lastToken(node) or nil
+
+        return token ~= nil and tostring(token.offset + #token.text) or "-"
+    end
+
+    local function spelled(node: any): string
+        if node == nil then
+            return ""
+        elseif cst.isToken(node) then
+            return node.text as string
+        end
+        local parts: {string} = {}
+        for _, child in ipairs(node) do
+            parts[#parts + 1] = spelled(child)
+        end
+
+        return table.concat(parts)
+    end
+
+    local function note(what: string, field: string, class: string, near: any): nil
+        local token = cst.firstToken(near)
+        print(
+            table.concat(
+                {
+                    path,
+                    tostring(token.line),
+                    tostring(token.col or token.column),
+                    what,
+                    field,
+                    class,
+                    (spelled(near.obj):gsub("%s+", " "):sub(1, 60)),
+                    starts(near),
+                    ends(near.obj),
+                    ends(near),
+                    starts(assigned[near]),
+                    ends(assigned[near])
+                },
+                "\t"
+            )
+        )
+    end
+
+    local function visit(node: any): nil
+        if node == nil or cst.isToken(node) then
+            return
+        end
+        if node.kind == "assignStmt" then
+            for _, target in ipairs(node.targets or {}) do
+                written[target] = "write"
+            end
+            if #(node.targets or {}) == 1 and #(node.exprs or {}) == 1 then
+                assigned[node.targets[1]] = node.exprs[1]
+            end
+        elseif node.kind == "compoundAssign" and node.target then
+            written[node.target] = "update"
+        elseif node.kind == "dotIndex" and node.name ~= nil and not syntactic[node.name.text] then
+            local class = receiver(node.obj)
+            if class == "node" or class == "any" or class == "unknown" then
+                note(written[node] or "read", node.name.text, class, node)
+            end
+        elseif node.kind == "bracketIndex" and receiver(node.obj) == "node" then
+            local name = literal(node.expr)
+            local key = classOf(node.expr and node.expr.inferredType, 0)
+            if key ~= "integer" then
+                note(written[node] or "read", name or "[" .. key .. "]", "node", node)
+            end
+        elseif node.kind == "tableExpr" then
+            local names: {any}, made = {}, false
+            for _, item in ipairs(node.items or node.fields or {}) do
+                local name = item.name or item.key
+                name = name ~= nil and (name.text or name.token ~= nil and name.token.text) or nil
+                made = made or name == "kind"
+                names[#names + 1] = name
+            end
+            for _, name in ipairs(made and names or {}) do
+                if not syntactic[name] then
+                    note("made", name, "any", node)
+                end
+            end
+        elseif node.kind == "call" and node.args ~= nil then
+            local exprs = node.args.exprs or {}
+            local name = #exprs == 3 and literal(exprs[3]) or nil
+            local callee = node.obj ~= nil
+                and node.obj.kind == "dotIndex"
+                and node.obj.name ~= nil
+                and node.obj.name.text
+            if name ~= nil and (callee == "read" or callee == "field") and not syntactic[name] then
+                note("view", name, receiver(exprs[2]), node)
+            end
+        end
+        for _, child in ipairs(node) do
+            visit(child)
+        end
+    end
+
+    visit(root)
+    io.stderr:write("listed ", path, "\n")
+end
