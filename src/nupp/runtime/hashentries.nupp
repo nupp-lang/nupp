@@ -103,7 +103,7 @@ local function reindex(slots: Slots): nil
             end
         end
     end
-    local size = 16
+    local size: integer = 16
     while size < count * 2 do
         size = size * 2
     end
