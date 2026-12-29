@@ -42,9 +42,9 @@ export type Facts = {
     --- The places that let go of a value which may be part of a cycle.
     drops: {Drop},
 
-    --- For each declared type that a link or a drop leads to, those it references
-    --- strongly, directly or through types without a name, each with the field that
-    --- does.
+    --- For each declared type on a cycle with one that a link or a drop leads to, those
+    --- it references strongly and that lead back to it, directly or through types
+    --- without a name, each with the field that does.
     leads: {[string]: {[string]: string}},
 
     --- The record types the module makes, and whether it keeps every object of each.
@@ -380,8 +380,11 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
                 local out: {[string]: string} = {}
                 facts.leads[name] = out
                 for each, field in pairs(nearOf(reach, at).named) do
-                    out[declared(reach, each)] = field
-                    pending[#pending + 1] = each
+                    -- A reference that nothing leads back from is on no cycle.
+                    if leads(reach, each, at) then
+                        out[declared(reach, each)] = field
+                        pending[#pending + 1] = each
+                    end
                 end
             end
         end

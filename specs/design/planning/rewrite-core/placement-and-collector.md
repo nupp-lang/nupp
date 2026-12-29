@@ -226,9 +226,14 @@ refused 288 stores under `src/`, 259 in a real build, where calls into other
 modules are known to make new objects. The compiler's syntax tree accounted
 for 110. Those need no annotation: a body that fills an object it made lets
 go of a fixed number of values for each object, and five places that replaced
-part of a tree now change it in place. Of the 178 left, 157 are in the
-compiler's types, which a language server replaces at every recheck, so they
-need an owner for each revision. None are in the language server's own files. Another
+part of a tree now change it in place. Another 157 were in the compiler's
+types, which it interns and so keeps until it exits. Nine more only moved a
+value from one place to another. That leaves 12, all in libraries and two
+small passes: 5 in a bounded cache, which needs one `weak` field, 4 in the XML
+reader, 2 in closure placement and 1 in snapshot chains. None are in the
+language server's own files. If the compiler later frees unused types,
+their stores come back into question, and an owner for each revision
+answers it. Another
 6,736 stores have a type the check can't see through, and how many of those
 would raise is unknown until the check runs in a test build.
 
