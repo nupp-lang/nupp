@@ -18,6 +18,7 @@ const HOWS: {
     "result",
     "answer",
     "closure",
+    "framed",
     "library",
     "handler",
     "element",
@@ -26,7 +27,23 @@ const HOWS: {
 }
 const KINDS: {
     string
-} = {"reads", "keeps", "spends", "takes", "drops", "lost", "plain", "owned", "copied", "part", "loan"}
+} = {
+    "reads",
+    "keeps",
+    "spends",
+    "takes",
+    "drops",
+    "captures",
+    "lost",
+    "plain",
+    "owned",
+    "copied",
+    "part",
+    "loan",
+    "cell",
+    "outer",
+    "closure"
+}
 const FREES: {string} = {"field", "anything"}
 const FREES_SHIFT = 4
 const SURE = 1 << 6

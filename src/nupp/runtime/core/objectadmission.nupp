@@ -337,7 +337,9 @@ local function keptAt(w: voidptr, pc: uint64): uint64
     local integers = native.load64(w, native.fieldOffset<Work>("integers"))
     local stride = cellCount(slotCount(w), integers) + 1ULL
     if native.load64(w, native.fieldOffset<Work>("claims")) ~= 0ULL then
-        stride = stride + slotCount(w) * ownershipadmission.SLOT_BYTES
+        stride = stride + ownershipadmission.keptBytes(
+            native.pointer(native.load64(w, native.fieldOffset<Work>("claims")))
+        )
     end
 
     return native.load64(w, native.fieldOffset<Work>("states")) + (index - 1ULL) * stride
@@ -1299,6 +1301,35 @@ local function handles(d: voidptr, code: uint64, size: uint64, first: uint64): b
     return false
 end
 
+-- Whether the `size` instructions at `code` make a closure in frame storage.
+local function frames(d: voidptr, code: uint64, size: uint64): boolean
+    local pc: uint64 = 0ULL
+    while pc < size do
+        if byteAt(d, code + pc * INSTRUCTION_BYTES, 0ULL) == opcodes.TYPED_NEWCLOSURE_FRAME then
+            return true
+        end
+        pc = pc + 1ULL
+    end
+
+    return false
+end
+
+-- Whether a function without claims, of the `size` instructions at `code`, makes no
+-- typed call of one that has them: it wouldn't drop what that gives it, nor give up
+-- what that takes.
+local function callsUnclaimed(d: voidptr, code: uint64, size: uint64, first: uint64): boolean
+    local pc: uint64 = 0ULL
+    while pc < size do
+        local at = code + pc * INSTRUCTION_BYTES
+        if byteAt(d, at, 0ULL) == opcodes.TYPED_CALLT and planOf(d, calleeOf(d, at, first)) ~= 0ULL then
+            return false
+        end
+        pc = pc + 1ULL
+    end
+
+    return true
+end
+
 -- Marks in `targets` the instructions a path starts at or branches to, each
 -- one more than its kept state's index, and answers how many there are.
 local function mark(d: voidptr, code: uint64, size: uint64, entry: uint64, targets: voidptr): uint64
@@ -1349,6 +1380,9 @@ local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidpt
     then
         return false
     end
+    if plan == 0ULL and not callsUnclaimed(d, code, size, first) then
+        return false
+    end
     if plan == 0ULL and objectCount(signature) == 0ULL and not framed and not handles(d, code, size, first) then
         return true
     end
@@ -1360,12 +1394,13 @@ local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidpt
         integers = byteAt(d, code, BYTE_A)
     end
     local cells = cellCount(slots, integers)
+    local framing = plan ~= 0ULL and frames(d, code, size)
     -- The claims being followed come before the cells, which take any bytes.
     local following: uint64 = 0ULL
     local claimed: uint64 = 0ULL
     if plan ~= 0ULL then
-        following = (ownershipadmission.bytesFor(slots) + WORD - 1ULL) & ~(WORD - 1ULL)
-        claimed = slots * ownershipadmission.SLOT_BYTES
+        following = (ownershipadmission.bytesFor(slots, framing) + WORD - 1ULL) & ~(WORD - 1ULL)
+        claimed = ownershipadmission.stateBytes(slots, framing)
     end
     local fixed = native.sizeOf<Work>() + (size + LAYOUTS) * WORD + following + cells
     local mapped = os.mapPages(fixed)
@@ -1400,7 +1435,12 @@ local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidpt
             native.store64(w, native.fieldOffset<Work>("current"), targets + (size + LAYOUTS) * WORD + following)
             if plan ~= 0ULL then
                 local claims = targets + (size + LAYOUTS) * WORD
-                ownershipadmission.open(native.pointer(claims), plan)
+                ownershipadmission.open(
+                    native.pointer(claims),
+                    plan,
+                    framing,
+                    native.load64(captures, native.index(owner * WORD)) >> FRAMED_CELLS_SHIFT
+                )
                 native.store64(w, native.fieldOffset<Work>("claims"), claims)
             end
             admitted = settles(w, entry)

@@ -389,14 +389,9 @@ end
 -- How many bytes a claimable carrier keeps for its function's claims.
 const CLAIM_BYTES = 2048
 
--- `carrier`, whose `body` comes with claims of `CLAIM_BYTES` zeros, which no function
--- may have, for `loads` to write over.
-local function claimable(main: string, carrying: Carrying): string
-    local program = assert(CARRIERS[carrying]) .. main
-    local key = "claims\0" .. program
-    if carriers[key] ~= nil then
-        return assert(carriers[key])
-    end
+-- The chunk `program` compiles to with the typed lowering on, once `choose` has given
+-- its functions what claims they come with, as `typed.claims`.
+local function claiming(program: string, choose: function(functions: {any}): nil): string
     local executable = carried("nupp.compiler.vm.coregraphexecutable")
     local path = display()
     local module = "nupp.conformance." .. (path:gsub("%.nupp$", ""))
@@ -406,7 +401,7 @@ local function claimable(main: string, carrying: Carrying): string
             "nupp.compiler.vm.corechunk"
         ).describeModule(program, path, "@" .. path, module, nil, nil, nil, true, 1)
         if catalog == nil then
-            error("the carrier does not compile: " .. tostring(refused), 0)
+            error("does not compile: " .. tostring(refused), 0)
         end
         catalog.runtimeTarget = carried("nupp.compiler.vm.coretarget").capture()
         catalog.replaceable = false
@@ -414,14 +409,7 @@ local function claimable(main: string, carrying: Carrying): string
             "nupp.compiler.vm.programgraph"
         ).compile(catalog, carried("nupp.compiler.pe.route").profile({replaceable = false}))
         local code = executable.fromChecked(graphs, 8, true)
-        local body: any, most: integer = nil, 0
-        for _, fn in ipairs(code.functions as {any}) do
-            local same = repeats(fn.code as string, 0, fn.instructionCount as integer)
-            if same > most then
-                body, most = fn, same
-            end
-        end
-        body.typed.claims = ("\0"):rep(CLAIM_BYTES)
+        choose(code.functions as {any})
         local linked = executable.fromLinked(code.semantic, code.functions, code.diagnostics, code.callOrigins)
 
         return carried("nupp.compiler.vm.coreartifact").chunk(linked)
@@ -430,9 +418,53 @@ local function claimable(main: string, carrying: Carrying): string
     if not ok then
         error(chunk, 0)
     end
-    carriers[key] = chunk as string
 
     return chunk as string
+end
+
+-- Whether `load` admits `chunk`.
+local function admitted(chunk: string): boolean
+    local loaded, failure = load(chunk, "@" .. display(), "b")
+    if loaded ~= nil then
+        return true
+    elseif tostring(failure):find("bad binary format", 1, true) == nil then
+        error(failure, 0)
+    end
+
+    return false
+end
+
+--- Whether `load` admits what `source` compiles to with the typed lowering on, once
+--- `choose` has given its functions what claims they come with, as `typed.claims`.
+---
+--- @raises string when the source does not compile
+export function loadsClaimed(source: string, choose: function(functions: {any}): nil): boolean
+    if recorded ~= nil then
+        error("recorded without running", 0)
+    end
+
+    return admitted(claiming(source, choose))
+end
+
+-- `carrier`, whose `body` comes with claims of `CLAIM_BYTES` zeros, which no function
+-- may have, for `loads` to write over.
+local function claimable(main: string, carrying: Carrying): string
+    local program = assert(CARRIERS[carrying]) .. main
+    local key = "claims\0" .. program
+    if carriers[key] == nil then
+        carriers[key] = claiming(program, function(functions: {any}): nil
+            local body: any, most: integer = nil, 0
+            for _, fn in ipairs(functions) do
+                local same = repeats(fn.code as string, 0, fn.instructionCount as integer)
+                if same > most then
+                    body, most = fn, same
+                end
+            end
+            body.typed.claims = ("\0"):rep(CLAIM_BYTES)
+        end)
+    end
+
+    return assert(carriers[key])
 end
 
 --- The function `runCode` writes its code over: where its instructions start
@@ -612,14 +644,8 @@ export function loads(code: string, claims: string?, lands: boolean?): boolean
         assert(wordAt(chunk, at) == CLAIM_BYTES, "the carrier's claims are where its pool ends")
         chunk = written(chunk, at, string.char(#claims & 255, #claims >> 8) .. ("\0"):rep(WORD - 2) .. claims)
     end
-    local loaded, failure = load(chunk, "@" .. display(), "b")
-    if loaded ~= nil then
-        return true
-    elseif tostring(failure):find("bad binary format", 1, true) == nil then
-        error(failure, 0)
-    end
 
-    return false
+    return admitted(chunk)
 end
 
 --- Raises unless `accepted` compiles and `refused`, the same program with the

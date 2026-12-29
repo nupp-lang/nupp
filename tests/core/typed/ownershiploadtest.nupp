@@ -148,6 +148,46 @@ function M.changedClaimsAreHeldToo(): nil
     end
 end
 
+-- A typed caller without claims wouldn't drop a result its callee gives it a claim to.
+function M.onlyAFunctionWithClaimsCallsOneTyped(): nil
+    needsTypedRuntime()
+
+    local function loads(called: string): boolean
+        local source = "local function weigh(a: float64): float64\n    return a * 2.0 + 0.5\nend\n"
+            .. "local hidden: any = weigh\n"
+            .. "local function run(count: integer): float64\n    local scale: float64 = 1.5\n"
+            .. "    for _ = 1, count do\n        scale = "
+            .. called
+            .. "(scale)\n    end\n    return scale\nend\nreturn run\n"
+
+        return conformance.loadsClaimed(source, function(functions: {any}): nil
+            -- `weigh` is the shortest there is.
+            local weigh: any, target: any = functions[1], nil
+            for _, fn in ipairs(functions) do
+                if fn.instructionCount < weigh.instructionCount then
+                    weigh = fn
+                end
+                for _, instruction in ipairs(fn.instructions as {any}) do
+                    if instruction[1] == "CALLT" then
+                        target = instruction[6]
+                    end
+                end
+            end
+            test.eq(target, called == "weigh" and weigh.owner or nil, "what " .. called .. " calls typed")
+            weigh.typed.claims = plans.encode({
+                slots = weigh.valueCount,
+                taken = {},
+                results = {},
+                frees = true,
+                runs = {}
+            })
+        end)
+    end
+
+    test(loads("hidden"), "called as anything")
+    test(not loads("weigh"), "called typed")
+end
+
 -- ---- Random code ----------------------------------------------------------
 
 const NAMES: {

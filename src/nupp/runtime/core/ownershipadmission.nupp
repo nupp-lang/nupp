@@ -56,11 +56,20 @@ const LOANED: uint64 = 4ULL
 const SPENT: uint64 = 5ULL
 const HELD_MASK: uint64 = 7ULL
 const OUTSIDE: uint64 = 8ULL
+-- A cell in frame storage, or a borrow of one.
+const CELL: uint64 = 16ULL
 -- A borrow of a slot of the function's own when none is in one.
 const NO_ROOT: uint64 = 0ULL
 
---- The bytes a state takes for each slot.
-export const SLOT_BYTES: uint64 = 2ULL
+-- The bytes a state takes for each slot, and those that follow for each in a function
+-- that makes closures in frame storage: a bit for each slot with a cell the closure
+-- there borrows, numbered as the walk first comes to them.
+const SLOT_BYTES: uint64 = 2ULL
+const OVER_BYTES: uint64 = 8ULL
+const CELL_SLOTS: uint64 = 64ULL
+const BYTE_BITS: uint64 = 8ULL
+-- The most captures that may be cells in frame storage.
+const CELLS: uint64 = 46ULL
 
 -- The most effects one instruction has: each slot read, given and lost, and a few.
 const EFFECTS: uint64 = 1024ULL
@@ -88,11 +97,33 @@ local struct Claims
     -- The instruction's effects: a word of 32 bits each, its kind, slot and source.
     effects: uint64
     count: uint64
+    -- The bytes of a state, and whether closures are followed: the number of each slot
+    -- that had a cell, from 1, a byte each, and how many there are.
+    stateBytes: uint64
+    framed: uint64
+    numbers: uint64
+    numbered: uint64
+    -- The cells the closure being made borrows, and a bit for each capture of the
+    -- running one that is a cell in frame storage.
+    over: uint64
+    captured: uint64
 end
 
---- The bytes following a function of `slots` value slots takes.
-export function bytesFor(slots: uint64): uint64
-    return native.sizeOf<Claims>() + EFFECTS * EFFECT_WORD + (slots + slots) * SLOT_BYTES
+--- The bytes a kept state of a function of `slots` value slots takes, which makes
+--- closures in frame storage when `framed`.
+export function stateBytes(slots: uint64, framed: boolean): uint64
+    if framed then
+        return slots * (SLOT_BYTES + OVER_BYTES)
+    end
+
+    return slots * SLOT_BYTES
+end
+
+--- The bytes following such a function takes.
+export function bytesFor(slots: uint64, framed: boolean): uint64
+    local state = stateBytes(slots, framed)
+
+    return native.sizeOf<Claims>() + EFFECTS * EFFECT_WORD + state + state + slots
 end
 
 local function byteAt(d: voidptr, at: uint64, field: uint64): uint64
@@ -281,14 +312,58 @@ local function rootOf(f: voidptr, slot: uint64): uint64
     return native.word(native.load8(stateAt(f), native.index(slot * SLOT_BYTES + 1ULL))) & BYTE_MASK
 end
 
+local function isFramed(f: voidptr): boolean
+    return native.load64(f, native.fieldOffset<Claims>("framed")) ~= 0ULL
+end
+
+-- Where byte `part` of the cells the closure in slot `slot` borrows is in a state.
+local function overAt(f: voidptr, slot: uint64, part: uint64): int64
+    return native.index(slotCount(f) * SLOT_BYTES + slot * OVER_BYTES + part)
+end
+
+-- Has the closure in slot `slot` borrow the cells numbered in `over`.
+local function setOver(f: voidptr, slot: uint64, over: uint64): nil
+    if not isFramed(f) then
+        return
+    end
+    local part: uint64 = 0ULL
+    while part < OVER_BYTES do
+        native.store8(stateAt(f), overAt(f, slot, part), (over >> (part * BYTE_BITS)) & BYTE_MASK)
+        part = part + 1ULL
+    end
+end
+
 local function put(f: voidptr, slot: uint64, state: uint64, root: uint64): nil
     native.store8(stateAt(f), native.index(slot * SLOT_BYTES), state)
     native.store8(stateAt(f), native.index(slot * SLOT_BYTES + 1ULL), root)
+    setOver(f, slot, 0ULL)
+end
+
+-- The number of slot `slot` among those that had a cell, or 0.
+local function numberOf(f: voidptr, slot: uint64): uint64
+    local numbers = native.pointer(native.load64(f, native.fieldOffset<Claims>("numbers")))
+
+    return native.word(native.load8(numbers, native.index(slot))) & BYTE_MASK
+end
+
+-- Numbers slot `slot`, which has a cell now. Whether a closure can name it.
+local function number(f: voidptr, slot: uint64): boolean
+    if not isFramed(f) or numberOf(f, slot) ~= 0ULL then
+        return true
+    end
+    local count = native.load64(f, native.fieldOffset<Claims>("numbered")) + 1ULL
+    if count > CELL_SLOTS then
+        return false
+    end
+    native.store64(f, native.fieldOffset<Claims>("numbered"), count)
+    native.store8(native.pointer(native.load64(f, native.fieldOffset<Claims>("numbers"))), native.index(slot), count)
+
+    return true
 end
 
 local function copyState(f: voidptr, to: uint64, from: uint64): nil
     local at: uint64 = 0ULL
-    local stop = slotCount(f) * SLOT_BYTES
+    local stop = native.load64(f, native.fieldOffset<Claims>("stateBytes"))
     while at < stop do
         native.store8(
             native.pointer(to),
@@ -309,8 +384,10 @@ end
 const REFUSED: uint64 = 0x10000ULL
 const ROOT_SHIFT: uint64 = 8ULL
 
-local function met(a: uint64, rootA: uint64, b: uint64, rootB: uint64): uint64
-    local heldA, heldB = a & HELD_MASK, b & HELD_MASK
+local function met(left: uint64, rootA: uint64, right: uint64, rootB: uint64): uint64
+    local heldA, heldB = left & HELD_MASK, right & HELD_MASK
+    local a, b = left & (HELD_MASK | OUTSIDE), right & (HELD_MASK | OUTSIDE)
+    local cell = left & right & CELL
     if owes(heldA) or owes(heldB) then
         if heldA ~= PLAIN and not owes(heldA) or heldB ~= PLAIN and not owes(heldB) then
             return REFUSED
@@ -318,7 +395,7 @@ local function met(a: uint64, rootA: uint64, b: uint64, rootB: uint64): uint64
             return SPENT
         end
 
-        return OWNED
+        return OWNED | cell
     elseif heldA == PLAIN then
         return b | (rootB << ROOT_SHIFT)
     elseif heldB == PLAIN then
@@ -326,10 +403,34 @@ local function met(a: uint64, rootA: uint64, b: uint64, rootB: uint64): uint64
     elseif heldA == DEAD or heldB == DEAD or rootA ~= rootB or a & OUTSIDE ~= b & OUTSIDE then
         return DEAD
     elseif a == b then
-        return a | (rootA << ROOT_SHIFT)
+        return a | cell | (rootA << ROOT_SHIFT)
     end
 
-    return LOANED | (a & OUTSIDE) | (rootA << ROOT_SHIFT)
+    return LOANED | (a & OUTSIDE) | cell | (rootA << ROOT_SHIFT)
+end
+
+-- Has the closure slot `slot` holds in the state at `kept` borrow the cells the one
+-- here does too, or none when it isn't one `claimed`.
+local function joinOver(f: voidptr, kept: voidptr, slot: uint64, claimed: boolean): nil
+    local part: uint64 = 0ULL
+    while part < OVER_BYTES do
+        local at = overAt(f, slot, part)
+        local before = native.word(native.load8(kept, at)) & BYTE_MASK
+        local after: uint64 = 0ULL
+        if claimed then
+            after = before | (native.word(native.load8(stateAt(f), at)) & BYTE_MASK)
+        end
+        if after ~= before then
+            native.store8(kept, at, after)
+            native.store64(f, native.fieldOffset<Claims>("changed"), 1ULL)
+        end
+        part = part + 1ULL
+    end
+end
+
+--- The bytes a state that is kept takes.
+export function keptBytes(f: voidptr): uint64
+    return native.load64(f, native.fieldOffset<Claims>("stateBytes"))
 end
 
 --- Joins the state at the instruction being walked into the one kept at `kept`. Whether
@@ -350,6 +451,9 @@ export function join(f: voidptr, kept: uint64): boolean
             native.store8(into, at + 1, joined >> ROOT_SHIFT)
             native.store64(f, native.fieldOffset<Claims>("changed"), 1ULL)
         end
+        if isFramed(f) then
+            joinOver(f, into, slot, joined & HELD_MASK == OWNED)
+        end
         slot = slot + 1ULL
     end
 
@@ -368,14 +472,41 @@ export function resume(f: voidptr, kept: uint64): nil
     copyState(f, native.load64(f, native.fieldOffset<Claims>("current")), kept)
 end
 
--- Slot `slot` keeps nothing alive any more.
-local function ends(f: voidptr, slot: uint64): nil
+-- Nothing borrows from slot `slot` any more.
+local function forget(f: voidptr, slot: uint64): nil
     local slots = slotCount(f)
     local other: uint64 = 0ULL
     while other < slots do
-        local state = stateOf(f, other)
+        local state = stateOf(f, other) & (HELD_MASK | OUTSIDE)
         if (state == BORROWED or state == LOANED) and rootOf(f, other) == slot then
             put(f, other, DEAD, NO_ROOT)
+        end
+        other = other + 1ULL
+    end
+end
+
+-- Whether the closure in slot `slot` borrows the cell numbered `cell`, from 1.
+local function isOver(f: voidptr, slot: uint64, cell: uint64): boolean
+    local bit = cell - 1ULL
+    local part = native.word(native.load8(stateAt(f), overAt(f, slot, bit // BYTE_BITS))) & BYTE_MASK
+
+    return (part >> (bit % BYTE_BITS)) & 1ULL ~= 0ULL
+end
+
+-- Slot `slot` keeps nothing alive any more. A closure over the cell that was there can
+-- only be dropped.
+local function ends(f: voidptr, slot: uint64): nil
+    forget(f, slot)
+    if not isFramed(f) or numberOf(f, slot) == 0ULL then
+        return
+    end
+    local cell = numberOf(f, slot)
+    local slots = slotCount(f)
+    local other: uint64 = 0ULL
+    while other < slots do
+        if isOver(f, other, cell) then
+            put(f, other, SPENT, NO_ROOT)
+            forget(f, other)
         end
         other = other + 1ULL
     end
@@ -426,6 +557,17 @@ local function addRange(f: voidptr, kind: uint64, first: uint64, stop: uint64): 
     end
 end
 
+-- The kind of effect that reads capture `index` of the running closure.
+local function captured(f: voidptr, index: uint64): uint64
+    if index == OWN_CLOSURE then
+        return words.PART
+    elseif index < CELLS and (native.load64(f, native.fieldOffset<Claims>("captured")) >> index) & 1ULL ~= 0ULL then
+        return words.OUTER
+    end
+
+    return words.LOAN
+end
+
 -- Adds the effects packed in `packed`, on the slots the instruction at `at` names.
 local function addNamed(f: voidptr, d: voidptr, at: uint64, packed: uint64): nil
     local left = packed
@@ -436,14 +578,17 @@ local function addNamed(f: voidptr, d: voidptr, at: uint64, packed: uint64): nil
         local kind = left & words.KIND_MASK
         if field ~= 0ULL then
             from = byteAt(d, at, field)
-        elseif kind == words.LOAN
-            and native.word(native.load32(d, native.index(at + BYTE_D))) & LOW_MASK == OWN_CLOSURE
-        then
-            kind = words.PART
+        elseif kind == words.LOAN then
+            kind = captured(f, native.word(native.load32(d, native.index(at + BYTE_D))) & LOW_MASK)
         end
         add(f, kind, slot, from)
         left = left >> words.EFFECT_BITS
     end
+end
+
+-- Whether `effect` captures a cell in frame storage, which the closure borrows.
+local function shares(f: voidptr, effect: uint64): boolean
+    return effect & BYTE_MASK == words.CAPTURES and stateOf(f, (effect >> OF_SHIFT) & BYTE_MASK) & CELL ~= 0ULL
 end
 
 -- Whether every effect that reads or takes finds what it needs, taking the claims. What
@@ -458,7 +603,7 @@ local function consume(f: voidptr, frees: uint64): boolean
     while index < count do
         local effect = effectAt(f, index)
         local kind, slot = effect & BYTE_MASK, (effect >> OF_SHIFT) & BYTE_MASK
-        if kind <= words.SPENDS then
+        if kind <= words.SPENDS or shares(f, effect) then
             local held = heldIn(f, slot)
             if held == DEAD or held == SPENT or held == LOANED and frees == words.FREES_ANYTHING then
                 return false
@@ -472,9 +617,9 @@ local function consume(f: voidptr, frees: uint64): boolean
     while index < count do
         local effect = effectAt(f, index)
         local kind, slot = effect & BYTE_MASK, (effect >> OF_SHIFT) & BYTE_MASK
-        if kind == words.TAKES or kind == words.DROPS then
+        if kind == words.TAKES or kind == words.DROPS or kind == words.CAPTURES and not shares(f, effect) then
             local held = heldIn(f, slot)
-            if held ~= OWNED and held ~= PLAIN and (kind == words.TAKES or held ~= SPENT) then
+            if held ~= OWNED and held ~= PLAIN and (kind ~= words.DROPS or held ~= SPENT) then
                 return false
             end
             put(f, slot, DEAD, NO_ROOT)
@@ -519,17 +664,24 @@ local function given(f: voidptr, effect: uint64): uint64
         return DEAD
     elseif kind == words.PLAIN then
         return PLAIN
-    elseif kind == words.OWNED then
+    elseif kind == words.OWNED or kind == words.CLOSURE then
         return OWNED
+    elseif kind == words.CELL then
+        return OWNED | CELL
+    elseif kind == words.OUTER then
+        return BORROWED | OUTSIDE | CELL
     end
     if effect & FROM_CLOSURE ~= 0ULL then
         return (kind == words.LOAN and LOANED or BORROWED) | OUTSIDE
     end
     local from = (effect >> FROM_SHIFT) & BYTE_MASK
     local state, root = stateOf(f, from), rootOf(f, from)
-    if state == OWNED then
-        state = BORROWED
+    if state & HELD_MASK == OWNED then
+        state = BORROWED | (state & CELL)
         root = from
+    end
+    if kind ~= words.COPIED then
+        state = state & (HELD_MASK | OUTSIDE)
     end
     if kind == words.LOAN and state & HELD_MASK == BORROWED then
         state = LOANED | (state & OUTSIDE)
@@ -568,7 +720,13 @@ local function give(f: voidptr): boolean
             if owes(heldIn(f, slot)) then
                 return false
             end
-            put(f, slot, (effect >> FROM_SHIFT) & BYTE_MASK, effect >> (FROM_SHIFT + ROOT_SHIFT))
+            local gets = (effect >> FROM_SHIFT) & BYTE_MASK
+            put(f, slot, gets, effect >> (FROM_SHIFT + ROOT_SHIFT))
+            if effect & BYTE_MASK == words.CLOSURE then
+                setOver(f, slot, native.load64(f, native.fieldOffset<Claims>("over")))
+            elseif gets == OWNED | CELL and not number(f, slot) then
+                return false
+            end
         end
         index = index + 1ULL
     end
@@ -697,6 +855,26 @@ local function typed(f: voidptr, base: uint64, plan: uint64): nil
     addRange(f, words.LOST, base + 1ULL + results, slotCount(f))
 end
 
+-- The cells in slots `first` up to `stop`, or borrowed there, by number. One the
+-- running closure borrows outlives any here.
+local function overOf(f: voidptr, first: uint64, stop: uint64): uint64
+    local over: uint64 = 0ULL
+    local slot = first
+    while slot < stop do
+        local state = stateOf(f, slot)
+        if state & CELL ~= 0ULL and state & OUTSIDE == 0ULL then
+            local owner = slot
+            if state & HELD_MASK ~= OWNED then
+                owner = rootOf(f, slot)
+            end
+            over = over | (1ULL << (numberOf(f, owner) - 1ULL))
+        end
+        slot = slot + 1ULL
+    end
+
+    return over
+end
+
 -- Adds the effects of the instruction at `at` that its opcode's row leaves to it, as
 -- `how` says: whether there are any. `callee` is the claims of what a typed call names.
 local function decide(f: voidptr, d: voidptr, at: uint64, op: uint64, how: uint64, callee: uint64): boolean
@@ -736,6 +914,10 @@ local function decide(f: voidptr, d: voidptr, at: uint64, op: uint64, how: uint6
     elseif how == words.HOW_CLOSURE then
         addRange(f, words.TAKES, b + 1ULL, b + 1ULL + c)
         add(f, words.OWNED, a, 0ULL)
+    elseif how == words.HOW_FRAMED then
+        addRange(f, words.CAPTURES, b + 1ULL, b + 1ULL + c)
+        add(f, words.CLOSURE, a, 0ULL)
+        native.store64(f, native.fieldOffset<Claims>("over"), overOf(f, b + 1ULL, b + 1ULL + c))
     elseif how == words.HOW_LIBRARY then
         addRange(f, words.READS, b + 1ULL, b + 1ULL + (c & librarylayouts.COUNT_MASK))
         addRange(f, words.LOST, b, slotCount(f))
@@ -938,9 +1120,11 @@ export function changed(f: voidptr): boolean
     return native.load64(f, native.fieldOffset<Claims>("changed")) ~= 0ULL
 end
 
---- Makes `memory`, of `bytesFor` its slots, follow a function whose claims are at
---- `plan`, which `fits` has found well formed.
-export function open(memory: voidptr, plan: uint64): nil
+--- Makes `memory`, of `bytesFor` its slots, all zeros, follow a function whose claims
+--- are at `plan`, which `fits` has found well formed. It makes closures in frame
+--- storage only when `framed`, and `cells` has a bit for each of its captures that is a
+--- cell there.
+export function open(memory: voidptr, plan: uint64, framed: boolean, cells: uint64): nil
     local slots = shortAt(plan, 3ULL)
     local effects = native.address(memory) + native.sizeOf<Claims>()
     local current = effects + EFFECTS * EFFECT_WORD
@@ -960,5 +1144,12 @@ export function open(memory: voidptr, plan: uint64): nil
     end
     native.store64(memory, native.fieldOffset<Claims>("effects"), effects)
     native.store64(memory, native.fieldOffset<Claims>("current"), current)
-    native.store64(memory, native.fieldOffset<Claims>("spare"), current + slots * SLOT_BYTES)
+    local state = stateBytes(slots, framed)
+    native.store64(memory, native.fieldOffset<Claims>("spare"), current + state)
+    native.store64(memory, native.fieldOffset<Claims>("stateBytes"), state)
+    native.store64(memory, native.fieldOffset<Claims>("numbers"), current + state + state)
+    native.store64(memory, native.fieldOffset<Claims>("captured"), cells)
+    if framed then
+        native.store64(memory, native.fieldOffset<Claims>("framed"), 1ULL)
+    end
 end

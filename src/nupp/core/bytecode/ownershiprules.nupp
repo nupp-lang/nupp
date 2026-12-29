@@ -30,6 +30,7 @@ away because its operands need the slow way has taken nothing.
 --- | `answer` | a return to a call of anything: takes every result, and the pack it
 --- spreads |
 --- | `closure` | `owned`, and takes each capture, from past the slot byte 2 names |
+--- | `framed` | the same of a closure in frame storage, which borrows the cells there |
 --- | `library` | a library call: reads its arguments, and its result is owned |
 --- | `handler` | `xpcall`'s: lends its handler the error, in the slot after byte 1's,
 --- and puts the answer there |
@@ -45,6 +46,7 @@ export type How = "row"
     | "result"
     | "answer"
     | "closure"
+    | "framed"
     | "library"
     | "handler"
     | "element"
@@ -84,7 +86,8 @@ const KINDS: {
     copied = true,
     moved = true,
     part = true,
-    loan = true
+    loan = true,
+    cell = true
 }
 
 local function effects(text: string): {Effect}
@@ -128,6 +131,11 @@ each("BOX.I BOX.F", row("owned 1"))
 each("NewTable DataNew", row("owned 1"))
 each("NewCell", row("takes 2, owned 1"))
 each("NewClosure", decided("closure"))
+-- A closure in frame storage borrows the cells there it captures.
+each("NEWCLOSURE.FRAME", decided("framed"))
+each("NEWCELL.FRAME", row("takes 2, cell 1"))
+-- One claim, whose end releases what the table holds.
+each("NEWTABLE.FRAME NEWTABLE.REGION", row("owned 1"))
 -- A module is the program's, which may replace it.
 each("Require", row("owned 1", "anything"))
 each("UNBOX.I UNBOX.F ANYCAST.I64 ANYCAST.F64", row("reads 2"))
@@ -178,8 +186,7 @@ each("XPHandle", decided("handler"))
 each("Destroy", row("reads 1, spends 2", "anything"))
 -- An object in a region the program holds lives as long as the region.
 each("NEW.HELD", row("part 1 2"))
--- When frame storage drops what is stored in it is `ownership-drops`' to say.
-each("NEWTABLE.FRAME NEWTABLE.REGION NEWCLOSURE.FRAME NEWCELL.FRAME", decided("refused"))
+-- `load` refuses these whatever their claims.
 each("NEW.OWNED STOREF.I64.OWNED STOREF.F64.OWNED DROP", decided("refused"))
 
 -- The opcodes that never fail, so nothing says what they would drop. A jump may, where

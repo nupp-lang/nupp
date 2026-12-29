@@ -251,7 +251,10 @@ export type Function = {
     entry: integer,
     parameters: integer,
     claims: Claims,
-    lands: boolean
+    lands: boolean,
+
+    --- A bit for each capture that is a cell in frame storage, or nil for none.
+    cells: integer?
 }
 
 --- What checking a function needs to know from elsewhere.
@@ -308,15 +311,25 @@ end
 -- The capture that is the closure its frame runs. Nothing replaces that one while the
 -- frame lives, so reading it is a borrow, where another capture is on loan.
 const OWN_CLOSURE = 65535
+-- How many captures may be cells in frame storage, which nothing replaces either.
+const CELLS = 46
+-- How many slots of one function a closure's cells may be in.
+const CELL_SLOTS = 64
 
 -- The effects a row gives, on the slots the instruction at `at` names.
-local function named(code: string, at: integer, row: {rules.Effect}): {Effect}
+local function named(fn: Function, at: integer, row: {rules.Effect}): {Effect}
+    local code = fn.code
     local listed: {Effect} = {}
     for index, each in ipairs(row) do
         local from = each.from == 0 and 0 or code:byte(at + each.from) + 1
         local kind = each.kind
-        if kind == "loan" and from == 0 and read(code, at + 4, 4) == OWN_CLOSURE then
-            kind = "part"
+        if kind == "loan" and from == 0 then
+            local capture = read(code, at + 4, 4)
+            if capture == OWN_CLOSURE then
+                kind = "part"
+            elseif capture < CELLS and ((fn.cells or 0) >> capture) & 1 ~= 0 then
+                kind = "outer"
+            end
         end
         listed[index] = effect(kind, code:byte(at + each.slot) + 1, from)
     end
@@ -456,12 +469,12 @@ local function deciding(maker: Maker, how: rules.How, name: string, at: integer)
         end
 
         return effects, false
-    elseif how == "closure" then
+    elseif how == "closure" or how == "framed" then
         local effects: {Effect} = {}
         for capture = 1, c do
-            effects[capture] = effect("takes", b + 1 + capture, 0)
+            effects[capture] = effect(how == "framed" and "captures" or "takes", b + 1 + capture, 0)
         end
-        effects[#effects + 1] = effect("owned", a, 0)
+        effects[#effects + 1] = effect(how == "framed" and "closure" or "owned", a, 0)
 
         return effects, false
     elseif how == "library" then
@@ -506,6 +519,7 @@ export function plan(fn: Function, context: Context): (ownership.Plan?, string?,
     for pc = 1, size do
         maker.steps[pc] = step({}, {})
     end
+    local cells: {[integer]: boolean}, cellCount: integer = {}, 0
     for pc = 0, size - 1 do
         local at = pc * INSTRUCTION + 1
         local opcode = context.describe(fn.code:byte(at))
@@ -529,10 +543,10 @@ export function plan(fn: Function, context: Context): (ownership.Plan?, string?,
             end
         end
         if rule ~= nil and rule.how == "row" then
-            made.effects = named(fn.code, at, rule.effects)
+            made.effects = named(fn, at, rule.effects)
             made.frees = rule.frees
             if rule.away ~= nil then
-                local plain, away = made.effects, named(fn.code, at, rule.away)
+                local plain, away = made.effects, named(fn, at, rule.away)
                 made.effects = {}
                 made.next = {
                     add(maker, {
@@ -560,6 +574,15 @@ export function plan(fn: Function, context: Context): (ownership.Plan?, string?,
             end
             made.effects = effects
             made.frees = frees and "anything" or "nothing"
+        end
+        for _, each in ipairs(made.effects) do
+            if each.kind == "cell" and not cells[each.slot] then
+                cells[each.slot] = true
+                cellCount += 1
+            end
+        end
+        if cellCount > CELL_SLOTS then
+            return nil, "keeps cells in more slots than a closure may name", pc
         end
         if made.frees ~= "nothing" and not fn.claims.frees then
             return nil, "may free something, and says it doesn't", pc

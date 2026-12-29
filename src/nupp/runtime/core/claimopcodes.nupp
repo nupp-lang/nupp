@@ -29,45 +29,50 @@ export const HOW_TYPED: uint64 = 4ULL
 export const HOW_RESULT: uint64 = 5ULL
 export const HOW_ANSWER: uint64 = 6ULL
 export const HOW_CLOSURE: uint64 = 7ULL
-export const HOW_LIBRARY: uint64 = 8ULL
-export const HOW_HANDLER: uint64 = 9ULL
-export const HOW_ELEMENT: uint64 = 10ULL
-export const HOW_POPPED: uint64 = 11ULL
-export const HOW_REFUSED: uint64 = 12ULL
+export const HOW_FRAMED: uint64 = 8ULL
+export const HOW_LIBRARY: uint64 = 9ULL
+export const HOW_HANDLER: uint64 = 10ULL
+export const HOW_ELEMENT: uint64 = 11ULL
+export const HOW_POPPED: uint64 = 12ULL
+export const HOW_REFUSED: uint64 = 13ULL
 
 export const READS: uint64 = 1ULL
 export const KEEPS: uint64 = 2ULL
 export const SPENDS: uint64 = 3ULL
 export const TAKES: uint64 = 4ULL
 export const DROPS: uint64 = 5ULL
-export const LOST: uint64 = 6ULL
-export const PLAIN: uint64 = 7ULL
-export const OWNED: uint64 = 8ULL
-export const COPIED: uint64 = 9ULL
-export const PART: uint64 = 10ULL
-export const LOAN: uint64 = 11ULL
+export const CAPTURES: uint64 = 6ULL
+export const LOST: uint64 = 7ULL
+export const PLAIN: uint64 = 8ULL
+export const OWNED: uint64 = 9ULL
+export const COPIED: uint64 = 10ULL
+export const PART: uint64 = 11ULL
+export const LOAN: uint64 = 12ULL
+export const CELL: uint64 = 13ULL
+export const OUTER: uint64 = 14ULL
+export const CLOSURE: uint64 = 15ULL
 
 -- What opcode `op` does with claims, or 0 for one that touches no value slot and may
 -- fail.
 export function claims(op: uint64): uint64
     if op == 0ULL then -- K
-        return 0x170041ULL
+        return 0x180041ULL
     elseif op == 1ULL then -- Move
-        return 0x990041ULL
+        return 0x9A0041ULL
     elseif op == 2ULL then -- Nil
-        return 0x170041ULL
+        return 0x180041ULL
     elseif op == 3ULL then -- Add
-        return 0x18312100A1ULL
+        return 0x19312100A1ULL
     elseif op == 4ULL then -- Sub
-        return 0x18312100A1ULL
+        return 0x19312100A1ULL
     elseif op == 5ULL then -- Mul
-        return 0x18312100A1ULL
+        return 0x19312100A1ULL
     elseif op == 6ULL then -- Lt
-        return 0x17312100A1ULL
+        return 0x18312100A1ULL
     elseif op == 7ULL then -- Le
-        return 0x17312100A1ULL
+        return 0x18312100A1ULL
     elseif op == 8ULL then -- Eq
-        return 0x17312100A1ULL
+        return 0x18312100A1ULL
     elseif op == 10ULL then -- JmpIf
         return 0x110041ULL
     elseif op == 11ULL then -- JmpIfNot
@@ -77,7 +82,7 @@ export function claims(op: uint64): uint64
     elseif op == 14ULL then -- MOV.F
         return 0x40ULL
     elseif op == 15ULL then -- MOV.V
-        return 0x990041ULL
+        return 0x9A0041ULL
     elseif op == 16ULL then -- KINT
         return 0x40ULL
     elseif op == 17ULL then -- KI64
@@ -85,37 +90,37 @@ export function claims(op: uint64): uint64
     elseif op == 18ULL then -- KF64
         return 0x40ULL
     elseif op == 31ULL then -- BOX.I
-        return 0x180001ULL
+        return 0x190001ULL
     elseif op == 32ULL then -- Mod
-        return 0x18312100A1ULL
+        return 0x19312100A1ULL
     elseif op == 33ULL then -- BOX.F
-        return 0x180001ULL
+        return 0x190001ULL
     elseif op == 34ULL then -- UNBOX.I
         return 0x210001ULL
     elseif op == 35ULL then -- UNBOX.F
         return 0x210001ULL
     elseif op == 36ULL then -- Require
-        return 0x180021ULL
+        return 0x190021ULL
     elseif op == 46ULL then -- LT.I64
-        return 0x170001ULL
+        return 0x180001ULL
     elseif op == 47ULL then -- LE.I64
-        return 0x170001ULL
+        return 0x180001ULL
     elseif op == 48ULL then -- EQ.I64
-        return 0x170001ULL
+        return 0x180001ULL
     elseif op == 49ULL then -- LT.F64
-        return 0x170001ULL
+        return 0x180001ULL
     elseif op == 50ULL then -- CallK
         return 0x3ULL
     elseif op == 51ULL then -- LE.F64
-        return 0x170001ULL
+        return 0x180001ULL
     elseif op == 52ULL then -- EQ.F64
-        return 0x170001ULL
+        return 0x180001ULL
     elseif op == 56ULL then -- Ret
         return 0x140041ULL
     elseif op == 58ULL then -- NewTable
-        return 0x180001ULL
+        return 0x190001ULL
     elseif op == 59ULL then -- GetIdx
-        return 0x18312100A1ULL
+        return 0x19312100A1ULL
     elseif op == 60ULL then -- SetIdx
         return 0x34211100A1ULL
     elseif op == 61ULL then -- CALL
@@ -139,7 +144,7 @@ export function claims(op: uint64): uint64
     elseif op == 70ULL then -- LOADF.F64
         return 0x210001ULL
     elseif op == 71ULL then -- LOADF.V
-        return 0x9B0001ULL
+        return 0x9C0001ULL
     elseif op == 72ULL then -- STOREF.I64.GC
         return 0x110001ULL
     elseif op == 73ULL then -- STOREF.F64.GC
@@ -159,13 +164,13 @@ export function claims(op: uint64): uint64
     elseif op == 80ULL then -- STOREF.V.REGION
         return 0x24120011ULL
     elseif op == 81ULL then -- STOREF.I64.OWNED
-        return 0xCULL
+        return 0xDULL
     elseif op == 82ULL then -- STOREF.F64.OWNED
-        return 0xCULL
+        return 0xDULL
     elseif op == 86ULL then -- Not
-        return 0x17210041ULL
+        return 0x18210041ULL
     elseif op == 88ULL then -- Len
-        return 0x182100A1ULL
+        return 0x192100A1ULL
     elseif op == 98ULL then -- NEW.FRAME
         return 0x2ULL
     elseif op == 99ULL then -- NEW.REGION
@@ -173,25 +178,25 @@ export function claims(op: uint64): uint64
     elseif op == 100ULL then -- NewClosure
         return 0x7ULL
     elseif op == 101ULL then -- NewCell
-        return 0x18240001ULL
+        return 0x19240001ULL
     elseif op == 102ULL then -- GetCell
-        return 0x9B0001ULL
+        return 0x9C0001ULL
     elseif op == 103ULL then -- SetCell
         return 0x24120011ULL
     elseif op == 104ULL then -- GetUpval
-        return 0x1B0041ULL
+        return 0x1C0041ULL
     elseif op == 105ULL then -- NEW.OWNED
-        return 0xCULL
+        return 0xDULL
     elseif op == 106ULL then -- NEW.GC
-        return 0x180001ULL
+        return 0x190001ULL
     elseif op == 109ULL then -- DROP
-        return 0xCULL
+        return 0xDULL
     elseif op == 110ULL then -- MOV.X
         return 0x40ULL
     elseif op == 182ULL then -- YIELD.V
-        return 0x18240021ULL
+        return 0x19240021ULL
     elseif op == 183ULL then -- AWAIT.V
-        return 0x180021ULL
+        return 0x190021ULL
     elseif op == 186ULL then -- CALLT
         return 0x4ULL
     elseif op == 187ULL then -- RET.I
@@ -207,45 +212,45 @@ export function claims(op: uint64): uint64
     elseif op == 192ULL then -- RET.N
         return 0x45ULL
     elseif op == 193ULL then -- NEW.RESULT
-        return 0x180001ULL
+        return 0x190001ULL
     elseif op == 194ULL then -- GETCELL.V
-        return 0x9B0001ULL
+        return 0x9C0001ULL
     elseif op == 195ULL then -- SETCELL.V
         return 0x24120011ULL
     elseif op == 196ULL then -- GETUPVAL.V
-        return 0x1B0041ULL
+        return 0x1C0041ULL
     elseif op == 197ULL then -- KV
-        return 0x170041ULL
+        return 0x180041ULL
     elseif op == 198ULL then -- KSTR
-        return 0x170001ULL
+        return 0x180001ULL
     elseif op == 199ULL then -- JT.V
         return 0x110041ULL
     elseif op == 200ULL then -- JF.V
         return 0x110041ULL
     elseif op == 201ULL then -- NOT.V
-        return 0x17210041ULL
+        return 0x18210041ULL
     elseif op == 202ULL then -- ISNIL.V
-        return 0x17210041ULL
+        return 0x18210041ULL
     elseif op == 203ULL then -- GETKEY.V
-        return 0x182100A1ULL
+        return 0x192100A1ULL
     elseif op == 204ULL then -- SETKEY.V
         return 0x241100A1ULL
     elseif op == 205ULL then -- GETIDX.V
-        return 0x18312100A1ULL
+        return 0x19312100A1ULL
     elseif op == 206ULL then -- SETIDX.V
         return 0x34211100A1ULL
     elseif op == 207ULL then -- EQ.V
-        return 0x17312100A1ULL
+        return 0x18312100A1ULL
     elseif op == 208ULL then -- NEWTABLE.FRAME
-        return 0xCULL
+        return 0x190001ULL
     elseif op == 209ULL then -- NEWTABLE.REGION
-        return 0xCULL
+        return 0x190001ULL
     elseif op == 210ULL then -- NEW.HELD
-        return 0x9A0001ULL
+        return 0x9B0001ULL
     elseif op == 211ULL then -- NEWCLOSURE.FRAME
-        return 0xCULL
+        return 0x8ULL
     elseif op == 212ULL then -- NEWCELL.FRAME
-        return 0xCULL
+        return 0x1D240001ULL
     elseif op == 213ULL then -- LISTLEN
         return 0x210041ULL
     elseif op == 214ULL then -- LISTGET.I64
@@ -253,7 +258,7 @@ export function claims(op: uint64): uint64
     elseif op == 215ULL then -- LISTGET.F64
         return 0x210041ULL
     elseif op == 216ULL then -- LISTGET.V
-        return 0x172100009B0141ULL
+        return 0x182100009C0141ULL
     elseif op == 217ULL then -- LISTSET.I64
         return 0x110041ULL
     elseif op == 218ULL then -- LISTSET.F64
@@ -261,7 +266,7 @@ export function claims(op: uint64): uint64
     elseif op == 219ULL then -- LISTSET.V
         return 0x31110034120151ULL
     elseif op == 220ULL then -- KBOX
-        return 0x170041ULL
+        return 0x180041ULL
     elseif op == 228ULL then -- LOADE.I64
         return 0x210041ULL
     elseif op == 229ULL then -- LOADE.F64
@@ -271,21 +276,21 @@ export function claims(op: uint64): uint64
     elseif op == 231ULL then -- STOREE.F64
         return 0x110041ULL
     elseif op == 244ULL then -- DataGet
-        return 0xBULL
+        return 0xCULL
     elseif op == 245ULL then -- DataPut
         return 0x24120011ULL
     elseif op == 246ULL then -- DataNew
-        return 0x180001ULL
+        return 0x190001ULL
     elseif op == 247ULL then -- FrameGet
-        return 0xAULL
+        return 0xBULL
     elseif op == 248ULL then -- Destroy
         return 0x231100A1ULL
     elseif op == 249ULL then -- XPHandle
-        return 0x89ULL
+        return 0x8AULL
     elseif op == 250ULL then -- MathFloor
-        return 0x18210021ULL
+        return 0x19210021ULL
     elseif op == 251ULL then -- LibCall
-        return 0x8ULL
+        return 0x9ULL
     elseif op == 252ULL then -- RetN
         return 0x46ULL
     elseif op == 253ULL then -- CallV

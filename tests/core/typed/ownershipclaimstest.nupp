@@ -69,7 +69,8 @@ local function wrong(body: {string}, said: Claims, more: {[string]: any}?): stri
             entry = given.entry or 0,
             parameters = given.parameters or 0,
             claims = said,
-            lands = given.lands == true
+            lands = given.lands == true,
+            cells = given.cells
         },
         {
             describe = function(id: integer): any
@@ -227,6 +228,41 @@ function M.theRunningClosureIsBorrowed(): nil
     passes("read after a call", body(65535), said)
     fails("another one", "may be freed", body(0), said)
     fails("returned as a claim", "doesn't have", {code("GETUPVAL.V", 1, 0, 0, 65535), code("PANIC", 1)}, claims({}))
+end
+
+-- A closure in frame storage borrows the cells there it captures and takes the rest.
+function M.closuresEndBeforeTheirCells(): nil
+    local made, celled, closed = code("BOX.I", 1, 0), code("NEWCELL.FRAME", 2, 1), code("NEWCLOSURE.FRAME", 5, 1, 1)
+    local endCell, endClosure, ending = code("SETIDX.V", 3, 3, 2), code("SETIDX.V", 3, 3, 5), code("PANIC", 4)
+    local slots = 16
+    local both = claims({slots = slots, runs = {{pc = 2, slots = {2}}, {pc = 4, slots = {}}}})
+    passes("the closure first", {made, celled, closed, endClosure, endCell, ending}, both)
+    local after = claims({slots = slots, runs = {{pc = 2, slots = {2}}, {pc = 3, slots = {5}}, {pc = 4, slots = {}}}})
+    fails("the cell first", "doesn't have", {made, celled, closed, endCell, endClosure, ending}, after)
+    fails(
+        "called after its cell",
+        "after its cleanup",
+        {made, celled, closed, endCell, code("NOT.V", 4, 5), ending},
+        after
+    )
+    -- Through a copy of the cell, too, and a copy of the closure ends with it.
+    local copied = {made, celled, code("MOV.V", 6, 2), code("NEWCLOSURE.FRAME", 5, 5, 1), code("MOV.V", 7, 5), endCell}
+    copied[7], copied[8] = code("NOT.V", 4, 7), ending
+    fails(
+        "a copy of it called after",
+        "may be freed",
+        copied,
+        claims({
+            slots = slots,
+            runs = {{pc = 3, slots = {2}}, {pc = 5, slots = {5}}}
+        })
+    )
+    local none = claims({slots = slots})
+    passes("a value it takes", {code("BOX.I", 2, 0), closed, endClosure, ending}, none)
+    fails("used after", "may be freed", {code("BOX.I", 2, 0), closed, code("NOT.V", 4, 2), ending}, none)
+    local outer = {code("GETUPVAL.V", 2, 0, 0, 1), closed, endClosure, ending}
+    passes("a cell the function captured", outer, none, {cells = 2})
+    fails("a value it captured", "doesn't have", outer, none, {cells = 1})
 end
 
 function M.parametersAreAsTheEntrySays(): nil
