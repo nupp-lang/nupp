@@ -845,8 +845,9 @@ end
 -- the step function has none. Here LISTLEN takes the number Len leaves.
 function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
     local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
-    local directory = paths.root .. "/build/pehandlertest"
-    assert(fs.mkdir(directory) or fs.exists(directory))
+    -- The edited modules go under a source root of their own, each where its name says, so
+    -- the project finds them by their names.
+    local include = "build/pehandlertest"
     local len, listlen = opcode("Len"), opcode("LISTLEN")
     for _, fixture in ipairs(fixtures) do
         local text
@@ -858,7 +859,9 @@ function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
             text = swapped(text, "opcode == " .. listlen .. " then", "opcode == " .. len .. " then")
         end
         if text ~= nil then
-            fixture.path = directory .. "/" .. fixture.moduleName:match("[^.]+$") .. ".nupp"
+            fixture.include = include
+            fixture.path = ("%s/%s/%s.nupp"):format(paths.root, include, (fixture.moduleName:gsub("%.", "/")))
+            assert(fs.mkdir(fs.dirname(fixture.path)) or fs.exists(fs.dirname(fixture.path)))
             local file = assert(io.open(fixture.path, "wb"))
             file:write(text)
             file:close()
@@ -902,6 +905,38 @@ function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
     test.eq(table.concat(guestbuild.dispatchedHandlers(alone), " "), "Invalid")
     test.eq(handlers.moduleOf("Invalid", alone), handlers.TYPED_STEP_MODULE)
     test.eq(callees(handlers.dispatched(alone, "Invalid")), "nupp.runtime.core.guestops.fail")
+end
+
+-- A guest's entry installs the typed handlers beside the others: its program is typed
+-- wherever the compiler that built it is.
+function M.aGuestDispatchesTypedOpcodes()
+    local typed = handlers.typedDispatch(runtime())
+    local names = guestbuild.dispatchedHandlers(runtime())
+    for name in pairs(typed) do
+        names[#names + 1] = name
+    end
+    local byName = {}
+    for index, name in ipairs(names) do
+        byName[name] = index * 4
+    end
+    local dispatch = guestlayout.dispatch(byName, typed)
+    test.eq(#dispatch, 256)
+    test(next(typed) ~= nil, "the typed step function has opcodes")
+    for name, id in pairs(typed) do
+        test.eq(dispatch[id + 1], byName[name], name)
+        test(dispatch[id + 1] ~= byName.Invalid, name .. " is refused")
+    end
+    byName[next(typed)] = nil
+    local ok, problem = pcall(guestlayout.dispatch, byName, typed)
+    test(not ok and tostring(problem):find("has no handler", 1, true), tostring(problem))
+    -- A program with an instruction the runtime lacks is refused before it runs.
+    local program = {}
+    for name, id in pairs(typed) do
+        program[#program + 1] = {code = string.char(id) .. ("\0"):rep(15)}
+    end
+    guestlayout.requireHandlers(program, names, typed)
+    ok, problem = pcall(guestlayout.requireHandlers, program, guestbuild.dispatchedHandlers(runtime()))
+    test(not ok and tostring(problem):find("no handler for opcode", 1, true), tostring(problem))
 end
 
 return M

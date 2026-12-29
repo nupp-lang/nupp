@@ -763,6 +763,24 @@ export function dispatchedHandlers(units: any?): {string}
     return units ~= nil and stepHandlers.handled({catalog = units.catalog, session = units.session}, names) or names
 end
 
+-- Every handler the runtime of `units` dispatches, the typed step function's after the
+-- others, and the typed ones' opcodes by name. A program is typed wherever the compiler
+-- building it runs typed code, so a runtime that lacks one refuses its programs.
+local function everyHandler(units: any): ({string}, {[string]: integer})
+    local names = dispatchedHandlers(units)
+    local typed = stepHandlers.typedDispatch({catalog = units.catalog, session = units.session})
+    local typedNames: {string} = {}
+    for name in pairs(typed) do
+        typedNames[#typedNames + 1] = name
+    end
+    table.sort(typedNames)
+    for _, name in ipairs(typedNames) do
+        names[#names + 1] = name
+    end
+
+    return names, typed
+end
+
 -- What the guest runtime is built from, under source root `root`: its
 -- modules (fixtures), the functions it is entered at (roots), and which of
 -- those take the handler ABI. The bundle's runtime and the C runtime
@@ -896,6 +914,7 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean, 
     local units, handlers = checkedRuntime(audited, aot)
     progress(("guest runtime session %ds\n"):format(os.time() - began))
     memory("runtime session")
+    local dispatched, typed = everyHandler(units)
     local phases = {}
     local started = os.clock()
     local chosen = runner.select(
@@ -908,7 +927,7 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean, 
             progress(("guest runtime %s %ds\n"):format(name, os.time() - began))
         end,
         units.session.module("nupp.runtime.core.context"),
-        dispatchedHandlers(units),
+        dispatched,
         aot and guestlayout.FRAME_DISPATCH_OFFSET or nil
     )
     local names, metrics = {}, {}
@@ -932,6 +951,8 @@ local function runtime(mode: string, cacheDirectory: string?, audited: boolean, 
     held = {
         codes = chosen.codes,
         owners = chosen.owners,
+        handlers = dispatched,
+        typed = typed,
         scopes = runtimeScopes(units, audited),
         timings = phases,
         metrics = metrics,
@@ -3327,6 +3348,7 @@ export function projectGuest(
     end
     local cache = require("nupp.core.sharedcache").directory("kernels")
     local held = runtime("normal", cache, false)
+    guestlayout.requireHandlers(compiled.functions, held.handlers, held.typed)
 
     local resolved = {}
     for qualified, owner in pairs(held.owners) do
@@ -3335,7 +3357,8 @@ export function projectGuest(
 
     return {
         executable = compiled,
-        handlers = handlerNames(caseName, 8),
+        handlers = held.handlers,
+        typed = held.typed,
         resolved = resolved,
         selected = held.codes,
         scopes = held.scopes,
@@ -3473,6 +3496,9 @@ export function guest(
     local held = runtime(mode, cacheDirectory, audited == true, aot)
     timings.compile = (timings.compile or 0) + compiled - began
     timings.runtime = (timings.runtime or 0) + os.clock() - compiled
+    local names = case.version >= 8 and held.handlers or handlerNames(caseName, case.version)
+    local typed = case.version >= 8 and held.typed or nil
+    guestlayout.requireHandlers(cached.functions, names, typed)
     local resolved = {}
     for name, owner in pairs(held.owners) do
         resolved[name] = {owner = owner}
@@ -3487,7 +3513,8 @@ export function guest(
         selected = held.codes,
         scopes = held.scopes,
         executable = cached,
-        handlers = handlerNames(caseName, case.version),
+        handlers = names,
+        typed = typed,
         caseName = caseName,
         audited = audited == true,
         refusals = {},

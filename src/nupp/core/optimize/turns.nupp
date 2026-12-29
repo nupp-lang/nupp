@@ -11,7 +11,9 @@ back to the first turn. So the first turn dominates those after it, with nothing
 between them, and numbering and `ranges` find what each of them need not do again.
 
 Loops are copied from the inside alone: one with another in it that writes nothing stays
-as it is.
+as it is. So does a loop in which nothing writes at all: `hoist-invariants` moves what its
+turns share ahead of it, and `ranges` and `vectorize-loops` prove its index from the
+constant it starts at, which the turns after a first one don't have.
 ]]
 
 const flat = require("nupp.compiler.vm.graphflat")
@@ -115,6 +117,29 @@ local function wayAround(
     end
 
     return reads and found or nil
+end
+
+-- By block, whether it starts a loop whose turns share what they read as it is: nothing
+-- in it writes, or ends a turn at a guard or by leaving, so what doesn't change moves
+-- ahead.
+local function sharing(g: Graph, flow: Flow, quiet: {[integer]: boolean}): {[integer]: boolean}
+    local found: {[integer]: boolean} = {}
+    for _, loop in ipairs(flow.loops) do
+        local shares = loop.header ~= 0
+        for _, at in ipairs(loop.blocks) do
+            shares = shares and quiet[at] and g.terminators[at] ~= "leave"
+            local id = shares and g.heads[at] or 0
+            while id ~= 0 do
+                shares = shares and numbering.effectOf(g, id) ~= "guard"
+                id = g.nexts[id]
+            end
+        end
+        if shares then
+            found[loop.header] = true
+        end
+    end
+
+    return found
 end
 
 -- A turn's copies: by block, its copy.
@@ -245,10 +270,11 @@ export function run(g: Graph): boolean
             end
         end
     end
+    local shares = sharing(g, flow, quiet)
     local copied: {[integer]: boolean} = {}
     local size: integer = 0
     for _, header in ipairs(headers) do
-        local around = wayAround(g, flow, quiet, latches, header)
+        local around = not shares[header] and wayAround(g, flow, quiet, latches, header) or nil
         if around ~= nil and around.size <= LOOP_INSTRUCTIONS and size + around.size <= GRAPH_INSTRUCTIONS then
             local apart = true
             for _, at in ipairs(around.blocks) do
