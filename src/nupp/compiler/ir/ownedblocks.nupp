@@ -185,10 +185,16 @@ end
 
 --- Ends every claim the block has but the ones `kept`, the last one first.
 export function releaseAll(w: Writer, s: Open, kept: {[integer]: boolean}): nil
-    for index = #s.owed, 1, -1 do
-        if not kept[s.owed[index]] then
-            release(w, s, s.owed[index])
+    local ended: {integer} = {}
+    for _, value in ipairs(s.owed) do
+        if not kept[value] then
+            ended[#ended + 1] = value
         end
+    end
+    if #ended == 1 then
+        release(w, s, ended[1])
+    elseif #ended > 1 then
+        operate(w, s, "release.all", 0, ended, ended, {})
     end
 end
 

@@ -5,17 +5,13 @@ which are packs, how many results it gives, and its signature.
 ]]
 
 const {type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
+const {type Records} = require("nupp.compiler.vm.checkednames")
 const graphs = require("nupp.core.ir.graph")
+const records = require("nupp.compiler.ir.records")
 const corelibrary = require("nupp.compiler.vm.corelibrary")
 
---- A function to lower: its id in the program, its graph, the exact types of its values
---- (nupp.compiler.vm.exacttypes) and whether its last parameter is a `...`.
-export type Source = {
-    id: integer,
-    graph: any,
-    typed: any,
-    variadic: boolean
-}
+--- A function to lower.
+export type Source = records.Source
 
 --- What is known of a function. `captures` says by number, from 1, which of its
 --- captures are cells. `packed` says it gives its results as one pack.
@@ -28,12 +24,22 @@ export record Known
     closes: boolean
     cells: {[integer]: boolean}
     packs: {[integer]: boolean}
+
+    --- The type of each value and result, as exacttypes writes one. No results are
+    --- given where there are not always as many.
+    kinds: {[integer]: string}
+
+    gives: {string}?
     callers: {[integer]: boolean}
 end
 
 --- The numbers of the types every function uses.
 export record Kinds
     all: Types
+
+    --- The records that are objects, by key.
+    shapes: {[string]: records.Shape}
+
     any: integer
     error: integer
     pack: integer
@@ -49,8 +55,6 @@ end
 
 --- How many of an operation's operands are not values.
 export const IMMEDIATES: {[string]: integer} = {K = 1, LibCall = 1, Closure = 1, Require = 1, GetUpval = 1}
-
-const RERAISE: integer = corelibrary.id("RERAISE")
 
 const NAMES: {
     [string]: string
@@ -81,6 +85,7 @@ export function kinds(all: Types): Kinds
 
     return Kinds(
         all = all,
+        shapes = {},
         any = any,
         error = graphs.typeOf(all, "error"),
         pack = graphs.typeOf(all, "pack"),
@@ -95,15 +100,16 @@ export function kinds(all: Types): Kinds
     )
 end
 
---- The number of the type exacttypes writes as `text`. A record is a table until its
---- fields have places of their own.
+--- The number of the type exacttypes writes as `text`.
 export function numberOf(k: Kinds, text: string): integer
     if text:sub(-1) == "?" then
         local inner = numberOf(k, text:sub(1, -2))
 
         return inner == k.any and k.any or graphs.typeOf(k.all, "optional", {inner})
     elseif text:sub(1, 7) == "record " then
-        return k.table
+        local shape = records.shapeOf(k.shapes, text)
+
+        return shape ~= nil and (shape as records.Shape).type or k.table
     end
 
     return graphs.typeOf(k.all, NAMES[text] or "any")
@@ -117,7 +123,7 @@ export function typeOf(k: Kinds, known: Known, value: integer): integer
         return k.pack
     end
 
-    return numberOf(k, known.source.typed.types[value])
+    return numberOf(k, known.kinds[value] or known.source.typed.types[value])
 end
 
 --- The library call `id` names.
@@ -216,50 +222,43 @@ local function cellsOf(
     return found
 end
 
--- How many results `source` gives and the type of each, or nil for the types when it is
--- not always as many.
-local function resultsOf(k: Kinds, known: Known): {integer}?
-    local types: {integer}? = nil
-    for _, block in ipairs(known.source.graph.blocks) do
-        local raises = false
-        for at, op in ipairs(block.op) do
-            raises = raises or op == "LibCall" and corelibrary.split(block.args[at][1]) == RERAISE
-        end
-        local term = block.term
-        if term.kind == "return" and not raises then
-            if term.spread ~= nil then
-                return nil
-            end
-            local given: {integer} = term.values or {term.value}
-            local each: {integer} = {}
-            for index, value in ipairs(given) do
-                each[index] = typeOf(k, known, value)
-            end
-            if types == nil then
-                types = each
-            elseif #(types as {integer}) ~= #each then
-                return nil
-            else
-                for index, number in ipairs(each) do
-                    if (types as {integer})[index] ~= number then
-                        (types as {integer})[index] = k.any
-                    end
-                end
-            end
-        end
-    end
-
-    return types or {}
-end
-
 --- How a value of type `number` is passed, where one with an owner has mode `mode`.
 export function passed(k: Kinds, number: integer, mode: integer): Passed
     return {type = number, mode = graphs.plain(k.all, number) and graphs.PLAIN or mode, from = 0}
 end
 
+-- Settles the types of the values of the functions `known`, whose calls `contracts`
+-- describe.
+local function settle(k: Kinds, sources: {Source}, known: {[integer]: Known}, contracts: {any}): nil
+    local all: {records.Typing}, byId: {[integer]: records.Typing} = {}, {}
+    for index, source in ipairs(sources) do
+        local its = known[source.id] as Known
+        local typing: records.Typing = {source = source, kinds = its.kinds, gives = nil, returns = false}
+        all[index], byId[source.id] = typing, typing
+    end
+    records.settle(k.shapes, all, function(term: any): records.Typing?
+        local contract = contracts[(term.contract as integer) + 1]
+        if contract.protected or contract.handled then
+            return nil
+        end
+
+        return byId[contract.target]
+    end)
+    for _, typing in ipairs(all) do
+        -- One that never returns gives nothing.
+        (known[typing.source.id] as Known).gives = typing.gives or not typing.returns and {} or nil
+    end
+end
+
 --- What is known of each function of `sources`, by id. A parameter is lent by the
---- caller and a result is the caller's.
-export function of(k: Kinds, sources: {Source}): {[integer]: Known}
+--- caller and a result is the caller's. `contracts` describe their calls, and
+--- `declared` the records they name.
+export function of(k: Kinds, sources: {Source}, contracts: {any}, declared: Records): {[integer]: Known}
+    k.shapes = records.of(k.all, declared, sources, function(shapes: {[string]: records.Shape}, text: string): integer
+        k.shapes = shapes
+
+        return numberOf(k, text)
+    end)
     local known: {[integer]: Known} = {}
     for _, source in ipairs(sources) do
         local g = source.graph
@@ -274,6 +273,8 @@ export function of(k: Kinds, sources: {Source}): {[integer]: Known}
             closes = false,
             cells = {},
             packs = packsOf(source),
+            kinds = {},
+            gives = nil,
             callers = {}
         )
     end
@@ -305,14 +306,17 @@ export function of(k: Kinds, sources: {Source}): {[integer]: Known}
             end
         end
     end
+    settle(k, sources, known, contracts)
     for _, its in pairs(known) do
         for value = 1, its.source.graph.nparams as integer do
             its.signature.parameters[value] = passed(k, typeOf(k, its, value), graphs.REF)
         end
-        local results = resultsOf(k, its)
-        its.packed = results == nil
-        for index, number in ipairs(results or {k.pack}) do
-            its.signature.results[index] = passed(k, number, graphs.OWN)
+        its.packed = its.gives == nil
+        if its.packed then
+            its.signature.results[1] = passed(k, k.pack, graphs.OWN)
+        end
+        for index, text in ipairs(its.gives or {}) do
+            its.signature.results[index] = passed(k, numberOf(k, text), graphs.OWN)
         end
     end
 
