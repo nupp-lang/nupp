@@ -257,10 +257,9 @@ a bodyless `.d.nupp` binding is refused.
 The language core's other effect changes have owners already.
 [Incremental core](../compiler/incremental-core.md) interns effect paths
 with the module's other names and keys them in the cache like any other
-fact. The [nogc spec](../compiler/nogc.md)
-adds `@nogc` on a function, which admits allocation only where the lowering
-places it off the collected heap, because placement is decided in the
-lowering, not by the checker.
+fact. See the [ownership spec](../compiler/nogc.md) for inferred
+retention, result aliases and storage. No public effect opts into
+collector-free execution.
 
 ### Out of scope
 

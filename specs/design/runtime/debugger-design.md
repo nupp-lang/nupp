@@ -153,7 +153,7 @@ write to a protected page, proves it. A comparison of an interval's two ends
 doesn't: a value can go 0, 1, 0.
 
 Every tier leaves the same variables out of a snapshot, by one liveness table
-taken from the bytecode. The collector follows it too, so state and weak
+taken from the bytecode. Recovery follows it too, so state and weak
 references match on replay.
 
 Recording stays off by default until its cost is measured: throughput, p99,

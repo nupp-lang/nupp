@@ -13,7 +13,7 @@ from facts it does not have to rediscover.
 
 Every tier reads this format, and none of them reads anything else.
 [Handlers and staging](handlers-and-staging.md) defines what each opcode
-means. [Placement and collector](placement-and-collector.md) defines the
+means. [Storage and reclamation](placement-and-collector.md) defines the
 storage classes the allocation opcodes name.
 [Language core](language-core.md) defines the types the opcodes carry.
 The [rewrite plan](../../../todo/planning/rewrite-core.md#phases) builds it
@@ -67,16 +67,19 @@ stencil hole at a field boundary, which the
 A frame is one array of 64-bit slots. Each slot has one kind for the whole
 function:
 
-| Kind | Holds | Traced |
+| Kind | Holds | Obligation |
 | --- | --- | --- |
-| `raw` | Integer or float bits of any width | No |
-| `vec` | One lane group of a vector, two or four aligned slots | No |
-| `ref.gc` | A reference to a collected object | Yes |
-| `ref.frame` | A reference to an object in this frame's storage | As a root range |
-| `ref.region` | A reference into a region a loop of the frame opened | As a root range |
-| `ref.held` | An object in a region the program holds | No, the region's own blocks are roots |
-| `ref.owned` | An owned value the frame must release, a region's handle among them | No |
-| `box` | An `any` value: a reference to a box carrying its type id | Yes |
+| `raw` | Scalar bits | None |
+| `vec` | Aligned vector lanes | None |
+| `ref.frame` | Frame object | Borrow until frame exit |
+| `ref.region` | Iteration object | Borrow until iteration exit |
+| `ref.held` | Object in a held region | Borrow under the region handle |
+| `ref.param` | Borrowed argument | Keep its backing live through the call |
+| `ref.result` | Partial result | Initialize or unwind the destination |
+| `ref.owned` | Unique owner or region handle | Transfer or drop once |
+| `ref.shared` | Independently shared object | Balance each strong claim |
+| `ref.frozen` | Immutable graph | Keep its backing alive |
+| `box` | A dynamic payload and type ID | Follow its verified layout |
 
 A struct local occupies a contiguous slot range whose kinds come from the
 struct's layout. `T?` of a reference uses the null reference. `T?` of a
@@ -84,7 +87,7 @@ scalar or struct takes one extra `raw` slot for presence. Only `any` is
 boxed. Typed values never carry tags.
 
 A slot's kind never changes within a function, so the lowering allocates
-slots per kind and GC maps are static.
+slots per kind and lifetime maps are static.
 
 ### Typed opcodes
 
@@ -97,11 +100,11 @@ alone. Representative families:
 | Compare and branch | `LT.I64.J`, `EQ.F64.J`, `EQ.REF.J` |
 | Conversions | `I64.F64`, `F64.I64.CHECKED`, `U32.I64` |
 | Vectors | `ADD.F32X4`, `FMA.F64X2`, `SPLAT.I32X4`, `SHUFFLE.I8X16`, `LOADV.F32X8`, `SELECT.MASK`, `REDUCE.ADD.F32X4`, the same families as scalars over each vector type, with masks for tails |
-| Field access | `LOADF.I32 a, b, offset`, `STOREF.REF.GC a, offset, c` |
+| Field access | `LOADF.I32 a, b, offset`, `STOREF.REF.SHARED a, offset, c` |
 | Element access | `LISTLEN`, `LISTGET.I64` and `LISTSET.V` read and write a list, which is a table or what an `Array<T>` keeps its elements in, and `LOADE.I64` and `STOREE.F64` a number in a struct such an array holds. They check the index themselves |
 | Calls | `CALL` to a known function, `CALLI` through an interface method table slot, `CALLF` through a function value, `CALLIMPORT`, `CALLC` with a C signature id |
-| Allocation | `NEW.FRAME`, `NEW.REGION`, `NEW.OWNED`, `NEW.GC`, each with a type id. `NEW.REGION` allocates in the region a loop's pass opens. `NEW.HELD` allocates in a region the program holds, named by its handle or by an object in it, and `NEW.RESULT` where the call says. `NEWTABLE.FRAME` and `NEWTABLE.REGION` make a table with its form and the room to start with. `NEWCLOSURE.FRAME` and `NEWCELL.FRAME` make a closure its maker alone calls and a cell it shares, in the frame or a loop's region. |
-| Suspension | `YIELD`, `AWAIT`, permitted only in a function flagged as suspending |
+| Allocation | `NEW.FRAME`, `NEW.REGION`, `NEW.OWNED`, `NEW.SHARED`, each with a type id. `NEW.REGION` allocates in the region a loop's pass opens. `NEW.HELD` allocates in a region the program holds, named by its handle or by an object in it, and `NEW.RESULT` where the call says. `NEWTABLE.FRAME` and `NEWTABLE.REGION` make a table with its form and the room to start with. `NEWCLOSURE.FRAME` and `NEWCELL.FRAME` make a closure its maker alone calls and a cell it shares, in the frame or a loop's region. |
+| Suspension | Internal suspension operations, permitted only when inferred. Calls keep ordinary syntax |
 | Failure | `PANIC`, which unwinds to the task or worker boundary |
 | Dynamic edge | `ANYBOX` wraps a typed value with its type id, and `ANYCAST` narrows an `any` to a type, checked against the box's type id. Nothing else reads an `any`, so field access and calls run on the narrowed value |
 
@@ -132,9 +135,10 @@ Each function carries a frame layout table:
 - cleanup records for `defer` and affine values, in release order;
 - whether the function may suspend.
 
-The collector reads root maps from it, deopt reads it to rebuild
-canonical frames, snapshots read it to walk suspended frames, and the
-verifier checks code against it.
+Record live owner slots, borrows and their backing owner, initialized
+fields, result destinations and pending drops in the same table.
+Recovery uses it to rebuild canonical frames. Snapshots use it to save
+suspended tasks. The verifier checks the plan against all incoming paths.
 
 ### Generic instantiations
 
@@ -162,16 +166,26 @@ fewer.
 A function that returns a fresh value takes a result destination, the storage
 its caller chose, and the allocations that reach only the result go there.
 
-A store opcode names its destination's storage class. The verifier
-rejects a store of a `ref.frame`, `ref.region` or `ref.owned` slot into
-a collected object, which is the
-[pointer-direction rule](placement-and-collector.md#pointer-direction)
-checked on bytecode, plugins included. It also rejects a store from one region
-into another, unless the value stored is the handle of an owned region.
+An independent return uses a unique or shared destination. A borrow
+cannot be stored past its owner's lifetime. See the
+[pointer-direction rule](placement-and-collector.md#pointer-direction).
+Verify imported call summaries and layouts before trusting them. Reject a
+use after move, a missing release on an exceptional edge, a double drop,
+an uninitialized result or an unbacked borrow, including in a plugin.
+
+`MOVE` transfers a claim, `RETAIN` acquires one, `RELEASE` ends one and
+`DROP` runs the layout's destruction plan. These are logical operations.
+Emit none for an internal edge with a static lifetime proof. A store
+carries the ownership action and, independently, the history action.
+
+Version the new plan and opcodes. Never reinterpret an old `NEW.GC` or
+`ref.gc` as a proof. Decode the pinned seed in its old format and derive
+a verified plan or use the previous bootstrap path during migration.
+Keep supported decoders at cutover, without a collecting execution path.
 
 ### Suspension
 
-A function whose may-suspend flag is clear contains no `YIELD` or `AWAIT`
+A function whose may-suspend flag is clear contains no suspending opcode
 and calls no function whose flag is set. The checker already infers the
 flag (`src/nupp/compiler/check/nosuspend.nupp`), and an exported
 function type carries it as `noYield` in the image's interface section,
@@ -284,7 +298,7 @@ trust system's capability configuration.
   every value operation. Typed slots carry raw bits, and only `any` boxes.
 - **Register windows per class,** as runtime contracts 3.2 has them. One
   slot array with fixed kinds gives one canonical frame form for deopt,
-  snapshots and GC maps.
+  snapshots and lifetime maps.
 - **Variable-length byte recipes,** as today. Fixed words keep decoding a
   mask and stencil holes at field boundaries.
 
