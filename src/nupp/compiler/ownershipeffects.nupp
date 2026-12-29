@@ -153,6 +153,40 @@ export function same(left: Owns, right: Owns): boolean
     return left == right or left.top == right.top and preserves(left, right) and preserves(right, left)
 end
 
+--- The facts of a call to a constructor with facts `owns` and `stores`. Its result is
+--- parameter 1 of the body, new unless the body lets something else hold it.
+export function constructing(owns: Owns, stores: storeeffects.Places): Owns
+    if owns.top or stores.top then
+        return unknown
+    end
+    local kept = stores.escapes & 1 ~= 0 or (stores.into[1] or 0) ~= 0
+    local out: Owns = {
+        top = false,
+        made = kept and 0 or 1,
+        other = kept and 1 or 0,
+        same = {},
+        parts = {},
+        writes = {},
+        puts = {}
+    }
+    for index, fields in pairs(owns.writes) do
+        if index > 1 then
+            out.writes[index - 1] = fields
+        end
+    end
+    for index, holders in pairs(owns.puts) do
+        for holder, fields in pairs(holders) do
+            if index > 1 and holder > 1 then
+                local all = out.puts[index - 1] or {}
+                out.puts[index - 1] = all
+                all[holder - 1] = fields
+            end
+        end
+    end
+
+    return out
+end
+
 -- Where a value came from: the expressions that made it, the parameters it may be,
 -- those it may be read out of and by which fields, and whether it may be anything else.
 local record Origin
@@ -380,8 +414,11 @@ export function infer(info: any, contents: any, reading: Reading): Owns
 
     -- The facts of the body `call` runs, or nil where only its type is known.
     local function ownsOf(call: any): Owns?
-        local callee = not call.constructorEntry and not storeeffects.dispatches(call) and reading.resolve(call) or nil
+        local callee = not storeeffects.dispatches(call) and reading.resolve(call) or nil
         local owns = of(callee and callee.summary)
+        if call.constructorEntry then
+            owns = constructing(owns, storeeffects.of(callee and callee.summary))
+        end
 
         return not owns.top and owns or nil
     end
@@ -399,7 +436,8 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         local bit = 1 << (slot - 1)
         local owns = ownsOf(call)
         if owns == nil then
-            result.other = places.elsewhere & bit ~= 0
+            -- A body whose facts are lost may give anything back.
+            result.other = places.elsewhere & bit ~= 0 or reading.resolve(call) ~= nil
             for index = 1, MAX_PARAMS do
                 if (places.returns[slot] or 0) & (1 << (index - 1)) ~= 0 then
                     local value = argument(args, index)

@@ -272,6 +272,48 @@ end
     )
 end
 
+-- What a constructor stores in `self` is in the result, and what `self` is stored in
+-- holds it.
+function M.aConstructorPlacesItsArguments(): nil
+    expect(
+        [[
+local record Around
+    n: integer
+    cell: Cell?
+    constructor(self, cell: Cell, other: Cell, all: {Around})
+        self.n = other.n
+        self.cell = cell
+        all[1] = self
+    end
+end
+local record Shared
+    n: integer
+    cell: Cell?
+    constructor(self, cell: Cell?)
+        self.n = 1
+        self.cell = cell or kept[1]
+    end
+end
+local record Copy
+    n: integer
+    constructor(self, cell: Cell)
+        self.n = cell.n
+    end
+end
+local function around(cell: Cell, other: Cell, all: {Around}): Around
+    return Around(cell, other, all)
+end
+local function shared(cell: Cell): Shared
+    return Shared(cell)
+end
+local function copy(cell: Cell): Copy
+    return Copy(cell)
+end
+]],
+        {around = "1>3 returns 1=1,3", shared = "returns 1=1 other 1", copy = ""}
+    )
+end
+
 function M.methodsPlaceTheirReceiver(): nil
     expect(
         [[

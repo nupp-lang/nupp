@@ -418,6 +418,59 @@ local function applied(
     return out
 end
 
+-- The masks of `all` as a constructor's caller numbers its arguments, `self` left out.
+local function pastSelf(all: {[integer]: integer}): {[integer]: integer}
+    local out: {[integer]: integer} = {}
+    for index = 2, MAX_PARAMS do
+        local others = (all[index] or 0) >> 1
+        if others ~= 0 then
+            out[index - 1] = others
+        end
+    end
+
+    return out
+end
+
+--- The facts of a call to a constructor with facts `stores`: its result is parameter 1
+--- of the body, which the caller doesn't pass.
+export function constructing(stores: Places): Places
+    if stores.top then
+        return unknown
+    end
+    local out = none()
+    out.into = pastSelf(stores.into)
+    out.escapes = stores.escapes >> 1
+    out.receives = stores.receives >> 1
+    out.held = stores.held >> 1
+    -- What the new value holds, and what holds it: a caller sees its arguments joined
+    -- through the result.
+    local inside: integer, around: integer = 0, (stores.into[1] or 0) >> 1
+    for index = 2, MAX_PARAMS do
+        if (stores.into[index] or 0) & 1 ~= 0 then
+            inside = inside | 1 << (index - 2)
+        end
+    end
+    out.held = out.held | inside
+    out.returns[1] = inside | around
+    if stores.escapes & 1 ~= 0 then
+        out.escapes = out.escapes | inside
+    end
+    if stores.receives & 1 ~= 0 then
+        out.receives = out.receives | around
+    end
+    if (stores.escapes | stores.receives) & 1 ~= 0 then
+        out.elsewhere = 1
+    end
+    eachBit(inside, function(index: integer): nil
+        local others = around & ~(1 << (index - 1))
+        if others ~= 0 then
+            out.into[index] = (out.into[index] or 0) | others
+        end
+    end)
+
+    return out
+end
+
 --- The facts of one call: those of the body it runs where that is known, and what the
 --- callee's type states otherwise. A method's receiver is parameter 1.
 ---
@@ -431,7 +484,7 @@ export function ofCall(
     forwards: (function(any): boolean)?
 ): Places
     if call.constructorEntry then
-        return unknown
+        return constructing(of(known and known.summary))
     end
     local stores = known and not dispatches(call) and known.summary and known.summary.stores
     if stores and not stores.top then

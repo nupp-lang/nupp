@@ -131,6 +131,89 @@ end
     )
 end
 
+function M.aConstructorsResultIsNewUnlessItLetsSelfOut(): nil
+    expect(
+        [[
+local record Plain
+    n: integer
+    cell: Cell?
+    constructor(self, n: integer, cell: Cell?)
+        self.n = n
+        self.cell = cell
+    end
+end
+local record Listed
+    n: integer
+    constructor(self, all: {Listed})
+        self.n = 1
+        all[#all + 1] = self
+    end
+end
+local everything: {any} = {}
+local record Global
+    n: integer
+    constructor(self)
+        self.n = 1
+        everything[1] = self
+    end
+end
+local record Marks
+    n: integer
+    constructor(self, cell: Cell, other: Cell)
+        self.n = 1
+        cell.after = other
+    end
+end
+local record Two
+    text: string
+    constructor(self, text: string)
+        self.text = text
+    end
+    constructor(self, code: integer)
+        self.text = tostring(code)
+        everything[1] = self
+    end
+end
+local function plain(cell: Cell): Plain
+    return Plain(1, cell)
+end
+local function read(cell: Cell): Cell?
+    return Plain(1, cell).cell
+end
+local function given(): Cell
+    local cell = Cell(n = 1)
+    local around = Plain(1, cell)
+    return cell
+end
+local function listed(all: {Listed}): Listed
+    return Listed(all)
+end
+local function published(): Global
+    return Global()
+end
+local function marks(first: Cell, second: Cell): Marks
+    return Marks(first, second)
+end
+local function quiet(): Two
+    return Two("a")
+end
+local function loud(): Two
+    return Two(1)
+end
+]],
+        {
+            plain = "new 1",
+            read = "other 1",
+            given = "other 1",
+            listed = "other 1 writes 1.*",
+            published = "other 1",
+            marks = "new 1 writes 1.after puts 2>1.after",
+            quiet = "new 1",
+            loud = "other 1"
+        }
+    )
+end
+
 function M.somethingElseThatHoldsAResultMakesItNotNew(): nil
     expect(
         [[

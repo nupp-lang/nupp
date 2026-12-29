@@ -319,6 +319,9 @@ escape. In recursive groups converge before publishing a proof. A body edit
 can change a summary without changing a type. Recheck users of changed
 facts. Never treat a missing summary as a borrow.
 
+What a constructor returns is new unless its body stores `self` somewhere.
+A constructor another module declares has no summary there yet.
+
 Use the existing effect paths, typed result operands and frame layout
 tables. Extend them to name the owner, drop point and exception behavior.
 A live borrowed slot requires a live backing owner through its last use.
@@ -428,6 +431,7 @@ graph TD
 - [ ] `ownership-lowering` Emit and verify destruction (R7, R8) (**PHASE**)
   - [ ] `ownership-values` Lower aggregates with reference fields
     - In-process tests cover strings, arrays, optionals, functions, generics and records in structs. Copies have independent fields, shared payloads keep identity, and nested writes and interface calls preserve the language rules. Only C declarations promise C layout.
+    - A constructor's summary crosses an import, so what it builds is new to every caller.
     - Reload refuses an edit that breaks an ownership fact a running caller's code relied on, such as a fresh result, and accepts every other change to those facts.
   - [ ] `ownership-drops` Balance every control-flow edge
     - Verify moves, independent claims, replacement, self-assignment and initialized prefixes on early return, caught error, cancellation and unwind. A proven internal edge emits no retain, release, owner link or graph operation.
