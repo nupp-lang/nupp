@@ -427,7 +427,7 @@ local CASES: {[string]: {
     errorsruntime = {fixture = "catalog-errors-runtime", version = 8},
     errorsuncaught = {fixture = "catalog-errors-uncaught", version = 8},
     tablesfrozen = {fixture = "catalog-tables-frozen", version = 8},
-    tablespacked = {fixture = "catalog-tables-packed", version = 8},
+    tablespacked = {fixture = "catalog-tables-packed", version = 8, follow = true},
     tablespackedsemantics = {fixture = "catalog-tables-packed-semantics", version = 8},
     tablesset = {fixture = "catalog-tables-set", version = 8},
     setoperators = {fixture = "catalog-set-operators", version = 8, follow = true},
@@ -2941,11 +2941,21 @@ local function piecesOf(
     local stored: number = 0.0
     local waiting: {integer} = {}
 
-    local function finished(index: integer, piece: any): nil
+    local function reuseOf(index: integer): corepiece.Reuse?
+        if fresh or keys[index] == nil then
+            return nil
+        end
+
+        return store.reuse(catalog.modules[index].name)
+    end
+
+    local function finished(index: integer, piece: any, reuse: corepiece.Reuse?): nil
         pieces[index] = piece
         if keys[index] ~= nil then
             local keeping = os.clock()
-            store.keep(keys[index], piece)
+            if store.keep(keys[index], piece) and reuse ~= nil then
+                store.follow(catalog.modules[index].name, piece, reuse)
+            end
             stored += os.clock() - keeping
         end
     end
@@ -2963,10 +2973,11 @@ local function piecesOf(
             corepiece.start(state, index)
             waiting[#waiting + 1] = index
         end
-        waiting = corepiece.finishReady(state, waiting, finished, retainInstructionDetails)
+        waiting = corepiece.finishReady(state, waiting, finished, retainInstructionDetails, reuseOf)
     end
     for _, index in ipairs(waiting) do
-        finished(index, corepiece.finish(state, index, retainInstructionDetails))
+        local reuse = reuseOf(index)
+        finished(index, corepiece.finish(state, index, retainInstructionDetails, reuse), reuse)
     end
     if store then
         store.close()

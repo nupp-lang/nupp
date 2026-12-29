@@ -166,5 +166,13 @@ export function account(
         end
     end
 
-    return Account(compiled = compiled, reused = reused, queries = engine.summary(e, since), reran = reran)
+    -- The kinds that lower code run in a build, not in this account.
+    const queries: {KindCount} = {}
+    for _, count in ipairs(engine.summary(e, since)) do
+        if count.kind == "module" then
+            queries[#queries + 1] = count
+        end
+    end
+
+    return Account(compiled = compiled, reused = reused, queries = queries, reran = reran)
 end

@@ -40,9 +40,11 @@ local record stitchcalls
     breakpoint: function(fn: any, index: integer, set: boolean): integer?
 
     --- Has the runtime record what typed functions do from now on
-    --- (nupp.runtime.core.profiles), or stop, which keeps what it recorded. Answers
-    --- false, and changes nothing, where the runtime cannot.
-    profile: function(on: boolean): boolean
+    --- (nupp.runtime.core.profiles), or stop, which keeps what it recorded. With a
+    --- number, tier 2 is asked for one that has been entered or gone round so often,
+    --- instead of as soon as may be. Answers false, and changes nothing, where the
+    --- runtime cannot.
+    profile: function(on: boolean | integer): boolean
 
     --- What function `id` of the program, from zero, is known by in another build of
     --- it: its symbol for `part` 0, or nil for one without, and the digest of its

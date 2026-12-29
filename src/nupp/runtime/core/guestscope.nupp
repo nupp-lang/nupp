@@ -296,10 +296,10 @@ export struct Services
     breakpointbytes: uint64
     breakpointcount: uint64
     stopping: uint64
-    -- The function that turned hot last, plus one, or 0, and the header of its hot
-    -- loop, or 0; 1 while the running call is `requester`'s; what was asked for by
-    -- function id, in a mapping of so many bytes close unmaps; and the newest pages
-    -- of tier 2's code, which close unmaps with those before them.
+    -- The hot function most looks saw run lately, plus one, or 0, and the header of its
+    -- hot loop, or 0; 1 while the running call is `requester`'s; what was asked for by
+    -- function id, in a mapping of so many bytes close unmaps; and the newest pages of
+    -- tier 2's code, which close unmaps with those before them.
     hot: uint64
     hotloop: uint64
     asking: uint64
@@ -311,12 +311,19 @@ export struct Services
     -- unmaps, or 0.
     profiling: uint64
     profiles: uint64
-    -- 1 while what functions do is recorded (`profiles`).
+    -- While what functions do is recorded (`profiles`), how often one does something
+    -- before it is hot (nupp.runtime.core.tiercode), or 0.
     recording: uint64
     -- One more than the instructions the program had left when it called `stitcher` or
     -- `requester`, whose own aren't charged to it, or 0 while neither runs or it has no
     -- limit.
     stitchlimit: uint64
+    -- How many of the looks at hot functions `hot` leads by, and how many there were
+    -- since tier 2 was last asked for one (nupp.runtime.core.tiercode).
+    hotlead: uint64
+    hotlooks: uint64
+    -- The address of the word tier 2 answers what it was last asked for in, or 0.
+    making: uint64
 end
 
 --- Services.jit before tier-up asks the bridge for the JIT, and once it
@@ -454,6 +461,9 @@ export function prepare(base: voidptr, bytes: uint64): uint64
     native.store64(services, native.fieldOffset<Services>("profiles"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("recording"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("stitchlimit"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("hotlead"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("hotlooks"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("making"), 0ULL)
 
     return native.address(services)
 end

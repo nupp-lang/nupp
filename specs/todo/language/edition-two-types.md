@@ -145,6 +145,11 @@ take keys out, and stops the program when it adds one. Any key type
 that satisfies `Hash` works, and `NaN` is refused where it is inserted. The
 operators `Set` has today keep their meaning.
 
+Lists of numbers and booleans keep them unboxed, and so does the index that
+says where each such key is, a packed list of integers that two library calls
+read and make (`keyindex.nupp`). So a map of numbers needs no per-element
+release. Any other key is found through a table.
+
 ### Until the flip
 
 The repository's own library is edition 1 until the flip, so an edition 2
@@ -226,7 +231,7 @@ graph TD
 
 ## Tasks
 
-- [ ] `values-cases` Run a conformance case as edition 2 (**PHASE**)
+- [x] `values-cases` Run a conformance case as edition 2 (**PHASE**)
   - A case names its edition, and `conformance.run`, `refuses`, `traps` and `opcodes` compile its programs in it, including one that declares a record. The cases "number is not a type", "integer division by zero traps" and "an export without a written type is refused" run without their pending marks.
 - [ ] `values-types` Build numbers, structs and arrays (**PHASE**) (**PARALLEL**)
   - [x] `values-numbers` Compute in every width
@@ -258,7 +263,7 @@ graph TD
     - [x] `values-array-library` Grow and search arrays in library code (R3)
       - Door: one-way: `Array`'s methods become public.
       - `push`, `pop`, `insert`, `remove`, `clear`, `sort`, `find` and `slice` are Nupp code with doc comments and tests, and "array growth is library code over element access" passes without its pending mark.
-    - [ ] `values-array-opcodes` Read and write elements in typed code (R3)
+    - [x] `values-array-opcodes` Read and write elements in typed code (R3)
       - The typed code of a loop that sums an `Array<i64>` or an `Array<f64>` makes no call for an element and holds `LISTGET` of that type, and one that fills it holds `LISTSET`.
       - The task's pull request gives the loop's time beside the same loop over a list in edition 1, interpreted and compiled.
       - "a proved index needs no bounds check" is written with `Array<i64>`, asks that the array's own check is gone, and passes without its pending mark.
@@ -278,7 +283,7 @@ graph TD
     - `HashMap` and `HashSet` are Nupp code over the method protocol, keep insertion order across removal and growth, give `nil` for a missing key, refuse `NaN`, and iterate in the same order after a snapshot is restored.
     - Maps and sets of scalars require no per-element release. Replacement, removal and growth transfer or drop independently held payloads exactly once.
     - The case "a literal takes the type its context expects" passes without its pending mark, and today's set operator tests pass on `HashSet`.
-  - [ ] `values-map-sorted` Build sorted maps and sets (R4)
+  - [x] `values-map-sorted` Build sorted maps and sets (R4)
     - Door: one-way: `SortedMap` and `SortedSet` become root names of edition 2.
     - Both iterate by their key's `Ord` after random insertions and removals checked against a sorted array, and `Ordered` in a bound accepts them and refuses a map that promises no order.
 - [ ] `values-one-form` Leave one way to write each (**PHASE**)
