@@ -1,0 +1,122 @@
+--[[
+Stores of an object that nothing has touched since a body built it.
+
+`local node = Node(children = {})` and then `parent.children[1] = node` store an object
+that leads back to nothing: all it holds came with it. So the store closes no cycle,
+wherever the body puts the object next. `nupp.compiler.ownershipcycles` asks here before
+it takes such a store for one that links two objects.
+
+The object has to be in a local that nothing assigns again, and the store has to be the
+first place that names it. A store in a loop or a function that the local is outside of
+may run again later, and so may one that a `goto` leads back to.
+]]
+
+local cst = require("nupp.compiler.syntax.cst")
+local storeeffects = require("nupp.compiler.storeeffects")
+
+const LOOPS: {[string]: boolean} = {whileStmt = true, repeatStmt = true, fornumStmt = true, forinStmt = true}
+
+-- A local whose value was built where it is declared.
+local record Built
+    made: any
+
+    -- The loop or function it is declared in.
+    inside: any
+
+    -- The first place that names it, and the loop or function that place is in.
+    named: any?
+    namedInside: any?
+
+    -- Whether a label stands between the two.
+    returns: boolean = false
+end
+
+--- The locals of one module that hold something built where they are declared.
+export record Values
+    @private of: {[any]: Built}
+end
+
+-- The object `node` builds, under parentheses and casts, or nil.
+local function building(node: any): any
+    while node ~= nil and (node.kind == "paren" or node.kind == "castExpr") do
+        node = node.expr
+    end
+
+    return node ~= nil and (node.kind == "tableExpr" or storeeffects.builds(node)) and node or nil
+end
+
+export function of(root: any): Values
+    local values = Values(of = {})
+    local waiting: {[Built]: boolean} = {}
+
+    local function walk(node: any, inside: any): nil
+        if cst.isToken(node) then
+            return
+        end
+        if node.kind == "labelStmt" then
+            for each in pairs(waiting) do
+                each.returns = true
+            end
+        end
+        local built = values.of[storeeffects.definition(node) or false]
+        if built ~= nil then
+            if built.named == nil then
+                built.named, built.namedInside = node, inside
+                waiting[built] = nil
+            end
+
+            return
+        end
+        if LOOPS[node.kind] or storeeffects.nested[node.kind] then
+            inside = node
+        end
+        for _, child in ipairs(node) do
+            walk(child, inside)
+        end
+        if node.kind == "localStmt" and #node.names == 1 and #(node.exprs or {}) == 1 then
+            local made = building(node.exprs[1])
+            local binding = node.names[1].definition
+            if made ~= nil and binding ~= nil and not binding.reassigned then
+                local each = Built(made = made, inside = inside)
+                values.of[binding] = each
+                waiting[each] = true
+            end
+        end
+    end
+
+    walk(root, nil)
+
+    return values
+end
+
+-- Whether all that the object `made` holds is new too, or something `isApart` accepts.
+local function holdsOnly(made: any, isApart: function(any): boolean): boolean
+    for _, field in ipairs(made.fields or made.args and made.args.exprs or {}) do
+        local value = field.value or field
+        local inner = building(value)
+        if inner ~= nil then
+            if not holdsOnly(inner, isApart) then
+                return false
+            end
+        elseif not isApart(value.inferredType) then
+            return false
+        end
+        if field.kind == "fieldBracket" and not isApart(field.key.inferredType) then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- Whether `value`, the expression a store takes its value from, gives an object that
+--- holds nothing but new objects and what `isApart` accepts by its type.
+export function untouched(values: Values, value: any, isApart: function(any): boolean): boolean
+    local built = values.of[storeeffects.definition(value) or false]
+
+    return built ~= nil
+        and built.named == value
+        and built.namedInside == built.inside
+        and not built.returns
+        and holdsOnly(built.made, isApart)
+end

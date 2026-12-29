@@ -67,7 +67,7 @@ comparison can measure code quality independently of the build.
 
 ### Suspension
 
-Compute suspension through calls, waits, yields and interruptible polls.
+Compute suspension through calls, waits and yields. A poll is no suspension point.
 Ordinary source uses no `async` or `await`. A straight-line function with
 no suspension point uses a normal native frame. A suspendable call can
 return a status with its result. On suspension, save values needed after

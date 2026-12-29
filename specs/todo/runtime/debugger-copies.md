@@ -76,8 +76,11 @@ in any snapshot, and nothing else does. When one raises, when the heap is at
 its limit, or when the snapshot is larger than the run may keep, the snapshot is
 dropped and the report stays.
 
-`run` takes these snapshots only when asked with `restorable`, which the
-server sets by default and a person's `nupp run --debug` doesn't.
+These snapshots are a debugging option, the only ones not taken at a
+[capture point](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#capture-points).
+They are off unless asked for: `run` takes them only with `restorable`, and
+neither the server nor `nupp run --debug` sets it by default. Without it a
+failure has its report alone, and `overview` says how to ask for the rest.
 
 ### The copy's process
 
@@ -245,7 +248,7 @@ graph TD
     - An in-process test makes each raise the table calls clean happen, over the conformance functions, and compares the heap and frames before the instruction and at the raise.
   - [ ] `copies-failure-snapshot` Take a snapshot at a clean failure (R1, R2)
     - Depends on spec: `core-interpreter`
-    - A failure that meets every condition has a snapshot beside its report, and one that breaks each condition in turn has a report alone that names the condition.
+    - A failure that meets every condition has a snapshot beside its report when the run asked for `restorable`, and one that breaks each condition in turn has a report alone that names the condition. A run that didn't ask takes no snapshot, and its report says how to ask.
     - Taking one runs only the restore policies' `capture`, whose descriptors are all it allocates on the program's heap. A `capture` that raises, and a heap at its limit, each leave the report and the error as they were.
   - [ ] `copies-resume-same` Raise the same error on resuming (R2)
     - Over the uncaught-error cases of `tests/core` that have snapshots, the resumed copy raises the same error at the same instruction, and its cleanups run once each in the original's order. The original's cleanups, counted in the original, run once too.

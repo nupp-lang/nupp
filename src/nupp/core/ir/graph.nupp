@@ -1,0 +1,355 @@
+--[[
+A function as the portable typed IR (specs/design/planning/rewrite-core/typed-bytecode.md):
+flat tables, where a value, an operation, a block and an edge are each a number from 1
+and a fact about one is an entry of a column. What the operations do is in
+nupp.core.ir.operations, and nupp.core.ir.verify says which functions are allowed.
+
+# Blocks
+
+A block reads its own parameters and what its own operations give, and nothing else. A
+value another block needs is passed on the edge to it. So a function's parameters are the
+first block's, what a suspended task has to keep is in the block's own values, and the
+verifier looks at one block at a time.
+
+An operation can leave its block for its failure edge, then its drop edge. The last
+operation of a block has the edges it goes on by. An edge gives all of the target's
+parameters their values at once.
+
+# Modes and origins
+
+Each value has a mode: `PLAIN` for one with no owner, `OWN` for a claim that is moved,
+passed on or released once on every path, and `REF` for a borrow. A borrow has an origin:
+
+- a value of the same block, which is `OWN` and must still be there;
+- 0, for what outlives every function, as constants do;
+- less than 0, for what the caller lends by the parameter of that number.
+
+A borrow is `loaned` when it was read from a place that holds a claim. What frees anything
+may free that too, so it isn't read after one. The function claims it first.
+]]
+
+const operations = require("nupp.core.ir.operations")
+
+export const PLAIN = 0
+
+export const REF = 1
+
+export const OWN = 2
+
+--- How a field or an element holds its value: a plain value, a claim, a reference to an
+--- object of the same owner, which has no claim, or a weak one.
+export type Holding = "plain" | "own" | "inner" | "weak"
+
+export type Field = {
+    id: integer,
+    name: string,
+
+    --- Its type, by number.
+    type: integer,
+    holds: Holding
+}
+
+--- A type. `kind` is a scalar's name, or string, any, pack, error, region, table,
+--- coroutine, ptr, mask, nil, optional, vector, list, map, set, cell, place, function,
+--- record or struct. `of` has the types it is made of. `name` is the portable identity
+--- of a record or struct, whose fields are in the order of their declaration. `holds`
+--- is how a list, a cell or a place holds its value.
+export type Type = {
+    kind: string,
+    name: string,
+    of: {integer},
+    lanes: integer,
+    holds: Holding,
+    fields: {Field}
+}
+
+--- What is passed to a function or given by it. `from` is the parameter a borrowed
+--- result borrows from, or 0 for what outlives everything.
+export type Passed = {
+    type: integer,
+    mode: integer,
+    from: integer
+}
+
+--- `frees` says it may end a claim its caller doesn't pass it.
+export type Signature = {
+    parameters: {Passed},
+    results: {Passed},
+    fails: boolean,
+    suspends: boolean,
+    frees: boolean
+}
+
+--- A step of a path that takes the next index operand.
+export const AT = 0
+
+--- What an operation has besides operands. Each has the ones its row names.
+export type Immediates = {
+    --- The field IDs from a base to a place, and `AT` for an index.
+    path: {integer}?,
+
+    --- The operation of the block that shows this one can't fail.
+    proof: integer?,
+
+    --- The storage: frame, iteration, unique, shared, or result and which.
+    owner: string?,
+    signature: Signature?,
+
+    --- A function or an interface's method, by portable identity.
+    name: string?,
+    type: integer?,
+    constant: any,
+    order: string?,
+    lanes: {integer}?,
+    field: integer?,
+    code: string?,
+
+    --- A suspension point's number.
+    point: integer?
+}
+
+export type Graph = {
+    name: string,
+    signature: Signature,
+
+    -- Values.
+    types: {integer},
+    modes: {integer},
+    origins: {integer},
+    loaned: {boolean},
+
+    -- Blocks: the run of parameters and the run of operations.
+    parameterStarts: {integer},
+    parameterCounts: {integer},
+    firsts: {integer},
+    counts: {integer},
+
+    -- Operations: the number in `operations.OPERATIONS`, the type argument or 0, the
+    -- runs of operands, results and edges, and which source position it is from.
+    kinds: {integer},
+    arguments: {integer},
+    operandStarts: {integer},
+    operandCounts: {integer},
+    resultStarts: {integer},
+    resultCounts: {integer},
+    edgeStarts: {integer},
+    edgeCounts: {integer},
+    positions: {integer},
+    immediates: {[integer]: Immediates},
+
+    -- Edges: the block each goes to and the run of what it passes.
+    targets: {integer},
+    passedStarts: {integer},
+    passedCounts: {integer},
+
+    --- The values of every run: operands, and what edges pass.
+    operands: {integer},
+
+    --- The values of every run: results and parameters.
+    defined: {integer}
+}
+
+--- A unit's types. Equal types have one number.
+export type Types = {
+    rows: {Type},
+    known: {[string]: integer}
+}
+
+--- An edge to give an operation: a block's number and what it passes.
+export type Edge = {
+    to: integer,
+    passes: {integer}
+}
+
+--- What a value to define is: its type, mode and, for a borrow, its origin.
+export type Defined = {
+    type: integer,
+    mode: integer,
+    origin: integer,
+    loaned: boolean
+}
+
+const PLAIN_KINDS: {
+    [string]: boolean
+} = {
+    i8 = true,
+    i16 = true,
+    i32 = true,
+    i64 = true,
+    u8 = true,
+    u16 = true,
+    u32 = true,
+    u64 = true,
+    f32 = true,
+    f64 = true,
+    bool = true,
+    ptr = true,
+    mask = true,
+    vector = true,
+    ["nil"] = true
+}
+
+export function types(): Types
+    return {rows = {}, known = {}}
+end
+
+--- The number of the type `row`, which is added where it is new. A record's or struct's
+--- name is all of its identity, so its fields can be given later and may name it.
+export function intern(all: Types, row: Type): integer
+    local parts: {string} = {row.kind, row.name, tostring(row.lanes), row.holds}
+    for _, each in ipairs(row.of) do
+        parts[#parts + 1] = tostring(each)
+    end
+    local key = table.concat(parts, "\0")
+    local known = all.known[key]
+    if known ~= nil then
+        return known as integer
+    end
+    local number = #all.rows + 1
+    all.rows[number], all.known[key] = row, number
+
+    return number
+end
+
+--- The number of the type of kind `kind` made of `of`.
+export function typeOf(all: Types, kind: string, of: {integer}?, holds: Holding?): integer
+    return intern(all, {kind = kind, name = "", of = of or {}, lanes = 0, holds = holds or "plain", fields = {}})
+end
+
+--- Whether a value of type `number` has no owner: it is a scalar, or made only of
+--- those.
+export function plain(all: Types, number: integer): boolean
+    local row = all.rows[number]
+    if PLAIN_KINDS[row.kind] then
+        return true
+    elseif row.kind == "optional" then
+        return plain(all, row.of[1])
+    elseif row.kind ~= "struct" then
+        return false
+    end
+    for _, field in ipairs(row.fields) do
+        if field.holds ~= "plain" then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- A graph for a function called `name`, with no blocks.
+export function new(name: string, signature: Signature): Graph
+    return {
+        name = name,
+        signature = signature,
+        types = {},
+        modes = {},
+        origins = {},
+        loaned = {},
+        parameterStarts = {},
+        parameterCounts = {},
+        firsts = {},
+        counts = {},
+        kinds = {},
+        arguments = {},
+        operandStarts = {},
+        operandCounts = {},
+        resultStarts = {},
+        resultCounts = {},
+        edgeStarts = {},
+        edgeCounts = {},
+        positions = {},
+        immediates = {},
+        targets = {},
+        passedStarts = {},
+        passedCounts = {},
+        operands = {},
+        defined = {}
+    }
+end
+
+local function define(g: Graph, what: Defined): integer
+    local id = #g.types + 1
+    g.types[id], g.modes[id], g.origins[id], g.loaned[id] = what.type, what.mode, what.origin, what.loaned
+
+    return id
+end
+
+-- Adds `values` to `run` and answers where they start.
+local function append(run: {integer}, values: {integer}): integer
+    local start = #run + 1
+    for index, value in ipairs(values) do
+        run[start + index - 1] = value
+    end
+
+    return start
+end
+
+--- Adds a block with `parameters`, whose origins count from 1 among them, and answers
+--- its number and theirs. Its operations are the next ones added, so a block is filled
+--- before another is begun. An edge can name a block that comes later.
+export function block(g: Graph, parameters: {Defined}): (integer, {integer})
+    local base = #g.types
+    local ids: {integer} = {}
+    for index, each in ipairs(parameters) do
+        ids[index] = define(g, {
+            type = each.type,
+            mode = each.mode,
+            origin = each.origin > 0 and base + each.origin or each.origin,
+            loaned = each.loaned
+        })
+    end
+    local number = #g.firsts + 1
+    g.parameterStarts[number], g.parameterCounts[number] = append(g.defined, ids), #ids
+    g.firsts[number], g.counts[number] = #g.kinds + 1, 0
+
+    return number, ids
+end
+
+--- Adds an operation to the last block and answers its number and its results.
+--- `argument` is its type argument, or 0.
+export function emit(
+    g: Graph,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    results: {Defined},
+    immediates: Immediates?,
+    edges: {Edge}?,
+    position: integer?
+): (integer, {integer})
+    local at = #g.kinds + 1
+    g.kinds[at], g.arguments[at], g.positions[at] = operations.numberOf(name), argument, position or 0
+    g.operandStarts[at], g.operandCounts[at] = append(g.operands, operands), #operands
+    local ids: {integer} = {}
+    for index, each in ipairs(results) do
+        ids[index] = define(g, each)
+    end
+    g.resultStarts[at], g.resultCounts[at] = append(g.defined, ids), #ids
+    local out: {Edge} = edges or {}
+    g.edgeStarts[at], g.edgeCounts[at] = #g.targets + 1, #out
+    for _, edge in ipairs(out) do
+        local number = #g.targets + 1
+        g.targets[number] = edge.to
+        g.passedStarts[number], g.passedCounts[number] = append(g.operands, edge.passes), #edge.passes
+    end
+    if immediates ~= nil then
+        g.immediates[at] = immediates as Immediates
+    end
+    local current = #g.firsts
+    g.counts[current] += 1
+
+    return at, ids
+end
+
+--- How often each value is read, by operations and by edges.
+export function uses(g: Graph): {integer}
+    local counts: {integer} = {}
+    for value = 1, #g.types do
+        counts[value] = 0
+    end
+    for _, value in ipairs(g.operands) do
+        counts[value] += 1
+    end
+
+    return counts
+end

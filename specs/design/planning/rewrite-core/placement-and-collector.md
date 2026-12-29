@@ -110,11 +110,7 @@ Suspension keeps those pages live without making them globally owned.
 | Lasting | Interned value the program never lets go of | Exit of the program |
 | Frozen | Image constant or immutable shared data | Image unload or last external claim |
 
-The compiler infers a lasting record type when every module that makes one
-always appends it to its own list that only grows. The compiler's interned
-types qualify today. That holds only until `ownership-revisions` in the
-[ownership plan](../../../todo/runtime/collector-and-barrier.md#tasks) gives
-them a bounded owner, so that memory stays flat across edits.
+See [cycles](#cycles) for the types that are lasting, and until when.
 
 A proven internal edge has no owner slot, count, publication hint, write
 log or destructor of its own. A field may still need a store for its value,
@@ -200,12 +196,63 @@ Check before committing the mutation. An incompatible loaded unit or
 foreign operation fails admission before it can expose a dangling edge.
 Unknown calls must conservatively allow retention until verified.
 
-If no bounded common owner or valid order can be proved for a strong
-store, it is a compile error, even in a program that was legal before. The
-diagnostic explains the closing edge and shows where a weak field, a
-shared region or a different structure could express the intended
-relationship. Test detachment after publication and cache eviction. Never
-coalesce a growing session at run time or silently weaken an edge.
+**Decided.** Nupp permits cyclic object graphs but prohibits cyclic
+ownership. The compiler infers ownership groups automatically. When it cannot
+establish safe, bounded ownership, it rejects the operation with a diagnostic
+explaining the cycle and how to resolve it. Nothing runs to discover or
+reclaim cycles.
+
+1. Objects with one inferred owner, or in one region, can reference each other
+   arbitrarily, at no cost. Trees with parent pointers, doubly linked lists
+   and recursive graphs need no annotation for each link.
+2. Strong references between independently owned groups must form an acyclic
+   graph. A new object that leads to no older one can go into any number of
+   containers, as nothing leads back from it yet.
+3. Weak references cross those boundaries freely. A program declares one with
+   a [weak field](language-core.md#weak-fields-and-ownership-rings).
+4. Where a store could make two groups own each other, the compiler first
+   tries to infer a common owner for them. That owner must be bounded: its
+   members must not pile up while it lives because the program let go of them
+   one at a time.
+5. Only when no such owner is found does the checker reject the store. The
+   diagnostic shows each reference on the way round and why no common owner
+   fits. It offers a `weak` field and a shared region as fixes.
+   An object that the program keeps until it exits has the program as its
+   owner. References to it claim nothing, so no cycle of owners runs through
+   it. The compiler infers this for a record type when every module that makes
+   one always appends it to a list of its own that only grows, as an interning
+   table does. If one object of the type isn't kept, or something shrinks the
+   list, the type is treated like any other.
+6. The same rule covers a stored closure, through what it captures.
+7. A store through `any` is checked when it runs. The check compares the two
+   owners' order, reads no other object, and raises before anything changes.
+
+Some programs that were legal become compile errors. Fix one with a `weak`
+field, a shared region or a different structure; such a change needs no
+approval of its own. Refusals, source changes and false positives are
+measured across the compiler and the language server. A false positive is a
+refused store that could not have closed an ownership cycle.
+
+The check refuses 5 stores in the 1,455 files under `src/`, all in the
+bounded cache's list of entries. They are real cycles, and one `weak` field
+resolves them. It refuses none in the language server's own files, and no
+refusal left is a false positive. Another 6,659 stores have a type the check
+can't see through, and how many of those would raise is unknown until the
+check runs in a test build. The compiler's types count as kept until it
+exits. Once it frees unused types, an owner for each revision has to take
+their place. `nupp.compiler.types.revisions` already counts who holds each
+type. A check holds each type it asks for, a type holds its parts, and a
+generic application is held by the checks alone, because its members lead back
+to it. A type leaves the interning tables when its last holder goes. The list
+that keeps every type for the process stays until this check can see that
+owner.
+
+Joining groups when the program runs, each time a store could close a cycle,
+was rejected. A bounded cache would keep every entry it evicts for as long as
+any one entry lives.
+
+Test detachment after publication and cache eviction. Never silently weaken an
+edge.
 
 ### Regions
 
@@ -263,8 +310,10 @@ snapshot or a write observer needs the write recorded.
 
 ### Dirty tracking
 
-History records changes to scalar and reference storage, including writes
-through an alias. Use the snapshot card table and page ranges from
+Only a recording build tracks writes. An ordinary build has no card table, no
+mark and no test for one. In a recording build, history records changes to
+scalar and reference storage, including writes through an alias. Use the
+snapshot card table and page ranges from
 [snapshot cards](../../../todo/runtime/snapshot-cards.md). A failed save
 cannot acknowledge changes. On disposal record retired identities before
 storage reuse. Keep a serial and offset or a generation so that reusing a
@@ -289,12 +338,14 @@ Evicting history drops only history's claims. Never replay a native cleanup.
 
 ### Safepoints
 
-Keep polls for cancellation, debugging, history, reload and coordinated
-worker stops. A parked task owns its frame pages and partially constructed
+Keep polls for cancellation, debugging and reload. Captures and history use
+[capture
+points](../../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#capture-points),
+never a poll. A parked task owns its frame pages and partially constructed
 results. Resuming transfers them once, cancellation unwinds them once.
 Suspension is inferred and calls keep their ordinary syntax. No `async` or
-`await` is required. No foreign call silently keeps a borrowed address
-across suspension.
+`await` is required. No foreign call silently keeps a borrowed address across
+suspension.
 
 ### Execution tiers
 

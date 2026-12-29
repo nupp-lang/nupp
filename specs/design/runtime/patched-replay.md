@@ -80,6 +80,15 @@ values where both runs can observe them. An explicit `before` selects an
 invocation to cover. Report the actual activation point and any earlier
 calls that ran the old body. A scoped result may differ from a fresh run.
 
+These comparisons read the isolated copies. They never capture or stop
+the original program, which is captured only at its own
+[capture points](nupp-native-runtime/vm-snapshots-rewind-tecs.md#capture-points).
+
+A program that calls no capture point has one checkpoint, at its start.
+Every attempt then replays the whole run up to activation. A failure late
+in a long run can pass the time limit, and the result is inconclusive.
+Say so and name `snapshot.point()` as the fix.
+
 If a retained checkpoint already contains the bad write, use an earlier
 one. When coverage cannot be established, report insufficient history.
 With no recording, `try` can restart from the original entry, arguments

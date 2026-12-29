@@ -2131,7 +2131,7 @@ export function install(c: state.Checker): Ops
             -- Positional construction is legal and says less: which field a value lands
             -- in is read off the declaration rather than the call. That is a judgement
             -- about the call site rather than a claim it is wrong, so it is a lint.
-            if byOrder and isRecord then
+            if byOrder and isRecord and not calleeT.byValue then
                 c.diag("NUPP2512", node, ("record %s is constructed by field order"):format(calleeT.name), nil, {
                     help = ("write %s(field = value, ...) to name the fields"):format(declared)
                 })

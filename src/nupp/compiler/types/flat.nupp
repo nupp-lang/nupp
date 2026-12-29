@@ -338,3 +338,11 @@ local current = new()
 export function session(): Table
     return current
 end
+
+--- Starts the process's flat types again, empty, and answers them. IDs start over, so
+--- whoever keeps anything by ID drops it first.
+export function renew(): Table
+    current = new()
+
+    return current
+end

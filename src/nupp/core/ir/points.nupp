@@ -1,0 +1,80 @@
+--[[
+What a task keeps while it waits at each suspension point of a function of the typed IR
+(nupp.core.ir.graph). Native code, the interpreter and what writes a snapshot all take it
+from here, and from the function as it is in the file, ahead of any optimization. So a
+frame holds the same whatever made it and whatever goes on from it.
+
+A point keeps the values of its block that are read after it: by a later operation, by an
+edge that leaves the block, or by an edge of the point itself. They are in the order of
+their numbers. What a `const` of the block gives isn't kept, as it is made again.
+]]
+
+const operations = require("nupp.core.ir.operations")
+const {type Graph} = require("nupp.core.ir.graph")
+
+--- A suspension point: the operation, its number and the values kept there.
+export type Point = {
+    at: integer,
+    number: integer,
+    block: integer,
+    keeps: {integer}
+}
+
+const CONST = operations.numberOf("const")
+
+-- The points of `block`, the last one first.
+local function ofBlock(g: Graph, block: integer): {Point}
+    local first = g.firsts[block]
+    local last = first + g.counts[block] - 1
+    local remade: {[integer]: boolean} = {}
+    for at = first, last do
+        if g.kinds[at] == CONST then
+            remade[g.defined[g.resultStarts[at]]] = true
+        end
+    end
+    local live: {[integer]: boolean} = {}
+
+    local function read(start: integer, count: integer): nil
+        for place = start, start + count - 1 do
+            if not remade[g.operands[place]] then
+                live[g.operands[place]] = true
+            end
+        end
+    end
+
+    local found: {Point} = {}
+    for at = last, first, -1 do
+        for place = g.resultStarts[at], g.resultStarts[at] + g.resultCounts[at] - 1 do
+            live[g.defined[place]] = nil
+        end
+        for edge = g.edgeStarts[at], g.edgeStarts[at] + g.edgeCounts[at] - 1 do
+            read(g.passedStarts[edge], g.passedCounts[edge])
+        end
+        local number = (g.immediates[at] or {}).point
+        if number ~= nil then
+            local keeps: {integer} = {}
+            for value in pairs(live) do
+                keeps[#keeps + 1] = value
+            end
+            table.sort(keeps)
+            found[#found + 1] = {at = at, number = number as integer, block = block, keeps = keeps}
+        end
+        read(g.operandStarts[at], g.operandCounts[at])
+    end
+
+    return found
+end
+
+--- The suspension points of the verified function `g`, in the order of their
+--- operations.
+export function of(g: Graph): {Point}
+    local points: {Point} = {}
+    for block = 1, #g.firsts do
+        local found = ofBlock(g, block)
+        for index = #found, 1, -1 do
+            points[#points + 1] = found[index]
+        end
+    end
+
+    return points
+end

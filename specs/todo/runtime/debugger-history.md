@@ -54,8 +54,13 @@ Record events in order with their logical boundaries and dependencies.
 - Keep attempted outputs for comparison. Classify a pure output only
   when its provider guarantees no observable response or later dependency.
 - Identify snapshots, tick boundaries, failures, pauses and code changes.
+  A tick boundary is a
+  [capture point](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#capture-points)
+  the program calls. State hashes are taken only with a snapshot there.
   An unavailable revision or unsupported observation marks a replay gap.
-- Recompute ordinary internal state changes by executing the code.
+- Recompute ordinary internal state changes by executing the code. It has to
+  give the [same results on every
+  platform](../../design/runtime/portable-snapshots.md#the-same-results-on-every-platform).
 
 Task switches aren't events. They happen at a park or a checkpoint, in an
 order that follows from the events. The scheduler's random order is off while
@@ -65,9 +70,14 @@ recording, and its seed is recorded where a program asks for it.
 program is compiled with [store marks](snapshot-cards.md#when-stores-mark).
 Snapshots are the deltas and keyframes
 [`snapshot-delta-capture`](snapshot-policies.md#tasks) makes. The first is at
-the program's start. After that one is taken at the first event 100 ms of
-running after the last, and not while a C function or a cleanup is on the
-stack.
+the program's start. After that one is taken at the first
+[capture point](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#capture-points)
+the program calls 100 ms or more after the last. The recording never stops a
+program anywhere else. A program that calls no capture point has only the
+snapshot at its start, so every answer replays from there and takes longer the
+later the moment is. When a replay of the whole run would pass the time limit
+for one answer, `overview` says so up front and names `snapshot.point()` as the
+fix.
 
 A build without history support refuses `record` before starting.
 Recording uses prebuilt marking entries or interpreter dispatch.
@@ -103,6 +113,10 @@ messages and host completions. Suppress real effects and reproduce
 the recorded responses. Compare operations, arguments, output and
 canonical state at the recorded boundaries. A missing, extra or
 altered observation stops exact replay at the first mismatch.
+
+At a failure, compare the replay with the failure's report: the position, the
+frames and every value the report holds. A program with no snapshot but its
+first still has its replay checked that way.
 
 A native host can resume at a logical point. Instruction queries such
 as `+N` count IR operations during direct interpretation of the recorded
@@ -178,6 +192,11 @@ held only by the recording process. On exit discard the key and local
 recording. Keep only the permitted reports. Expire complete intervals
 and their dependents together. Never leave a delta without its base.
 
+A recording that is full and has no later snapshot to start from ends while
+the program runs on. A failure after that still has its whole report. `overview`
+says at which event the recording ended, and `changed` and `trace` answer the
+same for a later moment instead of searching.
+
 ### Recording transfer
 
 A portable save alone cannot reproduce later events. An owner can
@@ -204,13 +223,15 @@ copy. No live connection or control permission travels with the bundle.
 
 | | Limit |
 | --- | --- |
-| A recording on disk | 1 GiB, then the oldest snapshot and its events go |
+| A recording on disk | 1 GiB, then the oldest snapshot and its events go. With no later snapshot to start from, the recording ends there |
 | Time to replay for one answer | 10 seconds |
 
 ### Rejected alternatives
 
 - **Recording each call's return value.** A read fills a buffer the program
   owns, and a replay without those bytes goes wrong later and silently.
+- **A snapshot at any event, on a timer.** It captures a program in the middle
+  of what it does. Only the program knows where it is between two steps.
 - **Recording every store.** It costs a write to a log beside each store.
 - **Hardware watchpoints.** There are four on most processors, they watch an
   address and not a path, and an object can move to another.
@@ -271,6 +292,9 @@ graph TD
     - Depends on spec: `snapshot-policies`
     - Door: one-way: adds `--record` to `nupp run` and `nupp test`, `record` to `run`, and the recording's format.
     - A recorded program's output, exit status and cleanup order are the ones it has unrecorded. An unrecorded one runs the bytes it ran at the phase PR's merge base.
+    - Every snapshot after the first is at a capture point the program called. A program without one records and answers from its start alone.
+    - A program without one whose replay would pass the time limit has an `overview` that says so and names `snapshot.point()`.
+    - When its recording is full before it fails, the failure's report is whole, `overview` names the event at which the recording ended, and `changed` and `trace` answer that for a later moment without searching.
     - Past its size a recording drops its oldest snapshot, and a moment before the new start answers that it is gone.
   - [ ] `history-withheld` Encrypt what a recording holds (R6)
     - A test searches the folder of a recorded run for a redacted field's bytes, and finds none while the program runs or after. A second server answers that the recording ended with its process.
@@ -278,6 +302,7 @@ graph TD
   - [ ] `history-replay-matches` Match the original at every snapshot (R1, R2)
     - Depends on spec: `nupp-native-runtime`
     - The conformance programs and the game and server fixtures replay to the same state at every snapshot, when recorded in the interpreter and in both native profiles on `main` by then.
+    - A program that calls no capture point replays to the position, frames and values of its failure's report. A replay with a value altered on the way there stops at the failure and names the difference.
     - The last owner release, weak invalidation and pending cleanup agree at logical boundaries across hosts and profiles with different storage layouts. No collector event is required.
     - A test counts each outside effect across the program and three replays, and finds each once.
   - [ ] `history-divergence` Stop where a replay goes wrong (R1, R4)

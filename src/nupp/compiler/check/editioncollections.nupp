@@ -170,7 +170,7 @@ export function structOf(c: state.Checker, t: T.Type): T.Nominal?
         return nil
     end
     local element: any = (T.unwrapOwnership(t) as any).typeArgs[1]
-    local declared: any = structvalues.named(element)
+    local declared: any = structvalues.plain(element)
     if declared == nil or #(declared.typeParams or {}) > 0 or not sized(declared as T.Nominal) then
         return nil
     end

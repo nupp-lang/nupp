@@ -1,0 +1,368 @@
+--[[
+Who keeps the compiler's types
+(specs/design/planning/rewrite-core/placement-and-collector.md, "Compiler and server
+data").
+
+Types are interned, so one may serve many checks. Each check that may be replaced opens
+a revision and holds in it every type it asks for, once. `release` lets go of them, and a
+type that nothing holds any more leaves the tables it was interned in at once. Nothing
+searches for types without a holder.
+
+A type holds the parts it is built from. That alone would never let go of a generic
+application, such as `List<Cell>`: its members lead back to it through their own
+parameters. So a type only names the applications it leads to, and a revision that holds
+the type holds those too, with all that their members lead to. An application holds its
+members. What holds what then has no cycle, and counting is enough.
+
+A type made while no revision is open belongs to the process, and so does all that it is
+made of from then on. A command that checks once opens none, and pays one comparison for each type it
+asks for. A declaration belongs to its place in the project and isn't held here
+either.
+]]
+
+local metatables = require("nupp.internal.metatable")
+
+-- How deep below a type's own fields its parts can be: in a list, or in a record of
+-- one.
+const DEPTH: integer = 3
+
+-- A table entry that goes when a type does.
+local type Place = {
+    from: {[any]: any},
+    key: any,
+
+    -- Whether the entry is a list that has the type as one element.
+    list: boolean
+}
+
+--- One check's hold on the types it asked for.
+export record Revision
+    @private held: {[any]: boolean}
+end
+
+-- What is known of one type that isn't the process's.
+local record Entry
+    -- How many revisions, types and applications hold it.
+    holds: integer
+
+    parts: {any}
+
+    -- The applications it leads to without going through another.
+    leads: {any}
+
+    places: {Place}
+
+    -- For an application, the revisions that hold it.
+    holders: {[Revision]: boolean}?
+end
+
+local entries: {[any]: Entry} = {}
+-- What to run after each release.
+local afterwards: {function(): nil} = {}
+local count: integer = 0
+local freed: integer = 0
+
+-- The types that went, for what remembers one without holding it.
+local gone: {[any]: boolean} = metatables.weak("k") as {[any]: boolean}
+
+--- The revision that holds what is asked for now.
+export record State
+    open: Revision?
+
+    --- Whether one was ever open, so that a type may be held or gone.
+    tracks: boolean = false
+end
+
+--- What a caller on a hot path reads before it calls `use` or `recall`, which do
+--- nothing until a revision is open.
+export const state: State = State()
+
+-- What the process holds of what a revision made. It is never released.
+local process = Revision(held = {})
+
+const NONE: {any} = {}
+
+--- Opens a revision that holds nothing yet.
+export function open(): Revision
+    return Revision(held = {})
+end
+
+--- Makes `revision` the one that holds what is asked for from here on, or none with
+--- nil: the one before it, to put back after.
+export function enter(revision: Revision?): Revision?
+    local before = state.open
+    state.open = revision
+    state.tracks = true
+
+    return before
+end
+
+local function hold(revision: Revision, made: any): nil
+    local pending: {any} = {made}
+    while #pending > 0 do
+        local each = table.remove(pending)
+        if not revision.held[each] then
+            revision.held[each] = true
+            local entry = entries[each]
+            if entry ~= nil then
+                entry.holds += 1
+                local holders = entry.holders
+                if holders ~= nil then
+                    holders[revision] = true
+                end
+                for _, application in ipairs(entry.leads) do
+                    pending[#pending + 1] = application
+                end
+            end
+        end
+    end
+end
+
+--- Holds `made`, which a table already had, in the open revision.
+export function use(made: any): any
+    local revision = state.open
+    if revision ~= nil and not revision.held[made] then
+        hold(revision, made)
+    end
+
+    return made
+end
+
+--- What a table that holds nothing remembers, held in the open revision, or nil when it
+--- has gone.
+export function recall(made: any): any
+    if made == nil or gone[made] then
+        return nil
+    end
+
+    return use(made)
+end
+
+-- Adds the types in `value` that aren't the process's to `parts`, each once.
+local function collect(value: any, depth: integer, parts: {any}, met: {[any]: boolean}): nil
+    if type(value) ~= "table" or met[value] then
+        return
+    end
+    met[value] = true
+    if entries[value] ~= nil then
+        parts[#parts + 1] = value
+    elseif depth > 0 and not (type(value.tag) == "string" and type(value.id) == "string") then
+        for _, each in pairs(value) do
+            collect(each, depth - 1, parts, met)
+        end
+    end
+end
+
+-- The applications that `parts` lead to, or are.
+local function leadsOf(parts: {any}): {any}
+    local out: {any} = NONE
+    local shared = true
+    local met: {[any]: boolean} = {}
+    for _, part in ipairs(parts) do
+        local entry = assert(entries[part])
+        local each: {any} = entry.holders ~= nil and {part} or entry.leads
+        if #each > 0 and #out == 0 then
+            -- Most types lead to what one part does, so its list serves both.
+            out = each
+            for _, application in ipairs(each) do
+                met[application] = true
+            end
+        else
+            for _, application in ipairs(each) do
+                if not met[application] then
+                    met[application] = true
+                    if shared then
+                        out = {table.unpack(out)}
+                        shared = false
+                    end
+                    out[#out + 1] = application
+                end
+            end
+        end
+    end
+
+    return out
+end
+
+-- Counts the holds of a type or an application on `parts`. An application among them is
+-- held by the revisions instead.
+local function holdParts(parts: {any}): nil
+    for _, part in ipairs(parts) do
+        local entry = assert(entries[part])
+        if entry.holders == nil then
+            entry.holds += 1
+        end
+    end
+end
+
+-- Holds what `value` has in it for as long as the process runs: something of the
+-- process's leads to it.
+local function pin(value: any, made: any): nil
+    if count > 0 then
+        local parts: {any} = {}
+        collect(value, DEPTH, parts, {[made] = true})
+        for _, part in ipairs(parts) do
+            hold(process, part)
+        end
+    end
+end
+
+local function add(made: any, parts: {any}, holders: {[Revision]: boolean}?): nil
+    entries[made] = Entry(holds = 0, parts = parts, leads = leadsOf(parts), places = {}, holders = holders)
+    count += 1
+    holdParts(parts)
+    hold(assert(state.open), made)
+end
+
+--- Holds `built`, a new type whose fields are filled, in the open revision.
+export function added(built: any): nil
+    if state.open ~= nil then
+        local parts: {any} = {}
+        local met: {[any]: boolean} = {[built] = true}
+        for _, each in pairs(built) do
+            collect(each, DEPTH - 1, parts, met)
+        end
+        add(built, parts, nil)
+    else
+        for _, each in pairs(built) do
+            pin(each, built)
+        end
+    end
+end
+
+--- Keeps `made` for as long as the process runs.
+export function keep(made: any): nil
+    if entries[made] ~= nil then
+        hold(process, made)
+    else
+        for _, each in pairs(made) do
+            pin(each, made)
+        end
+    end
+end
+
+--- Holds `made`, a new application of a generic declaration to `arguments`, in the open
+--- revision.
+export function applied(made: any, arguments: any): nil
+    if state.open ~= nil then
+        local parts: {any} = {}
+        collect(arguments, DEPTH, parts, {[made] = true})
+        add(made, parts, {})
+    else
+        pin(arguments, made)
+    end
+end
+
+--- Has `from[key]` emptied when `made` goes.
+export function place(made: any, from: {[any]: any}, key: any): nil
+    local entry = entries[made]
+    if entry ~= nil then
+        entry.places[#entry.places + 1] = {from = from, key = key, list = false}
+    end
+end
+
+--- Has `element` taken out of `list` when `made` goes.
+export function listed(made: any, list: {any}, element: any): nil
+    local entry = entries[made]
+    if entry ~= nil then
+        entry.places[#entry.places + 1] = {from = list as {[any]: any}, key = element, list = true}
+    end
+end
+
+-- Drops one hold on each of `parts`, and all that nothing holds then.
+local function letGo(parts: {any}): nil
+    local pending: {any} = {table.unpack(parts)}
+    while #pending > 0 do
+        local each = table.remove(pending)
+        local entry = entries[each]
+        if entry == nil then
+            continue
+        end
+        entry.holds -= 1
+        if entry.holds == 0 then
+            entries[each] = nil
+            gone[each] = true
+            count -= 1
+            freed += 1
+            for _, at in ipairs(entry.places) do
+                if at.list then
+                    for index, other in ipairs(at.from as {any}) do
+                        if other == at.key then
+                            table.remove(at.from as {any}, index)
+                            break
+                        end
+                    end
+                else
+                    at.from[at.key] = nil
+                end
+            end
+            for _, part in ipairs(entry.parts) do
+                local held = entries[part]
+                if held ~= nil and held.holders == nil then
+                    pending[#pending + 1] = part
+                end
+            end
+        end
+    end
+end
+
+--- Says that the members of `application` are now `members`, in place of those it was
+--- made or last filled with, and that it was applied to `arguments`.
+export function filled(application: any, arguments: any, members: any): nil
+    local entry = entries[application]
+    if entry == nil then
+        pin(members, application)
+        return
+    end
+    local parts: {any} = {}
+    local met: {[any]: boolean} = {[application] = true}
+    collect(arguments, DEPTH, parts, met)
+    collect(members, DEPTH, parts, met)
+    holdParts(parts)
+    local before: {any} = {}
+    for _, part in ipairs(entry.parts) do
+        local held = entries[part]
+        if held ~= nil and held.holders == nil then
+            before[#before + 1] = part
+        end
+    end
+    entry.parts, entry.leads = parts, leadsOf(parts)
+    for revision in pairs(assert(entry.holders)) do
+        for _, each in ipairs(entry.leads) do
+            hold(revision, each)
+        end
+    end
+    letGo(before)
+end
+
+--- Has `run` called after each release, to drop what it keeps by the ID of a type.
+export function afterRelease(run: function(): nil): nil
+    afterwards[#afterwards + 1] = run
+end
+
+--- Lets go of all that `revision` holds. It is not to be the open one, and holds
+--- nothing after.
+export function release(revision: Revision): nil
+    assert(revision ~= state.open, "a revision is released once its check is over")
+    local held: {any} = {}
+    for each in pairs(revision.held) do
+        local entry = entries[each]
+        if entry ~= nil then
+            held[#held + 1] = each
+            local holders = entry.holders
+            if holders ~= nil then
+                holders[revision] = nil
+            end
+        end
+    end
+    revision.held = {}
+    letGo(held)
+    for _, run in ipairs(afterwards) do
+        run()
+    end
+end
+
+--- How many types revisions hold now, and how many have gone since the process began.
+export function counts(): (integer, integer)
+    return count, freed
+end

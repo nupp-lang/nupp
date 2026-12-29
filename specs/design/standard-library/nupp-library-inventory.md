@@ -120,7 +120,8 @@ shipped; the rest are proposed.
 | Public call | Purpose |
 | --- | --- |
 | `nupp.snapshot.policy<T, D>` | Declare a type's restore policy in its own package, as an exported constant. |
-| `nupp.snapshot.capture` | Capture a game, with the `drain` deadline and `ontimeout` choice. |
+| `nupp.snapshot.capture` | Capture a game at its next capture point, with the `drain` deadline and `ontimeout` choice. |
+| `nupp.snapshot.point` | Say where a program can be captured, such as at the end of a frame. |
 | `nupp.snapshot.atomic` | Delay a capture until a function returns. |
 | `nupp.snapshot.recompute` | Rebuild one value from a captured recipe on restore. |
 | `nupp.snapshot.readback` | Copy one value's contents at capture. |

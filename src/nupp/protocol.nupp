@@ -67,7 +67,8 @@ local function hashIdentity(value: any): uint64
 end
 
 --- Returns the hash of `value`: its `__hash` method's, a number's, string's or
---- boolean's own, or one of its identity when it has no `__eq`.
+--- boolean's own, one of a struct's fields, or one of its identity when it has no
+--- `__eq`.
 ---
 --- Values that compare equal have equal hashes. A hash does not depend on where
 --- a value is in memory.
@@ -88,6 +89,16 @@ export function hash<K is Hash>(value: K): uint64
     local method: any = protocol.methodOf(value, "__hash")
     if method ~= nil then
         return method(value) as uint64
+    end
+    local fields = protocol.valueFields(value)
+    if fields ~= nil then
+        local seed = 0ULL
+        for _, field in ipairs(fields) do
+            local held: any = rawget(value as any, field)
+            seed = combine(seed, held == nil and 0ULL or hash(held))
+        end
+
+        return seed
     end
 
     return hashIdentity(value)

@@ -1,0 +1,178 @@
+--[[
+Where a function of the typed IR (nupp.core.lowering.own.typed) can stop and go on.
+
+A call that can suspend is tested for its status as one that can fail is, so a function
+pays nothing for its suspension points while nothing suspends. A callee that did suspend
+gives `state.SUSPENDED`. The function then asks the runtime for a frame (`SAVE`), puts
+what it reads after the call in it, and gives the same to its own caller. So the frames
+are made from the innermost function out, and hold no address of code or of a stack:
+the function's number, the point's, and the values, each part in a word of its own.
+
+What goes on from there is a second function of machine code (`resume`), which holds what
+can be reached from the points and nothing else. It takes the context, the frame's words,
+the point, and what the call it waits for gives: its first part as a word, and its status.
+It gives those two itself. So the runtime goes on with the innermost frame first and
+hands each what the one before it gave, whether that is a result, an error, or
+`state.DROPPED` for a task that is only to clean up.
+]]
+
+const calls = require("nupp.core.lowering.own.typed.calls")
+const ir = require("nupp.compiler.backend.ir")
+const objects = require("nupp.core.lowering.own.typed.objects")
+const points = require("nupp.core.ir.points")
+const state = require("nupp.core.lowering.own.typed.state")
+const {type Lowering} = require("nupp.core.lowering.own.typed.state")
+const {type Signature} = require("nupp.core.ir.graph")
+const {type Point} = require("nupp.core.ir.points")
+
+--- The runtime function that makes a frame. It takes the context, the function's
+--- number, the point's and how many words it is to hold, and gives where those are.
+export const SAVE = "nupp.runtime.core.continuation.save"
+
+const WORD_BYTES = state.WORD_BITS // state.BYTE_BITS
+
+-- What point `at` keeps (nupp.core.ir.points).
+local function pointAt(l: Lowering, at: integer): Point
+    if l.points == nil then
+        local made: {[integer]: Point} = {}
+        for _, point in ipairs(points.of(l.g)) do
+            made[point.at] = point
+        end
+        l.points = made
+    end
+
+    return (l.points as {[integer]: Point})[at] as Point
+end
+
+-- Adds the blocks that save the function's values where a call suspended.
+local function addSaves(l: Lowering): nil
+    local f, g = l.f, l.g
+    for _, save in ipairs(l.saves) do
+        local at = save.at
+        l.cold[state.place(l, save.label)] = true
+        local signature = state.immediatesOf(l, at).signature as Signature
+        if signature.fails then
+            local failed = state.compare(l, state.DIFFERENT, save.status, state.word(l, state.SUSPENDED))
+            state.leave(l, failed, state.targetOf(l, at, 1), state.passedBy(l, at, 1, save.status))
+            l.cold[#f.blockStart] = true
+        end
+        local values: {integer} = {}
+        for _, id in ipairs(pointAt(l, at).keeps) do
+            for part, kind in ipairs(state.partsOf(l, g.types[id])) do
+                values[#values + 1] = calls.wordOf(l, l.held[l.named[id] + part - 1], kind)
+            end
+        end
+        local import = calls.importOf(
+            l,
+            SAVE,
+            ir.Signature(
+                params = {state.POINTER, ir.I64, ir.I64, ir.I64},
+                results = {state.POINTER},
+                convention = ir.INTERNAL
+            )
+        )
+        local point = state.word(l, state.immediatesOf(l, at).point as integer)
+        local id, count = state.word(l, l.id), state.word(l, #values)
+        l.last += 1
+        local frame = l.last
+        ir.instruction(f, ir.OP_CALL, frame, state.POINTER, {l.context, id, point, count}, 0, import)
+        for index, value in ipairs(values) do
+            ir.append(f, ir.OP_STORE, 0, 0, 2, value, frame, 0, (index - 1) * WORD_BYTES, 0)
+        end
+        calls.ending(l, state.word(l, state.SUSPENDED))
+        state.finish(l)
+    end
+end
+
+--- The machine signature of the code that goes on from any function's points.
+export function convention(): ir.Signature
+    return ir.Signature(
+        params = {state.POINTER, state.POINTER, ir.I64, ir.I64, ir.I64},
+        results = {ir.I64, ir.I64},
+        convention = ir.INTERNAL
+    )
+end
+
+-- Takes what the frame of point `at` holds and what its call gave, and goes on in the
+-- next block where that succeeded.
+local function goOn(l: Lowering, at: integer, frame: integer, given: integer, status: integer): nil
+    local f = l.f
+    local offset: integer = 0
+    for _, id in ipairs(pointAt(l, at).keeps) do
+        local parts: {integer} = {}
+        for index, kind in ipairs(state.partsOf(l, l.g.types[id])) do
+            l.last += 1
+            parts[index] = l.last
+            ir.append(f, ir.OP_LOAD, l.last, kind, 1, frame, 0, 0, offset, 0)
+            offset += WORD_BYTES
+        end
+        state.hold(l, id, parts)
+    end
+    local label = state.named(l)
+    l.losses[#l.losses + 1] = {label = label, at = at, status = status}
+    state.leave(l, status, label, {})
+    local kinds = calls.given(l, state.immediatesOf(l, at).signature as Signature)
+    if #kinds > 1 then
+        calls.receive(l, at, kinds, calls.partOf(l, given, kinds[1]))
+    end
+end
+
+-- Adds the blocks for a call that failed while the function waited for it, or whose
+-- task was dropped.
+local function addLosses(l: Lowering): nil
+    for _, loss in ipairs(l.losses) do
+        local at = loss.at
+        l.cold[state.place(l, loss.label)] = true
+        local signature = state.immediatesOf(l, at).signature as Signature
+        if signature.fails then
+            local failed = state.compare(l, state.DIFFERENT, loss.status, state.word(l, state.DROPPED))
+            state.leave(l, failed, state.targetOf(l, at, 1), state.passedBy(l, at, 1, loss.status))
+            l.cold[#l.f.blockStart] = true
+        end
+        local drop = signature.fails and 2 or 1
+        state.go(l, state.targetOf(l, at, drop), state.passedBy(l, at, drop))
+    end
+end
+
+--- Adds the blocks that what was lowered goes to seldom. They read its values, so they
+--- are added before another way into the same block gives those another name.
+export function addSeldom(l: Lowering): nil
+    objects.addDetours(l)
+    addLosses(l)
+    addSaves(l)
+    calls.addStubs(l)
+    l.losses, l.saves = {}, {}
+end
+
+--- Begins the code that goes on from the points `found`: goes to the block of the one
+--- it is given. `lower` lowers an operation.
+export function enter(l: Lowering, found: {Point}, lower: function(integer): nil): nil
+    local entry = state.begin(l)
+    l.words = {}
+    l.context = state.parameter(l, entry, state.POINTER)
+    local frame, point = state.parameter(l, entry, state.POINTER), state.parameter(l, entry, ir.I64)
+    local first, status = state.parameter(l, entry, ir.I64), state.parameter(l, entry, ir.I64)
+    local labels: {integer} = {}
+    for index, point_ in ipairs(found) do
+        labels[index] = state.named(l)
+        if index < #found then
+            local number = state.word(l, point_.number)
+            state.leave(l, state.compare(l, state.EQUAL, point, number), labels[index], {})
+        end
+    end
+    state.go(l, labels[#labels], {})
+    for index, point_ in ipairs(found) do
+        state.place(l, labels[index])
+        local at, block = point_.at, point_.block
+        for before = l.g.firsts[block], at - 1 do
+            if state.nameOf(l, before) == "const" then
+                lower(before)
+            end
+        end
+        goOn(l, at, frame, first, status)
+        for after = at + 1, l.g.firsts[block] + l.g.counts[block] - 1 do
+            lower(after)
+        end
+        addSeldom(l)
+    end
+end

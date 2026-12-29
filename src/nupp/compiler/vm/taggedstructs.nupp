@@ -815,16 +815,60 @@ export function assignElement(ctx: any, node: any, declared: any, slot: integer,
     ctx.emit(node, "LibCall", {corelibrary.id("STORAGE_COPY"), slot, value, size}, "tagged")
 end
 
--- `value`, a struct or nil of `node`'s checked type, as a struct of its own: new
--- storage with its bytes, which an edition 2 module gives each new place.
-export function copy(ctx: any, node: any): integer
-    local optional = origin(node.inferredType) == nil
-    local declared = need(origin(present(node.inferredType, true)), "a struct copy has no struct type")
-    local held = ctx.hold(ctx.expression(node, "tagged"))
+-- The struct that a value of type `t` is or is nil instead of, and whether it can be
+-- nil. A generic one is as `t` applies it, whose fields have the types it gives them.
+local function copied(t: any): (any, boolean)
+    local whole, subject = bare(t), bare(present(t, true))
+    if subject and subject.tag == "nominal" and (subject.declKind == "struct" or subject.byValue) then
+        return subject, whole ~= subject
+    end
+
+    return nil, false
+end
+
+local copyValue: function(ctx: any, node: any, t: any, value: integer): integer
+
+-- A struct that holds references, in the place `held` holds, as an object of its own:
+-- a table with the same class, whose fields are copied as their own types copy.
+local function copyObject(ctx: any, node: any, declared: any, held: any): integer
+    local class = ctx.hold(ctx.emit(node, "LibCall", {corelibrary.id("GETMETATABLE"), ctx.readHeld(held)}, "tagged"))
+    local values = {}
+    for _, name in ipairs(declared.fieldOrder or {}) do
+        local key = ctx.emit(node, "K", {pool(ctx, "str", name)}, "tagged")
+        local value = ctx.emit(node, "GetIdx", {ctx.readHeld(held), key}, "tagged")
+        values[#values + 1] = ctx.hold(copyValue(ctx, node, declared.byname[name], value as integer))
+    end
+    local object = ctx.hold(ctx.emit(node, "NewTable", {}, "tagged"))
+    for index, name in ipairs(declared.fieldOrder or {}) do
+        local key = ctx.emit(node, "K", {pool(ctx, "str", name)}, "tagged")
+        ctx.emit(node, "SetIdx", {ctx.readHeld(object), key, ctx.readHeld(values[index])}, nil, false)
+        ctx.release(values[index])
+    end
+    ctx.emit(node, "LibCall", {corelibrary.id("SETMETATABLE"), ctx.readHeld(object), ctx.readHeld(class)}, "tagged")
+    local result = ctx.readHeld(object)
+    ctx.release(object)
+    ctx.release(class)
+
+    return result
+end
+
+-- `value`, of type `t`, as a value of its own: a struct is copied and anything else is
+-- shared.
+copyValue = function(ctx: any, node: any, t: any, value: integer): integer
+    local declared, optional = copied(t)
+    if declared == nil then
+        return value
+    end
+    local held = ctx.hold(value)
 
     local function made(c: any): nil
-        local size = layout(declared).size
-        local storage = c.hold(allocation(c, node, declared, integerConstant(c, node, 1)))
+        if declared.byValue then
+            c.write(held, copyObject(c, node, declared, held))
+            return
+        end
+        local laidOut = origin(declared)
+        local size = layout(laidOut).size
+        local storage = c.hold(allocation(c, node, laidOut, integerConstant(c, node, 1)))
         if size > 0 then
             local count = integerConstant(c, node, size)
             c.emit(
@@ -848,6 +892,15 @@ export function copy(ctx: any, node: any): integer
     ctx.release(held)
 
     return result
+end
+
+-- `value`, a struct or nil of `node`'s checked type, as a struct of its own: new
+-- storage with its bytes, or a new object with its fields, which an edition 2 module
+-- gives each new place.
+export function copy(ctx: any, node: any): integer
+    need(copied(node.inferredType) ~= nil, "a struct copy has no struct type")
+
+    return copyValue(ctx, node, node.inferredType, ctx.expression(node, "tagged"))
 end
 
 -- Full recursive C types, so libffi classifies structs from their actual
@@ -911,6 +964,7 @@ export function declaration(node: any): boolean
         and node.kind == "recordDecl"
         and node.declKind == "struct"
         and not node.isAnnotationDefinition
+        and not (node.resolvedType ~= nil and node.resolvedType.byValue)
 end
 
 -- Whether `node` declares a `cdef struct` of the program's own, whose layout a

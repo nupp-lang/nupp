@@ -254,6 +254,7 @@ export function specialize(parsed: any): nil
         if node.kind == "recordDecl"
             and node.declKind == "struct"
             and node.resolvedType
+            and not node.resolvedType.byValue
             and #(node.inheritedDefaultNames or {}) > 0
         then
             structs[#structs + 1] = node

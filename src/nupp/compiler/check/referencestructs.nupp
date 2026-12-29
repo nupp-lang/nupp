@@ -1,0 +1,141 @@
+--[[
+Structs that hold references (specs/todo/language/struct-reference-fields.md).
+
+A struct of numbers is its bytes, which a store copies. One with a string, an array
+or any other field C can't read is laid out as a record is: an object of its own with
+one owner. It is still a value, so edition 2 copies it wherever it copies a struct
+(`nupp.compiler.check.structvalues`), field by field, and two are equal when their
+fields are.
+
+Its nominal therefore has the kind "record", which gives every reader of storage the
+layout it has, and `byValue`, which gives it a struct's meaning. The declaration's node
+stays a struct. The kind is known once the fields are, so a declaration that holds one
+by value comes after it.
+
+Only the compiler's tests can declare one (`allow`), until the language takes them.
+]]
+
+local state = require("nupp.compiler.check.state")
+local T = require("nupp.compiler.types")
+local metatable = require("nupp.internal.metatable")
+
+local allowed = false
+
+--- Lets edition 2 programs declare structs that hold references, or stops them.
+export function allow(on: boolean): nil
+    allowed = on
+end
+
+--- Whether the file `c` checks may declare a struct that holds references.
+export function available(c: state.Checker): boolean
+    return allowed and c.edition == 2
+end
+
+-- What a number or a boolean field holds when a construction leaves it out, as the
+-- bytes of a plain struct hold it.
+const ZERO: {
+    [string]: any
+} = {
+    float32 = 0.0,
+    float64 = 0.0,
+    boolean = false,
+    integer = 0,
+    int8 = 0,
+    int16 = 0,
+    int32 = 0,
+    int64 = 0,
+    uint8 = 0,
+    uint16 = 0,
+    uint32 = 0,
+    uint64 = 0
+}
+
+-- By a struct whose fields aren't known yet, the names of those that hold it by value.
+local waiting: any = metatable.weak("k")
+
+--- Calls `visit` with each struct a value of `t` holds by value.
+export function eachHeld(t: T.Type?, visit: function(T.Nominal): nil): nil
+    local at: any = t and T.unwrapOwnership(t)
+    while at ~= nil and (at.tag == "const" or at.tag == "genericAlias" or at.tag == "carray") do
+        at = T.unwrapOwnership(at.tag == "const" and at.inner or at.tag == "carray" and at.elem or at.body)
+    end
+    if at == nil then
+        return
+    elseif at.tag == "union" then
+        for _, member in ipairs(at.members) do
+            eachHeld(member, visit)
+        end
+    elseif at.tag == "nominal" and (at.declKind == "struct" or at.byValue) then
+        visit((at.origin or at) as T.Nominal)
+    end
+end
+
+-- What keeps field `name` of `n`, of type `t`, out of a struct that holds references,
+-- or nil. Only bytes have a bit width or a fixed array, and copying what owns something
+-- would release it twice.
+local function problemWith(n: T.Nominal, name: string, t: T.Type): string?
+    local definition: any = n.fieldDefs[name]
+    if definition ~= nil and definition.bitWidth ~= nil then
+        return "has a bit width"
+    elseif T.unwrapOwnership(t).tag == "carray" then
+        return "is a fixed array"
+    elseif T.containedOwnershipKind(t) ~= nil then
+        return "is owned or borrowed"
+    end
+
+    return nil
+end
+
+--- Gives struct `n`, which `stat` declares and whose fields are filled, the layout of a
+--- record when one of its fields isn't `reifiable`.
+export function settle(c: state.Checker, stat: any, n: T.Nominal, reifiable: function(T.Type): boolean): nil
+    local holders = waiting[n]
+    waiting[n] = nil
+    if not available(c) then
+        return
+    end
+    local references = false
+    for _, name in ipairs(n.fieldOrder or {}) do
+        local t = n.byname[name]
+        references = references or t ~= nil and not reifiable(t)
+        eachHeld(t, function(held: T.Nominal): nil
+            if held.awaitingBody then
+                waiting[held] = waiting[held] or {}
+                waiting[held][#waiting[held] + 1] = n.name
+            end
+        end)
+    end
+    if not references then
+        return
+    end
+    n.declKind, n.byValue = "record", true
+    if holders ~= nil then
+        c.diag(
+            "NUPP2201",
+            stat.name,
+            ("struct %s holds references, so it must come before %s, which holds it"):format(n.name, holders[1]),
+            nil,
+            {help = ("move %s above %s"):format(n.name, holders[1])}
+        )
+    end
+    if n.nativeOnly then
+        c.diag("NUPP2201", stat.name, ("struct %s holds both a vector and a reference"):format(n.name))
+    end
+    for _, name in ipairs(n.fieldOrder or {}) do
+        local t: any = n.byname[name] or T.any
+        local problem = problemWith(n, name, t)
+        if problem ~= nil then
+            c.diag(
+                "NUPP2201",
+                (n.fieldDefs[name] as any).token,
+                ("struct field %q %s, and %s holds references"):format(name, problem, n.name),
+                nil,
+                {help = "keep the field in a struct of numbers, or in a record"}
+            )
+        end
+        local zero = ZERO[t.tag]
+        if zero ~= nil and (n.fieldDefaults as any)[name] == nil then
+            (n.fieldDefaults as any)[name] = {value = zero}
+        end
+    end
+end

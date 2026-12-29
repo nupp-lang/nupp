@@ -1,0 +1,277 @@
+-- A struct that holds references, as an edition 2 value: a copy has fields of its own,
+-- and shares the objects they refer to (nupp.compiler.check.referencestructs).
+local test = require("assert")
+
+-- The compiler is internal to the `nupp` namespace, so the suite reaches it by name.
+local loader: any = require
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("tests.helpers.fragment")
+local envs: any = loader("nupp.compiler.project.env")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local referencestructs: any = loader("nupp.compiler.check.referencestructs")
+
+const ENTRY = [[
+local struct Point
+    x: i64
+    y: i64
+end
+local struct Entry
+    name: string
+    count: i64
+    tags: Array<string>?
+    at: Point?
+end
+local struct Pair
+    left: Entry
+    right: Entry
+end
+local record Box
+    entry: Entry
+end
+]]
+
+local programs: integer = 0
+
+-- What `body` returns after `Entry` and the others are declared, compiled with the
+-- typed lowering or without.
+local function answer(body: string, typed: boolean): any
+    programs += 1
+    local name = "referencestruct" .. programs
+    referencestructs.allow(true)
+    executable.useTyped(typed)
+    local ok, bytes, problem = pcall(
+        corechunk.compileProgram,
+        ENTRY .. body,
+        name .. ".nupp",
+        "@" .. name .. ".nupp",
+        name,
+        nil,
+        nil,
+        true,
+        2
+    )
+    executable.useTyped(nil)
+    referencestructs.allow(false)
+    assert(ok, tostring(bytes))
+    assert(bytes, tostring(problem) .. "\n" .. body)
+    local value, failure = load(bytes as string, "@" .. name .. ".nupp", "b")
+    assert(failure == nil, tostring(failure))
+
+    return value
+end
+
+local function gives(body: string, expected: any): nil
+    for _, typed in ipairs({false, true}) do
+        test.eq(answer(body, typed), expected, (typed and "typed" or "plain") .. ":\n" .. body)
+    end
+end
+
+-- The errors checking `source` reports, `code: message` a line.
+local function errors(source: string, allowed: boolean, edition: integer): string
+    local parsed = parser.parse(source, "referencestruct.nupp")
+    test.eq(#parsed.errors, 0, source)
+    referencestructs.allow(allowed)
+    local ok, found = pcall(
+        check.check,
+        parsed,
+        "referencestruct.nupp",
+        envs.new(".", {
+            cache = false
+        }),
+        {
+            edition = edition
+        }
+    )
+    referencestructs.allow(false)
+    assert(ok, tostring(found))
+    local out: {string} = {}
+    for _, each in ipairs(found) do
+        if each.severity == "error" then
+            out[#out + 1] = each.code .. ": " .. each.message
+        end
+    end
+
+    return table.concat(out, "\n")
+end
+
+const NAMED = "local struct Named\n    name: string\nend\n"
+
+local M = {}
+
+function M.onlyATestCanDeclareOne(): nil
+    const REFUSED = "NUPP2201: struct field \"name\": string is not reifiable (use a record for GC types, or a pointer)"
+    test.eq(errors(NAMED, false, 2), REFUSED)
+    test.eq(errors(NAMED, true, 1), REFUSED)
+    test.eq(errors(NAMED, true, 2), "")
+end
+
+function M.whatOnlyBytesHaveIsRefused(): nil
+    test.eq(
+        errors("local struct Mixed\n    name: string\n    raw: u8[4]\nend\n", true, 2),
+        "NUPP2201: struct field \"raw\" is a fixed array, and Mixed holds references"
+    )
+    test.eq(
+        errors("local struct Mixed\n    name: string\n    flag: u32 : 3\nend\n", true, 2),
+        "NUPP2201: struct field \"flag\" has a bit width, and Mixed holds references"
+    )
+end
+
+function M.aStructCannotHoldItself(): nil
+    test.eq(
+        errors("local struct Node\n    name: string\n    next: Node?\nend\n", true, 2),
+        "NUPP2201: struct field \"next\" makes Node contain itself, which has no size"
+    )
+    test.eq(errors("local struct Node\n    name: string\n    children: Array<Node>\nend\n", true, 2), "")
+end
+
+function M.aHeldStructIsDeclaredFirst(): nil
+    test.eq(
+        errors("local struct Outer\n    named: Named\nend\n" .. NAMED, true, 2),
+        "NUPP2201: struct Named holds references, so it must come before Outer, which holds it"
+    )
+end
+
+function M.aReferenceLeftOutIsRefused(): nil
+    test.eq(
+        errors(NAMED .. "local a = Named()\nreturn a.name\n", true, 2),
+        "NUPP2208: construction of Named leaves required fields unset: name"
+    )
+end
+
+function M.numbersLeftOutAreZero(): nil
+    gives("return Entry(name = \"a\").count", 0)
+    gives("local struct Flag\n    name: string\n    on: boolean\nend\nreturn Flag(name = \"a\").on", false)
+end
+
+function M.aBoundStructIsACopy(): nil
+    gives("local a = Entry(name = \"a\", count = 1)\nlocal b = a\nb.count = 2\nreturn a.count", 1)
+    gives("local a = Entry(name = \"a\", count = 1)\nlocal b = a\na.name = \"z\"\nreturn b.name", "a")
+    gives(
+        "local a: Entry? = Entry(name = \"a\", count = 1)\nlocal b = a\nif b ~= nil then\n    b.count = 2\nend\nreturn a?.count",
+        1
+    )
+end
+
+function M.copiesShareWhatTheyReferTo(): nil
+    gives(
+        "local tags: Array<string> = {\"x\"}\nlocal a = Entry(name = \"a\", tags = tags)\nlocal b = a\nb.name = \"b\"\ntags[0] = \"y\"\nreturn (b.tags ?? {})[0] .. (a.tags ?? {})[0] .. a.name",
+        "yya"
+    )
+end
+
+function M.aStructInOneIsCopiedWithIt(): nil
+    gives(
+        "local a = Entry(name = \"a\", at = Point(x = 1))\nlocal b = a\nlocal at = b.at\nif at ~= nil then\n    at.x = 5\n    b.at = at\nend\nreturn (a.at?.x ?? 0) * 10 + (b.at?.x ?? 0)",
+        15
+    )
+    gives(
+        "local e = Entry(name = \"a\", count = 1)\nlocal p = Pair(left = e, right = e)\nlocal q = p\nq.left.count = 7\nreturn e.count * 100 + p.left.count * 10 + p.right.count",
+        111
+    )
+end
+
+function M.aPassedOrReturnedStructIsACopy(): nil
+    gives(
+        "local function set(e: Entry): nil\n    e.count = 2\nend\nlocal a = Entry(name = \"a\", count = 1)\nset(a)\nreturn a.count",
+        1
+    )
+    gives(
+        "local function set(exclusive e: Entry): nil\n    e.count = 2\nend\nlocal a = Entry(name = \"a\", count = 1)\nset(a)\nreturn a.count",
+        2
+    )
+    gives(
+        "local held = Entry(name = \"a\", count = 1)\nlocal function get(): Entry\n    return held\nend\nlocal a = get()\na.count = 2\nreturn held.count",
+        1
+    )
+end
+
+function M.aStoredStructIsACopy(): nil
+    gives(
+        "local a = Entry(name = \"a\", count = 1)\nlocal box = Box(entry = a)\na.count = 2\nlocal c = box.entry\nc.count = 3\nreturn box.entry.count",
+        1
+    )
+    gives(
+        "local a = Entry(name = \"a\", count = 1)\nlocal p = Pair(left = a, right = a)\np.right = a\na.count = 2\nreturn p.right.count",
+        1
+    )
+end
+
+function M.anArrayHoldsItsOwn(): nil
+    gives(
+        "local a = Entry(name = \"a\", count = 1)\nlocal list: Array<Entry> = {a, a}\na.count = 5\nlist[0].count += 1\nreturn list[0].count * 10 + list[1].count",
+        21
+    )
+    gives(
+        "local list: Array<Entry> = {Entry(name = \"a\", count = 1)}\nfor _, e in list do\n    e.count = 9\nend\nlocal b = list[0]\nb.count = 8\nreturn list[0].count",
+        1
+    )
+end
+
+function M.aGenericOneCopiesWhatItHolds(): nil
+    gives(
+        "local struct Held<T>\n    value: T\n    name: string\nend\nlocal a = Held(value = Point(x = 1), name = \"a\")\nlocal b = a\nb.value.x = 2\nreturn a.value.x",
+        1
+    )
+end
+
+function M.methodsReachTheirReceiver(): nil
+    gives(
+        "local struct Counter\n    name: string\n    n: i64\n\n    function add(self): nil\n        self.n += 1\n    end\nend\nlocal c = Counter(name = \"c\")\nlocal d = c\nc:add()\nreturn c.n * 10 + d.n",
+        10
+    )
+end
+
+function M.aConstructorFillsOne(): nil
+    gives(
+        "local struct Made\n    name: string\n    n: i64\n\n    constructor(self, name: string)\n        self.name = name\n    end\nend\nlocal a = Made(\"m\")\nlocal b = a\nb.n = 4\nreturn a.name .. tostring(a.n)",
+        "m0"
+    )
+end
+
+function M.aFunctionIsSharedAndCompared(): nil
+    const HOOK = "local struct Hook\n    name: string\n    run: function(): i64\nend\nlocal function one(): i64\n    return 1\nend\nlocal function two(): i64\n    return 2\nend\nlocal a = Hook(name = \"a\", run = one)\nlocal b = a\nb.run = two\n"
+    gives(HOOK .. "return a.run() * 10 + b.run()", 12)
+    gives(HOOK .. "return a == b", false)
+end
+
+function M.anInterfaceTakesACopy(): nil
+    gives(
+        "local interface Named\n    name: string\n    label: function(self): string\nend\nlocal struct Tag is Named\n    name: string\n\n    function label(self): string\n        return \"<\" .. self.name .. \">\"\n    end\nend\nlocal function rename(n: Named): string\n    n.name = \"z\"\n    return n:label()\nend\nlocal a = Tag(name = \"a\")\nreturn rename(a) .. a:label()",
+        "<z><a>"
+    )
+end
+
+function M.oneIsTestedByItsDeclaration(): nil
+    gives("local v: any = Entry(name = \"a\")\nreturn v is Entry and not (v is Pair)", true)
+end
+
+function M.equalityComparesEachField(): nil
+    gives("return Entry(name = \"a\", count = 1) == Entry(name = \"a\", count = 1)", true)
+    gives("return Entry(name = \"a\", count = 1) == Entry(name = \"b\", count = 1)", false)
+    gives("return Entry(name = \"a\", at = Point(x = 1)) == Entry(name = \"a\", at = Point(x = 1))", true)
+    gives("return Entry(name = \"a\", at = Point(x = 1)) == Entry(name = \"a\")", false)
+    gives("return Entry(name = \"a\", tags = {}) == Entry(name = \"a\", tags = {})", false)
+    gives("local a = Entry(name = \"a\", tags = {})\nlocal b = a\nreturn a == b", true)
+    gives(
+        "local struct F\n    name: string\n    v: f64?\nend\nlocal a = F(name = \"a\", v = 0.0 / 0.0)\nreturn a == a",
+        false
+    )
+end
+
+function M.oneIsAMapKeyByItsFields(): nil
+    gives("local held: Map<Entry, i64> = {}\nheld[Entry(name = \"a\")] = 7\nreturn held[Entry(name = \"a\")]", 7)
+    gives(
+        "local held: Map<Entry, i64> = {}\nheld[Entry(name = \"a\")] = 7\nreturn held[Entry(name = \"b\")] == nil",
+        true
+    )
+end
+
+function M.anOperatorCallsItsMethod(): nil
+    gives(
+        "local struct Text\n    value: string\n\n    function __add(self, other: Text): Text\n        return Text(value = self.value .. other.value)\n    end\nend\nreturn (Text(value = \"a\") + Text(value = \"b\")).value",
+        "ab"
+    )
+end
+
+return M

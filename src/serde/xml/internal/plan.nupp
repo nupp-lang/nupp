@@ -976,7 +976,8 @@ buildRecord = function(b: Builder, index: integer, label: string): Record
             local name = field.name as string
             local options = fieldOptions ~= nil and fieldOptions[name] or nil
             local fieldLabel = (node.name as string) .. "." .. name
-            local value, nullable = buildValue(b, field.read, options, fieldLabel)
+            local built, nullable = buildValue(b, field.read, options, fieldLabel)
+            local value = built
             local wire = options ~= nil and options.name
                 or renames ~= nil and renames[name]
                 or wireName(name, b.options.naming)
@@ -986,7 +987,11 @@ buildRecord = function(b: Builder, index: integer, label: string): Record
             end
             if value.flattened and value.kind == "list" then
                 local element = value.element as Member
-                value.element = member(wire, nil, element.value, true, options ~= nil and options.namespace or nil)
+                value = Value(
+                    kind = "list",
+                    element = member(wire, nil, element.value, true, options ~= nil and options.namespace or nil),
+                    flattened = true
+                )
             end
             local m = member(wire, name, value, not attribute, options ~= nil and options.namespace or nil)
             m.index = #plan.members + 1

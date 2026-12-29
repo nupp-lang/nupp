@@ -170,12 +170,12 @@ end
 -- Puts the closures and cells `made`, where `placed` says each goes from index `first`
 -- on, in `plan`. A closure is freed no later than the cells it captures.
 local function close(plan: Plan, made: {frameclosures.Site}, placed: {loopregions.Placing}, first: integer): nil
-    local inside: {[frameclosures.Site]: boolean} = {}
-    for index, site in ipairs(made) do
-        inside[site] = placed[first + index] == "inside"
+    local inside: {boolean} = {}
+    for index in ipairs(made) do
+        inside[index] = placed[first + index] == "inside"
     end
-    for _, site in ipairs(made) do
-        local region = inside[site]
+    for index, site in ipairs(made) do
+        local region = inside[index]
         for _, cell in pairs(site.cells) do
             region = region or inside[cell]
         end

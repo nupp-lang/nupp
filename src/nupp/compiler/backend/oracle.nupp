@@ -57,7 +57,8 @@ local function ult(a: integer, b: integer): boolean
     return (a ~ MIN) < (b ~ MIN)
 end
 
-local function quotient(a: integer, b: integer): integer
+--- `a` by `b`, both without a sign.
+export function quotient(a: integer, b: integer): integer
     if b < 0 then
         return ult(a, b) and 0 or 1
     end
@@ -395,7 +396,8 @@ export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hook
                 result = op <= 35 and arithmetic(value, a, b, kind) or encode(value, kind)
             end
         elseif op == 42 or op == 43 then
-            local value: float64 = signed(a, widths[operandKind]) as float64
+            -- A cast would keep an integer, and the least has no other sign.
+            local value: float64 = signed(a, widths[operandKind]) * 1.0
             if op == 43 then
                 value = ((a >> 32) as float64) * 4294967296.0 + ((a & 0xffffffff) as float64)
             end

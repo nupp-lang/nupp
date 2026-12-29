@@ -260,6 +260,65 @@ local function link(older: Node, newer: Node): nil
 end
 ]]
 
+-- Lets go of single nodes, so that every link among them is refused.
+const FORGETTING = [[
+local record Entry
+    node: Node?
+end
+local function forget(entry: Entry): nil
+    entry.node = nil
+end
+]]
+
+function M.anObjectThatLeadsNowhereYetCanGoInTwoPlaces(): nil
+    expect(
+        NODE
+        .. FORGETTING
+        .. [[
+local function build(): nil
+    local stack: {[integer]: Node} = {}
+    for label = 1, 3 do
+        local node = Node(label = label, children = {})
+        local parent = stack[#stack]
+        if parent ~= nil then
+            parent.children[#parent.children + 1] = node
+        end
+        stack[#stack + 1] = node
+    end
+end
+return {build = build, forget = forget}
+]],
+        "; "
+    )
+end
+
+function M.anObjectBuiltWithAnotherOrNamedBeforeIsALink(): nil
+    expect(
+        NODE
+        .. FORGETTING
+        .. [[
+local function holding(parent: Node, stack: {Node}): nil
+    local node = Node(label = 1, previous = parent, children = {})
+    parent.next = node
+    stack[1] = node
+end
+local function named(parent: Node, stack: {Node}): nil
+    local node = Node(label = 1, children = {})
+    stack[1] = node
+    parent.next = node
+end
+local function again(parent: Node): nil
+    local node = Node(label = 1, children = {})
+    for _, each in ipairs(parent.children) do
+        each.next = node
+    end
+end
+return {holding = holding, named = named, again = again, forget = forget}
+]],
+        "[] next next next; [] next next next"
+    )
+end
+
 function M.aMovedValueIsNotLetGoOf(): nil
     expect(
         NODE

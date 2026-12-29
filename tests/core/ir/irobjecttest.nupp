@@ -1,0 +1,833 @@
+-- What Nupp's backend makes of objects in the portable typed IR: places, claims,
+-- optionals and lists (nupp.core.lowering.own.typed.objects). The runtime under a
+-- function is a heap that knows what each object is, checks that nothing is read or let
+-- go of once it is free, and that every object left has the claims the test says.
+const backends = require("nupp.compiler.backend.list")
+const graph = require("nupp.core.ir.graph")
+const objects = require("nupp.core.lowering.own.typed.objects")
+const oracle = require("nupp.compiler.backend.oracle")
+const shapes = require("nupp.core.lowering.own.typed.shapes")
+const state = require("nupp.core.lowering.own.typed.state")
+const {type Defined, type Edge, type Graph, type Immediates, type Passed} = require("nupp.core.ir.graph")
+const {
+    answer,
+    lowered,
+    number,
+    own,
+    plain,
+    reason,
+    world,
+    zeros,
+    type Answer,
+    type Callee,
+    type Kinds
+} = require("tests.helpers.nativeir")
+
+local test = require("assert")
+
+local M = {}
+
+const HEAP = 1024
+const HEAP_MEMORY = 16384
+
+const NIL_WORD = 0x7ff9000000000000
+
+const LOST = 4242
+
+local function ref(type_: integer, origin: integer, loaned: boolean?): Defined
+    return {type = type_, mode = graph.REF, origin = origin, loaned = loaned == true}
+end
+
+local function takes(type_: integer, mode: integer): Passed
+    return {type = type_, mode = mode, from = 0}
+end
+
+-- The types the functions here use, by name. A node has a small number ahead of what it
+-- owns, a node after it, one it doesn't keep, a point, which has an owner's name in it,
+-- and an `any`.
+local type Types = {
+    k: Kinds,
+    i64: integer,
+    text: integer,
+    fails: integer,
+    node: integer,
+    maybe: integer,
+    point: integer,
+    points: integer,
+    nodes: integer,
+    maybePoint: integer,
+    maybeNumber: integer
+}
+
+const SIZE = 1
+const NAME = 2
+const NEXT = 3
+const BACK = 4
+const AT_POINT = 5
+const VALUE = 6
+const FLAG = 7
+const X = 1
+const OWNER = 2
+
+local function types(): Types
+    local k = world()
+    local all = k.all
+    local i64, text = number(k, "i64"), number(k, "string")
+    local node = graph.intern(all, {
+        kind = "record",
+        name = "tests.Node",
+        of = {},
+        lanes = 0,
+        holds = "plain",
+        fields = {}
+    })
+    local point = graph.intern(all, {
+        kind = "struct",
+        name = "tests.Point",
+        of = {},
+        lanes = 0,
+        holds = "plain",
+        fields = {}
+    })
+    local maybe = graph.typeOf(all, "optional", {node})
+    all.rows[
+        point
+    ].fields = {
+        {id = X, name = "x", type = number(k, "i16"), holds = "plain"},
+        {id = OWNER, name = "owner", type = text, holds = "own"}
+    }
+    all.rows[
+        node
+    ].fields = {
+        {id = SIZE, name = "size", type = number(k, "i8"), holds = "plain"},
+        {id = NAME, name = "name", type = text, holds = "own"},
+        {id = NEXT, name = "next", type = maybe, holds = "own"},
+        {id = BACK, name = "back", type = maybe, holds = "weak"},
+        {id = AT_POINT, name = "point", type = point, holds = "own"},
+        {id = VALUE, name = "value", type = graph.typeOf(all, "any"), holds = "own"},
+        {id = FLAG, name = "flag", type = number(k, "bool"), holds = "plain"}
+    }
+
+    return {
+        k = k,
+        i64 = i64,
+        text = text,
+        fails = number(k, "error"),
+        node = node,
+        maybe = maybe,
+        point = point,
+        points = graph.typeOf(all, "list", {graph.typeOf(all, "optional", {point})}, "own"),
+        nodes = graph.typeOf(all, "list", {node}, "own"),
+        maybePoint = graph.typeOf(all, "optional", {point}),
+        maybeNumber = graph.typeOf(all, "optional", {i64})
+    }
+end
+
+-- The heap of one run. `of` has the type of each object that isn't free by its address,
+-- and `gone` those that are. `full` makes everything that needs room fail, and `slow`
+-- counts the calls for a claim or its release.
+local type Heap = {
+    t: Types,
+    memory: oracle.Memory,
+    free: integer,
+    of: {[integer]: integer},
+    gone: {[integer]: boolean},
+    weak: {[integer]: integer},
+    full: boolean,
+    slow: integer
+}
+
+local function get(h: Heap, address: integer, bytes: integer): integer
+    local value: integer = 0
+    for at = bytes, 1, -1 do
+        value = value << 8 | h.memory.bytes[address + at]
+    end
+
+    return value
+end
+
+local function set(h: Heap, address: integer, bytes: integer, value: integer): nil
+    for at = 0, bytes - 1 do
+        h.memory.bytes[address + at + 1] = value >> at * 8 & 255
+    end
+end
+
+local function room(h: Heap, size: integer): integer
+    local address = h.free
+    h.free += (size + 15) // 16 * 16
+    assert(h.free < HEAP_MEMORY // 2, "the heap is full")
+
+    return address
+end
+
+-- An object of type `type_` with one claim.
+local function object(h: Heap, type_: integer): integer
+    local size = type_ == h.t.text and 48 or shapes.tableOf(h.t.k.all, type_).size
+    local address = room(h, size)
+    set(h, address + shapes.CLAIMS, 4, 1)
+    h.of[address] = type_
+
+    return address
+end
+
+local function claims(h: Heap, address: integer): integer
+    assert(h.of[address] ~= nil, "an object that is free")
+
+    return get(h, address + shapes.CLAIMS, 4)
+end
+
+local letGo: function(Heap, integer): nil
+
+local function letAnyGo(h: Heap, word: integer): nil
+    if word >> 48 == 0x7ffd then
+        letGo(h, word & (1 << 48) - 1)
+    end
+end
+
+-- Lets go of what is at `base` by the offsets of `t`.
+local function clear(h: Heap, base: integer, t: shapes.Table): nil
+    for _, offset in ipairs(t.references) do
+        local held = get(h, base + offset, 8)
+        if held ~= 0 then
+            letGo(h, held)
+        end
+    end
+    for _, offset in ipairs(t.dynamic) do
+        letAnyGo(h, get(h, base + offset, 8))
+    end
+    for _, offset in ipairs(t.weak) do
+        h.weak[base + offset] = nil
+    end
+end
+
+letGo = function(h: Heap, address: integer): nil
+    local count = claims(h, address)
+    if count >= objects.RESERVED then
+        return
+    elseif count > 1 then
+        set(h, address + shapes.CLAIMS, 4, count - 1)
+        return
+    end
+    assert(count == 1, "an object without a claim")
+    local type_ = h.of[address] as integer
+    h.of[address], h.gone[address] = nil, true
+    for slot, held in pairs(h.weak) do
+        if held == address then
+            set(h, slot, 8, 0)
+            h.weak[slot] = nil
+        end
+    end
+    if type_ == h.t.text then
+        return
+    end
+    local t = shapes.tableOf(h.t.k.all, type_)
+    if t.stride == 0 then
+        clear(h, address, t)
+        return
+    end
+    for index = 0, get(h, address + shapes.COUNT, 8) - 1 do
+        clear(h, get(h, address + shapes.ELEMENTS, 8) + index * t.stride, t)
+    end
+end
+
+-- Gives the list `address` room for `count` elements.
+local function resize(h: Heap, address: integer, count: integer): nil
+    local stride = shapes.tableOf(h.t.k.all, h.of[address] as integer).stride
+    local to, from = room(h, count * stride), get(h, address + shapes.ELEMENTS, 8)
+    for at = 0, get(h, address + shapes.COUNT, 8) * stride - 1 do
+        set(h, to + at, 1, get(h, from + at, 1))
+        set(h, from + at, 1, 255)
+    end
+    set(h, address + shapes.ELEMENTS, 8, to)
+    set(h, address + shapes.ROOM, 8, count)
+end
+
+local function runtime(h: Heap): {[string]: Callee}
+    return {
+        [objects.MAKE] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            if h.full then
+                return 0, LOST
+            end
+
+            return object(h, arguments[1]), 0
+        end,
+        [objects.MAKE_LIST] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            if h.full then
+                return 0, LOST
+            end
+            local list = object(h, arguments[1])
+            resize(h, list, arguments[2])
+
+            return list, 0
+        end,
+        [objects.GROW] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            if h.full then
+                return LOST, 0
+            end
+            resize(h, arguments[1], get(h, arguments[1] + shapes.ROOM, 8) * 2 + 1)
+
+            return 0, 0
+        end,
+        [objects.CLAIM] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            h.slow += 1
+            assert(claims(h, arguments[1]) >= objects.RESERVED - 1, "a claim the code could make")
+
+            return 0, 0
+        end,
+        [objects.RELEASE] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            h.slow += 1
+            local count = claims(h, arguments[1])
+            assert(count == 1 or count >= objects.RESERVED, "a release the code could do")
+            letGo(h, arguments[1])
+
+            return 0, 0
+        end,
+        [objects.CLAIM_ANY] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            if arguments[1] >> 48 == 0x7ffd then
+                local held = arguments[1] & (1 << 48) - 1
+                set(h, held + shapes.CLAIMS, 4, claims(h, held) + 1)
+            end
+
+            return 0, 0
+        end,
+        [objects.RELEASE_ANY] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            letAnyGo(h, arguments[1])
+
+            return 0, 0
+        end,
+        [objects.WEAKEN] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            set(h, arguments[1], 8, arguments[2])
+            h.weak[arguments[1]] = nil
+            if arguments[2] ~= 0 then
+                h.weak[arguments[1]] = arguments[2]
+            end
+
+            return 0, 0
+        end
+    }
+end
+
+-- Runs each form of `g` on a heap of its own. `body` puts in it what the function is
+-- given and looks at what is there after it.
+local function each(t: Types, g: Graph, body: function(Heap, function({integer}): Answer): nil): nil
+    for _, f in ipairs(lowered(t.k, g)) do
+        local h: Heap = {
+            t = t,
+            memory = zeros(HEAP_MEMORY),
+            free = HEAP,
+            of = {},
+            gone = {},
+            weak = {},
+            full = false,
+            slow = 0
+        }
+        body(h, function(arguments: {integer}): Answer
+            return answer(f, g, arguments, runtime(h), h.memory, t.k.all)
+        end)
+    end
+end
+
+-- How many objects aren't free.
+local function living(h: Heap): integer
+    local count: integer = 0
+    for _ in pairs(h.of) do
+        count += 1
+    end
+
+    return count
+end
+
+-- A node made by hand, with a name and a point with an owner of its own.
+local function node(h: Heap, size: integer, next: integer): integer
+    local made = object(h, h.t.node)
+
+    local function at(id: integer): integer
+        local offset = shapes.fieldOf(h.t.k.all, h.t.node, id)
+
+        return made + offset
+    end
+
+    set(h, at(SIZE), 1, size)
+    set(h, at(NAME), 8, object(h, h.t.text))
+    set(h, at(NEXT), 8, next)
+    set(h, at(AT_POINT), 2, size)
+    set(h, at(AT_POINT) + 8, 8, object(h, h.t.text))
+    set(h, at(VALUE), 8, NIL_WORD)
+
+    return made
+end
+
+local function field(h: Heap, object_: integer, id: integer, bytes: integer): integer
+    local offset = shapes.fieldOf(h.t.k.all, h.of[object_] as integer, id)
+
+    return get(h, object_ + offset, bytes)
+end
+
+local function begin(name: string, parameters: {Passed}, results: {Passed}, fails: boolean): (Graph, {integer})
+    local g = graph.new(name, {
+        parameters = parameters,
+        results = results,
+        fails = fails,
+        suspends = false,
+        frees = true
+    })
+    local given: {Defined} = {}
+    for index, each_ in ipairs(parameters) do
+        given[
+            index
+        ] = {type = each_.type, mode = each_.mode, origin = each_.mode == graph.REF and -index or 0, loaned = false}
+    end
+    local _, p = graph.block(g, given)
+
+    return g, p
+end
+
+local function emit(
+    g: Graph,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    results: {Defined},
+    more: Immediates?,
+    edges: {Edge}?
+): integer
+    local _, made = graph.emit(g, name, argument, operands, results, more, edges, 7)
+
+    return made[1] or 0
+end
+
+local function release(g: Graph, value: integer): nil
+    emit(g, "release", g.types[value], {value}, {})
+end
+
+-- The block of a failure, which releases the owned values of types `lost` it is passed.
+local function raising(t: Types, g: Graph, lost: {integer}?): nil
+    local given: {Defined} = {own(t.fails)}
+    for _, type_ in ipairs(lost or {}) do
+        given[#given + 1] = own(type_)
+    end
+    local _, p = graph.block(g, given)
+    for index = 2, #p do
+        release(g, p[index])
+    end
+    emit(g, "raise", 0, {p[1]}, {})
+end
+
+function M.fieldsLieInTheirOrder(): nil
+    local t = types()
+    local all = t.k.all
+    local expected: {integer} = {32, 40, 48, 56, 64, 80, 88}
+    for id, offset in ipairs(expected) do
+        test.eq((shapes.fieldOf(all, t.node, id)), offset)
+    end
+    local made = shapes.tableOf(all, t.node)
+    test.eq(made.size, 96)
+    test.eq(made.stride, 0)
+    test.eq(table.concat(made.references, " "), "40 48 72")
+    test.eq(table.concat(made.weak, " "), "56")
+    test.eq(table.concat(made.dynamic, " "), "80")
+    -- An element is a byte that says it is there and a point, whose own owner is last.
+    made = shapes.tableOf(all, t.points)
+    test.eq(made.size, 40)
+    test.eq(made.stride, 24)
+    test.eq(table.concat(made.references, " "), "16")
+end
+
+-- A node of a name, a size and a point, after one that may be there.
+function M.anObjectIsMadeWithItsFields(): nil
+    local t = types()
+    local any_, i8 = graph.typeOf(t.k.all, "any"), number(t.k, "i8")
+    local g, p = begin(
+        "make",
+        {takes(i8, graph.PLAIN), takes(t.text, graph.OWN), takes(t.maybe, graph.OWN), takes(t.point, graph.OWN)},
+        {takes(t.node, graph.OWN)},
+        true
+    )
+    local none = emit(g, "const.nil", any_, {}, {own(any_)})
+    local nobody = emit(g, "const.nil", t.maybe, {}, {own(t.maybe)})
+    local yes = emit(g, "const", number(t.k, "bool"), {}, {plain(number(t.k, "bool"))}, {constant = 1})
+    local made = emit(g, "new", t.node, {}, {own(t.node)}, {owner = "unique"}, {
+        {to = 2, passes = {p[2], p[3], p[4], none, nobody}}
+    })
+    for id, value in pairs({
+        [SIZE] = p[1],
+        [NAME] = p[2],
+        [NEXT] = p[3],
+        [AT_POINT] = p[4],
+        [VALUE] = none,
+        [FLAG] = yes
+    }) do
+        emit(g, "init", g.types[value], {made, value}, {}, {path = {id}})
+    end
+    emit(g, "init", t.maybe, {made, nobody}, {}, {path = {BACK}})
+    emit(g, "seal", t.node, {made}, {})
+    emit(g, "return", 0, {made}, {})
+    raising(t, g, {t.text, t.maybe, t.point, any_, t.maybe})
+    each(t, g, function(h: Heap, call: function({integer}): Answer): nil
+        local name, owner = object(h, t.text), object(h, t.text)
+        local next = node(h, 1, 0)
+        local made_ = call({-3, name, next, -500, owner}).values[1]
+        test.eq(field(h, made_, SIZE, 1), 253)
+        test.eq(field(h, made_, NAME, 8), name)
+        test.eq(field(h, made_, NEXT, 8), next)
+        test.eq(field(h, made_, AT_POINT, 2), 65536 - 500)
+        test.eq(field(h, made_, VALUE, 8), NIL_WORD)
+        test.eq(field(h, made_, FLAG, 1), 1)
+        test.eq(claims(h, name), 1)
+        letGo(h, made_)
+        test.eq(living(h), 0)
+        -- With no room, all it was given goes.
+        h.full = true
+        name, owner = object(h, t.text), object(h, t.text)
+        test.eq(call({1, name, node(h, 1, 0), 2, owner}).failed, LOST)
+        test.eq(living(h), 0)
+    end)
+end
+
+-- A claim made and two that end, of which one may be of nil, on each count that is
+-- special.
+function M.aClaimIsCounted(): nil
+    local t = types()
+    local g, p = begin(
+        "claims",
+        {takes(t.node, graph.REF), takes(t.maybe, graph.OWN), takes(t.maybe, graph.OWN)},
+        {takes(t.node, graph.OWN)},
+        false
+    )
+    local made = emit(g, "claim", t.node, {p[1]}, {own(t.node)})
+    release(g, p[2])
+    release(g, p[3])
+    emit(g, "return", 0, {made}, {})
+    each(t, g, function(h: Heap, call: function({integer}): Answer): nil
+        local a, b = node(h, 1, 0), node(h, 2, 0)
+        test.eq(call({a, 0, 0}).values[1], a)
+        test.eq(claims(h, a), 2)
+        set(h, b + shapes.CLAIMS, 4, 3)
+        call({a, 0, b})
+        call({a, b, 0})
+        test.eq(claims(h, a), 4)
+        test.eq(claims(h, b), 1)
+        test.eq(h.slow, 0)
+        call({a, b, a})
+        test.eq(claims(h, a), 4)
+        test.eq(h.gone[b], true)
+        test.eq(h.slow, 1)
+        -- What no one frees, and what a region does, keep their count.
+        for _, count in ipairs({objects.RESERVED, objects.RESERVED + 1}) do
+            set(h, a + shapes.CLAIMS, 4, count)
+            h.slow = 0
+            call({a, a, a})
+            test.eq(claims(h, a), count)
+            test.eq(h.slow, 3)
+        end
+        -- The last count the code can write.
+        set(h, a + shapes.CLAIMS, 4, objects.RESERVED - 2)
+        h.slow = 0
+        call({a, 0, 0})
+        test.eq(claims(h, a), objects.RESERVED - 1)
+        test.eq(h.slow, 0)
+        call({a, 0, 0})
+        test.eq(claims(h, a), objects.RESERVED - 1)
+        test.eq(h.slow, 1)
+    end)
+end
+
+function M.aReplacedValueIsReleased(): nil
+    local t = types()
+    local g, p = begin("replace", {takes(t.node, graph.REF), takes(t.maybe, graph.OWN)}, {}, false)
+    emit(g, "replace", t.maybe, {p[1], p[2]}, {}, {path = {NEXT}})
+    emit(g, "return", 0, {}, {})
+    each(t, g, function(h: Heap, call: function({integer}): Answer): nil
+        local shared = node(h, 1, 0)
+        local last = node(h, 2, node(h, 3, shared))
+        local first = node(h, 4, last)
+        set(h, shared + shapes.CLAIMS, 4, 2)
+        call({first, 0})
+        test.eq(field(h, first, NEXT, 8), 0)
+        -- Two nodes went, each with its two texts, and the one others have stays.
+        test.eq(claims(h, shared), 1)
+        test.eq(living(h), 6)
+        call({first, shared})
+        call({first, node(h, 5, 0)})
+        test.eq(h.gone[shared], true)
+        test.eq(living(h), 6)
+        letGo(h, first)
+        test.eq(living(h), 0)
+    end)
+end
+
+-- What is in a place goes out of it, and something else in.
+function M.aPlaceIsTakenAndExchanged(): nil
+    local t = types()
+    local any_ = graph.typeOf(t.k.all, "any")
+    local g, p = begin(
+        "swap",
+        {takes(t.node, graph.REF), takes(t.point, graph.OWN)},
+        {takes(t.maybe, graph.OWN), takes(t.point, graph.OWN), takes(any_, graph.OWN)},
+        false
+    )
+    local taken = emit(g, "take", t.maybe, {p[1]}, {own(t.maybe)}, {path = {NEXT}})
+    local held = emit(g, "exchange", t.point, {p[1], p[2]}, {own(t.point)}, {path = {AT_POINT}})
+    local value = emit(g, "take", any_, {p[1]}, {own(any_)}, {path = {VALUE}})
+    emit(g, "return", 0, {taken, held, value}, {})
+    each(t, g, function(h: Heap, call: function({integer}): Answer): nil
+        local next = node(h, 1, 0)
+        local first = node(h, 7, next)
+        local offset = shapes.fieldOf(t.k.all, t.node, VALUE)
+        set(h, first + offset, 8, 1234)
+        local was, owner = field(h, first, AT_POINT, 16), object(h, t.text)
+        test.eq(was, 7)
+        was = get(h, first + 72, 8)
+        local made = call({first, -9, owner}).values
+        test.eq(made[1], next)
+        test.eq(made[2], 7)
+        test.eq(made[3], was)
+        test.eq(made[4], 1234)
+        test.eq(field(h, first, NEXT, 8), 0)
+        test.eq(field(h, first, VALUE, 8), NIL_WORD)
+        test.eq(field(h, first, AT_POINT, 2), 65536 - 9)
+        test.eq(get(h, first + 72, 8), owner)
+        test.eq(h.slow, 0)
+    end)
+end
+
+-- `nodes[i].point.x`, whose index is looked at or not, and a list of nodes that is
+-- written at an index, which lets go of what it was given where that is outside.
+function M.aPathGoesThroughAList(): nil
+    local t = types()
+    local i16 = number(t.k, "i16")
+    local g, p = begin(
+        "read",
+        {takes(t.nodes, graph.REF), takes(t.i64, graph.PLAIN)},
+        {takes(i16, graph.PLAIN), takes(t.i64, graph.PLAIN)},
+        true
+    )
+    local x = emit(g, "load", i16, {p[1], p[2]}, {plain(i16)}, {path = {graph.AT, AT_POINT, X}}, {
+        {to = 2, passes = {}}
+    })
+    local length = emit(g, "length", t.nodes, {p[1]}, {plain(t.i64)})
+    emit(g, "return", 0, {x, length}, {})
+    raising(t, g)
+
+    local function list(h: Heap, count: integer): integer
+        local made = object(h, t.nodes)
+        resize(h, made, count)
+        for index = 0, count - 1 do
+            set(h, get(h, made + shapes.ELEMENTS, 8) + index * 8, 8, node(h, index + 10, 0))
+        end
+        set(h, made + shapes.COUNT, 8, count)
+
+        return made
+    end
+
+    each(t, g, function(h: Heap, call: function({integer}): Answer): nil
+        local nodes = list(h, 3)
+        local made = call({nodes, 2})
+        test.eq(made.values[1], 12)
+        test.eq(made.values[2], 3)
+        test.eq(reason(call({nodes, 3})), state.REASONS.index)
+        test.eq(reason(call({nodes, -1})), state.REASONS.index)
+    end)
+
+    for _, shared in ipairs({true, false}) do
+        g, p = begin(
+            "write",
+            {takes(t.nodes, graph.REF), takes(t.i64, graph.PLAIN), takes(t.node, graph.OWN), takes(t.text, graph.OWN)},
+            {},
+            true
+        )
+        emit(g, "replace", t.node, {p[1], p[2], p[3]}, {}, {path = {graph.AT}}, {{to = 2, passes = {p[4]}}})
+        if shared then
+            release(g, p[4])
+        else
+            emit(g, "replace", t.text, {p[1], p[2], p[4]}, {}, {path = {graph.AT, NAME}}, {{to = 3, passes = {}}})
+        end
+        emit(g, "return", 0, {}, {})
+        raising(t, g, {t.text})
+        if not shared then
+            raising(t, g)
+        end
+        each(t, g, function(h: Heap, call: function({integer}): Answer): nil
+            local nodes = list(h, 2)
+            local before = living(h)
+            test.eq(call({nodes, 1, node(h, 5, 0), object(h, t.text)}).failed, nil)
+            test.eq(living(h), before)
+            test.eq(reason(call({nodes, 2, node(h, 5, 0), object(h, t.text)})), state.REASONS.index)
+            test.eq(living(h), before)
+            letGo(h, nodes)
+            test.eq(living(h), 0)
+        end)
+    end
+end
+
+-- A list is made, grows, and gives back what was put in it.
+function M.aListGrowsAndShrinks(): nil
+    local t = types()
+    local g, p = begin("list", {takes(t.i64, graph.PLAIN)}, {takes(t.points, graph.OWN)}, true)
+    local made = emit(g, "new.list", t.maybePoint, {p[1]}, {own(t.points)}, {owner = "unique"}, {{to = 2, passes = {}}})
+    emit(g, "return", 0, {made}, {})
+    raising(t, g)
+    each(t, g, function(h: Heap, call: function({integer}): Answer): nil
+        local list = call({4}).values[1]
+        test.eq(get(h, list + shapes.ROOM, 8), 4)
+        test.eq(get(h, list + shapes.COUNT, 8), 0)
+    end)
+
+    g, p = begin("push", {takes(t.points, graph.REF), takes(t.maybePoint, graph.OWN)}, {}, true)
+    emit(g, "list.push", t.maybePoint, {p[1], p[2]}, {}, nil, {{to = 2, passes = {}}})
+    emit(g, "return", 0, {}, {})
+    raising(t, g)
+    each(t, g, function(h: Heap, call: function({integer}): Answer): nil
+        local list = object(h, t.points)
+        for index = 1, 6 do
+            test.eq(call({list, 1, -index, object(h, t.text)}).failed, nil)
+        end
+        call({list, 0, 0, 0})
+        test.eq(get(h, list + shapes.COUNT, 8), 7)
+        test.eq(living(h), 7)
+        h.full = true
+        test.eq(call({list, 1, 9, object(h, t.text)}).failed, LOST)
+        test.eq(call({list, 0, 0, 0}).failed, LOST)
+        test.eq(living(h), 7)
+        local start = get(h, list + shapes.ELEMENTS, 8)
+        for index = 1, 6 do
+            test.eq(get(h, start + (index - 1) * 24, 1), 1)
+            test.eq(get(h, start + (index - 1) * 24 + 8, 2), 65536 - index)
+        end
+        letGo(h, list)
+        test.eq(living(h), 0)
+    end)
+
+    g, p = begin("pop", {takes(t.nodes, graph.REF)}, {takes(t.maybe, graph.OWN), takes(t.i64, graph.PLAIN)}, false)
+    local last = emit(g, "list.pop", t.node, {p[1]}, {own(t.maybe)})
+    local length = emit(g, "length", t.nodes, {p[1]}, {plain(t.i64)})
+    emit(g, "return", 0, {last, length}, {})
+    each(t, g, function(h: Heap, call: function({integer}): Answer): nil
+        local nodes = object(h, t.nodes)
+        resize(h, nodes, 1)
+        local held = node(h, 1, 0)
+        set(h, get(h, nodes + shapes.ELEMENTS, 8), 8, held)
+        set(h, nodes + shapes.COUNT, 8, 1)
+        local answered = call({nodes}).values
+        test.eq(answered[1], held)
+        test.eq(answered[2], 0)
+        answered = call({nodes}).values
+        test.eq(answered[1], 0)
+        test.eq(answered[2], 0)
+    end)
+end
+
+function M.anOptionalSaysWhetherItIsThere(): nil
+    local t = types()
+    local bool = number(t.k, "bool")
+    local g, p = begin(
+        "optional",
+        {takes(t.maybeNumber, graph.PLAIN), takes(t.maybe, graph.OWN)},
+        {takes(t.i64, graph.PLAIN), takes(t.node, graph.OWN), takes(bool, graph.PLAIN)},
+        true
+    )
+    local there = emit(g, "is.some", t.node, {p[2]}, {plain(bool)})
+    local number_ = emit(g, "unwrap", t.i64, {p[1]}, {plain(t.i64)}, nil, {{to = 2, passes = {p[2]}}})
+    local held = emit(g, "unwrap", t.node, {p[2]}, {own(t.node)}, nil, {{to = 2, passes = {p[2]}}})
+    emit(g, "return", 0, {number_, held, there}, {})
+    raising(t, g, {t.maybe})
+    each(t, g, function(h: Heap, call: function({integer}): Answer): nil
+        local held_ = node(h, 1, 0)
+        local made = call({1, 0, held_}).values
+        test.eq(made[1], 0)
+        test.eq(made[2], held_)
+        test.eq(made[3], 1)
+        test.eq(reason(call({1, 5, 0})), state.REASONS.nothing)
+        test.eq(living(h), 3)
+        test.eq(reason(call({0, 5, held_})), state.REASONS.nothing)
+        test.eq(living(h), 0)
+    end)
+
+    g, p = begin(
+        "wrap",
+        {takes(t.i64, graph.PLAIN), takes(t.node, graph.OWN)},
+        {takes(t.maybeNumber, graph.PLAIN), takes(t.maybe, graph.OWN), takes(t.maybeNumber, graph.PLAIN)},
+        false
+    )
+    local one = emit(g, "some", t.i64, {p[1]}, {plain(t.maybeNumber)})
+    local two = emit(g, "some", t.node, {p[2]}, {own(t.maybe)})
+    local none = emit(g, "const.nil", t.maybeNumber, {}, {plain(t.maybeNumber)})
+    emit(g, "return", 0, {one, two, none}, {})
+    each(t, g, function(h: Heap, call: function({integer}): Answer): nil
+        local held_ = node(h, 1, 0)
+        test.eq(table.concat(call({-6, held_}).values, " "), ("1 -6 %d 0 0"):format(held_))
+    end)
+end
+
+-- A struct is its parts: one is read, and one replaced, which lets the old one go.
+function M.aStructIsItsParts(): nil
+    local t = types()
+    local i16 = number(t.k, "i16")
+    local g, p = begin(
+        "struct",
+        {takes(t.point, graph.OWN), takes(t.text, graph.OWN)},
+        {takes(t.point, graph.OWN), takes(i16, graph.PLAIN)},
+        false
+    )
+    local x = emit(g, "struct.get", t.point, {p[1]}, {plain(i16)}, {path = {X}})
+    local made = emit(g, "struct.with", t.point, {p[1], p[2]}, {own(t.point)}, {path = {OWNER}})
+    emit(g, "return", 0, {made, x}, {})
+    each(t, g, function(h: Heap, call: function({integer}): Answer): nil
+        local old, new = object(h, t.text), object(h, t.text)
+        test.eq(table.concat(call({-6, old, new}).values, " "), ("-6 %d -6"):format(new))
+        test.eq(h.gone[old], true)
+        test.eq(claims(h, new), 1)
+    end)
+end
+
+function M.aWeakPlaceIsClearedByTheLastRelease(): nil
+    local t = types()
+    local g, p = begin("link", {takes(t.node, graph.REF), takes(t.maybe, graph.REF)}, {}, false)
+    emit(g, "weak.store", t.node, {p[1], p[2]}, {}, {path = {BACK}})
+    emit(g, "return", 0, {}, {})
+    local link = g
+    g, p = begin("follow", {takes(t.node, graph.REF)}, {takes(t.maybe, graph.OWN)}, false)
+    local held = emit(g, "weak.load", t.node, {p[1]}, {own(t.maybe)}, {path = {BACK}})
+    emit(g, "return", 0, {held}, {})
+    local follows = lowered(t.k, g)
+    local form: integer = 0
+    each(t, link, function(h: Heap, call: function({integer}): Answer): nil
+        form += 1
+
+        local function follow(from: integer): integer
+            return answer(follows[form], g, {from}, runtime(h), h.memory, t.k.all).values[1]
+        end
+
+        local a, b = node(h, 1, 0), node(h, 2, 0)
+        test.eq(follow(a), 0)
+        call({a, b})
+        test.eq(claims(h, b), 1)
+        test.eq(follow(a), b)
+        test.eq(claims(h, b), 2)
+        letGo(h, b)
+        letGo(h, b)
+        test.eq(follow(a), 0)
+        call({a, 0})
+        test.eq(follow(a), 0)
+    end)
+    test.eq(form, #backends.backends + 1)
+end
+
+-- A place is lent, and written by who has it.
+function M.aPlaceIsLent(): nil
+    local t = types()
+    local place = graph.typeOf(t.k.all, "place", {t.point}, "own")
+    local i16 = number(t.k, "i16")
+    local g, p = begin("lend", {takes(t.node, graph.REF)}, {takes(i16, graph.PLAIN)}, false)
+    local lent = emit(g, "place", t.point, {p[1]}, {ref(place, -1)}, {path = {AT_POINT}})
+    local x = emit(g, "load", i16, {lent}, {plain(i16)}, {path = {X}})
+    emit(g, "store", i16, {lent, emit(g, "const", i16, {}, {plain(i16)}, {constant = 77})}, {}, {path = {X}})
+    emit(g, "return", 0, {x}, {})
+    each(t, g, function(h: Heap, call: function({integer}): Answer): nil
+        local a = node(h, 5, 0)
+        test.eq(call({a}).values[1], 5)
+        test.eq(field(h, a, AT_POINT, 2), 77)
+    end)
+end
+
+return M

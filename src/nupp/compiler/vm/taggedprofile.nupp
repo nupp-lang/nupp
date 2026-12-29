@@ -2016,7 +2016,7 @@ export function hooks(keepRecords: boolean?): any
         local held = ctx.hold(ctx.emit(stat, "NewTable", {}, "tagged"))
         local indexKey = ctx.emit(stat, "K", {pool(ctx, "str", "__index")}, "tagged")
         ctx.emit(stat, "SetIdx", {ctx.readHeld(held), indexKey, ctx.readHeld(held)}, nil)
-        if stat.declKind == "struct" then
+        if taggedstructs.declaration(stat) then
             taggedstructs.attachLayout(ctx, stat, held)
         end
         -- A default it takes from an interface is read from that
@@ -2083,7 +2083,7 @@ export function hooks(keepRecords: boolean?): any
         end
         -- A struct's table, once it holds its members, is the struct
         -- provider's to make callable from Lua (taggedstructs.declare).
-        if stat.declKind == "struct" and not taggedstructs.declare(ctx, stat, held) then
+        if taggedstructs.declaration(stat) and not taggedstructs.declare(ctx, stat, held) then
             ctx.release(held)
             return nil
         end
