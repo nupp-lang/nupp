@@ -701,6 +701,17 @@ function M.roundTripsPrivateMemberTypes(): nil
     testAssert.eq(loaded.writeByname._count, T.integer, "private member write type")
 end
 
+function M.roundTripsWeakFields(): nil
+    local entry = indexed("Entry", "/project/sample.nupp")
+    entry.byname = {older = T.union({entry, T.nil_})}
+    entry.writeByname = {older = T.union({entry, T.nil_})}
+    entry.fieldOrder = {"older"}
+    entry.fieldDefs = {older = {name = "older"}}
+    entry.writeFieldDefs = entry.fieldDefs
+    entry.weakFields = {older = true}
+    testAssert.eq(roundTrip(entry).weakFields.older, true, "weak marker")
+end
+
 -- A minimal record with one method, `read`, and one static, `of`.
 local function withMethod(name: any, overloaded: any, declaration: any): any
     local signature = T.func({T.string}, {T.string})

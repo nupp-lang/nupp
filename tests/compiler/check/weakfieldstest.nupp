@@ -1,0 +1,101 @@
+-- Fields declared `weak`, which name an object without keeping it alive
+-- (nupp.compiler.check.weakfields).
+local loader: any = require
+local test = require("assert")
+local weakfields: any = loader("nupp.compiler.check.weakfields")
+local generics: any = loader("nupp.compiler.types.generics")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("tests.helpers.fragment")
+local environments: any = loader("nupp.compiler.project.env")
+local T: any = loader("nupp.compiler.types")
+local HERE: string = loader("tests.helpers.paths").tests
+
+local M = {}
+
+local environment: any
+
+local function env(): any
+    environment = environment or environments.new(HERE .. "/..", {cache = false, memoryOnly = true})
+
+    return environment
+end
+
+local function diagnosticsOf(source: string): any
+    local parsed = parser.parse(source, "weak.nupp")
+    test.eq(#parsed.errors, 0, "syntax errors")
+    weakfields.allow(true)
+    local ok, diagnostics = pcall(check.check, parsed, "weak.nupp", env())
+    weakfields.allow(false)
+    assert(ok, diagnostics)
+
+    return diagnostics
+end
+
+-- The errors checking `source` reports, `code: message` a line.
+local function says(source: string, expected: string): nil
+    local out: {string} = {}
+    for _, each in ipairs(diagnosticsOf(source)) do
+        if each.severity == "error" then
+            out[#out + 1] = each.code .. ": " .. each.message
+        end
+    end
+    test.eq(table.concat(out, "\n"), expected)
+end
+
+-- A record with one weak field of the type written `written`.
+local function holding(written: string): string
+    return "local record Entry\n    weak older: " .. written .. "\nend\n"
+end
+
+function M.optionalReferencesCanBeWeak(): nil
+    for _, written in ipairs({"Entry?", "{Entry}?", "{[string]: Entry}?", "(function(): integer)?", "Entry | nil"}) do
+        says(holding(written), "")
+    end
+end
+
+function M.aStructCanHoldOne(): nil
+    says("local record Entry\n    n: integer\nend\nlocal struct Link\n    weak to: Entry?\nend\n", "")
+end
+
+function M.aTypeThatCannotBeNilIsRefusedWithAFix(): nil
+    local source = holding("Entry")
+    says(source, "NUPP2177: weak field \"older\": Entry can't be nil")
+    local fix = diagnosticsOf(source)[1].fixes[1]
+    test.eq(fix.edits[1].newText, "Entry?")
+end
+
+function M.valuesWithoutASharedOwnerAreRefused(): nil
+    for _, written in ipairs({"string?", "integer?", "any"}) do
+        local diagnostics = diagnosticsOf(holding(written))
+        test.eq(diagnostics[1] and diagnostics[1].code, "NUPP2177", written)
+        assert(diagnostics[1].message:find("isn't a shared reference", 1, true), diagnostics[1].message)
+    end
+end
+
+function M.anInterfaceHasNone(): nil
+    says(
+        "local interface Linked\n    weak older: Linked?\nend\n",
+        "NUPP2177: only a record or a struct has weak fields"
+    )
+end
+
+function M.programsCannotWriteOneYet(): nil
+    local parsed = parser.parse(holding("Entry?"), "weak.nupp")
+    local diagnostics = check.check(parsed, "weak.nupp", env())
+    test.eq(diagnostics[1] and diagnostics[1].code, "NUPP2177")
+    test.eq(diagnostics[1].message, "weak fields aren't available yet")
+end
+
+function M.anApplicationKeepsThem(): nil
+    local element = T.typevar("Element", "weakfields:element")
+    local box = T.nominal("Box", "record")
+    box.typeParams = {element}
+    box.paramKinds = {"type"}
+    box.byname = {value = element}
+    box.writeByname = {value = element}
+    box.fieldOrder = {"value"}
+    box.weakFields = {value = true}
+    test.eq(generics.instantiate(box, {[element] = T.integer}).weakFields.value, true)
+end
+
+return M

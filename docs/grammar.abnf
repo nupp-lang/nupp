@@ -366,7 +366,7 @@ refinement     = "where" exp
 arraypart      = "{" type "}"                  ; the record is also a
                                                 ; sequence of this element
                                                 ; type; a struct has none
-annotatedentry = *annotation (fielddecl / metamethoddecl / inlinemethod
+annotatedentry = *annotation ([%s"weak"] fielddecl / metamethoddecl / inlinemethod
                               / constructordecl / matchesdecl)
                                                 ; metadata attaches to one entry
 fielddecl      = Name ":" type ["=" exp]

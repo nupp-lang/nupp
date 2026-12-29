@@ -19,7 +19,7 @@ local members = require("nupp.compiler.types.members")
 local reflection = require("nupp.compiler.reflection")
 local T = require("nupp.compiler.types")
 
-export const SCHEMA = 16
+export const SCHEMA = 17
 
 --- What `interfaceimage.encode` is told about the run it encodes for.
 export type EncodeOptions = {
@@ -523,6 +523,7 @@ export function encode(semantics: {[string]: any}, options: EncodeOptions?): (an
             end
             out.hasDefaults = t.defaults ~= nil
             out.hasPrivateFields = t.privateFields ~= nil
+            out.weakFields = t.weakFields
             out.hasFieldDefaults = t.fieldDefaults ~= nil
             out.hasFieldBorrowSources = t.fieldBorrowSources ~= nil
             out.hasBorrowedRootFields = t.borrowedRootFields ~= nil
@@ -1293,6 +1294,7 @@ export function decode(image: any, options: DecodeOptions?): (any?, string?)
         nominal.predicate = node.predicate
         nominal.defaults = node.hasDefaults and node.defaults or nil
         nominal.privateFields = node.hasPrivateFields and node.privateFields or nil
+        nominal.weakFields = node.weakFields
         nominal.fieldBorrowSources = node.hasFieldBorrowSources and node.fieldBorrowSources or nil
         nominal.borrowedRootFields = node.hasBorrowedRootFields and node.borrowedRootFields or nil
         nominal.affineFields = node.hasAffineFields and node.affineFields or nil

@@ -1084,6 +1084,17 @@ return use
         docs = "docs/learn/projects/build.md#editions",
     },
     {
+        code = "NUPP2177",
+        summary = "A field can't be `weak`",
+        rule = "A `weak` field names an object without keeping it alive, and reads as nil "
+        .. "once the last owner has let go. It belongs to a record or a struct, and its type "
+        .. "is a record, interface, table or function that may be nil. Programs can't declare "
+        .. "one yet.",
+        wrong = "local record Entry\n    weak older: Entry\nend\n\nreturn Entry\n",
+        right = "local record Entry\n    weak older: Entry?\nend\n\nreturn Entry\n",
+        docs = "docs/learn/language/types/records-and-structs.md#records",
+    },
+    {
         code = "NUPP2136",
         summary = "A sealed interface is implemented outside its owning module",
         rule = "A sealed interface carries hidden invariants that its public shape cannot "
