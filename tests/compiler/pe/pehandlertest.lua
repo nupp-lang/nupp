@@ -904,4 +904,28 @@ function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
     test.eq(callees(handlers.dispatched(alone, "Invalid")), "nupp.runtime.core.guestops.fail")
 end
 
+-- A guest's entry installs the typed handlers beside the others: its program is typed
+-- wherever the compiler that built it is.
+function M.aGuestDispatchesTypedOpcodes()
+    local typed = handlers.typedDispatch(runtime())
+    local names = guestbuild.dispatchedHandlers(runtime())
+    for name in pairs(typed) do
+        names[#names + 1] = name
+    end
+    local byName = {}
+    for index, name in ipairs(names) do
+        byName[name] = index * 4
+    end
+    local dispatch = guestlayout.dispatch(byName, typed)
+    test.eq(#dispatch, 256)
+    test(next(typed) ~= nil, "the typed step function has opcodes")
+    for name, id in pairs(typed) do
+        test.eq(dispatch[id + 1], byName[name], name)
+        test(dispatch[id + 1] ~= byName.Invalid, name .. " is refused")
+    end
+    byName[next(typed)] = nil
+    local ok, problem = pcall(guestlayout.dispatch, byName, typed)
+    test(not ok and tostring(problem):find("has no handler", 1, true), tostring(problem))
+end
+
 return M

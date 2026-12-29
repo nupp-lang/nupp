@@ -210,7 +210,9 @@ export function dispatchNames(handlers: {[string]: boolean}, typed: {[string]: i
     return dispatch
 end
 
-export function dispatch(byName: {[string]: integer}): {integer}
+-- The table a guest's entry installs: where in its code each opcode's handler is, from
+-- `byName`. `typed` places the typed step function's opcodes, by name, at their ids.
+export function dispatch(byName: {[string]: integer}, typed: {[string]: integer}?): {integer}
     local dispatch = {}
     for index = 1, 256 do
         dispatch[index] = assert(byName.Invalid)
@@ -219,6 +221,9 @@ export function dispatch(byName: {[string]: integer}): {integer}
         if byName[name] then
             dispatch[id + 1] = byName[name]
         end
+    end
+    for name, id in pairs(typed or {}) do
+        dispatch[id + 1] = assert(byName[name], "typed opcode " .. name .. " has no handler")
     end
 
     return dispatch
