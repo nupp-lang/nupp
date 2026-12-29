@@ -16,6 +16,7 @@ declaration site, so a recheck preserves their identity.
 ]]
 
 local diagnosticMod = require("nupp.compiler.diagnostic")
+local fs = require("nupp.compiler.fs")
 local query = require("nupp.compiler.project.query")
 local cutoffs = require("nupp.compiler.project.cutoffs")
 local parser = require("nupp.compiler.syntax.parser")
@@ -1350,6 +1351,8 @@ export function new(rootDir: string, opts: table?): Inc
             q:clearInput("fileText", path)
         end
         q:clearInput("externalFile", path)
+        -- A header is read by its canonical path, whatever path the news came by.
+        q:clearInput("externalFile", fs.canonical(path))
         if existed ~= (diskPaths[path] and true or false) then
             updateProjectFiles()
         end

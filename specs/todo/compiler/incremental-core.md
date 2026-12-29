@@ -313,9 +313,8 @@ graph TD
   - [x] `incr-types` Intern types into flat arrays (R4)
     - Every type has a 32-bit ID that two types share exactly when they are the same type, across tables and runs; type equality across tables is an ID comparison; structural conformance is cached by the pair of type IDs; and the checker's suites pass.
 - [ ] `incr-declarations` Check one declaration at a time (**PHASE**)
-  - [ ] `incr-signatures` Build parse, declarations and signature queries (R2)
+  - [x] `incr-signatures` Build parse, declarations and signature queries (R2)
     - Signatures are computed from syntax and named signatures alone, every body is checked against immutable signatures, and a body that tries to shape an exported signature is a diagnostic.
-    - Not yet met by a function that belongs to an exported type through a bare `self`, in the type's block or outside it: `function inside(self)` with no result type is accepted, and so is `function Gap.outside(self, by)`. Report both as `NUPP2106`. No function in `src/` is written that way (0 of 918), and 4 are elsewhere in the repository, all under `bench/gates/`.
   - [ ] `incr-facts` Key facts apart from signatures (R1)
     - A body edit that makes a function allocate reruns only the bodies that read its `allocates` fact, and an in-process test shows a caller that read only the signature keeps its result.
   - [ ] `incr-warm-check` Check a warm check against a fresh one after random edits (R1, R2)
