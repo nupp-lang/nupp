@@ -232,6 +232,7 @@ graph TD
     - Door: one-way: the durable snapshot schema is a public compatibility boundary.
     - Verify fixed widths, numeric bits, field IDs, closures, interior views, repeated references, owner groups, pending results and cleanup. Two loads preserve internal sharing and isolate their mutations.
     - Reject malformed lengths, bad continuation types, missing code, unrepresentable fields and unavailable resources before publication. Unwind partial preparation without altering the running world.
+    - Capture the [index builder](../../design/compiler/portable-ir-examples.md#continuations) after registration. Restore each outcome in a fresh world. Reject a missing source owner, forged initialized field, duplicate delivery or stale continuation. Compare cleanup and wait counts across targets.
   - [ ] `snapshot-portable-history` Export any retained checkpoint
     - Restore a keyframe and deltas on another architecture after page reuse and release of the original live owners. Reject a mismatched base. Compare each state and subsequent event with a full save.
   - [ ] `snapshot-portable-matrix` Verify cross-host resumption

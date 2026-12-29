@@ -71,7 +71,11 @@ or fail at the capture deadline. Never save half of an ownership change.
 A native resume entry accepts a validated logical frame. It places live
 values in the locations chosen by that build. The optional interpreter
 populates its own value array. Both return through the recorded caller
-continuation. No path requires the original executor.
+continuation. No path requires the original executor. See the
+[worked continuation][example] for a pending caller result whose
+source field is live while its tokens are still uninitialized.
+
+[example]: ../compiler/portable-ir-examples.md#continuations
 
 ## Loading a save
 

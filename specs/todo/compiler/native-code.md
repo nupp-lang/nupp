@@ -88,6 +88,15 @@ interpreter. Cancellation drops the initialized result and remaining
 claims once. Keep foreign callbacks outside a suspension boundary.
 See [portable snapshots](../../design/runtime/portable-snapshots.md).
 
+The verifier checks logical live types and obligations at a point.
+The native location map describes how to recover those values from
+this particular artifact. Generate it after register assignment and
+keep it out of the portable section. Check coverage after inlining and
+scalar replacement. See [continuations][continuations] for the transfer
+of a partially initialized result.
+
+[continuations]: ../../design/compiler/portable-ir-examples.md#continuations
+
 ### Ahead-of-time code
 
 A native executable includes its required runtime helpers, stable entry
@@ -196,6 +205,7 @@ graph TD
     - Check history-enabled and ordinary builds. Exercise a shared update, raw store and vector write across a save and compare the portable deltas.
     - Run integer, float, aggregate, closure, generic, vector and foreign-call fixtures on ARM64 and x86-64. Compare results, errors, float bits and side effects with direct IR interpretation.
   - [ ] `native-continuations` Generate native resume entries (R5)
+    - Exercise each outcome in the [continuation example](../../design/compiler/portable-ir-examples.md#continuations). Change register allocation and result layout between targets. Restore with the source artifact and its location map absent. Never register the wait twice.
     - Test inlining, partial results, cancellation, bound checks, an error after a call and an outstanding borrow. Compare identities and outstanding claims at each named point with the interpreter.
 - [ ] `native-products` Package applications and libraries (R2, R3, R4) (**PHASE**)
   - [ ] `native-profiles` Use the same backend in both build profiles

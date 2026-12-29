@@ -117,6 +117,7 @@ graph TD
 - [ ] `opt-scalar-passes` Apply scalar passes to typed functions (**PHASE**)
   - [ ] `opt-ir-proofs` Preserve effect and ownership ordering (R2)
     - Exercise early exits, calls that retain a field, overflow, partial construction and a poll inside a loop. Check rejected and successful transformations.
+    - Compare observable effects and cleanup before and after claim elision. Reject moving a last release past a weak observation, reordering a panic before a store or changing an unrelaxed floating-point result.
   - [x] `opt-pass-check` Check each pass on random graphs (R4)
     - The check makes small random tier 2 graphs, including blocks that branch to themselves, a store after a load a pass carries and words with bits set above a mask, and runs each before and after every pass tier 2 runs, applied alone, and after each backend's lowering, comparing the answer and the memory.
     - A pass added later joins the check through its registration, with no edit to the check, and seeds work as `interp-random-programs`' do, with a fixed range of their own in the nightly run.
@@ -131,6 +132,7 @@ graph TD
 - [ ] `opt-escape-and-vectors` Check scalar replacement and vectorization (**PHASE**)
   - [ ] `opt-logical-frames` Materialize only what the continuation needs
     - Save inside an inlined body with two aliases to one virtual object. Restore without an interpreter, continue and check the final release count.
+    - Compare the portable continuation schema before and after inlining, scalar replacement and register allocation. Each required value has a location or an infallible reconstruction recipe. Removing one fails the map check.
   - [x] `opt-slp` Vectorize straight-line code by superwords (R4)
     - Isomorphic independent operations on adjacent memory become the graph's vector operations where the backend selects them, and the scalar corpus and generated programs give bit-identical results with the pass on and off, with NaN and signed zero among the cases.
   - [x] `opt-loop-vectorize` Run the loop vectorizer on tier 2 graphs (R4)

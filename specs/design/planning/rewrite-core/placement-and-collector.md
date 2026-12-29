@@ -143,6 +143,13 @@ Both executors consume one verified plan. See
    and cleanup on all paths, including a partially initialized return.
    Missing proof metadata never licenses a shorter lifetime.
 
+A logical claim can move through several block parameters without
+changing any runtime count. A second independent holder needs its own
+claim. See the [cache example][cache] for the verified obligations on
+each selected edge and the invalid variants.
+
+[cache]: ../../compiler/portable-ir-examples.md#ownership-verification
+
 For the diagnostic trail, see the
 [compiler spec](../../../todo/compiler/nogc.md). Source location, the first
 use that prevents a cheaper placement, the imported fact and the eventual
