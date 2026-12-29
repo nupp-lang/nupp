@@ -197,7 +197,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local typedValues = typing ~= nil
     local wrapping: {[integer]: boolean} = typedValues and coretyping.wrapChecked(g, typing and typing.wraps) or {}
     -- What an `UNBOX` that refuses a value says it was read for.
-    local reasons: {[integer]: integer} = typedValues and typing.reasons or {}
+    local reasons: {[integer]: integer} = typing and typing.reasons or {}
 
     -- The instruction that unboxes the value in slot `slot` into register `into` of its
     -- class, for `reason`.
