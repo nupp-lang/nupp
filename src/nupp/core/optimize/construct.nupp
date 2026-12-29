@@ -96,6 +96,10 @@ const INLINE_DEPTH = 4
 
 const INLINE_INSTRUCTIONS = 1000
 
+-- How many operations a graph may have and still have another call built in. A call is
+-- built again for each way the frames around it may be, so what calls hold multiplies.
+const INLINE_OPERATIONS = 2500
+
 -- Which of ENTER's operands is the typed entry's instruction, or 0 for a
 -- function without one.
 const TYPED_ENTRY = 4
@@ -351,7 +355,8 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
             frames[depth] = here[depth]
         end
         local made = table.concat(frames, ",") .. ":"
-        local facts = b.facts
+        -- What a call goes into starts with no facts, and what follows it too.
+        local facts: Facts = body.instructions[index][1] == "CALLT" and {} or b.facts
         local key = made .. keyOf(facts)
         if known[key] == nil and (counts[made] or 0) >= FACT_SETS then
             facts, key = {}, made
@@ -450,6 +455,8 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         if found == nil or typed and found.callee.entry == 0 or not typed and found.callee.accepts == nil then
             return nil
         elseif isIn(b, scope, found.callee.body) or brought + #found.instructions > INLINE_INSTRUCTIONS then
+            return nil
+        elseif #b.graph.operations > INLINE_OPERATIONS then
             return nil
         end
         brought += #found.instructions

@@ -467,6 +467,45 @@ function M.aCallOfSeveralFunctionsTriesEach(): nil
     test.eq(inlined({7, 8, 9}), 3)
 end
 
+-- A graph that has grown large has no more calls built in.
+function M.aLargeGraphHasNoMoreCallsBuiltIn(): nil
+    local called = {{"ENTER", 2, 0, 0, 0, 0}, {"EQ.V", 1, 0, 0}, {"Ret", 1}}
+
+    local function inlined(calls: integer): integer
+        local caller: {any} = {{"ENTER", 3, 1, 0, 0, 0}}
+        for _ = 1, calls do
+            caller[#caller + 1] = {"MOV.V", 1, 0}
+            caller[#caller + 1] = {"CALLF", 1, 1, 1}
+        end
+        caller[#caller + 1] = {"PANIC", 1}
+
+        return construct.build(caller, built(), {
+            flowOf = flowOf,
+            targets = function(_: integer): {integer}
+                return {7}
+            end,
+            callee = function(_: integer): any
+                return {
+                    callee = {
+                        body = 7,
+                        operands = construct.columns(called),
+                        entry = 0,
+                        accepts = 1,
+                        parameters = {1, 0, 0},
+                        results = {},
+                        bytes = 512
+                    },
+                    instructions = called
+                }
+            end
+        }).inlined
+    end
+
+    test.eq(inlined(2), 2)
+    local many = inlined(80)
+    test(many > 2 and many < 80, "built in: " .. many)
+end
+
 -- A C function is called with its signature's place in the pool, the slot of its own
 -- value and how many arguments follow it.
 function M.aForeignCallNamesItsSlots(): nil
