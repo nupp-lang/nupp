@@ -10,20 +10,22 @@ keep: one failing path each, which merging then makes one of.
 
 const ir = require("nupp.compiler.backend.ir")
 
--- The blocks a branch reaches from the entry, by number.
-local function reachedBlocks(f: ir.Function): {[integer]: boolean}
-    local reached: {[integer]: boolean} = {[1] = true}
+-- By block, whether a branch reaches it from the entry.
+local function reachedBlocks(f: ir.Function): {boolean}
+    local reached: {boolean} = {}
+    for b = 1, #f.blockStart do
+        reached[b] = b == 1
+    end
+    local blockEnd, firstEdge, nedges, edgeTarget = f.blockEnd, f.firstEdge, f.nedges, f.edgeTarget
     local pending: {integer} = {1}
     while #pending > 0 do
-        local b = pending[#pending]
+        local last = blockEnd[pending[#pending]]
         pending[#pending] = nil
-        for i = f.blockStart[b], f.blockEnd[b] do
-            for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
-                local into = f.edgeTarget[e]
-                if not reached[into] then
-                    reached[into] = true
-                    pending[#pending + 1] = into
-                end
+        for e = firstEdge[last], firstEdge[last] + nedges[last] - 1 do
+            local into = edgeTarget[e]
+            if not reached[into] then
+                reached[into] = true
+                pending[#pending + 1] = into
             end
         end
     end
@@ -31,65 +33,78 @@ local function reachedBlocks(f: ir.Function): {[integer]: boolean}
     return reached
 end
 
--- What something reads, by value: an operation that does more than make its result, or
--- what makes a value that is read. The entry's parameters count as read, since the
--- caller writes them.
-local function readValues(f: ir.Function, reached: {[integer]: boolean}): {[integer]: boolean}
-    local read: {[integer]: boolean} = {}
+-- By value, whether something reads it: an operation that does more than make its
+-- result, or what makes a value that is read. The entry's parameters count as read,
+-- since the caller writes them.
+local function readValues(f: ir.Function, reached: {boolean}): {boolean}
+    local ops, results, args, firstArg, nargs = f.op, f.result, f.args, f.firstArg, f.nargs
+    local params, firstParam, nparams = f.params, f.firstParam, f.nparams
+    local firstEdge, nedges, blockEnd = f.firstEdge, f.nedges, f.blockEnd
+    local edgeTarget, edgeFirstArg, edgeNargs, edgeArgs = f.edgeTarget, f.edgeFirstArg, f.edgeNargs, f.edgeArgs
+    local read: {boolean} = {}
+    for v = 1, #f.valueKinds do
+        read[v] = false
+    end
+    for p = firstParam[1], firstParam[1] + nparams[1] - 1 do
+        read[params[p]] = true
+    end
     local pending: {integer} = {}
-    -- By block, the edges into it.
-    local entering: {[integer]: {integer}} = {}
-    -- By block parameter, its place among its block's, from 0.
-    local place: {[integer]: integer} = {}
-
-    local function mark(value: integer): nil
-        if not read[value] then
-            read[value] = true
-            pending[#pending + 1] = value
-        end
-    end
-
-    local function markOperands(i: integer): nil
-        for p = f.firstArg[i], f.firstArg[i] + f.nargs[i] - 1 do
-            mark(f.args[p])
-        end
-    end
+    local waiting: integer = 0
+    -- By block, the last edge into it that passes anything, and by edge the one before.
+    local lastInto: {integer} = ir.zeros(#blockEnd)
+    local before: {[integer]: integer} = {}
 
     for b, start in ipairs(f.blockStart) do
         if reached[b] then
-            for p = 0, f.nparams[b] - 1 do
-                place[f.params[f.firstParam[b] + p]] = p
-            end
-            for i = start, f.blockEnd[b] do
-                if f.result[i] == 0 or not ir.pure(f.op[i]) then
-                    markOperands(i)
-                end
-                for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
-                    local into = f.edgeTarget[e]
-                    local edges = entering[into]
-                    if edges == nil then
-                        entering[into] = {e}
-                    else
-                        edges[#edges + 1] = e
+            local last = blockEnd[b]
+            for i = start, last do
+                if results[i] == 0 or not ir.pure(ops[i]) then
+                    for p = firstArg[i], firstArg[i] + nargs[i] - 1 do
+                        local value = args[p]
+                        if not read[value] then
+                            waiting += 1
+                            read[value], pending[waiting] = true, value
+                        end
                     end
                 end
             end
-        end
-    end
-    while #pending > 0 do
-        local value = pending[#pending]
-        pending[#pending] = nil
-        local definition = f.definitions[value]
-        if definition > 0 then
-            markOperands(definition)
-        else
-            for _, e in ipairs(entering[-definition] or {}) do
-                mark(f.edgeArgs[f.edgeFirstArg[e] + (place[value] as integer)])
+            for e = firstEdge[last], firstEdge[last] + nedges[last] - 1 do
+                if edgeNargs[e] > 0 then
+                    local into = edgeTarget[e]
+                    before[e], lastInto[into] = lastInto[into], e
+                end
             end
         end
     end
-    for p = 0, f.nparams[1] - 1 do
-        read[f.params[f.firstParam[1] + p]] = true
+    local definitions = f.definitions
+    while waiting > 0 do
+        local value = pending[waiting]
+        waiting -= 1
+        local definition = definitions[value]
+        if definition > 0 then
+            for p = firstArg[definition], firstArg[definition] + nargs[definition] - 1 do
+                local operand = args[p]
+                if not read[operand] then
+                    waiting += 1
+                    read[operand], pending[waiting] = true, operand
+                end
+            end
+        else
+            local first = firstParam[-definition]
+            local place: integer = 0
+            while params[first + place] ~= value do
+                place += 1
+            end
+            local e = lastInto[-definition]
+            while e ~= 0 do
+                local passed = edgeArgs[edgeFirstArg[e] + place]
+                if not read[passed] then
+                    waiting += 1
+                    read[passed], pending[waiting] = true, passed
+                end
+                e = before[e] as integer
+            end
+        end
     end
 
     return read
@@ -100,112 +115,149 @@ end
 export function run(f: ir.Function): nil
     local reached = reachedBlocks(f)
     local read = readValues(f, reached)
-    local out = ir.new(f.name, f.signature)
-    local blocks: {[integer]: integer} = {}
-    local values: {[integer]: integer} = {}
+    local ops, kinds, seconds, imm, aux = f.op, f.kind, f.kind2, f.imm, f.aux
+    local args, firstArg, nargs, results, result2 = f.args, f.firstArg, f.nargs, f.result, f.result2
+    local firstEdge, nedges, valueKinds = f.firstEdge, f.nedges, f.valueKinds
+    local edgeTarget, edgeFirstArg, edgeArgs = f.edgeTarget, f.edgeFirstArg, f.edgeArgs
+    -- By block and by value, its new number, or 0.
+    local blocks: {integer} = ir.zeros(#f.blockStart)
+    local values: {integer} = ir.zeros(#valueKinds)
     local made: integer = 0
+    local newKinds: {integer} = {}
+    local newDefinitions: {integer} = {}
+    local newFirstParam: {integer} = {}
+    local newCounts: {integer} = {}
+    local newParams: {integer} = {}
     local kept: {integer} = {}
 
-    local function name(value: integer): integer
-        made += 1
-        values[value] = made
-
-        return made
-    end
-
-    for b = 1, #f.blockStart do
+    for b, first in ipairs(f.firstParam) do
         if reached[b] then
-            kept[#kept + 1] = b
-            blocks[b] = #kept
-            out.firstParam[#kept] = #out.params + 1
-            for p = f.firstParam[b], f.firstParam[b] + f.nparams[b] - 1 do
+            local number = #kept + 1
+            kept[number], blocks[b], newFirstParam[number] = b, number, #newParams + 1
+            for p = first, first + f.nparams[b] - 1 do
                 local value = f.params[p]
                 if read[value] then
-                    out.params[#out.params + 1] = name(value)
-                    ir.value(out, made, f.valueKinds[value], -#kept)
+                    made += 1
+                    values[value], newParams[#newParams + 1] = made, made
+                    newKinds[made], newDefinitions[made] = valueKinds[value], -number
                 end
             end
-            out.nparams[#kept] = #out.params + 1 - out.firstParam[#kept]
+            newCounts[number] = #newParams + 1 - newFirstParam[number]
         end
     end
 
     -- A result is named ahead of what reads it: its definition comes first in the
     -- order of the blocks only where that is an order of dominance, which a merged
     -- block's need not be.
+    local unread: {integer} = {}
     for _, b in ipairs(kept) do
         for i = f.blockStart[b], f.blockEnd[b] do
-            if f.result[i] ~= 0 and read[f.result[i]] then
-                name(f.result[i])
-            end
-            if f.result2[i] ~= 0 and read[f.result2[i]] then
-                name(f.result2[i])
+            local result, second = results[i], result2[i]
+            if result ~= 0 then
+                if read[result] then
+                    made += 1
+                    values[result], newKinds[made], newDefinitions[made] = made, valueKinds[result], 0
+                elseif not ir.pure(ops[i]) then
+                    -- A call's result nothing reads is still made.
+                    unread[#unread + 1] = result
+                end
+                if second ~= 0 then
+                    if read[second] then
+                        made += 1
+                        values[second], newKinds[made], newDefinitions[made] = made, valueKinds[second], 0
+                    else
+                        unread[#unread + 1] = second
+                    end
+                end
             end
         end
     end
+    for _, value in ipairs(unread) do
+        made += 1
+        values[value], newKinds[made], newDefinitions[made] = made, valueKinds[value], 0
+    end
 
+    local at: integer = 0
+    local passed: integer = 0
+    local edge: integer = 0
+    local given: integer = 0
+    local newOp: {integer} = {}
+    local newResult: {integer} = {}
+    local newSecond: {integer} = {}
+    local newKind: {integer} = {}
+    local newKind2: {integer} = {}
+    local newImm: {integer} = {}
+    local newAux: {integer} = {}
+    local newFirstArg: {integer} = {}
+    local newNargs: {integer} = {}
+    local newArgs: {integer} = {}
+    local newFirstEdge: {integer} = {}
+    local newNedges: {integer} = {}
+    local newStart: {integer} = {}
+    local newEnd: {integer} = {}
+    local newFrom: {integer} = {}
+    local newTarget: {integer} = {}
+    local newEdgeFirst: {integer} = {}
+    local newEdgeNargs: {integer} = {}
+    local newEdgeArgs: {integer} = {}
     for number, b in ipairs(kept) do
-        out.blockStart[number] = #out.op + 1
+        newStart[number] = at + 1
         for i = f.blockStart[b], f.blockEnd[b] do
-            local result, second = f.result[i], f.result2[i]
-            local needed = result == 0 or read[result] or not ir.pure(f.op[i])
-            if needed then
-                -- A call's result nothing reads is still made.
-                if result ~= 0 and values[result] == nil then
-                    name(result)
+            local result, second = results[i], result2[i]
+            if result == 0 or values[result] ~= 0 then
+                at += 1
+                newOp[
+                    at
+                ], newKind[at], newKind2[at], newImm[at], newAux[at] = ops[i], kinds[i], seconds[i], imm[i], aux[i]
+                newFirstArg[at], newNargs[at], newFirstEdge[at], newNedges[at] = passed + 1, nargs[i], edge + 1, 0
+                if result ~= 0 then
+                    result = values[result]
+                    newDefinitions[result] = at
                 end
-                if second ~= 0 and values[second] == nil then
-                    name(second)
-                end
-                local first = #out.args
-                for p = 0, f.nargs[i] - 1 do
-                    out.args[first + p + 1] = values[f.args[f.firstArg[i] + p]] as integer
-                end
-                local at = ir.append(
-                    out,
-                    f.op[i],
-                    result ~= 0 and values[result] as integer or 0,
-                    f.kind[i],
-                    0,
-                    0,
-                    0,
-                    0,
-                    f.imm[i],
-                    f.aux[i]
-                )
-                out.firstArg[at], out.nargs[at] = first + 1, f.nargs[i]
                 if second ~= 0 then
-                    ir.secondResult(out, at, values[second] as integer, f.kind2[i])
+                    second = values[second]
+                    newDefinitions[second] = at
                 end
-                for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
-                    local into = f.edgeTarget[e]
-                    local passed: {integer} = {}
-                    for p = 0, f.nparams[into] - 1 do
-                        if read[f.params[f.firstParam[into] + p]] then
-                            passed[#passed + 1] = values[f.edgeArgs[f.edgeFirstArg[e] + p]] as integer
-                        end
-                    end
-                    ir.edge(out, at, blocks[into] as integer, passed)
+                newResult[at], newSecond[at] = result, second
+                for p = firstArg[i], firstArg[i] + nargs[i] - 1 do
+                    passed += 1
+                    newArgs[passed] = values[args[p]]
                 end
             end
         end
-        out.blockEnd[number] = #out.op
+        newEnd[number] = at
+        local last = f.blockEnd[b]
+        newNedges[at] = nedges[last]
+        for e = firstEdge[last], firstEdge[last] + nedges[last] - 1 do
+            local into = edgeTarget[e]
+            edge += 1
+            newFrom[edge], newTarget[edge], newEdgeFirst[edge] = at, blocks[into], given + 1
+            local parameters = f.firstParam[into]
+            for p = 0, f.nparams[into] - 1 do
+                if read[f.params[parameters + p]] then
+                    given += 1
+                    newEdgeArgs[given] = values[edgeArgs[edgeFirstArg[e] + p]]
+                end
+            end
+            newEdgeNargs[edge] = given + 1 - newEdgeFirst[edge]
+        end
     end
     local cold = f.cold
     if cold ~= nil then
         local colder: {[integer]: boolean} = {}
         for b in pairs(cold as {[integer]: boolean}) do
-            if blocks[b] ~= nil then
-                colder[blocks[b] as integer] = true
+            if blocks[b] ~= 0 then
+                colder[blocks[b]] = true
             end
         end
         f.cold = colder
     end
-    f.op, f.result, f.result2, f.kind, f.kind2 = out.op, out.result, out.result2, out.kind, out.kind2
-    f.firstArg, f.nargs, f.args, f.imm, f.aux = out.firstArg, out.nargs, out.args, out.imm, out.aux
-    f.firstEdge, f.nedges = out.firstEdge, out.nedges
-    f.valueKinds, f.definitions = out.valueKinds, out.definitions
-    f.blockStart, f.blockEnd = out.blockStart, out.blockEnd
-    f.firstParam, f.nparams, f.params = out.firstParam, out.nparams, out.params
-    f.edgeFrom, f.edgeTarget = out.edgeFrom, out.edgeTarget
-    f.edgeFirstArg, f.edgeNargs, f.edgeArgs = out.edgeFirstArg, out.edgeNargs, out.edgeArgs
+    f.op, f.result, f.result2, f.kind, f.kind2 = newOp, newResult, newSecond, newKind, newKind2
+    f.firstArg, f.nargs, f.args, f.imm, f.aux = newFirstArg, newNargs, newArgs, newImm, newAux
+    f.firstEdge, f.nedges = newFirstEdge, newNedges
+    f.valueKinds, f.definitions = newKinds, newDefinitions
+    f.blockStart, f.blockEnd = newStart, newEnd
+    f.firstParam, f.nparams, f.params = newFirstParam, newCounts, newParams
+    f.edgeFrom, f.edgeTarget = newFrom, newTarget
+    f.edgeFirstArg, f.edgeNargs, f.edgeArgs = newEdgeFirst, newEdgeNargs, newEdgeArgs
 end

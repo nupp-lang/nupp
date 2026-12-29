@@ -89,7 +89,7 @@ export function usage(f: ir.Function, a: allocate.Allocation, reached: {[integer
             uses[f.args[p]] = uses[f.args[p]] + 1
         end
     end
-    -- An edge no instruction names (a threaded jump's, allocate.simplify) is
+    -- An edge no instruction names (a threaded jump's, tidy.simplify) is
     -- never taken.
     for at = 1, #f.op do
         for e = f.firstEdge[at], reaching[at] and f.firstEdge[at] + f.nedges[at] - 1 or f.firstEdge[at] - 1 do
@@ -98,7 +98,7 @@ export function usage(f: ir.Function, a: allocate.Allocation, reached: {[integer
                 -- A literal an edge makes where it goes is not read (passesLiteral).
                 local value = f.edgeArgs[f.edgeFirstArg[e] + p]
                 if a.used[f.params[parameters + p]] ~= false
-                    and not allocate.passesLiteral(f, a, f.params[parameters + p], value)
+                    and not allocate.passesLiteral(f, f.params[parameters + p], value)
                 then
                     uses[value] = uses[value] + 1
                 end
@@ -106,7 +106,7 @@ export function usage(f: ir.Function, a: allocate.Allocation, reached: {[integer
         end
     end
     -- Operations without effects whose results nothing reads, which
-    -- simplification leaves behind (allocate.simplify), are not selected.
+    -- simplification leaves behind (tidy.simplify), are not selected.
     -- Uses of their operands do not count; one no branch reaches was never
     -- counted, so dropping it takes nothing off.
     local dead: {[integer]: boolean} = {}
