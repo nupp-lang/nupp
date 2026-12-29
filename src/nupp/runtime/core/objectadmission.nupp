@@ -69,6 +69,7 @@ const catalog = require("nupp.runtime.core.guestcatalog")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
 const landingchecks = require("nupp.runtime.core.landingchecks")
 const ownershipadmission = require("nupp.runtime.core.ownershipadmission")
+const ownershipclaims = require("nupp.runtime.core.ownershipclaims")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 
 const WORD: uint64 = 8ULL
@@ -1369,7 +1370,7 @@ local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidpt
     local framed = native.load64(captures, native.index(owner * WORD)) & FRAMED_CLOSURE ~= 0ULL
     local plan = planOf(d, owner)
     if plan ~= 0ULL
-        and not ownershipadmission.fits(
+        and not ownershipclaims.fits(
             plan,
             native.load64(native.pointer(plan - WORD), 0),
             size,

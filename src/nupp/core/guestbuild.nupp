@@ -741,6 +741,7 @@ local RUNTIME = {
     "objectadmission",
     "landingchecks",
     "ownershipadmission",
+    "ownershipclaims",
     "claimopcodes"
 }
 
