@@ -919,7 +919,7 @@ function M.typedPiecesCallEachOtherByDeclaredEntries()
         local built = corepiece.compile(checkedProgram(typedSources()))
         local alpha, beta = pieceOf(built, "pieces.alpha"), pieceOf(built, "pieces.beta")
         test.eq(entryCalled(beta, "Counter:double"), "vi>i")
-        test.eq(entryCalled(beta, "Counter:first"), "")
+        test.eq(entryCalled(beta, "Counter:first"), "vv>i")
         test.eq(entryCalled(beta, "Counter:count"), "")
         local calls = {}
         for _, fn in ipairs(beta.functions) do
@@ -930,8 +930,8 @@ function M.typedPiecesCallEachOtherByDeclaredEntries()
                 end
             end
         end
-        test.eq(calls.CALLT, 1, "beta's calls of alpha's typed entries")
-        test.eq(calls.CALLIMPORT, 2, "beta's calls of alpha's functions with no entry it knows")
+        test.eq(calls.CALLT, 2, "beta's calls of alpha's typed entries")
+        test.eq(calls.CALLIMPORT, 1, "beta's calls of alpha's functions with no entry it knows")
         -- What a module publishes beside its initializer's kind is only the entries its
         -- declarations don't give.
         local published = corepiece.initializerResult(alpha)
@@ -943,20 +943,31 @@ end
 function M.linkingHoldsTypedCallsToTheirCalleesEntries()
     withTyped(function()
         local built = corepiece.compile(checkedProgram(typedSources()))
-        -- The same declaration, whose body now answers a value it read, which is only
-        -- known to be a number when a caller uses it.
+        -- The last answers a value it read, which is only known to be a number once it
+        -- is read. It is still entered as it is declared.
+        for _, body in ipairs({"return value * 3", "local held = {value} return held[value]"}) do
+            local kept = corepiece.compile(
+                checkedProgram(typedSources((TYPED_ALPHA:gsub("return value %* 2", (body:gsub("%%", "%%%%"))))))
+            )
+            same(corelink.link(withAlphaOf(built, kept), "pieces.main"), corelink.link(kept, "pieces.main"))
+        end
         local changed = corepiece.compile(
             checkedProgram(
-                typedSources((TYPED_ALPHA:gsub("return value %* 2", "local held = {value} return held[value]")))
+                typedSources(
+                    (
+                        TYPED_ALPHA:gsub(
+                            "double%(value: integer%): integer return value %* 2",
+                            "double(value: number): integer return 2"
+                        )
+                    )
+                )
             )
         )
-        local kept = corepiece.compile(checkedProgram(typedSources((TYPED_ALPHA:gsub("value %* 2", "value * 3")))))
-        same(corelink.link(withAlphaOf(built, kept), "pieces.main"), corelink.link(kept, "pieces.main"))
         refuses(
             function()
                 corelink.link(withAlphaOf(built, changed), "pieces.main")
             end,
-            "has typed entry 'vi>v', not the 'vi>i'"
+            "has typed entry '', not the 'vi>i'"
         )
     end)
 end
