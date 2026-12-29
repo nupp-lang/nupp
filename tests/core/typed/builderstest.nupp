@@ -257,7 +257,7 @@ function M.aLoopsOwnJumpStaysInTheGraph(): nil
     passes.run(g)
     flatverify.verify(g)
     boundscheck.check(g)
-    test.eq(polls(g), 2, "the first turn and the later ones each ask again")
+    test.eq(polls(g), 1, "it stays whole, and no pass takes out what it asks each turn")
 end
 
 -- What unboxes the arguments of an untyped call is ahead of the typed entry,
