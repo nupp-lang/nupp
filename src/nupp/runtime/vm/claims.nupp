@@ -1,0 +1,169 @@
+--[[
+Claims on heap objects, for a runtime that never searches for garbage
+(specs/todo/runtime/collector-and-barrier.md#storage-and-release).
+
+An object that several owners may hold counts its strong claims. Whoever holds the
+last one frees it. A move hands a claim on and touches no count, and neither does a
+borrow or an edge inside one owner. The count lives in the header's `epoch`, which
+only the collector uses, so one heap either collects or counts, never both.
+
+Releasing an object's last claim removes it from the weak indexes at once. Its
+storage, and the claims its fields hold, are let go of by `drain`, a bounded number
+of steps at a time. So a long chain needs no stack and a large object no long pause.
+The objects waiting are on the heap's gray stack, which a counting heap has no other
+use for.
+
+Objects that claim each other in a ring are never freed here. The lowering has to
+keep such a ring inside one owner, or mark one direction weak.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const childwalk = require("nupp.runtime.vm.childwalk")
+const weak = require("nupp.runtime.vm.gcweak")
+const weakindex = require("nupp.runtime.vm.weakindex")
+
+--- The count of an object nobody frees: a constant of the image, or one that more
+--- claims were taken on than the header can count.
+export const IMMORTAL: uint64 = 0xffffffffULL
+
+--- What `release` and `drain` keep between calls. Zeroed storage is a fresh one.
+export struct Queue
+    --- The object whose fields are being let go of, or zero.
+    current: uint64
+
+    --- Objects without a claim whose storage isn't free yet, and their bytes. The
+    --- bytes are what a producer waits on. Storage outside the slot isn't in them.
+    waiting: uint64
+
+    waitingBytes: uint64
+
+    --- Claims taken and dropped, for the counts a test compares.
+    taken: uint64
+
+    dropped: uint64
+
+    cursor: childwalk.Cursor
+end
+
+--- How many claims an object has.
+export function count(o: heap.Header*): uint64
+    @unsafe do
+        return o.epoch as uint64
+    end
+end
+
+--- Gives a new object its first claim, which its maker holds.
+export function begin(o: heap.Header*): nil
+    @unsafe do
+        o.epoch = 1ULL
+    end
+end
+
+--- Makes an object live as long as the heap.
+export function keep(o: heap.Header*): nil
+    @unsafe do
+        o.epoch = IMMORTAL
+    end
+end
+
+--- Takes another claim on a value the caller already has a live path to.
+export function retain(q: Queue*, value: uint64): nil
+    if not heap.isObject(value) then
+        return
+    end
+    @unsafe do
+        local o = heap.objectHeader(value)
+        local claims = o.epoch as uint64
+        if claims == 0ULL then
+            error("claims: a claim on an object that is already dead")
+        end
+        if claims ~= IMMORTAL then
+            o.epoch = claims + 1ULL
+            q.taken = q.taken + 1ULL
+        end
+    end
+end
+
+--- Takes a claim on an object a weak reference names, unless its last one is gone.
+export function upgrade(q: Queue*, value: uint64): boolean
+    @unsafe do
+        if heap.objectHeader(value).epoch as uint64 == 0ULL then
+            return false
+        end
+    end
+    retain(q, value)
+
+    return true
+end
+
+--- Drops one claim. The object is dead to weak references when this returns, if it
+--- was the last one, and `drain` frees it.
+export function release(h: heap.Heap*, q: Queue*, value: uint64): nil
+    if not heap.isObject(value) then
+        return
+    end
+    @unsafe do
+        local o = heap.objectHeader(value)
+        local claims = o.epoch as uint64
+        if claims == 0ULL then
+            error("claims: an object released more often than it was claimed")
+        end
+        if claims == IMMORTAL then
+            return
+        end
+        o.epoch = claims - 1ULL
+        q.dropped = q.dropped + 1ULL
+        if claims == 1ULL then
+            weakindex.weakErase(h, o)
+            heap.grayPush(h, o)
+            q.waiting = q.waiting + 1ULL
+            q.waitingBytes = q.waitingBytes + (o.size as uint64)
+        end
+    end
+end
+
+--- Puts a value whose claim the caller gives up into a slot, and drops the claim the
+--- slot held. The new value is in place first, so storing what is already there, or
+--- something only the old value keeps alive, is safe.
+export function replace(h: heap.Heap*, q: Queue*, slot: uint64, value: uint64): nil
+    local old = native.load64(native.pointer(slot), 0)
+    native.store64(native.pointer(slot), 0, value)
+    release(h, q, old)
+end
+
+--- Frees waiting objects for at most `steps` steps, each one field or one object, and
+--- answers whether any are left. No program code runs.
+export function drain(h: heap.Heap*, q: Queue*, steps: uint64): boolean
+    @unsafe do
+        local cursor = native.offset(q as voidptr, native.fieldOffset<Queue>("cursor")) as childwalk.Cursor*
+        while steps > 0ULL do
+            steps = steps - 1ULL
+            if q.current == 0ULL then
+                q.current = heap.grayPop(h)
+                if q.current == 0ULL then
+                    return false
+                end
+                local fresh = native.pointer(q.current) as heap.Header*
+                local kind = fresh.kind as uint64
+                -- A thread's frames end by unwinding, which knows what each slot holds.
+                -- A weak table's entries aren't claims.
+                if kind == heap.KIND_THREAD or kind == heap.KIND_TABLE and (fresh.aux as uint64) & 3ULL ~= 0ULL then
+                    error("claims: this kind of object can't be released yet")
+                end
+                cursor.phase = 0ULL
+                cursor.index = 0ULL
+            end
+            local o = native.pointer(q.current) as heap.Header*
+            if childwalk.childNext(o, cursor) ~= 0ULL then
+                release(h, q, cursor.value)
+            else
+                q.current = 0ULL
+                q.waiting = q.waiting - 1ULL
+                q.waitingBytes = q.waitingBytes - (o.size as uint64)
+                weak.release(h, o)
+            end
+        end
+        return q.current ~= 0ULL or not heap.grayEmpty(h)
+    end
+end

@@ -1,0 +1,203 @@
+-- Claims on heap objects (nupp.runtime.vm.claims) with no collection at all: replacing
+-- a field with itself and with an alias, a chain far deeper than any stack, a bounded
+-- release, weak indexes that forget an object with its last claim, and random programs
+-- without rings. Each answers counts run.nupp works out on its own, plus a billion for
+-- every check that failed.
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const claims = require("nupp.runtime.vm.claims")
+
+const WRONG: uint64 = 1000000000ULL
+
+-- A closure-kind object with `slots` value slots, all nil, and one claim.
+local function node(h: heap.Heap*, slots: uint64): uint64
+    @unsafe do
+        local o = heap.allocRaw(h, heap.KIND_CLOSURE, slots * 8ULL)
+        o.auxLen = slots
+        local i: uint64 = 0ULL
+        while i < slots do
+            native.store64(native.pointer(o.auxPtr), native.index(i * 8ULL), values.NIL)
+            i = i + 1ULL
+        end
+        claims.begin(o)
+
+        return heap.objectValue(o)
+    end
+end
+
+local function slotAt(parent: uint64, slot: uint64): uint64
+    @unsafe do
+        return heap.objectHeader(parent).auxPtr + slot * 8ULL
+    end
+end
+
+local function held(parent: uint64, slot: uint64): uint64
+    return native.load64(native.pointer(slotAt(parent, slot)), 0)
+end
+
+-- One when a check fails.
+local function miss(ok: boolean): uint64
+    if ok then
+        return 0ULL
+    end
+
+    return 1ULL
+end
+
+local function countOf(value: uint64): uint64
+    @unsafe do
+        return claims.count(heap.objectHeader(value))
+    end
+end
+
+-- Zeroed storage from the arena.
+local function room(borrows a: arena.Arena*, bytes: uint64): uint64
+    @unsafe do
+        local raw = arena.alloc(a, bytes, 8ULL)
+        if raw == nil then
+            error("claim units: no room")
+        end
+        local base = native.address(raw)
+        local i: uint64 = 0ULL
+        while i < bytes do
+            native.store64(native.pointer(base + i), 0, 0ULL)
+            i = i + 8ULL
+        end
+
+        return base
+    end
+end
+
+-- Stores a field's own value into it, then a second field's, then drops the parent.
+-- Every object must be freed once.
+export function replaced(): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local q = native.pointer(room(a, native.sizeOf<claims.Queue>())) as claims.Queue*
+            local parent = node(h, 2ULL)
+            local child = node(h, 0ULL)
+            claims.replace(h, q, slotAt(parent, 0ULL), child)
+            claims.retain(q, child)
+            claims.replace(h, q, slotAt(parent, 0ULL), child)
+            local bad = miss(countOf(child) == 1ULL)
+            claims.retain(q, child)
+            claims.replace(h, q, slotAt(parent, 1ULL), child)
+            bad = bad + miss(countOf(child) == 2ULL)
+            claims.replace(h, q, slotAt(parent, 0ULL), values.NIL)
+            bad = bad + miss(countOf(child) == 1ULL and not claims.drain(h, q, 100ULL) and h.liveCount == 2ULL)
+            claims.release(h, q, parent)
+            bad = bad + miss(not claims.upgrade(q, parent))
+            bad = bad + miss(not claims.drain(h, q, 100ULL) and q.waiting == 0ULL and q.waitingBytes == 0ULL)
+            answer = h.liveCount + bad * WRONG
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- Drops the head of a chain of `count` objects, `steps` steps at a time. Answers how
+-- many calls that took.
+export function chain(count: uint64, steps: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local q = native.pointer(room(a, native.sizeOf<claims.Queue>())) as claims.Queue*
+            local head = values.NIL
+            local i: uint64 = 0ULL
+            while i < count do
+                local made = node(h, 1ULL)
+                claims.replace(h, q, slotAt(made, 0ULL), head)
+                head = made
+                i = i + 1ULL
+            end
+            claims.release(h, q, head)
+            local bad = miss(q.waiting <= 1ULL)
+            local calls: uint64 = 1ULL
+            while claims.drain(h, q, steps) do
+                bad = bad + miss(q.waiting <= 2ULL)
+                calls = calls + 1ULL
+            end
+            bad = bad + h.liveCount + miss(q.dropped == count and q.waitingBytes == 0ULL)
+            answer = calls + bad * WRONG
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- Random changes to two-slot nodes under sixteen roots that never link two nodes that
+-- both exist already, so no ring forms. Answers the objects left at the end.
+export function churn(steps: uint64, budget: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local q = native.pointer(room(a, native.sizeOf<claims.Queue>())) as claims.Queue*
+            local roots = room(a, 128ULL)
+            local i: uint64 = 0ULL
+            while i < 16ULL do
+                native.store64(native.pointer(roots + i * 8ULL), 0, values.NIL)
+                i = i + 1ULL
+            end
+            local x: uint64 = 88172645463325252ULL
+            i = 0ULL
+            while i < steps do
+                x = x ~ (x << 13ULL)
+                x = x ~ (x >> 7ULL)
+                x = x ~ (x << 17ULL)
+                local op = x & 7ULL
+                local root = roots + ((x >> 8ULL) & 15ULL) * 8ULL
+                local other = native.load64(native.pointer(roots + ((x >> 16ULL) & 15ULL) * 8ULL), 0)
+                local slot = (x >> 24ULL) & 1ULL
+                local parent = native.load64(native.pointer(root), 0)
+                if op < 4ULL then
+                    -- A new node at a root, taking another root's node.
+                    local made = node(h, 2ULL)
+                    claims.retain(q, other)
+                    claims.replace(h, q, slotAt(made, slot), other)
+                    claims.replace(h, q, root, made)
+                elseif op == 5ULL then
+                    claims.replace(h, q, root, values.NIL)
+                elseif parent ~= values.NIL then
+                    if op == 4ULL then
+                        claims.replace(h, q, slotAt(parent, slot), node(h, 2ULL))
+                    else
+                        -- Down a step: the root's old node may be all that keeps this.
+                        local below = held(parent, slot)
+                        claims.retain(q, below)
+                        claims.replace(h, q, root, below)
+                    end
+                end
+                claims.drain(h, q, budget)
+                i = i + 1ULL
+            end
+            while claims.drain(h, q, 64ULL) do
+            end
+            answer = h.liveCount
+            i = 0ULL
+            while i < 16ULL do
+                claims.replace(h, q, roots + i * 8ULL, values.NIL)
+                i = i + 1ULL
+            end
+            while claims.drain(h, q, 64ULL) do
+            end
+            -- Every claim taken, a new object's first one included, was dropped.
+            local made = h.stats.allocated
+            local bad = h.liveCount + miss(q.dropped == q.taken + made and q.waiting == 0ULL)
+            answer = answer + bad * WRONG
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
