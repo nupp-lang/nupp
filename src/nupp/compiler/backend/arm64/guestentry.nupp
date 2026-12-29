@@ -794,7 +794,7 @@ export function build(
     for index, name in ipairs(source.handlers) do
         byName[name] = linked.offsets[index]
     end
-    local dispatch = guestlayout.dispatch(byName)
+    local dispatch = guestlayout.dispatch(byName, source.typed)
     if entryRoute then
         local interpreted = dispatch[entryRoute.opcode + 1] as integer
         local compiled = linked.offsets[entryRoute.root] as integer

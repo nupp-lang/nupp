@@ -663,6 +663,19 @@ local function sessionWith(session, changes)
     return changed
 end
 
+-- The token of the typed step module's `OPCODES`, which names each opcode and its number.
+local function opcodesToken()
+    for _, block in ipairs(runtime().session.tree(handlers.TYPED_STEP_MODULE).root.blocks) do
+        for _, item in ipairs(block.stats) do
+            local stat = item.kind == "exportStmt" and item.stat
+            if stat and stat.kind == "localStmt" and stat.names[1].text == "OPCODES" then
+                return stat.exprs[1].token
+            end
+        end
+    end
+    error("the typed step module lists no opcodes")
+end
+
 -- The typed step function takes over an instruction by having an arm of its number, once
 -- the step function has none, as LEN.V has for Len.
 function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
@@ -678,6 +691,18 @@ function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
     local ok, problem = pcall(handlers.dispatched, runtime(), "Len")
     test(not ok and tostring(problem):find("no arm for Len", 1, true), tostring(problem))
 
+    -- A number both have an arm for is refused.
+    local token = opcodesToken()
+    local kept = token.text
+    token.text = kept:gsub("LEN_V=%d+", "LEN_V=" .. opcode("Move"))
+    assert(token.text ~= kept, "the typed step function lists LEN.V")
+    ok, problem = pcall(handlers.typedDispatch, {
+        catalog = runtime().catalog,
+        session = sessionWith(runtime().session, {})
+    })
+    token.text = kept
+    test(not ok and tostring(problem):find("an id the step function handles", 1, true), tostring(problem))
+
     -- Without the step function, the typed one derives Invalid too.
     local alone = {
         catalog = runtime().catalog,
@@ -690,6 +715,38 @@ function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
     test.eq(table.concat(guestbuild.dispatchedHandlers(alone), " "), "Invalid")
     test.eq(handlers.moduleOf("Invalid", alone), handlers.TYPED_STEP_MODULE)
     test.eq(callees(handlers.dispatched(alone, "Invalid")), "nupp.runtime.core.guestops.fail")
+end
+
+-- A guest's entry installs the typed handlers beside the others: its program is typed
+-- wherever the compiler that built it is.
+function M.aGuestDispatchesTypedOpcodes()
+    local typed = handlers.typedDispatch(runtime())
+    local names = guestbuild.dispatchedHandlers(runtime())
+    for name in pairs(typed) do
+        names[#names + 1] = name
+    end
+    local byName = {}
+    for index, name in ipairs(names) do
+        byName[name] = index * 4
+    end
+    local dispatch = guestlayout.dispatch(byName, typed)
+    test.eq(#dispatch, 256)
+    test(next(typed) ~= nil, "the typed step function has opcodes")
+    for name, id in pairs(typed) do
+        test.eq(dispatch[id + 1], byName[name], name)
+        test(dispatch[id + 1] ~= byName.Invalid, name .. " is refused")
+    end
+    byName[next(typed)] = nil
+    local ok, problem = pcall(guestlayout.dispatch, byName, typed)
+    test(not ok and tostring(problem):find("has no handler", 1, true), tostring(problem))
+    -- A program with an instruction the runtime lacks is refused before it runs.
+    local program = {}
+    for name, id in pairs(typed) do
+        program[#program + 1] = {code = string.char(id) .. ("\0"):rep(15)}
+    end
+    guestlayout.requireHandlers(program, names, typed)
+    ok, problem = pcall(guestlayout.requireHandlers, program, guestbuild.dispatchedHandlers(runtime()))
+    test(not ok and tostring(problem):find("no handler for opcode", 1, true), tostring(problem))
 end
 
 return M
