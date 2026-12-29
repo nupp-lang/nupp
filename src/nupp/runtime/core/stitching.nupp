@@ -369,18 +369,13 @@ local function ask(ctx: voidptr, services: voidptr, frame: voidptr, pc: voidptr)
     return answer
 end
 
--- How many instructions the function `info` describes has.
-local function lengthOf(info: voidptr): uint64
-    return native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
-end
-
 -- Counts an entry of function `id`.
 local function countEntry(ctx: voidptr, id: uint64): nil
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
     tiercode.attend(services)
     local count = profiles.entered(ctx, id)
-    local info = infoOf(native.loadPointer(ctx, context.CATALOG), id)
-    if tiercode.turnsHot(services, count, lengthOf(info)) then
+    if tiercode.turnsHot(services, count) then
+        local info = infoOf(native.loadPointer(ctx, context.CATALOG), id)
         local entry = catalog.typedEntry(native.loadPointer(info, native.fieldOffset<frames.FunctionInfo>("code")))
         tiercode.heat(services, id, entry, 0ULL, count)
     end
@@ -390,8 +385,7 @@ end
 local function countLoop(ctx: voidptr, frame: voidptr, header: voidptr): nil
     local count = profiles.looped(ctx, frame, header)
     local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    local info = infoOf(native.loadPointer(ctx, context.CATALOG), functionOf(frame))
-    if tiercode.turnsHot(services, count, lengthOf(info)) then
+    if tiercode.turnsHot(services, count) then
         local index = indexOf(frame, header)
         tiercode.heat(services, functionOf(frame), index, index, count)
     end
