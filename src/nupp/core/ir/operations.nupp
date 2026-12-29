@@ -43,6 +43,12 @@ and a `point`: the number of the place it goes on from, unique in the function a
 before any optimization. What is saved there is every value still read after it, in the
 block when it succeeds or on either edge.
 
+A program is saved only where it asks to be, by a call that suspends the task that makes
+it. The other tasks are saved where they wait. So the points are the calls and waits that
+can suspend, and nothing else is a place to save from: not a loop's back edge, an
+allocation or a store. Where a value is at a point is a table beside the code. A function
+that never suspends has no points, and between two points a save constrains nothing.
+
 `terminator` is the last of its block.
 ]]
 
@@ -68,7 +74,7 @@ export const EFFECTS: {
     [string]: string
 } = {
     fails = "it can fail, and names the block for that",
-    suspends = "the task can be saved or dropped here, and it names its point and the block for a drop",
+    suspends = "the task can wait here, where it can be saved or dropped, and it names its point and the block for a drop",
     keeps = "when it fails, the failure edge still owns what it takes",
     reads = "it reads memory something else can write",
     writes = "it writes memory something else can read",
@@ -99,7 +105,7 @@ export const IMMEDIATES: {
     path = "steps from a base to a place: a field's ID, or `at` an index operand",
     proof = "the operation whose result shows that this can't fail, or 0",
     owner = "where storage goes: frame, iteration, result N, region %r, unique or shared",
-    point = "a suspension point's number, unique in the function",
+    point = "a suspension point's number, unique in the function; a call has one when its signature suspends",
     signature = "the types and modes of what is passed and given, and whether it fails or suspends",
     ["function"] = "a function's portable identity and its type arguments",
     member = "an interface and the ID of its method",
@@ -312,7 +318,6 @@ export const OPERATIONS: {Operation} = {
         "proof",
         "fails unless 0 <= the first < the second; a `proof` for the operations after it"
     ),
-    row("mark.history", "ref", "ref T i64...", "", "writes", "path", "notes for a capture that the place is written"),
 
     -- Claims.
     row("claim", "ref", "ref T", "own T", "", "", "one more claim on its owner"),
@@ -370,7 +375,15 @@ export const OPERATIONS: {Operation} = {
     ),
 
     -- Suspension.
-    row("poll", "", "", "", "suspends fails", "point", "a safe point: budgets, cancellation, captures and breakpoints"),
+    row(
+        "poll",
+        "",
+        "",
+        "",
+        "suspends fails",
+        "point",
+        "lets a long loop be paused or canceled; only where the source asks for one, never put in by the compiler"
+    ),
     row(
         "yield",
         "",
