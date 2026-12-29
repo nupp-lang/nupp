@@ -301,6 +301,19 @@ function M.listsJumpAwayWithTheirArguments(): nil
     local runs = {{pc = 1, slots = {1}}, {pc = 3, slots = {}}, {pc = 5, slots = {1}}, {pc = 6, slots = {}}}
     passes("given up both ways", body(code("SETCELL.V", 1, 2)), claims({runs = runs}))
     fails("kept on the way out", "drops other claims", body(code("NOT.V", 3, 2)), claims({runs = runs}))
+
+    -- The way out has replaced nothing, so what a field lent is still there.
+    local lent = {
+        code("GETUPVAL.V", 1, 0, 0, 0),
+        code("BOX.I", 2, 0),
+        code("LISTSET.V", 1, 0, 2, 2),
+        code("KV", 3),
+        code("PANIC", 3),
+        code("LISTLEN", 0, 1),
+        code("PANIC", 2)
+    }
+    passes("a list on loan where it jumps away", lent, claims({}))
+    fails("a list set where nothing is freed", "says it doesn't", lent, claims({frees = false}))
 end
 
 function M.anErrorLandsWithItsClaims(): nil
