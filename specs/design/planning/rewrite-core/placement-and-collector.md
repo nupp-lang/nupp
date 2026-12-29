@@ -107,6 +107,7 @@ Suspension keeps those pages live without making them globally owned.
 | Region | One revision's private syntax data | Last claim on that region |
 | Unique allocation | Escaping record with one owner | Move onward or drop |
 | Shared allocation | Independently retained object or region | Last strong release |
+| Lasting | Interned value the program never lets go of | Exit of the program |
 | Frozen | Image constant or immutable shared data | Image unload or last external claim |
 
 A proven internal edge has no owner slot, count, publication hint, write
@@ -207,6 +208,12 @@ reclaim cycles.
 5. Only when no such owner is found does the checker reject the store. The
    diagnostic shows each reference on the way round and why no common owner
    fits. It offers a `weak` field and a shared region as fixes.
+   An object that the program keeps until it exits has the program as its
+   owner. References to it claim nothing, so no cycle of owners runs through
+   it. The compiler infers this for a record type when every module that makes
+   one always appends it to a list of its own that only grows, as an interning
+   table does. If one object of the type isn't kept, or something shrinks the
+   list, the type is treated like any other.
 6. The same rule covers a stored closure, through what it captures.
 7. A store through `any` is checked when it runs. The check compares the two
    owners' order, reads no other object, and raises before anything changes.

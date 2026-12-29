@@ -254,23 +254,95 @@ return fill
     )
 end
 
+const INTERNED = [[
+local record Name
+    next: Name?
+    others: {Name}
+end
+local every: {Name} = {}
+local function link(older: Name, newer: Name): nil
+    older.next = newer
+end
+local function forget(name: Name): nil
+    name.next = nil
+end
+]]
+
+-- A program that keeps every object lets go of none, so nothing piles up by it.
+function M.objectsKeptForGoodAreInNoFamily(): nil
+    expect(
+        INTERNED
+        .. [[
+local function keep(made: Name): Name
+    every[#every + 1] = made
+    return made
+end
+local function make(deep: boolean): Name
+    if deep then
+        return keep(Name(next = nil, others = {}))
+    end
+    local made = Name(next = nil, others = {})
+    made.others = {}
+    every[#every + 1] = made
+    return made
+end
+return {make = make, link = link, forget = forget, count = || -> #every}
+]],
+        "next; "
+    )
+end
+
+function M.oneObjectNotKeptMakesAFamily(): nil
+    expect(
+        INTERNED
+        .. [[
+local function make(kept: boolean): Name
+    local made = Name(next = nil, others = {})
+    if not kept then
+        return made
+    end
+    every[#every + 1] = made
+    return made
+end
+return {make = make, link = link, forget = forget}
+]],
+        "next; next"
+    )
+end
+
+function M.aListThatShrinksKeepsNothing(): nil
+    expect(
+        INTERNED
+        .. [[
+local function make(): nil
+    every[#every + 1] = Name(next = nil, others = {})
+end
+local function clear(): nil
+    table.remove(every)
+end
+return {make = make, link = link, forget = forget, clear = clear}
+]],
+        "next; next"
+    )
+end
+
 -- One module links, and another lets go of what it linked.
 function M.modulesAreComparedWithEachOther(): nil
     local function facts(offset: integer, links: integer, drops: integer): any
         local at = {offset = offset, length = 4, line = 1}
-        local out: any = {links = {}, drops = {}, unknown = 0}
+        local out: any = {links = {}, drops = {}, leads = {Node = {Node = "next"}}, made = {}, unknown = 0}
         for _ = 1, links do
             table.insert(out.links, {
                 at = at,
-                family = "Node",
+                from = {"Node"},
+                to = {Node = ""},
                 holder = "Node",
                 value = "Node",
-                field = "next",
-                back = {}
+                field = "next"
             })
         end
         for _ = 1, drops do
-            table.insert(out.drops, {at = at, family = "Node", held = "Node"})
+            table.insert(out.drops, {at = at, from = {"Node"}, to = {Node = ""}, held = "Node"})
         end
 
         return out
