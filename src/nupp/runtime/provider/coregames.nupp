@@ -327,7 +327,7 @@ export record PreparedVm is own.Closeable
     end
 end
 
-export record Game is own.Closeable, restorepolicies.Drainable
+export record Game is own.Closeable, restorepolicies.Capturable
     @private _state: State
 
     function start(checkpoint: string, mode: restorepolicies.Mode, again: (function({string}): string)?): affine(Game)

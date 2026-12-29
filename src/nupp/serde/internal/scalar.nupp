@@ -43,14 +43,24 @@ local record Time<M is core.Member> is core.Adapter<core.Timestamp, M>
     end
 end
 
+--- A UTF-8 string.
+---
+--- @param member the member the value sits at
+--- @return the adapter
 export function text<M is core.Member>(member: M): core.Adapter<string, M>
     return Text<M>(description = Description<M>(member = member, kind = "string"))
 end
 
+--- An instant, as a [](serde.Timestamp). The codec policy chooses its
+--- text or numeric form.
+---
+--- @param member the member the value sits at
+--- @return the adapter
 export function timestamp<M is core.Member>(member: M): core.Adapter<core.Timestamp, M>
     return Time<M>(description = Description<M>(member = member, kind = "timestamp"))
 end
 
+--- The projection [](convert) applies: `project` on write, `restore` on read.
 export interface Conversion<T, V is own.Copyable>
     --- Returns the value the base adapter writes in place of an application
     --- value.
@@ -83,6 +93,37 @@ local record Converted<T, V is own.Copyable, M is core.Member> is core.Adapter<T
     end
 end
 
+--- Converts between an application value and one an adapter already handles.
+---
+--- ```nupp
+--- local adapters = serde.adapters
+--- local json = serde.json
+--- local plain = json.codec(json.membernamepolicy)
+--- local record Member is serde.Member
+---     @readonly name: string
+---     @readonly index: integer?
+--- end
+--- local record Celsius
+---     degrees: number
+--- end
+--- local record Degrees is adapters.Conversion<Celsius, number>
+---     function project(self, borrows value: Celsius): number
+---         return value.degrees
+---     end
+---     function restore(self, value: number): Celsius
+---         return Celsius(degrees = value)
+---     end
+--- end
+--- local member = Member(name = "temperature")
+--- local temperature: serde.Binding<Celsius> = serde.Bound<Celsius, Member>(
+---     adapter = adapters.convert(adapters.float(member, 64), Degrees())
+--- )
+--- assert(plain:encode(temperature, Celsius(degrees = 21.5)) == "21.5")
+--- ```
+---
+--- @param base the adapter for the projected value
+--- @param conversion the projection and its inverse
+--- @return the adapter
 export function convert<T, V is own.Copyable, M is core.Member>(
     base: core.Adapter<V, M>,
     conversion: Conversion<T, V>
@@ -104,7 +145,12 @@ local record Boolean<M is core.Member> is core.Adapter<boolean, M>
         return reader:readbool(self.description.member)
     end
 end
-export function boolean<M is core.Member>(member: M): core.Adapter<boolean, M>
+
+--- A boolean.
+---
+--- @param member the member the value sits at
+--- @return the adapter
+export function bool<M is core.Member>(member: M): core.Adapter<boolean, M>
     return Boolean<M>(description = Description<M>(member = member, kind = "bool"))
 end
 
@@ -122,6 +168,11 @@ local record Bytes<M is core.Member> is core.Adapter<string, M>
         return reader:readbytes(self.description.member)
     end
 end
+
+--- Binary data. JSON writes it as base64.
+---
+--- @param member the member the value sits at
+--- @return the adapter
 export function bytes<M is core.Member>(member: M): core.Adapter<string, M>
     return Bytes<M>(description = Description<M>(member = member, kind = "bytes"))
 end
@@ -141,7 +192,12 @@ local record BigInteger<M is core.Member> is core.Adapter<string, M>
         return reader:readbiginteger(self.description.member)
     end
 end
-export function bigInteger<M is core.Member>(member: M): core.Adapter<string, M>
+
+--- An integer of unbounded size, carried as its decimal text.
+---
+--- @param member the member the value sits at
+--- @return the adapter
+export function biginteger<M is core.Member>(member: M): core.Adapter<string, M>
     return BigInteger<M>(description = Description<M>(member = member, kind = "biginteger"))
 end
 
@@ -159,6 +215,11 @@ local record Decimal<M is core.Member> is core.Adapter<core.Decimal, M>
         return reader:readdecimal(self.description.member)
     end
 end
+
+--- An exact decimal, as a [](serde.Decimal).
+---
+--- @param member the member the value sits at
+--- @return the adapter
 export function decimal<M is core.Member>(member: M): core.Adapter<core.Decimal, M>
     return Decimal<M>(description = Description<M>(member = member, kind = "decimal"))
 end
@@ -177,6 +238,11 @@ local record Atom<M is core.Member> is core.Adapter<core.Atom, M>
         return reader:readatom(self.description.member)
     end
 end
+
+--- A model-defined [](serde.Atom), passed through uninterpreted.
+---
+--- @param member the member the value sits at
+--- @return the adapter
 export function atom<M is core.Member>(member: M): core.Adapter<core.Atom, M>
     return Atom<M>(description = Description<M>(member = member, kind = "atom"))
 end
@@ -198,6 +264,16 @@ local record Integer<M is core.Member> is core.Adapter<core.Integer, M>
         return reader:readinteger(self.description.member, self.width, self.signed)
     end
 end
+
+--- An integer of a fixed width and signedness, as a [](serde.Integer).
+---
+--- The codec checks the range on both sides, so a 64-bit value round-trips
+--- exactly on every target. Use [](convert) to expose it as a plain `integer`.
+---
+--- @param member the member the value sits at
+--- @param width 8, 16, 32, or 64 bits
+--- @param signed whether the value may be negative
+--- @return the adapter
 export function integer<M is core.Member>(
     member: M,
     width: 8 | 16 | 32 | 64,
@@ -225,6 +301,15 @@ local record Float<M is core.Member> is core.Adapter<number, M>
         return reader:readfloat(self.description.member, self.width)
     end
 end
+
+--- A floating-point number written at a fixed width.
+---
+--- A 32-bit float is rounded on write, so a codec that keeps widths, such as
+--- [](serde.native), restores the value it would have had in a `float32`.
+---
+--- @param member the member the value sits at
+--- @param width 32 or 64 bits
+--- @return the adapter
 export function float<M is core.Member>(member: M, width: 32 | 64): core.Adapter<number, M>
     return Float<M>(description = Description<M>(member = member, kind = "float", width = width), width = width)
 end
@@ -244,6 +329,29 @@ local record Document<D, M is core.Member> is core.Adapter<D, M>
         return reader:readdocument(self.description.member, self.document)
     end
 end
+
+--- A document-valued member: a value with no schema of its own, read and
+--- written through a document adapter such as
+--- [](serde.document.adapter).
+---
+--- ```nupp
+--- local adapters = serde.adapters
+--- local document = serde.document
+--- local json = serde.json
+--- local plain = json.codec(json.membernamepolicy)
+--- local record Member is serde.Member
+---     @readonly name: string
+---     @readonly index: integer?
+--- end
+--- local payload: serde.Binding<document.Document> = serde.Bound<document.Document, Member>(
+---     adapter = adapters.document(Member(name = "payload"), document.adapter())
+--- )
+--- assert(assert(plain:decode(payload, [[{"any":[1,true]}]]):get("any")):size() == 2)
+--- ```
+---
+--- @param member the member the value sits at
+--- @param adapter the document adapter that reads and writes the value
+--- @return the adapter
 export function document<D, M is core.Member>(member: M, adapter: core.DocumentAdapter<D>): core.Adapter<D, M>
     return Document<D, M>(description = Description<M>(member = member, kind = "document"), document = adapter)
 end

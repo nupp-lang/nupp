@@ -801,7 +801,8 @@ local function initialize(providerName: string): nil
     initialized = true
 end
 
---- Acquires a retained format descriptor or raises when unavailable.
+--- Acquires a retained compression format descriptor or raises when unavailable.
+---
 --- @param name canonical compression format name
 --- @return the retained format descriptor
 --- @raises string when the format is unavailable on this target

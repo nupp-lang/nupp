@@ -13,4 +13,8 @@ local record Factory is plans.PolicyFactory
         return declarationPolicy:policy<M>(member)
     end
 end
-export const factory: plans.PolicyFactory = Factory()
+
+--- The policy for declaration bindings and documents, which the module-level
+--- functions use. A model's own factory can delegate to it for members it does
+--- not own.
+export const defaultpolicy: plans.PolicyFactory = Factory()

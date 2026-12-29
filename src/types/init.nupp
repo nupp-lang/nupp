@@ -19,7 +19,8 @@ See [derives.md](docs/reference/derives.md) for [](Debug),
 [](types.derive) for recipes, and [](types.reflect) for reflection.
 ]]
 
-local store = require("nupp.util.internal.store")
+export nupp.util.internal.store.{Key, Store}
+
 local runtime = require("nupp.derive")
 
 --- The interface implemented by the Debug provider.
@@ -27,16 +28,6 @@ export type Debug = nupp.__Debug
 
 --- The C memory layout of a reified struct, with fields of type `Layout.Field`.
 export type Layout = types.Layout
-
---- A typed identity for a value in a [](Store).
-export type Key<T> = store.Key<T>
-
-export const Key = store.Key
-
---- An independent typed bag indexed by keys.
-export type Store = store.Store
-
-export const Store = store.Store
 
 @comptime
 local function option(items, annotationName: string, name: string): any

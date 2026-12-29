@@ -264,11 +264,11 @@ rawset(WriterImpl, "write", writerWrite)
 --- assert(broken == nil and why ~= nil)
 --- ```
 --- @param text the complete JSON document
---- @param nullvalue the value used for JSON null, or nil to drop nulls
+--- @param nullValue the value used for JSON null, or nil to drop nulls
 --- @return the decoded value, or nil when the text is not one document
 --- @return why the text is not one JSON document, when it is not
 --- @export
-export function decode(text: string, nullvalue: any?): (any, string?)
+export function decodevalue(text: string, nullvalue: any?): (any, string?)
     local ok, value = pcall(native.decode, text, nullvalue)
     if not ok then
         return nil, tostring(value)
@@ -281,7 +281,7 @@ end
 ---
 --- The whole document is still validated. Text that is not one JSON document,
 --- or a value the shape cannot select from, returns nil and a reason, as
---- `decode` does.
+--- `decodevalue` does.
 ---
 --- ```nupp
 --- local value = assert(serde.json.pull(
@@ -293,7 +293,7 @@ end
 --- ```
 --- @param text the complete JSON document
 --- @param shape the fields and array members to materialize
---- @param nullvalue the value used for JSON null, or nil to drop nulls
+--- @param nullValue the value used for JSON null, or nil to drop nulls
 --- @return the selected value, or nil when the text cannot be pulled
 --- @return why the text cannot be pulled, when it cannot
 --- @export
@@ -320,14 +320,14 @@ end
 --- @param shape the selection applied to each member, or every value when omitted
 --- @return an array pull shape
 --- @export
-export function arrayOf(shape: any?): table
+export function arrayof(shape: any?): table
     if shape == nil then
         return native.arrayof()
     end
     return native.arrayof(shape)
 end
 
---- Marks a Lua table as a JSON array, including while it is empty.
+--- Marks a table as a JSON array, including while it is empty.
 ---
 --- ```nupp
 --- local values = serde.json.asarray({})
@@ -336,11 +336,11 @@ end
 --- @param value the table to mark
 --- @return the same table
 --- @export
-export function asArray<T is table>(takes value: T): T preserves value
+export function asarray<T is table>(takes value: T): T preserves value
     return native.asarray(value)
 end
 
---- Marks a Lua table as a JSON object.
+--- Marks a table as a JSON object.
 ---
 --- ```nupp
 --- const json = serde.json
@@ -350,7 +350,7 @@ end
 --- @param value the table to mark
 --- @return the same table
 --- @export
-export function asObject<T is table>(takes value: T): T preserves value
+export function asobject<T is table>(takes value: T): T preserves value
     return native.asobject(value)
 end
 
@@ -371,21 +371,21 @@ end
 --- @return true for a JSON array and false for an object or scalar
 --- @raises string if a table mixes object and array keys or contains array holes
 --- @export
-export function isArray(value: any): boolean
+export function isarray(value: any): boolean
     return native.isarray(value)
 end
 
---- Serializes one Lua value as JSON.
+--- Serializes one value as JSON.
 ---
 --- ```nupp
 --- local text = serde.json.encodevalue({answer = 42})
 --- assert(text == [[{"answer":42}]])
 --- ```
 --- @param value the value to serialize
---- @param nullvalue an additional value treated as JSON null
+--- @param nullValue an additional value treated as JSON null
 --- @return the JSON document
 --- @export
-export function encode(value: any, nullvalue: any?): string
+export function encodevalue(value: any, nullvalue: any?): string
     if nullvalue == nil then
         return native.encode(value)
     end
@@ -428,7 +428,7 @@ export function fragment(bytes: string): EncodedValue
     return native.fragment(bytes) as EncodedValue
 end
 
---- Encodes a Lua value once for trusted raw insertion by a `Writer`.
+--- Encodes a value once for trusted raw insertion by a `Writer`.
 ---
 --- The returned handle retains immutable encoded bytes. Each later write copies
 --- those bytes directly to its destination without walking or validating the value.
@@ -437,7 +437,7 @@ end
 --- local cached = serde.json.encoded({1, 2, 3})
 --- ```
 --- @param value the value to encode
---- @param nullvalue an additional value treated as JSON null
+--- @param nullValue an additional value treated as JSON null
 --- @return the reusable encoded value
 --- @export
 export function encoded(value: any, nullvalue: any?): EncodedValue
@@ -457,7 +457,7 @@ end
 --- @return a validated fragment for a JSON writer or encoder
 --- @raises string when text is not one JSON number token
 --- @export
-export function numberToken(text: string): EncodedValue
+export function numbertoken(text: string): EncodedValue
     return native.numbertoken(text) as EncodedValue
 end
 
@@ -469,7 +469,7 @@ end
 --- @param value the unencoded string
 --- @return its reusable encoded representation
 --- @export
-export function encodedString(value: string): EncodedString
+export function encodedstring(value: string): EncodedString
     return native.encodedstring(value) as EncodedString
 end
 
@@ -493,7 +493,7 @@ end
 --- @param text an encoded JSON string, including its quotes
 --- @return a handle retaining the original immutable string
 --- @export
-export function verifiedString(text: string): EncodedString
+export function verifiedstring(text: string): EncodedString
     return native.verifiedstring(text) as EncodedString
 end
 

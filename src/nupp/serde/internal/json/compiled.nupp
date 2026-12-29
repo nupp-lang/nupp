@@ -47,7 +47,7 @@ local record Field<T, S is own.Closeable, M is core.Member> is structures.FieldC
         if child == nil then
             return false
         end
-        local recipe = self.resolver:resolve(adapter, child, self.path .. "[" .. json.encode(member.name) .. "]")
+        local recipe = self.resolver:resolve(adapter, child, self.path .. "[" .. json.encodevalue(member.name) .. "]")
         if recipe == nil then
             return false
         end
@@ -80,7 +80,7 @@ local record Construct<T, S is own.Closeable>
         return self.construction:finish(state)
     end
 end
-local record Structure<T, M is core.Member> is structures.Consumer<T, M, lowering.Recipe<T>?>
+local record Structure<T, M is core.Member> is structures.StructureConsumer<T, M, lowering.Recipe<T>?>
     @readonly resolver: lowering.Resolver<M>
     @readonly plan: plans.Plan<M>
     @readonly path: string
@@ -123,7 +123,7 @@ local record Structure<T, M is core.Member> is structures.Consumer<T, M, lowerin
             factory = function(values: {unknown}): T
                 local ok, result = pcall(invoke, values)
                 if not ok then
-                    error(errors.wrap(result, self.path, nil), 0)
+                    error(errors.wraperror(result, self.path, nil), 0)
                 end
 
                 return result as T

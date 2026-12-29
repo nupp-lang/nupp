@@ -66,14 +66,13 @@ otherwise, so `"yes"`, `"1.0"` and `"2026-11-20"` stay strings everywhere.
 Table keys are sorted -- Booleans, then integers, then strings -- and a record
 keeps its fields' order, so a value always writes the same text, and decoding
 what was written gives the value back. A table is a sequence by serde.json's
-rule: its array mark ([](asarray)), or keys 1 through n.
+rule: its array mark ([](serde.json.asarray)), or keys 1 through n.
 ]==]
 
 const core = require("nupp.serde.internal.value")
 const errors = require("nupp.serde.internal.errors")
 const documents = require("nupp.serde.internal.document")
 const writers = require("nupp.serde.internal.documentwriter")
-const marks = require("nupp.serde.internal.json.values")
 const reader = require("serde.yaml.internal.reader")
 const construction = require("serde.yaml.internal.binding")
 const writer = require("serde.yaml.internal.writer")
@@ -90,23 +89,8 @@ export type DecodeOptions = {
     maxnodes: integer?
 }
 
---- What a null decodes to when it should be kept, and encodes back as null:
---- the same value as `serde.json.NULL`.
-export const NULL: any = marks.NULL
-
---- Marks a table as a sequence, including while it is empty: the same
---- mark `serde.json.asarray` sets.
-export const asarray = marks.asArray
-
---- Marks a table as a mapping: the same mark `serde.json.asobject` sets.
-export const asobject = marks.asObject
-
---- Whether a value has sequence shape: its mark, or keys 1 through n.
---- @raises string if a table mixes mapping and sequence keys or has holes
-export const isarray = marks.isArray
-
 local function failure(problem: unknown): errors.Error
-    return errors.wrap(problem, "$", nil)
+    return errors.wraperror(problem, "$", nil)
 end
 
 -- Every document in `text`, built by `builder`, with where each started.
@@ -161,11 +145,10 @@ end
 --- Decodes one YAML document into plain values: tables marked as
 --- sequences and mappings, strings, Booleans, integers and floats.
 ---
---- A null is dropped, as serde.json drops one, unless `null` is given to
---- decode it to; [](NULL) encodes back as null. An alias is the same table its
---- anchor decoded to. Text that is not one readable document is an ordinary
---- answer, as with `serde.json.decodevalue`: the value is nil and the error
---- says why.
+--- A null is dropped, as serde.json drops one, unless `null` is given to decode it to;
+--- [](serde.json.NULL) encodes back as null. An alias is the same table its anchor
+--- decoded to. Text that is not one readable document is an ordinary answer, as with
+--- `serde.json.decodevalue`: the value is nil and the error says why.
 ---
 --- @param text the YAML text, holding exactly one document
 --- @param null what a null decodes to, or nil to drop nulls
@@ -208,7 +191,7 @@ end
 --- @return the YAML text
 --- @raises serde.Error when a value has no YAML form, at its path
 export function encode<T>(binding: core.Binding<T>, borrows value: T): string
-    local ok, tree = pcall(writers.fromBinding, binding, value)
+    local ok, tree = pcall(writers.from, binding, value)
     if not ok then
         error(failure(tree), 0)
     end
@@ -218,8 +201,8 @@ end
 
 --- Encodes a value as one YAML document.
 ---
---- `nil` and [](NULL) are null, and a table is a sequence or a mapping by
---- [](isarray).
+--- `nil` and [](serde.json.NULL) are null, and a table is a sequence or a mapping by
+--- [](serde.json.isarray).
 ---
 --- @param value the value
 --- @return the YAML text

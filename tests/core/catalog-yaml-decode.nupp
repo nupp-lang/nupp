@@ -1,6 +1,7 @@
 -- serde.yaml's decoding: the core schema, the refusals that keep
 -- it to its subset, its limits, and errors that say where they happened.
 local serde = require("serde")
+local json = require("serde.json")
 local yaml = require("serde.yaml")
 
 local score = 0
@@ -59,17 +60,17 @@ end
 -- Collections keep their shape, nulls drop unless kept, and an alias is its
 -- anchor's table.
 local shaped: any = yaml.decodevalue("list: [1, ~, 2]\nnone: []\nmap: {}\nfirst: &a {x: 1}\nsecond: *a\n")
-local kept: any = yaml.decodevalue("[1, ~, 2]\n", yaml.NULL)
+local kept: any = yaml.decodevalue("[1, ~, 2]\n", json.NULL)
 if shaped ~= nil
     and #shaped.list == 2
     and shaped.list[2] == 2
-    and yaml.isarray(shaped.none)
-    and not yaml.isarray(shaped.map)
+    and json.isarray(shaped.none)
+    and not json.isarray(shaped.map)
     and shaped.first == shaped.second
     and shaped.second.x == 1
     and kept ~= nil
     and #kept == 3
-    and kept[2] == yaml.NULL
+    and kept[2] == json.NULL
 then
     score = score + 4
 end

@@ -43,7 +43,7 @@ export record Cursor
         local parts: {string} = {"$"}
         for _, frame in ipairs(self.frames) do
             if frame.kind == "object" and frame.currentName ~= nil then
-                parts[#parts + 1] = "[" .. json.encode(frame.logicalName or frame.currentName) .. "]"
+                parts[#parts + 1] = "[" .. json.encodevalue(frame.logicalName or frame.currentName) .. "]"
             elseif frame.kind == "array" and frame.phase ~= "first" then
                 local index = frame.phase == "after" and frame.count or frame.count + 1
                 parts[#parts + 1] = "[" .. tostring(index) .. "]"
@@ -63,7 +63,7 @@ export record Cursor
         return self.position
     end
 
-    function fail(self, message: string, code: errors.Code?): never
+    function fail(self, message: string, code: errors.ErrorCode?): never
         error(
             errors.Error(
                 code = code or "syntax",
@@ -208,7 +208,7 @@ export record Cursor
             end
             local byte = sbyte(self.input, position)
             if byte == 34 then
-                local value, message = json.decode(ssub(self.input, start, position))
+                local value, message = json.decodevalue(ssub(self.input, start, position))
                 if type(value) ~= "string" then
                     self:fail(message or "invalid string")
                 end

@@ -23,7 +23,8 @@ local record Context is core.Context
     end
 end
 
-export record Builder
+--- Collects the values of a [](serde.Context) before it is frozen.
+export record ContextBuilder
     @private @readonly codec: table
     @private @readonly profile: table
     @private @readonly parent: core.Context?
@@ -60,6 +61,24 @@ export record Builder
     end
 end
 
-export function builder(codec: table, profile: table, parent: core.Context?): Builder
-    return Builder(codec = codec, profile = profile, parent = parent, values = {}, frozen = false)
+--- Starts a context for what a codec reads.
+---
+--- `codec` and `profile` identify where the value came from, so a protocol can
+--- refuse to replay a document captured under an incompatible one. Values are
+--- set under [](types.Key)s and must be Copyable.
+---
+--- ```nupp
+--- local codec = serde.codec
+--- local source: types.Key<string> = types.Key()
+--- local builder = codec.contextbuilder({}, {}, nil)
+--- builder:set(source, "upload.json")
+--- assert(builder:freeze():get(source) == "upload.json")
+--- ```
+---
+--- @param codec a table that identifies the codec
+--- @param profile a table that identifies the codec's settings
+--- @param parent the context to inherit values from, or nil
+--- @return the builder
+export function contextbuilder(codec: table, profile: table, parent: core.Context?): ContextBuilder
+    return ContextBuilder(codec = codec, profile = profile, parent = parent, values = {}, frozen = false)
 end

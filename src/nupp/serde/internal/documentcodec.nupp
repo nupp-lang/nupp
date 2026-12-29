@@ -35,7 +35,7 @@ local record Unknown is core.UnknownReader, own.Closeable
         local result = adapter:readcontents(reader)
         local complete, problem = pcall(reader.finish, reader)
         if not complete then
-            error(publication.failure(adapter, result, problem), 0)
+            error(publication.discardfailed(adapter, result, problem), 0)
         end
 
         return result
@@ -103,7 +103,7 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
 
     function readfloat(exclusive self, member: M, width: 32 | 64): number
         self:consume("float")
-        return numbers.floating(self.value:float().value, width, true)
+        return numbers.float(self.value:float().value, width, true)
     end
 
     function readbiginteger(exclusive self, member: M): string
@@ -146,13 +146,13 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
         local contents = self.value:document()
         local context = self.value:context()
         if contents:context() == nil and context ~= nil then
-            contents = documents.withContext(contents, context)
+            contents = documents.withcontext(contents, context)
         end
         local reader = readers.reader(contents)
         local result = adapter:readcontents(reader)
         local complete, problem = pcall(reader.finish, reader)
         if not complete then
-            error(publication.failure(adapter, result, problem), 0)
+            error(publication.discardfailed(adapter, result, problem), 0)
         end
 
         return result
@@ -184,7 +184,7 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
     function child(self, value: documents.Document, child: Plan<M>): Input<M>
         local context = self.value:context()
         if value:context() == nil and context ~= nil then
-            value = documents.withContext(value, context)
+            value = documents.withcontext(value, context)
         end
 
         return Input<M>(value = value, plan = child)
@@ -240,10 +240,10 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
             local context = self.value:context()
             if context ~= nil then
                 if keyDocument:context() == nil then
-                    keyDocument = documents.withContext(keyDocument, context)
+                    keyDocument = documents.withcontext(keyDocument, context)
                 end
                 if valueDocument:context() == nil then
-                    valueDocument = documents.withContext(valueDocument, context)
+                    valueDocument = documents.withcontext(valueDocument, context)
                 end
             end
             local key = self:scoped(keyDocument, self:slot(1))
@@ -263,6 +263,8 @@ local function input<M is core.Member>(value: documents.Document, selected: Plan
     return Input<M>(value = value, plan = selected)
 end
 
+--- Constructs values of one binding from documents, without looking the
+--- binding up each time.
 export interface Decoder<T>
     --- Constructs a value from a document.
     ---
@@ -274,6 +276,7 @@ export interface Decoder<T>
     --- @raises string when the binding does not consume the document
     read: function(self, value: documents.Document): T
 end
+
 local record Reconstruction<T, M is core.Member> is Decoder<T>
     @readonly adapter: core.Adapter<T, M>
     @readonly selected: Plan<M>
@@ -282,7 +285,7 @@ local record Reconstruction<T, M is core.Member> is Decoder<T>
         local reader = input(value, self.selected)
         local result = self.adapter:read(reader)
         if not reader.used then
-            error(publication.failure(self.discard, result, "binding did not consume its value"), 0)
+            error(publication.discardfailed(self.discard, result, "binding did not consume its value"), 0)
         end
 
         return result
@@ -305,14 +308,22 @@ local record Resolve<T> is core.Consumer<T, nil, nil>
 end
 local memo = memos.new("document reconstruction", 256)
 
+--- Empties the [](decoder) cache. Decoders already handed out keep working.
+--- @raises string when called while a decoder is being built
 export function clear(): nil
     memo:clear()
 end
 
-export function cachedBindings(): integer
+--- Returns how many bindings the [](decoder) cache holds.
+export function cachedbindings(): integer
     return memo:size()
 end
 
+--- Returns a binding's [](Decoder), cached by binding identity.
+---
+--- The cache keeps at most 256 bindings and evicts the least recently used.
+--- @param binding the binding
+--- @return the decoder
 export function decoder<T>(binding: core.Binding<T>): Decoder<T>
     local found, cached = memo:find(binding, "read")
     if found then
@@ -331,9 +342,18 @@ export function decoder<T>(binding: core.Binding<T>): Decoder<T>
 end
 
 export function fromBinding<T>(binding: core.Binding<T>, borrows value: T, context: core.Context?): documents.Document
-    return writers.fromBinding(binding, value, context)
+    return writers.from(binding, value, context)
 end
 
+--- Constructs a bound value from a document.
+---
+--- The binding's construction runs exactly as a decoder's would, so
+--- required fields and defaults are checked the same way.
+---
+--- @param binding the binding to construct through
+--- @param value the document
+--- @return the value
+--- @raises serde.Error when the document does not fit the binding
 export function into<T>(binding: core.Binding<T>, value: documents.Document): T
     return decoder(binding):read(value)
 end

@@ -11,6 +11,11 @@ local errors = require("nupp.serde.internal.errors")
 --- report it as unknown.
 export type Selection = "traverse" | "omit" | "redact"
 
+--- Chooses each member's JSON name, whether it is written, and how its
+--- timestamps are represented.
+---
+--- A model library implements one to interpret the traits on its own members,
+--- such as a Smithy `jsonName` or `timestampFormat`.
 export interface Policy<M is core.Member>
     --- Returns the JSON member name of a structure or union member.
     ---
@@ -53,6 +58,7 @@ export interface Policy<M is core.Member>
     parsetimestamp: function(self, member: M, text: string, kind: "string" | "number"): core.Timestamp
 end
 
+--- Returns the [](Policy) for a binding's member type.
 export interface PolicyFactory
     --- Returns the policy for a binding whose value sits at a member.
     ---
@@ -156,7 +162,7 @@ local function build<M is core.Member>(
     seen[description] = result
     for _, child in ipairs(description.children) do
         local member = child.member
-        local childPath = path .. "[" .. json.encode(member.name) .. "]"
+        local childPath = path .. "[" .. json.encodevalue(member.name) .. "]"
         local action = policy:select(member, direction)
         result.actions[member] = action
         if action ~= "traverse" and direction == "read" and child.required and not child.hasdefault then
@@ -187,14 +193,14 @@ local function build<M is core.Member>(
                     )
                 end
                 result.names[name] = member
-                result.keys[member] = json.encodedString(name)
+                result.keys[member] = json.encodedstring(name)
                 result.wireNames[member] = name
             end
         end
         if action == "traverse" then
             local ok, described = pcall(child.describe, child, direction)
             if not ok then
-                error(errors.wrap(described, childPath, nil), 0)
+                error(errors.wraperror(described, childPath, nil), 0)
             end
             result.children[member] = build(described as core.Description<M>, policy, direction, seen, childPath)
         end

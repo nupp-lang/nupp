@@ -3,7 +3,15 @@ local json = require("nupp.serde.internal.json.values")
 local native = require("nupp.compiler.nativecdecl")
 
 local function request(operation: string, text: string?, id: integer?): any, string?
-    local response = json.decode(native.request(json.encode({operation = operation, text = text, id = id}))) as any
+    local response = json.decodevalue(
+        native.request(
+            json.encodevalue({
+                operation = operation,
+                text = text,
+                id = id
+            })
+        )
+    ) as any
     if not response.ok then
         return nil, response.error
     end
@@ -66,7 +74,7 @@ function cdecl.abiTag(): string
 end
 
 function cdecl.inspect(text: string | {string}, prelude: (string | {string})?): cdecl.Inspection?, string?
-    return request("inspect", json.encode({text = text, prelude = prelude}))
+    return request("inspect", json.encodevalue({text = text, prelude = prelude}))
 end
 
 return cdecl
