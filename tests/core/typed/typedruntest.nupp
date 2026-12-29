@@ -2181,6 +2181,111 @@ function M.aClosureOnlyItsMakerCallsIsInItsFrame(): nil
     frames("NEWCELL.FRAME", TALLIES, 5005)
 end
 
+-- A local function that calls itself, over a count it shares with its maker and a
+-- table it only reads.
+const DESCENT = [[
+local function run(n: integer): integer
+    local seen: integer = 0
+    local steps: {integer} = {n, n + 1, n + 2}
+    local first = steps[1]
+    local function down(left: integer): integer
+        seen += 1
+        if left == 0 then
+            return first
+        end
+        return down(left - 1) + 1
+    end
+    local answer = down(n) + down(2)
+    return answer * 100 + seen
+end
+
+return run(5)
+]]
+
+function M.aFunctionThatCallsItselfIsInItsMakersFrame(): nil
+    frames("NEWCLOSURE.FRAME", DESCENT, 1709)
+    local counts = conformance.opcodes(DESCENT, true)
+    test.eq(counts["NEWCELL.FRAME"], 1, "a cell for the count, and none for the function")
+    test.eq(counts.NewCell, nil)
+end
+
+-- One that gets away is still itself, wherever it is called from, and what it captures
+-- is as it was.
+function M.aFunctionThatCallsItselfKeepsItsIdentity(): nil
+    const uses: {
+        [string]: string
+    } = {
+        returned = "return down",
+        stored = "local kept = {down = down}\nreturn kept.down",
+        passed = "return hold(down)",
+        captured = "return function(left: integer): any return down(left) end"
+    }
+    for what, use in pairs(uses) do
+        const source = "local held: any = nil\nlocal function hold(f: any): any\nheld = f\nreturn held\nend\n"
+            .. "local function make(n: integer): any\nlocal count: integer = n * 2\n"
+            .. "local function down(left: integer): any\ncount += left\n"
+            .. "if left == 0 then\nreturn {down, count}\nend\nreturn down(left - 1)\nend\n"
+            .. use
+            .. "\nend\nlocal made: any = make(4)\nlocal first = made(3)\ncollectgarbage()\n"
+            .. "local again = first[1](1)\nreturn tostring(again[1] == first[1]) .. first[2] .. again[2]"
+        test.eq(conformance.opcodes(source, true)["NEWCLOSURE.FRAME"], nil, what)
+        same(source, "true1415")
+    end
+end
+
+-- One assigned again reads what it was given last, so a cell holds it.
+function M.aFunctionAssignedAgainCallsTheNewOne(): nil
+    same(
+        [[
+local function run(): integer
+    local function step(left: integer): integer
+        if left == 0 then
+            return 0
+        end
+        return step(left - 1) + 1
+    end
+    local old = step
+    step = function(_: integer): integer
+        return 100
+    end
+    return old(3)
+end
+
+return run()
+]],
+        101
+    )
+end
+
+function M.aFunctionThatCallsItselfSuspends(): nil
+    same(
+        [[
+local function run(n: integer): string
+    local out: {string} = {}
+    local function walk(left: integer): nil
+        if left > 0 then
+            coroutine.yield(left)
+            walk(left - 1)
+            out[#out + 1] = tostring(left)
+        end
+    end
+    local thread = coroutine.create(function(): nil
+        walk(n)
+    end)
+    while coroutine.status(thread) ~= "dead" do
+        local _, left = coroutine.resume(thread)
+        collectgarbage()
+        out[#out + 1] = tostring(left)
+    end
+    return table.concat(out, " ")
+end
+
+return run(3)
+]],
+        "3 2 1 1 2 3 nil"
+    )
+end
+
 function M.aClosureInAFrameHoldsReferences(): nil
     frames(
         "NEWCLOSURE.FRAME",
@@ -2494,6 +2599,29 @@ function M.aLoadedChunkKeepsItsClosuresInTheirFrames(): nil
     end
     test.eq(closures, 1)
     test(cells > 0 and reads > 0, "no cell its maker reads")
+end
+
+-- A change that would let a function in frame storage do anything but call itself.
+function M.aLoadedChunkOnlyCallsItsOwnClosure(): nil
+    if not runtimeRunsTyped() then
+        test.suite.skip("this process's runtime does not dispatch the typed opcodes")
+    end
+    local chunk, name, functions = typedChunk(DESCENT)
+    local ids: any, plain: any = bytecode.typedIds(), bytecode.opcodeIds()
+    local own = string.char(bytecode.OWN_CLOSURE & 255, bytecode.OWN_CLOSURE >> 8, 0, 0)
+    local reads: integer = 0
+    for _, fn in ipairs(functions) do
+        for pc = 1, (fn.count as integer) - 1 do
+            local at = (fn.code as integer) + pc * 16
+            local op = chunk:byte(at + 1)
+            if (op == ids["GETUPVAL.V"] or op == plain["GetUpval"]) and chunk:sub(at + 5, at + 8) == own then
+                reads += 1
+                refusedChunk(chunk, name, at + 4, "\1", "a capture past every one it has")
+                refusedChunk(chunk, name, at + 16, string.char(plain["Ret"], chunk:byte(at + 2)), "a return of itself")
+            end
+        end
+    end
+    test.eq(reads, 1)
 end
 
 -- A function that takes any number of arguments is given a table of them,

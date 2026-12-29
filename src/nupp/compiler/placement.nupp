@@ -135,7 +135,9 @@ local function borrows(queries: Queries, call: any, index: integer): string?
     local known = queries.callee(call)
     local places = storeeffects.ofCall(call, known)
     local position = index + (call.kind == "methodCall" and 1 or 0)
-    if places.top or position < 1 or position > storeeffects.MAX_PARAMS then
+    -- The lowering calls a constructor as the value its class holds, which takes a
+    -- collected argument whatever its body does.
+    if call.constructorEntry or places.top or position < 1 or position > storeeffects.MAX_PARAMS then
         return "nothing says where the callee puts it"
     end
     local names = known and known.paramNames or {}

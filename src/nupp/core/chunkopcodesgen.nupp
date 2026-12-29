@@ -335,6 +335,8 @@ export function source(): string
         "export const CALL_WINDOW: uint64 = " .. bytecode.CALL_WINDOW .. "ULL",
         "export const CALL_RESULTS: uint64 = " .. bytecode.CALL_RESULTS .. "ULL",
         "export const CLOSURE_CAPTURES: uint64 = " .. bytecode.CLOSURE_CAPTURES .. "ULL",
+        "-- The capture that names the closure its frame runs.",
+        "export const OWN_CLOSURE: uint64 = " .. bytecode.OWN_CLOSURE .. "ULL",
         "",
         "-- What an object rule's word holds (`objects`).",
         "export const RULE_MASK: uint64 = 255ULL",

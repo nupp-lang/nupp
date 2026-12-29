@@ -3,8 +3,9 @@ Which closures of a graph go in frame storage, and which cells they share with t
 function that makes them (nupp.runtime.core.typedstorage).
 
 A closure in frame storage may only be called, by the frame that made it: a function
-that is passed, stored, returned or captured stays on the collected heap. `pcall` and
-`table.sort` call theirs from the frame, so it may be one. A cell goes beside such closures when nothing else can keep it: its
+that is passed, stored, returned or captured stays on the collected heap. One that
+calls itself reads the closure its frame runs, and may do no more with it either.
+`pcall` and `table.sort` call theirs from the frame, so it may be one. A cell goes beside such closures when nothing else can keep it: its
 maker only reads and writes it, and each function it is captured by does the same
 (`keeps`). The runtime checks this of a loaded chunk
 (nupp.runtime.core.objectadmission), which reads what a function captures from the
@@ -16,6 +17,7 @@ One made in a loop goes in a region the loop closes each pass
 nothing to gain here.
 ]]
 
+const bytecode = require("nupp.compiler.vm.corebytecode")
 const corelibrary = require("nupp.compiler.vm.corelibrary")
 const frametables = require("nupp.compiler.vm.frametables")
 const loopregions = require("nupp.compiler.vm.loopregions")
@@ -34,7 +36,9 @@ export record Site
 end
 
 --- What a function does with its captures: by index from 0, those it does more with
---- than read or write through them as cells, and the values that hold the others.
+--- than read or write through them as cells, and the values that hold the others. Its
+--- own closure is one (nupp.compiler.vm.corebytecode.OWN_CLOSURE), and it does more
+--- with that than it may when it does anything but call it.
 export record Captures
     kept: {[integer]: boolean}
     held: {[integer]: boolean}
@@ -84,32 +88,6 @@ local function shared(
     return true
 end
 
---- What the function of graph `g` does with its captures. `aliases` answers the values
---- that hold what one does.
-export function captures(
-    g: any,
-    immediates: {[string]: integer},
-    aliases: function(any, integer): {[integer]: boolean}?
-): Captures
-    local out = Captures(kept = {}, held = {})
-    for _, block in ipairs(g.blocks) do
-        for at, op in ipairs(block.op) do
-            if op == "GetUpval" then
-                local held = aliases(g, block.dst[at])
-                if held == nil or not shared(g, immediates, held, |_, _, _| -> false) then
-                    out.kept[block.args[at][1]] = true
-                else
-                    for value in pairs(held) do
-                        out.held[value] = true
-                    end
-                end
-            end
-        end
-    end
-
-    return out
-end
-
 -- Whether every use of the closure `held` holds, in graph `g`, calls it.
 local function called(g: any, immediates: {[string]: integer}, held: {[integer]: boolean}): boolean
     for _, block in ipairs(g.blocks) do
@@ -127,6 +105,36 @@ local function called(g: any, immediates: {[string]: integer}, held: {[integer]:
     end
 
     return true
+end
+
+--- What the function of graph `g` does with its captures. `aliases` answers the values
+--- that hold what one does.
+export function captures(
+    g: any,
+    immediates: {[string]: integer},
+    aliases: function(any, integer): {[integer]: boolean}?
+): Captures
+    local out = Captures(kept = {}, held = {})
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "GetUpval" then
+                local held = aliases(g, block.dst[at])
+                local own = block.args[at][1] == bytecode.OWN_CLOSURE
+                if held == nil
+                    or own and not called(g, immediates, held)
+                    or not own and not shared(g, immediates, held, |_, _, _| -> false)
+                then
+                    out.kept[block.args[at][1]] = true
+                else
+                    for value in pairs(held) do
+                        out.held[value] = true
+                    end
+                end
+            end
+        end
+    end
+
+    return out
 end
 
 -- The candidates of a graph, by block and operation, and where each function's closures
@@ -248,7 +256,7 @@ local function candidates(
             local site = Site(block = block.id, at = at, held = held, cells = {})
             if op == "NewCell" then
                 add(search.cells, site)
-            elseif called(g, immediates, held) then
+            elseif called(g, immediates, held) and not (uses[target] as Captures).kept[bytecode.OWN_CLOSURE] then
                 add(search.closures, site)
             end
         end

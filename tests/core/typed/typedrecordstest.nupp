@@ -576,6 +576,25 @@ function M.aClosureOnlyItsMakerCallsGoesInFrameStorage(): nil
     test.eq(cells, 1, "only the new cell, which nothing else uses")
 end
 
+-- A closure whose function reads itself may be in frame storage while that function
+-- only calls what it reads.
+function M.aClosureThatCallsItselfGoesInFrameStorage(): nil
+    local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+    local immediates = {K = 1, Closure = 1, GetUpval = 1}
+
+    local function kept(ops: {any}, term: any): boolean
+        table.insert(ops, 1, {"GetUpval", 1, bytecode.OWN_CLOSURE})
+        local g = {blocks = {block(1, {}, ops, term), block(2, {}, {}, {kind = "return", values = {}, edges = {}})}}
+
+        return frameclosures.captures(g, immediates, typedrecords.aliasesOf).kept[bytecode.OWN_CLOSURE] == true
+    end
+
+    local call = {kind = "invoke", callee = 1, args = {}, params = {}, edges = {{target = 2, args = {}}}}
+    test.eq(kept({}, call), false, "a call of itself")
+    test.eq(kept({{"NewCell", 2, 1}}, call), true, "a cell that holds it")
+    test.eq(kept({}, {kind = "return", values = {1}, edges = {}}), true, "a return of itself")
+end
+
 function M.anOwnedObjectGoesToItsFunctionsCaller(): nil
     local answer = typedrecords.layout(counter("owned"))
     local returned = building({kind = "return", values = {2}, edges = {}})

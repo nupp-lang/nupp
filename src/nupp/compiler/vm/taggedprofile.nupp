@@ -31,6 +31,7 @@ local localrecord = require("nupp.compiler.vm.localrecord")
 local recordscalars = require("nupp.compiler.vm.recordscalars")
 local coverage = require("nupp.compiler.coverage")
 local frozen = require("nupp.core.bytecode.frozen")
+local bytecode = require("nupp.compiler.vm.corebytecode")
 local frozenvalues = require("nupp.compiler.vm.frozenvalues")
 local binding = taggedvalues.binding
 local catalog = taggedvalues.catalog
@@ -670,7 +671,7 @@ end
 export function entryBindings(ctx: any, node: any): nil
     ordinaryCaptures(ctx.fn)
     for _, item in ipairs(ctx.fn.captures) do
-        local value = ctx.emit(node, "GetUpval", {item.id}, "tagged")
+        local value = ctx.emit(node, "GetUpval", {item.own and bytecode.OWN_CLOSURE or item.id}, "tagged")
         if item.mode ~= "take" then
             ctx.bind(item.definition, value)
         end
@@ -708,8 +709,12 @@ export function closure(ctx: any, node: any, expected: string?): integer
     local args = {target.id}
     for _, item in ipairs(target.captures) do
         -- Forward the stored value itself. A shared cell must not be read and
-        -- reconstructed when an intermediate closure forwards it.
-        args[#args + 1] = item.mode == "take" and ctx.readname(node, item.definition) or ctx.storage(item.definition)
+        -- reconstructed when an intermediate closure forwards it. The place of the
+        -- function's own closure, which it reads from its frame, stays empty: holding
+        -- it there would be a cycle.
+        args[#args + 1] = item.own and ctx.emit(node, "Nil", {}, "tagged")
+            or item.mode == "take" and ctx.readname(node, item.definition)
+            or ctx.storage(item.definition)
     end
 
     local value = ctx.emit(node, "Closure", args, "tagged")

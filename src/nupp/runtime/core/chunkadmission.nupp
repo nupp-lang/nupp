@@ -625,6 +625,7 @@ local function scan(
         if phase == UPVALUES then
             if (op == opcodes.GET_UPVAL or op == opcodes.TYPED_GETUPVAL_V)
                 and held ~= 0ULL
+                and signedAt(d, at) ~= opcodes.OWN_CLOSURE
                 and signedAt(d, at) + 1ULL >= held
             then
                 return 0ULL

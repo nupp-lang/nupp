@@ -60,10 +60,11 @@ Keep any growth operation within the verified lifetime plan.
 A closure can copy a stable binding without changing the identity of a
 referenced payload. A mutable captured local uses a cell when aliases need
 it. A call-only closure and its private cells use `NEWCLOSURE.FRAME` and
-`NEWCELL.FRAME`. Recursion can use the active closure root. Verify every
-use, including captures of captures and reentry through a loop. A closure
-that escapes gets a stable environment. Its lifetime includes the last
-task that can resume it. Debug views must not leak a borrowed address.
+`NEWCELL.FRAME`. A local function that calls itself reads the active closure
+root, so it needs no cell and makes no cycle. Verify every use, including
+captures of captures and reentry through a loop. A closure that escapes
+gets a stable environment. Its lifetime includes the last task that can
+resume it. Debug views must not leak a borrowed address.
 
 A built string may use a frame, its caller's storage or independent
 backing. Its lifetime proof includes slices and interning.
@@ -319,6 +320,9 @@ escape. In recursive groups converge before publishing a proof. A body edit
 can change a summary without changing a type. Recheck users of changed
 facts. Never treat a missing summary as a borrow.
 
+What a constructor returns is new unless its body stores `self` somewhere.
+A constructor another module declares has no summary there yet.
+
 Use the existing effect paths, typed result operands and frame layout
 tables. Extend them to name the owner, drop point and exception behavior.
 A live borrowed slot requires a live backing owner through its last use.
@@ -413,7 +417,7 @@ graph TD
     - Direct, imported and unknown calls report storage, owner, result destination, reason and source. No annotation or manifest switch is needed.
     - Keep old reports readable and test missed elision separately from executed allocations, including conditional boxes and forwarded results.
 - [ ] `nogc-closures-and-strings` Place closures and strings (**PHASE**)
-  - [ ] `nogc-closures` Keep a closure and its cells in frame storage (R1)
+  - [x] `nogc-closures` Keep a closure and its cells in frame storage (R1)
     - A call-only recursive closure and its cells allocate nothing independently. Storing, returning or passing the closure to a retaining callback preserves the captured binding in stable storage.
     - A closure that captures nothing is made once, by an in-process test.
   - [ ] `nogc-strings` Keep a built string in frame storage (R1)
@@ -428,6 +432,7 @@ graph TD
 - [ ] `ownership-lowering` Emit and verify destruction (R7, R8) (**PHASE**)
   - [ ] `ownership-values` Lower aggregates with reference fields
     - In-process tests cover strings, arrays, optionals, functions, generics and records in structs. Copies have independent fields, shared payloads keep identity, and nested writes and interface calls preserve the language rules. Only C declarations promise C layout.
+    - A constructor's summary crosses an import, so what it builds is new to every caller.
     - Reload refuses an edit that breaks an ownership fact a running caller's code relied on, such as a fresh result, and accepts every other change to those facts.
   - [ ] `ownership-drops` Balance every control-flow edge
     - Verify moves, independent claims, replacement, self-assignment and initialized prefixes on early return, caught error, cancellation and unwind. A proven internal edge emits no retain, release, owner link or graph operation.

@@ -20,6 +20,7 @@ const program = require("nupp.core.stitch.program")
 const source = require("nupp.core.optimize.source")
 const transport = require("nupp.core.transportbundle")
 local context = require("nupp.runtime.core.context")
+local bytecode = require("nupp.compiler.vm.corebytecode")
 local graphstage = require("nupp.compiler.pe.graphstage")
 const {type Phases} = require("nupp.core.optimize.phases")
 const {type Graph} = require("nupp.compiler.vm.graphflat")
@@ -255,6 +256,9 @@ export function targetsIn(recorded: {integer}): function(integer): {integer}
     end
 end
 
+-- The instructions that read a capture of the running closure, or that closure.
+const OWN_READS: {[string]: boolean} = {GetUpval = true, ["GETUPVAL.V"] = true}
+
 --- `called` as a function to build into its caller's graph, or nil when it can't be. No
 --- typed call can be of one without a typed entry, or that takes or answers a vector.
 export function inlinedOf(called: Called): construct.Inlined?
@@ -268,6 +272,12 @@ export function inlinedOf(called: Called): construct.Inlined?
     local instructions = source.read(#called.words // WORDS, function(index: integer): integer
         return called.words[index + 1]
     end)
+    for _, instruction in ipairs(instructions) do
+        -- What a scope reads its captures through has no frame to find the closure in.
+        if OWN_READS[instruction[1] as string] and instruction[3] == bytecode.OWN_CLOSURE then
+            return nil
+        end
+    end
     local entry = vectors and 0 or construct.entryOf(instructions)
     local accepts: integer? = called.accepts & VARIADIC == 0 and called.accepts or nil
     if entry == 0 and accepts == nil then
