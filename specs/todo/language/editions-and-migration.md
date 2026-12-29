@@ -100,7 +100,7 @@ so a function added later declares its edition 2 behavior with it.
 [text matching spec](../standard-library/nupp-text-patterns.md#tasks)'s
 `text-edition-offsets` adds its edition 2 bindings.
 Storing arrays from 0 belongs to the new core, under the
-[typed bytecode](../../design/planning/rewrite-core/typed-bytecode.md)
+[portable typed IR](../../design/planning/rewrite-core/typed-bytecode.md)
 contract, not to this spec.
 
 ### Literals and numbers

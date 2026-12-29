@@ -7,9 +7,9 @@ category: Compiler
 The owned backend's two targets become two directories that implement one
 `Backend` record, and the arm64 one is held to `clang -O2` on the same graph,
 as the [x86-64 backend](../../done/compiler/owned-backend-x86-64.md#tasks)
-already is. It is phase 5 of the
+already is. It supports phase 4 of the
 [core rewrite](../planning/rewrite-core.md#phases), beside the
-[optimizing tier](optimizing-tier.md#design), and it builds what
+[ahead-of-time optimizer](optimizing-tier.md#design), and it builds what
 [source layout and extension](../../design/planning/rewrite-core/handlers-and-staging.md#source-layout-and-extension)
 fixes for backends.
 
@@ -30,9 +30,9 @@ graph
   list entry.
 - R2. The arm64 and x86-64 backends implement the same record from their own
   directories, and no code outside a backend branches on the target.
-- R3. A graph operation a backend does not select lowers as a call to the
-  handler of the instruction it came from, and a completeness test fails when
-  a backend leaves an operation with neither.
+- R3. Select every operation or call a typed, precompiled runtime helper.
+  A missing implementation fails the build. No path enters a VM.
+
 - R4. Moving the x86-64 backend changes none of its output.
 - R5. Arm64 code calls C by the platform's convention on Linux, macOS and
   Windows on Arm.
@@ -83,18 +83,16 @@ so the compiler sees through every call.
 | Field | Holds |
 | --- | --- |
 | `target` | Name, the triples it serves, pointer size, vector width and the features it selects for |
-| `registers` | Banks, the pinned context, frame, dispatch, image and spill registers, the Nupp convention and each platform's C convention |
+| `registers` | Banks, reserved and available registers, the Nupp convention and each platform's C convention |
 | `select` | One selection function per graph operation family, in a table indexed by the family's constant |
 | `allocate` | The allocator's `allocate.Target` and the allocator to run |
 | `encode` | Machine IR to bytes and relocations |
-| `write` | Placement in executable pages, entries of the image's native code section, and assembler data for the platform linker |
+| `write` | Relocatable code and data, symbols, resume entries and assembler input for the platform linker |
 | `runtime` | The runtime's own functions, selected with every relocation they have and written as assembler text |
 | `guest` | Linking and entering images of runtime functions with no C code around them, or nil where the bridge's C code enters them |
 
-The object writer writes no Mach-O, ELF or COFF, as the owned backend's
-[non-goals](../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#non-goals)
-say: assembler data reaches the platform linker, and everything else is
-placed by the bridge or the image loader.
+The build can use the platform assembler and linker to package code
+and data. A running application never invokes the writer.
 
 ### Layout
 
@@ -110,24 +108,19 @@ the entries of guests, audits and test units, is in `backend/arm64/`.
 
 ### Selection and the handler call
 
-The operation families are the graph's: scalar arithmetic, compare and
-branch, conversions, memory, calls and tail calls, vectors, guards and exits,
-and safepoints. A backend's `select` table either has a function for a family
-or names it as lowered by handler call. A handler call writes the operands the
-instruction reads to their canonical slots, calls the instruction's handler
-with the handler ABI and reads its results back, so a new instruction is
-correct on every backend the day it lands. The completeness test enumerates
-the families from the graph's declarations and every backend in the list.
-`optimize/handlercalls.nupp` leaves out the graph builders of the opcodes that
-need a family the backend names so, and the interpreter's handler runs those, by
-the path every opcode without a builder takes.
+For each operation family the backend provides selection rules or a
+typed helper with an explicit calling convention. Include vector tails,
+failure edges, ownership transfers, suspension and resume. Check
+coverage against the IR declarations on both targets. Link the helper
+without interpreter dispatch or canonical VM slots. A helper that can
+suspend needs the same continuation contract as any other function.
 
 ### Conventions
 
-Nupp code shares one convention: the context, frame, dispatch table, image
-and spill base stay pinned (`x19` to `x23` on arm64), and a function preserves
-`x25` to `x29` for its caller. `x18` is never allocated, since Apple and
-Windows reserve it. Platform conventions apply only at C calls, by signature:
+Lower ordinary calls using typed arguments, result destinations and
+the runtime context they require. Reserve registers for actual platform
+and runtime needs. A native function has no permanent dispatch table.
+Keep `x18` free on Apple and Windows. Follow the C ABI at foreign calls.
 
 | Platform | Differences the C boundary handles |
 | --- | --- |
@@ -135,10 +128,8 @@ Windows reserve it. Platform conventions apply only at C calls, by signature:
 | macOS arm64 | The caller extends arguments narrower than 32 bits, declared arguments on the stack take their own size, and variadic arguments go on the stack |
 | Windows on Arm | `x18` holds the thread block, and a variadic function's float arguments, declared ones too, travel in integer registers |
 
-All three preserve only the low 64 bits of `v8` to `v15`. The machine IR's caller
-extends a narrow argument on every platform, which is right on all of them. The
-runtime's own bundle runs on all three unchanged, so its calls to C stay ones
-they place alike.
+All three preserve only the low 64 bits of `v8` to `v15`. Build each
+artifact for its target ABI. Only the logical program is portable.
 
 ### Measurement
 
@@ -158,16 +149,13 @@ waits on them.
 - **A target-independent selector with per-target patterns.** Each target's
   machine-level work (immediates, fused compares, addressing) is where its
   speed comes from, and a shared matcher would carry both targets' cases.
-- **Waiting for the stencil tier before moving the backends.** The stencil tier
-  copies code the C compiler built and lowers nothing through these modules, so
-  the record and the directories landed before it. The tasks from
-  `arm64-x64-moved` on still wait.
+
 
 <!-- task-graph -->
 ```mermaid
 graph TD
   subgraph phase_arm64_record["arm64-record Put both backends behind the Backend record"]
-    arm64_stencils_landed["arm64-stencils-landed Wait for stencil-tier on main"]
+    arm64_ir_entry["arm64-ir-entry Check selection from portable IR"]
     arm64_backend_record["arm64-backend-record Define the Backend record and the backend list (R1)"]
     arm64_directory["arm64-directory Move the arm64 backend into its own directory (R1, R2)"]
     arm64_x64_moved["arm64-x64-moved Move the x86-64 backend onto the same record (R2, R4)"]
@@ -176,19 +164,23 @@ graph TD
   subgraph phase_arm64_conventions["arm64-conventions Call C by each arm64 platform's convention"]
     arm64_c_boundary["arm64-c-boundary Follow the Linux, Apple and Windows on Arm C conventions (R5)"]
   end
-  arm64_stencils_landed --> arm64_backend_record
+  spec_core_interpreter[["spec core-interpreter"]]
+  arm64_ir_entry --> arm64_backend_record
   arm64_backend_record --> arm64_directory
   arm64_directory --> arm64_x64_moved
   arm64_x64_moved --> arm64_completeness
   arm64_completeness --> arm64_c_boundary
+  spec_core_interpreter --> arm64_ir_entry
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
 - [ ] `arm64-record` Put both backends behind the `Backend` record (**PHASE**)
-  - [ ] `arm64-stencils-landed` Wait for stencil-tier on main (**MANUAL**)
-    - `specs/done/compiler/stencil-tier.md` exists on `main`.
+  - [ ] `arm64-ir-entry` Check selection from portable IR
+    - Depends on spec: `core-interpreter`
+    - Compile identical typed inputs on both targets. Check checked arithmetic, aggregate returns, vector tails, foreign calls and resume entries. No runtime compiler is linked. Force the helper path and run it without the interpreter. Remove the helper and verify that the build fails.
+
   - [x] `arm64-backend-record` Define the `Backend` record and the backend list (R1)
     - `src/nupp/compiler/backend/backend.nupp` declares the record's six fields and `list.nupp` lists the backends the build includes as a constant, and an in-process test lowers one graph through each listed backend by the record alone.
   - [x] `arm64-directory` Move the arm64 backend into its own directory (R1, R2)

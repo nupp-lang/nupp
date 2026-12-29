@@ -212,7 +212,7 @@ The deleted `compiler-checks` spec's open tasks go as follows:
 | `compiler-checks-limit` | Built here: the runner, the budget and the legs. |
 | `compiler-checks-seeds`, `compiler-checks-programs` | core-interpreter, `interp-random-programs`: generated programs, owners, unsigned words and native widths on the new interpreter, against independent results, seeded by the head commit. |
 | `compiler-checks-hostile` | core-interpreter, `interp-hostile-images`: altered images holding every opcode the verifier admits. Chunk admission goes with the untyped bytecode. |
-| `compiler-checks-passes` | optimizing-tier, `opt-pass-check`: random tier 2 graphs before and after each pass, and through each backend's lowering. |
+| `compiler-checks-passes` | optimizing-tier, `opt-pass-check`: random typed graphs before and after each pass, and through each backend's lowering. |
 | `compiler-checks-warm` | incremental-core, `incr-warm-check`: a warm check against a fresh one after random edits. It holds the project model the query engine replaces. |
 | `compiler-checks-rows` | Here, `suite-reset-check-rows`, for the exports, deleted names and deleted cases rows. The processes row is not needed: `testprocesslinttest` holds every suite's process starts to its allowlist. |
 | `compiler-checks-reach` | Not needed. Its fit was to be measured on `pe/evaluate.nupp` and `backend/allocate.nupp`, which optimizing-tier and owned-backend-arm64 delete, `nupp test --coverage` records no file of this repository, and it served ending review, which has ended. |

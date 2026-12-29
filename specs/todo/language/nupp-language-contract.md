@@ -126,13 +126,15 @@ host's registered providers. Exclude `package.loadlib` and LuaJIT controls.
 
 ### Runtime evaluation
 
-Use the same checker, lowering, image verifier and module linker for source
-supplied at run time and at build time. Reuse the module and program entry
-points in [corechunk](../../../src/nupp/compiler/vm/corechunk.nupp).
-The calls live in the `compiler` namespace, so a program that never
-names `compiler` can be packaged without the compiler. A packaged program
-that does name it carries the compiler and the sources of the prelude and
-standard library, so it compiles with no installation present.
+Use the same checker, typed IR, verifier and module linker for source
+supplied at run time and at build time. A source unit contains verified
+portable IR. Calling `unit:run` uses the optional interpreter. No source
+request invokes native lowering.
+
+A package that uses these calls includes the front end, interpreter,
+prelude and standard library inputs it needs. A host that excludes
+them can run prebuilt native artifacts. Report an unavailable capability
+at build time when known, otherwise before loading the unit.
 
 | Call | Input | Result |
 | --- | --- | --- |
@@ -457,7 +459,7 @@ graph TD
     - A successful unit carries warnings and notes in `unit.diagnostics`. A failure returns `nil, err` with errors, warnings and notes in `err.diagnostics`, and `assert` on that pair raises the rendered report with every diagnostic still readable from the caught error. A raise inside `unit:run` stays a raised error.
   - [ ] `language-instances` Bind imports and execute independent instances
     - Run a cached unit twice with isolated state. Cover cycles, failed initialization, cancellation, suspension, retained closures, stale imports and snapshot restoration. Compare results with the same checked build-time module.
-    - Exercise the runtime tiering and reload rules when enabled. Keep execution correct without a JIT.
+    - Run new source through the optional front end and IR interpreter. A native-only package without these capabilities rejects the request before initialization. Exercise reload with a compatible prebuilt artifact.
 - [ ] `language-bindings` Publish stable namespaces and imports (**PHASE**)
   - [ ] `language-loader` Move consumers to explicit imports and host services
     - Door: one-way: retiring the public `bit` and `ffi` namespaces changes native and bitwise callers.

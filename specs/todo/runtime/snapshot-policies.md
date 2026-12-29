@@ -36,20 +36,28 @@ local image = assert(nupp.snapshot.capture(game, {drain = 2.0}))
 - Keep durable saves proportional to the reachable state that changed, and
   say where every byte went.
 
+- Require durable saves to cross processor, operating system, build profile
+  and execution mode given compatible definitions and resource policies.
+
 ## Design
+
+The [portable snapshot contract](../../design/runtime/portable-snapshots.md)
+governs durable saves, including saves exported from local rewind history.
+Keep page layouts and card numbers private. No restore requires a JIT or
+the executor that produced the save.
 
 `snapshot-dirty-tracking` and `snapshot-delta-capture` build on
 [snapshot cards](snapshot-cards.md), which marks what each store changes.
 They need no collector state.
 
-The [snapshot design](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design)
-holds the decisions: [capturability](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#capturability),
+The [runtime policy design](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#design)
+covers [capturability](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#capturability),
 [restore policies](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#restore-policies),
 [values without a source](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#values-without-a-source),
 [foreign data](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#foreign-data),
 [pending operations](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#pending-operations),
 [restore modes](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#restore-modes)
-and [encoding and size](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#encoding-and-size).
+and [local encoding costs](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#encoding-and-size).
 This spec builds them on the snapshot coverage the
 [native runtime plan](nupp-native-runtime/nupp-native-runtime.md#tasks)
 extends in `graph-snapshots` and `event-loop-restore`. Bounded history and
@@ -99,8 +107,14 @@ graph TD
   subgraph phase_snapshot_coroutines["snapshot-coroutines Capture what a task's own coroutines wait for"]
     snapshot_coroutine_waits["snapshot-coroutine-waits Count the waits of a task's own coroutines"]
   end
+  subgraph phase_snapshot_portability["snapshot-portability Exchange durable saves across platforms"]
+    snapshot_portable_wire["snapshot-portable-wire Encode logical identities and continuations"]
+    snapshot_portable_history["snapshot-portable-history Export any retained checkpoint"]
+    snapshot_portable_matrix["snapshot-portable-matrix Verify cross-host resumption"]
+  end
   spec_snapshot_identity[["spec snapshot-identity"]]
   spec_snapshot_cards[["spec snapshot-cards"]]
+  spec_native_code[["spec native-code"]]
   snapshot_policy_declarations --> snapshot_capturability
   snapshot_capturability --> snapshot_prepare_effects
   snapshot_prepare_effects --> snapshot_full_baseline
@@ -126,9 +140,13 @@ graph TD
   snapshot_chunk_types --> snapshot_coroutine_waits
   snapshot_entry_types --> snapshot_coroutine_waits
   snapshot_runtime_names --> snapshot_coroutine_waits
+  snapshot_coroutine_waits --> snapshot_portable_wire
+  snapshot_portable_wire --> snapshot_portable_history
+  snapshot_portable_history --> snapshot_portable_matrix
   spec_snapshot_identity --> snapshot_policy_declarations
   spec_snapshot_identity --> snapshot_dirty_tracking
   spec_snapshot_cards --> snapshot_dirty_tracking
+  spec_native_code --> snapshot_portable_matrix
 ```
 <!-- /task-graph -->
 
@@ -152,7 +170,7 @@ graph TD
   - [ ] `snapshot-dirty-tracking` Track changed objects for deltas
     - Depends on spec: `snapshot-identity`
     - Depends on spec: `snapshot-cards`
-    - The write barrier marks changed objects on snapshot cards while history is enabled. A failed capture makes the next one a full one. Large buffers record 4 KiB dirty ranges, and the release path reports retired IDs. A randomized test shows typed, SIMD, native and reference writes all reach the delta on every tier.
+    - The write barrier marks changed objects on snapshot cards while history is enabled. A failed capture makes the next one a full one. Large buffers record 4 KiB dirty ranges, and the release path reports retired IDs. A randomized test shows typed, SIMD, native and reference writes all reach the delta in both native profiles and the interpreter.
   - [ ] `snapshot-delta-capture` Capture deltas and build keyframes off the game thread
     - Door: one-way: history segments become keyframes plus deltas.
     - A delta capture writes only dirty objects, changed roots, task frames and scheduler state on the game thread. Within an identity epoch, later keyframes are built on a background thread from the previous keyframe and its deltas, and are the bytes an ordinary capture would have been. A capture the native walk cannot record is a whole checkpoint, and the next one is a full one.
@@ -203,3 +221,14 @@ graph TD
 - [ ] `snapshot-coroutines` Capture what a task's own coroutines wait for (**PARALLEL**) (**PHASE**)
   - [ ] `snapshot-coroutine-waits` Count the waits of a task's own coroutines
     - A wait made by a coroutine that a task created with `coroutine.create` is in no list a capture reads while the task waits for something else, so a capture can leave it out and the restored coroutine never wakes. List it, await it and interrupt it as a task's own wait is, and drop the warning from the guide. A test captures a game in which a task sleeps while a coroutine it resumed waits for a stream and for a request.
+
+- [ ] `snapshot-portability` Exchange durable saves across platforms (**PHASE**)
+  - [ ] `snapshot-portable-wire` Encode logical identities and continuations
+    - Door: one-way: the durable snapshot schema is a public compatibility boundary.
+    - Verify fixed widths, numeric bits, field IDs, closures, interior views, repeated references, owner groups, pending results and cleanup. Two loads preserve internal sharing and isolate their mutations.
+    - Reject malformed lengths, bad continuation types, missing code, unrepresentable fields and unavailable resources before publication. Unwind partial preparation without altering the running world.
+  - [ ] `snapshot-portable-history` Export any retained checkpoint
+    - Restore a keyframe and deltas on another architecture after page reuse and release of the original live owners. Reject a mismatched base. Compare each state and subsequent event with a full save.
+  - [ ] `snapshot-portable-matrix` Verify cross-host resumption
+    - Depends on spec: `native-code`
+    - Run the [matrix](../../design/runtime/portable-snapshots.md#acceptance-matrix) on real ARM64 and x86-64 hosts across operating systems. Include native-only packages, both directions with the interpreter, different build profiles, changed revisions with migration and a missing plugin. Verify cancellation, identical ordered replay and no repeated I/O.

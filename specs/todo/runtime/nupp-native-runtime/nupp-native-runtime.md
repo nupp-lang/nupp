@@ -8,7 +8,7 @@ projected: true
 ## Design
 
 The [core rewrite](../../planning/rewrite-core.md#phases) owns the runtime's
-value model, records, numbers, images, reclamation, tiers, hot reload and
+value model, records, numbers, images, reclamation, execution, hot reload and
 target parity, and [moved runtime tasks](../../planning/rewrite-core.md#moved-runtime-tasks)
 says where each task this plan held for them went. This plan holds the runtime work the rewrite keeps as it is:
 TLS, tasks, the reactor, processes and files, shared resources, snapshots,
@@ -46,23 +46,13 @@ for public APIs, stable imports and runtime evaluation. Check runtime
 behavior against supported Nupp programs. Lua conformance does not gate
 snapshots, reload or release.
 
-- The checker and shared graph own language semantics, effects, lowering and
-  optimization. The core uses Nupp handlers and generated C. The
-  [partial-evaluation compiler](../../../done/compiler/partial-evaluation-compiler.md#design)
-  derives the compiler, the JIT and the handlers from one definitional
-  interpreter, and owns the JIT specialization tasks.
-- The design is one route to machine code, shared by ahead-of-time builds
-  and the JIT: source, core form, the partial evaluator, the
-  [graph stage](../../../done/compiler/partial-evaluation-compiler.md#graph-stage)
-  and the
-  [owned backend](../../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design).
-  The evaluator is the only lowering. The legacy lowerer and emitter, the
-  CLIF text lowerer and the kernel and GPU emitters are deleted. Generated C
-  still builds the runtime's machine code until its tasks land
-  (`owned-runtime`, `delete-cemit`). No running
-  program enters compiled code until `graph-retire-stitching`. No guest
-  code is compiled ahead of time until `guest-aot`. GPU map kernels return
-  through `gpu-map-kernels` and automatic SIMD through `graph-vectorize`.
+- The [core plan](../../planning/rewrite-core.md) owns verification,
+  optimization and execution. Native applications use Nupp's own
+  ahead-of-time backend. An optional interpreter runs the same portable
+  typed IR. No runtime compilation or second bytecode format is required.
+- [Portable snapshots](../../../design/runtime/portable-snapshots.md)
+  define what a worker can persist across targets.
+
 - Preserve the checked loader boundary for untrusted program and snapshot
   data. Exercise trusted code through deterministic tests, fault injection
   and runtime stress. Keep the previous pinned image decoder until its
@@ -70,7 +60,7 @@ snapshots, reload or release.
 - The native bridge supplies platform services. Runtime state, workers,
   resource ownership and reconstruction use the Nupp contracts. Retain
   exact values, identity, ownership, cancellation and suspension behavior
-  across execution tiers.
+  in native and interpreted code.
 - Use `coroutine.suspend` and `coroutine.host` for suspension, and `os` and
   `io.File` for filesystem operations. See the
   [API plan](../../standard-library/nupp-api-on-main.md#design) for remaining

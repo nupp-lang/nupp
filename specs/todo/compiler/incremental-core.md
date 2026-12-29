@@ -98,7 +98,7 @@ way this spec adds its own:
 | Facts | Declaration | This spec |
 | Body | Function | This spec |
 | Lowering, Instantiation, Comptime | Function, generic and type arguments, block and static arguments | Core interpreter |
-| Code | Function and tier | Stencil tier, then optimizing tier |
+| Code | Function, target and profile | Native object and binding queries in [native code](native-code.md#incremental-builds) |
 
 ### Query kinds
 

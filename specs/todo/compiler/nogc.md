@@ -23,7 +23,7 @@ The proposal to add `@nogc` is retired.
 - R1. Every expression that allocates has a storage class and the reason each
   earlier class refused it. No allocation is missing from the record.
 - R2. A function that returns a fresh value builds it in storage its caller
-  chose, in every tier.
+  chose, in both execution modes.
 - R3. Frame storage grows as a function needs it and is freed when the
   function returns.
 - R4. The placement report identifies every site, result destination and
@@ -34,7 +34,7 @@ The proposal to add `@nogc` is retired.
 - R7. Keep the pinned seed readable and buildable under the
   [stage-zero rules](../../../AGENTS.md#the-stage-zero-compiler).
 - R8. Every compiled exit balances ownership, including suspension,
-  cancellation, exceptions and deoptimization. All tiers share the plan.
+  cancellation, exceptions and suspension in both execution modes.
 
 ## Design
 
@@ -108,6 +108,9 @@ Keeping it would also keep every temporary above and below it until the caller
 returns.
 
 #### Two values stacks
+
+This is a private implementation for the existing VM. The call codes
+and packed marks below do not define the portable IR or its wire format.
 
 Each task has two values data stacks, 0 and 1, reserved on first use like
 today's. Every frame uses one of them for its own objects: its **own stack**. A
@@ -202,36 +205,21 @@ objects there, and pops only what lies above the last of them.
 
 #### Suspension and snapshots
 
-Both values stacks belong to the task, as its frames do. A coroutine that yields
-inside a callee with a frame result keeps the callee's temporaries on one stack
-and the partial result on the other. Nothing is popped or moved while it is
-parked, and it resumes with the same marks in the same frames. Another task
-pushes only on its own stacks. A coroutine's start is code 0, so no result
-crosses from one task's stacks to another's.
+A parked task can keep its values stacks locally. A durable save records
+logical frames, live values, result owners, initialized fields and pending
+cleanup as [portable state](../../design/runtime/portable-snapshots.md).
+Map borrows to a live owner and projection. Never save stack numbers,
+depths, marks, pointers or physical calling conventions. On restore,
+verify every owner and destination before rebuilding storage. Cancellation
+or failure releases each initialized claim once.
 
-The parked task owns both stacks. A coroutine that is cancelled
-unwinds frame by frame, and one that is dropped frees both stacks with it. A
-snapshot saves both stacks and each frame's mark, and a restore rebuilds each
-stack at its saved depth and relocates references into either one. That is a new
-version of the task format (`datasnapshot.nupp`). A restore refuses a mark whose
-depth is past the stack it names, or whose frame would share its own stack with
-its result.
+#### In native code
 
-#### In tier 2
-
-- **An inlined callee still switches stacks.** Its temporaries go on the stack
-  its result isn't on, and are popped where the callee would have returned. On
-  one stack they would sit above the caller's result and could not be freed
-  early.
-- **An exit rebuilds each inlined frame's mark.** A mark is the two depths at
-  the logical call plus the call's code and the caller's own stack. The code and
-  the stacks are known from the inlining, or read from the outermost frame's
-  mark, so the exit record carries only the depths.
-- **Code 3 can stay a runtime choice.** An inlined call with code 3 reads the
-  outer frame's mark unless the outer call's code is constant too.
-- **`NEW.RESULT` is a call and a safepoint to the optimizer.** It is never
-  merged with another or hoisted. A safepoint map may hold a reference into
-  either values stack.
+Use a direct caller destination where proven. Inline temporaries can
+stay in registers or in a local frame. At a suspension point reconstruct
+each required logical caller, including any unfinished result. Preserve
+the distinction between aliased and fresh results. A resume entry must
+work with storage chosen by the receiving build.
 
 #### What keeps it safe
 
@@ -278,7 +266,7 @@ the initialized result only on success.
   release each failed result before the next attempt.
 
 Forwarding avoids an independent allocation on each helper return.
-Tier 2's [result destinations](optimizing-tier.md#tasks) use the same
+Native [result destinations](optimizing-tier.md#tasks) use the same
 storage.
 
 ### Allocation in a loop
@@ -333,7 +321,7 @@ A constructor another module declares has no summary there yet.
 Use the existing effect paths, typed result operands and frame layout
 tables. Extend them to name the owner, drop point and exception behavior.
 A live borrowed slot requires a live backing owner through its last use.
-One typed plan drives the interpreter, stencil tier, optimizer and AOT.
+One typed plan drives the interpreter and native compiler.
 Reject an invalid plan before running a loaded unit. For cross-owner
 cycles follow the
 [cycle contract](../../design/planning/rewrite-core/placement-and-collector.md#cycles).

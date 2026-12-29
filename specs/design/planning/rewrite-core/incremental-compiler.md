@@ -17,8 +17,8 @@ edit a private body of nupp.cli.internal.terminal
   body(render)                  reruns
   facts(render)                 reruns, equal ownership summary: cutoff
   lowering(render)              reruns
-  code(render, stencil)         reruns, patched into the dev image
-  every other query             reused
+  code(render, target)          reruns, relink the dev image
+  other semantic queries        reused
 ```
 
 ## Design
@@ -55,9 +55,9 @@ value each had.
 | Signature | Declaration | Its checked type, built from syntax and the signatures it names |
 | Facts | Declaration | Effects, retention, suspension, result aliases, cleanup and bounds |
 | Body | Function | Its checked body |
-| Lowering | Function | Its [typed bytecode](typed-bytecode.md) |
+| Lowering | Function | Its [portable IR](typed-bytecode.md) |
 | Instantiation | Generic declaration and type arguments | The specialized signature and lowering |
-| Code | Function and tier | Its stencil code or optimized code |
+| Code | Function, target and profile | Native artifact and relocation records |
 | Comptime | Block or call and its static arguments | Its frozen result |
 
 The edges are the edge-keyed cache's kinds at a finer key: own text, compiler
@@ -113,14 +113,17 @@ whatever the thread count.
 
 ### Compilation units
 
-The function is the unit of compilation and caching. A dev build re-stitches
-the stencils of the functions whose code query reran and patches their entries
-into the image in place, so a body edit relinks nothing.
-Stencil tier builds the patching.
+Cache the verified portable graph by declaration, instance and all
+consumed facts. Depend on callee bodies only when the output uses them,
+as in inlining. A body edit can change ownership or suspension without
+changing the source signature. Invalidate every dependent proof and
+resume schema that consumed a changed fact.
 
-Optimized code inlines across functions, so an optimized function's code query
-records every callee it inlined as an input. Editing an inlined callee reruns
-its inliners and nothing else. Release builds link the whole image.
+Key native code independently by the graph, target, ABI, CPU features,
+profile and backend revision. Rebuild invalidated functions, update
+relocations and relink the affected image. Measure the entire edit to a
+runnable program. Record a full relink when needed. Never patch a live
+activation with incompatible code.
 
 ### Flat data
 

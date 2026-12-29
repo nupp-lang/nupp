@@ -50,14 +50,14 @@ on which connection asked.
 
 ### Ordinary code pays nothing
 
-A function compiles to the same bytecode, stencils and optimized code
+A function compiles to the same IR and native code
 whether or not debugging exists or is asked for: no added check, saved value,
 spill, poll or store. What a debugger needs from compiled code it takes at
 the points where the frame is already whole. Two limits follow. A counted
 loop with no poll finishes before a pause takes effect, and in optimized code
 a variable nothing reads again shows as gone.
 
-Recording is the one exception, and it is a separate compile option.
+Statement stops and recording are separate build options.
 Finding changed memory takes a mark on each store, and
 [snapshot cards](../../todo/runtime/snapshot-cards.md#when-stores-mark) put
 those marks only in code compiled for recording or rewind.
@@ -152,21 +152,21 @@ value couldn't have changed there. A mark made by each store, or by the first
 write to a protected page, proves it. A comparison of an interval's two ends
 doesn't: a value can go 0, 1, 0.
 
-Every tier leaves the same variables out of a snapshot, by one liveness table
-taken from the bytecode. Recovery follows it too, so state and weak
+Each execution mode leaves the same variables out of a snapshot, by one liveness table
+taken from the IR. Resume entries follow it too, so state and weak
 references match on replay.
 
 Recording stays off by default until its cost is measured: throughput, p99,
-p999 and the longest frame on the frame and server fixtures, in each tier,
+p999 and the longest frame on the frame and server fixtures, in both execution modes,
 with it on and off.
 
 ### Live programs and editors
 
 A debug service on its own worker reads a program parked at a stop, and never
 allocates on that program's heap. A stop is a poll with a request waiting, or
-a breakpoint. `LEAVE` already hands a breakpoint to the interpreter in the
-[stencil tier](../../todo/compiler/stencil-tier.md), but today's hook calls a
-function on the heap it inspects, so stopping needs one that parks instead.
+a breakpoint. A debug build can provide prebuilt statement stops.
+The interpreter can select stops through dispatch. The worker parks
+without invoking a callback on the inspected heap.
 
 Editors connect through the
 [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/specification),
@@ -180,8 +180,8 @@ Each has its own spec:
 | --- | --- | --- |
 | [Copies](../../todo/runtime/debugger-copies.md) | Restorable stops, restricted providers, `eval`, `try` | The table of raises with no effect before them; [`snapshot-policies`](../../todo/runtime/snapshot-policies.md#tasks) for restore policies; a test that resuming the original raises the same error and runs each cleanup once |
 | [History](../../todo/runtime/debugger-history.md) | Recordings, `changed`, `trace` | [`snapshot-cards`](../../todo/runtime/snapshot-cards.md#tasks); `snapshot-dirty-tracking` and `snapshot-delta-capture` in [snapshot policies](../../todo/runtime/snapshot-policies.md#tasks); `snapshot-history-replay` in the [native runtime plan](../../todo/runtime/nupp-native-runtime/nupp-native-runtime.md#tasks); providers that record every effect |
-| [Live programs](../../todo/runtime/debugger-live.md) | The debug service, `control`, the local socket, the editor adapter | The parking stop; [`stencil-tier`](../../todo/compiler/stencil-tier.md#tasks) |
-| [Optimized code](../../todo/runtime/debugger-optimized.md) | Reports, stops and frames in tier 2 | Guards and exits in the [optimizing tier](../../todo/compiler/optimizing-tier.md#tasks), and its rules for writing a frame out |
+| [Live programs](../../todo/runtime/debugger-live.md) | The debug service, `control`, the local socket, the editor adapter | The parking stop; [native stops](../../todo/compiler/native-code.md#suspension) |
+| [Optimized code](../../todo/runtime/debugger-optimized.md) | Reports, stops and optimized frames | [Logical frames](../../todo/compiler/optimizing-tier.md#tasks) and native location maps |
 
 ### Limits
 

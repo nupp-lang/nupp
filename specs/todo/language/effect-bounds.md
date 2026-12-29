@@ -167,7 +167,7 @@ interface, and is the one guarantee an unsealed interface states.
 An exported function's summary already travels to its callers as an
 incremental fact. A sealed interface's bounds join it, and both are written
 to the image's interface section, which
-[typed bytecode](../../design/planning/rewrite-core/typed-bytecode.md#image-format)
+[portable typed IR](../../design/planning/rewrite-core/typed-bytecode.md#image-format)
 reserves for signatures with effect bounds, so a dependent build that has
 only the image checks calls through them the same way.
 
