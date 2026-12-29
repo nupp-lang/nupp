@@ -3,8 +3,9 @@
  * @brief The code of one image that is linked into the program, for where
  * nothing may be mapped executable.
  *
- * nupp.core.native.assembly writes it, and scripts/core-bridge links it when
- * NUPP_CORE_NATIVE_CODE names it. nativelinked.c is what is linked otherwise.
+ * A lowering writes it (nupp.core.lowering), and scripts/core-bridge links it
+ * when NUPP_CORE_NATIVE_CODE names its directory. nativelinked.c is what is
+ * linked otherwise.
  */
 #ifndef NUPP_NATIVELINKED_H
 #define NUPP_NATIVELINKED_H
