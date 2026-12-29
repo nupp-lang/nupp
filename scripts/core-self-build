@@ -108,8 +108,6 @@ build_runtime() {
     rm -rf "$runtime_source" "$output/.bridge"
 }
 
-# Ahead-of-time entries use the bundled native handler ABI. An empty list
-# builds the same runtime with only its ordinary interpreter.
 # The runtime half: a kept one where its inputs are the same (core-runtime-store), else
 # built and then kept, unless an input changed while it was.
 stage_runtime() (
