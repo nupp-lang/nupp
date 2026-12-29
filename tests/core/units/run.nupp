@@ -539,6 +539,8 @@ UNITS[#UNITS + 1] = {
         {"typedstorageunits", "tableInRegion", 1},
         {"typedstorageunits", "settled", 3},
         {"typedstorageunits", "cellSettled", 1},
+        {"typedstorageunits", "texts", 3},
+        {"typedstorageunits", "textSettled", 2},
         {"typedstorageunits", "arrayInRegion", 1}
     },
     cases = function(): ...any
@@ -585,6 +587,20 @@ UNITS[#UNITS + 1] = {
             {"cellSettled", {2}, 0},
             {"cellSettled", {3}, 0},
             {"cellSettled", {4}, 0},
+            -- Strings joined on a stack: interned lengths on the heap, longer ones and
+            -- the longest, in the frame and in a region.
+            {"texts", {0, 0, 0}, 0},
+            {"texts", {3, 4, 0}, 0},
+            {"texts", {20, 20, 1}, 0},
+            {"texts", {40, 1, 0}, 0},
+            {"texts", {512, 512, 1}, 0},
+            -- One from a checkpoint, and one with a wrong kind, length or size.
+            {"textSettled", {0, 0}, 0},
+            {"textSettled", {13, 0}, 0},
+            {"textSettled", {1024, 0}, 0},
+            {"textSettled", {13, 1}, 0},
+            {"textSettled", {13, 2}, 0},
+            {"textSettled", {13, 3}, 0},
             {"arrayInRegion", {1}, 0},
             {"arrayInRegion", {250}, 0}
         }
@@ -1315,6 +1331,139 @@ UNITS[#UNITS + 1] = {
     end
 }
 
+-- What claimunits.weakly leaves: the same changes, followed here. An entry lasts while
+-- the objects on its weak sides are roots, as only its table can claim the others.
+-- Thousands are entries, the rest objects.
+local function weakSurvivors(steps: any, mode: any): ...any
+    local roots: any, tables: any, x: any = {}, {{}, {}}, 88172645463325252
+    for at = 0, 15 do
+        roots[at] = {}
+    end
+    for _ = 1, steps do
+        x = x ~ (x << 13)
+        x = x ~ (x >> 7)
+        x = x ~ (x << 17)
+        local op: any, k: any, v: any, t: any = x & 31, (x >> 8) & 7, 8 + ((x >> 16) & 7), 1 + ((x >> 24) & 1)
+        if op < 16 then
+            tables[t][roots[k]] = roots[v]
+        elseif op < 20 then
+            tables[t][roots[k]] = nil
+        elseif op < 22 and mode == 3 then
+            tables[t][roots[k]] = roots[k]
+        elseif op < 26 then
+            roots[k] = {}
+        elseif op < 31 then
+            roots[v] = {}
+        else
+            tables[t] = {}
+        end
+    end
+    local rooted: any, alive: any = {}, {}
+    for at = 0, 15 do
+        rooted[roots[at]] = true
+        alive[roots[at]] = true
+    end
+    local entries: any = 0
+    for _, t in ipairs(tables) do
+        for key, value in pairs(t) do
+            if (mode & 1 == 0 or rooted[key]) and (mode & 2 == 0 or rooted[value]) then
+                entries = entries + 1
+                alive[key] = true
+                alive[value] = true
+            end
+        end
+    end
+    local objects: any = 2
+    for _ in pairs(alive) do
+        objects = objects + 1
+    end
+
+    return entries * 1000 + objects
+end
+
+-- The objects left at the end of claimunits.churn: the same sequence of changes to
+-- two-slot nodes under sixteen roots, followed here.
+local function claimSurvivors(steps: any): ...any
+    local roots: any, x: any = {}, 88172645463325252
+    for _ = 1, steps do
+        x = x ~ (x << 13)
+        x = x ~ (x >> 7)
+        x = x ~ (x << 17)
+        local op: any, r: any, q: any, slot: any = x & 7, (x >> 8) & 15, (x >> 16) & 15, (x >> 24) & 1
+        if op < 4 then
+            roots[r] = {[slot] = roots[q]}
+        elseif op == 5 then
+            roots[r] = nil
+        elseif roots[r] then
+            if op == 4 then
+                roots[r][slot] = {}
+            else
+                roots[r] = roots[r][slot]
+            end
+        end
+    end
+    local seen: any, count: any = {}, 0
+
+    local function visit(node: any): nil
+        if node and not seen[node] then
+            seen[node], count = true, count + 1
+            visit(node[0])
+            visit(node[1])
+        end
+    end
+
+    for r = 0, 15 do
+        visit(roots[r])
+    end
+
+    return count
+end
+
+-- Claims (nupp.runtime.vm.claims): replacing a field, long chains, bounded release and
+-- random programs, all without a collection.
+UNITS[#UNITS + 1] = {
+    name = "claimunits",
+    modules = {"claimunits", "unitentry", "nupp.runtime.vm.claims", "nupp.runtime.vm.weaklinks"},
+    paths = {
+        ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
+        ["nupp.runtime.vm.weaklinks"] = ROOT .. "/src/nupp/runtime/vm/weaklinks.nupp"
+    },
+    entries = {
+        {"claimunits", "replaced", 0},
+        {"claimunits", "chain", 2},
+        {"claimunits", "churn", 2},
+        {"claimunits", "weakly", 3},
+        {"claimunits", "weakChain", 2},
+        {"claimunits", "weakArray", 0}
+    },
+    cases = function(): ...any
+        local cases: any = {{"replaced", {}, 0}}
+        for _, one in ipairs({{1, 1}, {1000, 7}, {200000, 64}}) do
+            cases[#cases + 1] = {"chain", one, (2 * one[1] + one[2] - 1) // one[2]}
+        end
+        for _, steps in ipairs({200, 3000, 20000}) do
+            local survivors: any = claimSurvivors(steps)
+            for _, budget in ipairs({0, 1, 1000}) do
+                cases[#cases + 1] = {"churn", {steps, budget}, survivors}
+            end
+        end
+        for mode = 1, 3 do
+            for _, steps in ipairs({100, 3000}) do
+                local left: any = weakSurvivors(steps, mode)
+                for _, budget in ipairs({0, 1, 1000}) do
+                    cases[#cases + 1] = {"weakly", {steps, mode, budget}, left}
+                end
+            end
+        end
+        -- The table and the last key's value go last: two objects without a chain.
+        cases[#cases + 1] = {"weakChain", {1, 1}, 1}
+        cases[#cases + 1] = {"weakChain", {20000, 3}, 1}
+        cases[#cases + 1] = {"weakArray", {}, 310}
+
+        return cases
+    end
+}
+
 -- Weak tables and finalizers (gcweak, gcfinal): ephemeron chains,
 -- resurrection in full and minor collections, a carded table taking a weak
 -- mode, a frozen weak table, and storage views as weak values.
@@ -1686,6 +1835,7 @@ local GENERATED: any = {
     {loader("nupp.core.debuglibrarygen"), "debuglibrary", "nupp.core.debuglibrarygen"},
     {loader("nupp.core.stringfillsgen"), "stringfills", "nupp.core.stringfillsgen"},
     {loader("nupp.core.chunkopcodesgen"), "chunkopcodes", "nupp.core.chunkopcodesgen"},
+    {loader("nupp.core.claimopcodesgen"), "claimopcodes", "nupp.core.claimopcodesgen"},
     {loader("nupp.core.scalarkindsgen"), "scalarkinds", "nupp.core.scalarkindsgen"},
     {loader("nupp.core.librarylayoutsgen"), "librarylayouts", "nupp.core.librarylayoutsgen"},
     {loader("nupp.core.librarytextsgen"), "librarytexts", "nupp.core.librarytextsgen"},

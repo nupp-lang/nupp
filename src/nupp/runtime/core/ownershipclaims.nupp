@@ -1,0 +1,232 @@
+--[[
+The words a function's claims come in, as nupp.core.bytecode.ownershipplan writes them:
+whether they are well formed, and what they say. What the function's instructions do
+with them is nupp.runtime.core.ownershipadmission's to follow.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+
+const WORD: uint64 = 8ULL
+const HALF: uint64 = 4ULL
+const BYTE_MASK: uint64 = 255ULL
+const SHORT_MASK: uint64 = 0xffffULL
+const LOW_MASK: uint64 = 0xffffffffULL
+const SHORT_BITS: uint64 = 16ULL
+const SLOT_BITS: uint64 = 64ULL
+const SLOT_SHIFT: uint64 = 6ULL
+const SLOT_LOW: uint64 = 63ULL
+
+--- The version of the claims read here.
+export const VERSION: uint64 = 1ULL
+
+const HEADER: uint64 = 16ULL
+const FREES_NOTHING: uint64 = 0x80000000ULL
+
+--- What each result is: a claim, a value without one, or, past that, a borrow of the
+--- parameter it is more by.
+export const RESULT_CLAIM: uint64 = 0ULL
+
+export const RESULT_NONE: uint64 = 1ULL
+
+local function byteAt(d: voidptr, at: uint64, field: uint64): uint64
+    return native.word(native.load8(d, native.index(at + field))) & BYTE_MASK
+end
+
+local function shortAt(plan: uint64, at: uint64): uint64
+    return (native.load64(native.pointer(plan), 0) >> (at * SHORT_BITS)) & SHORT_MASK
+end
+
+local function halfAt(address: uint64): uint64
+    return native.word(native.load32(native.pointer(address), 0)) & LOW_MASK
+end
+
+--- How many values a typed call of a function with claims `plan` passes.
+export function parametersOf(plan: uint64): uint64
+    return shortAt(plan, 1ULL)
+end
+
+--- How many values it answers.
+export function resultsOf(plan: uint64): uint64
+    return shortAt(plan, 2ULL)
+end
+
+--- The bytes a set of the slots of a function with claims `plan` takes.
+export function strideOf(plan: uint64): uint64
+    return ((shortAt(plan, 3ULL) + SLOT_LOW) >> SLOT_SHIFT) * WORD
+end
+
+local function resultsAt(plan: uint64): uint64
+    return plan + HEADER + strideOf(plan)
+end
+
+local function setsOf(plan: uint64): uint64
+    return halfAt(plan + WORD + HALF) & (FREES_NOTHING - 1ULL)
+end
+
+--- Whether a call of a function with claims `plan` may free something.
+export function freesOf(plan: uint64): boolean
+    return halfAt(plan + WORD + HALF) & FREES_NOTHING == 0ULL
+end
+
+--- Where the sets of slots are.
+export function setsAt(plan: uint64): uint64
+    return resultsAt(plan) + ((resultsOf(plan) + WORD - 1ULL) & ~(WORD - 1ULL))
+end
+
+--- Whether the set at `set` has slot `slot`.
+export function has(set: uint64, slot: uint64): boolean
+    return (native.load64(native.pointer(set + (slot >> SLOT_SHIFT) * WORD), 0) >> (slot & SLOT_LOW)) & 1ULL ~= 0ULL
+end
+
+-- Whether the set at `set` has no slot from `count` on, of the `stride` bytes it takes.
+local function within(set: uint64, count: uint64, stride: uint64): boolean
+    local slot = count
+    while slot < stride * 8ULL do
+        if has(set, slot) then
+            return false
+        end
+        slot = slot + 1ULL
+    end
+
+    return true
+end
+
+local function same(left: uint64, right: uint64, bytes: uint64): boolean
+    local at: uint64 = 0ULL
+    while at < bytes do
+        if native.load64(native.pointer(left + at), 0) ~= native.load64(native.pointer(right + at), 0) then
+            return false
+        end
+        at = at + WORD
+    end
+
+    return true
+end
+
+-- Whether each result a claim's words give is one there is, and the bytes after are 0.
+local function resultsFit(plan: uint64): boolean
+    local at: uint64 = 0ULL
+    local count = resultsOf(plan)
+    local first = resultsAt(plan)
+    local stop = setsAt(plan) - first
+    while at < stop do
+        local result = byteAt(native.pointer(first), at, 0ULL)
+        if at >= count and result ~= 0ULL or result > RESULT_NONE + parametersOf(plan) then
+            return false
+        end
+        at = at + 1ULL
+    end
+
+    return true
+end
+
+-- Whether the sets differ and hold only the function's slots.
+local function setsFit(plan: uint64, slots: uint64): boolean
+    local stride = strideOf(plan)
+    local sets = setsOf(plan)
+    local first = setsAt(plan)
+    local at: uint64 = 0ULL
+    while at < sets do
+        if not within(first + at * stride, slots, stride) then
+            return false
+        end
+        local other: uint64 = 0ULL
+        while other < at do
+            if same(first + other * stride, first + at * stride, stride) then
+                return false
+            end
+            other = other + 1ULL
+        end
+        at = at + 1ULL
+    end
+
+    return true
+end
+
+--- Whether the `bytes` at `plan` are the claims of a function of `size` instructions
+--- and `slots` value slots, whose typed signature takes `parameters` values and answers
+--- `results`, written the one way they are.
+export function fits(
+    plan: uint64,
+    bytes: uint64,
+    size: uint64,
+    slots: uint64,
+    parameters: uint64,
+    results: uint64
+): boolean
+    if bytes < HEADER
+        or shortAt(plan, 0ULL) ~= VERSION
+        or shortAt(plan, 3ULL) ~= slots
+        or parametersOf(plan) ~= parameters
+        or resultsOf(plan) ~= results
+        or parameters >= slots
+        or results > SLOT_BITS
+    then
+        return false
+    end
+    local stride = strideOf(plan)
+    local sets = setsOf(plan)
+    local runs = halfAt(plan + WORD)
+    -- Each set and each run takes some of the bytes, so neither product overflows.
+    if sets > bytes or runs > bytes then
+        return false
+    end
+    local runsFrom = setsAt(plan) + sets * stride
+    if runsFrom - plan + runs * WORD ~= bytes then
+        return false
+    end
+    if not within(plan + HEADER, parameters, stride) or not resultsFit(plan) or not setsFit(plan, slots) then
+        return false
+    end
+    local used: uint64 = 0ULL
+    local after: uint64 = 0ULL
+    local at: uint64 = 0ULL
+    while at < runs do
+        local pc, set = halfAt(runsFrom + at * WORD), halfAt(runsFrom + at * WORD + HALF)
+        if pc < after or pc >= size or set > used or set >= sets then
+            return false
+        end
+        if set == used then
+            used = used + 1ULL
+        end
+        after = pc + 1ULL
+        at = at + 1ULL
+    end
+
+    return used == sets
+end
+
+--- What result `index` is.
+export function resultOf(plan: uint64, index: uint64): uint64
+    return byteAt(native.pointer(resultsAt(plan)), index, 0ULL)
+end
+
+--- Whether a typed call gives up its claim to parameter `index`, from 0.
+export function takes(plan: uint64, index: uint64): boolean
+    return has(plan + HEADER, index)
+end
+
+--- How many value slots the function has.
+export function slotsOf(plan: uint64): uint64
+    return shortAt(plan, 3ULL)
+end
+
+--- Where the runs of instructions that drop the same slots when they fail are, in
+--- order, and how many there are.
+export function runsAt(plan: uint64): uint64
+    return setsAt(plan) + setsOf(plan) * strideOf(plan)
+end
+
+export function runsOf(plan: uint64): uint64
+    return halfAt(plan + WORD)
+end
+
+--- The first instruction of run `run`, whose runs are at `runs`, and the index of the
+--- set of slots it drops.
+export function runStart(runs: uint64, run: uint64): uint64
+    return halfAt(runs + run * WORD)
+end
+
+export function runSet(runs: uint64, run: uint64): uint64
+    return halfAt(runs + run * WORD + HALF)
+end

@@ -2,33 +2,10 @@
 local M = {}
 
 local loader: any = require
-local parser = loader("nupp.compiler.syntax.parser")
-local check = loader("tests.helpers.fragment")
 local testAssert = loader("assert")
+local functionfacts = loader("tests.helpers.functionfacts")
+local checked, positions = functionfacts.checked, functionfacts.positions
 local HERE: string = loader("tests.helpers.paths").tests
-
-local environment: any
-
-local function env(): any
-    environment = environment or loader("nupp.compiler.project.env").new(HERE .. "/..", {
-        cache = false,
-        memoryOnly = true
-    })
-
-    return environment
-end
-
-local function checked(name: string, source: string): any
-    local filename = "/project/" .. name .. ".nupp"
-    local parsed = parser.parse(source, filename)
-    testAssert.eq(#parsed.errors, 0, "syntax errors")
-    local diagnostics, moduleType, exports = check.check(parsed, filename, env(), {moduleName = name})
-    for _, diagnostic in ipairs(diagnostics) do
-        assert(diagnostic.severity ~= "error", diagnostic.code .. ": " .. diagnostic.message)
-    end
-
-    return {["interface"] = {type = moduleType}, exports = exports, path = filename, result = parsed}
-end
 
 local PRELUDE = [[
 local record Cell
@@ -46,17 +23,6 @@ local function spell(stores: any): string
         return "unknown"
     end
     local out: {string} = {}
-
-    local function positions(mask: integer): string
-        local found: {string} = {}
-        for index = 1, 30 do
-            if mask & (1 << (index - 1)) ~= 0 then
-                found[#found + 1] = tostring(index)
-            end
-        end
-
-        return table.concat(found, ",")
-    end
 
     for index = 1, 30 do
         local into: integer = stores.into[index] or 0
@@ -306,6 +272,48 @@ end
     )
 end
 
+-- What a constructor stores in `self` is in the result, and what `self` is stored in
+-- holds it.
+function M.aConstructorPlacesItsArguments(): nil
+    expect(
+        [[
+local record Around
+    n: integer
+    cell: Cell?
+    constructor(self, cell: Cell, other: Cell, all: {Around})
+        self.n = other.n
+        self.cell = cell
+        all[1] = self
+    end
+end
+local record Shared
+    n: integer
+    cell: Cell?
+    constructor(self, cell: Cell?)
+        self.n = 1
+        self.cell = cell or kept[1]
+    end
+end
+local record Copy
+    n: integer
+    constructor(self, cell: Cell)
+        self.n = cell.n
+    end
+end
+local function around(cell: Cell, other: Cell, all: {Around}): Around
+    return Around(cell, other, all)
+end
+local function shared(cell: Cell): Shared
+    return Shared(cell)
+end
+local function copy(cell: Cell): Copy
+    return Copy(cell)
+end
+]],
+        {around = "1>3 returns 1=1,3", shared = "returns 1=1 other 1", copy = ""}
+    )
+end
+
 function M.methodsPlaceTheirReceiver(): nil
     expect(
         [[
@@ -328,6 +336,83 @@ local function take(bag: Bag): Cell?
 end
 ]],
         {put = "2>1", get = "returns 1=1", add = "2>1", take = "returns 1=1"}
+    )
+end
+
+function M.aCallerKnowsWhatTheFunctionItPassesDoes(): nil
+    expect(
+        [[
+local function each(items: {Cell}, visit: function(item: Cell): nil): nil
+    for _, item in ipairs(items) do
+        visit(item)
+    end
+end
+local function onward(items: {Cell}, visit: function(item: Cell): nil): nil
+    each(items, visit)
+end
+local function sum(items: {Cell}): integer
+    local total: integer = 0
+    onward(items, function(item: Cell): nil
+        total += item.n
+    end)
+    return total
+end
+local function save(items: {Cell}): nil
+    onward(items, function(item: Cell): nil
+        kept[1] = item
+    end)
+end
+local function put(item: Cell, into: Cell): nil
+    into.inside = item
+end
+local function both(a: Cell, b: Cell, visit: function(a: Cell, b: Cell): nil): nil
+    visit(a, b)
+end
+local function link(a: Cell, b: Cell): nil
+    both(a, b, put)
+end
+local function wrapped(a: Cell, visit: function(a: Cell, b: {Cell}): nil): {Cell}
+    local made: {Cell} = {}
+    visit(a, made)
+    return made
+end
+local function add(item: Cell, into: {Cell}): nil
+    into[1] = item
+end
+local function given(a: Cell): {Cell}
+    return wrapped(a, add)
+end
+local function swapped(items: {Cell}, visit: function(item: Cell): nil): nil
+    if #items == 0 then
+        visit = kept[1] as any
+    end
+    visit(items[1])
+end
+local function reads(items: {Cell}): nil
+    swapped(items, function(item: Cell): nil
+    end)
+end
+local function walk(cell: Cell, visit: function(item: Cell): nil): nil
+    visit(cell)
+    if cell.inside then
+        walk(cell.inside, visit)
+    end
+end
+local function look(cell: Cell): nil
+    walk(cell, function(item: Cell): nil
+    end)
+end
+]],
+        {
+            each = "kept 1 given 1",
+            onward = "kept 1 given 1",
+            sum = "",
+            save = "kept 1",
+            link = "1>2",
+            given = "returns 1=1 other 1",
+            reads = "kept 1 given 1",
+            look = ""
+        }
     )
 end
 

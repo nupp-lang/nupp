@@ -124,6 +124,36 @@ export function inside(state: voidptr, word: uint64): boolean
     return into(state, word) ~= 0ULL
 end
 
+-- Whether `word` names something popped off one of `state`'s data stacks. A slot keeps
+-- such a word once its value is dead, when a region closes.
+local function popped(state: voidptr, word: uint64): boolean
+    if word & values.TAG_MASK ~= values.TAG_OBJ
+        or native.load64(state, native.fieldOffset<frames.State>("data")) == 0ULL
+    then
+        return false
+    end
+    local address = word & values.PAYLOAD
+    local which: uint64 = 0ULL
+    while which <= datastacks.RAW do
+        local stack = stackAt(state, which)
+        if baseOf(stack) ~= 0ULL
+            and address >= cursorOf(stack)
+            and address < native.load64(stack, native.fieldOffset<frames.DataStack>("limit"))
+        then
+            return true
+        end
+        which = which + 1ULL
+    end
+
+    return false
+end
+
+-- What a frame image records for the slot that holds `word`: nil for a reference into a
+-- data stack, which `describe` records, and for one to what is popped.
+export function slotImage(state: voidptr, word: uint64): uint64
+    return native.chooseWord(inside(state, word) or popped(state, word), values.NIL, word)
+end
+
 -- The frame `index` (1 the bottom) of the `depth` below `top`.
 local function frameAt(top: uint64, depth: uint64, index: uint64): voidptr
     local at = top

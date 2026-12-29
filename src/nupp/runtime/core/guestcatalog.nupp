@@ -253,6 +253,10 @@ const POOL_STRING: uint64 = 3ULL
 export const POOL_TYPE: uint64 = 4ULL
 const POOL_FUNCTION: uint64 = 5ULL
 const POOL_CSIG: uint64 = 6ULL
+-- What a function's claims are (nupp.core.bytecode.ownershipplan), only ever its pool's
+-- last entry: the offset of a word on how many bytes they take, and then those. A
+-- runtime from before them refuses an artifact that has any.
+const POOL_CLAIMS: uint64 = 7ULL
 -- A type row's kind, from 1: string, table, function, thread and storage,
 -- today's heap kinds, then record and struct. Only those named here are
 -- checked by name.
@@ -634,15 +638,35 @@ local function typesValid(data: voidptr, at: uint64, csigs: uint64, types: uint6
     return true
 end
 
+-- Whether the claims at offset `at` lie within [`first`, `limit`).
+local function claimsWithin(data: voidptr, at: uint64, first: uint64, limit: uint64): boolean
+    if not within(at, 1ULL, first, limit) then
+        return false
+    end
+    local size = native.load64(data, native.index(at))
+
+    return size <= limit - at and within(at + 8ULL, (size + 7ULL) // 8ULL, first, limit)
+end
+
 -- Whether the typed pool of `count` entries at `pool` holds: each entry's
--- kind is one, and an id names a row of the block's tables.
-local function poolValid(data: voidptr, pool: uint64, count: uint64, csigs: uint64, types: uint64): boolean
+-- kind is one, an id names a row of the block's tables, and claims lie within
+-- [`first`, `limit`).
+local function poolValid(
+    data: voidptr,
+    pool: uint64,
+    count: uint64,
+    csigs: uint64,
+    types: uint64,
+    first: uint64,
+    limit: uint64
+): boolean
     local index: uint64 = 0ULL
     while index < count do
         local kind = native.load64(data, native.index(pool + index * POOL_ENTRY_WORDS * 8ULL))
         local value = native.load64(data, native.index(pool + (index * POOL_ENTRY_WORDS + 1ULL) * 8ULL))
         if kind == 0ULL
-            or kind > POOL_CSIG
+            or kind > POOL_CLAIMS
+            or kind == POOL_CLAIMS and (index + 1ULL ~= count or not claimsWithin(data, value, first, limit))
             or kind == POOL_CSIG and value >= csigs
             or kind == POOL_TYPE and value >= types
             or kind == POOL_FUNCTION and value > 0xffffffffULL
@@ -689,7 +713,7 @@ local function typedValid(data: voidptr, bytes: uint64, at: uint64, owners: uint
             and (
                 count > instructionbound
                 or not within(pool, count * POOL_ENTRY_WORDS, first, limit)
-                or not poolValid(data, pool, count, csigs, types)
+                or not poolValid(data, pool, count, csigs, types, first, limit)
             )
             or layout ~= 0ULL and (layout < first or layoutBytes(data, layout, limit) == 0ULL)
         then
@@ -1421,6 +1445,25 @@ export function descriptorPoolEntry(d: voidptr, owner: uint64, index: uint64): u
     end
 
     return native.load64(row, native.index(TYPED_POOL * 8ULL)) + index * POOL_ENTRY_WORDS * 8ULL
+end
+
+--- The address of the word before function `owner`'s claims in the artifact at `d`,
+--- which says how many bytes they take, or zero when it has none.
+export function descriptorClaims(d: voidptr, owner: uint64): uint64
+    local rows = descriptorTypedRows(d)
+    if rows == 0ULL then
+        return 0ULL
+    end
+    local count = native.load64(native.pointer(rows), native.index((owner * TYPED_ROW_WORDS + TYPED_POOL_COUNT) * 8ULL))
+    if count == 0ULL then
+        return 0ULL
+    end
+    local last = native.offset(d, native.index(descriptorPoolEntry(d, owner, count - 1ULL)))
+    if native.load64(last, 0) ~= POOL_CLAIMS then
+        return 0ULL
+    end
+
+    return native.address(d) + native.load64(last, 8)
 end
 
 -- The program's typed rows by function id, or zero when it carries none.

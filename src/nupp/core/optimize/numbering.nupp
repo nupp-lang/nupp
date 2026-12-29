@@ -45,7 +45,12 @@ local type Numbers = {
     memory: {[integer]: integer},
 
     --- The first value of each key: an operation and its operands' numbers.
-    first: {[string]: integer}
+    first: {[string]: integer},
+
+    --- By instruction, what no round changes: the part of its key that isn't a number,
+    --- and the operands that are values.
+    fixed: {[integer]: string},
+    operands: {[integer]: {integer}}
 }
 
 -- How many times the numbers are worked out before one that still changes is taken to
@@ -64,27 +69,50 @@ local function textOf(operand: any): string
     return type(operand):sub(1, 1) .. tostring(operand)
 end
 
-local function keyOf(g: Graph, numbers: Numbers, id: integer, memory: integer): string
+-- Reads what no round changes of instruction `id`'s key into `numbers`.
+local function describe(g: Graph, numbers: Numbers, id: integer): nil
     local name = g.operations[id]
     local operation = flat.operationNamed(name)
     local parts: {string} = {name, g.kinds[g.results[id]]}
-    local commutes = COMMUTATIVE[name] and g.argumentCounts[id] == 2
+    local operands: {integer} = {}
     for index = 1, g.argumentCounts[id] do
         local operand = flat.argument(g, id, index)
         if flat.isValueClass(flat.operandClass(operation, index)) then
-            parts[#parts + 1] = "%" .. tostring(numbers.values[operand as integer])
+            operands[#operands + 1] = operand as integer
         else
             parts[#parts + 1] = textOf(operand)
         end
     end
-    if commutes and parts[4] < parts[3] then
-        parts[3], parts[4] = parts[4], parts[3]
-    end
     if effectOf(g, id) == "read" then
-        parts[#parts + 1] = "@" .. tostring(memory)
+        parts[#parts + 1] = "@"
+    end
+    numbers.fixed[id], numbers.operands[id] = table.concat(parts, " "), operands
+end
+
+-- The key of instruction `id`, where memory has number `memory`. Which operands are
+-- values depends only on the operation, so their numbers may follow the rest.
+local function keyOf(g: Graph, numbers: Numbers, id: integer, memory: integer): string
+    if numbers.fixed[id] == nil then
+        describe(g, numbers, id)
+    end
+    local key = numbers.fixed[id] as string
+    local operands = numbers.operands[id] as {integer}
+    if #operands == 2 and COMMUTATIVE[g.operations[id]] then
+        local left, right = tostring(numbers.values[operands[1]]), tostring(numbers.values[operands[2]])
+        if right < left then
+            left, right = right, left
+        end
+
+        return key .. " " .. left .. " " .. right
+    end
+    if key:sub(-1) == "@" then
+        key = key .. tostring(memory)
+    end
+    for _, operand in ipairs(operands) do
+        key = key .. " " .. tostring(numbers.values[operand])
     end
 
-    return table.concat(parts, " ")
+    return key
 end
 
 -- The number parameter `index` of block `at` takes from what its edges carry,
@@ -148,7 +176,7 @@ end
 -- `ROUNDS` a value whose number changes keeps its own, and so does memory where a block
 -- is entered, so this ends. That can only miss that two are equal.
 local function numbered(g: Graph, flow: Flow): Numbers
-    local numbers: Numbers = {values = {}, memory = {}, first = {}}
+    local numbers: Numbers = {values = {}, memory = {}, first = {}, fixed = {}, operands = {}}
     local own: {[integer]: boolean}, ownMemory: {[integer]: boolean} = {}, {}
     local round: integer = 0
     for id = 1, g.parameterCount do

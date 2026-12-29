@@ -1,0 +1,558 @@
+-- What a function's results are and which fields it replaces, as its callers and
+-- importers read it (nupp.compiler.ownershipeffects).
+local M = {}
+
+local loader: any = require
+local testAssert = loader("assert")
+local functionfacts = loader("tests.helpers.functionfacts")
+local ownershipeffects = loader("nupp.compiler.ownershipeffects")
+local checked, positions = functionfacts.checked, functionfacts.positions
+local HERE: string = loader("tests.helpers.paths").tests
+
+local PRELUDE = [[
+local record Cell
+    n: integer
+    inside: Cell?
+    after: Cell?
+end
+local kept: {[integer]: Cell} = {}
+]]
+
+-- Spells one function's facts, such as `new 1 other 2 same 1=2 part 1=1.inside
+-- writes 1.after puts 2>1.after`: result 1 may be new, result 2 anything, result 1 may
+-- be parameter 2 or the field `inside` of parameter 1, whose field `after` may be
+-- replaced, by parameter 2.
+local function spell(owns: any): string
+    if owns.top then
+        return "unknown"
+    end
+    local out: {string} = {}
+
+    local function fields(what: string, all: {[integer]: {[string]: boolean}}?): nil
+        for index = 1, 30 do
+            local names: {string} = {}
+            for name in pairs(all and all[index] or {}) do
+                names[#names + 1] = name
+            end
+            table.sort(names)
+            if #names > 0 then
+                out[#out + 1] = what .. index .. "." .. table.concat(names, ",")
+            end
+        end
+    end
+
+    if owns.made ~= 0 then
+        out[#out + 1] = "new " .. positions(owns.made)
+    end
+    if owns.other ~= 0 then
+        out[#out + 1] = "other " .. positions(owns.other)
+    end
+    for slot = 1, 4 do
+        if (owns.same[slot] or 0) ~= 0 then
+            out[#out + 1] = "same " .. slot .. "=" .. positions(owns.same[slot])
+        end
+        fields("part " .. slot .. "=", owns.parts[slot])
+    end
+    fields("writes ", owns.writes)
+    for index = 1, 30 do
+        fields("puts " .. index .. ">", owns.puts[index])
+    end
+
+    return table.concat(out, " ")
+end
+
+-- Checks `source` and compares each function of `expected` with its facts.
+local function expect(source: string, expected: {[string]: string}): nil
+    local module = checked("owns", PRELUDE .. source)
+    local found: {[string]: string} = {}
+    for _, info in ipairs(module.result.analysis.functions) do
+        local name = info.definition and info.definition.name
+        if name and expected[name] then
+            found[name] = spell(info.summary.owns)
+        end
+    end
+    for name, facts in pairs(expected) do
+        testAssert.eq(found[name], facts, name)
+    end
+end
+
+function M.aResultIsNewAParameterOrAFieldOfOne(): nil
+    expect(
+        [[
+local function count(items: {Cell}): integer
+    return #items
+end
+local function fresh(value: Cell): Cell
+    return Cell(n = value.n)
+end
+local function same(value: Cell): Cell
+    return value
+end
+local function part(value: Cell): Cell?
+    return value.inside
+end
+local function either(value: Cell, first: boolean): Cell?
+    local found = value.inside
+    if not first then
+        found = value.after
+    end
+    return found
+end
+local function deep(value: Cell): Cell?
+    return value.inside?.after
+end
+local function wrap(value: Cell): Cell
+    local made = Cell(n = 1)
+    made.inside = value
+    return made
+end
+local function orNew(value: Cell): Cell
+    return value.inside or Cell(n = 1)
+end
+local function give(): Cell?
+    return kept[1]
+end
+local function pair(value: Cell): (Cell, Cell)
+    return Cell(n = 1), value
+end
+]],
+        {
+            count = "",
+            fresh = "new 1",
+            same = "same 1=1",
+            part = "part 1=1.inside",
+            either = "part 1=1.after,inside",
+            deep = "part 1=1.*",
+            wrap = "new 1",
+            orNew = "new 1 part 1=1.inside",
+            give = "other 1",
+            pair = "new 1 same 2=1"
+        }
+    )
+end
+
+function M.aConstructorsResultIsNewUnlessItLetsSelfOut(): nil
+    expect(
+        [[
+local record Plain
+    n: integer
+    cell: Cell?
+    constructor(self, n: integer, cell: Cell?)
+        self.n = n
+        self.cell = cell
+    end
+end
+local record Listed
+    n: integer
+    constructor(self, all: {Listed})
+        self.n = 1
+        all[#all + 1] = self
+    end
+end
+local everything: {any} = {}
+local record Global
+    n: integer
+    constructor(self)
+        self.n = 1
+        everything[1] = self
+    end
+end
+local record Marks
+    n: integer
+    constructor(self, cell: Cell, other: Cell)
+        self.n = 1
+        cell.after = other
+    end
+end
+local record Two
+    text: string
+    constructor(self, text: string)
+        self.text = text
+    end
+    constructor(self, code: integer)
+        self.text = tostring(code)
+        everything[1] = self
+    end
+end
+local function plain(cell: Cell): Plain
+    return Plain(1, cell)
+end
+local function read(cell: Cell): Cell?
+    return Plain(1, cell).cell
+end
+local function given(): Cell
+    local cell = Cell(n = 1)
+    local around = Plain(1, cell)
+    return cell
+end
+local function listed(all: {Listed}): Listed
+    return Listed(all)
+end
+local function published(): Global
+    return Global()
+end
+local function marks(first: Cell, second: Cell): Marks
+    return Marks(first, second)
+end
+local function quiet(): Two
+    return Two("a")
+end
+local function loud(): Two
+    return Two(1)
+end
+]],
+        {
+            plain = "new 1",
+            read = "other 1",
+            given = "other 1",
+            listed = "other 1 writes 1.*",
+            published = "other 1",
+            marks = "new 1 writes 1.after puts 2>1.after",
+            quiet = "new 1",
+            loud = "other 1"
+        }
+    )
+end
+
+function M.somethingElseThatHoldsAResultMakesItNotNew(): nil
+    expect(
+        [[
+local function keep(): Cell
+    local made = Cell(n = 1)
+    kept[1] = made
+    return made
+end
+local function twice(): (Cell, Cell)
+    local made = Cell(n = 1)
+    return made, made
+end
+local function fill(owner: Cell): Cell
+    local made = Cell(n = 1)
+    owner.inside = made
+    return made
+end
+local function linked(): Cell
+    local made = Cell(n = 1)
+    local other = Cell(n = 2)
+    other.inside = made
+    return made
+end
+local function watched(): (Cell, function(): integer)
+    local made = Cell(n = 1)
+    return made, function(): integer
+        return made.n
+    end
+end
+local function renamed(): Cell
+    local made = Cell(n = 1)
+    local other = made
+    kept[1] = other
+    return made
+end
+local function last(count: integer): Cell?
+    local made: Cell? = nil
+    for n = 1, count do
+        made = Cell(n = n)
+    end
+    return made
+end
+]],
+        {
+            keep = "other 1",
+            twice = "other 1,2",
+            fill = "other 1 writes 1.inside",
+            linked = "other 1",
+            watched = "new 2 other 1",
+            renamed = "other 1",
+            last = "new 1"
+        }
+    )
+end
+
+function M.aStoreNamesTheFieldItReplaces(): nil
+    expect(
+        [[
+local record Session
+    requests: {Cell}
+    current: Cell?
+
+    function run(self, requests: {Cell}): nil
+        self.requests = requests
+    end
+
+    function clear(self): nil
+        self.current = nil
+        self.requests = {}
+    end
+end
+local function again(session: Session, requests: {Cell}): nil
+    session:clear()
+    session:run(requests)
+end
+local function through(owner: Cell, child: Cell): nil
+    local target = owner.inside
+    if target then
+        target.inside = child
+    end
+end
+local function named(items: {[string]: Cell}, value: Cell): nil
+    items["first"] = value
+end
+local function keyed(items: {[string]: Cell}, key: string, value: Cell): nil
+    items["first"] = value
+    items[key] = value
+end
+local function open(owner: Cell, callback: any): nil
+    callback(owner)
+end
+]],
+        {
+            run = "writes 1.requests puts 2>1.requests",
+            clear = "writes 1.current,requests",
+            again = "writes 1.current,requests puts 2>1.requests",
+            through = "writes 1.* puts 2>1.*",
+            named = "writes 1.first puts 2>1.first",
+            keyed = "writes 1.* puts 3>1.*",
+            open = "writes 1.*"
+        }
+    )
+end
+
+function M.callsPassTheirResultsOn(): nil
+    expect(
+        [[
+local function make(n: integer): Cell
+    return Cell(n = n)
+end
+local function forward(n: integer): Cell
+    local made = make(n)
+    made.after = make(n + 1)
+    return made
+end
+local function part(value: Cell): Cell?
+    return value.inside
+end
+local function partOf(value: Cell): Cell?
+    return part(value)
+end
+local function partOfPart(value: Cell): Cell?
+    local inside = part(value)
+    return inside and part(inside)
+end
+local function partOfNew(): Cell?
+    return part(make(1))
+end
+local function same<T>(value: T): T
+    return value
+end
+local function throughGeneric(value: Cell): Cell
+    return same(value)
+end
+local function newThroughGeneric(): Cell
+    return same(make(1))
+end
+local function chain(left: integer): Cell
+    local made = make(left)
+    if left > 0 then
+        made.inside = chain(left - 1)
+    end
+    return made
+end
+local function down(value: Cell, left: integer): Cell?
+    if left == 0 then
+        return value.after
+    end
+    return down(value, left - 1)
+end
+local function find(value: Cell, left: integer): Cell
+    local inside = value.inside
+    if left == 0 or not inside then
+        return value
+    end
+    return find(inside, left - 1)
+end
+]],
+        {
+            forward = "new 1",
+            partOf = "part 1=1.inside",
+            partOfPart = "part 1=1.*",
+            partOfNew = "other 1",
+            throughGeneric = "same 1=1",
+            newThroughGeneric = "new 1",
+            chain = "new 1",
+            down = "part 1=1.after",
+            find = "same 1=1 part 1=1.*"
+        }
+    )
+end
+
+function M.aCallbackMayKeepWhatItIsHanded(): nil
+    expect(
+        [[
+local function visit(value: Cell, callback: function(value: Cell): nil): Cell
+    callback(value)
+    return value
+end
+local function reads(): Cell
+    local made = Cell(n = 1)
+    visit(made, function(value: Cell): nil
+        value.n = 2
+    end)
+    return made
+end
+local function keeps(): Cell
+    local made = Cell(n = 1)
+    visit(made, function(value: Cell): nil
+        kept[1] = value
+    end)
+    return made
+end
+local function unseen(callback: function(value: Cell): nil): Cell
+    local made = Cell(n = 1)
+    visit(made, callback)
+    return made
+end
+]],
+        {reads = "new 1", keeps = "other 1", unseen = "other 1"}
+    )
+end
+
+function M.anInterfaceMethodGivesNoProof(): nil
+    expect(
+        [[
+local interface Source
+    next: function(borrows self: Source): Cell
+    look: function(borrows self: Source, borrows value: Cell): integer
+    take: function(borrows self: Source, value: Cell): nil
+end
+local function pull(source: Source): Cell
+    local made = source:next()
+    return made
+end
+local function look(source: Source): Cell
+    local made = Cell(n = 1)
+    source:look(made)
+    return made
+end
+local function give(source: Source): Cell
+    local made = Cell(n = 1)
+    source:take(made)
+    return made
+end
+]],
+        {pull = "other 1 writes 1.*", look = "new 1 writes 1.*", give = "other 1 writes 1.*"}
+    )
+end
+
+const PROVIDER = [[
+export record Cell
+    n: integer
+    inside: Cell?
+end
+local kept: {[integer]: Cell} = {}
+export function look(value: Cell): integer
+    return value.n
+end
+export function make(): Cell
+    return Cell(n = 1)
+end
+]]
+
+const CONSUMER = [[
+local producer = require("producer")
+export function build(): producer.Cell
+    local made = producer.make()
+    producer.look(made)
+    return made
+end
+]]
+
+local function owns(module: any, name: string): any
+    return module.exports.callGuarantees[name].callableEffects.summary.owns
+end
+
+function M.factsCrossAnImport(): nil
+    local interfaceimage = loader("nupp.compiler.project.interfaceimage")
+    local producer = checked("producer", PROVIDER)
+    local image = assert(interfaceimage.encode({producer = producer}, {projectPaths = {"/project/producer.nupp"}}))
+    local restored = assert(interfaceimage.decode(image)).producer
+    testAssert.eq(spell(owns(restored, "make")), "new 1")
+    local worker = loader("nupp.compiler.project.incremental").new(HERE .. "/..", {cache = false, memoryOnly = true})
+    worker.importModules({producer = restored})
+    local path = HERE .. "/fixtures/ownsconsumer.nupp"
+    worker.openDocument(path, CONSUMER)
+    testAssert.eq(spell(owns(worker.checkFile(path), "build")), "new 1")
+end
+
+-- Only the body of the imported function changes, from reading its argument to keeping
+-- it, and then to reading it in another way.
+function M.aChangedBodyReachesItsCallers(): nil
+    local scratchdir = loader("tests.helpers.scratchdir")
+    local dir: string = scratchdir.holding({["producer.nupp"] = PROVIDER, ["consumer.nupp"] = CONSUMER})
+    local provider, path = dir .. "/producer.nupp", dir .. "/consumer.nupp"
+    local worker = loader("nupp.compiler.project.incremental").new(dir, {cache = false})
+
+    local function edited(body: string): any
+        worker.changeDocument(provider, (PROVIDER:gsub("return value.n\n", body)))
+
+        return worker.checkFile(path)
+    end
+
+    local ok, problem = pcall(function(): nil
+        -- An edit that opens the file, or moves what follows to another line, checks
+        -- its callers again whatever the facts are.
+        worker.openDocument(provider, PROVIDER)
+        local before = worker.checkFile(path)
+        testAssert.eq(spell(owns(before, "build")), "new 1")
+        testAssert(edited("local n = value.n return n\n") == before, "the same facts check no caller again")
+        testAssert.eq(spell(owns(edited("kept[1] = value\n    return value.n\n"), "build")), "other 1", "kept now")
+        testAssert.eq(spell(owns(edited("return value.n\n"), "build")), "new 1", "and no longer")
+    end)
+    scratchdir.remove(dir)
+    assert(ok, problem)
+end
+
+function M.aReplacementMayPromiseMoreAndNoLess(): nil
+    const source = [[
+local function fresh(value: Cell): Cell
+    return Cell(n = value.n)
+end
+local function part(value: Cell): Cell?
+    return value.inside
+end
+local function parts(value: Cell): Cell?
+    return value.inside or value.after
+end
+local function writes(value: Cell): nil
+    value.inside = nil
+end
+local function nothing(value: Cell): nil
+end
+local function anyField(value: Cell, name: any): nil
+    local open: any = value
+    open[name] = nil
+end
+]]
+    const facts: {[string]: any} = {}
+    for _, info in ipairs(checked("owns", PRELUDE .. source).result.analysis.functions) do
+        const name = info.definition and info.definition.name
+        if name then
+            facts[name] = info.summary.owns
+        end
+    end
+
+    local function allows(before: string, after: string): boolean
+        return ownershipeffects.preserves(facts[before], facts[after])
+    end
+
+    testAssert(allows("parts", "part"), "one of the fields")
+    testAssert(not allows("part", "parts"), "another field")
+    testAssert(not allows("fresh", "part"), "a field for a new value")
+    testAssert(allows("writes", "nothing"), "no write")
+    testAssert(not allows("nothing", "writes"), "a write")
+    testAssert(allows("anyField", "writes"), "one field for any")
+    testAssert(ownershipeffects.preserves(ownershipeffects.conservative(), facts.fresh), "nothing was known")
+    testAssert(not ownershipeffects.preserves(facts.fresh, ownershipeffects.conservative()), "nothing is known now")
+end
+
+return M

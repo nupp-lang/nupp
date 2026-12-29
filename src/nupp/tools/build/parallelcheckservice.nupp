@@ -1254,6 +1254,10 @@ export function main(): integer
         answer.schema = 1
         answer.requestId = request.requestId
         answer.compiler = failure == "compiler" and "another" or fingerprint.runningCompiler()
+        -- A lane that describes core modules closes its checker session.
+        if answer.ok and workerContext ~= nil and workerContext.session ~= nil then
+            answer.typeFunctions = envMod.takeTypeFunctions(workerContext.session.inc.env)
+        end
 
         return encoded(answer)
     end

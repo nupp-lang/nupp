@@ -6,6 +6,11 @@ local owners = schema.limits().owners
 -- The most values a closure captures: its count is one byte of NewClosure,
 -- and Lua 5.5 allows a function as many upvalues.
 export const CLOSURE_CAPTURES = 255
+
+--- The capture `GetUpval` names for the closure its frame runs, past every capture one
+--- has. A recursive local function reads itself so, and no cell holds it.
+export const OWN_CLOSURE = 65535
+
 export const FRAME_ARRAY_LIMIT = 16
 -- The most elements an array on a task data stack holds: its length and
 -- positions are one byte of DataNew, DataPut and DataGet.

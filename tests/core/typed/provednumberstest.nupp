@@ -7,6 +7,7 @@ local loader: any = require
 local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
 local coretyping: any = loader("nupp.compiler.vm.coretyping")
 local provednumbers: any = loader("nupp.compiler.vm.provednumbers")
+local plainnumbers = require("tests.core.typed.plainnumbers")
 
 local M = {}
 
@@ -302,6 +303,186 @@ function M.aValueInQuestionStaysTaggedWhereAnOrMeets(): nil
     test.eq(classes[11], "i")
     test.eq(classes[19], "i")
     test.eq(classes[21], "i")
+end
+
+const KINDS = {
+    {kind = "str", value = "integer"},
+    {kind = "str", value = "number"},
+    {kind = "int64", value = "\1\0\0\0\0\0\0\0"},
+    {kind = "str", value = "float"},
+    {kind = "str", value = "nil"},
+    {kind = "str", value = "boolean"},
+    {kind = "nil"},
+    {kind = "false"},
+    {kind = "true"}
+}
+
+-- Numbers below a bound, the same ones for the same seed.
+local function random(seed: integer): function(integer): integer
+    local state = seed * 7919 + 1
+
+    return function(below: integer): integer
+        state = (state * 1103515245 + 12345) % 2147483648
+
+        return state // 65536 % below
+    end
+end
+
+-- A graph drawn from `seed`, and by value whether its checked kind is a number's that
+-- leaves out nil. Its tests, copies and branches ask about the same few values, and its
+-- edges go anywhere and pass any value. A copy or a `Not` reads only a value numbered
+-- before its own, so none goes round in a circle.
+local function drawn(seed: integer): (any, {[integer]: boolean})
+    local pick = random(seed)
+    local count = 1 + pick(8)
+    local parameters = pick(4)
+    local top = parameters
+    local blocks: {any} = {}
+
+    local function fresh(): integer
+        top += 1
+
+        return top
+    end
+
+    for index = 1, count do
+        local params: {integer} = {}
+        for at = 1, index == 1 and parameters or pick(4) do
+            params[at] = index == 1 and at or fresh()
+        end
+        local operations: {{any}} = {}
+
+        local function put(op: string, ...: any): integer
+            local dst = fresh()
+            operations[#operations + 1] = {op, dst, ...}
+
+            return dst
+        end
+
+        local function some(): integer
+            return 1 + pick(math.max(top, 1))
+        end
+
+        for _ = 1, pick(6) do
+            local kind = pick(11)
+            local value = some()
+            if kind == 0 then
+                put("K", pick(#KINDS))
+            elseif kind == 1 then
+                put("Nil")
+            elseif kind == 2 and top > 0 then
+                put("Move", value)
+            elseif kind == 3 and top > 0 then
+                put("Not", value)
+            elseif kind == 4 then
+                put("Add", value, some())
+            elseif kind == 5 then
+                put("GetIdx", value, some())
+            elseif kind == 6 then
+                put("SetIdx", value, some(), some())
+            elseif kind == 7 then
+                put("Eq", value, pick(2) == 0 and put("Nil") or some())
+            elseif top > 0 then
+                local asked = put("LibCall", corelibrary.id(pick(3) == 0 and "TYPE" or "MATH_TYPE"), value)
+                put("Eq", asked, put("K", pick(6)))
+            end
+        end
+        -- Many blocks end by asking what kind of number a value is.
+        if top > 0 and pick(3) ~= 0 then
+            local asked = put("LibCall", corelibrary.id("MATH_TYPE"), some())
+            put("Eq", asked, put("K", pick(2) * FLOAT))
+        end
+        blocks[index] = block(index, params, operations, nil)
+    end
+    for index, each in ipairs(blocks) do
+        local kind = pick(8)
+        local calls = kind == 1
+
+        local function edge(): any
+            local target = calls and index % count + 1 or 1 + pick(count)
+            local args: {integer} = {}
+            for at = 1, #blocks[target].params - (calls and 1 or 0) do
+                args[at] = 1 + pick(top)
+            end
+
+            return {target = target, args = args}
+        end
+
+        if kind == 0 or top == 0 or calls and #blocks[index % count + 1].params == 0 then
+            each.term = RETURNS
+        elseif calls then
+            each.term = {kind = "invoke", result = 1, lands = pick(2) == 0, edges = {edge()}}
+        elseif kind == 2 then
+            each.term = {kind = "jump", edges = {edge()}}
+        else
+            -- Mostly what the block itself worked out last.
+            local last = each.dst[#each.dst]
+            each.term = {
+                kind = "branch",
+                value = last ~= nil and pick(4) ~= 0 and last or 1 + pick(top),
+                edges = {edge(), edge()}
+            }
+        end
+    end
+    local numbers: {[integer]: boolean} = {}
+    for value = 1, top do
+        local kind = pick(3)
+        if kind ~= 0 then
+            numbers[value] = kind == 1
+        end
+    end
+
+    return {nparams = parameters, constants = KINDS, blocks = blocks}, numbers
+end
+
+-- What `found` and `expected` map differently, or nil.
+local function difference(found: {[integer]: any}, expected: {[integer]: any}): string?
+    for _, each in ipairs({found, expected}) do
+        for key in pairs(each) do
+            if found[key] ~= expected[key] then
+                return ("%d is %s, not %s"):format(key, tostring(found[key]), tostring(expected[key]))
+            end
+        end
+    end
+
+    return nil
+end
+
+function M.randomGraphsAnswerWhatFollowingEveryFactDoes(): nil
+    local proving, missing, clear = 0, 0, 0
+    for seed = 1, 3000 do
+        local g, numbers = drawn(seed)
+        local proved = provednumbers.of(g)
+        local expected = plainnumbers.of(g)
+        for index in ipairs(g.blocks) do
+            test.eq(proved[index] ~= nil, expected[index] ~= nil, ("seed %d, block %d is reached"):format(seed, index))
+            local differs = difference(proved[index] or {}, expected[index] or {})
+            test.eq(differs, nil, ("seed %d, what block %d knows"):format(seed, index))
+            proving += next(expected[index] or {}) ~= nil and 1 or 0
+        end
+        local known = {
+            numbers = numbers,
+            computes = coretyping.computesFrom,
+            makes = coretyping.makesNumber,
+            lands = function(term: any): boolean
+                return term.lands == true
+            end
+        }
+        local missed = plainnumbers.missed(g, expected, known)
+        test.eq(
+            difference(provednumbers.missed(g, proved, known), missed),
+            nil,
+            ("seed %d, the values in doubt"):format(seed)
+        )
+        for value in pairs(numbers) do
+            missing += missed[value] and 1 or 0
+            clear += missed[value] and 0 or 1
+        end
+    end
+    -- Graphs that prove nothing, or leave everything in doubt, would compare little.
+    test.eq(proving > 300, true, ("%d blocks prove a number"):format(proving))
+    test.eq(missing > 3000, true, ("%d numbers in doubt"):format(missing))
+    test.eq(clear > 3000, true, ("%d numbers in no doubt"):format(clear))
 end
 
 return M

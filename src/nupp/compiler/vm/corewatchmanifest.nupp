@@ -5,6 +5,7 @@ const codec = require("nupp.compiler.project.plaincodec")
 const cst = require("nupp.compiler.syntax.cst")
 const hash = require("nupp.compiler.hash")
 const escapeeffects = require("nupp.compiler.escapeeffects")
+const storeeffects = require("nupp.compiler.storeeffects")
 const types = require("nupp.compiler.types")
 
 -- Function operands name definitions before hashing. Locations and numeric
@@ -54,29 +55,46 @@ local function bindingKeys(catalog: any, keys: {string}): {string}
     return result
 end
 
+local function masksOf(masks: {[integer]: integer}): {[integer]: integer}
+    local out: {[integer]: integer} = {}
+    for index, mask in pairs(masks) do
+        out[index] = mask
+    end
+
+    return out
+end
+
 -- The running generation must own its facts. The checker may replace or
 -- update its tables on the next check. The watched graph keeps the existing
 -- conservative collection, exception and suspension rules at calls.
 local function escapeProof(summary: any): any
-    local facts = escapeeffects.of(summary)
-    if facts.top then
+    local facts, stores = escapeeffects.of(summary), storeeffects.of(summary)
+    if facts.top and stores.top then
         return nil
     end
-    local returns: {[integer]: integer} = {}
-    for index, mask in pairs(facts.returns) do
-        returns[index] = mask
-    end
-    local snapshot = {
-        escape = {
+    local snapshot: any = {}
+    if not facts.top then
+        snapshot.escape = {
             top = false,
             retains = facts.retains,
             exposes = facts.exposes,
             mutates = facts.mutates,
-            returns = returns,
+            returns = masksOf(facts.returns),
             reenters = facts.reenters,
             retainedResults = facts.retainedResults,
         }
-    }
+    end
+    if not stores.top then
+        snapshot.stores = {
+            top = false,
+            into = masksOf(stores.into),
+            escapes = stores.escapes,
+            receives = stores.receives,
+            held = stores.held,
+            returns = masksOf(stores.returns),
+            elsewhere = stores.elsewhere,
+        }
+    end
 
     return {identity = hash.digest(codec.encode(snapshot, true)), summary = snapshot}
 end

@@ -50,6 +50,26 @@ payloads. Drops must survive deep chains without recursive stack overflow.
 Track outstanding release work in bytes as well as items. Enforce a bound
 under a producer faster than the consumer. Shutdown drains all queues.
 
+The count takes the place of the collection number in an object's header, so
+a heap either collects or counts, never both. Constants of the image carry a
+count that never changes. A replacing store puts the new value in place
+before it releases the old one. Freeing takes a given number of steps, each
+one field or one object, and can stop inside a large object.
+`nupp.runtime.vm.claims` holds this part. It can't yet release a suspended
+thread, whose frames need unwinding.
+
+A weak side of a table entry leaves a link from the object to that entry
+(`nupp.runtime.vm.weaklinks`). The object's last release clears its entries
+before it returns. Strings and boxed integers count as values, so a weak
+side claims them. What a cleared entry owned waits with the other releases,
+so an object held only by a dead one stays visible in a weak table until a
+drain reaches it. Drains must therefore run at fixed points with a fixed
+number of steps, or a replay sees other entries.
+
+An entry whose value leads back to its weak key never goes, as each keeps
+the other. A collection freed those. Move such a value into the key itself
+before the switch.
+
 A region can own cyclic data. Track only external obligations on its
 boundary. Do not collapse a whole workspace into a region. Between owners
 require a proof of acyclicity or a verified order at a dynamic boundary.

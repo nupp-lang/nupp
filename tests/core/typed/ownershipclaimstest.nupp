@@ -1,0 +1,314 @@
+--[[
+What a compiled function says about its claims (nupp.core.bytecode.ownershipplan): its
+words are read back as they were written and in no other form, and a function's
+instructions are held to them. Each refused case is an accepted one with one change.
+]]
+local loader: any = require
+local test = require("assert")
+local plans: any = loader("nupp.core.bytecode.ownershipplan")
+local opcodes: any = loader("nupp.core.bytecode.opcodes")
+
+local M = {}
+
+local type Claims = {
+    slots: integer,
+    taken: {boolean},
+    results: {integer},
+    frees: boolean,
+    runs: {{
+        pc: integer,
+        slots: {integer}
+    }}
+}
+
+const CLAIM = 0
+const NONE = 1
+
+local BY_NAME: {[string]: any}, BY_NUMBER: {[integer]: any} = {}, {}
+for _, opcode in ipairs(opcodes.LIST) do
+    if not opcode.extended then
+        BY_NAME[opcode.name], BY_NUMBER[opcode.number] = opcode, opcode
+    end
+end
+
+-- One instruction: its opcode, bytes 1 to 3, the signed word and the wide one.
+local function code(name: string, a: integer?, b: integer?, c: integer?, d: integer?, w: integer?): string
+    local function word(value: integer, count: integer): string
+        local out: {string} = {}
+        for at = 1, count do
+            out[at] = string.char(value & 255)
+            value = value >> 8
+        end
+
+        return table.concat(out)
+    end
+
+    return string.char(BY_NAME[name].number, a or 0, b or 0, c or 0) .. word(d or 0, 4) .. word(w or 0, 8)
+end
+
+local function claims(more: {[string]: any}): Claims
+    return {
+        slots = more.slots or 8,
+        taken = more.taken or {},
+        results = more.results or {},
+        frees = more.frees ~= false,
+        runs = more.runs or {}
+    }
+end
+
+-- What is wrong with a function of `code` with these claims, called as typed alone, or
+-- nil. Function 1 takes its first argument and lends its second back, and frees nothing
+-- when `quiet`.
+local function wrong(body: {string}, said: Claims, more: {[string]: any}?): string?
+    local given: {[string]: any} = more or {}
+    local called = claims({taken = {true, false}, results = {CLAIM, NONE + 2}, frees = not given.quiet})
+
+    return (plans.check(
+        {
+            code = table.concat(body),
+            entry = given.entry or 0,
+            parameters = given.parameters or 0,
+            claims = said,
+            lands = given.lands == true,
+            cells = given.cells
+        },
+        {
+            describe = function(id: integer): any
+                return BY_NUMBER[id]
+            end,
+            callee = function(id: integer): any
+                return id == 1 and called or nil
+            end
+        }
+    ))
+end
+
+local function passes(name: string, body: {string}, said: Claims, more: {[string]: any}?): nil
+    test.eq(wrong(body, said, more), nil, name)
+end
+
+local function fails(name: string, needle: string, body: {string}, said: Claims, more: {[string]: any}?): nil
+    local problem = wrong(body, said, more)
+    test(problem ~= nil and problem:find(needle, 1, true) ~= nil, name .. ": " .. tostring(problem))
+end
+
+local function sample(): Claims
+    return claims({
+        slots = 70,
+        taken = {true, false, true},
+        results = {CLAIM, NONE, NONE + 2},
+        frees = false,
+        runs = {{pc = 1, slots = {0, 69}}, {pc = 4, slots = {}}, {pc = 6, slots = {0, 69}}, {pc = 9, slots = {3}}}
+    })
+end
+
+function M.claimsAreReadAsWritten(): nil
+    local bytes = plans.encode(sample())
+    local read, problem = plans.decode(bytes, 10)
+    test.eq(problem, nil)
+    test.eq(plans.encode(read), bytes)
+    test.eq(#read.runs, 4)
+    test.eq(table.concat(read.runs[3].slots, " "), "0 69")
+    test.eq(read.frees, false)
+    test.eq(read.taken[3], true)
+    test.eq(plans.decode(plans.encode(claims({slots = 0})), 1) ~= nil, true, "a function that says nothing")
+end
+
+function M.nothingElseIsRead(): nil
+    local bytes: string = plans.encode(sample())
+
+    local function refused(needle: string, changed: string, size: integer?): nil
+        local read, problem = plans.decode(changed, size or 10)
+        test(read == nil and problem:find(needle, 1, true) ~= nil, needle .. ": " .. tostring(problem))
+    end
+
+    refused("cut short", "")
+    refused("as long as it says", bytes:sub(1, -2))
+    refused("as long as it says", bytes .. "\0")
+    refused("version 2", "\2" .. bytes:sub(2))
+    refused("out of order", bytes, 9)
+    -- Every byte matters: a change reads as other claims, spelled their own way, or not
+    -- at all.
+    for at = 1, #bytes do
+        for bit = 0, 7 do
+            local byte = bytes:byte(at) ~ (1 << bit)
+            local changed = bytes:sub(1, at - 1) .. string.char(byte) .. bytes:sub(at + 1)
+            local read = plans.decode(changed, 10)
+            test(read == nil or plans.encode(read) == changed, "a second spelling at byte " .. at)
+        end
+    end
+end
+
+function M.instructionsKeepWhatTheySay(): nil
+    -- A frame a call of anything entered goes on past RET.V, to give the claim up
+    -- itself.
+    local body = {code("BOX.I", 1, 0), code("NOT.V", 2, 1), code("RET.V", 1), code("PANIC", 1)}
+    local said = claims({results = {CLAIM}})
+    passes("a claim returned", body, said)
+    fails("said to need none", "something else", body, claims({results = {NONE}}))
+    fails("said to be a parameter's", "something else", body, claims({results = {NONE + 1}, taken = {false}}))
+    fails("said to be two", "another number", body, claims({results = {CLAIM, CLAIM}}))
+    local other = {body[1], code("BOX.I", 2, 0), body[3], body[4]}
+    fails(
+        "another one left",
+        "a claim left",
+        other,
+        claims({
+            results = {CLAIM},
+            runs = {{pc = 1, slots = {1}}, {pc = 3, slots = {2}}}
+        })
+    )
+    fails("runs off its end", "outside the function", {body[1], body[2]}, said)
+    body[2] = code("NOT.V", 1, 1)
+    fails("overwritten", "overwrites", body, said)
+end
+
+function M.failuresDropWhatTheySay(): nil
+    local body = {code("BOX.I", 1, 0), code("UNBOX.I", 0, 2), code("PANIC", 1)}
+    passes("what it holds", body, claims({runs = {{pc = 1, slots = {1}}, {pc = 2, slots = {}}}}))
+    fails("nothing", "drops other claims", body, claims({}))
+    fails("another slot", "drops other claims", body, claims({runs = {{pc = 1, slots = {2}}}}))
+    fails("what it gives up too", "drops other claims", body, claims({runs = {{pc = 1, slots = {1}}}}))
+end
+
+function M.callsKeepTheirSignature(): nil
+    -- Slot 4 is a claim it takes, slot 5 one it borrows and answers a borrow of.
+    local function body(argument: string, last: string): {string}
+        return {
+            code("BOX.I", 1, 0),
+            argument,
+            code("MOV.V", 5, 1),
+            code("CALLT", 3, 0, 0, 0, 1),
+            last,
+            code("PANIC", 4)
+        }
+    end
+
+    local boxed, after = code("BOX.I", 4, 0), code("NOT.V", 2, 5)
+    local said = claims({runs = {{pc = 1, slots = {1}}}})
+    passes("an argument taken and one lent", body(boxed, after), said)
+    fails(
+        "a taken argument dropped too",
+        "drops other claims",
+        body(boxed, after),
+        claims({
+            runs = {{pc = 1, slots = {1}}, {pc = 3, slots = {1, 4}}, {pc = 4, slots = {1}}}
+        })
+    )
+    fails("a borrow taken", "doesn't have", body(code("MOV.V", 4, 1), after), said)
+    fails("what is past its results", "may be freed", body(boxed, code("NOT.V", 2, 6)), said)
+    fails(
+        "a claim in its window",
+        "overwrites",
+        {code("BOX.I", 7, 0), code("CALLT", 3, 0, 0, 0, 1), code("PANIC", 4)},
+        claims({runs = {{pc = 1, slots = {7}}}})
+    )
+    fails("a function there isn't", "nothing says", {code("CALLT", 1, 0, 0, 0, 2), code("PANIC", 2)}, claims({}))
+    passes(
+        "one that frees nothing",
+        {code("KV", 2), code("KV", 3), code("CALLT", 1, 0, 0, 0, 1), code("PANIC", 2)},
+        claims({frees = false}),
+        {quiet = true}
+    )
+    fails(
+        "one that may",
+        "says it doesn't",
+        {code("KV", 2), code("KV", 3), code("CALLT", 1, 0, 0, 0, 1), code("PANIC", 2)},
+        claims({frees = false})
+    )
+end
+
+-- Another capture can be replaced while the function runs, the closure itself can't.
+function M.theRunningClosureIsBorrowed(): nil
+    local function body(capture: integer): {string}
+        return {code("GETUPVAL.V", 1, 0, 0, capture), code("CALL", 3, 0, 1), code("NOT.V", 2, 1), code("PANIC", 2)}
+    end
+
+    local said = claims({runs = {{pc = 3, slots = {4}}}})
+    passes("read after a call", body(65535), said)
+    fails("another one", "may be freed", body(0), said)
+    fails("returned as a claim", "doesn't have", {code("GETUPVAL.V", 1, 0, 0, 65535), code("PANIC", 1)}, claims({}))
+end
+
+-- A closure in frame storage borrows the cells there it captures and takes the rest.
+function M.closuresEndBeforeTheirCells(): nil
+    local made, celled, closed = code("BOX.I", 1, 0), code("NEWCELL.FRAME", 2, 1), code("NEWCLOSURE.FRAME", 5, 1, 1)
+    local endCell, endClosure, ending = code("SETIDX.V", 3, 3, 2), code("SETIDX.V", 3, 3, 5), code("PANIC", 4)
+    local slots = 16
+    local both = claims({slots = slots, runs = {{pc = 2, slots = {2}}, {pc = 4, slots = {}}}})
+    passes("the closure first", {made, celled, closed, endClosure, endCell, ending}, both)
+    local after = claims({slots = slots, runs = {{pc = 2, slots = {2}}, {pc = 3, slots = {5}}, {pc = 4, slots = {}}}})
+    fails("the cell first", "doesn't have", {made, celled, closed, endCell, endClosure, ending}, after)
+    fails(
+        "called after its cell",
+        "after its cleanup",
+        {made, celled, closed, endCell, code("NOT.V", 4, 5), ending},
+        after
+    )
+    -- Through a copy of the cell, too, and a copy of the closure ends with it.
+    local copied = {made, celled, code("MOV.V", 6, 2), code("NEWCLOSURE.FRAME", 5, 5, 1), code("MOV.V", 7, 5), endCell}
+    copied[7], copied[8] = code("NOT.V", 4, 7), ending
+    fails(
+        "a copy of it called after",
+        "may be freed",
+        copied,
+        claims({
+            slots = slots,
+            runs = {{pc = 3, slots = {2}}, {pc = 5, slots = {5}}}
+        })
+    )
+    local none = claims({slots = slots})
+    passes("a value it takes", {code("BOX.I", 2, 0), closed, endClosure, ending}, none)
+    fails("used after", "may be freed", {code("BOX.I", 2, 0), closed, code("NOT.V", 4, 2), ending}, none)
+    local outer = {code("GETUPVAL.V", 2, 0, 0, 1), closed, endClosure, ending}
+    passes("a cell the function captured", outer, none, {cells = 2})
+    fails("a value it captured", "doesn't have", outer, none, {cells = 1})
+end
+
+function M.parametersAreAsTheEntrySays(): nil
+    local body = {
+        code("JMP", 0, 0, 0, 1),
+        code("PANIC", 1),
+        code("LOADF.V", 2, 1, 0),
+        code("NOT.V", 3, 2),
+        code("RET.0"),
+        code("JMP")
+    }
+    body[6] = code("PANIC", 3)
+    passes("a parameter lent", body, claims({taken = {false}}), {parameters = 1})
+    fails("lent, then given up", "doesn't have", {code("PANIC", 1)}, claims({taken = {false}}), {parameters = 1})
+    -- The typed entry has the claim, and a call of anything goes in ahead of it.
+    local two = {code("ENTER"), code("KV", 1), code("PANIC", 1)}
+    passes("two entries that agree", two, claims({taken = {true}}), {parameters = 1, entry = 2})
+    two[2] = code("ENTER")
+    fails("two that don't", "other claims", two, claims({taken = {true}}), {parameters = 1, entry = 2})
+end
+
+function M.listsJumpAwayWithTheirArguments(): nil
+    -- A store that jumps away has taken nothing.
+    local function body(last: string): {string}
+        return {
+            code("NEW.GC", 1, 1, 0),
+            code("BOX.I", 2, 0),
+            code("LISTSET.V", 1, 0, 2, 2),
+            code("PANIC", 1),
+            code("RET.0"),
+            last,
+            code("PANIC", 1)
+        }
+    end
+
+    local runs = {{pc = 1, slots = {1}}, {pc = 3, slots = {}}, {pc = 5, slots = {1}}, {pc = 6, slots = {}}}
+    passes("given up both ways", body(code("SETCELL.V", 1, 2)), claims({runs = runs}))
+    fails("kept on the way out", "drops other claims", body(code("NOT.V", 3, 2)), claims({runs = runs}))
+end
+
+function M.anErrorLandsWithItsClaims(): nil
+    local body = {code("BOX.I", 1, 0), code("CALLF", 2, 0, 1), code("NOT.V", 5, 3), code("PANIC", 3)}
+    local said = claims({runs = {{pc = 1, slots = {1}}}})
+    passes("goes on after a call", body, said, {lands = true})
+    passes("and without", body, said)
+    fails("and what it dropped", "drops other claims", body, claims({}), {lands = true})
+end
+
+return M

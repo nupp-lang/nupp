@@ -30,6 +30,10 @@ accepted and a refused case to `tests/core/typed/objectadmissiontest.nupp`.
 | `open` | defines an integer slot as the start of a region around what `new` makes next |
 | `close` | reads an integer slot that holds a region's start, and frees the region objects made since that region opened |
 | `refused` | never in a loaded chunk: nothing here can show it safe |
+
+A string in frame storage (nupp.runtime.core.framedtext), which only the library calls
+that join strings make, is read by those calls and by the operands a rule's `texts`
+names, which compare, look up or measure it and keep it nowhere.
 ]]
 
 --- What one opcode may do with an object.
@@ -54,6 +58,10 @@ export record Rule
     base: integer
     class: string
     raw: boolean
+
+    --- A bit for each instruction byte that may name a slot holding a string in frame
+    --- storage.
+    texts: integer
 end
 
 --- The storage classes a rule names, by their codes from one. A `RESULT` object is
@@ -83,9 +91,10 @@ local function rule(
     | "refused",
     base: integer?,
     class: string?,
-    raw: boolean?
+    raw: boolean?,
+    texts: integer?
 ): Rule
-    return Rule(kind = kind, base = base or 0, class = class or "", raw = raw == true)
+    return Rule(kind = kind, base = base or 0, class = class or "", raw = raw == true, texts = texts or 0)
 end
 
 const RULES: {[string]: Rule} = {}
@@ -107,13 +116,16 @@ each("LISTGET.V", rule("plain"))
 each("GetCell GETCELL.V", rule("through", 2))
 each("SetCell SETCELL.V", rule("through", 1))
 each("GetUpval GETUPVAL.V", rule("capture"))
-each("Add Sub Mul Mod Lt Le Eq Destroy", rule("staged"))
+each("Add Sub Mul Mod Destroy", rule("staged"))
+each("Lt Le Eq EQ.V", rule("staged", 0, nil, nil, 1 << 2 | 1 << 3))
 each("SetIdx SETIDX.V SETKEY.V", rule("staged", 1))
-each("GetIdx GETIDX.V GETKEY.V Len", rule("staged", 2))
-each("EQ.V", rule("staged"))
+each("GetIdx GETIDX.V", rule("staged", 2, nil, nil, 1 << 3))
+each("GETKEY.V", rule("staged", 2))
+each("Len", rule("staged", 2, nil, nil, 1 << 2))
 -- These call nothing, but the instructions each may run next do.
 each("LISTSET.I64 LISTSET.F64 LISTSET.V STOREE.I64 STOREE.F64", rule("staged", 1))
-each("LISTLEN LISTGET.I64 LISTGET.F64 LOADE.I64 LOADE.F64", rule("staged", 2))
+each("LISTLEN", rule("staged", 2, nil, nil, 1 << 2))
+each("LISTGET.I64 LISTGET.F64 LOADE.I64 LOADE.F64", rule("staged", 2))
 each("CallK CallV PCall RetN RetV XPHandle CALL CALLIMPORT CALLF CALLI CALLC", rule("window", 1))
 each("NewClosure LibCall", rule("window", 2))
 -- `RET.V` and `CALLT` answer an object where the function's typed signature says

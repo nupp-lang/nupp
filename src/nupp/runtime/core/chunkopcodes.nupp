@@ -36,6 +36,8 @@ export const CALL_ARGUMENTS: uint64 = 63ULL
 export const CALL_WINDOW: uint64 = 64ULL
 export const CALL_RESULTS: uint64 = 16ULL
 export const CLOSURE_CAPTURES: uint64 = 255ULL
+-- The capture that names the closure its frame runs.
+export const OWN_CLOSURE: uint64 = 65535ULL
 
 -- What an object rule's word holds (`objects`).
 export const RULE_MASK: uint64 = 255ULL
@@ -44,6 +46,7 @@ export const RULE_CLASS_SHIFT: uint64 = 16ULL
 export const RULE_RAW: uint64 = 16777216ULL
 export const RULE_DEFINES_SHIFT: uint64 = 32ULL
 export const RULE_INTEGERS_SHIFT: uint64 = 40ULL
+export const RULE_TEXTS_SHIFT: uint64 = 48ULL
 export const RULE_STAGED: uint64 = 2ULL
 export const RULE_WINDOW: uint64 = 3ULL
 export const RULE_ARRAY: uint64 = 4ULL
@@ -93,6 +96,7 @@ export const TYPED_CALLIMPORT: uint64 = 62ULL
 export const TYPED_CALLF: uint64 = 63ULL
 export const TYPED_CALLI: uint64 = 64ULL
 export const TYPED_CALLC: uint64 = 65ULL
+export const TYPED_PANIC: uint64 = 66ULL
 export const NOT: uint64 = 86ULL
 export const LEN: uint64 = 88ULL
 export const NEW_CLOSURE: uint64 = 100ULL
@@ -258,7 +262,7 @@ export function shape(op: uint64): uint64
         return 0xF002ULL
     elseif op == TYPED_CALLC then
         return 0x60000007002ULL
-    elseif op == 66ULL then -- TYPED_PANIC
+    elseif op == TYPED_PANIC then
         return 0x6002ULL
     elseif op == 67ULL then -- TYPED_ANYCAST_I64
         return 0x27004ULL
@@ -609,11 +613,11 @@ export function objects(op: uint64): uint64
     elseif op == MUL then
         return 0x200000002ULL
     elseif op == LT then
-        return 0x200000002ULL
+        return 0xC000200000002ULL
     elseif op == LE then
-        return 0x200000002ULL
+        return 0xC000200000002ULL
     elseif op == EQ then
-        return 0x200000002ULL
+        return 0xC000200000002ULL
     elseif op == JMP then
         return 0x1ULL
     elseif op == JMP_IF then
@@ -715,7 +719,7 @@ export function objects(op: uint64): uint64
     elseif op == NEW_TABLE then
         return 0x200000001ULL
     elseif op == GET_IDX then
-        return 0x200000202ULL
+        return 0x8000200000202ULL
     elseif op == SET_IDX then
         return 0x102ULL
     elseif op == TYPED_CALL then
@@ -728,7 +732,7 @@ export function objects(op: uint64): uint64
         return 0x103ULL
     elseif op == TYPED_CALLC then
         return 0x103ULL
-    elseif op == 66ULL then -- TYPED_PANIC
+    elseif op == TYPED_PANIC then
         return 0x1ULL
     elseif op == 67ULL then -- TYPED_ANYCAST_I64
         return 0x20000000001ULL
@@ -765,7 +769,7 @@ export function objects(op: uint64): uint64
     elseif op == NOT then
         return 0x200000001ULL
     elseif op == LEN then
-        return 0x200000202ULL
+        return 0x4000200000202ULL
     elseif op == 98ULL then -- TYPED_NEW_FRAME
         return 0x20001000CULL
     elseif op == 99ULL then -- TYPED_NEW_REGION
@@ -981,11 +985,11 @@ export function objects(op: uint64): uint64
     elseif op == 204ULL then -- TYPED_SETKEY_V
         return 0x102ULL
     elseif op == 205ULL then -- TYPED_GETIDX_V
-        return 0x200000202ULL
+        return 0x8000200000202ULL
     elseif op == 206ULL then -- TYPED_SETIDX_V
         return 0x102ULL
     elseif op == 207ULL then -- TYPED_EQ_V
-        return 0x200000002ULL
+        return 0xC000200000002ULL
     elseif op == 208ULL then -- TYPED_NEWTABLE_FRAME
         return 0x200010009ULL
     elseif op == 209ULL then -- TYPED_NEWTABLE_REGION
@@ -997,7 +1001,7 @@ export function objects(op: uint64): uint64
     elseif op == 212ULL then -- TYPED_NEWCELL_FRAME
         return 0x20000000BULL
     elseif op == 213ULL then -- TYPED_LISTLEN
-        return 0x20000000202ULL
+        return 0x4020000000202ULL
     elseif op == 214ULL then -- TYPED_LISTGET_I64
         return 0x20000000202ULL
     elseif op == 215ULL then -- TYPED_LISTGET_F64

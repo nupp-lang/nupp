@@ -345,7 +345,8 @@ local function unboxed(callee: any): any
         name = callee.name,
         params = params,
         result = loweredKind(callee.result as string),
-        effect = callee.effect
+        effect = callee.effect,
+        rare = callee.rare
     }
 end
 
@@ -465,7 +466,7 @@ local function guard(l: Lowering, at: integer, id: integer, last: {[integer]: in
     for index, slot in ipairs(state.slots) do
         store(l, failed, arguments[state.bases[index]], slot * WORD, held[flat.GUARD_OPERANDS + index])
     end
-    local counted = (l.place.failures or {})[g.positions[id]]
+    local counted = not state.seldom and (l.place.failures or {})[g.positions[id]] or nil
     if counted ~= nil then
         local count = address(l, failed, counted)
         local before = load(l, failed, "uint64", count, word(l, failed, 0), WORD)

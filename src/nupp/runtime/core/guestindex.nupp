@@ -17,6 +17,7 @@ const context = require("nupp.runtime.core.context")
 const frames = require("nupp.runtime.core.frames")
 const tables = require("nupp.runtime.core.coretables")
 const framedtables = require("nupp.runtime.core.framedtables")
+const framedtext = require("nupp.runtime.core.framedtext")
 const strings = require("nupp.runtime.core.corestrings")
 const corestorage = require("nupp.runtime.core.corestorage")
 const gueststorage = require("nupp.runtime.core.gueststorage")
@@ -161,8 +162,8 @@ export function read(ctx: voidptr, frame: voidptr, pc: voidptr, subject: uint64,
         return value
     end
 
-    -- An __index function, called with the table and the key.
-    local _ = staged(frame, callee, guestmeta.metaSelf(ctx), key)
+    -- An __index function, called with the table and the key, which it may keep.
+    local _ = staged(frame, callee, guestmeta.metaSelf(ctx), framedtext.independent(ctx, key))
 
     return started(ctx, frame, pc, 2ULL, into, 0ULL)
 end

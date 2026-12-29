@@ -27,7 +27,8 @@ leave out (nupp.compiler.analysis): every mention of the binding is the
 object of a field access, or an argument to a call that neither keeps nor
 returns that parameter nor puts it in something it builds. The store facts
 (nupp.compiler.storeeffects) say so. They leave strings out, so a string passed to
-a call is collected. An array, map, set or table is held to less: only its own
+a call is collected, as one is that anything but a join, a comparison, a length or a
+read from a table by that key uses (`looks`). An array, map, set or table is held to less: only its own
 function may use it, by index, length or loop (`moves`). A closure is held to its own
 function calling it, or a library function that calls it and keeps it nowhere
 (`called`). A value no local binds stays when the operation that reads it
@@ -66,10 +67,12 @@ export record Site
     definition: any?
 end
 
---- A class a site did not take, and why.
+--- A class a site did not take, and why. `at` is the use that refused it, where one
+--- did.
 export record Refusal
     class: string
     reason: string
+    at: any?
 end
 
 --- The class a site takes, the opcode that allocates there (nil for an
@@ -133,7 +136,9 @@ local function borrows(queries: Queries, call: any, index: integer): string?
     local known = queries.callee(call)
     local places = storeeffects.ofCall(call, known)
     local position = index + (call.kind == "methodCall" and 1 or 0)
-    if places.top or position < 1 or position > storeeffects.MAX_PARAMS then
+    -- The lowering calls a constructor as the value its class holds, which takes a
+    -- collected argument whatever its body does.
+    if call.constructorEntry or places.top or position < 1 or position > storeeffects.MAX_PARAMS then
         return "nothing says where the callee puts it"
     end
     local names = known and known.paramNames or {}
@@ -163,6 +168,39 @@ local function restores(node: any): string?
     return node.restored and "its type has a restore policy" or nil
 end
 
+-- Operators that compare their operands.
+const COMPARING: {
+    [string]: boolean
+} = {["=="] = true, ["~="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
+
+-- Whether the operation around the joined string `value` only reads its bytes, which
+-- may then be in frame storage (nupp.compiler.vm.framestrings).
+local function looks(parents: {[any]: any}, value: any): boolean
+    local parent = parents[value]
+    local use = parent.kind
+    if parent.effectUnknownOperation then
+        return false
+    elseif use == "binop" then
+        local operator = parent.op and parent.op.kind
+        if operator == ".." then
+            return parent.plainConcat == true
+        end
+
+        return COMPARING[operator] == true and parent.lhs.kind ~= "nilExpr" and parent.rhs.kind ~= "nilExpr"
+    elseif use == "unop" then
+        return parent.op ~= nil and parent.op.kind == "#"
+    elseif use == "istring" then
+        return true
+    elseif (use == "bracketIndex" or use == "safeBracket") and parent.obj ~= value then
+        local around = parents[parent]
+
+        return around == nil
+            or around.target ~= parent and (around.kind ~= "assignStmt" or positionIn(around.targets, parent) == 0)
+    end
+
+    return false
+end
+
 -- Library functions that read an argument and answer with a value of its own.
 const READERS: {[string]: boolean} = {type = true, rawlen = true, rawequal = true, tonumber = true}
 
@@ -180,18 +218,14 @@ const COPYING: {
     ["not"] = true
 }
 
--- Whether the operation `parent` only reads its operand `value`, which is a `kind`.
-local function reads(parents: {[any]: any}, value: any, kind: string): boolean
+-- Whether the operation around `value` only reads it.
+local function reads(parents: {[any]: any}, value: any): boolean
     local parent = parents[value]
     local operation = parent.kind
     if parent.effectUnknownOperation then
         return false
     elseif operation == "binop" or operation == "unop" then
-        local operator = parent.op and parent.op.kind
-
-        return COPYING[operator] == true or operator == ".." and kind == "string" and parent.plainConcat ~= false
-    elseif operation == "istring" or operation == "compoundAssign" then
-        return kind == "string" and parent.target ~= value
+        return COPYING[parent.op and parent.op.kind] == true
     elseif operation == "args" then
         local call = parents[parent]
         local library = call.resolvedGlobal or ""
@@ -220,7 +254,7 @@ local function moves(parents: {[any]: any}, value: any): string?
     if use == "args" then
         local call = parents[parent]
         local library = call.resolvedGlobal
-        if library == "type" or reads(parents, value, "table") and (library == "ipairs" or library == "pairs") then
+        if library == "type" or reads(parents, value) and (library == "ipairs" or library == "pairs") then
             return nil
         end
         return "it is a collection passed to a call"
@@ -309,7 +343,9 @@ end
 local function kept(queries: Queries, parents: {[any]: any}, value: any, kind: string, returning: boolean): string?
     local parent = parents[value]
     local use = parent.kind
-    if INDEX[use] and parent.obj == value or reads(parents, value, kind) then
+    if kind == "string" and looks(parents, value)
+        or kind ~= "string" and (INDEX[use] and parent.obj == value or reads(parents, value))
+    then
         return nil
     elseif use == "paren" then
         return kept(queries, parents, parent, kind, returning)
@@ -485,28 +521,29 @@ export const RULES: {[string]: Unboxing} = {
 }
 
 -- The class a value takes. `never` says why it needs no storage, `needs` why it
--- does, `stays` why it leaves its body, given whether a return is allowed.
-local function place(t: any, never: string?, needs: string, stays: function(returning: boolean): string?): Proof
+-- does, `stays` why it leaves its body and by which use, given whether a return is
+-- allowed.
+local function place(t: any, never: string?, needs: string, stays: function(returning: boolean): (string?, any)): Proof
     local refused: {Refusal} = {}
 
-    local function refuse(class: string, reason: string): nil
-        refused[#refused + 1] = Refusal(class = class, reason = reason)
+    local function refuse(class: string, reason: string, at: any?): nil
+        refused[#refused + 1] = Refusal(class = class, reason = reason, at = at)
     end
 
     if never ~= nil then
         return Proof(class = "unboxed", opcode = nil, reason = never, refused = refused)
     end
     refuse("unboxed", needs)
-    local leaves = stays(false)
+    local leaves, at = stays(false)
     if leaves == nil then
         return Proof(class = "frame", opcode = OPCODES.frame, reason = "it stays in its body", refused = refused)
     end
-    refuse("frame", leaves)
+    refuse("frame", leaves, at)
     refuse("region", "no region scope is named around it")
     if not affine(t) then
         refuse("owned", "it is not affine")
     else
-        local returned = stays(true)
+        local returned, use = stays(true)
         if returned == nil then
             return Proof(
                 class = "owned",
@@ -515,7 +552,7 @@ local function place(t: any, never: string?, needs: string, stays: function(retu
                 refused = refused
             )
         end
-        refuse("owned", returned)
+        refuse("owned", returned, use)
     end
     refuse("shared", "a site never allocates shared storage")
 
@@ -529,54 +566,55 @@ export function decide(queries: Queries, site: Site): Proof
 
     return place(t, unboxed(t) and "a struct is never allocated" or nil, "it is not a struct", |returning| -> do
         if definition == nil then
-            return restores(site.call) or "it is not bound by a local"
+            return restores(site.call) or "it is not bound by a local", site.call
         end
-        return restores(site.call) or escapes(queries, site.body, definition, returning)
+        return restores(site.call) or escapes(queries, site.body, definition, returning), site.call
     end)
 end
 
--- Why the kinds the lowering has no frame storage for go on the collected heap even
--- when they stay in their body.
-const COLLECTED: {[string]: string} = {string = "a string built at run time is interned with the others"}
-
--- Nil when the value of `site` stays in its body, or why it does not.
+-- Nil when the value of `site` stays in its body, or why it does not and the use that
+-- says so.
 local function escaped(
     queries: Queries,
     found: allocationsites.Found,
     site: allocationsites.Site,
     returning: boolean
-): string?
+): (string?, any)
     if site.definition ~= nil then
         for _, use in ipairs(found.uses[site.definition] or {}) do
             local why = use.body ~= site.body and "a nested function names it"
                 or mention(queries, found.parents, use.node, site.kind, returning)
             if why then
-                return why
+                return why, use.node
             end
         end
 
-        return nil
+        return nil, nil
     elseif site.node.kind == "compoundAssign" then
-        return "it is assigned again"
+        return "it is assigned again", site.node
     elseif found.parents[site.node] == nil then
-        return "it is used as a value"
+        return "it is used as a value", site.node
     end
 
-    return mention(queries, found.parents, site.node, site.kind, returning)
+    return mention(queries, found.parents, site.node, site.kind, returning), site.node
 end
 
--- Nil when the value of `site` can go in frame storage, or why it can't.
+-- Nil when the value of `site` can go in frame storage, or why it can't and where.
 local function leaves(
     queries: Queries,
     found: allocationsites.Found,
     site: allocationsites.Site,
     returning: boolean
-): string?
-    return restores(site.node)
-        or escaped(queries, found, site, returning)
-        or COLLECTED[site.kind]
-        or site.kind == "closure" and affine(site.node.inferredType) and "it owns what it captures"
-        or nil
+): (string?, any)
+    local why, at = restores(site.node), site.node
+    if why == nil then
+        why, at = escaped(queries, found, site, returning)
+    end
+    if why ~= nil then
+        return why, at
+    end
+
+    return site.kind == "closure" and affine(site.node.inferredType) and "it owns what it captures" or nil, site.node
 end
 
 -- What each kind of allocation is called in a sentence.

@@ -31,9 +31,11 @@ export type Entry = {
     text: string?
 }
 
---- A function's typed sections.
+--- A function's typed sections, and its claims where it has them, as
+--- nupp.core.bytecode.ownershipplan writes them.
 export type Sections = {
     pool: {Entry},
+    claims: string?,
     layout: layouts.Layout
 }
 
@@ -66,6 +68,8 @@ export const constants = {
 -- (nupp.compiler.reflection.bindRuntimeDeclarations).
 const RUNTIME_KEY = "\0runtime\0"
 const WORD_BYTES = 8
+-- The kind of the pool entry a function's claims are, past those of pool.KINDS.
+const CLAIMS = 7
 
 --- The index in `pool` of the type of the record declared with run-time key
 --- `key`, added when it has none.
@@ -167,6 +171,17 @@ local function csigKey(entry: Entry): string
     return assert(entry.value) .. "\0" .. assert(entry.text)
 end
 
+-- Appends `bytes` to `words`, padded to a word.
+local function appendBytes(words: {int64}, bytes: string): nil
+    for at = 1, #bytes, WORD_BYTES do
+        local word: integer = 0
+        for index = WORD_BYTES - 1, 0, -1 do
+            word = (word << 8) | (bytes:byte(at + index) or 0)
+        end
+        words[#words + 1] = word
+    end
+end
+
 --- The typed block of a program of `functions`, or nil when none is typed.
 export function block(functions: {any}): Block?
     local types: {RecordType} = {}
@@ -229,8 +244,10 @@ export function block(functions: {any}): Block?
         local held = fn.typed as Sections?
         if held ~= nil then
             local row = (rows + (index - 1) * constants.TYPED_ROW_WORDS) as integer
-            if #held.pool > 0 then
-                words[row + 1], words[row + 2] = #words * WORD_BYTES, #held.pool
+            local claims = held.claims
+            local count = #held.pool + (claims ~= nil and 1 or 0)
+            if count > 0 then
+                words[row + 1], words[row + 2] = #words * WORD_BYTES, count
                 out.offsets[#out.offsets + 1] = row + 1
                 for _, entry in ipairs(held.pool) do
                     words[#words + 1] = poolCode(entry.kind)
@@ -243,6 +260,13 @@ export function block(functions: {any}): Block?
                         words[#words + 1] = entry.type ~= nil and assert(ids[typeKey(entry.type)])
                             or assert(entry.value)
                     end
+                end
+                if claims ~= nil then
+                    words[#words + 1] = CLAIMS
+                    words[#words + 1] = (#words + 1) * WORD_BYTES
+                    out.offsets[#out.offsets + 1] = #words
+                    words[#words + 1] = #claims
+                    appendBytes(words, claims)
                 end
             end
             words[row + 3] = #words * WORD_BYTES

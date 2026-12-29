@@ -336,6 +336,10 @@ export const JIT_OFF: uint64 = 1ULL
 --- nupp.core.optimize.guesses.LIMIT.
 export const WRONG_GUESSES: uint64 = 3ULL
 
+--- How many times tier 2's code leaves at an instruction for what that seldom does
+--- before the function is compiled again (nupp.core.optimize.guesses.STRAYED).
+export const STRAYED: uint64 = 64ULL
+
 --- The pieces of code tier-up may publish at once.
 export const CODE_SLOTS: uint64 = 256ULL
 

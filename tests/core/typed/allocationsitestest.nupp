@@ -110,7 +110,7 @@ function M.eachKindThatEscapesIsCollected(): nil
         "string",
         [[local function run(a: string): integer return (tonumber(a .. "x") as integer) + #type(a) end]],
         "gc",
-        "a string built at run time is interned with the others"
+        "it is a string passed to a call, which may keep it"
     )
     expect(
         "string",
@@ -155,11 +155,30 @@ end
     )
 end
 
--- Nothing the lowering makes on the collected heap is promised frame storage.
-function M.aStringThatStaysIsCollected(): nil
-    const interned = "a string built at run time is interned with the others"
-    expect("string", [[local function run(a: string): boolean local s = a .. "x" return s == "yx" end]], "gc", interned)
-    expect("string", [[local function run(a: string): integer return #(a .. "x" .. a) end]], "gc", interned)
+-- The lowering keeps a string in the frame that joins it while it is only read there.
+function M.aStringOnlyReadTakesTheFrame(): nil
+    local function using(use: string): string
+        return "local function run(a: string, m: {[string]: integer}): any local s = a .. \"x\" " .. use .. " end"
+    end
+
+    for _, use in ipairs({
+        [[return s == "yx"]],
+        "return a < s",
+        "return #s",
+        "return m[s]",
+        "return m[(s)]",
+        [[return #(s .. "z")]],
+        "return #`${s} and ${s}`"
+    }) do
+        expect("string", using(use), "frame")
+    end
+    expect("string", [[local function run(a: string): integer return #(a .. "x" .. a) end]], "frame")
+    const value = "it is used as a value"
+    expect("string", using("return s == nil"), "gc", value)
+    expect("string", using("return s and 1 or 2"), "gc", value)
+    expect("string", using("m[s] = 1 return nil"), "gc", value)
+    expect("string", using("(m as any)[s] += 1 return nil"), "gc", value)
+    expect("string", using("return s:len()"), "gc", value)
 end
 
 -- The lowering keeps a closure in its maker's frame when that only calls it, or has a

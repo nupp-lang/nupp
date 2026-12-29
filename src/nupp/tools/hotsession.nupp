@@ -19,6 +19,7 @@ local diagnostics = require("nupp.compiler.diagnostics")
 local buildModules = require("nupp.tools.build.modules")
 local hash = require("nupp.compiler.hash")
 local escapeeffects = require("nupp.compiler.escapeeffects")
+local storeeffects = require("nupp.compiler.storeeffects")
 local cst = require("nupp.compiler.syntax.cst")
 local envMod = require("nupp.compiler.project.env")
 local fs = require("nupp.compiler.fs")
@@ -205,7 +206,10 @@ local function carryEscapeAssumptions(live: any, nextManifest: any): string?
         local proof = fn.escapeProof
         if previous ~= nil
             and (fn.implementation ~= previous.implementation or proof == nil or proof.identity ~= previous.identity)
-            and not escapeeffects.preserves(previous.summary, proof and proof.summary)
+            and not (
+                escapeeffects.preserves(previous.summary, proof and proof.summary)
+                and storeeffects.preserves(storeeffects.of(previous.summary), storeeffects.of(proof and proof.summary))
+            )
         then
             return fn.name
         end

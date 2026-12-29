@@ -241,6 +241,13 @@ export record Store
     --- Records the answer for `key`.
     put: function(key: string, value: any)
 
+    --- The entries put since this was last asked, encoded, for a process that keeps
+    --- them (`keep`). Nil when there are none. An entry the codec refuses is left out.
+    takeNew: function(): {[string]: string}?
+
+    --- Records what `takeNew` gave in another process.
+    keep: function(entries: {[string]: string})
+
     --- Writes the file, if anything changed. Cheap and safe to call when nothing did.
     save: function()
 
@@ -271,6 +278,7 @@ export function open(path: string?, stamp: string): Store
     local most = 0
     local live: {[string]: boolean} = {}
     local dirty = false
+    local untaken: {[string]: boolean} = {}
     local stats: {[string]: integer} = {gets = 0, hits = 0, puts = 0}
 
     if file ~= nil then
@@ -312,7 +320,39 @@ export function open(path: string?, stamp: string): Store
         pieces[key] = nil
         added[key] = true
         live[key] = true
+        untaken[key] = true
         dirty = true
+    end
+
+    local function takeNew(): {[string]: string}?
+        if next(untaken) == nil then
+            return nil
+        end
+        local taken: {[string]: string} = {}
+        for key in pairs(untaken) do
+            local ok, encoded = pcall(buffer.encode, values[key])
+            if ok then
+                taken[key] = encoded
+            end
+        end
+        untaken = {}
+
+        return taken
+    end
+
+    -- In order of their keys, so the file does not depend on the order of a table.
+    local function keep(entries: {[string]: string})
+        local keys: {string} = {}
+        for key in pairs(entries) do
+            keys[#keys + 1] = key
+        end
+        table.sort(keys)
+        for _, key in ipairs(keys) do
+            local ok, value = pcall(buffer.decode, entries[key])
+            if ok and value ~= nil then
+                put(key, value)
+            end
+        end
     end
 
     -- What the file is to hold for `key`: as it was, unless this run put it.
@@ -390,7 +430,16 @@ export function open(path: string?, stamp: string): Store
         end
     end
 
-    return Store(path = path, stamp = stamp, stats = stats, get = get, put = put, save = save)
+    return Store(
+        path = path,
+        stamp = stamp,
+        stats = stats,
+        get = get,
+        put = put,
+        takeNew = takeNew,
+        keep = keep,
+        save = save
+    )
 end
 
 --- A value, kept in a file, under the same guards as a keyed store.

@@ -26,6 +26,7 @@ local callfacts = require("nupp.compiler.callfacts")
 local escapeeffects = require("nupp.compiler.escapeeffects")
 local heapfacts = require("nupp.compiler.heapfacts")
 local storeeffects = require("nupp.compiler.storeeffects")
+local ownershipeffects = require("nupp.compiler.ownershipeffects")
 local inlinefacts = require("nupp.compiler.inlinefacts")
 local viewfacts = require("nupp.compiler.viewfacts")
 const {type Cleanup} = require("nupp.compiler.types")
@@ -1502,7 +1503,7 @@ export function run(result: Target, checker: Reporter?, restore: Restore?): Fact
                 end
             end
         end
-        for _, name in ipairs({"escape", "stores", "heap"}) do
+        for _, name in ipairs({"escape", "stores", "owns", "heap"}) do
             out[name] = info.restoredSummary[name]
         end
 
@@ -1579,6 +1580,7 @@ export function run(result: Target, checker: Reporter?, restore: Restore?): Fact
         end
     end
     storeeffects.run(functions, byDefinition, knownCall, bodyContents)
+    ownershipeffects.run(functions, byDefinition, knownCall, bodyContents)
     if checker then
         for _, info in ipairs(functions) do
             if info.body and info.contract then

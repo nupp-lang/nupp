@@ -577,6 +577,8 @@
     {"id": "unit:builderunits:spill", "status": "pass", "source": "509da3a1db3ac2fa97862d433da6235341a2da197a40279408192fa9103c3b20"},
     {"id": "unit:cardunits:normal", "status": "pass", "source": "95d096f96be3ac27627bfc85b31f710fbd8a24e1aa39bdeaec3ff473a37f5af6"},
     {"id": "unit:cardunits:spill", "status": "pass", "source": "95d096f96be3ac27627bfc85b31f710fbd8a24e1aa39bdeaec3ff473a37f5af6"},
+    {"id": "unit:claimunits:normal", "status": "pass", "source": "c5bf15806eff470cabf736628367398069604f297537d1aa288872cb3d415c96"},
+    {"id": "unit:claimunits:spill", "status": "pass", "source": "c5bf15806eff470cabf736628367398069604f297537d1aa288872cb3d415c96"},
     {"id": "unit:collectorunits:normal", "status": "pass", "source": "8636692db5a1cd2b3e4c72d230d36bb3e312057344739a7269116a22b41047f5"},
     {"id": "unit:collectorunits:spill", "status": "pass", "source": "8636692db5a1cd2b3e4c72d230d36bb3e312057344739a7269116a22b41047f5"},
     {"id": "unit:datastackunits:normal", "status": "pass", "source": "1a19ffa15f1ae13892050170746deb06bdcf876d5ba5451017dd5b137b057cc0"},

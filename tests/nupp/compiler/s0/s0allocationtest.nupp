@@ -5,6 +5,7 @@ local ir = require("nupp.compiler.backend.ir")
 local reader = require("nupp.compiler.backend.reader")
 local allocate = require("nupp.compiler.backend.allocate")
 local check = require("nupp.compiler.backend.allocationcheck")
+local oracle = require("nupp.compiler.backend.oracle")
 
 local function target(tiny: boolean): allocate.Target
     local preserved: {boolean} = {}
@@ -605,4 +606,179 @@ block3(v3: v128, v4: v128):
     assert(a.location[1] ~= a.location[2], "S0 allocation: two live vectors share a register")
 
     return "S0 allocation of parameters nothing reads passed"
+end
+
+-- The text of a random function of small blocks that mostly pass literals to one
+-- another and branch on what they are passed: what `seed` makes. A block reads what it,
+-- or any block that every path to it goes through, makes.
+local function branching(seed: integer): string
+    local state: integer = seed
+
+    local function pick(most: integer): integer
+        state = state * 1103515245 + 12345 & 0x7fffffff
+
+        return (state >> 8) % most + 1
+    end
+
+    local count = 4 + pick(12)
+    local targets: {{integer}} = {{}}
+    for b = 2, count do
+        targets[b] = {}
+        local parent = pick(b - 1)
+        while #targets[parent] == 2 do
+            parent = parent % (b - 1) + 1
+        end
+        targets[parent][#targets[parent] + 1] = b
+    end
+    for b = 1, count do
+        while #targets[b] < 2 and pick(4) > 1 do
+            targets[b][#targets[b] + 1] = 1 + pick(count - 1)
+        end
+    end
+    -- By block, those every path to it goes through.
+    local through: {{[integer]: boolean}} = {}
+    for b = 1, count do
+        through[b] = {}
+        for other = 1, b == 1 and 1 or count do
+            through[b][other] = true
+        end
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for from = 1, count do
+            for _, to in ipairs(targets[from]) do
+                for other = 1, count do
+                    if through[to][other] and other ~= to and not through[from][other] then
+                        through[to][other], changed = nil, true
+                    end
+                end
+            end
+        end
+    end
+    local values: integer = 0
+    local parameters: {{integer}} = {}
+    for b = 1, count do
+        parameters[b] = {}
+        for p = 1, b == 1 and 2 or pick(3) - 1 do
+            parameters[b][p], values = values, values + 1
+        end
+    end
+    -- By block, the words it makes and the conditions.
+    local words: {{integer}} = {}
+    local conditions: {{integer}} = {}
+    local lines: {string} = {}
+    for b = 1, count do
+        local listed: {string} = {}
+        words[b], conditions[b] = {}, {}
+        for p, value in ipairs(parameters[b]) do
+            listed[p], words[b][p] = ("v%d: i64"):format(value), value
+        end
+        lines[#lines + 1] = ("block%d(%s):"):format(b - 1, table.concat(listed, ", "))
+
+        -- A value of `made` there is here, or -1: mostly one of this block's own.
+        local function any(made: {{integer}}): integer
+            local here: {integer} = {}
+            for other = 1, b do
+                if through[b][other] then
+                    for _, value in ipairs(made[other]) do
+                        here[#here + 1] = value
+                    end
+                end
+            end
+            local own = made[b]
+            if #own > 0 and pick(3) > 1 then
+                return own[pick(#own)]
+            end
+
+            return #here > 0 and here[pick(#here)] or -1
+        end
+
+        local function make(list: {integer}, text: string): integer
+            local value = values
+            values = values + 1
+            lines[#lines + 1] = ("    v%d = "):format(value) .. text
+            list[#list + 1] = value
+
+            return value
+        end
+
+        local function literal(): integer
+            return make(words[b], ("iconst.i64 %d"):format(pick(3) - 1))
+        end
+
+        if pick(5) == 1 then
+            make(words[b], ("iadd v%d, v%d"):format(any(words), any(words)))
+        end
+        if #targets[b] == 2 and pick(3) > 1 then
+            local value, fixed = any(words), literal()
+            local first = pick(4) > 1
+            make(
+                conditions[b],
+                (
+                    "icmp %s v%d, v%d"
+                ):format(({"eq", "ne", "ult"} as {string})[pick(3)], first and value or fixed, first and fixed or value)
+            )
+        end
+        local edges: {string} = {}
+        for side, to in ipairs(targets[b]) do
+            local passed: {string} = {}
+            for p in ipairs(parameters[to]) do
+                passed[p] = ("v%d"):format(pick(2) == 1 and literal() or any(words))
+            end
+            edges[side] = ("block%d(%s)"):format(to - 1, table.concat(passed, ", "))
+        end
+        if #edges == 2 then
+            local condition = pick(3) > 1 and any(conditions) or -1
+            lines[
+                #lines + 1
+            ] = ("    brif v%d, %s, %s"):format(condition >= 0 and condition or any(words), edges[1], edges[2])
+        elseif #edges == 1 then
+            lines[#lines + 1] = "    jump " .. edges[1]
+        else
+            local mixed = make(words[b], ("iadd v%d, v%d"):format(any(words), any(words)))
+            lines[#lines + 1] = ("    return v%d"):format(mixed)
+        end
+    end
+
+    return "function %branching(i64, i64) -> i64 tail {\n" .. table.concat(lines, "\n") .. "\n}\n"
+end
+
+-- Saving, branches that literals decide are taken ahead of time, many in one pass over
+-- the function. Whatever that leaves answers what the function did.
+export function branchesOnLiteralsKeepTheirMeaning(): string
+    const FUNCTIONS = 240
+    const FUEL = 200
+    local t = target(true)
+    t.saveAcrossCalls = true
+    local memory = oracle.Memory(bytes = {}, stackBase = 0)
+    local hooks = oracle.Hooks()
+    local compared: integer = 0
+    local shorter: integer = 0
+    for seed = 1, FUNCTIONS do
+        local text = branching(seed)
+        local before, after = parse(text), parse(text)
+        local ok, problem = pcall(function(): nil
+            assert(check.run(after, t, allocate.run(after, t)))
+        end)
+        assert(ok, ("function %d: %s\n%s"):format(seed, tostring(problem), text))
+        for x = 0, 2 do
+            for y = 0, 2 do
+                local wanted = oracle.run(before, {x, y}, memory, hooks, FUEL)
+                local got = oracle.run(after, {x, y}, memory, hooks, FUEL)
+                -- One that goes round for ever may do so in fewer steps.
+                if wanted.status == oracle.OK then
+                    assert(
+                        got.status == oracle.OK and got.word == wanted.word,
+                        ("function %d of %d, %d: %d, not %d\n%s"):format(seed, x, y, got.word, wanted.word, text)
+                    )
+                    compared += 1
+                    shorter += got.steps < wanted.steps and 1 or 0
+                end
+            end
+        end
+    end
+    assert(compared > FUNCTIONS and shorter > compared // 8, ("%d compared, %d shorter"):format(compared, shorter))
+
+    return "S0 allocation of branches on literals passed"
 end

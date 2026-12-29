@@ -182,6 +182,11 @@ export function find(g: any, allowed: boolean): (Layout?, Layout?)
     return array, stacked
 end
 
+--- Whether operation `at` of block `block` reads `array`.
+export function reads(array: Layout?, block: integer, at: integer): boolean
+    return array ~= nil and (array as Layout).block == block and (array as Layout).reads[at] == true
+end
+
 --- Whether `array` is the one operation `at` of block `block` starts.
 export function starts(array: Layout?, block: integer, at: integer): boolean
     return array ~= nil and (array as Layout).block == block and (array as Layout).start == at

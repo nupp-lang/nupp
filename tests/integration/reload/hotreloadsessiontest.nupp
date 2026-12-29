@@ -133,6 +133,46 @@ return call
     testAssert.eq(session.running[manifest.module].escapeAssumptions.read.summary.escape.retains, 0)
 end
 
+-- The caller may have kept `made` in its frame, where nothing it hands it to may put it
+-- in a table.
+function M.aCalleeThatStartsToWrapItsArgumentRestarts(): nil
+    local function source(body: string): string
+        return (
+            [[
+local record Cell
+    n: integer
+end
+
+local function read(value: Cell): integer
+    %s
+end
+
+local function call(): integer
+    local made = Cell(n = 1)
+    return read(made)
+end
+
+return call
+]]
+        ):format(body)
+    end
+
+    local dir = temporaryProject({["main.nupp"] = source("return value.n")})
+    local path = dir .. "/main.nupp"
+    local session = loadedCompilerSession(dir, path)
+    write(path, source("return value.n + 1"))
+    session:diskChanged(path, 2)
+    local edited = session:prepare({path})
+    testAssert.eq(edited.kind, "prepared", edited.diagnostics and edited.diagnostics[1].message)
+    session:committed(edited.generation)
+
+    write(path, source("local all = {value}\n    return #all"))
+    session:diskChanged(path, 3)
+    local rejected = session:prepare({path})
+    testAssert.eq(rejected.kind, "restart-required")
+    testAssert.eq(rejected.reason.kind, "call-escape", rejected.diagnostics[1].message)
+end
+
 function M.movedLinesAreNoChange(): nil
     local before = "local function value(): integer\n   return 1\nend\nreturn value"
     local dir = temporaryProject({["main.nupp"] = before})

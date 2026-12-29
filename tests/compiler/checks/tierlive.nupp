@@ -66,6 +66,12 @@ const HEADER_SLOTS = 16
 -- spill, at most.
 const SCRATCH_SPAN = 65536
 
+-- As much as is read at once of memory whose start isn't known: no page is smaller.
+const PAGE = 4096
+
+-- The handlers of a dispatch table.
+const HANDLERS = 256
+
 const ARENA_BYTES = 262144
 const ENTRIES = 65536
 
@@ -242,32 +248,43 @@ local function findRuntime(): Runtime
     local added = assert(symbols["step_ADD_I64"])
     local apart = assert(symbols["step_SUB_I64"]) - added
     local base = helperBase()
-    local scratch = bytesAt(base - SCRATCH_SPAN, SCRATCH_SPAN)
-    for at = SCRATCH_SPAN - 256 * WORD, 0, -WORD do
-        local add = field(scratch, at + first * WORD, WORD)
-        if add ~= 0 and field(scratch, at + second * WORD, WORD) - add == apart then
-            local dispatch = base - SCRATCH_SPAN + at
-            for from = at - WORD, 0, -WORD do
-                if field(scratch, from, WORD) == dispatch then
-                    local moved: {[string]: integer} = {}
-                    for name, linked in pairs(symbols) do
-                        moved[name] = linked + add - added
+    -- The context is the first thing in the scratch and points at the table above it,
+    -- so reading down a page at a time ends there, and never reads what is below the
+    -- scratch.
+    local tables: {[integer]: integer} = {}
+    local scratch, start = "", base
+    while start > base - SCRATCH_SPAN do
+        local top = start
+        start = (top - 1) // PAGE * PAGE
+        scratch = bytesAt(start, top - start) .. scratch
+        for at = top - WORD, start, -WORD do
+            local dispatch = field(scratch, at - start, WORD)
+            local add = tables[dispatch]
+            if add ~= nil then
+                local moved: {[string]: integer} = {}
+                for name, linked in pairs(symbols) do
+                    moved[name] = linked + add - added
+                end
+                local spare: integer = -1
+                for index, name in ipairs(handlers) do
+                    if name == "Invalid" then
+                        spare = index - 1
                     end
-                    local spare: integer = -1
-                    for index, name in ipairs(handlers) do
-                        if name == "Invalid" then
-                            spare = index - 1
-                        end
-                    end
-                    assert(spare >= 0, "every opcode has a handler")
+                end
+                assert(spare >= 0, "every opcode has a handler")
 
-                    return {
-                        symbols = moved,
-                        context = base - SCRATCH_SPAN + from - (context.DISPATCH_TABLE as integer),
-                        dispatch = dispatch,
-                        spare = spare,
-                        handlers = handlers
-                    }
+                return {
+                    symbols = moved,
+                    context = at - (context.DISPATCH_TABLE as integer),
+                    dispatch = dispatch,
+                    spare = spare,
+                    handlers = handlers
+                }
+            end
+            if at + HANDLERS * WORD <= base then
+                add = field(scratch, at - start + first * WORD, WORD)
+                if add ~= 0 and field(scratch, at - start + second * WORD, WORD) - add == apart then
+                    tables[at] = add
                 end
             end
         end

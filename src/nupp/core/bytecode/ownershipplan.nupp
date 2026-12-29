@@ -1,0 +1,631 @@
+--[[
+What a compiled function says about the claims in its value slots, as an image keeps it,
+and the plan nupp.core.bytecode.ownership checks, made from that and the function's
+instructions (specs/todo/compiler/nogc.md#inference-and-verification).
+
+A function's claims are its half of a promise and a table for its failures:
+
+- whether its typed entry takes or borrows each value parameter, whether each value
+  result is a claim, needs none or borrows a parameter, and whether a call of it frees
+  nothing its caller can reach. A caller is held to that, and so is the function;
+- which slots' claims to drop where it fails or is dropped while it waits, as runs of
+  instructions that leave the same ones.
+
+They are little-endian 64-bit words:
+
+| Words | Hold |
+| --- | --- |
+| 1 | the version, then in 16 bits each the parameters, the results and the slots |
+| 1 | the runs, then in 32 bits the sets, whose top bit says it frees nothing |
+| 1 per 64 slots | a bit for each parameter it takes |
+| 1 per 8 results | a byte each: 0 a claim, 1 none, or 1 and the parameter it borrows |
+| 1 per 64 slots, per set | a bit for each slot |
+| 1 per run | the instruction it starts at, then in 32 bits its set |
+
+A reader takes no other spelling of the same claims: spare bits are 0, runs are in order
+and no set is left out or given twice.
+]]
+
+const ownership = require("nupp.core.bytecode.ownership")
+const rules = require("nupp.core.bytecode.ownershiprules")
+const objectrules = require("nupp.core.bytecode.objectrules")
+
+--- The version of what a plan says and how it is checked. Another one is refused.
+export const VERSION: integer = 1
+
+--- A result that is a claim, or one that needs none. One over that borrows the
+--- parameter of that number.
+export const CLAIM: integer = 0
+
+export const NONE: integer = 1
+
+const WORD: integer = 8
+const BITS: integer = 64
+const FREES_NOTHING: integer = 0x80000000
+const INSTRUCTION: integer = 16
+-- The slots at a frame's end a metamethod's call is staged in.
+const STAGED: integer = 4
+-- What a library call's argument count has over it for a method's.
+const METHOD_FORM: integer = 128
+
+--- Instructions from `pc`, from 0, up to the next run's, and the value slots, from 0
+--- and in order, whose claims they leave when they fail.
+export type Run = {
+    pc: integer,
+    slots: {integer}
+}
+
+--- What a function says about its claims.
+export type Claims = {
+    slots: integer,
+    taken: {boolean},
+    results: {integer},
+    frees: boolean,
+    runs: {Run}
+}
+
+local function little(value: integer, bytes: integer): string
+    local out: {string} = {}
+    for at = 1, bytes do
+        out[at] = string.char(value & 255)
+        value = value >> 8
+    end
+
+    return table.concat(out)
+end
+
+local function read(bytes: string, at: integer, count: integer): integer
+    local value: integer = 0
+    for index = count - 1, 0, -1 do
+        value = (value << 8) | (bytes:byte(at + index) or 0)
+    end
+
+    return value
+end
+
+-- The signed 32 bits at `at`.
+local function signed(bytes: string, at: integer): integer
+    local value = read(bytes, at, 4)
+
+    return value < 0x80000000 and value or value - 0x100000000
+end
+
+-- How many words `count` things take, `each` to a word.
+local function wordsFor(count: integer, each: integer): integer
+    return (count + each - 1) // each
+end
+
+-- The bytes of a set of slots, a bit each.
+local function setOf(slots: {integer}, count: integer): string
+    local bytes: {integer} = {}
+    for at = 1, wordsFor(count, BITS) * WORD do
+        bytes[at] = 0
+    end
+    for _, slot in ipairs(slots) do
+        local at = slot // 8 + 1
+        bytes[at] = bytes[at] | (1 << (slot % 8))
+    end
+    local out: {string} = {}
+    for at, byte in ipairs(bytes) do
+        out[at] = string.char(byte)
+    end
+
+    return table.concat(out)
+end
+
+--- The words of `claims`.
+export function encode(claims: Claims): string
+    local taken: {integer} = {}
+    for parameter, takes in ipairs(claims.taken) do
+        if takes then
+            taken[#taken + 1] = parameter - 1
+        end
+    end
+    local results: {string} = {}
+    for at, result in ipairs(claims.results) do
+        results[at] = string.char(result)
+    end
+    while #results % WORD ~= 0 do
+        results[#results + 1] = "\0"
+    end
+    local sets: {string} = {}
+    local known: {[string]: integer} = {}
+    local runs: {string} = {}
+    for at, run in ipairs(claims.runs) do
+        local set = setOf(run.slots, claims.slots)
+        if known[set] == nil then
+            known[set] = #sets
+            sets[#sets + 1] = set
+        end
+        runs[at] = little(run.pc, 4) .. little(known[set] as integer, 4)
+    end
+    local counted = #sets | (claims.frees and 0 or FREES_NOTHING)
+
+    return little(
+        VERSION,
+        2
+    ) .. little(
+        #claims.taken,
+        2
+    ) .. little(
+        #claims.results,
+        2
+    ) .. little(
+        claims.slots,
+        2
+    ) .. little(
+        #runs,
+        4
+    ) .. little(
+        counted,
+        4
+    ) .. setOf(taken, claims.slots) .. table.concat(results) .. table.concat(sets) .. table.concat(runs)
+end
+
+-- The slots of the set whose bytes start at `at`, all below `count`, or nil.
+local function slotsAt(bytes: string, at: integer, count: integer): {integer}?
+    local slots: {integer} = {}
+    for slot = 0, wordsFor(count, BITS) * BITS - 1 do
+        if (bytes:byte(at + slot // 8) >> (slot % 8)) & 1 ~= 0 then
+            if slot >= count then
+                return nil
+            end
+            slots[#slots + 1] = slot
+        end
+    end
+
+    return slots
+end
+
+--- The claims `bytes` hold, for a function of `size` instructions, or nil and why not.
+export function decode(bytes: string, size: integer): (Claims?, string?)
+    if #bytes < 2 * WORD then
+        return nil, "the plan is cut short"
+    elseif read(bytes, 1, 2) ~= VERSION then
+        return nil, "the plan is of version " .. read(bytes, 1, 2) .. ", not " .. VERSION
+    end
+    local parameters, results, count = read(bytes, 3, 2), read(bytes, 5, 2), read(bytes, 7, 2)
+    local runs, counted = read(bytes, 9, 4), read(bytes, 13, 4)
+    local sets = counted & (FREES_NOTHING - 1)
+    local stride = wordsFor(count, BITS) * WORD
+    local resultsAt = 2 * WORD + stride + 1
+    local setsAt = resultsAt + wordsFor(results, WORD) * WORD
+    local runsAt = setsAt + sets * stride
+    if #bytes ~= runsAt - 1 + runs * WORD then
+        return nil, "the plan isn't as long as it says"
+    end
+    local taking = slotsAt(bytes, 2 * WORD + 1, count)
+    local claims: Claims = {slots = count, taken = {}, results = {}, frees = counted & FREES_NOTHING == 0, runs = {}}
+    for parameter = 1, parameters do
+        claims.taken[parameter] = false
+    end
+    for _, slot in ipairs(taking or {-1}) do
+        if slot < 0 or slot >= parameters then
+            return nil, "it takes a parameter it doesn't have"
+        end
+        claims.taken[slot + 1] = true
+    end
+    for at = 0, wordsFor(results, WORD) * WORD - 1 do
+        local result = bytes:byte(resultsAt + at)
+        if at >= results and result ~= 0 or result > NONE + parameters then
+            return nil, "a result borrows a parameter it doesn't have"
+        elseif at < results then
+            claims.results[at + 1] = result
+        end
+    end
+    local used: integer = 0
+    local seen: {[string]: boolean} = {}
+    local before: integer = -1
+    for at = 0, runs - 1 do
+        local pc, set = read(bytes, runsAt + at * WORD, 4), read(bytes, runsAt + at * WORD + 4, 4)
+        if pc <= before or pc >= size or set > used or set >= sets then
+            return nil, "its runs are out of order"
+        end
+        local first = setsAt + set * stride
+        local slots = slotsAt(bytes, first, count)
+        if slots == nil then
+            return nil, "it drops a slot it doesn't have"
+        elseif set == used then
+            local spelled = bytes:sub(first, first + stride - 1)
+            if seen[spelled] then
+                return nil, "a set is given twice"
+            end
+            seen[spelled] = true
+            used = used + 1
+        end
+        before = pc
+        claims.runs[at + 1] = {pc = pc, slots = slots}
+    end
+    if used ~= sets then
+        return nil, "a set is left out"
+    end
+
+    return claims, nil
+end
+
+--- A function whose claims are checked: its code, 16 bytes an instruction; where its
+--- typed entry is, or 0 for one that has none; how many arguments a call of anything
+--- gives it; its claims; and whether it goes on after an error, to clean up.
+export type Function = {
+    code: string,
+    entry: integer,
+    parameters: integer,
+    claims: Claims,
+    lands: boolean,
+
+    --- A bit for each capture that is a cell in frame storage, or nil for none.
+    cells: integer?
+}
+
+--- What checking a function needs to know from elsewhere.
+export type Context = {
+    --- What opcode `id` is (nupp.compiler.vm.corebytecode.describe), or nil.
+    describe: function(id: integer): any,
+
+    --- The claims of the function a typed call names, or nil for one it may not call.
+    callee: function(id: integer): Claims?
+}
+
+local type Effect = ownership.Effect
+local type Step = ownership.Step
+
+-- Works out one function's plan.
+local record Maker
+    fn: Function
+    context: Context
+    steps: {Step}
+end
+
+local function effect(kind: any, slot: integer, from: integer): Effect
+    return {kind = kind, slot = slot, from = from}
+end
+
+local function step(effects: {Effect}, next: {integer}): Step
+    return {effects = effects, frees = "nothing", next = next, drops = nil, lands = 0, lends = {}}
+end
+
+-- Adds `made` past the function's own instructions, and says where.
+local function add(maker: Maker, made: Step): integer
+    maker.steps[#maker.steps + 1] = made
+
+    return #maker.steps
+end
+
+-- What instruction `pc` drops when it fails.
+local function dropsAt(claims: Claims, pc: integer): {integer}
+    local found: {integer} = {}
+    for _, run in ipairs(claims.runs) do
+        if run.pc > pc then
+            break
+        end
+        found = run.slots
+    end
+    local slots: {integer} = {}
+    for at, slot in ipairs(found) do
+        slots[at] = slot + 1
+    end
+
+    return slots
+end
+
+-- The capture that is the closure its frame runs. Nothing replaces that one while the
+-- frame lives, so reading it is a borrow, where another capture is on loan.
+const OWN_CLOSURE = 65535
+-- How many captures may be cells in frame storage, which nothing replaces either.
+const CELLS = 46
+-- How many slots of one function a closure's cells may be in.
+const CELL_SLOTS = 64
+
+-- The effects a row gives, on the slots the instruction at `at` names.
+local function named(fn: Function, at: integer, row: {rules.Effect}): {Effect}
+    local code = fn.code
+    local listed: {Effect} = {}
+    for index, each in ipairs(row) do
+        local from = each.from == 0 and 0 or code:byte(at + each.from) + 1
+        local kind = each.kind
+        if kind == "loan" and from == 0 then
+            local capture = read(code, at + 4, 4)
+            if capture == OWN_CLOSURE then
+                kind = "part"
+            elseif capture < CELLS and ((fn.cells or 0) >> capture) & 1 ~= 0 then
+                kind = "outer"
+            end
+        end
+        listed[index] = effect(kind, code:byte(at + each.slot) + 1, from)
+    end
+
+    return listed
+end
+
+-- Slots `first` up to `stop` hold nothing that can be read after the instruction.
+local function lose(effects: {Effect}, first: integer, stop: integer): nil
+    for slot = first, stop do
+        effects[#effects + 1] = effect("lost", slot, 0)
+    end
+end
+
+-- A call of anything, whose window starts at slot `base`: `count` arguments follow it,
+-- and `wanted` results land where they were, or one pack of them all when that is 0. It
+-- may spread the pack in slot `spread` after its arguments, unless that is 0.
+local function boxedCall(maker: Maker, base: integer, count: integer, wanted: integer, spread: integer): {Effect}
+    local effects: {Effect} = {}
+    for slot = base, base + count do
+        effects[#effects + 1] = effect("reads", slot, 0)
+    end
+    if spread ~= 0 then
+        effects[#effects + 1] = effect("reads", spread, 0)
+    end
+    local results = math.max(1, wanted)
+    for slot = base + 1, base + results do
+        effects[#effects + 1] = effect("owned", slot, 0)
+    end
+    lose(effects, base, base)
+    lose(effects, base + results + 1, maker.fn.claims.slots)
+
+    return effects
+end
+
+-- A typed call of a function with `claims`, whose window starts at slot `base`.
+local function typedCall(maker: Maker, base: integer, claims: Claims): {Effect}
+    local effects: {Effect} = {effect("reads", base, 0)}
+    for parameter, takes in ipairs(claims.taken) do
+        effects[#effects + 1] = effect(takes and "takes" or "reads", base + parameter, 0)
+    end
+    for at, result in ipairs(claims.results) do
+        if result == CLAIM then
+            effects[#effects + 1] = effect("owned", base + at, 0)
+        elseif result == NONE then
+            effects[#effects + 1] = effect("plain", base + at, 0)
+        else
+            effects[#effects + 1] = effect("copied", base + at, base + result - NONE)
+        end
+    end
+    lose(effects, base, base)
+    lose(effects, base + #claims.results + 1, maker.fn.claims.slots)
+
+    return effects
+end
+
+-- Ends the function with its results from slot `first` on, as its claims say.
+local function result(maker: Maker, first: integer): integer
+    local ending = step({}, {})
+    for at, kind in ipairs(maker.fn.claims.results) do
+        local slot = first + at - 1
+        if kind == CLAIM then
+            ending.effects[at] = effect("takes", slot, 0)
+        else
+            ending.effects[at] = effect("reads", slot, 0)
+            -- A plain result borrows no parameter there is.
+            ending.lends[slot] = kind == NONE and 0 or kind - NONE + 1
+        end
+    end
+
+    return add(maker, ending)
+end
+
+-- What decides the effects of an instruction besides its row: its effects, or nil for
+-- one that may not be there.
+local function deciding(maker: Maker, how: rules.How, name: string, at: integer): ({Effect}?, boolean)
+    local code = maker.fn.code
+    local a, b, c = code:byte(at + 1) + 1, code:byte(at + 2), code:byte(at + 3)
+    if how == "new" then
+        return {effect(b == 0 and "plain" or "owned", a, 0)}, false
+    elseif how == "boxed" then
+        if name:find("^CALL") then
+            return boxedCall(maker, a, b, c, 0), true
+        elseif a ~= b + 1 then
+            return nil, false
+        end
+        -- CallV's pack is always there, and PCall's slot is one more than it says.
+        local spread = code:byte(at + 5)
+
+        return boxedCall(
+            maker,
+            a,
+            c,
+            code:byte(at + 4),
+            name == "CallV" and spread + 1 or name == "PCall" and spread or 0
+        ), true
+    elseif how == "handler" then
+        -- A call that wants its results in one pack has no error there yet.
+        local effects: {Effect} = {effect("reads", a, 0), effect("reads", b + 1, 0)}
+        if c ~= 0 then
+            effects[3] = effect("takes", a + 1, 0)
+        end
+        lose(effects, math.max(1, maker.fn.claims.slots - STAGED + 1), maker.fn.claims.slots)
+        effects[#effects + 1] = effect("owned", a + 1, 0)
+
+        return effects, true
+    elseif how == "element" then
+        local effects: {Effect} = {effect("reads", b + 1, 0)}
+        -- The last read clears them.
+        local kind = code:byte(at + 5) == 0 and "reads" or "takes"
+        for slot = c + 1, c + code:byte(at + 4) do
+            effects[#effects + 1] = effect(kind, slot, 0)
+        end
+        effects[#effects + 1] = effect("owned", a, 0)
+
+        return effects, false
+    elseif how == "popped" then
+        return {
+            effect(code:byte(at + 5) == 1 and "takes" or "reads", b + 1, 0),
+            effect("reads", c + 1, 0),
+            effect("owned", a, 0)
+        }, false
+    elseif how == "typed" then
+        local claims = maker.context.callee(read(code, at + 8, 8))
+        if claims == nil then
+            return nil, false
+        end
+
+        return typedCall(maker, a, claims), claims.frees
+    elseif how == "answer" then
+        local effects: {Effect} = {}
+        for slot = a, a + b - 1 do
+            effects[#effects + 1] = effect("takes", slot, 0)
+        end
+        if name == "RetV" then
+            effects[#effects + 1] = effect("takes", c + 1, 0)
+        end
+
+        return effects, false
+    elseif how == "closure" or how == "framed" then
+        local effects: {Effect} = {}
+        for capture = 1, c do
+            effects[capture] = effect(how == "framed" and "captures" or "takes", b + 1 + capture, 0)
+        end
+        effects[#effects + 1] = effect(how == "framed" and "closure" or "owned", a, 0)
+
+        return effects, false
+    elseif how == "library" then
+        local effects: {Effect} = {}
+        for argument = 1, c & (METHOD_FORM - 1) do
+            effects[argument] = effect("reads", b + 1 + argument, 0)
+        end
+        lose(effects, b + 1, maker.fn.claims.slots)
+        effects[#effects + 1] = effect(rules.framesText(read(code, at + 4, 4)) and "plain" or "owned", a, 0)
+
+        return effects, true
+    else
+        return nil, false
+    end
+end
+
+-- Parts `made`, which goes on after it fails, into what it does before it can and what
+-- it gives when it doesn't. A call that fails leaves its results nil.
+local function part(maker: Maker, made: Step, calls: boolean): nil
+    local before: {Effect}, gives: {Effect}, empty: {Effect} = {}, {}, {}
+    for _, each in ipairs(made.effects) do
+        if ownership.consumes(each) then
+            before[#before + 1] = each
+        else
+            gives[#gives + 1] = each
+            if each.kind == "lost" then
+                empty[#empty + 1] = each
+            elseif calls then
+                empty[#empty + 1] = effect("plain", each.slot, 0)
+            end
+        end
+    end
+    local next = made.next
+    made.effects = before
+    made.next = {add(maker, step(gives, next)), add(maker, step(empty, next))}
+end
+
+--- The plan of `fn`, or nil, why it has none and at which instruction, from 0.
+export function plan(fn: Function, context: Context): (ownership.Plan?, string?, integer?)
+    local size = #fn.code // INSTRUCTION
+    local maker = Maker(fn = fn, context = context, steps = {})
+    for pc = 1, size do
+        maker.steps[pc] = step({}, {})
+    end
+    local cells: {[integer]: boolean}, cellCount: integer = {}, 0
+    for pc = 0, size - 1 do
+        local at = pc * INSTRUCTION + 1
+        local opcode = context.describe(fn.code:byte(at))
+        if opcode == nil then
+            return nil, "an opcode there isn't", pc
+        end
+        local name = opcode.name as string
+        local made = maker.steps[pc + 1]
+        local rule = rules.of(name, opcode.fields, opcode.flow)
+        local target = pc + 2 + signed(fn.code, at + 4)
+        local flow = opcode.flow as string
+        if flow == "next" or flow == "branch" then
+            made.next[1] = pc + 2
+        end
+        if flow == "jump" or flow == "branch" then
+            made.next[#made.next + 1] = target
+        end
+        for _, to in ipairs(made.next) do
+            if to < 1 or to > size then
+                return nil, "goes on outside the function", pc
+            end
+        end
+        if rule ~= nil and rule.how == "row" then
+            made.effects = named(fn, at, rule.effects)
+            made.frees = rule.frees
+            if rule.away ~= nil then
+                local plain, away = made.effects, named(fn, at, rule.away)
+                made.effects = {}
+                made.next = {
+                    add(maker, {
+                        effects = plain,
+                        frees = rule.frees,
+                        next = {pc + 2},
+                        drops = nil,
+                        lands = 0,
+                        lends = {}
+                    }),
+                    add(maker, step(away, {target}))
+                }
+            end
+        elseif rule ~= nil and rule.how == "result" then
+            local values = #fn.claims.results
+            if name == "RET.V" and values ~= 1 or name ~= "RET.V" and name ~= "RET.N" and values ~= 0 then
+                return nil, "returns another number of values than it says", pc
+            end
+            -- A frame a call of anything entered goes on, to return them its own way.
+            made.next = {result(maker, fn.code:byte(at + 1) + 1), pc + 2}
+        elseif rule ~= nil then
+            local effects, frees = deciding(maker, rule.how, name, at)
+            if effects == nil then
+                return nil, "an instruction whose claims nothing says", pc
+            end
+            made.effects = effects
+            made.frees = frees and "anything" or "nothing"
+        end
+        for _, each in ipairs(made.effects) do
+            if each.kind == "cell" and not cells[each.slot] then
+                cells[each.slot] = true
+                cellCount += 1
+            end
+        end
+        if cellCount > CELL_SLOTS then
+            return nil, "keeps cells in more slots than a closure may name", pc
+        end
+        if made.frees ~= "nothing" and not fn.claims.frees then
+            return nil, "may free something, and says it doesn't", pc
+        end
+        if made.frees == "anything" and objectrules.of(name, opcode.fields).kind == "staged" then
+            -- A metamethod's call is staged in the frame's last slots.
+            local effects: {Effect} = {}
+            lose(effects, math.max(1, fn.claims.slots - STAGED + 1), fn.claims.slots)
+            for _, each in ipairs(made.effects) do
+                effects[#effects + 1] = each
+            end
+            made.effects = effects
+        end
+        if not rules.sure(name) then
+            made.drops = dropsAt(fn.claims, pc)
+            if fn.lands and #made.next == 1 then
+                part(maker, made, rule ~= nil and (rule.how == "boxed" or rule.how == "typed"))
+            end
+        end
+    end
+    local lent: {boolean} = {}
+    for slot = 1, fn.parameters + 1 do
+        lent[slot] = false
+    end
+    local entries: {ownership.Entry} = {{at = 1, taken = lent}}
+    if fn.entry ~= 0 then
+        local taken: {boolean} = {false}
+        for parameter, takes in ipairs(fn.claims.taken) do
+            taken[parameter + 1] = takes
+        end
+        entries[2] = {at = fn.entry + 1, taken = taken}
+    end
+
+    return {slots = fn.claims.slots, entries = entries, steps = maker.steps}, nil, nil
+end
+
+--- What is wrong with the claims of `fn`, and at which instruction, from 0, or nil.
+export function check(fn: Function, context: Context): (string?, integer?)
+    local made, wrong, at = plan(fn, context)
+    if made == nil then
+        return wrong, at
+    end
+    wrong, at = ownership.check(made as ownership.Plan)
+
+    return wrong, at ~= nil and (at as integer) - 1 or nil
+end
