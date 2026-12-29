@@ -174,10 +174,10 @@ end
 function M.everyWordDecodesToAnOpcodeTheTableHolds(): nil
     refused(
         fn(VALID, nil, function(made: any): nil
-            made.code[6] = 232
+            made.code[6] = 235
         end),
         5,
-        "no opcode is numbered 232"
+        "no opcode is numbered 235"
     )
     refused(
         fn(VALID, nil, function(made: any): nil

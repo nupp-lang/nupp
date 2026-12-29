@@ -143,6 +143,11 @@ each("UNBOX.I UNBOX.F ANYCAST.I64 ANYCAST.F64", row("reads 2"))
 each("Not NOT.V ISNIL.V", row("reads 2, plain 1"))
 each("JmpIf JmpIfNot JT.V JF.V", row("reads 1"))
 each("Move MOV.V", row("copied 1 2"))
+-- What the compiler puts in for the claims themselves
+-- (nupp.compiler.vm.ownershipdrops).
+each("RETAIN.V", row("reads 2, owned 1"))
+each("TAKE.V", row("takes 2, owned 1"))
+each("RELEASE.V", row("drops 1"))
 each("GetUpval GETUPVAL.V", row("loan 1 0"))
 each("GetCell GETCELL.V LOADF.V", row("loan 1 2"))
 each("SetCell SETCELL.V", row("keeps 1, takes 2", "field"))
@@ -196,7 +201,8 @@ const SURE: {[string]: boolean} = {}
 for name in (
     "K Nil Move Not JmpIf JmpIfNot MOV.I MOV.F MOV.V MOV.X KINT KI64 KF64 KV KBOX NOT.V ISNIL.V JT.V JF.V "
     .. "GETUPVAL.V GetUpval RET.I RET.F RET.V RET.X RET.0 RET.N Ret RetN RetV LISTLEN LISTGET.I64 LISTGET.F64 "
-    .. "LISTGET.V LISTSET.I64 LISTSET.F64 LISTSET.V LOADE.I64 LOADE.F64 STOREE.I64 STOREE.F64"
+    .. "LISTGET.V LISTSET.I64 LISTSET.F64 LISTSET.V LOADE.I64 LOADE.F64 STOREE.I64 STOREE.F64 RETAIN.V "
+    .. "RELEASE.V TAKE.V"
 ):gmatch("%S+") do
     SURE[name] = true
 end

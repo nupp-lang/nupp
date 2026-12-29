@@ -274,6 +274,12 @@ export function claims(op: uint64): uint64
         return 0x110041ULL
     elseif op == 231ULL then -- STOREE.F64
         return 0x110041ULL
+    elseif op == 232ULL then -- RETAIN.V
+        return 0x19210041ULL
+    elseif op == 233ULL then -- RELEASE.V
+        return 0x150041ULL
+    elseif op == 234ULL then -- TAKE.V
+        return 0x19240041ULL
     elseif op == 244ULL then -- DataGet
         return 0xCULL
     elseif op == 245ULL then -- DataPut

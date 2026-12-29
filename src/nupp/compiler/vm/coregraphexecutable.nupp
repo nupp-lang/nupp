@@ -14,6 +14,8 @@ const genericversions = require("nupp.compiler.vm.genericversions")
 const programtyping = require("nupp.compiler.vm.programtyping")
 const {type Registers, type Typing} = require("nupp.compiler.vm.functiontyping")
 local functiontyping = require("nupp.compiler.vm.functiontyping")
+const ownershipdrops = require("nupp.compiler.vm.ownershipdrops")
+const ownershipplan = require("nupp.core.bytecode.ownershipplan")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
 local frametables = require("nupp.compiler.vm.frametables")
 local frameclosures = require("nupp.compiler.vm.frameclosures")
@@ -121,6 +123,9 @@ end
 -- What the stores into an object name, by the class its function holds it in. Any
 -- other is where some caller put it.
 const STORED: {[string]: string} = {frame = ".FRAME", region = ".REGION", gc = ".GC"}
+
+-- Whether what is built says what it does with claims (`useClaims`).
+local claimed: boolean = false
 
 -- Graph `g`'s executable function: its instructions, calls and frame plan.
 -- `catalog` answers its contracts and modules by the ids its graph names,
@@ -369,7 +374,11 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         intCount, floatCount = intCount + intRoom, floatCount + floatRoom
     end
     need(callsTyped or not takesObjects, "a function that passes typed objects has no room for its calls")
-    local staged = callstaging.slots(g, catalog, callBase, typedClass, immediateOperands)
+    -- With claims, a call borrows its arguments from slots that outlast it.
+    local claiming = typedValues and claimed
+    local staged = claiming and {} or callstaging.slots(g, catalog, callBase, typedClass, immediateOperands)
+    -- What the functions its typed calls name say of their claims, by id.
+    local callees: {[integer]: ownershipplan.Claims} = {}
     local instructions, positions, starts, patches, calls = {}, {}, {}, {}, {}
     local constants = copy(g.constants)
     -- What its typed instructions name, beside today's constants.
@@ -940,6 +949,11 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             emit(unboxing(class, 0, callBase + 1, nil), 0)
             emit({class == "i" and "RET.I" or "RET.F", 0}, 0)
         end
+        if claiming then
+            -- Nothing gets past the return, and the check of claims has to see that.
+            emit({"Nil", callBase}, 0)
+            emit({"Ret", callBase}, 0)
+        end
     end
 
     -- Whether parameter `value` comes in a value slot and only the body holds it
@@ -1049,6 +1063,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local function releaseObject(cleaner: integer, args: {integer}, position: integer, looped: boolean?): nil
         emit({"Move", callBase, physical(args[1])}, position)
         emit({"Move", callBase + 1, physical(args[2])}, position)
+        callees[cleaner] = typedentries.claims(entries[cleaner])
         local at = emit(
             {"CALLT", callBase, intRoom > 0 and intCall or 0, floatRoom > 0 and floatCall or 0, 0, cleaner},
             position
@@ -1629,6 +1644,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                         )
                     elseif typedCall ~= nil then
                         local answered = typedPlan.calls[block.id]
+                        callees[typedTarget as integer] = typedentries.claims(typedCall as TypedEntry)
                         local destination = answered ~= nil and DESTINATIONS[answered.class] or 0
                         -- A window no argument or result uses is named from its start.
                         at = emit(
@@ -1716,6 +1732,49 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         instructions[
             frameAt as integer
         ] = {"ENTER", intCount, floatCount, 0, entryAt, own ~= nil and typedentries.word(own as TypedEntry) or 0}
+    end
+    local claims: string? = nil
+    if claiming then
+        local said = own ~= nil and typedentries.claims(own as TypedEntry) or nil
+        local lowered = ownershipdrops.lower({
+            instructions = instructions,
+            entry = own ~= nil and entryAt + 1 or 0,
+            parameters = g.nparams as integer,
+            slots = highest + 1,
+            spare = scratch + 1,
+            taken = said ~= nil and said.taken or {},
+            results = said ~= nil and said.results or {},
+            lands = lands or checks and window.keeps,
+            cells = nil,
+            callee = function(callee: integer): ownershipplan.Claims?
+                return callees[callee]
+            end
+        })
+        local starts, places = lowered.starts, lowered.places
+        local moved: {integer} = {}
+        for at, origin in ipairs(lowered.origins) do
+            moved[at] = positions[origin]
+        end
+        instructions, positions = lowered.instructions, moved
+        if own ~= nil then
+            instructions[places[frameAt as integer]][5] = starts[entryAt + 1] - 1
+        end
+        for _, call in ipairs(calls) do
+            call.pc = places[call.pc + 1] - 1
+            call.resumePC = call.pc + 1
+        end
+        for block, start in ipairs(firstStarts) do
+            firstStarts[block] = starts[start]
+        end
+        for _, body in ipairs(emitted) do
+            for _, block in ipairs(body) do
+                block.first, block.last = starts[block.first], starts[block.last + 1] - 1
+                for at, stop in pairs(block.stops) do
+                    block.stops[at] = starts[stop + 1] - 1
+                end
+            end
+        end
+        claims = ownershipplan.encode(lowered.claims)
     end
     -- The encoder checks the final operands after the branch fixups.
     local encoded = {}
@@ -1814,7 +1873,9 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         anyModule = window.anyModule,
         lands = lands or checks and window.keeps,
         closureCount = closureCount,
-        typed = typedValues and {pool = pool, layout = sections.layout(highest + 1, intCount, floatCount)} or nil
+        typed = typedValues
+        and {pool = pool, layout = sections.layout(highest + 1, intCount, floatCount), claims = claims}
+        or nil
     }
 end
 
@@ -1856,6 +1917,12 @@ local typedChosen: boolean? = nil
 --- one, and with nil by the default again.
 export function useTyped(chosen: boolean?): nil
     typedChosen = chosen
+end
+
+--- Has every typed function after this say what it does with claims, or none. No build
+--- does yet: the runtime counts none while the collector frees values.
+export function useClaims(chosen: boolean): nil
+    claimed = chosen
 end
 
 --- Whether a build is for the typed interpreter: as `useTyped` chose, and else unless

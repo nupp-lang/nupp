@@ -1,0 +1,214 @@
+--[[
+Claims the compiler puts into typed functions (nupp.compiler.vm.ownershipdrops): every
+function a program makes passes the check of claims (nupp.core.bytecode.ownershipplan),
+with what each function its typed calls name says of itself.
+]]
+local loader: any = require
+local test = require("assert")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local env: any = loader("nupp.compiler.project.env")
+local program: any = loader("nupp.compiler.vm.programgraph")
+local route: any = loader("nupp.compiler.pe.route")
+local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local drops: any = loader("nupp.compiler.vm.ownershipdrops")
+local plans: any = loader("nupp.core.bytecode.ownershipplan")
+local recordfactory: any = loader("tests.helpers.recordfactory")
+local fixture: any = loader("tests.helpers.projectfixture")
+
+local M = {}
+
+-- The program of `source`, derived for the typed interpreter with claims.
+local function derived(source: string): any
+    local dir = fixture.tempProject({["nupp.lua"] = "return {include = {\"src\"}}\n", ["src/main.nupp"] = source})
+    local path = dir .. "/src/main.nupp"
+    local parsed = parser.parse(source, path)
+    test.eq(#parsed.errors, 0, "parses")
+    local diagnostics = check.check(parsed, path, env.new(dir), {moduleName = "main"})
+    for _, item in ipairs(diagnostics) do
+        test(item.severity ~= "error", tostring(item))
+    end
+    local modules = {{name = "main", path = path, parsed = parsed, diagnostics = diagnostics}}
+    local catalog = recordfactory.describe(modules, "main")
+    local compiled = program.compile(catalog, route.profile())
+    executable.useClaims(true)
+    local ok, code = pcall(executable.fromChecked, compiled, 8, true, true)
+    executable.useClaims(false)
+    fixture.remove(dir)
+    if not ok then
+        error(code, 0)
+    end
+    executable.validate(code)
+
+    return code
+end
+
+-- Holds every typed function of `source` to its claims, and answers how many
+-- instructions they have of each name.
+local function holds(name: string, source: string): {[string]: integer}
+    local code = derived(source)
+    local claims: {[integer]: any} = {}
+    local counts: {[string]: integer} = {}
+    for index, fn in ipairs(code.functions) do
+        if fn.typed ~= nil then
+            local size = #fn.instructions
+            local read, problem = plans.decode(fn.typed.claims, size)
+            test.eq(problem, nil, name)
+            claims[index - 1] = read
+        end
+    end
+    local describe = drops.describer()
+    for index, fn in ipairs(code.functions) do
+        if fn.typed ~= nil then
+            local words: {string} = {}
+            local entry: integer = 0
+            for at, instruction in ipairs(fn.instructions) do
+                words[at] = bytecode.encode(instruction)
+                counts[instruction[1]] = (counts[instruction[1]] or 0) + 1
+                if instruction[1] == "ENTER" and entry == 0 then
+                    entry = instruction[5]
+                end
+            end
+            local problem, at = plans.check(
+                {
+                    code = table.concat(words),
+                    entry = entry,
+                    parameters = fn.nparams,
+                    claims = claims[index - 1],
+                    lands = fn.lands == true,
+                    cells = nil
+                },
+                {
+                    describe = describe,
+                    callee = function(id: integer): any
+                        return claims[id]
+                    end
+                }
+            )
+            test.eq(problem, nil, ("%s, function %d at %s"):format(name, index - 1, tostring(at)))
+        end
+    end
+
+    return counts
+end
+
+const PROGRAMS: {
+    {string}
+} = {
+    {"numbers", "local function add(a: integer, b: integer): integer\n    return a + b\nend\nreturn add(1, 2)\n"},
+    {
+        "a value read twice",
+        [[
+local function twice(t: {integer}): integer
+    local first = t
+    t[1] = 4
+    return first[1] + #t
+end
+return twice({1, 2})
+]]
+    },
+    {
+        "paths that meet",
+        [[
+local function pick(a: string, b: string, first: boolean): string
+    local chosen = b
+    if first then
+        chosen = a
+    end
+    return chosen .. "!"
+end
+return pick("x", "y", true)
+]]
+    },
+    {
+        "a loop",
+        [[
+local function join(names: {string}): string
+    local out = ""
+    for index, name in ipairs(names) do
+        if index > 1 then
+            out = out .. ","
+        end
+        out = out .. name
+    end
+    return out
+end
+return join({"a", "b"})
+]]
+    },
+    {
+        "swapped in a loop",
+        [[
+local function swap(a: {integer}, b: {integer}, count: integer): {integer}
+    for _ = 1, count do
+        local held = a
+        a = b
+        b = held
+    end
+    return a
+end
+return #swap({1}, {2, 3}, 3)
+]]
+    },
+    {
+        "closures and cells",
+        [[
+local function counter(name: string): function(): string
+    local count = 0
+    return function(): string
+        count = count + 1
+        return name .. count
+    end
+end
+local next = counter("n")
+next()
+return next()
+]]
+    },
+    {
+        "a value after a number",
+        [[
+local function label(count: integer, name: string): string
+    if count > 1 then
+        return name .. "s"
+    end
+    return name
+end
+return label(2, "cat") .. label(1, "dog")
+]]
+    },
+    {
+        "errors",
+        [[
+local function guarded(run: function(): integer): (boolean, any)
+    return pcall(run)
+end
+local ok = guarded(function(): integer
+    error("no")
+end)
+return ok
+]]
+    },
+    {
+        "records",
+        [[
+local record Point
+    x: integer
+    label: string
+end
+local function moved(p: Point, by: integer): Point
+    return Point(x = p.x + by, label = p.label)
+end
+return moved(Point(x = 1, label = "a"), 2).label
+]]
+    }
+}
+
+function M.everyFunctionKeepsItsClaims(): nil
+    for _, each in ipairs(PROGRAMS) do
+        holds(each[1], each[2])
+    end
+end
+
+return M

@@ -566,6 +566,12 @@ export function shape(op: uint64): uint64
         return 0xC7802ULL
     elseif op == 231ULL then -- TYPED_STOREE_F64
         return 0x8047802ULL
+    elseif op == 232ULL then -- TYPED_RETAIN_V
+        return 0x7006ULL
+    elseif op == 233ULL then -- TYPED_RELEASE_V
+        return 0x7002ULL
+    elseif op == 234ULL then -- TYPED_TAKE_V
+        return 0x7006ULL
     elseif op == DATA_GET then
         return 0x300EULL
     elseif op == DATA_PUT then
@@ -1036,6 +1042,12 @@ export function objects(op: uint64): uint64
         return 0x102ULL
     elseif op == 231ULL then -- TYPED_STOREE_F64
         return 0x102ULL
+    elseif op == 232ULL then -- TYPED_RETAIN_V
+        return 0x200000001ULL
+    elseif op == 233ULL then -- TYPED_RELEASE_V
+        return 0x200000001ULL
+    elseif op == 234ULL then -- TYPED_TAKE_V
+        return 0x200000001ULL
     elseif op == DATA_GET then
         return 0x200000001ULL
     elseif op == DATA_PUT then

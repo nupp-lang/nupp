@@ -7,6 +7,7 @@ entries that say so in its code.
 
 const corelibrary = require("nupp.compiler.vm.corelibrary")
 const genericversions = require("nupp.compiler.vm.genericversions")
+const ownershipplan = require("nupp.core.bytecode.ownershipplan")
 const objectsignatures = require("nupp.compiler.vm.objectsignatures")
 const typedrecords = require("nupp.compiler.vm.typedrecords")
 const sections = require("nupp.compiler.vm.typedsections")
@@ -80,6 +81,27 @@ export function enters(g: any, entry: Entry, class: {[integer]: string}): boolea
     end
 
     return true
+end
+
+--- What a typed call entered as `entry` says of the claims it passes and gets, which
+--- its caller works out alike: its result is one, and it borrows its arguments. It
+--- takes one that comes after a number, which today's calls put in another slot than
+--- typed ones, so both leave it a claim there.
+export function claims(entry: Entry): ownershipplan.Claims
+    local taken: {boolean} = {}
+    for value, class in ipairs(entry.params) do
+        if class == "v" then
+            taken[#taken + 1] = value ~= #taken + 1
+        end
+    end
+
+    return {
+        slots = 0,
+        taken = taken,
+        results = entry.result == "v" and {ownershipplan.CLAIM} or {},
+        frees = true,
+        runs = {}
+    }
 end
 
 --- The word ENTER gives `entry` in: a byte for how many parameters are values,

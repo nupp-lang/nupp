@@ -3331,6 +3331,48 @@ export const LIST: {
         pool = ""
     },
     {
+        name = "RETAIN.V",
+        constant = "RETAIN_V",
+        number = 232,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "RELEASE.V",
+        constant = "RELEASE_V",
+        number = 233,
+        extended = false,
+        flow = "next",
+        fields = {{class = "v", mode = "def", offset = 1, bytes = 1}},
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
+        name = "TAKE.V",
+        constant = "TAKE_V",
+        number = 234,
+        extended = false,
+        flow = "next",
+        fields = {
+            {class = "v", mode = "def", offset = 1, bytes = 1},
+            {class = "v", mode = "use", offset = 2, bytes = 1}
+        },
+        allocates = false,
+        suspends = false,
+        role = "plain",
+        pool = ""
+    },
+    {
         name = "DATAGET",
         constant = "DATAGET",
         number = 244,
