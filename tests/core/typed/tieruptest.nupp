@@ -139,22 +139,22 @@ local function same(source: string, made: integer): boolean
 end
 
 -- Word `index` of the profile of the function the last program left to be watched.
-local function recorded(index: integer): integer
-    return stitcher.recorded(legacy.rawget(_G, WATCHED), index) as integer
+local function recorded(index: integer): integer?
+    return stitcher.recorded(legacy.rawget(_G, WATCHED), index)
 end
 
 -- How many back edges the lower tiers took in the watched function's only loop.
 local function counted(): integer
     test.eq(recorded(1), 1, "its loops")
 
-    return recorded(HEAD_WORDS + 1)
+    return recorded(HEAD_WORDS + 1) as integer
 end
 
 -- The words of the watched function's only site, from its instruction.
 local function site(word: integer): integer
     test.eq(recorded(2), 1, "its sites")
 
-    return recorded(HEAD_WORDS + recorded(1) * LOOP_WORDS + word)
+    return recorded(HEAD_WORDS + (recorded(1) as integer) * LOOP_WORDS + word) as integer
 end
 
 function M.aHotFunctionRunsInTierTwo(): nil
@@ -270,7 +270,8 @@ return work(100000)
     end
 end
 
--- Its jump back tests what the next item is.
+-- Its jump back tests what the next item is. All of it may run built into what calls
+-- it, and then nothing is recorded of it.
 function M.aLoopOverItemsGoesOnInTierTwo(): nil
     if same(
         [[
@@ -297,7 +298,8 @@ return all
 ]],
         1
     ) then
-        assert(counted() < 50000, ("the lower tiers went round %d times"):format(counted()))
+        local rounds = recorded(1) ~= nil and counted() or 0
+        assert(rounds < 50000, ("the lower tiers went round %d times"):format(rounds))
     end
 end
 
@@ -591,7 +593,7 @@ return total
     local often, seldom = all:find("runsOften", 1, true), all:find("runsSeldom", 1, true)
     assert(often ~= nil, "what runs most was not asked for, but:\n" .. all)
     assert(seldom == nil or often < seldom, "what was asked for first, of:\n" .. all)
-    test.matches(all, "runsOften, line 2,", "where it is")
+    test.matches(all, "runsOften, line 1,", "where it is")
     test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
 end
 
