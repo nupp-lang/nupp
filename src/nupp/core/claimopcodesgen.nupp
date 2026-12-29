@@ -138,7 +138,10 @@ export function source(): string
         ""
     }
     for code, name in ipairs(HOWS) do
-        lines[#lines + 1] = "export const HOW_" .. name:upper() .. ": uint64 = " .. code .. "ULL"
+        -- The check refuses whatever it has no name for, so this one needs none.
+        if name ~= "refused" then
+            lines[#lines + 1] = "export const HOW_" .. name:upper() .. ": uint64 = " .. code .. "ULL"
+        end
     end
     lines[#lines + 1] = ""
     for code, name in ipairs(KINDS) do

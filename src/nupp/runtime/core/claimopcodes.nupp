@@ -34,7 +34,6 @@ export const HOW_LIBRARY: uint64 = 9ULL
 export const HOW_HANDLER: uint64 = 10ULL
 export const HOW_ELEMENT: uint64 = 11ULL
 export const HOW_POPPED: uint64 = 12ULL
-export const HOW_REFUSED: uint64 = 13ULL
 
 export const READS: uint64 = 1ULL
 export const KEEPS: uint64 = 2ULL

@@ -25,9 +25,9 @@ const weak = require("nupp.runtime.vm.gcweak")
 const weakindex = require("nupp.runtime.vm.weakindex")
 const weaklinks = require("nupp.runtime.vm.weaklinks")
 
---- The count of an object nobody frees: a constant of the image, or one that more
---- claims were taken on than the header can count.
-export const IMMORTAL: uint64 = 0xffffffffULL
+-- The count of an object nobody frees: a constant of the image, or one that more
+-- claims were taken on than the header can count.
+const IMMORTAL: uint64 = 0xffffffffULL
 
 --- What `release` and `drain` keep between calls. Zeroed storage is a fresh one.
 export struct Queue
