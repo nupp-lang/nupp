@@ -39,7 +39,7 @@ export record Latency
     end
 
     --- Counts one frame of `value` nanoseconds.
-    function record(self, value: integer)
+    function record(self, value: integer): nil
         local bucket = lowest(math.max(value, 0))
         self.counts[bucket] = (self.counts[bucket] or 0) + 1
         self.total = self.total + 1

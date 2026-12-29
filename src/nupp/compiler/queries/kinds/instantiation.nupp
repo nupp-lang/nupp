@@ -1,0 +1,24 @@
+--[[
+The code of one version of a generic: the generic's graph at the kinds its key names.
+]]
+
+const engine = require("nupp.compiler.queries.engine")
+const numbers = require("nupp.compiler.queries.kindnumbers")
+const prepared = require("nupp.compiler.queries.kinds.prepared")
+const {type Engine} = require("nupp.compiler.queries.engine")
+
+--- The module's kept piece holds the code.
+export const UNWRITTEN: string = "the module's piece holds it"
+
+--- The key of `name`'s code in `module`.
+export function contentKey(module: string, name: string): string
+    return prepared.contentKey(module, name)
+end
+
+--- Lowers it. The engine's context is a function that does, given the key.
+export function compute(e: Engine, key: string): any
+    engine.get(e, numbers.PREPARED, prepared.shared(key))
+    engine.get(e, numbers.PREPARED, key)
+
+    return (e.context as function(string): any)(key)
+end

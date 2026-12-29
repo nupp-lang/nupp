@@ -99,6 +99,7 @@ for _, name in ipairs({
     "STRING_BYTE",
     "STRING_SUB_EQUALS",
     "LIST_ELEMENT",
+    "KEY_PLACE",
     "TABLE_ISFROZEN",
     "TABLE_PACKEDKIND",
     "TABLE_CONTAINS",

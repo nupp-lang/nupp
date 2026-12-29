@@ -846,8 +846,9 @@ end
 function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
     local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
     -- The edited modules go under a source root of their own, each where its name says, so
-    -- the project finds them by their names.
-    local include = "build/pehandlertest"
+    -- the project finds them by their names. It takes no source from its `build`.
+    local scratch = require("tests.helpers.scratchdir")
+    local include = fs.normalize(scratch.make())
     local len, listlen = opcode("Len"), opcode("LISTLEN")
     for _, fixture in ipairs(fixtures) do
         local text
@@ -860,7 +861,7 @@ function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
         end
         if text ~= nil then
             fixture.include = include
-            fixture.path = ("%s/%s/%s.nupp"):format(paths.root, include, (fixture.moduleName:gsub("%.", "/")))
+            fixture.path = ("%s/%s.nupp"):format(include, (fixture.moduleName:gsub("%.", "/")))
             assert(fs.mkdir(fs.dirname(fixture.path)) or fs.exists(fs.dirname(fixture.path)))
             local file = assert(io.open(fixture.path, "wb"))
             file:write(text)
@@ -905,6 +906,7 @@ function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
     test.eq(table.concat(guestbuild.dispatchedHandlers(alone), " "), "Invalid")
     test.eq(handlers.moduleOf("Invalid", alone), handlers.TYPED_STEP_MODULE)
     test.eq(callees(handlers.dispatched(alone, "Invalid")), "nupp.runtime.core.guestops.fail")
+    scratch.remove(include)
 end
 
 -- A guest's entry installs the typed handlers beside the others: its program is typed

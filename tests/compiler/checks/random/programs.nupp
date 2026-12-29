@@ -680,6 +680,30 @@ export function source(program: Program): string
     ) .. (counting and numbers.PROLOGUE or "") .. table.concat(writer.lines, "\n") .. "\n" .. EPILOGUE
 end
 
+--- What `program` has for a Lua file, its functions of numbers, and the
+--- lines it logs there. Nil where there is none.
+export function lua(program: Program): (string?, string?)
+    local units: {numbers.Unit} = {}
+    local log: {string} = {}
+    for _, scenario in ipairs(program.scenarios) do
+        local unit = scenario.numbers
+        if unit ~= nil then
+            local kept = numbers.lua(unit)
+            if #kept.functions > 0 then
+                units[#units + 1] = kept
+                numbers.run(kept, log, function(): never
+                    error("a Lua file's function has no answer", 0)
+                end)
+            end
+        end
+    end
+    if #log == 0 then
+        return nil, nil
+    end
+
+    return numbers.luaSource(units), table.concat(log, "\n")
+end
+
 --- The statement kinds and operators `program` holds, by name: what the
 --- check's list of refused constructs names.
 export function constructs(program: Program): {[string]: boolean}

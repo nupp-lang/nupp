@@ -203,6 +203,23 @@ local REPORT_SCHEMA = {
             .. "work gets, and only less work shortens it.",
             properties = {processIsolated = phasePrediction, shared = phasePrediction, shell = phasePrediction},
         },
+        tierTwo = {
+            type = "object",
+            description = "What the optimizing compiler did in the processes that ran suites. Present only when NUPP_CORE_TIER=2 asks for it.",
+            properties = {
+                processes = {type = "integer", description = "Processes that ran suites."},
+                compiled = {type = "integer", description = "Those of them in which it made code."},
+                made = {type = "integer", description = "Functions and loops it made code of."},
+                dropped = {type = "integer", description = "Those asked for and neither made nor refused."},
+                refused = {
+                    type = "array",
+                    description = "Each function it refused, and why.",
+                    items = {type = "string"}
+                },
+                problems = {type = "array", description = "Why a process has no counts.", items = {type = "string"}},
+            },
+            required = {"processes", "compiled", "made", "dropped", "refused", "problems"},
+        },
     },
     required = {
         "schemaVersion",

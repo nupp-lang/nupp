@@ -1,0 +1,24 @@
+--[[
+What lowering one function reads: an input holding a digest. A module has one for
+each of its functions and versions of generics, and one under the empty name for
+what they share, which is its records, signatures, contracts and typed entries.
+]]
+
+--- Set from outside, by nupp.compiler.queries.functions.
+export const INPUT: boolean = true
+
+--- An input is computed from the checked program again, never from a record.
+export const UNWRITTEN: string = "it is an input"
+
+--- The key of what `name` of `module` is lowered from. An empty `name` is what the
+--- whole module shares.
+export function contentKey(module: string, name: string): string
+    return module .. "\0" .. name
+end
+
+--- The key of what the module of `key` shares.
+export function shared(key: string): string
+    const at = assert(key:find("\0", 1, true), "the key names no module")
+
+    return key:sub(1, at)
+end

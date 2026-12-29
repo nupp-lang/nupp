@@ -30,6 +30,7 @@ const heap = require("nupp.runtime.vm.heap")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const gueststrings = require("nupp.runtime.core.gueststrings")
 const guesttables = require("nupp.runtime.core.guesttables")
+const keyindex = require("nupp.runtime.core.keyindex")
 const framedtables = require("nupp.runtime.core.framedtables")
 const guestnumbers = require("nupp.runtime.core.guestnumbers")
 const guesterrors = require("nupp.runtime.core.guesterrors")
@@ -400,6 +401,10 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return guesttables.listElement(ctx, a, b)
     elseif id == tablelibrary.LIST_STORE then
         return guesttables.listStore(ctx, a, b, c)
+    elseif id == tablelibrary.KEY_PLACE then
+        return keyindex.place(a, b, c)
+    elseif id == tablelibrary.KEY_INDEX then
+        return keyindex.build(ctx, a, b, c)
     elseif id == librarycalls.NEXT_STEP then
         return nextStep(ctx, a)
     elseif id == librarycalls.TONUMBER then

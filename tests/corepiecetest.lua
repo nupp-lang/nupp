@@ -423,6 +423,9 @@ function M.projectPiecesTravelAcrossRootsAndFollowTheCurrentProgram()
         keep = function(key, piece)
             entries[key] = codec.encodePiece(piece)
         end,
+        -- It keeps nothing of a module's last build, so each piece is whole or new.
+        reuse = function()
+        end,
         close = function()
         end,
     }
@@ -852,6 +855,70 @@ local function entryCalled(piece, key)
     end
 end
 
+-- The last of `modules` finished as a piece that starts from `last`'s code, with what
+-- the run lowered, by name in order.
+local function finishedFrom(modules, last)
+    local plain = require("nupp.compiler.project.plaincodec")
+    local digest = require("nupp.compiler.project.fingerprint").contentDigest(true)
+    local state = corepiece.program(checkedProgram(modules))
+    -- A program carries support modules of its own beside `modules`.
+    local place
+    for index, module in ipairs(state.catalog.modules) do
+        corepiece.start(state, index)
+        if module.name == modules[#modules].name then
+            place = index
+        end
+    end
+    local reuse = {
+        encode = function(value)
+            return plain.encode(value, true, {
+                strict = false,
+                checksum = function()
+                    return 0
+                end
+            })
+        end,
+        digest = digest,
+        piece = last and last.piece,
+        before = last and last.inputs
+    }
+    local piece = corepiece.finish(state, assert(place), nil, reuse)
+    assert(reuse.inputs, "the module's inputs can be encoded")
+    local lowered = {}
+    for name in pairs(reuse.run.lowered) do
+        lowered[#lowered + 1] = name
+    end
+    table.sort(lowered)
+
+    return {piece = piece, inputs = reuse.inputs}, table.concat(lowered, " "), reuse.run.counts
+end
+
+function M.anEditLowersOnlyTheFunctionItChanged()
+    local function check(before, after, expected)
+        local first = finishedFrom({{name = "pieces.alpha", text = before}})
+        local again, lowered, counts = finishedFrom({{name = "pieces.alpha", text = after}}, deepCopy(first))
+        test.eq(lowered, expected, "functions lowered")
+        local fresh = finishedFrom({{name = "pieces.alpha", text = after}})
+        local found = difference(again.piece, fresh.piece, "piece")
+        assert(found == nil, found)
+
+        return counts
+    end
+
+    check(ALPHA, ALPHA, "")
+    local counts = check(ALPHA, (ALPHA:gsub("value %* 3", "value * 4")), "/triple")
+    for _, count in ipairs(counts) do
+        if count.kind == "lowering" then
+            test.eq(count.reran, 1, "lowering queries that ran")
+        end
+    end
+    -- What the module's functions share has moved, so all of them are lowered.
+    local before = finishedFrom({{name = "pieces.alpha", text = ALPHA}})
+    local added = ALPHA .. "export function half(value: number): number return value / 2 end\n"
+    local grown, lowered = finishedFrom({{name = "pieces.alpha", text = added}}, before)
+    test.eq(select(2, lowered:gsub("/", "/")), #grown.piece.functions, "every function is lowered")
+end
+
 function M.typedPiecesLinkToTheWholeProgram()
     withTyped(function()
         local piececontracts = require("nupp.compiler.vm.piececontracts")
@@ -938,10 +1005,7 @@ end
 local function genericSources(sums)
     return {
         {name = "pieces.sums", text = sums or GENERIC_SUMS},
-        {
-            name = "pieces.again",
-            text = "local sums = require(\"pieces.sums\")\nexport const total = sums.total\n"
-        },
+        {name = "pieces.again", text = "local sums = require(\"pieces.sums\")\nexport const total = sums.total\n"},
         {
             name = "pieces.left",
             text = "local sums = require(\"pieces.sums\")\n"
@@ -985,6 +1049,83 @@ function M.piecesShareTheVersionsOfAGeneric()
         end
         test.eq(made["pieces.sums:total[T=int64]"], 1)
         test.eq(made["pieces.sums:total[T=float64]"], 1)
+    end)
+end
+
+function M.aBuildStartsFromTheLastOnesCode()
+    local kept
+
+    local function build(text, instructionDetails)
+        local catalog = checkedProgram({{name = "pieces.alpha", text = text}})
+        local lowered
+        local built = corepiece.compile(
+            catalog,
+            nil,
+            nil,
+            instructionDetails,
+            function(name)
+                if name ~= "pieces.alpha" then
+                    return nil
+                end
+
+                return {
+                    encode = function(value)
+                        return require("nupp.compiler.project.plaincodec").encode(value, true, {
+                            strict = false,
+                            checksum = function()
+                                return 0
+                            end
+                        })
+                    end,
+                    digest = require("nupp.compiler.project.fingerprint").contentDigest(true),
+                    piece = kept and kept.piece,
+                    before = kept and kept.inputs
+                }
+            end,
+            function(_, piece, from)
+                kept, lowered = {piece = deepCopy(piece), inputs = from.inputs}, from.run.lowered
+            end
+        )
+
+        return built[#built], lowered
+    end
+
+    build(ALPHA)
+    local piece, lowered = build((ALPHA:gsub("value %* 2", "value * 5")))
+    test.deepeq(lowered, {["/double"] = true})
+    local found = difference(piece, alone((ALPHA:gsub("value %* 2", "value * 5"))), "piece")
+    assert(found == nil, found)
+
+    -- The compiler's own build keeps code without its instruction details. A build that
+    -- needs them lowers it again, and one that doesn't takes either.
+    build(ALPHA, false)
+    piece, lowered = build(ALPHA)
+    test.eq(lowered["/double"], true)
+    found = difference(piece, alone(ALPHA), "piece")
+    assert(found == nil, found)
+    piece, lowered = build(ALPHA, false)
+    test.deepeq(lowered, {})
+    test.eq(piece.functions[1].instructions, nil)
+end
+
+function M.anEditInstantiatesOnlyTheGenericsItReaches()
+    withTyped(function()
+        local modules = genericSources()
+        local sums = {modules[1]}
+        local first = finishedFrom(sums)
+        assert(#first.piece.versions > 0, "the module makes versions of its generic")
+        local again, lowered = finishedFrom(sums, deepCopy(first))
+        test.eq(lowered, "", "nothing is lowered again")
+        local found = difference(again.piece, first.piece, "piece")
+        assert(found == nil, found)
+        for name in pairs(first.inputs.own) do
+            if name:sub(1, 1) == "=" then
+                local last = deepCopy(first)
+                last.inputs.own[name] = "another graph"
+                local _, one = finishedFrom(sums, last)
+                test.eq(one, name, "the version whose generic changed")
+            end
+        end
     end)
 end
 
@@ -1158,14 +1299,11 @@ function M.stubbedComputedImportsKeepTheEntrysRegistry()
     local entry = "pieces.main"
     local provider = "pieces.loader"
     local full = checkedProgram({
-        {
-            name = provider,
-            text = [[
+        {name = provider, text = [[
 export function load(name: string): any
     return require(name)
 end
-]]
-        },
+]]},
         {name = entry, text = "export const result = 42\n"},
     })
     local profile = route.profile()
@@ -1285,10 +1423,7 @@ function M.manualCatalogsDoNotRecordUnverifiableProjects()
         error("a manually checked catalog has no verified project to record")
     end
     local okay, problem = pcall(function()
-        for _, inputs in ipairs({
-            {{name = "pieces.main", text = "export const result = 42\n"}},
-            sources()
-        }) do
+        for _, inputs in ipairs({{{name = "pieces.main", text = "export const result = 42\n"}}, sources()}) do
             local catalog = checkedProgram(inputs)
             assert(catalog.checkedProject == nil)
             local pieces = corepiece.compile(catalog)
