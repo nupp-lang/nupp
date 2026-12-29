@@ -7,7 +7,8 @@ answer what plain code does.
 Each function takes and gives integers, floats and `uint64`s, and integers and floats
 that may be nil. Its body tests them in chains, `x == nil or x < 48 or x > 57`, changes
 them between a number and nil across loops, `break` and early returns, reads digits,
-steps hashes and moves values between widths. Every function is called on its own with
+steps hashes, moves values between widths and takes the larger or smaller of a
+digit and a float it does not know for one. Every function is called on its own with
 several arguments, near the limits among them, and logs a line for each call.
 
 An `integer` that leaves 64 bits wraps in plain code and stops the program in typed code.
@@ -312,6 +313,13 @@ evaluate = function(walk: Walk, values: Values, given: Expression): Value
             yield wordValue(given.op == "<<" and words.shl(part, count) or words.shr(part, count))
         end
         case "cast" -> evaluate(walk, values, parts[1])
+        case "extreme" -> do
+            -- A digit against a float only the running program knows, made a float.
+            local bound = wordOf(walk, evaluate(walk, values, parts[1]))[1] + 0.0
+            local float = evaluate(walk, values, parts[2]).float ?? walk.invalid()
+            local other = given.op == "max" and float > bound or given.op == "min" and float < bound
+            yield Value(float = (other and float or bound) + 0.0)
+        end
         case "call" -> callOf(walk, values, given)[1]
         case "byte" -> do
             local text = evaluate(walk, values, parts[1]).text ?? walk.invalid()
@@ -638,6 +646,13 @@ writeValue = function(given: Expression): string
         case "invert" -> "(~" .. first .. ")"
         case "shift" -> ("(%s %s %d)"):format(first, assert(op), assert(given.count))
         case "cast" -> untyped and first or ("(%s as %s)"):format(first, typeOf(given.of))
+        case "extreme" -> do
+            local other = writeValue(parts[2])
+            local call = "math." .. assert(
+                op
+            ) .. "(" .. first .. ", " .. (untyped and other or "(" .. other .. " as any)") .. ")"
+            yield "(" .. call .. " + 0.0)"
+        end
         case "byte" -> do
             local text = parts[1].kind == "literal" and "(" .. first .. ")" or first
             local call = ("%s:byte(%s)"):format(text, writeValue(parts[2]))
