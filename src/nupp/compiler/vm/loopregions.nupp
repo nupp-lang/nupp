@@ -4,9 +4,14 @@ Regions around the loops that build typed objects in frame storage
 its function returns, so a loop that builds one a pass would fill the stack. In
 place of that, each loop around the object gets a region: every edge into the
 loop opens it, every edge back to its header closes it, and the object is a
-region object. A pass then starts where the first one did, and leaving the loop,
-by whatever way, needs nothing: an enclosing loop's close or the function's
-return frees what the last pass built.
+region object. A pass then starts where the first one did.
+
+An edge out of the loop closes the region too, so what the last pass built goes when
+the loop ends, by whatever way, and not when the function returns. One that leaves
+several loops closes the outermost, which frees what the others hold. It stays open
+where something built in the loop is used after it: an enclosing loop's close or the
+function's return frees that. An error that leaves the function frees it as a return
+does, and one that lands in it leaves the loop by an edge.
 
 An object is dead at the end of the pass that built it unless a parameter of the
 loop's header holds it: a graph's values are used only where their definition
@@ -16,12 +21,18 @@ before the header does.
 
 local {flow} = require("nupp.compiler.pe.graphcommon")
 
---- What an edge does to a loop's region: opens region `region`, 0 the first, or
---- closes it.
+--- What an edge does to loops' regions, each by its number, 0 the first: the one it
+--- closes, then the one it opens.
 export record Crossing
-    opens: boolean
-    region: integer
+    closes: integer?
+    opens: integer?
 end
+
+--- An object to place: the block that builds it and the values that hold it.
+export type Built = {
+    block: integer,
+    held: {[integer]: boolean}
+}
 
 --- The regions of a graph: how many, and what each edge of the graph does to one,
 --- by the edge itself.
@@ -84,13 +95,124 @@ end
 --- `inside` regions the loops around it take, or `kept` past a pass.
 export type Placing = "outside" | "inside" | "kept"
 
---- Places the objects of graph `g` that frame storage would hold, `built` naming
---- each one's block and the values that hold it, and answers where each goes and
---- the regions that takes.
-export function plan(g: any, built: {{
-    block: integer,
-    held: {[integer]: boolean}
-}}): ({Placing}, Regions)
+-- Where `object` goes among `loops`, those of graph `g`.
+local function placeOf(g: any, loops: {Loop}, object: Built): Placing
+    local placing: Placing = "outside"
+    for _, loop in ipairs(loops) do
+        if loop.body[object.block] then
+            -- No edge enters the first block to open a region at.
+            if loop.header == 1 then
+                return "kept"
+            end
+            for _, param in ipairs(g.blocks[loop.header].params) do
+                if object.held[param] then
+                    return "kept"
+                end
+            end
+            placing = "inside"
+        end
+    end
+
+    return placing
+end
+
+--- Whether a pass of a loop of graph `g` can see `object` from the one before, so
+--- that no region holds it.
+export function isKept(g: any, object: Built): boolean
+    local loops = loopsOf(flow(g))
+
+    return loops == nil or placeOf(g, loops, object) == "kept"
+end
+
+-- By block of graph `g`, which of the objects `built` it uses, by index. The first
+-- `immediates` of each operation's operands are no values.
+local function usesOf(g: any, built: {Built}, immediates: {[string]: integer}): {[integer]: {[integer]: boolean}}
+    local holding: {[integer]: {integer}} = {}
+    for index, object in ipairs(built) do
+        for value in pairs(object.held) do
+            local all = holding[value] or {}
+            holding[value] = all
+            all[#all + 1] = index
+        end
+    end
+    local out: {[integer]: {[integer]: boolean}} = {}
+    for _, block in ipairs(g.blocks) do
+        local used: {[integer]: boolean} = {}
+        out[block.id] = used
+
+        local function use(value: integer?): nil
+            for _, index in ipairs(holding[value or 0] or {}) do
+                used[index] = true
+            end
+        end
+
+        for at, op in ipairs(block.op) do
+            for operand = (immediates[op] or 0) + 1, #block.args[at] do
+                use(block.args[at][operand])
+            end
+        end
+        local term = block.term
+        use(term.value)
+        use(term.callee)
+        use(term.spread)
+        for _, list in ipairs({term.values or {}, term.args or {}}) do
+            for _, value in ipairs(list) do
+                use(value)
+            end
+        end
+        for _, edge in ipairs(term.edges or {}) do
+            for _, value in ipairs(edge.args) do
+                use(value)
+            end
+        end
+    end
+
+    return out
+end
+
+-- Whether graph `g` uses an object of `inside`, by index, once `edge` has left `loop`:
+-- the block it goes to takes one, or a block that runs before the loop is entered again
+-- uses one.
+local function usedPast(
+    g: any,
+    loop: Loop,
+    edge: any,
+    built: {Built},
+    inside: {integer},
+    uses: {[integer]: {[integer]: boolean}}
+): boolean
+    for _, index in ipairs(inside) do
+        for _, param in ipairs(g.blocks[edge.target].params) do
+            if built[index].held[param] then
+                return true
+            end
+        end
+    end
+    local seen: {[integer]: boolean} = {[loop.header] = true}
+    local work: {integer} = {edge.target}
+    while #work > 0 do
+        local at = table.remove(work) as integer
+        if not seen[at] then
+            seen[at] = true
+            local used = assert(uses[at])
+            for _, index in ipairs(inside) do
+                if used[index] then
+                    return true
+                end
+            end
+            for _, onward in ipairs(g.blocks[at].term.edges or {}) do
+                work[#work + 1] = onward.target
+            end
+        end
+    end
+
+    return false
+end
+
+--- Places the objects `built` of graph `g`, which frame storage would hold, and answers
+--- where each goes and the regions that takes. `immediates` says how many leading
+--- operands of each operation are no values.
+export function plan(g: any, built: {Built}, immediates: {[string]: integer}): ({Placing}, Regions)
     local placed: {Placing} = {}
     local regions = Regions(count = 0, edges = {})
     if #built == 0 then
@@ -98,44 +220,61 @@ export function plan(g: any, built: {{
     end
     local cfg = flow(g)
     local loops = loopsOf(cfg)
+    for index, object in ipairs(built) do
+        placed[index] = loops == nil and "kept" or placeOf(g, loops as {Loop}, object)
+    end
     if loops == nil then
-        for index in ipairs(built) do
-            placed[index] = "kept"
-        end
-
         return placed, regions
     end
-    local taken: {[Loop]: boolean} = {}
-    for index, object in ipairs(built) do
-        local around: {Loop} = {}
-        local kept = false
-        for _, loop in ipairs(loops) do
-            if loop.body[object.block] then
-                around[#around + 1] = loop
-                -- No edge enters the first block to open a region at.
-                kept = kept or loop.header == 1
-                for _, param in ipairs(g.blocks[loop.header].params) do
-                    kept = kept or object.held[param] == true
+
+    local function crossingAt(edge: any): Crossing
+        local crossing = regions.edges[edge] or Crossing(closes = nil, opens = nil)
+        regions.edges[edge] = crossing
+
+        return crossing
+    end
+
+    local uses: {[integer]: {[integer]: boolean}}? = nil
+    -- A loop comes after those around it, so the first region an edge out closes is the
+    -- outermost it can.
+    for _, loop in ipairs(loops) do
+        local inside: {integer} = {}
+        local first = false
+        for index, object in ipairs(built) do
+            if placed[index] == "inside" and loop.body[object.block] then
+                inside[#inside + 1] = index
+                first = first or object.block == loop.header
+            end
+        end
+        if #inside == 0 then
+            continue
+        end
+        local region = regions.count
+        regions.count += 1
+        for _, from in ipairs(cfg.incoming[loop.header]) do
+            local crossing = crossingAt(from.edge)
+            if not loop.body[from.from] then
+                crossing.opens = region
+            else
+                crossing.closes = region
+            end
+        end
+        uses = uses or usesOf(g, built, immediates)
+        for _, block in ipairs(cfg.rpo) do
+            -- What the header leaves by finds the region as the last pass closed it,
+            -- unless the header builds something itself.
+            if not loop.body[block] or block == loop.header and not first then
+                continue
+            end
+            for _, edge in ipairs(g.blocks[block].term.edges or {}) do
+                local crossing = regions.edges[edge]
+                if not loop.body[edge.target]
+                    and (crossing == nil or crossing.closes == nil)
+                    and not usedPast(g, loop, edge, built, inside, uses as {[integer]: {[integer]: boolean}})
+                then
+                    crossingAt(edge).closes = region
                 end
             end
-        end
-        if kept then
-            placed[index] = "kept"
-        elseif #around == 0 then
-            placed[index] = "outside"
-        else
-            placed[index] = "inside"
-            for _, loop in ipairs(around) do
-                taken[loop] = true
-            end
-        end
-    end
-    for _, loop in ipairs(loops) do
-        if taken[loop] then
-            for _, from in ipairs(cfg.incoming[loop.header]) do
-                regions.edges[from.edge] = Crossing(opens = not loop.body[from.from], region = regions.count)
-            end
-            regions.count += 1
         end
     end
 

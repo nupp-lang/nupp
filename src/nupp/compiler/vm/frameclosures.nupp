@@ -242,7 +242,7 @@ local function candidates(
                 continue
             end
             local held = aliases(g, block.dst[at])
-            if held == nil or loopregions.plan(g, {{block = block.id, held = held}})[1] == "kept" then
+            if held == nil or loopregions.isKept(g, {block = block.id, held = held}) then
                 continue
             end
             local site = Site(block = block.id, at = at, held = held, cells = {})

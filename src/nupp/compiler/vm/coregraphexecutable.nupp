@@ -698,7 +698,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- in parallel, results are unboxed into typed parameters, and last a
     -- parameter typed by its checked kind unboxes what came in tagged. An edge
     -- into a loop that keeps typed objects opens its region, and one back to its
-    -- header closes it.
+    -- header or out of it closes it.
     local function edgeMoves(edge: any, results: integer, resultClass: string?): {{any}}
         local params = g.blocks[edge.target].params
         local destinations, sources = {}, {}
@@ -775,7 +775,12 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
         local crossing = typedPlan.regions.edges[edge]
         if crossing ~= nil then
-            out[#out + 1] = {crossing.opens and "REGION.OPEN" or "REGION.CLOSE", regionStarts + crossing.region}
+            if crossing.closes ~= nil then
+                out[#out + 1] = {"REGION.CLOSE", regionStarts + (crossing.closes as integer)}
+            end
+            if crossing.opens ~= nil then
+                out[#out + 1] = {"REGION.OPEN", regionStarts + (crossing.opens as integer)}
+            end
         end
 
         return out

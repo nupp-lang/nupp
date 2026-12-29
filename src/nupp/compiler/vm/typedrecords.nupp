@@ -998,10 +998,7 @@ export function plan(
     out.held = objects.held
     -- What frame storage would hold, to place against the graph's loops.
     local framed: {Object} = {}
-    local placing: {{
-        block: integer,
-        held: {[integer]: boolean}
-    }} = {}
+    local placing: {loopregions.Built} = {}
 
     local function take(traced: Traced): nil
         for _, access in ipairs(traced.accesses) do
@@ -1046,7 +1043,7 @@ export function plan(
     for _, site in ipairs(closures or {}) do
         placing[#placing + 1] = {block = site.block, held = site.held}
     end
-    local placed, regions = loopregions.plan(read.g, placing)
+    local placed, regions = loopregions.plan(read.g, placing, read.immediates)
     for index, object in ipairs(framed) do
         if placed[index] ~= "outside" then
             move(object, placed[index] == "inside" and "region" or "gc")
