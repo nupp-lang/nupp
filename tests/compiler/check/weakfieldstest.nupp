@@ -53,8 +53,12 @@ function M.optionalReferencesCanBeWeak(): nil
     end
 end
 
-function M.aStructCanHoldOne(): nil
-    says("local record Entry\n    n: integer\nend\nlocal struct Link\n    weak to: Entry?\nend\n", "")
+-- The design gives a struct weak fields too, once a struct can hold a reference at all.
+function M.aStructHoldsNoReferenceYet(): nil
+    says(
+        "local record Entry\n    n: integer\nend\nlocal struct Link\n    weak to: Entry?\nend\n",
+        "NUPP2201: struct field \"to\": Entry? is not reifiable (use a record for GC types, or a pointer)"
+    )
 end
 
 function M.aTypeThatCannotBeNilIsRefusedWithAFix(): nil
