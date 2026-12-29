@@ -34,7 +34,7 @@ export const ROOM = 32
 
 --- A part of a value: its machine kind, where it is from the value's start, its bits in
 --- memory, and whether those are read with a sign.
-export type Part = {
+local type Part = {
     kind: integer,
     offset: integer,
     width: integer,

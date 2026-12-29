@@ -21,7 +21,7 @@ local test = require("assert")
 export const FUEL = 100000
 export const CONTEXT = 64
 export const LAYOUT: state.Layout = {results = 512}
-export const MEMORY = 1024
+const MEMORY = 1024
 
 --- An error is a number here: what `FAILURE` was given with this added.
 export const MADE = 1 << 40
