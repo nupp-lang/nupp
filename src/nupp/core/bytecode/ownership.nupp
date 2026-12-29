@@ -7,7 +7,7 @@ checked alone: what a call does with its arguments is what the callee's signatur
 A slot is `DEAD`, holding nothing to read; `PLAIN`, a value that needs no claim; `OWNED`,
 one claim or a plain value; `BORROWED`, a value its root keeps alive; or `LOANED`, a
 borrow that came out of a field whose value may be replaced. A root is the slot that has
-the claim, or a parameter, which the caller keeps alive.
+the claim, or a parameter or the running closure, which the caller keeps alive.
 
 Where paths meet, a slot only ever moves from `PLAIN` toward the others and from them to
 `DEAD`, so the walk over the instructions ends.
@@ -18,8 +18,8 @@ Where paths meet, a slot only ever moves from `PLAIN` toward the others and from
 --- It `reads` the value there, `takes` the claim there, or `keeps` an object while it
 --- replaces one of its fields. Or it gives the slot a value: a `plain` one, an `owned`
 --- one, the value of slot `from`, `copied` or `moved` with its claim, or one loaded
---- from a field of the object there, that is never replaced (`part`) or may be
---- (`loan`).
+--- from a field of the object there, or for slot 0 of the running closure, that is
+--- never replaced (`part`) or may be (`loan`).
 ---
 --- Every value is read and every claim taken before any slot is given one.
 export type Effect = {
@@ -64,6 +64,9 @@ const PLAIN = 1
 const OWNED = 2
 const BORROWED = 3
 const LOANED = 4
+
+-- The root of what the running closure holds, below every parameter's.
+const CLOSURE = -1024
 
 const FREED = "reads a value that may be freed"
 const CLAIMLESS = "gives up a claim it doesn't have"
@@ -195,6 +198,9 @@ end
 local function given(state: State, effect: Effect): (integer, integer)
     if effect.kind == "plain" or effect.kind == "owned" then
         return effect.kind == "owned" and OWNED or PLAIN, 0
+    end
+    if effect.from == 0 then
+        return effect.kind == "loan" and LOANED or BORROWED, CLOSURE
     end
     local held, root = state.held[effect.from], state.roots[effect.from]
     if held == OWNED then

@@ -276,6 +276,56 @@ function M.aReturnLendsOnlyAParameter(): nil
     fails("its own", "something else", lends(make(3), 3), {false})
 end
 
+-- What a closure holds lives as long as the call, unless it can be replaced.
+function M.theClosureKeepsWhatItHolds(): nil
+    passes("a capture read", {step({{"loan", 1, 0}}), read(1), leave()})
+    fails("a capture after a call", "may be freed", {
+        step({
+            {"loan", 1, 0}
+        }),
+        step({}, {
+            frees = "anything"
+        }),
+        read(1),
+        leave()
+    })
+    passes("one never replaced", {step({{"part", 1, 0}}), step({}, {frees = "anything"}), read(1), leave()})
+    fails("dropped", "doesn't have", {step({{"loan", 1, 0}}), drop(1), leave()})
+end
+
+-- Every opcode that touches a value slot or returns has a row, whose slots it names.
+function M.everyOpcodeHasItsRow(): nil
+    local rules: any = loader("nupp.core.bytecode.ownershiprules")
+    local opcodes: any = loader("nupp.core.bytecode.opcodes")
+    local listed: {[string]: boolean} = {}
+    for _, opcode in ipairs(opcodes.LIST) do
+        listed[opcode.name] = true
+        local found = rules.of(opcode.name, opcode.fields, opcode.flow)
+        if found ~= nil and found.how == "row" then
+            local modes: {[integer]: string} = {}
+            for _, field in ipairs(opcode.fields) do
+                if field.class == "v" then
+                    modes[field.offset] = field.mode
+                end
+            end
+            local named: {[integer]: boolean} = {[0] = true}
+            for _, effect in ipairs(found.effects) do
+                local gives = effect.kind ~= "reads" and effect.kind ~= "takes" and effect.kind ~= "keeps"
+                test.eq(modes[effect.slot], gives and "def" or "use", opcode.name .. " " .. effect.kind)
+                test(effect.from == 0 or modes[effect.from] == "use", opcode.name .. " comes from a slot it reads")
+                named[effect.slot], named[effect.from] = true, true
+            end
+            for offset in pairs(modes) do
+                test(named[offset], opcode.name .. " says nothing of the slot in byte " .. offset)
+            end
+        end
+    end
+    for _, name in ipairs(rules.names()) do
+        test(listed[name], "a row for an opcode there isn't: " .. name)
+    end
+    test(not pcall(rules.of, "NEW.THING", {{class = "v"}}, "next"), "an opcode without a row is refused")
+end
+
 -- ---- Random plans ---------------------------------------------------------
 
 -- An object: how many claims there are to it, and the fields it has claims in, one that

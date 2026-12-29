@@ -1,0 +1,162 @@
+--[[
+What each typed opcode does with the claims in its value slots
+(specs/todo/compiler/nogc.md#inference-and-verification), from which the check of a
+function's plan (nupp.core.bytecode.ownership) is made. Every opcode with a value
+operand, or that ends the function, needs a row, and the build stops on one without.
+
+A row lists effects, each a kind and the byte its slot is named in, as in
+`reads 2, loan 1 2`: a second byte is where the value comes from, and 0 there is the
+running closure, which its caller keeps alive.
+
+Releasing a value runs no program code. So an instruction that only gives up a claim or
+replaces a field frees no more than that, and one that may call a function, as a table's
+metamethod is, may free anything.
+
+An instruction that fails has taken what it takes, and drops that itself. One that jumps
+away because its operands need the slow way has taken nothing.
+]]
+
+--- What decides an opcode's effects.
+---
+--- | How | Effects |
+--- | --- | --- |
+--- | `row` | the row's own |
+--- | `new` | `owned`, or `plain` for an object without reference fields, which byte 2
+--- counts |
+--- | `boxed` | a call: it reads its callee and its arguments, and its results are owned
+--- |
+--- | `typed` | a call: what the callee's signature says |
+--- | `result` | a return: what this function's signature says of each result |
+--- | `refused` | none yet: a function that has one doesn't pass |
+export type How = "row" | "new" | "boxed" | "typed" | "result" | "refused"
+
+--- One effect, as nupp.core.bytecode.ownership has them, with the byte that names each
+--- slot for the slot.
+export type Effect = {
+    kind: string,
+    slot: integer,
+    from: integer
+}
+
+--- What one opcode does.
+export type Rule = {
+    how: How,
+    effects: {Effect},
+    frees: "nothing" | "field" | "anything",
+
+    --- For one that may jump away, what it does then, or nil when it's the same.
+    away: {Effect}?
+}
+
+const RULES: {[string]: Rule} = {}
+
+const KINDS: {
+    [string]: boolean
+} = {
+    reads = true,
+    takes = true,
+    keeps = true,
+    plain = true,
+    owned = true,
+    copied = true,
+    moved = true,
+    part = true,
+    loan = true
+}
+
+local function effects(text: string): {Effect}
+    local listed: {Effect} = {}
+    for part in text:gmatch("[^,]+") do
+        local kind, slot, from = part:match("^%s*(%a+) (%d+) ?(%d*)$")
+        assert(kind ~= nil and KINDS[kind], "malformed ownership effect: " .. part)
+        listed[
+            #listed + 1
+        ] = {kind = kind as string, slot = tonumber(slot) as integer, from = (tonumber(from) or 0) as integer}
+    end
+
+    return listed
+end
+
+local function each(names: string, made: Rule): nil
+    for name in names:gmatch("%S+") do
+        assert(RULES[name] == nil, "two ownership rules for " .. name)
+        RULES[name] = made
+    end
+end
+
+local function row(text: string, frees: ("nothing" | "field" | "anything")?, away: string?): Rule
+    return {
+        how = "row",
+        effects = effects(text),
+        frees = frees or "nothing",
+        away = away ~= nil and effects(away) or nil
+    }
+end
+
+local function decided(how: How): Rule
+    return {how = how, effects = {}, frees = "nothing", away = nil}
+end
+
+each("KV KBOX KSTR LT.I64 LE.I64 EQ.I64 LT.F64 LE.F64 EQ.F64", row("plain 1"))
+-- A number too large for its slot is an object of its own.
+each("BOX.I BOX.F", row("owned 1"))
+each("UNBOX.I UNBOX.F ANYCAST.I64 ANYCAST.F64", row("reads 2"))
+each("NOT.V ISNIL.V", row("reads 2, plain 1"))
+each("JT.V JF.V", row("reads 1"))
+each("MOV.V", row("copied 1 2"))
+each("GETUPVAL.V", row("loan 1 0"))
+each("GETCELL.V LOADF.V", row("loan 1 2"))
+each("SETCELL.V", row("keeps 1, takes 2", "field"))
+each("LOADF.I64 LOADF.F64 LISTLEN LOADE.I64 LOADE.F64 LISTGET.I64 LISTGET.F64", row("reads 2"))
+-- Both ways out write the slot it defines, the one away the index.
+each("LISTGET.V", row("loan 1 2", "nothing", "reads 2, plain 1"))
+each("LISTSET.I64 LISTSET.F64 STOREE.I64 STOREE.F64", row("reads 1"))
+each("LISTSET.V", row("keeps 1, takes 3", "field", "reads 1, reads 3"))
+-- A key's function may answer the value, so an answer is always a claim.
+each("GETKEY.V", row("reads 2, owned 1", "anything"))
+each("GETIDX.V", row("reads 2, reads 3, owned 1", "anything"))
+each("EQ.V", row("reads 2, reads 3, plain 1", "anything"))
+each("SETKEY.V", row("reads 1, takes 2", "anything"))
+-- A map keeps its key too, and claims it itself, since most writes find it there.
+each("SETIDX.V", row("reads 1, reads 2, takes 3", "anything"))
+for _, class in ipairs({"FRAME", "REGION", "GC"}) do
+    each("STOREF.I64." .. class .. " STOREF.F64." .. class, row("reads 1"))
+    each("STOREF.V." .. class, row("keeps 1, takes 2", "field"))
+end
+-- What is yielded is the resumer's, and what it is resumed with is a new claim. A
+-- parked task still has the claims it had.
+each("YIELD.V", row("takes 2, owned 1", "anything"))
+each("AWAIT.V", row("owned 1", "anything"))
+each("PANIC", row("takes 1"))
+each("NEW.FRAME NEW.REGION NEW.GC NEW.RESULT", decided("new"))
+each("CALL CALLIMPORT CALLF CALLI CALLC", decided("boxed"))
+each("CALLT", decided("typed"))
+each("RET.I RET.F RET.V RET.X RET.0 RET.N", decided("result"))
+-- When frame storage drops what is stored in it is `ownership-drops`' to say.
+each("NEWTABLE.FRAME NEWTABLE.REGION NEWCLOSURE.FRAME NEWCELL.FRAME NEW.HELD", decided("refused"))
+each("NEW.OWNED STOREF.I64.OWNED STOREF.F64.OWNED DROP", decided("refused"))
+
+--- The rule of opcode `name`, whose operands are `fields` and which leaves by `flow`,
+--- or nil for one that touches no value slot.
+export function of(name: string, fields: {any}, flow: string): Rule?
+    local found = RULES[name]
+    if found == nil then
+        assert(flow ~= "stop", "no ownership rule for " .. name .. " (nupp.core.bytecode.ownershiprules)")
+        for _, field in ipairs(fields) do
+            assert(field.class ~= "v", "no ownership rule for " .. name .. " (nupp.core.bytecode.ownershiprules)")
+        end
+    end
+
+    return found
+end
+
+--- The opcodes that have a row.
+export function names(): {string}
+    local listed: {string} = {}
+    for name in pairs(RULES) do
+        listed[#listed + 1] = name
+    end
+    table.sort(listed)
+
+    return listed
+end
