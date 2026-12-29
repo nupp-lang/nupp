@@ -195,7 +195,6 @@ local function push(t: tasks.Task, g: graphs.Graph, arguments: {any}, closure: o
         floor = 0,
         pack = nil,
         handles = nil,
-        leaving = false,
         raised = nil
     )
     t.frames[#t.frames + 1] = f
@@ -529,8 +528,8 @@ CONTROL["switch"] = function(_, f, at)
     leaveBy(f, edge, nil)
 end
 
--- Ends a frame that left by its drop edge: its caller is dropped where it waits.
-local function endLeaving(t: tasks.Task): nil
+-- The end of a drop edge: the caller is dropped where it waits.
+function CONTROL.dropped(t, _, _)
     pop(t)
     if #t.frames == 0 then
         t.status = "dropped"
@@ -540,11 +539,6 @@ local function endLeaving(t: tasks.Task): nil
 end
 
 CONTROL["return"] = function(t, f, at)
-    if f.leaving then
-        endLeaving(t)
-
-        return nil
-    end
     local results = tasks.operandsFrom(f, at, 0)
     if f.pack ~= nil then
         -- A borrowed result may be the pack's, which goes now.
@@ -569,11 +563,8 @@ function CONTROL.raise(t, f, at)
     fail(t, operand(f, at, 0) as objects.Raised, true)
 end
 
-function CONTROL.unreachable(t, f, _)
-    if not f.leaving then
-        objects.refuse(f.graph.name .. ": reached what is never reached")
-    end
-    endLeaving(t)
+function CONTROL.unreachable(_, f, _)
+    objects.refuse(f.graph.name .. ": reached what is never reached")
 end
 
 CONTROL["raise.code"] = function(t, f, at)
@@ -593,6 +584,16 @@ CONTROL["error.value"] = function(_, f, at)
         f.raised = nil
     end
     give(f, at, 0, raised.value)
+    f.at += 1
+end
+
+CONTROL["error.lost"] = function(t, f, at)
+    local raised = operand(f, at, 0) as objects.Raised
+    t.lost[#t.lost + 1] = tasks.describe(t.program, raised)
+    if objects.same(raised, f.raised) then
+        f.raised = nil
+    end
+    objects.release(t.program.heap, raised)
     f.at += 1
 end
 
@@ -626,7 +627,6 @@ dropFrame = function(t)
     if g.edgeCounts[f.at] < (fails and 2 or 1) then
         objects.refuse(("%s: operation %d is dropped and names no block for that"):format(g.name, f.at))
     end
-    f.leaving = true
     leaveBy(f, fails and 1 or 0, nil)
 end
 

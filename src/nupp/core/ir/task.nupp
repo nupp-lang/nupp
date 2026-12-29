@@ -55,9 +55,6 @@ export record Frame
     --- The error it is given to handle, for a call of a handler.
     handles: objects.Raised?
 
-    --- Whether its task is being dropped, and it left by a drop edge.
-    leaving: boolean
-
     --- The error it was given last and still has, which one from a drop is added to.
     raised: objects.Raised?
 end
@@ -85,7 +82,7 @@ export record Task
     --- How much of `Heap.ending` an outer drop left to be ended after it.
     floor: integer
 
-    --- The errors of drops that had none to be added to.
+    --- The errors of drops and of cleanup that had none to be added to.
     lost: {string}
 end
 

@@ -314,6 +314,20 @@ end)
 unary("to.float.unsigned", function(kind, value)
     return scalars.toFloat(kind, value, true)
 end)
+unary("signed.wrapping", function(_, value)
+    return value
+end)
+
+HANDLERS["signed.checked"] = function(_, f, at)
+    local value = operand(f, at, 0)
+    if value < 0 then
+        return errors.OVERFLOW
+    end
+    give(f, at, 0, value)
+
+    return nil
+end
+
 unary("widen.float", function(_, value)
     return value
 end)
@@ -584,6 +598,28 @@ unary("length", function(_, value)
 
     return (value as objects.Object).count
 end)
+
+HANDLERS["list.push"] = function(_, f, at)
+    local list = operand(f, at, 0) as objects.Object
+    list.fields[list.count] = objects.copied(operand(f, at, 1))
+    list.count += 1
+
+    return nil
+end
+
+HANDLERS["list.pop"] = function(_, f, at)
+    local list = operand(f, at, 0) as objects.Object
+    if list.count == 0 then
+        give(f, at, 0, objects.NIL)
+
+        return nil
+    end
+    list.count -= 1
+    give(f, at, 0, objects.Some(value = list.fields[list.count]))
+    list.fields[list.count] = nil
+
+    return nil
+end
 
 HANDLERS["index.check"] = function(_, f, at)
     local index = operand(f, at, 0)
