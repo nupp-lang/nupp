@@ -330,12 +330,13 @@ field types and ownership, including through aliases and bulk operations.
 
 Use deterministic cleanup for files, processes and native allocations.
 Replace arbitrary `__gc` callbacks and `newproxy` with scoped ownership,
-`defer` and internal reclamation of abandoned resources. Internal release
-cannot run application code or resurrect an object. Preserve weak keys,
-weak values, cycles and the reachability rules used by compiler caches.
-Keep collection requests and memory statistics. Keep pause controls and
-stress hooks internal to the runtime and tools. Drop public collector mode
-selection, step outcomes and encoded tuning parameters.
+`defer` and checked internal release. No release may resurrect an object.
+Preserve weak caches and cyclic identity under the
+[storage contract](../../design/planning/rewrite-core/placement-and-collector.md).
+Keep byte and allocation statistics. Retire collection requests, mode
+selection, pacing controls and hooks that force a collector cycle.
+Ordinary calls keep their syntax across suspension. No source lifetime
+annotations, `async` or `await` are required.
 
 ### Numeric operations
 
@@ -406,7 +407,7 @@ graph TD
     language_seal["language-seal Close global and module replacement paths"]
   end
   subgraph phase_language_lifetime["language-lifetime Narrow runtime controls and cleanup"]
-    language_gc["language-gc Separate collector diagnostics from policy"]
+    language_gc["language-gc Retire collector controls and keep memory statistics"]
     language_cleanup["language-cleanup Retire application finalizers"]
     language_migration["language-migration Verify the remaining source boundary"]
   end
@@ -466,12 +467,12 @@ graph TD
     - Door: one-way: public environment mutation, registry writes and Lua loaders cease to be Nupp APIs.
     - Check shadowing and alias identity. Reject writes through nested namespaces, raw operations and dynamic values. A linked builtin call in an evaluated unit emits no environment identity test or replacement branch. Explicit reload still invalidates just its dependents.
 - [ ] `language-lifetime` Narrow runtime controls and cleanup (**PHASE**)
-  - [ ] `language-gc` Separate collector diagnostics from policy
+  - [ ] `language-gc` Retire collector controls and keep memory statistics
     - Door: one-way: applications lose collector policy controls.
-    - Move benchmark and compiler controls to internal services. Test collection requests, live-byte reporting and weak cache reclamation. Remove the unused public parameter encoding.
+    - Test live bytes, pending releases and weak cache eviction. Migrate collection requests to explicit cleanup or internal measurement. Document removals and check that ordinary targets cannot enable collection.
   - [ ] `language-cleanup` Retire application finalizers
     - Door: one-way: arbitrary finalizer callbacks and proxy creation leave the public API.
-    - Prove exactly-once cleanup on success, error, cancellation and abandonment before removing finalizers. Exercise weak cycles, pending operations and shutdown under collection pressure.
+    - Prove exactly-once cleanup on success, error, cancellation and abandonment before removing finalizers. Exercise weak cycles, pending operations and shutdown under allocation pressure.
   - [ ] `language-migration` Verify the remaining source boundary
     - Check mixed projects, suite discovery, seed bootstrap and packaged execution. Document migrations for every removed public operation and remove obsolete compatibility checks. No Lua parity gate remains.
 - [ ] `language-modules` Retire declaration files (**PHASE**)

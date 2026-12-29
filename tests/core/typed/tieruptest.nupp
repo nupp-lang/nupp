@@ -139,22 +139,22 @@ local function same(source: string, made: integer): boolean
 end
 
 -- Word `index` of the profile of the function the last program left to be watched.
-local function recorded(index: integer): integer
-    return stitcher.recorded(legacy.rawget(_G, WATCHED), index) as integer
+local function recorded(index: integer): integer?
+    return stitcher.recorded(legacy.rawget(_G, WATCHED), index)
 end
 
 -- How many back edges the lower tiers took in the watched function's only loop.
 local function counted(): integer
     test.eq(recorded(1), 1, "its loops")
 
-    return recorded(HEAD_WORDS + 1)
+    return recorded(HEAD_WORDS + 1) as integer
 end
 
 -- The words of the watched function's only site, from its instruction.
 local function site(word: integer): integer
     test.eq(recorded(2), 1, "its sites")
 
-    return recorded(HEAD_WORDS + recorded(1) * LOOP_WORDS + word)
+    return recorded(HEAD_WORDS + (recorded(1) as integer) * LOOP_WORDS + word) as integer
 end
 
 function M.aHotFunctionRunsInTierTwo(): nil
@@ -268,6 +268,94 @@ return work(100000)
     ) then
         assert(counted() < 50000, ("the lower tiers went round %d times"):format(counted()))
     end
+end
+
+-- Its jump back tests what the next item is. All of it may run built into what calls
+-- it, and then nothing is recorded of it.
+function M.aLoopOverItemsGoesOnInTierTwo(): nil
+    if same(
+        [[
+local function count(list: {integer}): integer
+    local total: integer = 0
+    for _, item in ipairs(list) do
+        total = total + item
+    end
+    return total
+end
+(_G as any).]]
+        .. WATCHED
+        .. [[ = count
+
+local list: {integer} = {}
+for i = 1, 1000 do
+    list[i] = i * 3
+end
+local all: integer = 0
+for _ = 1, 100 do
+    all = all + count(list)
+end
+return all
+]],
+        1
+    ) then
+        local rounds = recorded(1) ~= nil and counted() or 0
+        assert(rounds < 50000, ("the lower tiers went round %d times"):format(rounds))
+    end
+end
+
+-- What is built into a loop boxes its results, those that fit in a value without the
+-- runtime and the rest with it.
+function M.resultsOfEverySizeAreBoxed(): nil
+    same(
+        [[
+local function widen(n: integer): integer
+    return n * 3 - 1
+end
+local function edges(at: integer): integer
+    local total: integer = 0
+    for _, base in ipairs({140737488355327, -140737488355328, 140737488355328, -140737488355329, 0, math.maxinteger // 4000, 46912496118443}) do
+        for i = -3, 3 do
+            total = total ~ widen(base + i) * at
+        end
+    end
+    return total
+end
+local total: integer = 0
+for i = 1, 300 do
+    total = total ~ edges(i)
+end
+return total
+]],
+        1
+    )
+end
+
+-- A call built in runs what the variable holds at that turn.
+function M.aCallFollowsWhatItsVariableHolds(): nil
+    same(
+        [[
+local function widen(n: integer): integer
+    return n * 3 - 1
+end
+local pick: function(integer): integer = widen
+local function other(n: integer): integer
+    return n + 7
+end
+local function swap(n: integer): string
+    local total: integer = 0
+    pick = widen
+    for i = 1, n do
+        if i == n // 2 then
+            pick = other
+        end
+        total = total + pick(i)
+    end
+    return tostring(total)
+end
+return swap(3000)
+]],
+        1
+    )
 end
 
 function M.floatsAndConditionsAgree(): nil
@@ -471,30 +559,22 @@ end
 
 -- Of functions as hot as each other, the one that runs most is made first.
 function M.whatRunsMostIsMadeFirst(): nil
-    -- Lines no function of the compiler is on, which may be asked for too.
-    const BEFORE = 20000
-    const OFTEN, SELDOM, END = BEFORE + 1, BEFORE + 4, BEFORE + 7
-    local source = (
-        "\n"
-    ):rep(
-        BEFORE
-    )
-        .. [[
-local function often(n: integer): integer
+    local source = [[
+local function runsOften(n: integer): integer
     return n * 3 + 1
 end
-local function seldom(n: integer): integer
+local function runsSeldom(n: integer): integer
     return n - 5
 end
 local total: integer = 0
 for i = 1, 255 do
-    total = total + often(i) + seldom(i)
+    total = total + runsOften(i) + runsSeldom(i)
 end
 local function mostly(n: integer): integer
     local sum: integer = 0
-    sum = sum + often(n) + often(n + 1) + often(n + 2)
-    sum = sum + often(n + 3) + often(n + 4) + often(n + 5)
-    return sum + seldom(n)
+    sum = sum + runsOften(n) + runsOften(n + 1) + runsOften(n + 2)
+    sum = sum + runsOften(n + 3) + runsOften(n + 4) + runsOften(n + 5)
+    return sum + runsSeldom(n)
 end
 for i = 1, 200 do
     total = total + mostly(i)
@@ -509,14 +589,11 @@ return total
     end
     test.eq(value, expected)
     local all = table.concat(counts.asked as {string}, "\n")
-    local first = ""
-    for text in all:gmatch("line (%d+)") do
-        local line = tonumber(text) or 0
-        if first == "" and line >= OFTEN and line < END then
-            first = line < SELDOM and "often" or "seldom"
-        end
-    end
-    test.eq(first, "often", "what was asked for first, of:\n" .. all)
+    -- The compiler's own functions may be asked for too.
+    local often, seldom = all:find("runsOften", 1, true), all:find("runsSeldom", 1, true)
+    assert(often ~= nil, "what runs most was not asked for, but:\n" .. all)
+    assert(seldom == nil or often < seldom, "what was asked for first, of:\n" .. all)
+    test.matches(all, "runsOften, line 1,", "where it is")
     test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
 end
 

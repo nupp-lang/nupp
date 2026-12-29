@@ -46,7 +46,7 @@ which exist for the program's own sake:
 | --- | --- |
 | A failed guard | Every slot live at the instruction, which then runs again in a lower tier |
 | A raise | What landing needs: every slot live into a handler or a cleanup, and the instruction |
-| A call and a safepoint | References the collector needs, by the safepoint's map |
+| A call and a safepoint | Live references and their backing owners, by the safepoint's map |
 
 [Leaving compiled code](../compiler/optimizing-tier.md#speculation-and-recovery)
 defines the first. A debugger reads from these places and asks for no others.
@@ -105,7 +105,7 @@ weak one is cleared.
 - **A debug mode of the compiler.** The program being debugged wouldn't be the
   one that failed.
 - **Keeping every variable alive to its scope's end.** It costs registers and
-  spills in every loop, and keeps objects from the collector.
+  spills in every loop, and extends object lifetimes.
 - **Recomputing a lost value from others.** The computation can be wrong in a
   way nothing checks, and R3 rules out a guess.
 - **Stopping optimized code at any instruction.** It would need a map for each
@@ -141,7 +141,7 @@ graph TD
 - [ ] `optimized-reports` Report a failure from optimized code (**PHASE**)
   - [ ] `optimized-liveness` Take liveness from one table (R5)
     - Depends on spec: `optimizing-tier`
-    - The collector, snapshots, exit maps and the report's writer read one table made from the bytecode, and an in-process test finds each agrees with it at every safepoint of the conformance functions.
+    - Unwind, snapshots, exit maps and the report's writer read one table made from the bytecode, and an in-process test finds each agrees with it at every safepoint of the conformance functions.
     - The table's size, and its cost in compile time, are recorded in the phase PR.
   - [ ] `optimized-frames` Read frames through the code's own maps (R2, R3)
     - Every uncaught-error case of `tests/core` run in optimized code reports the frames, instructions and values the interpreter reports, or `gone` where the table says the slot is dead.

@@ -55,7 +55,7 @@ logical state makes roots exact, and one continuation format avoids cross-tier
 conversion. This note reserves the design; the first program runner has no
 park/call/scheduler capability. Before enabling suspension, test nested
 resumers, cancellation at every park, randomized schedules, cleanup order,
-callback reentry, GC while parked, snapshot/restore, and failure atomicity.
+callback reentry, owner release while parked, snapshot/restore, and failure atomicity.
 Smoke benchmarks report loop mistakes but never block correctness progress.
 
 Source of requirements: runtime contracts 6, allocation elimination A6, and snapshot/rewind resource policy.

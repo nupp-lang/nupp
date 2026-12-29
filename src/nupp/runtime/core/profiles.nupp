@@ -276,12 +276,12 @@ export function active(ctx: voidptr): boolean
 end
 
 --- Records from now on, or stops: what was recorded stays.
-export function begin(ctx: voidptr, on: boolean): nil
+export function begin(ctx: voidptr, hot: uint64): nil
     local held: uint64 = 0ULL
-    if on then
+    if hot ~= 0ULL then
         held = 1ULL
     end
-    native.store64(servicesOf(ctx), native.fieldOffset<guestscope.Services>("recording"), held)
+    native.store64(servicesOf(ctx), native.fieldOffset<guestscope.Services>("recording"), hot)
     native.store64(servicesOf(ctx), native.fieldOffset<guestscope.Services>("profiling"), held)
 end
 

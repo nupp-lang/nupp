@@ -53,12 +53,13 @@ end
 
 --- Counts an entry of function `id`.
 export function countEntry(ctx: voidptr, id: uint64): nil
-    tiercode.attend(native.loadPointer(ctx, context.SERVICE_SCOPE))
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    tiercode.attend(services)
     local count = profiles.entered(ctx, id)
-    if tiercode.turnsHot(count) then
+    if tiercode.turnsHot(services, count) then
         local info = infoOf(native.loadPointer(ctx, context.CATALOG), id)
         local entry = catalog.typedEntry(native.loadPointer(info, native.fieldOffset<frames.FunctionInfo>("code")))
-        tiercode.heat(native.loadPointer(ctx, context.SERVICE_SCOPE), id, entry, 0ULL, count)
+        tiercode.heat(services, id, entry, 0ULL, count)
     end
 end
 

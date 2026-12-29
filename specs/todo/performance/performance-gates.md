@@ -5,7 +5,7 @@ category: Performance
 # Performance gates
 
 The core rewrite is measured by gates: throughput, native throughput, tail
-latency, collector fallbacks and rebuild time. They report how far the core is
+latency, ownership costs and rebuild time. They report how far the core is
 from its eventual targets and stop no work. This spec builds the fixtures, the measurement method and the scripts that
 report each gate as passed, failed or unavailable, and records today's
 numbers as the baseline every later phase is judged against.
@@ -77,7 +77,7 @@ waits on one.
 | Frame p999, over Rust | 1.1 | 41.4 | 20.8 |
 | Server p99 and p999 at 50% load, over Rust | 1.1 | Can't keep up | Can't keep up |
 | Server p99 and p999 at 80% load, over Rust | 1.1, on x86-64 Linux only | Not usable | Can't keep up |
-| Collector fallbacks on hot paths | 0 | No report yet | No report yet |
+| Legacy fallbacks on hot paths | 0 | No report yet | No report yet |
 | Body edit to first diagnostic | 0.1 s | 9.23 s | 12.46 s |
 | Body edit to a runnable dev binary | 0.5 s | 82.26 s | 109.83 s |
 | Cold self-build | 120 s | 213.83 s | 275.88 s |
@@ -188,7 +188,7 @@ of the entities.
 - One run is 36,000 frames, ten minutes at 60 Hz, after 600 frames of
   warm-up, so p999 rests on 36 frames.
 - A frame is timed from its start to the end of its update, including any
-  collector work and safepoint the runtime performs in it. A snapshot
+  destruction work and safepoint the runtime performs in it. A snapshot
   capture is a separate configuration, reported apart, so its pause is not
   folded into update time.
 - The Rust version has the same world, the same update and the same
@@ -224,8 +224,13 @@ numbers a developer waits on:
 
 ### Collector fallbacks
 
-The fallback report is defined by the
-[placement and collector contract](../../design/planning/rewrite-core/placement-and-collector.md).
+The gate name `collector-fallbacks` and older reports describe the
+transition. The target compiler must have zero collector paths, even in
+cold code. That is checked separately from speed. The replacement gate
+measures avoidable independent sharing and records the reasons in the
+[storage contract](../../design/planning/rewrite-core/placement-and-collector.md).
+Keep the legacy input readable, version the new records and never combine
+counts with different meanings. An absent report is unavailable.
 The gate reads it for the idiomatic fixtures (Are We Fast Yet, the
 Benchmarks Game subset, the frame and server fixtures) and counts the
 allocations it lists on a hot path, which is any function the fixture's

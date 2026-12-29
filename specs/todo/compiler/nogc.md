@@ -2,25 +2,21 @@
 category: Compiler
 ---
 
-# Code that stays off the collected heap
+# Inferred ownership in the compiler
 
-Every allocation gets a storage class with a recorded reason, the compiler
-reports each one that falls back to the collected heap, and `@nogc` on a
-function turns a fallback into a compile error. Ordinary code keeps the
-collector and writes nothing. This spec follows placement in the
-[core rewrite](../planning/rewrite-core.md#phases), ahead of the collector
-that serves what is left, and it builds what
-[placement and collector](../../design/planning/rewrite-core/placement-and-collector.md#placement-in-bytecode)
-fixes for the lowering and the checker.
+The compiler chooses storage and emits destruction for every function.
+Ordinary source declares no ownership mode or lifetime.
 
-```nupp
-@nogc
-local function tick(world: Level, input: Input): nil
-    local hits: Array<Hit> = {}
-    collide(world, hits)
-    resolve(world, hits)
-end
+```text
+build() returns fresh        -> forward the caller's destination
+lookup(a) returns a.item     -> preserve the field's identity and owner
+save(a, b) stores b in a     -> prove the edge internal or acquire a claim
 ```
+
+For the language decision and the limits of the proof, see
+[storage and reclamation](../../design/planning/rewrite-core/placement-and-collector.md).
+The filename and checked tasks identify the earlier placement work.
+The proposal to add `@nogc` is retired.
 
 ## Requirements
 
@@ -30,16 +26,15 @@ end
   chose, in every tier.
 - R3. Frame storage grows as a function needs it and is freed when the
   function returns.
-- R4. The fallback report lists each allocation placed on the collected heap,
-  with its site and reason, from the bytecode's placement alone.
-- R5. `@nogc` refuses a function that can reach a collected-heap allocation,
-  in its own body or in any call, and names the site and the reason. Its
-  answer is the same on every tier and in every build.
-- R6. CI fails when a standard library function that stays off the collected
-  heap starts falling back.
-- R7. Everything this spec adds to `src/` uses only what the pinned seed
-  understands, as [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler)
-  requires, so `@nogc` reaches `src/` only a release after it lands.
+- R4. The placement report identifies every site, result destination and
+  reason a cheaper placement failed. Count execution separately.
+- R5. Parameter, field and result facts cross modules and calls. A failed
+  proof uses safe storage. It cannot authorize a dangling reference.
+- R6. CI detects regressions in standard library placement.
+- R7. Keep the pinned seed readable and buildable under the
+  [stage-zero rules](../../../AGENTS.md#the-stage-zero-compiler).
+- R8. Every compiled exit balances ownership, including suspension,
+  cancellation, exceptions and deoptimization. All tiers share the plan.
 
 ## Design
 
@@ -56,32 +51,22 @@ Library code allocates through the same sites. An array's backing store takes
 the class of the array it belongs to, so an array in frame storage grows in
 frame storage. The store it outgrew stays until the frame returns.
 
-An array, map, set or table goes in frame storage when only the function that
-makes it uses it, by index, length, `ipairs`, `pairs` or a library call that
-keeps it nowhere. It is on the function's own values data stack, so a table
-that outgrows what is left there moves to the collected heap, and the function's
-slots are rewritten to match. That is why no other function is lent one: it
-would hold the old address. `NEWTABLE.FRAME` and `NEWTABLE.REGION` make one, and
-[a loaded chunk](core-interpreter.md#checking-objects) is held to the same uses.
+A frame table can grow in stable pages or use an indirection. Never
+rewrite only local slots if a callee or alias could keep the old address.
+Keep any growth operation within the verified lifetime plan.
+`NEWTABLE.FRAME` and `NEWTABLE.REGION` give the chosen destination. Hold
+[a loaded chunk](core-interpreter.md#checking-objects) to the same rules.
 
-A closure that captures nothing is made once in each process or worker, so every
-use of its expression is the same value. A closure copies a local that nothing
-assigns after it, and shares a cell for any other. One that its maker only calls
-goes in frame storage, and so does a cell that only such closures and their maker
-read and write. `NEWCLOSURE.FRAME` and `NEWCELL.FRAME` make them, with an operand
-that says whether the region of a loop's pass frees them. `pcall`,
-`xpcall` and `table.sort` call theirs from the maker's own code, so those may be in
-frame storage too. A closure that is passed to anything else, stored, returned or
-captured is collected, with its cells, and so is one that calls itself.
+A closure can copy a stable binding without changing the identity of a
+referenced payload. A mutable captured local uses a cell when aliases need
+it. A call-only closure and its private cells use `NEWCLOSURE.FRAME` and
+`NEWCELL.FRAME`. Recursion can use the active closure root. Verify every
+use, including captures of captures and reentry through a loop. A closure
+that escapes gets a stable environment. Its lifetime includes the last
+task that can resume it. Debug views must not leak a borrowed address.
 
-The function such a closure runs can't tell where its captures are, so all the
-closures of one function are made alike. `load` works out from them which captures
-are cells in frame storage, and holds the function to reading and writing through
-those. `debug.getinfo` answers no function for a running closure in frame storage,
-since the caller could keep it.
-
-Placement answers what the lowering does. Until [`nogc-strings`](#tasks) lands, a
-built string is collected wherever it goes.
+A built string may use a frame, its caller's storage or independent
+backing. Its lifetime proof includes slices and interning.
 
 A sample of 70 files of this compiler has 245 functions written inside other
 functions. 17 capture nothing, 37 only locals of the module, and 191 a local of a
@@ -124,7 +109,7 @@ return. Its results go on the caller's stack, which its return never touches.
 
 | Frame | Own stack | Its result goes to |
 | --- | --- | --- |
-| `a` | 0 | the collected heap |
+| `a` | 0 | independent storage |
 | `b`, called by `a` for a frame result | 1 | stack 0, in `a`'s storage |
 | `c`, called by `b` for a frame result | 0 | stack 1, in `b`'s storage |
 
@@ -138,7 +123,7 @@ goes:
 
 | Code | Result goes to | Callee's own stack | Callee's result storage |
 | --- | --- | --- | --- |
-| 0 | The collected heap | The caller's | Heap |
+| 0 | Independent storage | The caller's | Heap |
 | 1 | The caller's frame | The other one | The caller's stack, class frame |
 | 2 | The caller's open region | The other one | The caller's stack, class region |
 | 3 | Wherever the caller's own result goes | The caller's | The caller's own result storage |
@@ -188,15 +173,10 @@ both values stacks go back to empty.
 
 #### The callee
 
-`NEW.RESULT a b c d` takes the operands of `NEW.GC`. It reads the frame's result
-storage, then does what `NEW.FRAME`, `NEW.REGION` or `NEW.GC` does. It can
-collect, so its opcode family is declared as allocating and it is a safepoint.
-Collections' backing stores grow the same way,
-into the storage their collection is in.
-
-The lowering uses it for an allocation that leaves the body only by being
-returned, or by being stored in another object that does. An allocation that
-could leave any other way is `NEW.GC`. One that stays is `NEW.FRAME`.
+`NEW.RESULT` uses the verified destination from the call. Allocation can
+fail, so the unwind plan tracks the initialized part of the result.
+Collections grow their backing in the destination. A value that can
+escape independently gets its own unique or shared storage.
 
 `NEW.FRAME` and `REGION.OPEN` push on the frame's own stack rather than always
 on stack 0. Frame arrays do the same: `dataarrayaccess.nupp` reserves and pops
@@ -206,7 +186,7 @@ one of the two reservations.
 
 The raw stack stays shared and is popped at every return, so nothing on it can
 be part of a result. An allocation that needs it and leaves the body in the
-result is `NEW.GC`.
+result needs independent backing.
 
 A result called for with code 1 while the caller has a region open lands inside
 the region's extent. `closeRegion` keeps it, as it keeps the caller's own frame
@@ -221,7 +201,7 @@ parked, and it resumes with the same marks in the same frames. Another task
 pushes only on its own stacks. A coroutine's start is code 0, so no result
 crosses from one task's stacks to another's.
 
-The collector traces both stacks of a parked task. A coroutine that is cancelled
+The parked task owns both stacks. A coroutine that is cancelled
 unwinds frame by frame, and one that is dropped frees both stacks with it. A
 snapshot saves both stacks and each frame's mark, and a restore rebuilds each
 stack at its saved depth and relocates references into either one. That is a new
@@ -249,56 +229,58 @@ its result.
 
 Each side proves only its own half:
 
-- **The caller** uses code 1 or 2 when the result doesn't escape its frame or
-  region. That holds whether or not the callee's result is fresh, because an
-  older object only lives longer. Every argument the callee may store in its
-  result must also live at least as long as that storage. The store facts
-  (`storeeffects.nupp`) already say which arguments those are.
+- **The caller** uses code 1 or 2 for a fresh result confined to its frame
+  or iteration. A result that aliases an input keeps the original identity
+  and needs proof that the input owner outlives every use, or a claim
+  on it. Age alone proves nothing. For inputs the callee stores, extend
+  `storeeffects.nupp` with the fields retained and their destinations.
 - **The callee** uses `NEW.RESULT` when the allocation leaves only through the
   result. That holds for every code.
 
-The verifier gets two new slot kinds. `ref.param` is an object lent as an argument: it
-can be read, written and lent again, and never returned or stored. `ref.result` is a
-result being built:
+A `ref.param` slot borrows an argument for the call. It permits reading,
+writing and lending again. Returning or storing an alias needs a separate
+verified transfer or borrow from the caller's owner, as recorded in the
+summary. A `ref.result` slot holds a fresh result under construction.
 
 - `NEW.RESULT` makes one, and so does a call with code 3.
 - It can be returned, read, passed to a call that doesn't keep it, or stored in
   another `ref.result`.
-- It can't be stored in a collected object. It can't be stored in a frame or
+- It can't be stored in an independently owned object. It can't be stored in a frame or
   region object either, since a load from one doesn't say which storage the
   value is in.
 - A `ref.frame` or `ref.region` can't be stored in it or returned.
 - A call with code 1 gives the caller a `ref.frame`, code 2 a `ref.region` and
-  code 0 a collected reference.
+  code 0 a reference to an independent owner.
 
-A store into a `ref.result` takes the collected heap's write barrier, because
-the object may be there. The barrier must therefore accept an address on
-either values stack and do nothing with it.
+A store into a `ref.result` follows the ownership plan for the actual
+destination, including the history mark if enabled. The caller receives
+the initialized result only on success.
 
 #### Aliases, chains and panics
 
-- **A result that aliases an argument.** `p = move(p)` builds a new object above
-  the old one. Nothing is written in place, so `move` can read `p` until it
-  returns.
+- **A result that aliases an argument.** In `p = same(p)`, where `same`
+  returns its argument, keep the object and its existing claim. If the
+  function may instead construct a fresh record, keep the original live
+  until success and handle the two results separately.
 - **A result returned through two calls.** The middle function calls with code
   3, and the inner function builds straight into the outer caller's storage.
-- **A panic partway through.** The partial result was never written to a slot of
-  the caller's. Its bytes are freed when the caller's frame is popped. `pcall`
-  uses code 0, so a loop that catches panics doesn't pile them up.
+- **A panic partway through.** Unwind the initialized fields, release
+  external claims and discard the unpublished result. Reclaim reservation
+  space when its extent ends. Repeated caught failures with code 0 must
+  release each failed result before the next attempt.
 
-Without this, a helper that returns a new value puts it on the collected heap,
-and `@nogc` would refuse most code that calls one. Tier 2's
-[`opt-result-destinations`](optimizing-tier.md#tasks) writes into the same
+Forwarding avoids an independent allocation on each helper return.
+Tier 2's [result destinations](optimizing-tier.md#tasks) use the same
 storage.
 
 ### Allocation in a loop
 
 A frame object built in a loop stays until the function returns, so a long loop
-would fill 64 MiB and panic where the collected heap would have been fine. So:
+would fill 64 MiB and panic where independent storage would have been fine. So:
 
 - An allocation that doesn't outlive its iteration goes in a region that the
   lowering opens and closes around each iteration.
-- One that does outlive it goes on the collected heap, with that as its reason,
+- One that does outlive it goes on independent storage, with that as its reason,
   unless the loop's count is a small constant.
 
 A call's result follows the same rule: code 2 or code 0, never code 1, which
@@ -314,81 +296,43 @@ for the first 1 MiB or so, which the next call is likely to use.
 Objects never move. Storage a program exhausts panics, as any failed
 allocation does.
 
-An array's backing store grows by a copy to a longer store above it, and the
-store it outgrew stays until the frame returns, with nothing left in it for the
-collector to find.
+When an array grows, transfer initialized elements to the new backing.
+No claim remains in the old storage, even if its bytes stay until return.
 
 ### The report
 
-The compiler writes the report that
-[collector fallbacks](../performance/performance-gates.md#collector-fallbacks)
-defines: `function`, `site` and `reason`. It reads the bytecode's placement.
-Tier 2 moves more objects off the collected heap and says which, but those
-moves never enter the answer `@nogc` gives. `nupp bc --fallbacks FILE` lists one
-file's.
+Preserve the existing `nupp bc --fallbacks` reader during migration. Its
+historical records named sites that used collection. The target report
+identifies independent allocation, sharing, dynamic checks and missed
+elision, with the preventing use and source location. It distinguishes a
+conditional box from an actual allocation. Charge `NEW.RESULT` to the
+destination selected at the call. A conservative call summary allows
+retention, even if a particular profile never exercises it.
 
-An integer too wide for a value's own bits is boxed when it is kept as a value.
-The bytecode writes `BOX.I` for every integer it keeps as one, so the report
-leaves `BOX.I` out rather than list every such integer as a fallback.
+### Inference and verification
 
-`NEW.RESULT` isn't a fallback in the callee. When a call uses code 0 and its
-callee can run `NEW.RESULT`, the call is the fallback, and its site is reported
-with the reason the result escapes. A function's summary gains one fact for
-this: whether it builds a result in its caller's storage. If a reload or a
-missing summary leaves the fact unknown, the answer is yes.
+A call summary contains aliases of each result and writes into projected
+arguments, captures, tasks and module state. For each projection distinguish
+reading from taking an independent claim. At a join retain every possible
+escape. In recursive groups converge before publishing a proof. A body edit
+can change a summary without changing a type. Recheck users of changed
+facts. Never treat a missing summary as a borrow.
 
-### `@nogc`
+Use the existing effect paths, typed result operands and frame layout
+tables. Extend them to name the owner, drop point and exception behavior.
+A live borrowed slot requires a live backing owner through its last use.
+One typed plan drives the interpreter, stencil tier, optimizer and AOT.
+Reject an invalid plan before running a loaded unit. For cross-owner
+cycles follow the
+[cycle contract](../../design/planning/rewrite-core/placement-and-collector.md#cycles).
 
-`@nogc` is written on a function, as `@noalloc`, `@noraise` and `@nosuspend`
-are. It changes no code.
+### Migration
 
-Each function's summary gains one fact: whether it can allocate on the
-collected heap, and through which site. The fact is inferred, joined over
-calls and carried across modules as `allocates` is. A function that adds to a
-collection it was given grows it wherever the caller keeps it, so the fact
-names the parameter and each caller answers for its own argument. Raising an
-error is not counted. An interface method and a
-function type have no body to infer from, so a call through one is refused
-unless its type says `@nogc`. An unknown call is refused.
-
-A callee that builds its result in the caller's storage keeps the fact clear
-when the caller's class is not the collected heap.
-
-### The standard library
-
-`src/` cannot write `@nogc` until the pinned seed understands it. Until then a
-checked-in list names the public functions that stay off the collected heap,
-and CI compares it with the report.
-[`regions-library-annotated`](../runtime/regions.md#tasks) replaces the list
-with the annotation once the pin moves.
-
-### What moved here
-
-`nogc-report` and `nogc-annotation` take over `collector-fallback-report` from
-[collector and barrier](../runtime/collector-and-barrier.md#tasks). It sat
-behind the whole collector, and needs only placement.
-
-### Rejected alternatives
-
-- **`@nogc` on a block.** A function says the same thing, and `@unsafe do` is
-  the only annotated block.
-- **Judging `@nogc` by the best tier.** The same source would compile in one
-  build and fail in another.
-- **A chain of separate pages.** It has no limit, but every reader of the stack
-  (the collector, a snapshot, an array over raw storage) would have to walk the
-  chain, and a frame's mark would name a page as well as a depth.
-- **A report of record constructions alone.** It would read as clean while
-  arrays, strings and closures still fell back.
-- **A hidden parameter holding the destination.** It would change the signature
-  word and every caller's argument run, and a reload could be refused because a
-  body started building its result differently.
-- **A pointer to an object the caller already allocated.** It only works for a
-  result of known size, so not for arrays, strings, or records that hold other
-  new records.
-- **Copying the result down at return.** Every reference inside it would have to
-  be found and rewritten, on every return.
-- **Leaving the callee's temporaries in place.** A loop that calls a helper
-  would keep all of them until it finished.
+Checked tasks below record the previous implementation. `NEW.GC` and
+the old fallback counter retain their old meaning only in old images and
+reports. Code 0 in the target version means independent storage. Its plan
+distinguishes unique and shared results. Keep the standard library list
+as regression coverage until the new report subsumes it.
 
 <!-- task-graph -->
 ```mermaid
@@ -398,25 +342,39 @@ graph TD
     nogc_frame_growth["nogc-frame-growth Grow frame storage by pages (R3)"]
     nogc_destinations["nogc-destinations Build a fresh result in the caller's storage (R2)"]
   end
-  subgraph phase_nogc_fallbacks["nogc-fallbacks Report and refuse fallbacks"]
+  subgraph phase_nogc_fallbacks["nogc-fallbacks Report inferred storage"]
     nogc_report["nogc-report Report every collected-heap fallback (R4)"]
     nogc_fact["nogc-fact Infer whether a function can use the collected heap (R5)"]
-    nogc_annotation["nogc-annotation Refuse a fallback under @nogc (R5)"]
     nogc_library_list["nogc-library-list Hold the standard library to its list (R6)"]
+    ownership_report["ownership-report Explain inferred storage and ownership (R4, R6)"]
   end
   subgraph phase_nogc_closures_and_strings["nogc-closures-and-strings Place closures and strings"]
     nogc_closures["nogc-closures Keep a closure and its cells in frame storage (R1)"]
     nogc_strings["nogc-strings Keep a built string in frame storage (R1)"]
+  end
+  subgraph phase_ownership_summaries["ownership-summaries Infer ownership across calls (R5)"]
+    ownership_effects["ownership-effects Solve field retention and result aliases"]
+    ownership_graphs["ownership-graphs Infer graph owners and independent readers"]
+  end
+  subgraph phase_ownership_lowering["ownership-lowering Emit and verify destruction (R7, R8)"]
+    ownership_values["ownership-values Lower aggregates with reference fields"]
+    ownership_drops["ownership-drops Balance every control-flow edge"]
+    ownership_image["ownership-image Version the plan and verify loaded code"]
   end
   spec_core_interpreter[["spec core-interpreter"]]
   nogc_sites --> nogc_frame_growth
   nogc_frame_growth --> nogc_destinations
   nogc_destinations --> nogc_report
   nogc_report --> nogc_fact
-  nogc_fact --> nogc_annotation
-  nogc_annotation --> nogc_library_list
-  nogc_library_list --> nogc_closures
+  nogc_fact --> nogc_library_list
+  nogc_library_list --> ownership_report
+  ownership_report --> nogc_closures
   nogc_closures --> nogc_strings
+  nogc_strings --> ownership_effects
+  ownership_effects --> ownership_graphs
+  ownership_graphs --> ownership_values
+  ownership_values --> ownership_drops
+  ownership_drops --> ownership_image
   spec_core_interpreter --> nogc_sites
 ```
 <!-- /task-graph -->
@@ -443,21 +401,34 @@ graph TD
     - A coroutine yields inside a callee with a frame result, a collection and other tasks' calls run, and it resumes to the right result.
     - A snapshot taken with live objects on both stacks restores to the same result, and to the same depths, and one whose mark names an impossible depth or stack is refused.
     - In-process tests cover a destination that aliases an argument, a result returned through two calls, and a panic partway through construction, which leaves no partial result visible.
-- [ ] `nogc-fallbacks` Report and refuse fallbacks (**PHASE**)
+- [ ] `nogc-fallbacks` Report inferred storage (**PHASE**)
   - [x] `nogc-report` Report every collected-heap fallback (R4)
     - The compiler writes the fallback report for each idiomatic fixture, and `bench/gates/run --gate collector-fallbacks` reports a count in place of `unavailable`.
   - [x] `nogc-fact` Infer whether a function can use the collected heap (R5)
     - In-process tests carry the fact through a direct call, an import, recursion and a generic call, and refuse an unknown call, an interface method and a function value.
-  - [ ] `nogc-annotation` Refuse a fallback under `@nogc` (R5)
-    - Door: one-way: `@nogc` on a function becomes public, and what it accepts cannot shrink later.
-    - An in-process test refuses a function in which one site falls back and one whose callee falls back, each naming the site and the reason, with a `nupp explain` entry.
-    - A call through an interface method or a function type declared `@nogc` passes, by an in-process test.
-    - A function that allocates only frame storage passes, and its bytecode is the same with and without the annotation.
   - [x] `nogc-library-list` Hold the standard library to its list (R6)
     - A checked-in list names every public standard library function whose report is empty, and an in-process test fails when one gains a fallback or a listed name is missing.
+  - [ ] `ownership-report` Explain inferred storage and ownership (R4, R6)
+    - Direct, imported and unknown calls report storage, owner, result destination, reason and source. No annotation or manifest switch is needed.
+    - Keep old reports readable and test missed elision separately from executed allocations, including conditional boxes and forwarded results.
 - [ ] `nogc-closures-and-strings` Place closures and strings (**PHASE**)
   - [ ] `nogc-closures` Keep a closure and its cells in frame storage (R1)
-    - A closure its own function alone calls, and the locals it captures, take no collected storage, and one that escapes does, with its reason, by an in-process test.
+    - A call-only recursive closure and its cells allocate nothing independently. Storing, returning or passing the closure to a retaining callback preserves the captured binding in stable storage.
     - A closure that captures nothing is made once, by an in-process test.
   - [ ] `nogc-strings` Keep a built string in frame storage (R1)
     - A string in frame storage equals, hashes and sorts as an interned string with the same bytes, by an in-process test.
+- [ ] `ownership-summaries` Infer ownership across calls (R5) (**PHASE**)
+  - [ ] `ownership-effects` Solve field retention and result aliases
+    - In-process tests distinguish borrowing a container, returning one field, returning a fresh record, replacing a receiver field and retaining an argument through a callback. Cover recursion, generics, imports, interfaces and unknown keys.
+    - Changing only an imported body from read to retain invalidates its callers. An unchanged summary stops propagation. Reload refuses stale assumptions.
+  - [ ] `ownership-graphs` Infer graph owners and independent readers
+    - Exercise a document revision, a query session and a syntax graph with back edges. Prove internal edges without per-edge bookkeeping. Preserve aliases across replacement, eviction and escaped tokens.
+    - An unknown call cannot shorten a lifetime. A failed proof records the preventing use and selects a safe destination before publication.
+- [ ] `ownership-lowering` Emit and verify destruction (R7, R8) (**PHASE**)
+  - [ ] `ownership-values` Lower aggregates with reference fields
+    - In-process tests cover strings, arrays, optionals, functions, generics and records in structs. Copies have independent fields, shared payloads keep identity, and nested writes and interface calls preserve the language rules. Only C declarations promise C layout.
+  - [ ] `ownership-drops` Balance every control-flow edge
+    - Verify moves, independent claims, replacement, self-assignment and initialized prefixes on early return, caught error, cancellation and unwind. A proven internal edge emits no retain, release, owner link or graph operation.
+  - [ ] `ownership-image` Version the plan and verify loaded code
+    - Door: one-way: serialized lifetime facts and destruction actions change the image interface.
+    - Reject forged borrows, moves followed by reads, missing cleanup, stale call summaries and double drops. Run the pinned seed and round trip the new format. Keep the old decoder while any supported image needs it.

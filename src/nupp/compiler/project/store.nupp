@@ -23,6 +23,10 @@ message, and a hit is never rewritten -- so one damaged byte was a diagnostic
 misquoted on every run, or a check that crashed on every run, until somebody
 deleted the file by hand. The body is sealed with a digest of itself, and a
 body that does not match its seal is a miss like any other.
+
+A file of many entries is mapped and has an index
+(`nupp.compiler.project.entryfile`), so a command reads the index and the entries
+it asks for, each sealed by itself.
 ]]
 
 local nativeBuffer: any = rawget(_G, "__nupp_plain_codec")
@@ -43,6 +47,7 @@ export const plain: any = buffer
 
 local fs = require("nupp.compiler.fs")
 local stable = require("nupp.compiler.stable")
+const entryfile = require("nupp.compiler.project.entryfile")
 
 -- Bumped when an entry's shape changes and old entries would decode into something the
 -- reader no longer understands.
@@ -56,7 +61,7 @@ local FORMAT = 4
 --- file and wrote its own, so alternating them redid the whole project every time.
 --- Two covers that; the file costs a second body on disk, and a reader decodes only
 --- the envelope of a body that is not its own.
-local KEEP_STAMPS = 2
+local KEEP_STAMPS: integer = 2
 
 --- The digest a body is sealed with, or nil where the host has no native one.
 ---
@@ -169,6 +174,26 @@ local function writeSealed(path: string, stamp: string, body: any): boolean
     return true
 end
 
+--- Writes entries under `stamp`, keeping the file's other compiler stamps.
+local function writeEntries(
+    path: string,
+    stamp: string,
+    head: any,
+    keys: {string},
+    pieces: {[string]: entryfile.Piece}
+): boolean
+    local ok, text = pcall(entryfile.compose, path, stamp, head, keys, pieces, KEEP_STAMPS, buffer, sealDigest())
+    if not ok then
+        return writeFailure(path, text)
+    end
+    local wrote, saved, problem = pcall(fs.writeFile, path, text)
+    if not wrote or not saved then
+        return writeFailure(path, wrote and problem or saved)
+    end
+
+    return true
+end
+
 --- The body `path` holds under `stamp` when it is intact, else nil.
 ---
 --- The stamp is compared before the body is digested, so a body some other compiler
@@ -235,27 +260,24 @@ end
 --- @param path the file to keep entries in
 --- @param stamp what the entries were computed by
 export function open(path: string?, stamp: string): Store
-    -- An entry is encoded by itself, so opening decodes none of them, `get` decodes the
+    -- An entry is encoded by itself, so opening reads none of them, `get` reads the
     -- one asked for, and `save` encodes only what this run put.
+    local file = path and entryfile.open(path, stamp, buffer, sealDigest()) or nil
     local values: {[string]: any} = {}
-    local texts: {[string]: string} = {}
+    local pieces: {[string]: entryfile.Piece} = {}
+    local known: {[string]: boolean} = {}
+    local added: {[string]: boolean} = {}
     local order: {string} = {}
     local most = 0
     local live: {[string]: boolean} = {}
     local dirty = false
     local stats: {[string]: integer} = {gets = 0, hits = 0, puts = 0}
 
-    if path then
-        local decoded = unseal(path, stamp)
-        if type(decoded) == "table" and type(decoded.order) == "table" and type(decoded.entries) == "table" then
-            most = math.type(decoded.most) == "integer" and decoded.most as integer or 0
-            for _, key in ipairs(decoded.order) do
-                local text = decoded.entries[key]
-                if type(text) == "string" and texts[key] == nil then
-                    texts[key] = text as string
-                    order[#order + 1] = key
-                end
-            end
+    if file ~= nil then
+        most = math.type(file.head) == "integer" and file.head as integer or 0
+        for _, key in ipairs(file.keys) do
+            known[key] = true
+            order[#order + 1] = key
         end
     end
 
@@ -263,7 +285,7 @@ export function open(path: string?, stamp: string): Store
         stats.gets = (stats.gets or 0) + 1
         local value = values[key]
         if value == nil then
-            local text = texts[key]
+            local text = known[key] and file and file.read(key) or nil
             if text == nil then
                 return nil
             end
@@ -282,13 +304,33 @@ export function open(path: string?, stamp: string): Store
 
     local function put(key: string, value: any)
         stats.puts = (stats.puts or 0) + 1
-        if values[key] == nil and texts[key] == nil then
+        if not known[key] then
+            known[key] = true
             order[#order + 1] = key
         end
         values[key] = value
-        texts[key] = nil
+        pieces[key] = nil
+        added[key] = true
         live[key] = true
         dirty = true
+    end
+
+    -- What the file is to hold for `key`: as it was, unless this run put it.
+    local function pieceOf(key: string): (entryfile.Piece?, any)
+        local made = pieces[key]
+        if made ~= nil then
+            return made, nil
+        elseif not added[key] then
+            return file and file.raw(key) or nil, nil
+        end
+        local ok, encoded = pcall(buffer.encode, values[key])
+        if not ok then
+            return nil, encoded
+        end
+        local new = entryfile.piece(encoded, sealDigest())
+        pieces[key] = new
+
+        return new, nil
     end
 
     local function save()
@@ -300,32 +342,31 @@ export function open(path: string?, stamp: string): Store
         -- the earliest are what it leaves out. Keeping some is what makes going back to
         -- a branch cheap without letting the file grow forever.
         local keptOrder: {string} = {}
-        local keptTexts: {[string]: string} = {}
+        local kept: {[string]: entryfile.Piece} = {}
         local cold: {string} = {}
         local refused: any = nil
+
+        local function forget(key: string): nil
+            values[key], pieces[key], known[key], added[key], live[key] = nil, nil, nil, nil, nil
+        end
+
         for _, key in ipairs(order) do
             if not live[key] then
                 cold[#cold + 1] = key
             else
-                local text: string? = texts[key]
-                if text == nil then
-                    -- One entry the codec refuses -- a value that reaches a function --
-                    -- is left out and the rest are kept: it is computed again when it
-                    -- is next asked for.
-                    local ok, encoded = pcall(buffer.encode, values[key])
-                    if ok then
-                        text = encoded
-                        texts[key] = encoded
-                    else
-                        refused = encoded
-                        values[key] = nil
-                        live[key] = nil
+                -- One entry the codec refuses -- a value that reaches a function --
+                -- is left out and the rest are kept: it is computed again when it
+                -- is next asked for.
+                local piece, problem = pieceOf(key)
+                if piece ~= nil then
+                    keptOrder[#keptOrder + 1] = key
+                    kept[key] = piece
+                else
+                    if problem ~= nil then
+                        refused = problem
                         stats.dropped = (stats.dropped or 0) + 1
                     end
-                end
-                if text ~= nil then
-                    keptOrder[#keptOrder + 1] = key
-                    keptTexts[key] = text as string
+                    forget(key)
                 end
             end
         end
@@ -335,16 +376,16 @@ export function open(path: string?, stamp: string): Store
         end
         most = math.max(most, #keptOrder)
         for _, key in ipairs(cold) do
-            if #keptOrder >= most + KEEP_COLD then
-                texts[key] = nil
-                values[key] = nil
-            else
+            local piece = #keptOrder < most + KEEP_COLD and pieceOf(key) or nil
+            if piece ~= nil then
                 keptOrder[#keptOrder + 1] = key
-                keptTexts[key] = texts[key] as string
+                kept[key] = piece
+            else
+                forget(key)
             end
         end
         order = keptOrder
-        if writeSealed(path as string, stamp, {order = keptOrder, entries = keptTexts, most = most}) then
+        if writeEntries(path as string, stamp, most, keptOrder, kept) then
             dirty = false
         end
     end
@@ -423,24 +464,13 @@ end
 
 --- Opens the named values at `path`, or none.
 export function openTable(path: string?, stamp: string): Table
-    local texts: {[string]: string} = {}
+    local file = path and entryfile.open(path, stamp, buffer, sealDigest()) or nil
     local values: {[string]: any} = {}
-    local head: any = nil
-    if path then
-        local decoded = unseal(path, stamp)
-        if type(decoded) == "table" and type(decoded.entries) == "table" then
-            head = decoded.head
-            for name, text in pairs(decoded.entries) do
-                if type(name) == "string" and type(text) == "string" then
-                    texts[name] = text
-                end
-            end
-        end
-    end
+    local head: any = file and file.head or nil
 
     local function names(): {string}
         local list: {string} = {}
-        for name in pairs(texts) do
+        for _, name in ipairs(file and file.keys or {}) do
             list[#list + 1] = name
         end
         table.sort(list)
@@ -450,39 +480,42 @@ export function openTable(path: string?, stamp: string): Table
 
     local function get(name: string): any
         local value = values[name]
-        local text = texts[name]
-        if value == nil and text ~= nil then
-            local ok, decoded = pcall(buffer.decode, text)
-            value = ok and decoded or nil
-            values[name] = value
+        if value == nil then
+            local text = file and file.read(name) or nil
+            if text ~= nil then
+                local ok, decoded = pcall(buffer.decode, text)
+                value = ok and decoded or nil
+                values[name] = value
+            end
         end
 
         return value
     end
 
     local function save(newHead: any, keep: {string}, changed: {[string]: any}): boolean
-        local kept: {[string]: string} = {}
-        local count: integer = 0
+        local kept: {[string]: entryfile.Piece} = {}
+        local order: {string} = {}
         local moved = stable(head) ~= stable(newHead)
         for _, name in ipairs(keep) do
             local value = changed[name]
-            local text: string? = texts[name]
+            local piece = file and file.raw(name) or nil
             -- Two encodings of one value can differ in the order of their fields.
-            if value ~= nil and (text == nil or stable(get(name)) ~= stable(value)) then
-                text = encodeForStore(path or "", value)
+            if value ~= nil and (piece == nil or stable(get(name)) ~= stable(value)) then
+                local text = encodeForStore(path or "", value)
+                piece = text and entryfile.piece(text, sealDigest()) or piece
                 moved = true
             end
-            if text ~= nil and kept[name] == nil then
-                kept[name] = text as string
-                count = count + 1
+            if piece ~= nil and kept[name] == nil then
+                kept[name] = piece
+                order[#order + 1] = name
             end
         end
-        moved = moved or count ~= #names()
+        moved = moved or #order ~= #names()
         if not path or not moved then
             return false
         end
 
-        return writeSealed(path as string, stamp, {head = newHead, entries = kept})
+        return writeEntries(path as string, stamp, newHead, order, kept)
     end
 
     return Table(head = head, names = names, get = get, save = save)

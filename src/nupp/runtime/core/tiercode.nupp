@@ -17,11 +17,14 @@ the answer is of no use. The compiler is on a thread of its own and writes that 
 last. The answer is the address of the pages it filled, so what is read of them
 follows the word it was read from.
 
-A function is hot from HOT entries, or back edges to one of its loops, on. The compiler
-makes one at a time, and while it does nothing else is asked for: what is hot then may
-not be by the time it is free. Once it is, the hot functions that run are looked at,
-each as often as it runs, and the one most looks saw is asked for. One that has tier 2's
-code and runs outside it is asked for again only at a count that is a power of two.
+A function is hot once it has been entered, or has gone back round one of its loops, as
+often as the program said when it had this recorded, HOT times unless it said. A long one
+takes no more: calls from tier 2's code aren't counted, so once the loop around it has
+some, one that was not hot by then never would be. The compiler makes one at a time, and
+while it does nothing else is asked for: what is hot then may not be by the time it is
+free. Once it is, the hot functions that run are looked at, each as often as it runs, and
+the one most looks saw is asked for. One that has tier 2's code and runs outside it is
+asked for again only at a count that is a power of two.
 
 While the compiler is busy, or for a function it refused, loops go round without the
 runtime. The compiler wakes them when it is done: it sets the word they read.
@@ -59,8 +62,8 @@ const TIER_TWO: uint64 = 1ULL
 
 const WHOLE: uint64 = 3ULL
 
--- The least entries or back edges that make a function hot.
-const HOT: uint64 = 256ULL
+--- The least entries or back edges that make a function hot, unless a program says.
+export const HOT: uint64 = 256ULL
 
 -- How many looks at hot functions settle which is asked for: a lead of so many, or so
 -- many in all.
@@ -253,8 +256,10 @@ export function open(services: voidptr): boolean
 end
 
 --- Whether a function that has done something `count` times is looked at by `heat`.
-export function turnsHot(count: uint64): boolean
-    return count >= HOT
+export function turnsHot(services: voidptr, count: uint64): boolean
+    local least = field(services, native.fieldOffset<guestscope.Services>("recording"))
+
+    return least ~= 0ULL and count >= least
 end
 
 -- Whether the compiler is being asked, or is making what it was asked for last.
@@ -286,7 +291,8 @@ end
 --- compiler is busy, as a function is entered or called.
 export function attend(services: voidptr): nil
     if not busy(services) then
-        listen(services, field(services, native.fieldOffset<guestscope.Services>("recording")))
+        local recorded = field(services, native.fieldOffset<guestscope.Services>("recording")) ~= 0ULL
+        listen(services, native.chooseWord(recorded, 1ULL, 0ULL))
     end
 end
 

@@ -28,7 +28,7 @@ cdef function nupp_core_mapped_copy(
 ): int64
 
 --- One open file. `bytes` is its length when it was opened.
-local record MappedFile
+export record MappedFile
     bytes: integer
     mapping: voidptr?
     text: string?

@@ -64,6 +64,21 @@ export function aMissingFileIsNil(): nil
     end)
 end
 
+-- A store saves over the file it has open, on Windows too.
+export function aReplacedFileKeepsItsBytesWhileItIsOpen(): nil
+    const old, new = written(), "another text"
+    withFile(old, function(path)
+        const before = assert(mappedfile.open(path))
+        assert(before:mapped(), "this runtime did not map the file")
+        assert(fs.writeFile(path, new))
+        assert(before:read(0, #old) == old, "the open file changed")
+        const after = assert(mappedfile.open(path))
+        assert(after:read(0, after.bytes) == new, "the new file is not the one written")
+        after:close()
+        before:close()
+    end)
+end
+
 -- A handle has a finalizer, and closing it stores nil in it. The runtime once
 -- took a table with a finalizer for a counted set, and lowered a count it kept in
 -- the object after the table, which then read as a string.

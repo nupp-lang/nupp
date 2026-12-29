@@ -7,7 +7,7 @@ category: Language
 
 The language core is the set of semantics the rewritten compiler core
 implements: values, types, dispatch, errors, effects and compile-time
-evaluation. Typed bytecode, the handlers, placement and the collector are
+evaluation. Typed bytecode, the handlers, placement and reclamation are
 written against this contract and cite its sections.
 
 ## Design
@@ -23,7 +23,7 @@ Date: 2026-12-23
 
 Related: [typed bytecode](typed-bytecode.md#design),
 [handlers and staging](handlers-and-staging.md#design),
-[placement and collector](placement-and-collector.md#design),
+[storage and reclamation](placement-and-collector.md#design),
 [incremental compiler](incremental-compiler.md#design).
 
 ### Scope
@@ -170,18 +170,25 @@ says. Every offset either takes or returns is a byte offset from 0.
 
 Records and structs are nominal; interfaces are structural.
 
-| Declaration | Identity | Storage | Assignment and passing |
-| --- | --- | --- | --- |
-| `record` | Each instance has identity | Placed by the compiler, a reference | Copies the reference |
-| `struct` | None, a value | Inline, with a guaranteed layout | Copies the contents |
-| `interface` | None, a contract | Interface values are a data pointer and a method table | Copies both |
+| Declaration | Identity | Assignment and ordinary arguments |
+| --- | --- | --- |
+| `record` | One identity per instance | Share the instance |
+| `struct` | A value | Copy the fields by their semantics |
+| `interface` | The contained value's semantics | Preserve the concrete type's copy rule |
 
-A struct is a value. Passing one to a function or assigning it to a local
-copies it, and a callee that must change the caller's struct takes it as a
-writable borrow. The compiler passes a struct by address whenever the effects
-show the callee neither writes nor retains it, so the copy is a semantic rule
-rather than a cost. Reading a nested struct field or an array element in place
-remains a borrow of its owner, as today.
+A struct can hold strings, arrays, optionals, functions, generic values,
+other structs and record references. An inline layout cannot contain itself
+by value. Copying a field of reference type shares the object. Binding an
+element or a field to a fresh local copies its value. Writing a subfield in
+place changes the original place. A writable `exclusive` parameter can
+change the caller's value. A closure captures the binding, so all users of
+a captured mutable local see writes to that local.
+
+A large read-only argument can travel by address when the compiler proves
+the copy unobservable. An interface box must preserve value copies and
+record aliases. Both declarations support methods and interfaces. Only a
+`cdef struct` promises C layout. The compiler may inline either declaration
+when it preserves the observable semantics.
 
 #### Methods follow their declaration
 
@@ -400,7 +407,7 @@ partial evaluation treat it as explicit state.
 A type is `Send` when every field is: scalars, strings, owned values, frozen
 data and other `Send` types. The checker derives it, so nothing is annotated,
 and a type that wraps a native handle with thread affinity opts out in its
-declaration. Only `Send` values cross workers. A collected value is copied,
+declaration. Only `Send` values cross workers. A mutable shared value is copied,
 an owned value moves, and frozen data is shared.
 
 `freeze(takes value)` makes a deeply immutable value graph built at run time
@@ -432,7 +439,8 @@ rather than an `any`. Ordinary code never sees `any` in a hot path.
 
 ### Coroutines
 
-Coroutines keep their frames on the heap, so a suspended coroutine is data a
+Calls use ordinary syntax without `async` or `await`. A suspended task
+retains its frame pages and pending drops, so it is data a
 snapshot can capture. The checker already infers which functions may suspend
 ([suspension](../../../../docs/learn/runtime/concurrency/suspension.md),
 [`nosuspend`](../../../../src/nupp/compiler/check/nosuspend.nupp)), and a
@@ -469,11 +477,11 @@ paths.
    module's other names, keyed in the incremental cache like any other fact.
 
 `@noalloc`, `@noraise` and `@nosuspend` keep their meaning, written on a
-function rather than a `do` block. `@nogc` on a function is a new compile-time
-check: allocation is allowed in its body, but every allocation must be placed
-off the collected heap, and a fallback is a compile error with its reason. It
-adds no runtime behavior, and the [nogc spec](../../../todo/compiler/nogc.md)
-builds it. `@unsafe do ... end` is the one annotated block that
+function. Every function runs without a garbage collector. There is no
+`@nogc` effect, lifetime parameter or required ownership wrapper. For the
+inferred storage and call effects see the
+[placement spec](../../../todo/compiler/nogc.md).
+`@unsafe do ... end` is the one annotated block that
 stays, and `@unsafe` on a function means each call needs `@unsafe`.
 
 ### Predicate refinements
@@ -528,12 +536,12 @@ its default unless a measurement in that spec gives a reason to change it:
 
 | Decision | Default | Before |
 | --- | --- | --- |
-| Worker memory model | One heap per worker; owned values transfer, immutable data is shared through the frozen region and `freeze`; shared buffers allow atomics | Workers and the collector |
+| Worker memory model | One heap per worker; owned values transfer, immutable data is shared through the frozen region and `freeze`; shared buffers allow atomics | Workers and storage |
 | Data races | Only `Send` types cross workers, derived from their fields as [Sharing between workers](#sharing-between-workers) says | Workers |
 | Capabilities | Authority is handed in as values, with no ambient `io` or `os` | Porting the standard library |
 | Plugin ABI | Versioned typed bytecode, verified at load | Plugins |
 | SIMD types | Fixed widths such as `f32x4` and `f32x8`, a native-width type, and 128 bits as the portable floor | Vectorization |
-| GPU subset | Plain data only: no collected heap, closures or strings | WebGPU kernels |
+| GPU subset | Plain data only: no dynamic allocation, closures or strings | WebGPU kernels |
 | Hot reload | Bodies change freely; a type change needs a migration | Hot reload |
 | Integer `/` | Defined only on floats; `//` and `%` are floor division and modulo on both | Editions phase 1 |
 | Half-open ranges | The numeric `for` keeps inclusive bounds; `for i in range(n)` counts 0 to `n - 1`, and compiles to that loop | Editions phase 1 |

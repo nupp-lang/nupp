@@ -19,7 +19,12 @@ function M.subprocessPreservesEmptyArguments(): nil
 end
 
 local function compileLibrary(dir: any, extra: any): any
-    fixture.write(dir .. "/native/physics.c", "int physics_add(int a, int b) { return a + b + " .. extra .. "; }\n")
+    -- A Windows library holds only the symbols it is told to export.
+    local exported = hostSystem == "windows" and "__declspec(dllexport) " or ""
+    fixture.write(
+        dir .. "/native/physics.c",
+        exported .. "int physics_add(int a, int b) { return a + b + " .. extra .. "; }\n"
+    )
     local command = {os.getenv("CC") or "cc"}
     command[#command + 1] = hostSystem == "darwin" and "-dynamiclib" or "-shared"
     if hostSystem ~= "windows" then

@@ -208,7 +208,7 @@ operation per write.
 
 ### Relation to snapshot tracking
 
-[Placement and collector](../../design/planning/rewrite-core/placement-and-collector.md#dirty-tracking)
+[Storage and reclamation](../../design/planning/rewrite-core/placement-and-collector.md#dirty-tracking)
 and `snapshot-dirty-tracking` in [snapshot policies](../runtime/snapshot-policies.md)
 mark every store for the runtime's own captures, below the language and
 out of the program's reach. A `Dirty` set is the program's own record,

@@ -69,7 +69,7 @@ assert(keyOf(sum) == keyOf(Vec(x = 4, y = 6)))
   declaration of the same name shadows a root one. `nupp.protocol` holds
   the functions that answer for primitives as well.
 - There is no public weak table API. Weak collections will be library
-  types over a collector weak-reference primitive, which another spec
+  types over a checked weak handle, which another spec
   adds. Weak tables inside `src/` stay behind the internal module.
 - Every replacement exists before its removal reaches a caller, and each
   diagnostic carries a fix where the rewrite is mechanical.
@@ -204,8 +204,8 @@ Once the pin moves:
 - `src/` moves onto the protocol.
 - A record becomes a fixed shape whose header names its type, and no record
   carries a metatable.
-- `nupp.internal.metatable` keeps only `weak`, and a weak table is a flag
-  the collector reads. The globals stay only for `.lua` input.
+- `nupp.internal.metatable` keeps only `weak`, which uses checked weak
+  handles. The globals stay only for `.lua` input.
 
 The snapshot encoder then reads a record's schema from its header.
 
@@ -289,4 +289,4 @@ graph TD
   - [ ] `metatables-shapes` Give records fixed shapes instead of metatables
     - A record's header names its type, and its methods and protocol methods resolve from the declaration. No record carries a metatable. The snapshot encoder reads a record's schema from its header. The runtime still loads the previous seed's image format.
   - [ ] `metatables-delete` Shrink the internal module to weak tables
-    - `nupp.internal.metatable` keeps only `weak`, whose tables carry a flag the collector reads, and no module in `src/` attaches a metatable. `setmetatable`, `getmetatable` and the `raw*` functions remain only for `.lua` input. `./bin/nupp fixpoint` passes from the new seed.
+    - `nupp.internal.metatable` keeps only `weak`, whose tables use checked weak handles, and no module in `src/` attaches a metatable. `setmetatable`, `getmetatable` and the `raw*` functions remain only for `.lua` input. `./bin/nupp fixpoint` passes from the new seed.

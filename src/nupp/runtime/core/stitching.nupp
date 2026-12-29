@@ -20,14 +20,14 @@ A typed call enters its function past the first instruction, so it is the call
 that has the function stitched, from the caller's frame, before it is made.
 Stitched code calls the runtime at a typed call or return and an instruction it has no
 stencil for (nuppstitchstep in native/corec/stitchhandlers.c). The common call and
-return are nupp.runtime.core.directcalls'; `within` makes the call that one leaves. At a back edge it does when
-one of the words `nuppstencilquiet` in native/corec/nuppstencil.h reads says that
-there is something to do, and then goes on at the loop's
-header when the interpreter has nothing to do at the back edge: stop a cancelled
-program, charge a budget or run finalizers (gueststep). Otherwise the interpreter's
-handler runs the one instruction. The code goes on after it, or in the code of the function called or
-returned to. After a yield or an error, or where there is no code, the interpreter
-goes on from wherever the program is then.
+return are nupp.runtime.core.directcalls'; `within` makes the call that one leaves. At
+a back edge it does when one of the words `nuppstencilquiet` in
+native/corec/nuppstencil.h reads says that there is something to do, and then goes on
+at the loop's header when the interpreter has nothing to do at the back edge: stop a
+cancelled program, charge a budget or run finalizers (gueststep). Otherwise the
+interpreter's handler runs the one instruction. The code goes on after it, or in the
+code of the function called or returned to. After a yield or an error, or where there
+is no code, the interpreter goes on from wherever the program is then.
 
 The stitcher puts the code of many functions in the same pages, which stay
 mapped until the entry closes: a function's id is never reused and its
@@ -367,11 +367,12 @@ end
 -- Counts a back edge of `frame` to the loop header at `header`.
 local function countLoop(ctx: voidptr, frame: voidptr, header: voidptr): nil
     local count = profiles.looped(ctx, frame, header)
-    if tiercode.turnsHot(count) then
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    if tiercode.turnsHot(services, count) then
         local index = indexOf(frame, header)
-        tiercode.heat(native.loadPointer(ctx, context.SERVICE_SCOPE), functionOf(frame), index, index, count)
+        tiercode.heat(services, functionOf(frame), index, index, count)
     end
-    tiercode.leaveBe(native.loadPointer(ctx, context.SERVICE_SCOPE), functionOf(frame))
+    tiercode.leaveBe(services, functionOf(frame))
 end
 
 -- What `enter` answers.
@@ -1035,12 +1036,13 @@ local function functionNamed(ctx: voidptr, fn: uint64): uint64
     return reload.body(c, target - 1ULL) + 1ULL
 end
 
--- Records what functions do from now on, or stops: whether this runtime can.
-local function profile(ctx: voidptr, on: boolean): boolean
-    if on and not redirects(native.loadPointer(ctx, context.SERVICE_SCOPE), ALONE + FIRST_INSTRUCTION) then
+-- Records what functions do from now on, with one hot from `hot` entries or jumps back
+-- on, or stops for 0: whether this runtime can.
+local function profile(ctx: voidptr, hot: uint64): boolean
+    if hot ~= 0ULL and not redirects(native.loadPointer(ctx, context.SERVICE_SCOPE), ALONE + FIRST_INSTRUCTION) then
         return false
     end
-    profiles.begin(ctx, on)
+    profiles.begin(ctx, hot)
     redirect(ctx)
 
     return true
@@ -1377,7 +1379,7 @@ export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64, c: u
         return mark(ctx, a, number(b), c == values.TRUE)
     end
     if operation == layouts.STITCH_PROFILE then
-        if profile(ctx, a == values.TRUE) then
+        if profile(ctx, native.chooseWord(a == values.TRUE, tiercode.HOT, number(a))) then
             return values.TRUE
         end
 
