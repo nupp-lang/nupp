@@ -369,25 +369,33 @@ local function ask(ctx: voidptr, services: voidptr, frame: voidptr, pc: voidptr)
     return answer
 end
 
+-- How many instructions the function `info` describes has.
+local function lengthOf(info: voidptr): uint64
+    return native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
+end
+
 -- Counts an entry of function `id`.
 local function countEntry(ctx: voidptr, id: uint64): nil
-    tiercode.attend(native.loadPointer(ctx, context.SERVICE_SCOPE))
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    tiercode.attend(services)
     local count = profiles.entered(ctx, id)
-    if tiercode.turnsHot(count) then
-        local info = infoOf(native.loadPointer(ctx, context.CATALOG), id)
+    local info = infoOf(native.loadPointer(ctx, context.CATALOG), id)
+    if tiercode.turnsHot(services, count, lengthOf(info)) then
         local entry = catalog.typedEntry(native.loadPointer(info, native.fieldOffset<frames.FunctionInfo>("code")))
-        tiercode.heat(native.loadPointer(ctx, context.SERVICE_SCOPE), id, entry, 0ULL, count)
+        tiercode.heat(services, id, entry, 0ULL, count)
     end
 end
 
 -- Counts a back edge of `frame` to the loop header at `header`.
 local function countLoop(ctx: voidptr, frame: voidptr, header: voidptr): nil
     local count = profiles.looped(ctx, frame, header)
-    if tiercode.turnsHot(count) then
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local info = infoOf(native.loadPointer(ctx, context.CATALOG), functionOf(frame))
+    if tiercode.turnsHot(services, count, lengthOf(info)) then
         local index = indexOf(frame, header)
-        tiercode.heat(native.loadPointer(ctx, context.SERVICE_SCOPE), functionOf(frame), index, index, count)
+        tiercode.heat(services, functionOf(frame), index, index, count)
     end
-    tiercode.leaveBe(native.loadPointer(ctx, context.SERVICE_SCOPE), functionOf(frame))
+    tiercode.leaveBe(services, functionOf(frame))
 end
 
 -- What `enter` answers.
@@ -1046,12 +1054,13 @@ local function functionNamed(ctx: voidptr, fn: uint64): uint64
     return reload.body(c, target - 1ULL) + 1ULL
 end
 
--- Records what functions do from now on, or stops: whether this runtime can.
-local function profile(ctx: voidptr, on: boolean): boolean
-    if on and not redirects(native.loadPointer(ctx, context.SERVICE_SCOPE), ALONE + FIRST_INSTRUCTION) then
+-- Records what functions do from now on, with one hot from `hot` entries or jumps back
+-- on, or stops for 0: whether this runtime can.
+local function profile(ctx: voidptr, hot: uint64): boolean
+    if hot ~= 0ULL and not redirects(native.loadPointer(ctx, context.SERVICE_SCOPE), ALONE + FIRST_INSTRUCTION) then
         return false
     end
-    profiles.begin(ctx, on)
+    profiles.begin(ctx, hot)
     redirect(ctx)
 
     return true
@@ -1386,7 +1395,7 @@ export function call(ctx: voidptr, operation: uint64, a: uint64, b: uint64, c: u
         return mark(ctx, a, number(b), c == values.TRUE)
     end
     if operation == layouts.STITCH_PROFILE then
-        if profile(ctx, a == values.TRUE) then
+        if profile(ctx, native.chooseWord(a == values.TRUE, tiercode.HOT, number(a))) then
             return values.TRUE
         end
 

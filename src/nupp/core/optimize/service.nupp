@@ -54,8 +54,14 @@ const WAITING: integer = 2
 
 const WAITING_BYTES: integer = 16777216
 
--- The largest function worth compiling, in instructions.
-const LARGEST: integer = 20000
+-- The largest function worth compiling, in instructions: a compile takes some 10 ms for
+-- each, and nothing else is made meanwhile.
+const LARGEST: integer = 4000
+
+--- How often a function is entered, or goes round a loop, before a program that isn't a
+--- test asks for it. That is a millisecond or so, where a compile takes hundreds, and
+--- it leaves out most of what is hot only while the program starts.
+export const HOT: integer = 20000
 
 -- How many answers are mapped at once.
 const ANSWERS: integer = 512
@@ -260,8 +266,10 @@ end
 --- Has the functions that turn hot from now on compiled by tier 2: whether they
 --- will be. They won't unless this program stitches its functions
 --- (nupp.core.stitch.service's `start`) and its compiler carries the builders.
---- `waiting` has each compiled before the program goes on, for a test.
-export function start(waiting: boolean?): boolean
+--- `waiting` has each compiled before the program goes on, for a test. `hot` is how
+--- often one is entered, or goes round a loop, before it is asked for: a few hundred
+--- times without it.
+export function start(waiting: boolean?, hot: integer?): boolean
     local found = publish.kitFor(system.architecture)
     if found == nil or not calls.requester(ask) then
         return false
@@ -279,7 +287,7 @@ export function start(waiting: boolean?): boolean
         )
     end
 
-    return calls.profile(true)
+    return calls.profile(hot or true)
 end
 
 --- How many times it has been started. Another start takes over from the last, so
