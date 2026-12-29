@@ -182,20 +182,11 @@ local function functionRoom(c: voidptr, need: uint64): uint64
     -- A plan names its info, so the copies are planned again over the
     -- copied infos; frames keep the ones they were made from.
     local i: uint64 = 0ULL
-    local had = native.load64(c, native.fieldOffset<catalog.Catalog>("plans"))
     while i < count do
         local plan = native.pointer(plans + i * native.sizeOf<frames.WindowPlan>())
         if frames.planFixed(native.pointer(infos + i * native.sizeOf<frames.FunctionInfo>()), plan) == 0ULL then
             return 0ULL
         end
-        native.store64(
-            plan,
-            native.fieldOffset<frames.WindowPlan>("profile"),
-            native.load64(
-                native.pointer(had + i * native.sizeOf<frames.WindowPlan>()),
-                native.fieldOffset<frames.WindowPlan>("profile")
-            )
-        )
         i = i + 1ULL
     end
     local previous = native.load64(c, native.fieldOffset<catalog.Catalog>("bases"))

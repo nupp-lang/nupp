@@ -15,8 +15,8 @@ typedef struct servicescope_ServiceScope {
   uint64_t error;
 } servicescope_ServiceScope;
 
-/* The runtime's functions the C beside it calls, but for those stitched code
- * calls too (stencilcalls.c): each one's result, name, parameters and
+/* The runtime's functions the C beside it calls, but for those compiled code
+ * calls too (releasecalls.c): each one's result, name, parameters and
  * arguments. */
 #define OWNED_CALLS(CALL)                                                      \
   CALL(uint64_t, guestcatalog_validate, (void *descriptor, uint64_t bytes),    \
@@ -40,56 +40,22 @@ typedef struct servicescope_ServiceScope {
        (ctx, scope))                                                           \
   CALL(uint64_t, guestops_allocationSite, (void *ctx, void *frame, void *pc),  \
        (ctx, frame, pc))                                                       \
-  CALL(uint64_t, stitching_enter,                                              \
-       (void *ctx, void *frame, void *pc, void *scope),                        \
-       (ctx, frame, pc, scope))                                                \
-  CALL(uint64_t, stitching_backEdge,                                           \
-       (void *ctx, void *frame, void *pc, void *scope),                        \
-       (ctx, frame, pc, scope))                                                \
-  CALL(uint64_t, stitching_typedCall,                                          \
-       (void *ctx, void *frame, void *pc, void *scope),                        \
-       (ctx, frame, pc, scope))                                                \
-  CALL(uint64_t, stitching_stop,                                               \
-       (void *ctx, void *frame, void *pc, void *scope),                        \
-       (ctx, frame, pc, scope))                                                \
-  CALL(uint64_t, stitching_resume,                                             \
-       (void *ctx, void *frame, void *pc, uint64_t failed, void *scope),       \
-       (ctx, frame, pc, failed, scope))                                        \
-  CALL(uint64_t, stitching_within,                                             \
-       (void *ctx, void *frame, void *pc, void *scope),                        \
-       (ctx, frame, pc, scope))                                                \
-  CALL(bool, frames_istyped, (void *frame), (frame))                           \
-  CALL(uint64_t, directcalls_call,                                             \
-       (void *ctx, void *frame, void *pc, void *scope),                        \
-       (ctx, frame, pc, scope))                                                \
-  CALL(uint64_t, directcalls_leave, (void *ctx, void *frame, void *pc),        \
+  CALL(uint64_t, releasecode_enter, (void *ctx, void *frame, void *pc),        \
        (ctx, frame, pc))                                                       \
-  CALL(bool, stitching_current, (void *ctx, void *frame), (ctx, frame))        \
-  CALL(bool, stitching_stitched, (void *ctx, void *frame), (ctx, frame))       \
-  CALL(bool, stitching_returns, (uint64_t opcode), (opcode))                   \
-  CALL(void, stitching_stored, (void *frame, void *pc), (frame, pc))           \
-  CALL(uint64_t, stitchindex_getkey,                                           \
-       (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
-       (ctx, frame, pc, regs, scope))                                          \
-  CALL(uint64_t, stitchindex_setkey,                                           \
-       (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
-       (ctx, frame, pc, regs, scope))                                          \
-  CALL(uint64_t, stitchindex_getidx,                                           \
-       (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
-       (ctx, frame, pc, regs, scope))                                          \
-  CALL(uint64_t, stitchindex_setidx,                                           \
-       (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
-       (ctx, frame, pc, regs, scope))                                          \
-  CALL(uint64_t, stitchindex_eq,                                               \
-       (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
-       (ctx, frame, pc, regs, scope))                                          \
-  CALL(uint64_t, stitchindex_constant,                                         \
-       (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
-       (ctx, frame, pc, regs, scope))                                          \
-  CALL(uint64_t, stitchindex_library,                                          \
-       (void *ctx, void *frame, void *pc, void *regs, void *scope),            \
-       (ctx, frame, pc, regs, scope))                                          \
-  CALL(uint64_t, stitching_site, (void *ctx, uint64_t opcode), (ctx, opcode))
+  CALL(uint64_t, releasecode_backEdge, (void *ctx, void *frame, void *pc),     \
+       (ctx, frame, pc))                                                       \
+  CALL(uint64_t, releasecode_typedCall,                                        \
+       (void *ctx, void *frame, void *pc, void *scope),                        \
+       (ctx, frame, pc, scope))                                                \
+  CALL(uint64_t, releasecode_resume,                                           \
+       (void *ctx, void *frame, void *pc, void *scope),                        \
+       (ctx, frame, pc, scope))                                                \
+  CALL(uint64_t, breakpoints_stop,                                             \
+       (void *ctx, void *frame, void *pc, void *scope),                        \
+       (ctx, frame, pc, scope))                                                \
+  CALL(bool, releasecode_runs, (void *ctx, void *frame), (ctx, frame))         \
+  CALL(void, breakpoints_stored, (void *frame, void *pc), (frame, pc))         \
+  CALL(uint64_t, breakpoints_site, (void *ctx, uint64_t opcode), (ctx, opcode))
 
 #define OWNED_DECLARE(result, name, parameters, arguments)                     \
   result name parameters;

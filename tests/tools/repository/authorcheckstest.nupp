@@ -1396,7 +1396,7 @@ function M.aDeletedFileOrSuiteStillNamedInScriptsFails(): nil
 end
 
 function M.aDeletedCaseIsNamedInThePrBodyWithItsReplacementOrReason(): nil
-    local triage = "retiredtest                   | retire-with | stencil-tier          | x\n"
+    local triage = "retiredtest                   | retire-with | native-code           | x\n"
     local c = fixture(
         {
             ["tests/a/keeptest.lua"] = "function M.one()\nend\nfunction M.two()\nend\nfunction M.three()\nend\n",

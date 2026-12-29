@@ -1,0 +1,25 @@
+@!internal
+
+--- A program's calls for its own code: breakpoints (nupp.runtime.core.breakpoints), and
+--- what its image carries compiled (nupp.runtime.core.releasecode). Each is the core's
+--- own library call, and requiring this module loads nothing.
+local record codecalls
+    --- Makes `stop` the function the runtime calls before it runs an
+    --- instruction with a breakpoint, or none for nil. Answers false, and
+    --- changes nothing, where the runtime cannot stop.
+    stopper: function(stop: (function(): any)?): boolean
+
+    --- Sets a breakpoint on instruction `index`, from zero, of the function
+    --- `fn`, or clears it. Answers the instruction's address, or nil when it
+    --- has no such instruction.
+    breakpoint: function(fn: any, index: integer, set: boolean): integer?
+
+    --- How many functions run the code the program's image carries for them.
+    compiled: function(): integer
+
+    --- The address of the instruction the function of `stopper` was called
+    --- before, or 0 outside a call of it.
+    stopped: function(): integer
+end
+
+return codecalls

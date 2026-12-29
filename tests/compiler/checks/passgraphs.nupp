@@ -1,5 +1,5 @@
 --[[
-Random tier 2 graphs and what each one means: a generator, and an interpreter
+Random release graphs and what each one means: a generator, and an interpreter
 that runs a graph as it stands, sharing nothing with the passes or the
 backends that `passes.nupp` holds to it.
 
@@ -69,7 +69,7 @@ const WORDS = {
 const COMPARISONS = {"==", "~=", "<", "<=", ">", ">="}
 const INTEGER = {"IAdd", "ISub", "NativeIMul", "IAnd", "IOr", "IXor", "INot"}
 
---- What the random calls of a tier 2 graph name. `call` gives each its meaning.
+--- What the random calls of a release graph name. `call` gives each its meaning.
 export const CALLEES = {
     {module = "check", name = "mix", params = {"uint64", "uint64"}, result = "uint64", effect = "pure"},
     {module = "check", name = "log", params = {"voidptr", "uint64"}, result = "nil", effect = "opaque"},
@@ -108,7 +108,7 @@ local type Filling = {
     pools: {[string]: {integer}},
     counter: integer,
 
-    --- Whether the graph may hold operations only tier 2 has.
+    --- Whether the graph may hold operations only the release backend has.
     tier: boolean
 }
 
@@ -487,7 +487,7 @@ local function finish(f: Filling, out: Leaving, resumed: {boolean}): nil
     end
 end
 
---- A random graph. With `tier` it may hold the operations only tier 2's
+--- A random graph. With `tier` it may hold the operations only the release backend's
 --- graph has, which no backend takes yet.
 export function generate(next_: Random, tier: boolean): Graph
     local g = flat.new(PARAMETERS, "uint64")
@@ -496,7 +496,7 @@ export function generate(next_: Random, tier: boolean): Graph
     if tier then
         kinds[#kinds + 1] = "value"
     end
-    -- One block in three of a tier 2 graph can be resumed at: it starts with
+    -- One block in three of a release graph can be resumed at: it starts with
     -- what the dispatch gives.
     local resumed: {boolean} = {}
     for at = 1, last do

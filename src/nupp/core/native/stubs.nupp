@@ -7,7 +7,7 @@ word after it, which is all of the code that differs from one process to the nex
 const arm = require("nupp.compiler.backend.arm64.encode")
 const code = require("nupp.compiler.backend.x64.code")
 const entries = require("nupp.core.optimize.entries")
-const patch = require("nupp.core.stitch.patch")
+const encoding = require("nupp.core.optimize.encoding")
 const transport = require("nupp.core.transportbundle")
 const x64 = require("nupp.compiler.backend.x64.encode")
 
@@ -48,7 +48,7 @@ export function of(machine: string, distance: integer, boolean_: boolean): strin
     -- The code jumps here with its return address in the first word of the arena.
     local b = code.new()
     entries.x64Call(b, function(at: integer): string
-        return X64_CALL .. patch.bytes(distance - at - X64_CALL_BYTES, HALF)
+        return X64_CALL .. encoding.bytes(distance - at - X64_CALL_BYTES, HALF)
     end)
     if boolean_ then
         code.write(b, X64_WIDEN)

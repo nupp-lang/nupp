@@ -293,9 +293,9 @@ the runtime as assembler data (`owned-runtime`), now planned by the
 work is E5, pulled by the [graph stage](../../../done/compiler/graph-stage.md#tasks).
 E4 is `owned-x86-64` in
 [owned-backend-x86-64](../../../done/compiler/owned-backend-x86-64.md#tasks),
-and E6 is `graph-vectorize`, `vector-x86-64`, `vector-loop-shapes` and
-`simd-native-route` in
-[vectorization](../../../todo/compiler/vectorization.md#tasks).
+and E6 was not finished. This backend is frozen, and
+[native code](../../../todo/compiler/native-code.md#design) replaces it with
+LLVM.
 
 #### E0: Machine IR boundary for the standalone core
 

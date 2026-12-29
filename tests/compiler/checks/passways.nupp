@@ -1,10 +1,9 @@
 --[[
-Random code of tier 2 and every way out of it: where a guard fails, where a runtime
-call fails, where the code fails, and where it leaves for the interpreter or another
-function. `passes.nupp` holds what each leaves behind to what this module's
+Random release code and every way out of it: where a runtime call fails, where the
+code fails, and where it leaves for the interpreter or another function. `passes.nupp` holds what each leaves behind to what this module's
 interpreter says.
 
-A graph is lowered as published code is (nupp.core.optimize.lower), both with its
+A graph is lowered as release code is (nupp.core.optimize.lower), both with its
 addresses in it and without, and entered at its start or where a dispatch comes back.
 The memory holds everything it reads and writes: the record it is entered and leaves
 through, its three windows, a context, a service scope and a frame.
@@ -35,14 +34,12 @@ const FRAME = 6
 const WINDOWS: {integer} = {2, 3, 4}
 
 -- Where the record a program leaves through has each argument
--- (nupp.core.optimize.lower's `LEFT`), and whether a guard failed. It has no context.
+-- (nupp.core.optimize.lower's `LEFT`). It has no context.
 const RECORD: {[integer]: integer} = {[1] = 0, [2] = 16, [3] = 24, [4] = 32, [6] = 8}
-const FAILED = 40
 
 -- Where each argument points, and the rest of the memory.
 const PLACES: {integer} = {0, 64, 256, 448, 640, 720}
 const SCOPE = 800
-const COUNTERS = 864
 const MEMORY = 1024
 
 -- The windows hold twice as many words as a slot's number says, so a window can be
@@ -94,10 +91,7 @@ local type Filling = {
     words: {integer},
 
     -- The handler ABI's arguments, as this block has them.
-    arguments: {integer},
-
-    -- How many guards the graph has, each at a position of its own.
-    guards: integer
+    arguments: {integer}
 }
 
 local function emit(f: Filling, name: string, kind: string, first: any?, second: any?, third: any?): integer
@@ -140,22 +134,6 @@ local function handed(f: Filling, index: integer): integer
     return emit(f, "PointerOffset", "voidptr", f.arguments[index], distance)
 end
 
-local function guard(f: Filling): nil
-    local next_ = f.next_
-    local condition = emit(f, "NativeICmp", "boolean", pick(f), pick(f), ({"==", "~=", "<", ">="})[next_(4)])
-    local state = {pc = byteOf(next_), slots = {} as {integer}, bases = {} as {integer}}
-    local operands: {any} = {condition, state}
-    for index = 2, flat.RESUMED do
-        operands[#operands + 1] = handed(f, index)
-    end
-    for index = 1, next_(4) - 1 do
-        state.slots[index], state.bases[index] = next_(SLOTS) - 1, windowOf(next_)
-        operands[#operands + 1] = pick(f)
-    end
-    f.guards += 1
-    flat.appendList(f.graph, f.at, "Guard", nil, f.guards, operands)
-end
-
 local function runtimeCall(f: Filling): nil
     local callee: any = f.next_(2) == 1 and FAILS or graphs.CALLEES[f.next_(#graphs.CALLEES)]
     local list: {any} = {callee}
@@ -172,11 +150,10 @@ end
 local function fill(f: Filling): nil
     local next_ = f.next_
     for _ = 1, 1 + next_(6) do
-        local _ = switch next_(8) do
-            case 1, 2 -> guard(f)
-            case 3, 4 -> runtimeCall(f)
-            case 5 -> hold(f, emit(f, "SlotLoad", "uint64", window(f), next_(SLOTS) - 1))
-            case 6 -> flat.append(f.graph, f.at, "SlotStore", nil, 0, window(f), pick(f), next_(SLOTS) - 1)
+        local _ = switch next_(6) do
+            case 1, 2 -> runtimeCall(f)
+            case 3 -> hold(f, emit(f, "SlotLoad", "uint64", window(f), next_(SLOTS) - 1))
+            case 4 -> flat.append(f.graph, f.at, "SlotStore", nil, 0, window(f), pick(f), next_(SLOTS) - 1)
             else -> hold(f, emit(f, ({"IAdd", "ISub", "IXor"})[next_(3)], "uint64", pick(f), pick(f)))
         end
     end
@@ -212,9 +189,8 @@ local function generate(next_: Random): Program
             end
         end
     end
-    local guards: integer = 0
     for at = 1, resumed do
-        local f: Filling = {graph = g, next_ = next_, at = at, words = {}, arguments = {}, guards = guards}
+        local f: Filling = {graph = g, next_ = next_, at = at, words = {}, arguments = {}}
         for index = 1, #ABI do
             f.arguments[index] = at == resumed and flat.parameterOf(g, at, index) or index
         end
@@ -227,7 +203,6 @@ local function generate(next_: Random): Program
             end
         end
         fill(f)
-        guards = f.guards
         if at >= last then
             if next_(8) == 1 then
                 flat.terminate(g, at, "fail", {}, {}, 0)
@@ -266,12 +241,9 @@ local function run(g: Graph, program: Program, resumes: boolean, memory: {intege
         values[flat.parameterOf(g, program.resumed, index)] = index == PC and CODE + program.byte or place
     end
 
-    local function record(arguments: {integer}, failed: boolean): nil
+    local function record(arguments: {integer}): nil
         for index, offset in pairs(RECORD) do
             graphs.writeMemory(memory, offset, WORD, arguments[index])
-        end
-        if failed then
-            graphs.writeMemory(memory, FAILED, WORD, 1)
         end
     end
 
@@ -284,27 +256,7 @@ local function run(g: Graph, program: Program, resumes: boolean, memory: {intege
                 return values[flat.argument(g, id, index) as integer]
             end
 
-            if name == "Guard" and operand(1) == 0 then
-                local state: any = flat.argument(g, id, 2)
-                local arguments: {integer} = {CODE + (state.pc as integer)}
-                for index = 2, flat.RESUMED do
-                    arguments[index] = operand(index + 1)
-                end
-                for index, slot in ipairs(state.slots as {integer}) do
-                    local base = arguments[state.bases[index] as integer]
-                    graphs.writeMemory(
-                        memory,
-                        base + slot * WORD,
-                        WORD,
-                        operand((flat.GUARD_OPERANDS as integer) + index)
-                    )
-                end
-                local counter = COUNTERS + (g.positions[id] as integer) % 2 * WORD
-                graphs.writeMemory(memory, counter, WORD, graphs.add(graphs.readMemory(memory, counter, WORD), 1))
-                record(arguments, true)
-
-                return "a guard fails"
-            elseif name == "RuntimeCall" and (flat.argument(g, id, 1) as any).name == FAILS.name then
+            if name == "RuntimeCall" and (flat.argument(g, id, 1) as any).name == FAILS.name then
                 if operand(2) % 4 == 0 then
                     graphs.writeMemory(memory, SCOPE + SCOPE_ERROR, WORD, 1)
                     graphs.writeMemory(memory, RECORD[PC] as integer, WORD, 0)
@@ -314,7 +266,7 @@ local function run(g: Graph, program: Program, resumes: boolean, memory: {intege
                 values[g.results[id]] = graphs.add(operand(2), 1)
             elseif name == "CodeAddress" then
                 values[g.results[id]] = CODE + (flat.argument(g, id, 1) as integer)
-            elseif name ~= "Guard" then
+            else
                 graphs.advance(g, id, values, {}, memory)
             end
             id = g.nexts[id]
@@ -329,7 +281,7 @@ local function run(g: Graph, program: Program, resumes: boolean, memory: {intege
 
             return "it fails"
         elseif name == "leave" then
-            record(operands, false)
+            record(operands)
 
             return resumes and "it leaves after it was resumed" or "it leaves"
         end
@@ -355,7 +307,7 @@ local function memoryOf(next_: Random, entered: integer): {integer}
     for at = 1, MEMORY do
         memory[at] = next_(256) - 1
     end
-    -- Words as often from an edge, which guards compare.
+    -- Words as often from an edge, which branches compare.
     for _, window in ipairs(WINDOWS) do
         for slot = 0, 2 * SLOTS - 1 do
             graphs.writeMemory(memory, PLACES[window] + slot * WORD, WORD, graphs.word(next_))
@@ -448,10 +400,6 @@ export function check(seed: integer, backends: {any}, ways: Ways): nil
                 ways[way] = (ways[way] or 0) + 1
                 cases[number] = {resumes = resumes, memory = memory, expected = expected, way = way}
             end
-            local failures: {[integer]: integer} = {}
-            for position = 1, #program.graph.operations do
-                failures[position] = COUNTERS + position % 2 * WORD
-            end
             local lowered = lower.run(program.graph, {
                 code = addressed and CODE or nil,
                 opcodes = {},
@@ -461,8 +409,7 @@ export function check(seed: integer, backends: {any}, ways: Ways): nil
                     return assert(LAYOUT[text], text) as integer
                 end,
                 entry = 0,
-                resumes = reached,
-                failures = failures
+                resumes = reached
             })
             flatverify.verify(lowered)
             local label = (optimized and "after every pass" or "as built") .. (addressed and ", with addresses" or "")
@@ -488,13 +435,7 @@ end
 --- Holds a whole run to having ended every way there is.
 --- @raises string naming one it never did
 export function requireEvery(ways: Ways): nil
-    for _, way in ipairs({
-        "a guard fails",
-        "a call fails",
-        "it fails",
-        "it leaves",
-        "it leaves after it was resumed"
-    }) do
+    for _, way in ipairs({"a call fails", "it fails", "it leaves", "it leaves after it was resumed"}) do
         assert((ways[way] or 0) > 0, "no random program ends where " .. way)
     end
 end

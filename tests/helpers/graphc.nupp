@@ -1,0 +1,360 @@
+--[[
+The C of a handler graph, which the clang comparison of the release backend compiles
+(tests/compiler/pe/pegraphstagetest.lua): `emit` writes one as a C function against
+native/corec/nuppcore.h.
+]]
+
+const TYPES: {
+    [string]: string
+} = {
+    voidptr = "void *",
+    uint64 = "uint64_t",
+    int64 = "int64_t",
+    boolean = "bool",
+    float64 = "double",
+    int64x2 = "nupp_int64x2",
+    float64x2 = "nupp_float64x2"
+}
+
+const VECTOR_TYPES: {
+    [string]: string
+} = {
+    int64x2 = "typedef uint64_t nupp_int64x2 __attribute__((vector_size(16), aligned(1), may_alias));",
+    float64x2 = "typedef double nupp_float64x2 __attribute__((vector_size(16), aligned(1), may_alias));"
+}
+
+-- The operators of vectors, lane by lane, which wrap for integers.
+const LANE: {[string]: string} = {add = "+", sub = "-", mul = "*", div = "/", ["and"] = "&", ["or"] = "|", xor = "^"}
+
+-- The integer operations that wrap, and the ones C computes as written.
+const WRAPPING: {[string]: string} = {IAdd = "+", ISub = "-", NativeIMul = "*", IAnd = "&", IOr = "|", IXor = "^"}
+const BINARY: {
+    [string]: string
+} = {
+    FAdd = "+",
+    FSub = "-",
+    FMul = "*",
+    FDiv = "/",
+    NativeSDiv = "/",
+    NativeUDiv = "/",
+    NativeSRem = "%",
+    NativeURem = "%"
+}
+const RELATION: {
+    [string]: string
+} = {["=="] = "==", ["~="] = "!=", ["<"] = "<", ["<="] = "<=", [">"] = ">", [">="] = ">="}
+const UNARY: {
+    [string]: string
+} = {
+    NativeFloor = "native_floor",
+    NativeCeil = "native_ceil",
+    NativeSqrt = "native_sqrt",
+    NativeFloatBits = "native_bits",
+    NativeFloatFromBits = "native_fromBits"
+}
+const PROGRAM_READER: {
+    [string]: string
+} = {
+    uint8 = "program_readByte",
+    int32 = "program_readSigned32",
+    uint64 = "program_readWord",
+    int64 = "program_readInteger",
+    float64 = "program_readFloat"
+}
+const SLOT_ACCESS: {
+    [string]: string
+} = {["v uint64"] = "Value", ["i uint64"] = "IntegerBits", ["i int64"] = "Integer", ["f float64"] = "Float"}
+const WIDTH: {[integer]: integer} = {[1] = 8, [2] = 16, [4] = 32, [8] = 64}
+
+local function need(ok: any, message: string): any
+    if not ok then
+        error("graph C: " .. message, 0)
+    end
+
+    return ok
+end
+
+local function ctype(kind: any): string
+    return need(TYPES[tostring(kind)], "no C type for " .. tostring(kind))
+end
+
+local function value(id: integer): string
+    return "v" .. tostring(id)
+end
+
+local function call(name: string, ids: {any}, first: integer?): string
+    local names: {string} = {}
+    for index = first or 1, #ids do
+        names[#names + 1] = value(ids[index])
+    end
+
+    return name .. "(" .. table.concat(names, ", ") .. ")"
+end
+
+local function calleeName(declaration: any): string
+    local module = declaration.moduleName
+    return (module:match("([%w_]+)$") or module) .. "_" .. declaration.name
+end
+
+local function cast(kind: any, expression: string): string
+    return "(" .. ctype(kind) .. ")" .. expression
+end
+
+local function integer(text: string, kind: any): string
+    local macro = text:sub(1, 1) == "-" and "INT64_C" or "UINT64_C"
+    return cast(kind, macro .. "(" .. text .. ")")
+end
+
+local function binary(left: string, symbol: string, right: string): string
+    return left .. " " .. symbol .. " " .. right
+end
+
+local function compare(args: {any}): string
+    return binary(value(args[1]), need(RELATION[args[3]], "comparison " .. tostring(args[3])), value(args[2]))
+end
+
+-- A shift of 64 or more leaves no bits, as Lua's does.
+local function shift(args: {any}, kind: any, symbol: string): string
+    local left, count = cast("uint64", value(args[1])), value(args[2])
+    return cast(kind, "(" .. cast("uint64", count) .. " >= 64 ? 0 : " .. binary(left, symbol, count) .. ")")
+end
+
+local function memory(access: any, write: boolean): string
+    need((access.write == true) == write, "a memory access against its contract")
+    -- By width alone, C would convert a float to the integer it stores.
+    local suffix = access.kind == "voidptr" and "Pointer"
+        or access.kind == "float64" and "Float"
+        or tostring(need(WIDTH[access.width], "memory width"))
+
+    return (write and "native_store" or "native_load") .. suffix
+end
+
+local function slotAccess(access: any, write: boolean): string
+    need((access.write == true) == write, "a slot access against its contract")
+    local key = tostring(access.class) .. " " .. tostring(access.kind)
+
+    return (write and "slots_write" or "slots_read") .. need(SLOT_ACCESS[key], "slot access " .. key)
+end
+
+-- The vector of C type `named` at the address `args` begins with.
+local function vectorAt(named: string, args: {any}): string
+    local byte = named:sub(1, 6) == "const " and "const uint8_t" or "uint8_t"
+
+    return "*(" .. named .. " *)((" .. byte .. " *)" .. value(args[1]) .. " + " .. value(args[2]) .. ")"
+end
+
+-- One operation as a C expression of the exact kind `kind`.
+local function expression(op: string, args: {any}, kind: any): string
+    local wraps = WRAPPING[op]
+    if wraps ~= nil then
+        local left, right = value(args[1]), value(args[2])
+        if kind == "int64" then
+            return cast(kind, "(" .. binary(cast("uint64", left), wraps, cast("uint64", right)) .. ")")
+        end
+
+        return binary(left, wraps, right)
+    end
+    local arithmetic = BINARY[op]
+    if arithmetic ~= nil then
+        return binary(value(args[1]), arithmetic, value(args[2]))
+    end
+    local unary = UNARY[op]
+    if unary ~= nil then
+        return call(unary, {args[1]})
+    end
+
+    return switch op do
+        case "NativeConstant" -> integer(args[1], kind)
+        case "NativeBoolean" -> args[1] and "true" or "false"
+        case "NativeAddress" -> "(uint64_t)(uintptr_t)" .. value(args[1])
+        case "NativePointer" -> "(void *)(uintptr_t)" .. value(args[1])
+        case "NativeWordCast" -> cast(kind, value(args[1]))
+        case "NativeAsWord" -> cast("uint64", value(args[1]))
+        case "IShl" -> shift(args, kind, "<<")
+        case "IShrU" -> shift(args, kind, ">>")
+        case "NativeICmp", "NativeFCmp" -> compare(args)
+        case "NativeSelect" -> value(args[1]) .. " ? " .. value(args[2]) .. " : " .. value(args[3])
+        case "ProgramLoad" -> call(need(PROGRAM_READER[args[3].kind], "program load of " .. tostring(args[3].kind)), {
+            args[1],
+            args[2]
+        })
+        case "FrameSlotRead" -> call(slotAccess(args[4], false), {args[1], args[2], args[3]})
+        case "FrameSlotWrite" -> call(slotAccess(args[5], true), {args[1], args[2], args[3], args[4]})
+        case "PointerOffset" -> "(void *)((uint8_t *)" .. value(args[1]) .. " + " .. value(args[2]) .. ")"
+        case "INot" -> cast(kind, "~" .. cast("uint64", value(args[1])))
+        case "FNeg" -> "-" .. value(args[1])
+        case "NativeIntToFloat" -> cast("float64", value(args[1]))
+        case "NativeFloatToInt" -> call(kind == "uint64" and "native_unsignedInt" or "native_toInt", {args[1]})
+        case "NativeLoad" -> call(memory(args[3], false), {args[1], args[2]})
+        case "NativeStore" -> call(memory(args[4], true), {args[1], args[2], args[3]})
+        case "NativeVLoad" -> vectorAt("const " .. ctype(kind), args)
+        case "NativeVStore" -> vectorAt(ctype(args[4].kind), args) .. " = " .. value(args[3])
+        case "NativeVPair" -> do
+            local lanes = kind == "float64x2" and "float64" or "uint64"
+            local pair = cast(lanes, value(args[1])) .. ", " .. cast(lanes, value(args[2]))
+            local literal = "(" .. ctype(kind) .. "){" .. pair .. "}"
+            yield literal
+        end
+        case "NativeVSplat" -> do
+            local lane = integer(args[1], "uint64")
+            local pair = "(nupp_int64x2){" .. lane .. ", " .. lane .. "}"
+            yield pair
+        end
+        case "NativeVBinary" -> do
+            local operator = need(LANE[args[3]], "vector operation " .. tostring(args[3]))
+            yield binary(value(args[1]), operator, value(args[2]))
+        end
+        case "NativeVReduceI" -> do
+            need(args[2] == "add", "vector reduction " .. tostring(args[2]))
+            local vector = value(args[1])
+            yield cast(kind, "(" .. vector .. "[0] + " .. vector .. "[1])")
+        end
+        case "NativeLeafCall", "NativeHelperCall" -> call(calleeName(args[1]), args, 2)
+        else -> need(nil, "operation " .. op)
+    end
+end
+
+-- An edge's arguments, saved before the first assignment so that a parameter
+-- one assignment writes is not read by a later one, and its jump.
+local function appendEdge(out: {string}, graph: any, edge: any, indent: string): nil
+    if #edge.args > 0 then
+        local params = graph.blocks[edge.target].params
+        out[#out + 1] = indent .. "{"
+        for index, id in ipairs(edge.args) do
+            out[
+                #out + 1
+            ] = ("%s  %s t%d = %s;"):format(indent, ctype(graph.exactTypes[params[index]]), index, value(id))
+        end
+        for index in ipairs(edge.args) do
+            out[#out + 1] = ("%s  %s = t%d;"):format(indent, value(params[index]), index)
+        end
+        out[#out + 1] = indent .. "}"
+    end
+    out[#out + 1] = indent .. "goto b" .. tostring(edge.target) .. ";"
+end
+
+-- The prototype of each function `graph` calls, in the order first called.
+local function appendPrototypes(out: {string}, graph: any): nil
+    local declared: {[string]: boolean} = {}
+    for _, block in ipairs(graph.blocks) do
+        for index, op in ipairs(block.op) do
+            if op == "NativeLeafCall" then
+                local declaration = block.args[index][1]
+                local name = calleeName(declaration)
+                if not declared[name] then
+                    declared[name] = true
+                    local params: {string} = {}
+                    for at, kind in ipairs(declaration.params) do
+                        params[at] = ctype(kind)
+                    end
+                    local result = declaration.result == "nil" and "void" or ctype(declaration.result)
+                    out[
+                        #out + 1
+                    ] = ("%s %s (%s);"):format(result, name, #params == 0 and "void" or table.concat(params, ", "))
+                end
+            end
+        end
+    end
+end
+
+local function appendVectorTypes(out: {string}, graph: any): nil
+    local used: {[string]: boolean} = {}
+    for _, kind in pairs(graph.exactTypes) do
+        used[kind as string] = true
+    end
+    for _, kind in ipairs({"int64x2", "float64x2"}) do
+        if used[kind] then
+            out[#out + 1] = VECTOR_TYPES[kind] as string
+        end
+    end
+end
+
+-- Writes `blocks` of `graph` as a function's body: every value declared
+-- before the first label, then each block, its label only where an edge
+-- reaches it, its operations, and what `terminate` makes of its terminator.
+local function appendBlocks(
+    out: {string},
+    graph: any,
+    blocks: {any},
+    parameters: integer,
+    terminate: function(any): nil
+): nil
+    local declared: {[integer]: boolean} = {[0] = true}
+    for id = 1, parameters do
+        declared[id] = true
+    end
+
+    local function declare(id: integer): nil
+        if not declared[id] then
+            declared[id] = true
+            out[#out + 1] = ("  %s %s __attribute__((unused));"):format(ctype(graph.exactTypes[id]), value(id))
+        end
+    end
+
+    local targets: {[integer]: boolean} = {}
+    for _, block in ipairs(blocks) do
+        for _, id in ipairs(block.params) do
+            declare(id)
+        end
+        for index = 1, #block.op do
+            declare(block.dst[index])
+        end
+        for _, edge in ipairs(need(block.term, "an open block").edges or {}) do
+            targets[edge.target] = true
+        end
+    end
+    for _, block in ipairs(blocks) do
+        if targets[block.id] then
+            out[#out + 1] = "b" .. tostring(block.id) .. ":;"
+        end
+        for index, op in ipairs(block.op) do
+            local id = block.dst[index]
+            local assignment = id == 0 and "" or value(id) .. " = "
+            out[#out + 1] = "  " .. assignment .. expression(op, block.args[index], graph.exactTypes[id]) .. ";"
+        end
+        terminate(block.term)
+    end
+    out[#out + 1] = "}"
+end
+
+--- The C definition of handler graph `graph` as function `name`, after a
+--- prototype of each function it calls. It needs nuppcore.h, and its dispatch
+--- the context's dispatch table.
+--- @raises string when the graph holds an operation it has no C for
+export function emit(graph: any, name: string): string
+    local abi = graph.native
+    need(abi and abi.abi == "handler" and #abi.params == 6, "a handler graph is required")
+    local out: {string} = {}
+    appendVectorTypes(out, graph)
+    appendPrototypes(out, graph)
+    local params: {string} = {}
+    for id = 1, #abi.params do
+        params[id] = "void *" .. value(id)
+    end
+    out[#out + 1] = ("NUPP_HANDLER uint64_t %s (%s) {"):format(name, table.concat(params, ", "))
+    for id = 1, #abi.params do
+        out[#out + 1] = "  (void)" .. value(id) .. ";"
+    end
+    appendBlocks(out, graph, graph.blocks, #abi.params, function(term: any): nil
+        local kind = term.kind
+        if kind == "dispatch" or kind == "enter" then
+            local macro = kind == "dispatch" and "NUPP_DISPATCH" or "NUPP_ENTER"
+            out[#out + 1] = "  NUPP_MUSTTAIL return " .. call(macro, term.args) .. ";"
+        elseif kind == "return" then
+            out[#out + 1] = "  return " .. value(term.value) .. ";"
+        elseif kind == "nativeFail" then
+            out[#out + 1] = "  return 0;"
+        elseif kind == "jump" then
+            appendEdge(out, graph, term.edges[1], "  ")
+        elseif kind == "branch" then
+            out[#out + 1] = "  if (" .. value(term.value) .. ") {"
+            appendEdge(out, graph, term.edges[1], "    ")
+            out[#out + 1] = "  }"
+            appendEdge(out, graph, term.edges[2], "  ")
+        else
+            need(false, "terminator " .. tostring(kind))
+        end
+    end)
+
+    return table.concat(out, "\n") .. "\n"
+end

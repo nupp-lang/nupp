@@ -251,12 +251,6 @@ export struct Services
     -- Only a traced entry has a site ledger and a saved dispatch table.
     allocationSites: uint64
     allocationDispatch: uint64
-    -- The code tier-up publishes (compiledcode, its owners rooted from the
-    -- heap's opening on), or 0; and tier-up's state (`tiering`): JIT_UNASKED,
-    -- JIT_OFF, or a mapped Tiering and its mapped bytes, which close unmaps.
-    codes: uint64
-    jit: uint64
-    jitbytes: uint64
     -- The catalog function every function of `coroutine.wrap` calls, plus one,
     -- or 0 until the module defining it runs (`threads.setdata`).
     wrapping: uint64
@@ -266,90 +260,26 @@ export struct Services
     -- The mapping a snapshot keeps between calls (`snapshotscratch`), or 0
     -- until one needs it; close unmaps it.
     snapshots: uint64
-    -- The first compiled tier (`stitching`): the function that stitches one,
-    -- once a program installs it, or 0, what the slot its call is staged in
-    -- held, the function called at a breakpoint, or 0, and the one called for a
-    -- function that turned hot (`tiercode`), or 0. The collector roots all four.
-    stitcher: uint64
-    stitchsaved: uint64
+    -- Breakpoints (`breakpoints`): what the slot the stopper's call is staged in
+    -- held, and the function called at one, or 0. The collector roots both.
+    stopsaved: uint64
     stopper: uint64
-    requester: uint64
-    -- The frame and pc the running call of any returns to, 0 while none runs; the id
-    -- of the function the call is for; each function's state by its id in a mapping
-    -- close unmaps, with its mapped bytes; the newest pages of stitched code,
-    -- which close unmaps with those before them; what a call adds to its
-    -- function's state until that is hot; and the entry's dispatch table, which
-    -- the context has another in place of while one instruction runs for
-    -- stitched code.
-    stitchframe: uint64
-    stitchpc: uint64
-    stitchtarget: uint64
-    stitched: uint64
-    stitchedbytes: uint64
-    stitchregion: uint64
-    stitchcall: uint64
-    stitchtable: uint64
+    -- The frame and pc the running call of it returns to, 0 while none runs, and the
+    -- entry's dispatch table, once a program changed it.
+    stopframe: uint64
+    stoppc: uint64
+    dispatchtable: uint64
     -- The addresses of the instructions with a breakpoint, in a mapping of
-    -- so many bytes close unmaps, and how many there are; and 1 while the
-    -- running call is `stopper`'s.
+    -- so many bytes close unmaps, and how many there are.
     breakpoints: uint64
     breakpointbytes: uint64
     breakpointcount: uint64
-    stopping: uint64
-    -- The hot function most looks saw run lately, plus one, or 0, and the header of its
-    -- hot loop, or 0; 1 while the running call is `requester`'s; what was asked for by
-    -- function id, in a mapping of so many bytes close unmaps; and the newest pages of
-    -- tier 2's code, which close unmaps with those before them.
-    hot: uint64
-    hotloop: uint64
-    asking: uint64
-    requests: uint64
-    requestbytes: uint64
-    tierregion: uint64
-    -- 1 while stitched code has the runtime make and count its jumps back, and the
-    -- newest of the mappings that holds what was recorded of functions, which close
-    -- unmaps, or 0.
-    profiling: uint64
-    profiles: uint64
-    -- While what functions do is recorded (`profiles`), how often one does something
-    -- before it is hot (nupp.runtime.core.tiercode), or 0.
-    recording: uint64
-    -- One more than the instructions the program had left when it called `stitcher` or
-    -- `requester`, whose own aren't charged to it, or 0 while neither runs or it has no
-    -- limit.
-    stitchlimit: uint64
-    -- How many of the looks at hot functions `hot` leads by, and how many there were
-    -- since tier 2 was last asked for one (nupp.runtime.core.tiercode).
-    hotlead: uint64
-    hotlooks: uint64
-    -- The address of the word tier 2 answers what it was last asked for in, or 0.
-    making: uint64
-end
-
---- Services.jit before tier-up asks the bridge for the JIT, and once it
---- found it off (nupp.runtime.core.tiering).
-export const JIT_UNASKED: uint64 = 0ULL
-
-export const JIT_OFF: uint64 = 1ULL
-
---- How many times tier 2 may guess wrong at one place, which is
---- nupp.core.optimize.guesses.LIMIT.
-export const WRONG_GUESSES: uint64 = 3ULL
-
---- How many times tier 2's code leaves at an instruction for what that seldom does
---- before the function is compiled again (nupp.core.optimize.guesses.STRAYED).
-export const STRAYED: uint64 = 64ULL
-
---- The pieces of code tier-up may publish at once.
-export const CODE_SLOTS: uint64 = 256ULL
-
---- What tier-up keeps (nupp.runtime.core.tiering): how many loops it has
---- code for and how many back edges entered compiled code, then where its
---- header records are in its mapping.
-export struct Tiering
-    compiled: uint64
-    entered: uint64
-    headers: uint64
+    -- The code the program's image carries (`releasecode`): where each function's is
+    -- by its id, or 0, in a mapping of so many bytes close unmaps, and the code's
+    -- pages, or 0.
+    codetable: uint64
+    codetablebytes: uint64
+    codepages: uint64
 end
 
 export const FAULT_ARITH: uint64 = 1ULL
@@ -439,35 +369,16 @@ export function prepare(base: voidptr, bytes: uint64): uint64
     native.store64(services, native.fieldOffset<Services>("fieldsbytes"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("allocationSites"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("allocationDispatch"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("codes"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("jit"), JIT_UNASKED)
-    native.store64(services, native.fieldOffset<Services>("jitbytes"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("snapshots"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stitchframe"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stitchpc"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stitchtarget"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stitched"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stitchedbytes"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stitchregion"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stitchcall"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stitchtable"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("stopframe"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("stoppc"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("dispatchtable"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("breakpoints"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("breakpointbytes"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("breakpointcount"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stopping"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("hot"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("hotloop"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("asking"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("requests"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("requestbytes"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("tierregion"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("profiling"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("profiles"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("recording"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("stitchlimit"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("hotlead"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("hotlooks"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("making"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("codetable"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("codetablebytes"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("codepages"), 0ULL)
 
     return native.address(services)
 end
@@ -596,12 +507,9 @@ local function initializeHeap(
             native.address(native.offset(services, native.fieldOffset<Services>("running"))),
             ROOTED_FIELDS
         )
-        native.store64(services, native.fieldOffset<Services>("stitcher"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("stitchsaved"), 0ULL)
+        native.store64(services, native.fieldOffset<Services>("stopsaved"), 0ULL)
         native.store64(services, native.fieldOffset<Services>("stopper"), 0ULL)
-        native.store64(services, native.fieldOffset<Services>("requester"), 0ULL)
-        collector.register(h, native.address(native.offset(services, native.fieldOffset<Services>("stitcher"))), 4ULL)
-        native.store64(services, native.fieldOffset<Services>("codes"), compiled.open(h, a, CODE_SLOTS))
+        collector.register(h, native.address(native.offset(services, native.fieldOffset<Services>("stopsaved"))), 2ULL)
         -- Collect-at-every-allocation (1): a whole cycle at every safepoint;
         -- interleaved (2): a small incremental step at every safepoint, the
         -- oracle checking each cycle's survivors. Both keep freed objects as
@@ -706,27 +614,6 @@ local function unmapEntry(services: voidptr, field: int64): nil
     end
 end
 
---- The start of each mapping profiles are kept in (`profiles`): the one before
---- it, or 0, its bytes and how many of them are taken.
-export struct ProfileMapping
-    previous: uint64
-    bytes: uint64
-    taken: uint64
-end
-
--- Unmaps what was recorded of the program's functions.
-local function releaseProfiles(services: voidptr): nil
-    local newest = native.load64(services, native.fieldOffset<Services>("profiles"))
-    while newest ~= 0ULL do
-        local mapping = native.pointer(newest)
-        newest = native.load64(mapping, native.fieldOffset<ProfileMapping>("previous"))
-        os.unmapPages(mapping, native.load64(mapping, native.fieldOffset<ProfileMapping>("bytes")))
-    end
-    native.store64(services, native.fieldOffset<Services>("profiles"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("profiling"), 0ULL)
-    native.store64(services, native.fieldOffset<Services>("recording"), 0ULL)
-end
-
 -- Unmaps the chunks the initializers' frame stacks grew into past the pool and
 -- their data stacks, and the coroutines' first chunks kept for reuse.
 local function releaseStacks(services: voidptr): nil
@@ -772,19 +659,6 @@ export function close(services: voidptr): nil
         -- released before the heap goes.
         local h = native.pointer(address) as heap.Heap*
         gcstats.report(h)
-        local codes = native.load64(services, native.fieldOffset<Services>("codes"))
-        if codes ~= 0ULL then
-            compiled.freeAll(codes)
-            native.store64(services, native.fieldOffset<Services>("codes"), 0ULL)
-        end
-        local jit = native.load64(services, native.fieldOffset<Services>("jit"))
-        if jit > JIT_OFF then
-            local t = native.pointer(jit)
-            gcstats.tiering(
-                native.load64(t, native.fieldOffset<Tiering>("compiled")),
-                native.load64(t, native.fieldOffset<Tiering>("entered"))
-            )
-        end
         local metrics = h.allocationMetrics
         if metrics ~= nil then
             local profile = metrics.sites
@@ -810,23 +684,13 @@ export function close(services: voidptr): nil
     native.store64(services, native.fieldOffset<Services>("heap"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("arena"), 0ULL)
     releaseStacks(services)
-    if native.load64(services, native.fieldOffset<Services>("jit")) > JIT_OFF then
-        -- No request still queued names a record of the mapping.
-        compiled.forget(
-            native.load64(services, native.fieldOffset<Services>("jit")),
-            native.load64(services, native.fieldOffset<Services>("jitbytes"))
-        )
-        unmapEntry(services, native.fieldOffset<Services>("jit"))
-    end
-    native.store64(services, native.fieldOffset<Services>("jit"), JIT_UNASKED)
-    if native.load64(services, native.fieldOffset<Services>("stitched")) ~= 0ULL then
-        compiled.freeStitched(native.load64(services, native.fieldOffset<Services>("stitchregion")))
-        compiled.freeStitched(native.load64(services, native.fieldOffset<Services>("tierregion")))
-        unmapEntry(services, native.fieldOffset<Services>("stitched"))
-    end
     unmapEntry(services, native.fieldOffset<Services>("breakpoints"))
-    unmapEntry(services, native.fieldOffset<Services>("requests"))
-    releaseProfiles(services)
+    unmapEntry(services, native.fieldOffset<Services>("codetable"))
+    local code = native.load64(services, native.fieldOffset<Services>("codepages"))
+    if code ~= 0ULL then
+        compiled.free(code)
+        native.store64(services, native.fieldOffset<Services>("codepages"), 0ULL)
+    end
     unmapEntry(services, native.fieldOffset<Services>("calls"))
     unmapEntry(services, native.fieldOffset<Services>("fields"))
     unmapEntry(services, native.fieldOffset<Services>("constants"))

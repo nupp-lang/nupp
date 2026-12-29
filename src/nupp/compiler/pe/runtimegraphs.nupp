@@ -67,7 +67,6 @@ export function open(build: any, inlined: {[string]: boolean}?): function({strin
     end
 
     local context = constants("nupp.runtime.core.context")
-    local tiering = constants("nupp.runtime.core.tiering")
     local graphs: {[integer]: any} = {}
     local effects: {[string]: any} = {}
 
@@ -92,6 +91,6 @@ export function open(build: any, inlined: {[string]: boolean}?): function({strin
             end)
         end
 
-        return {graphs = selected, effects = selectedEffects, context = context, tiering = tiering}
+        return {graphs = selected, effects = selectedEffects, context = context}
     end
 end

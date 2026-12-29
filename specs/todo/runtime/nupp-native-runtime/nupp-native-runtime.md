@@ -49,10 +49,10 @@ snapshots, reload or release.
 - The checker and shared graph own language semantics, effects, lowering and
   optimization. The core uses Nupp handlers and generated C. The
   [partial-evaluation compiler](../../../done/compiler/partial-evaluation-compiler.md#design)
-  derives the compiler, the JIT and the handlers from one definitional
-  interpreter, and owns the JIT specialization tasks.
-- The design is one route to machine code, shared by ahead-of-time builds
-  and the JIT: source, core form, the partial evaluator, the
+  derives the compiler and the handlers from one definitional interpreter.
+- There is no JIT. Ahead-of-time builds take one route to machine code, which
+  [native code](../../compiler/native-code.md#design) replaces with LLVM IR:
+  source, core form, the partial evaluator, the
   [graph stage](../../../done/compiler/partial-evaluation-compiler.md#graph-stage)
   and the
   [owned backend](../../../design/compiler/partial-evaluation-compiler/nupp-owned-backend.md#design).

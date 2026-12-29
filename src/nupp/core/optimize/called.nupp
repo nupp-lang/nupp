@@ -1,9 +1,7 @@
 --[[
 Which functions may be built into the one that calls them
-(specs/todo/compiler/optimizing-tier.md, "Devirtualization and inlining"): the small ones
-its calls run, as a typed call names or a profile says, and those that they call.
-Whoever asks says what each is, since a program that runs reads that from the runtime
-and a build from the program it links.
+(specs/todo/compiler/native-code.md, "Inlining"): the small ones
+its typed calls name, and those that they call. Whoever asks says what each is.
 ]]
 
 const source = require("nupp.core.optimize.source")
@@ -18,27 +16,26 @@ const MOST: integer = 32
 const DEPTH: integer = 4
 
 --- What the calls of a function whose bytecode is `words` run, by the function each
---- names or `recorded`, the words of its profile, says to guess. `describe` answers
---- what one is, or nil for one that isn't to be built in, as one of more than `LARGEST`
---- instructions is not.
-export function gather(words: {integer}, recorded: {integer}, describe: function(integer): Called?): {[integer]: Called}
+--- names. `describe` answers what one is, or nil for one that isn't to be built in, as
+--- one of more than `LARGEST` instructions is not.
+export function gather(words: {integer}, describe: function(integer): Called?): {[integer]: Called}
     local called: {[integer]: Called} = {}
     local held: integer = 0
 
-    local function read(from: {integer}, saw: {integer}, depth: integer): nil
-        for _, target in ipairs(source.calledBy(from, saw)) do
+    local function read(from: {integer}, depth: integer): nil
+        for _, target in ipairs(source.calledBy(from)) do
             local found = held < MOST and called[target] == nil and describe(target) or nil
             if found ~= nil then
                 called[target] = found
                 held += 1
                 if depth > 1 then
-                    read(found.words, found.recorded, depth - 1)
+                    read(found.words, depth - 1)
                 end
             end
         end
     end
 
-    read(words, recorded, DEPTH)
+    read(words, DEPTH)
 
     return called
 end

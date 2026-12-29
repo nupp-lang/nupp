@@ -20,10 +20,7 @@ export type Opcode = {
     allocates: boolean,
     suspends: boolean,
     role: string,
-    pool: string,
-
-    --- The operand field a profile is kept of, for one with a site.
-    profile: string?
+    pool: string
 }
 
 --- The image format version the numbering belongs to.
@@ -736,8 +733,7 @@ export const LIST: {
         allocates = true,
         suspends = false,
         role = "callf",
-        pool = "",
-        profile = "a"
+        pool = ""
     },
     {
         name = "CALLI",
@@ -754,8 +750,7 @@ export const LIST: {
         allocates = true,
         suspends = false,
         role = "callf",
-        pool = "",
-        profile = "a"
+        pool = ""
     },
     {
         name = "CALLC",

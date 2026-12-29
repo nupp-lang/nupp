@@ -1,9 +1,9 @@
 --[[
 Builds a function into the graph of one that calls it
-(specs/todo/compiler/optimizing-tier.md, "Devirtualization and inlining").
+(specs/todo/compiler/native-code.md, "Inlining").
 
 A typed call names its function, so its code is known, and so is that of a call of a
-value whose profile saw one function. What is left to test is that the closure is one of
+value known to be one function. What is left to test is that the closure is one of
 it, that no reload gave it another body, and that its frame has room. One runtime call
 tests all of that; where it fails, the call is made as any other is.
 
@@ -17,7 +17,7 @@ have made them.
 
 A call of a value passes boxed values and runs the function's untyped entry, which
 checks them, and its results are boxed. A value that turns out to be another function
-fails that test, so this needs no guard and never leaves tier 2 over it.
+fails that test, and is called as any other is.
 
 A function that returns a record it built has it built where the call says the result
 goes, which is in a frame or a region of a function that called it, so this needs no
@@ -122,7 +122,6 @@ const OBJECT_FOR = runtime(
     "uint64",
     "write"
 )
-const MARK_STORED = runtime("nupp.runtime.core.typedstorage", "markStored", {"uint64"}, "nil", "write")
 const ACTIVE = runtime(ACCESS, "active", {"voidptr"}, "uint64", "read")
 const REFUSED = runtime(GUESTOPS, "typedRefused", {"voidptr", "voidptr", "voidptr", "uint64"}, "nil", "write")
 const FAILURE = runtime(GUESTOPS, "failure", {"voidptr", "uint64"}, "nil", "write")
@@ -281,13 +280,12 @@ export function eachFrame(b: Builder, build: function(): nil): nil
         build()
         return
     end
-    local depth, facts = (scope as Scope).depth, b.facts
+    local depth = (scope as Scope).depth
     local address = staged.convert(b, "NativeAddress", "uint64", staged.read(b, (scope as Scope).frame))
     local unmade = staged.branch(b, staged.binaryKnown(b, "~=", address, 0, false))
     staged.setFrames(b, depth, depth, staged.MADE)
     eachFrame(b, build)
     staged.enter(b, unmade)
-    b.facts = facts
     -- What a function calls has no frame while it has none itself.
     staged.setFrames(b, depth, b.scope.depth, staged.UNMADE)
     eachFrame(b, build)
@@ -493,12 +491,6 @@ local function destinationOf(b: Builder): integer?
     end
 
     return nil
-end
-
---- Marks the snapshot card of the object or span that the store of a raw word at byte
---- `pc` is about to write, whose value slot is its first operand.
-export function markStored(b: Builder, pc: integer): nil
-    staged.call(b, MARK_STORED, {staged.readValue(b, staged.readByte(b, pc, 1))})
 end
 
 --- Builds the record the `NEW.RESULT` at byte `pc` makes for the current scope, which

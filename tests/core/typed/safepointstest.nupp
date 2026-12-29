@@ -1,7 +1,6 @@
--- Where a collection finds what tier 2's code holds (nupp.core.optimize.safepoints),
+-- Where a collection finds what compiled code holds (nupp.core.optimize.safepoints),
 -- on graphs small enough to read: the slot of each reference live across a call that
--- may collect, and a graph refused where one is in none. The tier 2 check holds every
--- function the conformance suite runs to the same (tests/compiler/checks/tiers.nupp).
+-- may collect, and a graph refused where one is in none.
 local test = require("assert")
 
 -- The compiler's own modules are internal to the `nupp` namespace, so the
