@@ -66,6 +66,9 @@ const HEADER_SLOTS = 16
 -- spill, at most.
 const SCRATCH_SPAN = 65536
 
+-- The smallest pages any host here maps.
+const PAGE_BYTES = 4096
+
 const ARENA_BYTES = 262144
 const ENTRIES = 65536
 
@@ -242,13 +245,28 @@ local function findRuntime(): Runtime
     local added = assert(symbols["step_ADD_I64"])
     local apart = assert(symbols["step_SUB_I64"]) - added
     local base = helperBase()
-    local scratch = bytesAt(base - SCRATCH_SPAN, SCRATCH_SPAN)
+    -- A page at a time from the last, each when it is first asked for: nothing says
+    -- that all the span the search may go back over is mapped.
+    local pages: {[integer]: string} = {}
+
+    local function scratch(at: integer): integer
+        local address = base - SCRATCH_SPAN + at
+        local page = address // PAGE_BYTES
+        local bytes = pages[page]
+        if bytes == nil then
+            bytes = bytesAt(page * PAGE_BYTES, PAGE_BYTES)
+            pages[page] = bytes
+        end
+
+        return field(bytes as string, address % PAGE_BYTES, WORD)
+    end
+
     for at = SCRATCH_SPAN - 256 * WORD, 0, -WORD do
-        local add = field(scratch, at + first * WORD, WORD)
-        if add ~= 0 and field(scratch, at + second * WORD, WORD) - add == apart then
+        local add = scratch(at + first * WORD)
+        if add ~= 0 and scratch(at + second * WORD) - add == apart then
             local dispatch = base - SCRATCH_SPAN + at
             for from = at - WORD, 0, -WORD do
-                if field(scratch, from, WORD) == dispatch then
+                if scratch(from) == dispatch then
                     local moved: {[string]: integer} = {}
                     for name, linked in pairs(symbols) do
                         moved[name] = linked + add - added
