@@ -9,6 +9,8 @@ one claim or a plain value; `BORROWED`, a value its root keeps alive; or `LOANED
 borrow that came out of a field whose value may be replaced. A root is the slot that has
 the claim, or a parameter or the running closure, which the caller keeps alive.
 
+A claim is `SPENT` once the cleanup of its value ran: it can only be dropped.
+
 Where paths meet, a slot only ever moves from `PLAIN` toward the others and from them to
 `DEAD`, so the walk over the instructions ends.
 ]]
@@ -21,11 +23,23 @@ Where paths meet, a slot only ever moves from `PLAIN` toward the others and from
 --- from a field of the object there, or for slot 0 of the running closure, that is
 --- never replaced (`part`) or may be (`loan`).
 ---
---- One that is `lost` holds whatever the instruction left there.
+--- `drops` takes a claim to end it, and `spends` reads a value that is only dropped
+--- after. One that is `lost` holds whatever the instruction left there.
 ---
 --- Every value is read and every claim taken before any slot is given one.
 export type Effect = {
-    kind: "reads" | "takes" | "keeps" | "plain" | "owned" | "copied" | "moved" | "part" | "loan" | "lost",
+    kind: "reads"
+    | "takes"
+    | "keeps"
+    | "plain"
+    | "owned"
+    | "copied"
+    | "moved"
+    | "part"
+    | "loan"
+    | "lost"
+    | "drops"
+    | "spends",
     slot: integer,
     from: integer
 }
@@ -73,6 +87,7 @@ const PLAIN = 1
 const OWNED = 2
 const BORROWED = 3
 const LOANED = 4
+const SPENT = 5
 
 -- The root of what the running closure holds, below every parameter's.
 const CLOSURE = -1024
@@ -110,7 +125,9 @@ local function met(left: State, right: State, slot: integer): (integer?, integer
         return met(right, left, slot)
     end
     local root = right.roots[slot]
-    if b == OWNED then
+    if b == SPENT then
+        return (a == PLAIN or a == OWNED or a == SPENT) and SPENT or nil, 0
+    elseif b == OWNED then
         return a ~= DEAD and OWNED or nil, 0
     elseif a == OWNED then
         return nil, 0
@@ -123,10 +140,19 @@ local function met(left: State, right: State, slot: integer): (integer?, integer
     return DEAD, 0
 end
 
+local function borrows(state: State, slot: integer): boolean
+    return state.held[slot] == BORROWED or state.held[slot] == LOANED
+end
+
+-- Whether slot `slot` has a claim someone has to drop.
+local function owes(state: State, slot: integer): boolean
+    return state.held[slot] == OWNED or state.held[slot] == SPENT
+end
+
 -- Slot `slot` no longer keeps anything alive.
 local function ends(state: State, slot: integer): nil
     for other = 1, #state.held do
-        if state.held[other] >= BORROWED and state.roots[other] == slot then
+        if borrows(state, other) and state.roots[other] == slot then
             put(state, other, DEAD, 0)
         end
     end
@@ -146,13 +172,24 @@ local function claims(state: State, slot: integer): boolean
     return state.held[slot] == OWNED or state.held[slot] == PLAIN
 end
 
+local function reading(effect: Effect): boolean
+    return effect.kind == "reads" or effect.kind == "keeps" or effect.kind == "spends"
+end
+
+--- Whether `effect` reads or takes, and gives its slot nothing.
+export function consumes(effect: Effect): boolean
+    return effect.kind == "takes" or effect.kind == "drops" or reading(effect)
+end
+
 -- Reads and takes what `step` does, and frees what it may. What is wrong, or nil.
 local function consume(state: State, step: Step): string?
     local kept: integer = 0
     for _, effect in ipairs(step.effects) do
-        if effect.kind == "reads" or effect.kind == "keeps" then
+        if reading(effect) then
             if state.held[effect.slot] == DEAD then
                 return FREED
+            elseif state.held[effect.slot] == SPENT then
+                return "reads a value after its cleanup"
             elseif state.held[effect.slot] == LOANED and step.frees == "anything" then
                 return "lends a value the call may free"
             elseif effect.kind == "keeps" then
@@ -161,8 +198,8 @@ local function consume(state: State, step: Step): string?
         end
     end
     for _, effect in ipairs(step.effects) do
-        if effect.kind == "takes" then
-            if not claims(state, effect.slot) then
+        if effect.kind == "takes" or effect.kind == "drops" then
+            if not claims(state, effect.slot) and (effect.kind == "takes" or state.held[effect.slot] ~= SPENT) then
                 return CLAIMLESS
             end
             put(state, effect.slot, DEAD, 0)
@@ -171,12 +208,18 @@ local function consume(state: State, step: Step): string?
     end
     for _, effect in ipairs(step.effects) do
         -- Taken in the same instruction, or borrowed from what is.
-        if (effect.kind == "reads" or effect.kind == "keeps") and state.held[effect.slot] == DEAD then
+        if reading(effect) and state.held[effect.slot] == DEAD then
             return "reads a value it also gives up"
         end
     end
     if step.frees ~= "nothing" then
         recall(state, kept)
+    end
+    for _, effect in ipairs(step.effects) do
+        if effect.kind == "spends" then
+            ends(state, effect.slot)
+            put(state, effect.slot, state.held[effect.slot] == OWNED and SPENT or DEAD, 0)
+        end
     end
 
     return nil
@@ -189,13 +232,13 @@ local function move(state: State, effect: Effect): string?
         return CLAIMLESS
     elseif effect.from == effect.slot then
         return nil
-    elseif state.held[effect.slot] == OWNED then
+    elseif owes(state, effect.slot) then
         return OVERWRITTEN
     end
     put(state, effect.slot, state.held[effect.from], 0)
     put(state, effect.from, DEAD, 0)
     for other = 1, #state.held do
-        if state.held[other] >= BORROWED and state.roots[other] == effect.from then
+        if borrows(state, other) and state.roots[other] == effect.from then
             state.roots[other] = effect.slot
         end
     end
@@ -230,9 +273,9 @@ local function give(state: State, step: Step): string?
         local kind = effect.kind
         if kind == "lost" then
             held[at], roots[at] = DEAD, 0
-        elseif kind ~= "reads" and kind ~= "takes" and kind ~= "keeps" and kind ~= "moved" then
+        elseif kind ~= "moved" and not consumes(effect) then
             held[at], roots[at] = given(state, effect)
-            if held[at] == DEAD then
+            if held[at] == DEAD or held[at] == SPENT then
                 return FREED
             end
         end
@@ -245,7 +288,7 @@ local function give(state: State, step: Step): string?
                 return wrong
             end
         elseif gets ~= nil then
-            if state.held[effect.slot] == OWNED then
+            if owes(state, effect.slot) then
                 return OVERWRITTEN
             end
             put(state, effect.slot, gets, roots[at] as integer)
@@ -259,13 +302,13 @@ end
 local function balances(state: State, drops: {integer}): boolean
     local named: {[integer]: boolean} = {}
     for _, slot in ipairs(drops) do
-        if named[slot] or state.held[slot] ~= OWNED then
+        if named[slot] or not owes(state, slot) then
             return false
         end
         named[slot] = true
     end
     for slot = 1, #state.held do
-        if state.held[slot] == OWNED and not named[slot] then
+        if owes(state, slot) and not named[slot] then
             return false
         end
     end
@@ -416,7 +459,7 @@ export function owned(plan: Plan, at: integer): {integer}
     local found: {integer} = {}
     if state ~= nil then
         for slot = 1, plan.slots do
-            if state.held[slot] == OWNED then
+            if owes(state, slot) then
                 found[#found + 1] = slot
             end
         end

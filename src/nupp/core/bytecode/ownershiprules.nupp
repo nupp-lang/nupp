@@ -76,6 +76,8 @@ const KINDS: {
 } = {
     reads = true,
     takes = true,
+    drops = true,
+    spends = true,
     keeps = true,
     plain = true,
     owned = true,
@@ -170,8 +172,9 @@ each("DataPut", row("keeps 1, takes 2", "field"))
 each("DataGet", decided("popped"))
 each("FrameGet", decided("element"))
 each("XPHandle", decided("handler"))
--- An affine value's cleanup borrows it. What keeps the value is dropped apart.
-each("Destroy", row("reads 1, reads 2", "anything"))
+-- An affine value's cleanup borrows it. The claim is dropped apart, and nothing else
+-- may be done with it.
+each("Destroy", row("reads 1, spends 2", "anything"))
 -- An object in a region the program holds lives as long as the region.
 each("NEW.HELD", row("part 1 2"))
 -- When frame storage drops what is stored in it is `ownership-drops`' to say.

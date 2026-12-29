@@ -475,7 +475,7 @@ end
 local function part(maker: Maker, made: Step, calls: boolean): nil
     local before: {Effect}, gives: {Effect}, empty: {Effect} = {}, {}, {}
     for _, each in ipairs(made.effects) do
-        if each.kind == "reads" or each.kind == "takes" or each.kind == "keeps" then
+        if ownership.consumes(each) then
             before[#before + 1] = each
         else
             gives[#gives + 1] = each

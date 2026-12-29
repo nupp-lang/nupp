@@ -279,6 +279,36 @@ function M.aReturnLendsOnlyAParameter(): nil
     fails("its own", "something else", lends(make(3), 3), {false})
 end
 
+-- After its cleanup a value is only dropped, whichever way that ends.
+function M.aCleanedUpValueIsOnlyDropped(): nil
+    local function clean(): Step
+        return step({{"spends", 1}}, {frees = "anything", drops = {1}})
+    end
+
+    local function over(): Step
+        return step({{"drops", 1}})
+    end
+
+    passes("dropped", {make(1), clean(), over(), leave()})
+    fails("read", "after its cleanup", {make(1), clean(), read(1), over(), leave()})
+    fails("cleaned up twice", "after its cleanup", {make(1), clean(), step({{"spends", 1}}), over(), leave()})
+    fails("given away", "doesn't have", {make(1), clean(), drop(1), leave()})
+    fails("kept", "a claim left", {make(1), clean(), leave()})
+    fails("a borrow read", "may be freed", {make(1), step({{"copied", 2, 1}}), clean(), read(2), over(), leave()})
+    fails("on one path", "after its cleanup", {
+        make(1),
+        step({}, {
+            next = {3, 4}
+        }),
+        step({
+            {"spends", 1}
+        }),
+        read(1),
+        step({{"drops", 1}}),
+        leave()
+    })
+end
+
 -- What a closure holds lives as long as the call, unless it can be replaced.
 function M.theClosureKeepsWhatItHolds(): nil
     passes("a capture read", {step({{"loan", 1, 0}}), read(1), leave()})
@@ -319,7 +349,7 @@ function M.everyOpcodeHasItsRow(): nil
             end
             local named: {[integer]: boolean} = {[0] = true}
             for _, effect in ipairs(found.effects) do
-                local gives = effect.kind ~= "reads" and effect.kind ~= "takes" and effect.kind ~= "keeps"
+                local gives = not ownership.consumes(effect)
                 test.eq(modes[effect.slot], gives and "def" or "use", opcode.name .. " " .. effect.kind)
                 test(effect.from == 0 or modes[effect.from] == "use", opcode.name .. " comes from a slot it reads")
                 named[effect.slot], named[effect.from] = true, true
