@@ -71,12 +71,12 @@ function M.evaluatedProgramVerifiesAsTheCoreLoadsIt()
 end
 
 -- A captured variable something writes is shared through a cell, and one only
--- read is copied in.
+-- read is copied in. A function that names itself reads its own closure from its frame.
 function M.writtenCapturesAreCells()
     graphops.hold(graphops.named(built, NAME), {"NewCell", "GetCell", "SetCell", "Closure"}, {
         adder = "0 0 0 1",
         counter = "1 0 0 1",
-        factorial = "1 1 1 1",
+        factorial = "0 0 0 1",
         tally = "0 0 0 1",
         guarded = "0 0 0 1",
         ordered = "0 0 0 2",
