@@ -4,7 +4,7 @@ category: Runtime
 
 # Storage and destruction without a collector
 
-The runtime executes verified ownership operations on every tier. No
+The runtime executes verified ownership operations in both execution modes. No
 shipping build depends on tracing, cycle detection or a batch pass that
 reconstructs who owns each object.
 
@@ -35,7 +35,7 @@ work on collector cards, insertion marking, generations, slices and pacing.
 - R9. Preserve identity within graphs sent between workers.
 - R10. Support weak references without resurrection or finalizers.
 - R11. Reconstruct independent owners when restoring a snapshot.
-- R12. Execute the same ownership semantics in the interpreter and in native code.
+- R12. Execute the same ownership semantics in native and interpreted code.
 - R13. Delete the collector after compatibility and bootstrap checks.
 
 ## Design
@@ -144,8 +144,8 @@ graph TD
   subgraph phase_collector_snapshot_support["collector-snapshot-support Preserve owners through rewind (R11)"]
     collector_restore_fresh["collector-restore-fresh Rebuild claims from saved identities"]
   end
-  subgraph phase_collector_tiers["collector-tiers Hold every tier to the store plan"]
-    collector_barrier_every_tier["collector-barrier-every-tier Run the same ownership operations and polls on every tier (R12)"]
+  subgraph phase_collector_tiers["collector-tiers Hold both execution modes to the store plan"]
+    collector_barrier_every_tier["collector-barrier-every-tier Run the same ownership operations and polls in both execution modes (R12)"]
     collector_allocation_fast_path["collector-allocation-fast-path Inline allocation and release (R12)"]
   end
   subgraph phase_collector_deletions["collector-deletions Remove the collecting runtime (R13)"]
@@ -155,7 +155,8 @@ graph TD
   spec_snapshot_cards[["spec snapshot-cards"]]
   spec_nogc[["spec nogc"]]
   spec_regions[["spec regions"]]
-  spec_native_code[["spec native-code"]]
+  spec_optimizing_tier[["spec optimizing-tier"]]
+  spec_owned_backend_arm64[["spec owned-backend-arm64"]]
   collector_untraced_space --> ownership_runtime
   ownership_runtime --> collector_barrier_elision
   collector_barrier_elision --> ownership_queue
@@ -180,7 +181,8 @@ graph TD
   spec_snapshot_cards --> collector_untraced_space
   spec_nogc --> ownership_runtime
   spec_regions --> ownership_bootstrap
-  spec_native_code --> ownership_bootstrap
+  spec_optimizing_tier --> ownership_bootstrap
+  spec_owned_backend_arm64 --> ownership_bootstrap
 ```
 <!-- /task-graph -->
 
@@ -216,7 +218,7 @@ graph TD
     - A capture request stops a worker spinning in an unbounded loop within one iteration and one in a counted loop at its end, each in an in-process test with two workers.
 - [ ] `collector-shared` Share frozen data between workers (**PHASE**)
   - [ ] `collector-startup-region` Map the frozen start-up region read-only (R8)
-    - Door: one-way: a save refers to a start-up object by its offset in the image's frozen region, so the offset is persisted data.
+    - Door: one-way: a save names a frozen object by logical ID and content revision. Repacking the image must preserve the reference.
     - Assets and module state the build evaluates ahead of time join comptime results in the frozen region, every worker maps it read-only, and an in-process test shows loading another worker copies none of its bytes.
     - The verifier refuses a store into it, and a reference into it is a leaf to every walk.
   - [ ] `collector-freeze` Freeze graphs into shared arenas (R9)
@@ -237,19 +239,20 @@ graph TD
 - [ ] `collector-snapshot-support` Preserve owners through rewind (R11) (**PHASE**)
   - [ ] `collector-restore-fresh` Rebuild claims from saved identities
     - Save aliases, cycles, a suspended caller result, a pending cleanup and a dropped region in history. Restore twice. Verify identity within each restore, isolation between restores and one drop per claim.
-    - Exercise a nested record with a restore policy in each supported placement. Verify policy dispatch, weak observations and cleanup across an exit from native code.
+    - Exercise a nested record with a restore policy in each supported placement. Verify policy dispatch, weak observations and cleanup across a native save and interpreted restore.
     - Reject invalid owner order and offsets before publication. A failed restore releases partial claims. Reuse an address after a delta and verify that the old identity stays retired.
-- [ ] `collector-tiers` Hold every tier to the store plan (**PHASE**)
-  - [ ] `collector-barrier-every-tier` Run the same ownership operations and polls on every tier (R12)
-    - A randomized in-process test shows typed, vector, native-borrow and reference writes reaching the snapshot cards and page ranges on the interpreter and native code alike.
-    - Native code polls at the same sites the lowering placed, shown by the same safepoint tests run on each tier.
+- [ ] `collector-tiers` Hold both execution modes to the store plan (**PHASE**)
+  - [ ] `collector-barrier-every-tier` Run the same ownership operations and polls in both execution modes (R12)
+    - A randomized in-process test shows typed, vector, native-borrow and reference writes reaching the snapshot cards and page ranges in the interpreter and both native profiles.
+    - Native code preserves the IR polls in development and release builds. Run the same suspension tests in each.
   - [ ] `collector-allocation-fast-path` Inline allocation and release (R12)
-    - Force slow allocation, unwind, and reload. Preserve one object per identity and exactly one release per claim across the interpreter and native code.
+    - Force slow allocation, unwind, reload and a failed restore during materialization. Preserve one object per identity and exactly one release per claim in the interpreter and both native profiles.
 - [ ] `collector-deletions` Remove the collecting runtime (R13) (**PHASE**)
   - [ ] `ownership-bootstrap` Validate the noncollecting compiler
     - Depends on spec: `regions`
-    - Depends on spec: `native-code`
-    - Run conformance, the full cold compiler and language server check, fixed and automatic edits, snapshot replay and release builds with tracing and graph discovery unavailable. Verify the pinned seed, old image decoder and `nupp fixpoint --runtime core`.
+    - Depends on spec: `optimizing-tier`
+    - Depends on spec: `owned-backend-arm64`
+    - Run conformance, the full cold compiler and language server check, fixed and automatic edits, snapshot replay and native-only builds with tracing and graph discovery unavailable. Verify the pinned seed, old image decoder and `nupp fixpoint --runtime core`.
     - Report final and peak guest bytes, queued and committed bytes, RSS, reference visits, RC, ownership writes and tail latency. Show no unexplained retention increase or unbounded growth. See the [baseline](../../design/planning/ownership-evidence.md).
   - [ ] `collector-delete-legacy` Delete finalizers, `__mode` and the remembered list (R13)
     - Remove every path in [Deleted](#deleted) and verify ordinary, loaded and packaged code cannot link or call a collector. Keep decoders for all supported images. Update runtime contracts, migration guidance and diagnostics together.

@@ -46,7 +46,7 @@ These are source observations, not latency measurements:
 
 Task scopes already retain secondary sibling failures and capture native and
 browser worker tracebacks; keep their failure-reporting tests passing.
-Stripped bytecode cannot recover names or line information removed during
+Stripped IR cannot recover names or line information removed during
 packaging.
 
 Implementation entry points:

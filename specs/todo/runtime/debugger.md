@@ -22,7 +22,7 @@ decisions the later parts share. Their specs are listed there.
 
 ## Requirements
 
-- R1. Ordinary code pays nothing. Bytecode and native code are
+- R1. Ordinary code pays nothing. IR and native code are
   the same bytes whether debug rows are asked for or not, and `nupp build`
   writes the image it writes today.
 - R2. Every error no program code takes leaves a report of the whole stack as
@@ -318,7 +318,7 @@ graph TD
     - Captured variables, loop variables, shadowed names, a `T?` scalar's presence slot, struct ranges and values that move between the value, integer and float windows each have a case.
     - A field marked `@debug(redact = true)` is marked in its class's row with and without `@derive(types.debug)`.
   - [ ] `debug-code-unchanged` Hold ordinary code to the bytes it has today (R1)
-    - An in-process test compiles every conformance function and gate fixture with and without debug rows, and the code words, constants, frame layouts and native code are the same bytes.
+    - An in-process test compiles every conformance function and gate fixture with and without debug rows, and the IR bodies, constants, frame layouts and native code are identical for each profile.
     - The phase PR records that the images `nupp build` writes for the gate fixtures are the same bytes at its merge base and its head, and what the rows add to a debug image's size and compile time.
 - [ ] `debug-failures` Report a failure as it was raised (**PHASE**)
   - [ ] `debug-boundaries` Tell a failure from a caught error (R2)

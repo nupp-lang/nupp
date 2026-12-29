@@ -271,7 +271,9 @@ function M.aProgramRunsTheCodeItsImageCarries(): nil
     assert(answer ~= nil, interpreted)
     local compiled = tonumber(said:match("release code: (%d+) functions") or "0") as number
     assert(compiled > 0, said)
-    test.eq(released, ("%s\ncarried\t%d\n"):format(answer as string, compiled))
+    -- Where no page may be mapped executable, the program runs in the interpreter.
+    local runs = os.getenv("NUPP_CORE_MAP_CODE") == "deny" and 0 or compiled
+    test.eq(released, ("%s\ncarried\t%d\n"):format(answer as string, runs))
 end
 
 -- A benchmark's result stops its work from being removed in a release too.

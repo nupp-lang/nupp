@@ -244,9 +244,8 @@ local function storesRaw(opcode: any): boolean
     return opcode.role == "store.gc" and (opcode.name as string):find(".V.", 1, true) == nil
 end
 
--- The lines of `storesRaw`, which answers whether a typed opcode stores a raw word
-
---- into an object that may be collected.
+--- The lines of `storesRaw`, which answers whether a typed opcode stores a raw word
+-- into an object that may be collected.
 local function rawStores(): {string}
     local lines = {
         "-- Whether opcode `op` stores a raw word into an object that may be collected, whose",

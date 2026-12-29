@@ -5,6 +5,12 @@ category: Runtime
 
 # Nupp runtime contracts
 
+The [core plan](../../../todo/planning/rewrite-core.md) replaces the
+execution model with one portable typed IR, ahead-of-time native code
+and optional direct interpretation. [Portable saves](../portable-snapshots.md)
+work without runtime compilation or an interpreter.
+The material below records the current runtime and its earlier design.
+
 ## Design
 
 These are the architecture contracts for the
@@ -33,8 +39,8 @@ How to read the older terms in the sections below:
   section 3 and 5.3, is the shared graph-to-bytecode step
   `coregraphexecutable.derive`.
 - "The JIT", "AOT", "frame JIT and frame AOT entries" and "JIT/AOT policy"
-  are native code made when a program is built. There is no JIT,
-  so nothing a section says of code made at run time applies.
+  are graph-stage code, compiled at run time or stored in a bundle at build
+  time.
 - "The typed tier", "all three tiers" and "the C core" (2.12, 2.13, 10.4)
   name the tiers of the Rust VM. Read them as compiled code and the
   interpreter.

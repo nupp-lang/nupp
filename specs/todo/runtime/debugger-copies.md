@@ -4,17 +4,17 @@ category: Runtime
 
 # Try a fix where a program failed
 
-An agent evaluates an expression, or tries several patches, at the moment a
-program failed. Each runs in a throwaway copy, so nothing it does reaches the
-program, its files or the network:
+An agent evaluates an expression at a restorable stop or tries edits
+from an earlier checkpoint. Each candidate runs in an isolated copy.
 
 ```text
-eval(at = "k7f2@1", expression = "state.score - limit")
-  -4: integer
+eval(at = "game@120", expression = "player.health")
+  40: integer
 
-try(at = "k7f2@1", patches = [clamp, reorder])
-  clamp    passed the failure, then ended: exit status 0
-  reorder  failed again at score.nupp:88
+try(at = "game@140", before = "game@125+18", patches = [clamp, reorder],
+    check = "player.health >= 0", verify = "native")
+  clamp    tick 140 reached, check true, native matched
+  reorder  failed again at combat.nupp:88, check unavailable
 ```
 
 This spec builds [copies](../../design/runtime/debugger-design.md#copies) on
@@ -38,6 +38,12 @@ server it extends.
 - R5. A copy that runs too long, or uses too much memory, ends, and its answer
   says so.
 - R6. Code compiled for an ordinary program is the same bytes as before.
+- R7. Select a safe activation point before the affected call. Verify
+  the original prefix and replace compatible future calls atomically.
+- R8. Compare isolated candidates against the same recorded inputs.
+  Report missing evidence separately from a failed or successful check.
+- R9. Verify candidates with native artifacts on compatible hosts
+  without runtime code generation.
 
 ## Design
 
@@ -48,7 +54,7 @@ read, and not to resume: `SetIdx` may have grown its table before it raised.
 For each opcode, the generator of the runtime's handlers follows every path to
 each raise and records whether a store, an allocation or a call came before
 it. The table it writes, `runtime/core/raiseeffects.nupp`, has one row for each
-raise of each opcode. Every tier raises through the same handlers, so one table
+raise of each opcode. Each execution mode follows the same raise rules, so one table
 serves all of them, and a handler that changes regenerates it.
 
 At a failure the runtime takes a snapshot as well as the report when all of
@@ -75,28 +81,38 @@ server sets by default and a person's `nupp run --debug` doesn't.
 
 ### The copy's process
 
-`eval` and `try` start a process from the same executable and image, named by
-a digest in the run, and refuse when either has changed. It starts in this
-order:
+Start a fresh process for each copy. Resolve the recorded semantic
+revisions, schemas and resource policies independently of the original
+machine. Check the integrity and compatibility of the local artifact
+or verify the portable IR. A matching filename is insufficient. A
+different executable digest is expected on another target.
 
-1. It installs restricted providers for files, the network, processes,
-   devices, the clock and entropy. A read of a file in the project goes
-   through, any other read and every write fail, and an environment variable
-   reads as unset. Time and entropy continue from the snapshot's.
-2. It takes away what it won't use: it closes inherited handles, and where the
-   system has a sandbox for a process, enters it. The providers are what R3
-   rests on, and the sandbox catches what they miss.
-3. It reads the snapshot and runs the restore policies, under those providers.
-4. It evaluates or resumes.
+1. Install restricted providers before reading any state, including
+   during restore, candidate preparation and cleanup. Block live writes,
+   devices, network and process creation. Close inherited handles and
+   enter the platform sandbox where available.
+2. Read only the declared project inputs for building an edit. During
+   replay, even project reads, time, entropy and environment observations
+   come from recorded providers. An unrecorded `eval` or rerun may read
+   project files under the original restrictions. Keep the environment
+   empty and use a private clock and entropy source there.
+3. Restore through the [portable loader][restore].
+   A missing definition, incompatible continuation or unavailable resource
+   refuses the copy. Discard all partial state on failure.
+4. Evaluate the expression or replay in isolation. Release only the
+   copy's resources, even on error. No branch can publish live changes.
+
+[restore]: ../../design/runtime/portable-snapshots.md#loading-a-save
 
 A policy whose `prepare` needs the real thing, such as one that reopens a
 file, gets the restricted answer. It either copes, as a read-only asset does,
 or fails with the policy's name, and the copy is refused.
 
-A C function can be called when its binding is on the list of ones written or
-known safe for debugging, checked where the VM makes the call. The list is
-`runtime/provider/debugbindings.nupp`, by library and symbol: the runtime's own
-pure ones at first. An address read from memory and called is refused.
+Both execution modes check foreign calls against
+`runtime/provider/debugbindings.nupp` by library and symbol. Admit only
+bindings implemented for debugging or known safe to repeat. Refuse a
+call through an address read from memory. Reject an unsafe candidate
+or a native artifact without the required provider checks.
 
 ### `eval`
 
@@ -112,22 +128,47 @@ comes beside it.
 
 ### `try`
 
-A patch is a set of file edits. Each is applied through
-[hot reload](../../../docs/learn/projects/hot-reload.md), so it changes the
-bodies of functions and not types or a module's top level. One that changes
-more is refused with the reload's own message.
+Expose `try` through the shared command, JSON and MCP schema. See
+[patched replay](../../design/runtime/patched-replay.md) for the
+algorithm. Each candidate is a named set of file edits against the
+recorded project. The debugger never modifies the working tree.
 
-A patched body runs from its next call. The frames on the stack run the old
-one, and the failing one is on it, so `try` goes back to a moment before the
-call of the outermost patched frame. In a run without a recording there is one
-such moment, the start of the program, and `try` runs it again with the same
-arguments and input, under the restricted providers. With
-[history](debugger-history.md) it is the nearest snapshot before that call.
+| Input | Meaning | Default |
+| --- | --- | --- |
+| `at` | Failure or observation to investigate | Required |
+| `patches` | One to eight independent candidates | Required |
+| `before` | Earlier affected moment in this run | Automatic rewind |
+| `until` | Logical completion to compare, such as a recorded tick | The boundary containing `at`, or program completion when applicable |
+| `check` | Read-only expression at that boundary | Unchecked |
+| `verify` | `native` requests a second run using prebuilt code | `none` |
 
-Up to 8 patches run, each in its own copy, two at a time. Each answers with
-how it ended: it passed the failure's position and went on, failed there
-again, failed elsewhere, or reached something the providers refuse. A
-`check` expression, given with the patches, is evaluated at the end of each.
+Use `before` only with a recording. The moment must belong to the
+same run and precede `at`. A branch can finish the interrupted tick
+without a matching failure event. If the debugger cannot infer a common
+boundary, require `until`. Never use an instruction count from the
+original revision to locate a point in changed code.
+
+Run at most two copies concurrently. Resolve the same target boundary
+and input history for all candidates. Restrict `check` to names available
+there. Withhold unavailable observations. Never turn an unavailable check
+into a pass. The disclosure policy applies to differences, diagnostics,
+checks and provider arguments. Reject access to withheld data. At
+`structure` refuse expressions and keep values and output out of
+comparisons.
+
+Report `patched replay` or `rerun`, base and candidate revisions, rewind
+and activation moments, whether the edit ran, last covered input,
+boundary reached, first observed difference, effects, costs, outcome,
+check and native verification separately. Output from a copy is data
+for comparison. A provider refusal or timeout is an incomplete attempt.
+
+A failure report can locate `at` without being resumable. With history,
+restore an earlier checkpoint and replay to a legal reload point. Use
+[hot reload](../../../docs/learn/projects/hot-reload.md#accepted-edits)
+for compatible bodies on future calls. A changed type or incompatible
+signature requires a separate migration or fresh run. Missing history
+cannot silently select a later checkpoint. A fresh run has no verified
+prefix.
 
 ### Limits
 
@@ -136,7 +177,7 @@ again, failed elsewhere, or reached something the providers refuse. A
 | Time for one `eval` | 5 seconds |
 | Time for each patch of a `try` | The run's own timeout |
 | Memory of one copy | The snapshot's size and 512 MiB |
-| Snapshots a run keeps | 4, up to 1 GiB in all |
+| Restorable failure snapshots a run keeps | 4, up to 1 GiB in all |
 
 ### Rejected alternatives
 
@@ -164,13 +205,20 @@ graph TD
     copies_bindings["copies-bindings Admit C functions by a list (R3)"]
     copies_limits["copies-limits End a copy that takes too much (R5)"]
   end
-  subgraph phase_copies_operations["copies-operations Answer eval and try"]
+  subgraph phase_copies_operations["copies-operations Evaluate a restorable stop"]
     copies_eval["copies-eval Evaluate in a failed frame (R4)"]
-    copies_try["copies-try Try patches from before the failure (R3, R4)"]
+  end
+  subgraph phase_copies_patched_replay["copies-patched-replay Try edits against recorded inputs"]
+    copies_try["copies-try Expose patched replay to people and agents (R3, R4, R8)"]
+    copies_rewind["copies-rewind Find the activation point (R7)"]
+    copies_compare["copies-compare Compare independent candidates (R2, R3, R5, R8)"]
+    copies_native["copies-native Verify a candidate on a second host (R9)"]
     copies_measured["copies-measured Measure whether they help"]
   end
   spec_core_interpreter[["spec core-interpreter"]]
   spec_snapshot_policies[["spec snapshot-policies"]]
+  spec_debugger_history[["spec debugger-history"]]
+  spec_native_code[["spec native-code"]]
   copies_raise_effects --> copies_failure_snapshot
   copies_failure_snapshot --> copies_resume_same
   copies_resume_same --> copies_providers
@@ -178,9 +226,14 @@ graph TD
   copies_bindings --> copies_limits
   copies_limits --> copies_eval
   copies_eval --> copies_try
-  copies_try --> copies_measured
+  copies_try --> copies_rewind
+  copies_rewind --> copies_compare
+  copies_compare --> copies_native
+  copies_native --> copies_measured
   spec_core_interpreter --> copies_failure_snapshot
   spec_snapshot_policies --> copies_providers
+  spec_debugger_history --> copies_try
+  spec_native_code --> copies_native
 ```
 <!-- /task-graph -->
 
@@ -202,18 +255,32 @@ graph TD
     - A copy of a program with an open file, a timer and a child process restores with none of the three touched outside, checked by watching the file, and the process table on each platform.
     - Hostile restore policies, cleanups and evaluated expressions that try to write a file, connect, start a process, read a file outside the project and read the environment each fail, on Linux, macOS and Windows.
   - [ ] `copies-bindings` Admit C functions by a list (R3)
-    - A call of a binding off the list fails where the VM makes it, from the interpreter and from each compiled tier, and so does a call through an address read from memory.
+    - A call of a binding off the list fails where the VM makes it, from the interpreter and from both native profiles, and so does a call through an address read from memory.
     - A test reads the list and finds each entry's reason and its test.
   - [ ] `copies-limits` End a copy that takes too much (R5)
     - An expression that never ends, one that allocates without end and a restore policy that never returns each end with an answer that says which limit it met, and leave no process on any platform.
-- [ ] `copies-operations` Answer `eval` and `try` (**PHASE**)
+- [ ] `copies-operations` Evaluate a restorable stop (**PHASE**)
   - [ ] `copies-eval` Evaluate in a failed frame (R4)
     - Door: one-way: adds `eval` to the MCP tools and `nupp debug`.
     - An expression reads locals, captures, struct fields and a `T?` that is nil, calls a function of the program, and changes a field that a second `eval` finds unchanged.
     - A withheld field read directly, through a function and through a copied reference fails. At `structure` the operation is refused.
-  - [ ] `copies-try` Try patches from before the failure (R3, R4)
+- [ ] `copies-patched-replay` Try edits against recorded inputs (**PHASE**)
+  - [ ] `copies-try` Expose patched replay to people and agents (R3, R4, R8)
+    - Depends on spec: `debugger-history`
     - Door: one-way: adds `try` to the MCP tools and `nupp debug`.
     - Of three patches to a fixture, one passes the failure, one fails there again and one fails elsewhere, and each is told apart. A patch that changes a type is refused with the reload's message.
-    - A patched program that would have sent a request answers that it was refused there.
+    - The CLI, JSON schema and MCP agree on every input, result and limit above. Reject a ninth candidate. Run at most two at a time. Distinguish a rerun from a replay. Keep withheld values out of the check, differences, errors and logs.
+  - [ ] `copies-rewind` Find the activation point (R7)
+    - Reproduce a failure at tick 140 caused by a write at 125. The function returned before the failure. Use the moment from `changed`, select checkpoint 120 over 130 and exercise the patched call. Repeat with a report-only failure, recursion, multiple writes, inlining and a parked caller.
+    - Reproduce the failure in an unedited control. Compare its logical state at activation between checkpoints. If the failure cannot be reproduced, the result is inconclusive.
+    - Check automatic search and an explicit earlier invocation. Reject a moment from another run. Report an evicted interval. Alter a prefix event and verify no replacement was published.
+  - [ ] `copies-compare` Compare independent candidates (R2, R3, R5, R8)
+    - A clamp changes health from -10 to 0 and passes the tick check. A candidate that skips the call, exits early, fails elsewhere, exhausts inputs, times out or fails the check cannot report success. Include an omitted and an unavailable check.
+    - Change an output without a response and report the difference. A new request requiring an unrecorded result stops with the expected and requested operations. No attempt sends anything.
+    - Attempt the edits in both orders. Check the original recording and other branches byte for byte for changes to their histories. Cancel during setup and during replay. All private claims drop once, pins release and the original remains replayable.
+  - [ ] `copies-native` Verify a candidate on a second host (R9)
+    - Depends on spec: `native-code`
+    - Transfer an eligible recording from a native-only arm64 application to x86-64 and repeat in reverse. Verify the original prefix. Compare the edited IR branch with prebuilt development and release branches at the same tick. Neither native-only process links an interpreter or generates machine code.
+    - Reject stale revisions and incompatible closures. Force a native mismatch, a missing artifact and a partial comparison. Distinguish each from a verified result. Report measured allocation deltas separately from logical results.
   - [ ] `copies-measured` Measure whether they help
     - The debugging tier of `evals/` runs with these operations and without them, and the record under `docs/evidence/` names each one that raised neither the fix rate nor lowered the cost, and what changes about it.

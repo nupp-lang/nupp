@@ -41,8 +41,10 @@ A stop is one of these:
 - **A poll that finds a request.** Loops and calls poll already. The request
   sets the word that a poll reads, so a program with no request pays nothing
   new. A counted loop compiled without a poll finishes first.
-- **A breakpoint.** The interpreter's debugging dispatch table looks the
-  instruction up, and a function with a breakpoint runs there.
+- **A breakpoint.** Use prebuilt statement stops in a debug build or
+  the interpreter's debug dispatch table. Reject unavailable stops on
+  stripped hosts. Setting a breakpoint never compiles a function.
+
 - **A wait outside.** A program parked in its event loop is stopped where it
   is.
 
@@ -154,12 +156,14 @@ graph TD
     live_dap["live-dap Translate the protocol to the operations (R6)"]
     live_extension["live-extension Start it from the editor extension"]
   end
+  spec_native_code[["spec native-code"]]
   live_parking_stop --> live_service
   live_service --> live_steps
   live_steps --> live_socket
   live_socket --> live_control
   live_control --> live_dap
   live_dap --> live_extension
+  spec_native_code --> live_parking_stop
 ```
 <!-- /task-graph -->
 
@@ -167,7 +171,8 @@ graph TD
 
 - [ ] `live-stops` Stop a program without running code on it (**PHASE**)
   - [ ] `live-parking-stop` Park at a poll or a breakpoint (R1, R2)
-    - A pause parks a loop in the interpreter and in native code at its next poll, and a breakpoint at every statement of a fixture parks there, each in order.
+    - Depends on spec: `native-code`
+    - A pause parks a loop in the interpreter and in a native debug build at its next poll, and a breakpoint at every statement of a fixture parks there, each in order.
     - The program's allocation count, output and cleanup order are the same with 1,000 stops as with none.
     - A program not started for debugging has the bytes of code it had at the phase PR's merge base, and `nupp build` leaves out the service.
   - [ ] `live-service` Read a parked program from another worker (R2, R6)

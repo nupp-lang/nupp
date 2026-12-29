@@ -66,28 +66,21 @@ on the cards as well.
 
 ### When stores mark
 
-Marking is on while a program records or keeps history to rewind. The bytecode
-is the same either way, and an ordinary program runs the code it runs today:
+The portable IR stays the same whether history is on or off. Include
+every store, including raw payloads and stores with no ownership work.
 
-- **A reference or table store** takes the marking form when history is
-  active, even when no ownership action is needed. With marking off the
-  ordinary handler does no history work.
-- **A store of a raw word** has no barrier and no test. While marking is on, the
-  interpreter's dispatch table sends those opcodes to a handler that marks the
-  object and then runs the ordinary one. No opcode is added.
-- **Native code** has no marks. A program drops its native code when it turns
-  marking on, and goes on in the interpreter.
-- **A runtime function that stores**, such as one that fills a table, reads
-  the flag once for each call. It is outside the program's compiled code.
+- The interpreter selects a dispatch table with marking handlers.
+- A native build that supports switching includes prebuilt entries with
+  and without marks. A fixed build can omit the unused variant. Reject
+  an unavailable mode before changing any state.
+- A runtime function that stores checks the mode once per call.
 
-Turning marking on in a running program happens at a safepoint. It maps the
-card tables, changes the dispatch table and retires the program's native
-code. A frame still inside such a function leaves it
-at its next poll, call or return and never re-enters it. The frame that turns
-marking on is the only one that can be inside such code then, so a program does
-it from a function of its own, and marks are complete once that returns. The
-first capture afterward is a full one. Turning
-marking off goes the same way back.
+To enable marking, park all writers at compatible logical points, map
+the card tables and select the marking entries for current frames and
+future calls. Resume only after the switch succeeds for all writers.
+Take a full capture before relying on deltas. Switch back at the same
+boundary. Generate no code during either change. Encode changed logical
+identities and values in a save. Card indices stay local.
 
 Card sizes and marking costs with history off and on are measured by
 [`collector-budgets-measured`](../performance/performance-tuning.md#tasks).
@@ -169,9 +162,9 @@ graph TD
     - While marking is on, each chunk maps the table at one byte per 512-byte card, and an in-process test reads the expected card bytes after a scalar, a vector and a reference store into an independently owned object.
     - Interleave a drop and a capture. An in-process test proves that releasing storage does not erase a pending identity or mark.
   - [ ] `cards-marking-option` Mark only in code compiled for it (R3)
-    - With marking off, no chunk maps a card table, and an in-process test finds every conformance function's bytecode and compiled code the same bytes whether the compiler was asked for the marking form of another function or not. The phase PR records that they, and the ordinary dispatch table's handlers, are also the same bytes at its merge base and its head.
-    - With marking on, a randomized in-process test finds every store of the interpreter, of each compiled tier on `main` by then and of the runtime's own functions on a dirty card.
-    - Turning marking on inside a running loop retires the function's code at its next poll, the first capture afterward is full, and a store on either side of the switch reaches a capture, each by an in-process test.
+    - With marking off, no chunk maps a card table, and an in-process test finds every conformance function's IR and native code the same bytes whether the compiler was asked for the marking form of another function or not. The phase PR records that they, and the ordinary dispatch table's handlers, are also the same bytes at its merge base and its head.
+    - With marking on, a randomized in-process test finds every store of the interpreter, of both native profiles and of the runtime's own functions on a dirty card.
+    - Turning marking on inside a running loop selects prebuilt entries at the next safe pause, the first capture afterward is full, and a store on either side of the switch reaches a capture, each by an in-process test.
     - The phase PR records the parser, checker and game workloads with marking off and on.
 - [ ] `cards-captures` Give captures what changed (**PHASE**)
   - [ ] `cards-captured` Take cards per capture and keep them on failure (R4)

@@ -7,87 +7,36 @@ category: Compiler
 
 ## Design
 
-The owned backend is the one route from a native graph to machine code.
-It serves code generated while a program runs: the
-[compiled tier](../../../done/compiler/partial-evaluation-compiler.md#graph-stage), its exits
-into the interpreter and the patchable code its inline caches need. It also
-serves code built ahead of time: guest functions compiled into their bundle,
-and then the runtime itself. Generated C, which the
-[native runtime validation](../../../done/runtime/native-core-landing.md#native-runtime-landing)
-delivered, stays the runtime's build and this backend's comparison until
-`owned-runtime` passes its gate, and is then deleted.
-
-Nupp owns the machine IR, instruction selection, register allocation and
-encoding, and writes the encoded bytes straight into executable memory. It
-does not write object files.
+Nupp's own backend compiles verified [portable typed IR](../../planning/rewrite-core/typed-bytecode.md)
+ahead of time for development and release. See [native code](../../../todo/compiler/native-code.md)
+for the current requirements, including incremental reuse and packaging.
 
 ### Purpose
 
-Generate native code ahead of time and at run time from the same graph,
-fast enough to compile a function the moment it gets hot and good enough
-that nothing needs a C compiler behind it. Use one calling convention for
-interpreter handlers and compiled code.
+Select machine instructions from typed values on arm64 and x86-64.
+Keep machine IR, register allocation, calling conventions, object
+layout and relocations private to the target. A private body edit can
+reuse unrelated functions. Both profiles implement the same ownership,
+error, cancellation and suspension semantics.
 
-The eventual target is `clang -O2` on the same graph, and no work waits on it: generated C is to be retired, so
-no other path is left to match an optimizing C compiler. The backend aims for it without becoming an
-optimizing compiler: what a C compiler found by analysis is done once, in
-the graph stage's passes, and the backend adds only the machine-level work
-below. Whole-program work beyond `-O2` on one graph stays out of scope.
-
-What owning the backend buys:
-
-- **Compile latency.** Direct machine IR, with no textual emission and no
-  external process, at a few microseconds per instruction. The September
-  spike measured 1 to 6 us.
-- **One calling convention for Nupp code.** Interpreter handlers, compiled
-  functions and calls between them share pinned registers for the context,
-  frame and dispatch table. Platform conventions apply only at C boundaries.
-  Tier crossings stop spilling through the heap frame.
-- **Exits into the interpreter.** A failed guard jumps to the handler for its
-  instruction after a generic stub restores the slots its exit map names, with
-  no exit-word protocol.
-- **Recovery from register locations,** instead of spilling every live value at
-  every safepoint.
-- **Patchable code** for inline caches and call targets.
-- **Parity with clang.** On the same graph the owned backend's code is no
-  slower than `clang -O2`'s: the graph stage's measurement holds each
-  workload to that, and a workload that falls behind is a defect to fix,
-  in the graph where the difference is one the graph can see. Clang
-  compiles a C rendering of the graph that `clang-comparison` in
-  [owned-backend-x86-64](../../../done/compiler/owned-backend-x86-64.md#tasks) keeps as a test tool outside
-  `compiler/cemit/`, with the clang version pinned, so the comparison does
-  not depend on generated C.
+Emit [portable resume points](../../runtime/portable-snapshots.md)
+as native entry points with maps between logical values and local
+locations. A save can move across architectures and profiles. The
+receiving application needs compatible code and schemas. It can omit
+the interpreter, the compiler and the original IR bodies.
 
 ### Non-goals
 
-- **Object writers.** No Mach-O, ELF or COFF writers. Ahead-of-time runtime
-  code is emitted as assembler data (bytes, symbols and relocations) for the
-  platform assembler and linker, which the bridge and the bundled C
-  libraries need anyway. Guest code lives in its bundle and the loader maps
-  it.
-- **Semantic optimization in the backend.** That belongs to the graph (see
-  "Small" below).
+No JIT, runtime stitching, tier transitions or LLVM production path.
+External compilers can serve as independent benchmarks. A host that
+needs dynamic portable modules can include the direct IR interpreter.
 
-What Nupp's design already removes from the usual cost of a backend:
+## Earlier backend design
 
-- **Unwind tables.** Raises never unwind native frames (contracts 6.4a), and
-  logical frames carry cleanup obligations. Unwind data matters only
-  to debuggers and profilers, so it is optional and comes late.
-- **Legalization.** The operation set is chosen to be legal on both
-  architectures. Narrow integers exist only as load and store widths.
-- **A native stack frame.** Frame stacks live in bump arenas over mapped pages,
-  so the active frame is contiguous, hot and local to the task, and a
-  spill there is a plain store with no barrier. The frame is every guest
-  value's home, and by default the allocator adds spill slots for temporaries
-  at the end of each compiled frame (see the call-cost risk below). Compiled
-  Nupp code needs no native stack frame except at C calls: no prologue beyond
-  the frame protocol, nothing to save at suspension, and no stack probes.
-- **A large operation set.** The frozen ABI28 runtime corpus has 438 functions
-  using 54 canonical scalar machine operations, including memory, control
-  flow, calls and tail calls.
-- **A separate correctness oracle.** Compiled code is derived from handlers
-  that the interpreter also runs, so differential runs check the backend
-  directly.
+The following decisions and measurements describe the original backend.
+References to runtime compilation and interpreter frames explain existing
+code. The [core plan](../../../todo/planning/rewrite-core.md) governs
+migration and deletion.
 
 ### Prior evidence
 
@@ -293,9 +242,9 @@ the runtime as assembler data (`owned-runtime`), now planned by the
 work is E5, pulled by the [graph stage](../../../done/compiler/graph-stage.md#tasks).
 E4 is `owned-x86-64` in
 [owned-backend-x86-64](../../../done/compiler/owned-backend-x86-64.md#tasks),
-and E6 was not finished. This backend is frozen, and
-[native code](../../../todo/compiler/native-code.md#design) replaces it with
-LLVM.
+and E6 is `graph-vectorize`, `vector-x86-64`, `vector-loop-shapes` and
+`simd-native-route` in
+[vectorization](../../../todo/compiler/vectorization.md#tasks).
 
 #### E0: Machine IR boundary for the standalone core
 

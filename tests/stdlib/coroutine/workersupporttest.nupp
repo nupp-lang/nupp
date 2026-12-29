@@ -100,7 +100,10 @@ end
 function M.dedicatedWorkerCopiesItsAdmittedCodeOnce(): nil
     local recipe = loader("nupp.runtime.coderecipe")
     local workers = loader("nupp.runtime.provider.coreworkers")
-    local digest = loader("nupp.compiler.hash").digest
+    local lanes = loader("nupp.runtime.workerlanes")
+    -- The compiler names the function a typed call hands a worker; this call is
+    -- untyped.
+    local digest = lanes.named(loader("nupp.compiler.hash").digest, "nupp.compiler.hash", "digest")
     loader("tests.helpers.paths")
     assert(next(recipe.sources) ~= nil, "the caller has admitted source code")
 

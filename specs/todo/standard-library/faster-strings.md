@@ -88,8 +88,8 @@ code point boundaries, or joined from valid ones, isn't checked again.
 
 An instruction gives the byte at an index of a string as an `i64`, and leaves
 the bounds and type cases to the instructions after it, as `LISTGET` does. The
-interpreter and native code each have it. Where a loop's bounds prove
-the index, native code leaves the check out, as it does for an `Array`.
+interpreter and both native profiles each have it. Where a loop's bounds prove
+the index, the optimizer leaves the check out, as it does for an `Array`.
 `s:codes()` and the string helpers read through it too.
 
 A string's bytes never move while the string is live, so a loop keeps their
@@ -239,7 +239,7 @@ graph TD
 - [ ] `strings-bytes` Read a byte without a call (**PHASE**)
   - [ ] `strings-byte-opcode` Read a string's byte in typed code (R2)
     - Door: one-way: the opcode becomes part of the chunk format.
-    - The typed code of a loop over `s:byte(i)` makes no library call. An index outside the string, a negative one and a value that isn't a string answer as they do today, by conformance cases on the interpreter and in native code.
+    - The typed code of a loop over `s:byte(i)` makes no library call. An index outside the string, a negative one and a value that isn't a string answer as they do today, by conformance cases on the interpreter and both native profiles.
     - `load` refuses a chunk whose instruction names a slot of another kind.
   - [ ] `strings-byte-library` Read through it in the library (R2)
     - `codes`, `fields`, `trim` and the JSON number scanner make no library call for a byte, and `bench/strings` gives their times before and after.

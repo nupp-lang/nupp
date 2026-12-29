@@ -203,7 +203,7 @@ Small programs on the seed.12 sources show what has to change:
 | A constructor outside the block | No form for it |
 | `read: function(exclusive self, count: integer)` in a block | Doesn't parse: a mode needs `self: Type` |
 
-A call to a method compiles to the same bytecode whether the method is
+A call to a method compiles to the same IR whether the method is
 written inside or outside, in a small program. R9 holds the rest of `src` to
 that.
 
@@ -302,7 +302,7 @@ graph TD
       docs' examples, and the PR body gives the number it moved.
     - Every suite and `nupp fixpoint --runtime core` pass, and the call
       sites of moved methods in the `bench` programs compile to the same
-      bytecode.
+      IR.
   - [ ] `methods-refused` Refuse the old forms (R1, R2, R4)
     - Door: one-way: refuses source that packages outside this repository can hold.
     - A body in a record, struct or interface block, a constructor in a

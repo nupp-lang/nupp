@@ -55,7 +55,7 @@ compiler emits one, is unavailable, and an unavailable gate is not a pass.
 | `collector-fallbacks` | Fallback report of the idiomatic fixtures | No fallback on a hot path |
 | `rebuild` | Compile fixtures | The rebuild budgets in [Targets](#targets) |
 
-Every ratio is Nupp over the reference, so lower is
+Every time ratio is Nupp over the reference, so lower is
 better, and the report gives each ratio's 95% confidence interval beside the
 point estimate. A report's `passed` or `failed` says whether the target is met,
 and nothing else reads it.
@@ -137,7 +137,7 @@ Linux and arm64 Linux:
 | Toolchain | Reference role | Pin |
 | --- | --- | --- |
 | HotSpot | Managed runtime | The newest JDK LTS release (JDK 25 at the time of writing), run with C2 and default flags apart from a fixed heap size |
-| HotSpot C1 | Baseline compiler | The same JDK with `-XX:TieredStopAtLevel=1`, so only its C1 tier compiles: a fast compiler for statically typed bytecode, and the checkpoint before native code through LLVM |
+| HotSpot C1 | Baseline compiler | The same JDK with `-XX:TieredStopAtLevel=1`, so only its C1 tier compiles: a fast compiler for statically typed bytecode, and the checkpoint before the optimizing tier |
 | GraalVM | Managed runtime | GraalVM Community for the same JDK, its JIT on the JVM |
 | Rust | Native | The newest stable `rustc`, built with `-O` (`--release`) and no target-specific flags |
 | Load generator | Harness | wrk2, an open-loop HTTP generator that records HdrHistogram output with coordinated-omission correction, built from source against the repository's pinned LuaJIT, OpenSSL and zlib |
@@ -244,8 +244,8 @@ long benchmark does not hide a short one's hot functions. The report comes
 from `nupp bc --fallbacks` over the fixture's sources, and over a standard
 library file when one of its functions is hot.
 
-The profile counts bytecode instructions, not time: the program runs in a
-thread stepped 1,009 instructions at a time, and each stop counts the function
+Use the direct interpreter to sample every 1,009 IR operations. Each
+stop counts the function
 the innermost frame is in. The result is then the same on every machine, but
 the time a library call spends in native code counts for nothing. The server
 fixture's program is its request handling without the socket.
@@ -271,7 +271,8 @@ Warmup Blows Hot and Cold" (OOPSLA 2017) does.
 ### Machine control
 
 A run records the host's model, core count, operating system, toolchain
-versions and load. On Linux it reads `/proc/loadavg` and refuses to start above 0.5 per core; on macOS it reads
+versions and load. On Linux it reads `/proc/loadavg`, as `bench/compare`
+does, and refuses to start above 0.5 per core; on macOS it reads
 `vm.loadavg` the same way. Each machine's last accepted run is kept under
 `bench/gates/results/` with its raw numbers.
 
@@ -284,6 +285,7 @@ compare with a report from the Mac mini. The reports under
 
 | Measure | Before the gates | Source |
 | --- | --- | --- |
+| JIT on six loop workloads, relative to LuaJIT | 5.3x to 39.3x the time | Graviton3, 16 December 2026 |
 | Cold self-build | 238 s wall, 609 s CPU | `bench/compiler-reuse/baseline.md`, M5 Pro, 12 December 2026 |
 | Self-build after a private body edit | 67.6 s wall, 1 of 663 modules redone | Same |
 | Self-build after an exported layout edit | 95.5 s wall, 70 of 663 modules redone | Same |

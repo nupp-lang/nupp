@@ -5,6 +5,11 @@ category: Runtime
 
 # Nupp snapshots, runtime replacement, rewind, and Tecs migration
 
+The [portable snapshot contract](../portable-snapshots.md) governs new
+saves, deltas and resumes. Native pages and frame layouts can accelerate
+local rewind. They cannot define a durable save.
+The material below records the current runtime and its earlier design.
+
 ## Requirements
 
 Requirements for snapshots, replacement, history, replay and the Tecs migration
@@ -749,6 +754,10 @@ Rewind restores managed state. Undoing published file, network or platform
 effects needs a provider policy.
 
 #### Replay and debugging
+
+The rules below describe exact replay. For a debugger edit see
+[patched replay](../patched-replay.md). Its branch can diverge in state
+and output after activation and can never return to live play.
 
 Every completion crosses one Nupp boundary, the event loop, so the loop records each completion. Replay feeds recorded
 results instead of repeating effects. A different operation on replay is a

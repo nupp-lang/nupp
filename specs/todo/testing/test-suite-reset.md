@@ -200,9 +200,10 @@ check files and makes a leg of each one a change selects, so adding a
 check is adding its file.
 
 The one kept check is the formatter fuzz, `fmtfuzz`, which moved out of
-the ordinary lanes. `pedifferentialtest` checks the core-form route,
-`pegraphpassestest` the unit build's graph passes, and `loadhostile` the untyped
-chunk format, all of which member specs delete.
+the ordinary lanes. `pegraphstagetest`
+checks the graph stage's option sets, `pedifferentialtest` the core-form
+route, `pegraphpassestest` the untyped bytecode's graphs, and `loadhostile`
+the untyped chunk format, all of which member specs delete.
 
 The deleted `compiler-checks` spec's open tasks go as follows:
 
@@ -211,10 +212,10 @@ The deleted `compiler-checks` spec's open tasks go as follows:
 | `compiler-checks-limit` | Built here: the runner, the budget and the legs. |
 | `compiler-checks-seeds`, `compiler-checks-programs` | core-interpreter, `interp-random-programs`: generated programs, owners, unsigned words and native widths on the new interpreter, against independent results, seeded by the head commit. |
 | `compiler-checks-hostile` | core-interpreter, `interp-hostile-images`: altered images holding every opcode the verifier admits. Chunk admission goes with the untyped bytecode. |
-| `compiler-checks-passes` | Done by `passes`: random graphs before and after each pass, and through each backend's lowering. |
+| `compiler-checks-passes` | optimizing-tier, `opt-pass-check`: random typed graphs before and after each pass, and through each backend's lowering. |
 | `compiler-checks-warm` | incremental-core, `incr-warm-check`: a warm check against a fresh one after random edits. It holds the project model the query engine replaces. |
 | `compiler-checks-rows` | Here, `suite-reset-check-rows`, for the exports, deleted names and deleted cases rows. The processes row is not needed: `testprocesslinttest` holds every suite's process starts to its allowlist. |
-| `compiler-checks-reach` | Not needed. Its fit was to be measured on `pe/evaluate.nupp` and `backend/allocate.nupp`, which native-code deletes, `nupp test --coverage` records no file of this repository, and it served ending review, which has ended. |
+| `compiler-checks-reach` | Not needed. Its fit was to be measured on `pe/evaluate.nupp` and `backend/allocate.nupp`, which optimizing-tier and owned-backend-arm64 delete, `nupp test --coverage` records no file of this repository, and it served ending review, which has ended. |
 | `compiler-checks-old-bugs` | Not needed. Its patches put back bugs in the partial evaluator, the graph passes and chunk admission, which member specs delete, to prove the checks before review ended. `incr-warm-check` puts back #808's two stale checks. |
 | `compiler-checks-review-paths` | Not needed. [AGENTS.md](../../../AGENTS.md#work-loop-sessions) waives review for every PR into `main`, so no workflow decides which PRs need one. |
 
