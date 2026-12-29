@@ -243,6 +243,33 @@ export function plain(all: Types, number: integer): boolean
     return true
 end
 
+-- The plain scalars a dynamic value holds in its own bits, whatever they are.
+const UNBOXED: {
+    [string]: boolean
+} = {
+    ["nil"] = true,
+    bool = true,
+    i8 = true,
+    i16 = true,
+    i32 = true,
+    u8 = true,
+    u16 = true,
+    u32 = true,
+    f32 = true,
+    f64 = true
+}
+
+--- Whether a value of type `number` can need a box to be a dynamic one, as a wide
+--- integer and a struct can. Something has to own the box.
+export function boxed(all: Types, number: integer): boolean
+    local row = all.rows[number]
+    if row.kind == "optional" then
+        return boxed(all, row.of[1])
+    end
+
+    return row.kind == "struct" or plain(all, number) and not UNBOXED[row.kind]
+end
+
 --- A graph for a function called `name`, with no blocks.
 export function new(name: string, signature: Signature): Graph
     return {

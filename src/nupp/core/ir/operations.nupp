@@ -577,7 +577,15 @@ export const OPERATIONS: {Operation} = {
     row("signed.wrapping", "", "u64", "i64", "", "", "the same bits"),
 
     -- A value seen as a dynamic one, and an error that has another after it.
-    row("any.view", "value", "ref T", "ref any", "", "", "a borrow of it as a dynamic value; a plain one is copied"),
+    row(
+        "any.view",
+        "value",
+        "ref T",
+        "ref any",
+        "",
+        "",
+        "a borrow of it as a dynamic value, of a type that never needs a box; a plain one is copied"
+    ),
     row(
         "error.add",
         "",

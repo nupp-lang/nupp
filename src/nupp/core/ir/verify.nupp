@@ -773,6 +773,9 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
         end
         giving(b, at, row, argument, place)
     end
+    if row.name == "any.view" and graphs.boxed(b.types, argument) then
+        refuse(b, at, "views a value whose box nothing would own")
+    end
     -- Which ways out it has.
     local suspends = row.effects.suspends or row.effects.calls and (signature as Signature).suspends
     local fails = row.effects.fails or row.effects.calls and (signature as Signature).fails

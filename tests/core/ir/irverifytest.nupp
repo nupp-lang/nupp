@@ -748,4 +748,28 @@ function M.typesAndArityAreHeld(): nil
     refused(g, w, "goes to block 1")
 end
 
+--- A view is only of what fits a dynamic value: nothing would free the box of another.
+function M.aViewNeverNeedsABox(): nil
+    local function viewing(kind: string): (any, any)
+        local w = world()
+        local seen, any = ir.typeOf(w.all, kind), ir.typeOf(w.all, "any")
+        local g = ir.new("view", signature({passed(seen, ir.PLAIN)}, {passed(w.bool, ir.PLAIN)}))
+        local _, p = ir.block(g, {plain(seen)})
+        local _, view = ir.emit(g, "any.view", seen, {p[1]}, {ref(any, 0)})
+        local _, truth = ir.emit(g, "any.truthy", 0, {view[1]}, {plain(w.bool)})
+        ir.emit(g, "return", 0, {truth[1]}, {}, {signature = g.signature})
+
+        return g, w
+    end
+
+    for _, kind in ipairs({"f64", "bool", "i32"}) do
+        local g, w = viewing(kind)
+        checker.verify(g, w.all)
+    end
+    for _, kind in ipairs({"i64", "u64"}) do
+        local g, w = viewing(kind)
+        refused(g, w, "whose box nothing would own")
+    end
+end
+
 return M

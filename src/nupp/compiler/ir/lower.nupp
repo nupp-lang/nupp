@@ -304,7 +304,8 @@ local function convert(p: Place, value: integer, want: integer, owned: boolean, 
     local to, from = k.all.rows[want], k.all.rows[have]
     local origin = originOf(p, value)
     if want == k.any then
-        if owned then
+        -- One that may need a box owns it until the operation has read it.
+        if owned or graphs.boxed(k.all, have) then
             local source = given()
 
             return one(p, "any.of", have, {source}, {source}, defined(p, want, OWN), {owner = "shared"})
