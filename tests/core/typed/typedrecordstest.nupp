@@ -371,6 +371,31 @@ function M.aLoopStaysOpenForWhatIsUsedAfterIt(): nil
     crosses(plan, g.blocks[3].term.edges[2], nil, nil, "leaving with it as an argument")
 end
 
+-- A check for a landed error has to follow what failed, so no close goes before one.
+function M.leavingForALandingCheckClosesPastIt(): nil
+    local check = corelibrary.id("LANDED")
+    -- Block 3, in the loop, also leaves for block 5, which asks and goes on to block 6.
+    local g = looping({}, {}, {})
+    g.blocks[3].term = {kind = "branch", value = 1, edges = {{target = 2, args = {}}, {target = 5, args = {}}}}
+    g.blocks[5] = block(5, {}, {{"Nil", 7}, {"LibCall", 8, check, 7}}, {
+        kind = "branch",
+        value = 8,
+        edges = {{target = 6, args = {}}, {target = 4, args = {}}}
+    })
+    g.blocks[6] = block(6, {}, {}, {kind = "return", values = {1}, edges = {}})
+    local plan = planned(g, {[2] = counter("frame")})
+    crosses(plan, g.blocks[3].term.edges[2], nil, nil, "leaving for the check")
+    crosses(plan, g.blocks[5].term.edges[1], 0, nil, "going on from it")
+    crosses(plan, g.blocks[5].term.edges[2], 0, nil, "failing at it")
+    crosses(plan, g.blocks[2].term.edges[2], 0, nil, "leaving elsewhere")
+
+    -- One that something outside the loop also reaches can't tell whether it is open.
+    g.blocks[1].term = {kind = "branch", value = 1, edges = {{target = 2, args = {}}, {target = 5, args = {}}}}
+    plan = planned(g, {[2] = counter("frame")})
+    crosses(plan, g.blocks[3].term.edges[2], nil, nil, "leaving for a shared check")
+    crosses(plan, g.blocks[5].term.edges[1], nil, nil, "going on from a shared one")
+end
+
 function M.leavingByAHeaderThatBuildsNothingClosesNothing(): nil
     -- Block 5 heads the loop; block 2, in it, builds the object.
     local g = looping({}, {}, {})
