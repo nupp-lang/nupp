@@ -128,6 +128,9 @@
         CALL(uint64_t, guestops_prepareTyped, "nupp.runtime.core.guestops.prepareTyped", \
              (void *ctx, void *frame, void *pc, uint64_t callee, uint64_t target, void *scope), \
              (ctx, frame, pc, callee, target, scope)) \
+        CALL(void, guestops_refuseNumber, "nupp.runtime.core.guestops.refuseNumber", \
+             (void *ctx, void *frame, void *pc, uint64_t reason, uint64_t value, void *scope), \
+             (ctx, frame, pc, reason, value, scope)) \
         CALL(uint64_t, guestops_resume, "nupp.runtime.core.guestops.resume", \
              (void *ctx, void *frame, void *pc), \
              (ctx, frame, pc)) \

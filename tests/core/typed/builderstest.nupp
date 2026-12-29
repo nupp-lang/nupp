@@ -281,6 +281,64 @@ function M.aTypedCallKeepsItsCalleeInItsSlot(): nil
     test.eq(held, "0")
 end
 
+-- The runtime turns down all the code an image carries where it knows no function of a
+-- name the code calls (native/corec/nativecode.c), so it knows each that a builder
+-- calls. One of an opcode the compiler has its own name for is never run: the
+-- interpreter has it.
+function M.everyFunctionABuilderCallsIsOneTheRuntimeKnows(): nil
+    local known: {[string]: boolean} = {}
+    for name in (assert(fs.readFile("native/corec/releasecalls.c")) as string):gmatch("\"(nupp%.[%w_.]+)\"") do
+        known[name as string] = true
+    end
+    local text = declarations.buildersFor(sources):gsub("\r", "") as string
+    local calls: {[string]: string} = {}
+    for constant, module, name in text:gmatch(
+        "const ([%w_]+): Runtime = {module = \"([^\"]+)\", name = \"([^\"]+)\""
+    ) do
+        calls[constant as string] = module .. "." .. name
+    end
+    -- By helper, and by opcode after an `=`, the words of its body.
+    local bodies: {[string]: {[string]: boolean}} = {}
+    local current: {[string]: boolean}? = nil
+    for line in text:gmatch("[^\n]+") do
+        local helper = line:match("^local function ([%w_]+)%(")
+        local opcode = line:match("^BY_NAME%[\"([^\"]+)\"%] = function")
+        if helper ~= nil or opcode ~= nil then
+            local words: {[string]: boolean} = {}
+            bodies[tostring(helper or "=" .. tostring(opcode))] = words
+            current = words
+        elseif line == "end" then
+            current = nil
+        elseif current ~= nil then
+            for word in line:gmatch("[%w_]+") do
+                (current as {[string]: boolean})[word as string] = true
+            end
+        end
+    end
+
+    local function check(opcode: string, words: {[string]: boolean}, seen: {[string]: boolean}): nil
+        for word in pairs(words) do
+            local called, helper = calls[word], bodies[word]
+            if called ~= nil then
+                test(known[called], opcode .. " calls " .. called)
+            elseif helper ~= nil and not seen[word] then
+                seen[word] = true
+                check(opcode, helper, seen)
+            end
+        end
+    end
+
+    local checked = 0
+    for name, words in pairs(bodies) do
+        local opcode = name:match("^=(.+)$")
+        if opcode ~= nil and (pcall(bytecode.describe, opcode)) then
+            check(opcode as string, words, {})
+            checked += 1
+        end
+    end
+    test(checked > 100, checked .. " builders were checked")
+end
+
 -- What the inliner calls of the runtime is passed as many arguments as its C takes, but
 -- for the scope, which the backend adds.
 function M.aBuiltInCallPassesWhatTheRuntimeTakes(): nil
