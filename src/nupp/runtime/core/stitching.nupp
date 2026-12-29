@@ -710,7 +710,12 @@ end
 -- 2's.
 local function afterGuess(ctx: voidptr, services: voidptr, frame: voidptr, pc: voidptr): uint64
     local id = functionOf(frame)
-    tiercode.mistaken(services, id, profiles.failures(ctx, id, indexOf(frame, pc)))
+    local index = indexOf(frame, pc)
+    local failures = profiles.failures(ctx, id, index)
+    if profiles.strayed(ctx, id, index) >= guestscope.STRAYED then
+        failures = guestscope.WRONG_GUESSES
+    end
+    tiercode.mistaken(services, id, failures)
     local asking = ask(ctx, services, frame, pc)
     if asking ~= INTERPRET then
         return asking

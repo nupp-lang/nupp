@@ -7,8 +7,15 @@ const allocate = require("nupp.compiler.backend.allocate")
 const CALL: 47 = ir.OP_CALL as 47
 const CALL_INDIRECT: 48 = ir.OP_CALL_INDIRECT as 48
 
+-- The blocks of `f` that seldom run and may be selected after all the others: those of
+-- a function that numbers its own blocks. A handler's stay where the order has them.
+export function rare(f: ir.Function): {[integer]: boolean}
+    return f.renumbers == true and f.cold or {}
+end
+
 -- The blocks of the allocation's order that a branch reaches from the entry:
 -- a jump threaded past a block (allocate.simplify) may leave none that does.
+-- Those that seldom run come last.
 export function emittedBlocks(f: ir.Function, a: allocate.Allocation): ({integer}, {[integer]: boolean})
     local reached: {boolean} = {true}
     local pending: {integer} = {1}
@@ -25,11 +32,15 @@ export function emittedBlocks(f: ir.Function, a: allocate.Allocation): ({integer
         end
     end
     local emitted: {integer} = {}
+    local last: {integer} = {}
+    local seldom = rare(f)
     for _, b in ipairs(a.blockOrder) do
         if reached[b] then
-            emitted[#emitted + 1] = b
+            local list = seldom[b] and last or emitted
+            list[#list + 1] = b
         end
     end
+    table.move(last, 1, #last, #emitted + 1, emitted)
 
     return emitted, reached
 end
@@ -94,17 +105,21 @@ end
 -- blocks entering each from outside: a value current at every such entry
 -- stays current round the loop. A header is a block a later-selected block
 -- (its back edge) enters; its loop is what reaches that block back without
--- passing the header.
+-- passing the header. The rare blocks aren't looked at: they leave current all that is
+-- live where they go back to the rest (Saves.entersLoop).
 export function callFreeLoops(f: ir.Function, emitted: {integer}, sources: {{integer}}): {[integer]: {integer}}
     local position: {[integer]: integer} = {}
+    local seldom = rare(f)
     for order, block in ipairs(emitted) do
-        position[block] = order
+        if not seldom[block] then
+            position[block] = order
+        end
     end
     local headers: {[integer]: {integer}} = {}
     for _, header in ipairs(emitted) do
         local entering: {integer} = {}
         local pending: {integer} = {}
-        for _, from in ipairs(sources[header]) do
+        for _, from in ipairs(seldom[header] and {} or sources[header]) do
             if position[from] ~= nil and position[from] >= position[header] then
                 pending[#pending + 1] = from
             elseif position[from] ~= nil then
@@ -117,7 +132,7 @@ export function callFreeLoops(f: ir.Function, emitted: {integer}, sources: {{int
             while #pending > 0 and not calls do
                 local b = pending[#pending]
                 pending[#pending] = nil
-                if not inside[b] then
+                if not inside[b] and not seldom[b] then
                     inside[b] = true
                     for i = f.blockStart[b], f.blockEnd[b] do
                         calls = calls or f.op[i] == CALL or f.op[i] == CALL_INDIRECT

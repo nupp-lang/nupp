@@ -131,6 +131,10 @@ export type Options = {
     --- and takes for true, or nil to assume nothing there.
     assumed: (function(integer): integer?)?,
 
+    --- Whether an instruction may have the interpreter do it over in place of what it
+    --- seldom does, or nil when none may.
+    leaves: (function(integer): boolean)?,
+
     --- The functions the call of a value usually runs, the most usual first.
     targets: (function(integer): {integer})?,
 
@@ -367,7 +371,7 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     end
 
     local function goTo(pc: integer): nil
-        if b.current == 0 then
+        if staged.stopped(b) then
             return
         end
         local index = pc // staged.INSTRUCTION_BYTES + 1
@@ -379,6 +383,9 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     b = staged.new(columns(instructions), goTo)
     if options ~= nil and options.assumed ~= nil then
         b.assumed = options.assumed
+    end
+    if options ~= nil and options.leaves ~= nil then
+        b.leaves = options.leaves
     end
     if options ~= nil then
         (bodies[0] as Body).targets = options.targets
@@ -688,6 +695,8 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         staged.enter(b, point.block)
         b.scope, b.facts = point.scope, point.facts
         b.position = point.scope.depth == 0 and point.index or body.position
+        b.first, b.acted = point.block, {}
+        b.previous = point.index > 1 and body.instructions[point.index - 1][1] as string or ""
         local pc = (point.index - 1) * staged.INSTRUCTION_BYTES
         if options ~= nil and options.observe ~= nil and point.scope.depth == 0 then
             options.observe(b, point.index)
@@ -748,7 +757,7 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
             built += 1
         end
         b.assumed = assumed
-        if b.current ~= 0 then
+        if not staged.stopped(b) then
             error("graph construction: the builder of " .. tostring(instruction[1]) .. " never ends", 0)
         end
     end

@@ -470,6 +470,10 @@ local function install(id: integer, form: Form): nil
         instructions = instructions,
         builders = own,
         assumed = assumed,
+        -- One form has the interpreter take each rare path that it can.
+        leaves = form == "passed" and function(_: integer): boolean
+            return true
+        end or nil,
         plain = form == "built",
         scalar = form == "partial",
         emit = emit

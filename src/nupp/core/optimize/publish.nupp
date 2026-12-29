@@ -303,6 +303,11 @@ export function inlinedOf(called: Called): construct.Inlined?
     }
 end
 
+-- The most operations a graph may start with. Making code takes about 0.6 ms for each,
+-- and nothing else is made meanwhile: a function that takes longer than a few seconds
+-- keeps hotter ones waiting for more than it gives back.
+const MOST_OPERATIONS = 6000
+
 -- As `make`, with calls built in or not.
 local function attempt(refusals: Refusals, kit: Kit, request: Request, inlines: boolean): (integer, integer)
     local inlined: integer = 0
@@ -310,6 +315,9 @@ local function attempt(refusals: Refusals, kit: Kit, request: Request, inlines: 
         return request.words[index + 1]
     end)
     local sites = guesses.sitesOf(function(index: integer): integer?
+        return request.recorded[index + 1]
+    end)
+    local strays = guesses.straysOf(function(index: integer): integer?
         return request.recorded[index + 1]
     end)
     local failures: {[integer]: integer} = {}
@@ -329,6 +337,9 @@ local function attempt(refusals: Refusals, kit: Kit, request: Request, inlines: 
 
             return guess
         end,
+        leaves = function(position: integer): boolean
+            return guesses.mayLeave(strays, position)
+        end,
         targets = function(position: integer): {integer}
             return guesses.targetsAt(sites[position])
         end,
@@ -338,6 +349,7 @@ local function attempt(refusals: Refusals, kit: Kit, request: Request, inlines: 
             return called ~= nil and inlinedOf(called as Called) or nil
         end or nil,
         marks = request.marks,
+        most = MOST_OPERATIONS,
         emit = function(built: Result, _: any): any
             inlined = built.inlined
 
@@ -350,8 +362,9 @@ end
 
 --- Runs `attempt`, which compiles function `id` with calls built in or not, as it is
 --- told, and notes a refusal in what it is given. One whose calls make it need more of
---- the stack than there is keeps them; `calls` says whether it has any. A refusal ends
---- up in `refusals`, and a function refused there before isn't tried again.
+--- the stack than there is, or make it too large, keeps them; `calls` says whether it
+--- has any. A refusal ends up in `refusals`, and a function refused there before isn't
+--- tried again.
 export function fitting(refusals: Refusals, id: integer, calls: boolean, attempt: function(Refusals, boolean): nil): nil
     if refusals.functions[id] ~= nil then
         return
@@ -363,7 +376,10 @@ export function fitting(refusals: Refusals, id: integer, calls: boolean, attempt
     if refused == nil then
         return
     end
-    if calls and refused.problem:find(entries.STACK_REFUSED, 1, true) ~= nil then
+    local problem = refused.problem
+    if calls
+        and (problem:find(entries.STACK_REFUSED, 1, true) ~= nil or problem:find(compile.TOO_LARGE, 1, true) ~= nil)
+    then
         attempt(refusals, false)
         return
     end

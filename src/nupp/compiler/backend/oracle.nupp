@@ -451,7 +451,8 @@ export function run(f: ir.Function, args: {integer}, memory: Memory, hooks: Hook
             end
             local parallel: {integer} = {}
             for p = 0, f.edgeNargs[edge] - 1 do
-                parallel[p + 1] = values[f.edgeArgs[f.edgeFirstArg[edge] + p]]
+                -- A parameter nothing reads may be passed what this path never made.
+                parallel[p + 1] = values[f.edgeArgs[f.edgeFirstArg[edge] + p]] or 0
             end
             local parallelHighs: {integer} = {}
             for p = 0, f.edgeNargs[edge] - 1 do

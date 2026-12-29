@@ -152,6 +152,15 @@ local function order(f: ir.Function, a: Allocation): ({integer}, {integer}, {int
             blockOf[i] = b
         end
     end
+    -- An edge no instruction names, which a branch past its target leaves behind, says
+    -- nothing of what runs first. Followed with the others it could put a value's
+    -- definition after what reads it.
+    local named: {[integer]: boolean} = {}
+    for i = 1, #f.op do
+        for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
+            named[e] = true
+        end
+    end
     -- A block's edges to cold blocks are followed first, which puts those
     -- blocks last of what the block reaches: reverse postorder all the same.
     local cold: {[integer]: boolean} = f.cold or {}
@@ -159,7 +168,7 @@ local function order(f: ir.Function, a: Allocation): ({integer}, {integer}, {int
         for e = #f.edgeTarget, 1, -1 do
             local from, to = blockOf[f.edgeFrom[e]], f.edgeTarget[e]
             assert(from > 0 and to > 0 and to <= n, "S0 allocation: invalid edge")
-            if (cold[to] == true) == (pass == 2) then
+            if named[e] and (cold[to] == true) == (pass == 2) then
                 nextEdge[e], head[from] = head[from], e
             end
             if pass == 1 then
@@ -167,23 +176,53 @@ local function order(f: ir.Function, a: Allocation): ({integer}, {integer}, {int
             end
         end
     end
-    local seen, post, stack, cursor = zeros(n), {}, {}, {}
-    seen[1], stack[1], cursor[1] = 1, 1, head[1]
-    while #stack > 0 do
-        local depth, b = #stack, stack[#stack]
-        local e = cursor[depth]
-        if e == 0 then
-            post[#post + 1] = b
-            stack[depth], cursor[depth] = nil, nil
-        else
-            cursor[depth] = nextEdge[e]
-            local to = f.edgeTarget[e]
-            if seen[to] == 0 then
-                seen[to] = 1
-                stack[depth + 1], cursor[depth + 1] = to, head[to]
+    local seen, stack, cursor = zeros(n), {}, {}
+
+    -- Adds the blocks that block `root` reaches and none before did to `post`, in
+    -- postorder.
+    local function visit(root: integer, post: {integer}): nil
+        if seen[root] ~= 0 then
+            return
+        end
+        seen[root], stack[1], cursor[1] = 1, root, head[root]
+        while #stack > 0 do
+            local depth, b = #stack, stack[#stack]
+            local e = cursor[depth]
+            if e == 0 then
+                post[#post + 1] = b
+                stack[depth], cursor[depth] = nil, nil
+            else
+                cursor[depth] = nextEdge[e]
+                local to = f.edgeTarget[e]
+                if seen[to] == 0 then
+                    seen[to] = 1
+                    stack[depth + 1], cursor[depth + 1] = to, head[to]
+                end
             end
         end
     end
+
+    local reached: {integer} = {}
+    visit(1, reached)
+    -- The blocks only the other edges lead to never run. They come after all that do,
+    -- each after a block with an edge to it.
+    local parts: {{integer}} = {}
+    local more = #reached < n
+    while more do
+        more = false
+        for e = 1, #f.edgeTarget do
+            local to = f.edgeTarget[e]
+            if seen[to] == 0 and seen[blockOf[f.edgeFrom[e]]] ~= 0 then
+                parts[#parts + 1], more = {}, true
+                visit(to, parts[#parts])
+            end
+        end
+    end
+    local post: {integer} = {}
+    for part = #parts, 1, -1 do
+        table.move(parts[part], 1, #parts[part], #post + 1, post)
+    end
+    table.move(reached, 1, #reached, #post + 1, post)
     assert(#post == n, "S0 allocation: unreachable blocks require removal")
     local rank, parent, loopEnd = zeros(n), zeros(n), zeros(n)
     local position: integer = 0
@@ -511,9 +550,10 @@ local function survives(a: Allocation, target: Target, v: integer, reg: integer)
 end
 
 -- Adds to `reads` how often each value is read, by a guess at how often each
--- block runs: a branch goes either way as often, and a loop goes round
--- LOOP_ROUNDS times.
+-- block runs: a branch goes either way as often, but hardly ever to a block that
+-- seldom runs, and a loop goes round LOOP_ROUNDS times.
 local function expectedReads(f: ir.Function, a: Allocation, reads: {integer}): nil
+    local cold: {[integer]: boolean} = f.renumbers == true and f.cold or {}
     local position = zeros(#f.blockStart)
     for order, block in ipairs(a.blockOrder) do
         position[block] = order
@@ -531,7 +571,7 @@ local function expectedReads(f: ir.Function, a: Allocation, reads: {integer}): n
     end
     runs[1] = ENTRY_RUNS
     for _, block in ipairs(a.blockOrder) do
-        local often = math.max(runs[block], 1)
+        local often = cold[block] and 1 or math.max(runs[block], 1)
         if headers[block] then
             often = math.min(often * LOOP_ROUNDS, MOST_RUNS)
         end
@@ -540,9 +580,13 @@ local function expectedReads(f: ir.Function, a: Allocation, reads: {integer}): n
             for p = f.firstArg[at], f.firstArg[at] + f.nargs[at] - 1 do
                 reads[f.args[p]] = reads[f.args[p]] + often
             end
-            local share = math.max(often // math.max(f.nedges[at], 1), 1)
+            local ways: integer = 0
+            for e = f.firstEdge[at], f.firstEdge[at] + f.nedges[at] - 1 do
+                ways = ways + (cold[f.edgeTarget[e]] and 0 or 1)
+            end
             for e = f.firstEdge[at], f.firstEdge[at] + f.nedges[at] - 1 do
                 local into = f.edgeTarget[e]
+                local share = cold[into] and 1 or math.max(often // ways, 1)
                 if position[into] > position[block] then
                     runs[into] = runs[into] + share
                 end
@@ -1217,16 +1261,117 @@ local function thread(f: ir.Function, resolved: function(integer): integer): nil
     end
 end
 
+-- Names each block parameter that every edge sets to one other value (or to itself) by
+-- that value, which then dominates the block: SSA construction passes each live value
+-- through every block this way. Whether it named any. A parameter is looked at again
+-- only when a value passed to it got another name.
+local function settleParameters(f: ir.Function, alias: {integer}, resolved: function(integer): integer): boolean
+    local count = #f.edgeTarget
+    -- By block, the last edge into it, and by edge the one before it.
+    local lastInto, before = zeros(#f.blockStart), zeros(count)
+    -- By parameter, its block and its place there.
+    local home, place = zeros(#f.valueKinds), zeros(#f.valueKinds)
+    for b = 2, #f.blockStart do
+        for p = 0, f.nparams[b] - 1 do
+            local parameter = f.params[f.firstParam[b] + p]
+            home[parameter], place[parameter] = b, p
+        end
+    end
+    -- What each value is passed to, as a list that can be joined to another's: its
+    -- first and last entry, and by entry the parameter and the entry after it.
+    local first, last = zeros(#f.valueKinds), zeros(#f.valueKinds)
+    local receiver: {integer} = {}
+    local after: {integer} = {}
+    for e, block in ipairs(f.edgeTarget) do
+        if block ~= 1 then
+            before[e], lastInto[block] = lastInto[block], e
+            for p = 0, f.edgeNargs[e] - 1 do
+                local value = resolved(f.edgeArgs[f.edgeFirstArg[e] + p])
+                local entry = #receiver + 1
+                receiver[entry], after[entry] = f.params[f.firstParam[block] + p], 0
+                if first[value] == 0 then
+                    first[value] = entry
+                else
+                    after[last[value]] = entry
+                end
+                last[value] = entry
+            end
+        end
+    end
+
+    -- The one value every edge sets `parameter` to, or 0.
+    local function only(parameter: integer): integer
+        local e = lastInto[home[parameter]]
+        local found: integer = 0
+        while e ~= 0 do
+            local value = resolved(f.edgeArgs[f.edgeFirstArg[e] + place[parameter]])
+            if value ~= parameter and value ~= found then
+                if found ~= 0 then
+                    return 0
+                end
+                found = value
+            end
+            e = before[e]
+        end
+
+        return found
+    end
+
+    local pending: {integer} = {}
+    local waits: {boolean} = {}
+    for v = 1, #f.valueKinds do
+        waits[v] = home[v] ~= 0
+        if waits[v] then
+            pending[#pending + 1] = v
+        end
+    end
+    local named = false
+    local next: integer = 1
+    while next <= #pending do
+        local parameter = pending[next]
+        next, waits[parameter] = next + 1, false
+        local value = alias[parameter] == 0 and only(parameter) or 0
+        if value ~= 0 then
+            alias[parameter], named = value, true
+            local entry = first[parameter]
+            while entry ~= 0 do
+                local reader = receiver[entry]
+                if alias[reader] == 0 and not waits[reader] then
+                    waits[reader], pending[#pending + 1] = true, reader
+                end
+                entry = after[entry]
+            end
+            if first[parameter] ~= 0 then
+                if first[value] == 0 then
+                    first[value] = first[parameter]
+                else
+                    after[last[value]] = first[parameter]
+                end
+                last[value] = last[parameter]
+            end
+        end
+    end
+
+    return named
+end
+
 -- Forwards the operand of an operation that leaves it unchanged (adding
 -- zero, multiplying by one, masking with all ones) to every use of its
 -- result, and leaves the operation with no operands for the selector to drop.
 export function simplify(f: ir.Function): nil
-    local alias: {[integer]: integer} = {}
+    -- By value, the value it is another name of, or 0.
+    local alias: {integer} = zeros(#f.valueKinds)
+    local renamed = false
 
     local function resolved(value: integer): integer
         local seen: integer = 0
-        while alias[value] ~= nil do
-            value, seen = alias[value] as integer, seen + 1
+        while alias[value] ~= 0 do
+            local other = alias[value]
+            -- The next look at `value` starts further on.
+            if alias[other] ~= 0 then
+                alias[value] = alias[other]
+            end
+            value, seen = other, seen + 1
             assert(seen <= #f.valueKinds, "S0 allocation: alias cycle")
         end
 
@@ -1269,38 +1414,16 @@ export function simplify(f: ir.Function): nil
                 kept = ly == 1 and x or lx == 1 and y or 0
             end
             if kept ~= 0 and f.valueKinds[kept] == kind then
-                alias[result] = kept
+                alias[result], renamed = kept, true
                 f.nargs[at] = 0
             end
         end
     end
     thread(f, resolved)
-    -- A block parameter every edge sets to one other value (or to itself)
-    -- is that value, which then dominates the block: SSA construction passes
-    -- each live value through every block this way.
-    local changed = true
-    while changed do
-        changed = false
-        local same: {[integer]: integer} = {}
-        for e, block in ipairs(f.edgeTarget) do
-            if block ~= 1 then
-                for p = 0, f.edgeNargs[e] - 1 do
-                    local parameter = f.params[f.firstParam[block] + p]
-                    local value = resolved(f.edgeArgs[f.edgeFirstArg[e] + p])
-                    local seen = same[parameter]
-                    if alias[parameter] == nil and value ~= parameter and seen ~= -1 then
-                        same[parameter] = (seen == nil or seen == value) and value or -1
-                    end
-                end
-            end
-        end
-        for parameter, value in pairs(same) do
-            if value > 0 then
-                alias[parameter], changed = value, true
-            end
-        end
+    if settleParameters(f, alias, resolved) then
+        renamed = true
     end
-    if next(alias) == nil then
+    if not renamed then
         return
     end
     for p, value in ipairs(f.args) do
@@ -1667,27 +1790,40 @@ local function decided(f: ir.Function): nil
         return definition > 0 and blockOf[definition] or -definition
     end
 
-    -- What the edges named now imply, made again after each redirect:
-    -- each value's readers and the blocks reading it beyond its maker,
-    -- each block's entries and immediate dominator.
+    -- What the edges named now imply, made again each round and kept up to date
+    -- between (`note`): each value's readers and the blocks reading it beyond its
+    -- maker, each block's entries, immediate dominator and place in postorder.
     local readers: {integer} = {}
     local outside: {[integer]: {[integer]: boolean}} = {}
     local into: {integer} = {}
     local used: {boolean} = {}
     local dominator: {integer} = {}
+    local rank: {integer} = {}
+
+    -- Notes that `block` reads `value`.
+    local function read(value: integer, block: integer): nil
+        readers[value] = readers[value] + 1
+        if maker(value) ~= block then
+            local blocks = outside[value] or {}
+            blocks[block], outside[value] = true, blocks
+        end
+    end
+
+    -- Notes edge `e`, which leaves `block`.
+    local function note(e: integer, block: integer): nil
+        local target = f.edgeTarget[e]
+        into[target] = into[target] + 1
+        for p = 0, f.edgeNargs[e] - 1 do
+            -- What an unread parameter is passed is not read.
+            if used[f.params[f.firstParam[target] + p]] then
+                read(f.edgeArgs[f.edgeFirstArg[e] + p], block)
+            end
+        end
+    end
 
     local function analyze(): nil
         readers, outside, into = zeros(#f.valueKinds), {}, zeros(count)
         used = usedParameters(f)
-
-        local function read(value: integer, block: integer): nil
-            readers[value] = readers[value] + 1
-            if maker(value) ~= block then
-                local blocks = outside[value] or {}
-                blocks[block], outside[value] = true, blocks
-            end
-        end
-
         local successors: {{integer}} = {}
         for b = 1, count do
             successors[b] = {}
@@ -1717,7 +1853,7 @@ local function decided(f: ir.Function): nil
                 end
             end
         end
-        local rank: {integer} = zeros(count)
+        rank = zeros(count)
         for r, b in ipairs(post) do
             rank[b] = r
         end
@@ -1729,13 +1865,7 @@ local function decided(f: ir.Function): nil
                     read(f.args[p], blockOf[i])
                 end
                 for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
-                    into[f.edgeTarget[e]] = into[f.edgeTarget[e]] + 1
-                    for p = 0, f.edgeNargs[e] - 1 do
-                        -- What an unread parameter is passed is not read.
-                        if used[f.params[f.firstParam[f.edgeTarget[e]] + p]] then
-                            read(f.edgeArgs[f.edgeFirstArg[e] + p], blockOf[i])
-                        end
-                    end
+                    note(e, blockOf[i])
                 end
             end
         end
@@ -1782,9 +1912,10 @@ local function decided(f: ir.Function): nil
         end
     end
 
-    -- Whether block `n` dominates block `b`.
+    -- Whether block `n` dominates block `b`. What dominates a block comes after it in
+    -- postorder.
     local function dominates(n: integer, b: integer): boolean
-        while b ~= n and dominator[b] ~= 0 and dominator[b] ~= b do
+        while rank[b] < rank[n] and dominator[b] ~= 0 do
             b = dominator[b]
         end
 
@@ -1980,20 +2111,24 @@ local function decided(f: ir.Function): nil
     local redirects: integer = 0
     -- Each redirect passes a block by, and the blocks bound how many there
     -- can be (a cycle of empty blocks would not end). Analyzing afresh after
-    -- each would take time in the square of the function's size, and what one
-    -- round found still holds for a block that only jumps: a redirect gives
-    -- a value a new reader only in place of one that was beyond its maker
-    -- too. Passing by a branch asks more, so it waits for a fresh round.
+    -- each would take time in the square of the function's size, so a round
+    -- makes all it can on what it found at its start, which stays true: past
+    -- a redirect the paths are those there were, some without the block
+    -- passed by, so only that block may dominate less than it did. A branch
+    -- is asked only what dominates under a block with one way in, and one
+    -- passed by has none, or one noted as its second: the edge past a block
+    -- and what it reads are added to what was found, and nothing is taken
+    -- away, which the next round does.
     while changed and redirects < 4 * count do
         changed = false
         analyze()
         for i = 1, instructions do
-            if redirects >= 4 * count then
-                break
-            end
             -- A branch on a literal is a jump where the literal sends it; its
             -- other edge stays in the columns, named by no instruction.
-            local known = f.op[i] == BRIF and truth(f.args[f.firstArg[i]]) or nil
+            local known: boolean? = nil
+            if f.op[i] == BRIF then
+                known = truth(f.args[f.firstArg[i]])
+            end
             if known ~= nil then
                 local kept = f.firstEdge[i] + (known and 0 or 1)
                 local at = #f.edgeTarget + 1
@@ -2002,16 +2137,17 @@ local function decided(f: ir.Function): nil
                 f.op[i], f.nargs[i], f.firstEdge[i], f.nedges[i] = JUMP, 0, at, 1
                 changed, redirects = true, redirects + 1
             end
-            for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
+            local side: integer = 0
+            while side < f.nedges[i] and redirects < 4 * count do
+                local e = f.firstEdge[i] + side
                 local m = f.edgeTarget[e]
-                local fresh = not changed or f.op[f.blockEnd[m]] == JUMP
-                local taken = fresh and blockOf[i] ~= m and instead(e, m) or 0
+                local taken = blockOf[i] ~= m and instead(e, m) or 0
                 if taken ~= 0 and f.edgeTarget[taken] ~= m then
                     replaceEdge(f, i, e, f.edgeTarget[taken], composed(e, m, taken))
+                    note(f.firstEdge[i] + side, blockOf[i])
                     changed, redirects = true, redirects + 1
-                    -- The instruction names new edges now, which the next
-                    -- round reads.
-                    break
+                else
+                    side = side + 1
                 end
             end
         end

@@ -34,11 +34,13 @@ export type Saves = {
     exits: {[integer]: {[integer]: boolean}},
     storedExits: {[integer]: {[integer]: boolean}},
 
-    --- The blocks each block is entered from (flow.namedPredecessors).
+    --- The blocks each block is entered from (flow.namedPredecessors), without the
+    --- rare ones (flow.rare) of a block that isn't one.
     sources: {{integer}},
 
     --- The headers of loops that call nothing, with their entries from
-    --- outside (flow.callFreeLoops), and the blocks that are such entries.
+    --- outside (flow.callFreeLoops), and the blocks that leave all that is live
+    --- after them current: such entries, and a rare block that goes back to the rest.
     loops: {[integer]: {integer}},
     entersLoop: {[integer]: boolean}
 }
@@ -52,6 +54,20 @@ export function dispatches(f: ir.Function): boolean
     end
 
     return false
+end
+
+-- The blocks of `list` that aren't of `seldom`; those that are, it adds to `leaving`.
+local function usual(list: {integer}, seldom: {[integer]: boolean}, leaving: {[integer]: boolean}): {integer}
+    local kept: {integer} = {}
+    for _, from in ipairs(list) do
+        if seldom[from] then
+            leaving[from] = true
+        else
+            kept[#kept + 1] = from
+        end
+    end
+
+    return kept
 end
 
 --- What selecting `f`, whose blocks `emitted` are entered from `sources`,
@@ -71,8 +87,16 @@ export function new(
     end
     local loops: {[integer]: {integer}} = {}
     local entersLoop: {[integer]: boolean} = {}
+    local entered = sources
     if #values > 0 and not lazy then
-        loops = flow.callFreeLoops(f, emitted, sources)
+        local seldom = flow.rare(f)
+        if next(seldom) ~= nil then
+            entered = {}
+            for block, list in ipairs(sources) do
+                entered[block] = seldom[block] and list or usual(list, seldom, entersLoop)
+            end
+        end
+        loops = flow.callFreeLoops(f, emitted, entered)
         for _, entering in pairs(loops) do
             for _, from in ipairs(entering) do
                 entersLoop[from] = true
@@ -88,7 +112,7 @@ export function new(
         stored = {},
         exits = {},
         storedExits = {},
-        sources = sources,
+        sources = entered,
         loops = loops,
         entersLoop = entersLoop
     }
