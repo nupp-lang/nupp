@@ -1,0 +1,31 @@
+control 721 modules, matching diagnostics and input paths
+sole 721 modules, matching diagnostics and input paths
+frame 721 modules, matching diagnostics and input paths
+shared 721 modules, matching diagnostics and input paths
+hybrid 721 modules, matching diagnostics and input paths
+joined 721 modules, matching diagnostics and input paths
+runs/compiler-audit-12-mixed.jsonl 20 matched
+runs/compiler-jit-12-mixed.jsonl 20 matched
+runs/compiler-wideAudit-12-mixed.jsonl 20 matched
+runs/lsp-audit-12-mixed.jsonl 63 matched
+runs/lsp-jit-12-mixed.jsonl 63 matched
+runs/lsp-wideAudit-12-mixed.jsonl 63 matched
+runs/format-audit-12-plain.jsonl 22 matched
+runs/format-jit-12-plain.jsonl 22 matched
+runs/format-wideAudit-12-plain.jsonl 22 matched
+framed/runs/compiler-audit-12-mixed.jsonl 20 matched
+framed/runs/compiler-jit-12-mixed.jsonl 20 matched
+framed/runs/lsp-audit-12-mixed.jsonl 63 matched
+framed/runs/lsp-jit-12-mixed.jsonl 63 matched
+framed/runs/format-audit-12-plain.jsonl 22 matched
+framed/runs/format-jit-12-plain.jsonl 22 matched
+hybrid/runs/compiler-audit-12-mixed.jsonl 20 matched
+hybrid/runs/lsp-audit-12-mixed.jsonl 63 matched
+hybrid/runs/format-audit-12-plain.jsonl 22 matched
+joined/runs/compiler-audit-12-mixed.jsonl 20 matched
+joined/runs/compiler-jit-12-mixed.jsonl 20 matched
+joined/runs/lsp-audit-12-mixed.jsonl 63 matched
+joined/runs/lsp-jit-12-mixed.jsonl 63 matched
+joined/runs/format-audit-12-plain.jsonl 22 matched
+joined/runs/format-jit-12-plain.jsonl 22 matched
+Sanitizer, stdio, tier two, allocation reconciliation, ownership counters and audit checks passed.

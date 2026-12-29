@@ -1,0 +1,602 @@
+diff --git a/src/nupp/runtime/core/corepattern.nupp b/src/nupp/runtime/core/corepattern.nupp
+index 6b74f2f9f..49f3fb259 100644
+--- a/src/nupp/runtime/core/corepattern.nupp
++++ b/src/nupp/runtime/core/corepattern.nupp
+@@ -57,7 +57,7 @@ end
+ 
+ -- Prepares a state for `subject` of `count` bytes and a pattern ending at
+ -- pEnd. Answers 0, or 1 when backing is refused.
+-export function prepare(h: heap.Heap*, ms: MatchState*, subject: uint64, count: uint64, pEnd: uint64): uint64
++export function prepare(scratch: uint64, ms: MatchState*, subject: uint64, count: uint64, pEnd: uint64): uint64
+     @unsafe do
+         ms.srcInit = subject
+         ms.srcEnd = subject + count
+@@ -65,8 +65,8 @@ export function prepare(h: heap.Heap*, ms: MatchState*, subject: uint64, count:
+         ms.level = 0ULL
+         ms.frames = 0ULL
+         ms.capacity = 64ULL
+-        ms.captures = backing.wordBackingTake(h, MAX_CAPTURES * 2ULL)
+-        ms.stack = backing.wordBackingTake(h, ms.capacity * 4ULL)
++        ms.captures = scratch
++        ms.stack = scratch + MAX_CAPTURES * 16ULL
+         if ms.captures == 0ULL or ms.stack == 0ULL then
+             return 1ULL
+         end
+@@ -76,10 +76,7 @@ end
+ 
+ export function release(ms: MatchState*): nil
+     @unsafe do
+-        if ms.captures ~= 0ULL then
+-            backing.wordBackingRelease(ms.captures)
+-        end
+-        if ms.stack ~= 0ULL then
++        if ms.capacity > 64ULL and ms.stack ~= 0ULL then
+             backing.wordBackingRelease(ms.stack)
+         end
+         ms.captures = 0ULL
+@@ -93,7 +90,7 @@ local function push(h: heap.Heap*, ms: MatchState*, kind: uint64, a: uint64, b:
+             if ms.capacity >= MAX_FRAMES then
+                 error("pattern too complex")
+             end
+-            local fresh = backing.wordBackingTake(h, ms.capacity * 8ULL)
++            local fresh = backing.scratch(h, ms.capacity * 8ULL)
+             if fresh == 0ULL then
+                 error("not enough memory")
+             end
+@@ -106,7 +103,9 @@ local function push(h: heap.Heap*, ms: MatchState*, kind: uint64, a: uint64, b:
+                 )
+                 i = i + 1ULL
+             end
+-            backing.wordBackingRelease(ms.stack)
++            if ms.capacity > 64ULL then
++                backing.wordBackingRelease(ms.stack)
++            end
+             ms.stack = fresh
+             ms.capacity = ms.capacity * 2ULL
+         end
+diff --git a/src/nupp/runtime/core/gcstats.nupp b/src/nupp/runtime/core/gcstats.nupp
+index 70c07141f..792bd715c 100644
+--- a/src/nupp/runtime/core/gcstats.nupp
++++ b/src/nupp/runtime/core/gcstats.nupp
+@@ -4,6 +4,7 @@
+ -- `NUPP_ALLOCATION_SITES=1` also reports the operations allocating objects.
+ -- Each line has the form `gc NAME VALUE`. A leaf has no data, so each
+ -- name is its bytes as one little-endian word.
++const backing = require("nupp.runtime.vm.backing")
+ const native = require("nupp.runtime.vm.intrinsics")
+ const heap = require("nupp.runtime.vm.heap")
+ const arena = require("nupp.runtime.vm.arena")
+@@ -64,6 +65,9 @@ export function configure(h: heap.Heap*, storage: arena.Arena*): nil
+         native.store64(name, 8, 0x5f4e4f495441434fULL)
+         locations = enabled(name, 0x5345544953ULL) -- SITES
+         local counts = locations or enabled(name, 0x5354415453ULL) -- STATS
++        if enabled(name, 0x534e4f49474552ULL) then
++            backing.scope(h, 2ULL)
++        end
+         free(name)
+         if not counts then
+             return
+@@ -297,6 +301,22 @@ export function report(h: heap.Heap*): nil
+         native.store64(buffer, 0, VARIABLE)
+         native.store8(buffer, 8, 0ULL)
+         if metrics ~= nil or native.address(getenv(buffer)) ~= 0ULL then
++            line(buffer, 0x73657479426a626fULL, h.probeobjBytes)
++            line(buffer, 0x7364726f576c6c61ULL, h.probeallWords)
++            line(buffer, 0x794264657473696cULL, h.probelistedBytes)
++            line(buffer, 0x726f57656c626174ULL, h.probetableWords)
++            line(buffer, 0x65747942706d7562ULL, h.probebumpBytes)
++            line(buffer, 0x7479426573756572ULL, h.probereuseBytes)
++            line(buffer, 0x64657361656cULL, h.probeleased)
++            line(buffer, 0x64656e7275746572ULL, h.probereturned)
++            line(buffer, 0x646569707563636fULL, h.probeoccupied)
++            line(buffer, 0x6574615768676968ULL, h.probehighWater)
++            line(buffer, 0x696765526e65706fULL, h.probeopenRegions)
++            line(buffer, 0x43646570706f7264ULL, h.probedroppedCount)
++            line(buffer, 0x74754f7365747962ULL, h.probebytesOut)
++            line(buffer, 0x73746968ULL, h.probehits)
++            line(buffer, 0x657461636f6c6c61ULL, h.probeallocatedBlocks)
++            line(buffer, 0x6e726574746170ULL, h.probepattern)
+             line(buffer, 0x73656c637963ULL, h.stats.cycles) -- cycles
+             line(buffer, 0x73726f6e696dULL, h.stats.minors) -- minors
+             line(buffer, 0x636f6c6c61ULL, h.stats.allocated) -- alloc
+diff --git a/src/nupp/runtime/core/guestgc.nupp b/src/nupp/runtime/core/guestgc.nupp
+index 01ca20d12..1a90dfbe7 100644
+--- a/src/nupp/runtime/core/guestgc.nupp
++++ b/src/nupp/runtime/core/guestgc.nupp
+@@ -18,6 +18,8 @@
+ -- answers, as Lua's runs them (guestfinalizers), its answer kept meanwhile.
+ -- Inside a finalizer every option answers nil, and "param" -1, as Lua's
+ -- lua_gc refuses while it runs one.
++const backing = require("nupp.runtime.vm.backing")
++const regions = require("nupp.runtime.vm.regionpages")
+ const native = require("nupp.runtime.vm.intrinsics")
+ const heap = require("nupp.runtime.vm.heap")
+ const values = require("nupp.runtime.vm.values")
+@@ -296,6 +298,78 @@ export function collectgarbage(ctx: voidptr, opt: uint64, a: uint64, b: uint64):
+             if inside then
+                 return values.NIL
+             end
++            if a ~= values.NIL then
++                local command = guestvalues.intarg(ctx, a, 0, 2ULL)
++                if command >= 100 and command <= 103 then
++                    backing.scope(h, (command - 100) as uint64)
++                    return values.TAG_INTEGER
++                end
++                if command == 20 then
++                    return values.TAG_INTEGER | h.probepattern
++                end
++                if command == 99 and h.proberegionPool ~= 0ULL then
++                    local pool = native.pointer(h.proberegionPool) as regions.Pool*
++                    return values.TAG_INTEGER | pool.mapped
++                end
++                if command == 1 then
++                    return values.TAG_INTEGER | h.probeobjBytes
++                end
++                if command == 2 then
++                    return values.TAG_INTEGER | h.probeallWords
++                end
++                if command == 3 then
++                    return values.TAG_INTEGER | h.probelistedBytes
++                end
++                if command == 4 then
++                    return values.TAG_INTEGER | h.probetableWords
++                end
++                if command == 5 then
++                    return values.TAG_INTEGER | h.probebumpBytes
++                end
++                if command == 6 then
++                    return values.TAG_INTEGER | h.probereuseBytes
++                end
++                if command == 7 then
++                    return values.TAG_INTEGER | h.probeleased
++                end
++                if command == 8 then
++                    return values.TAG_INTEGER | h.probereturned
++                end
++                if command == 9 then
++                    return values.TAG_INTEGER | h.probeoccupied
++                end
++                if command == 10 then
++                    return values.TAG_INTEGER | h.probehighWater
++                end
++                if command == 11 then
++                    return values.TAG_INTEGER | h.probeopenRegions
++                end
++                if command == 12 then
++                    return values.TAG_INTEGER | h.probedroppedCount
++                end
++                if command == 13 then
++                    return values.TAG_INTEGER | h.probebytesOut
++                end
++                if command == 14 then
++                    return values.TAG_INTEGER | h.probehits
++                end
++                if command == 15 then
++                    return values.TAG_INTEGER | h.probeallocatedBlocks
++                end
++                if command == 16 then
++                    return values.TAG_INTEGER | h.stats.allocated
++                end
++                if command == 17 then
++                    return values.TAG_INTEGER | h.stats.cycles
++                end
++                if command == 18 then
++                    return values.TAG_INTEGER | h.liveBytes
++                end
++                if command == 19 then
++                    return values.TAG_INTEGER | h.liveCount
++                end
++                return values.TAG_INTEGER
++            end
+             local bytes = native.fromBits(ints.toFloatBits(h.liveBytes))
+             return guestvalues.floatvalue(native.bits(bytes / native.fromBits(ints.toFloatBits(KILOBYTE))))
+         elseif named(s, librarytexts.TEXT_STEP) then
+diff --git a/src/nupp/runtime/core/gueststrings.nupp b/src/nupp/runtime/core/gueststrings.nupp
+index 1f67ff7da..f9ba92eb3 100644
+--- a/src/nupp/runtime/core/gueststrings.nupp
++++ b/src/nupp/runtime/core/gueststrings.nupp
+@@ -438,9 +438,10 @@ local function gmatchstep(ctx: voidptr, stateValue: uint64, pack: uint64): uint6
+         )
+         local last = tables.get(state, values.TAG_INTEGER | librarylayouts.GMATCH_LAST)
+         local ms = ms0 as patterns.MatchState*
++        local scratch = native.stackBytes(2560)
+         local subject = strings.bytes(s)
+         local pattern = strings.bytes(p)
+-        if patterns.prepare(h, ms, subject, strings.length(s), pattern + strings.length(p)) ~= 0ULL then
++        if patterns.prepare(native.address(scratch), ms, subject, strings.length(s), pattern + strings.length(p)) ~= 0ULL then
+             patterns.release(ms)
+             error("not enough memory")
+         end
+@@ -895,7 +896,8 @@ export function search(
+             pattern = pattern + 1ULL
+         end
+         local ms = ms0 as patterns.MatchState*
+-        if patterns.prepare(h, ms, subject, strings.length(s), pEnd) ~= 0ULL then
++        local scratch = native.stackBytes(2560)
++        if patterns.prepare(native.address(scratch), ms, subject, strings.length(s), pEnd) ~= 0ULL then
+             patterns.release(ms)
+             error("not enough memory")
+         end
+@@ -1072,7 +1074,8 @@ export function gsub(ctx: voidptr, value: uint64, pv: uint64, replValue: uint64,
+             pattern = pattern + 1ULL
+         end
+         local ms = ms0 as patterns.MatchState*
+-        if patterns.prepare(h, ms, subject, strings.length(s), pEnd) ~= 0ULL then
++        local scratch = native.stackBytes(2560)
++        if patterns.prepare(native.address(scratch), ms, subject, strings.length(s), pEnd) ~= 0ULL then
+             patterns.release(ms)
+             error("not enough memory")
+         end
+@@ -1222,7 +1225,8 @@ export function gsubStep(ctx: voidptr, value: uint64): uint64
+                 pattern = pattern + 1ULL
+             end
+             local ms = ms0 as patterns.MatchState*
+-            if patterns.prepare(h, ms, subject, strings.length(s), pEnd) ~= 0ULL then
++        local scratch = native.stackBytes(2560)
++            if patterns.prepare(native.address(scratch), ms, subject, strings.length(s), pEnd) ~= 0ULL then
+                 patterns.release(ms)
+                 error("not enough memory")
+             end
+diff --git a/src/nupp/runtime/vm/backing.nupp b/src/nupp/runtime/vm/backing.nupp
+index 432f3d815..2153e3dfc 100644
+--- a/src/nupp/runtime/vm/backing.nupp
++++ b/src/nupp/runtime/vm/backing.nupp
+@@ -16,11 +16,199 @@ export function wordBackingMaximum(): uint64
+     return (0x7fffffffffffffffULL - wordBackingPrefix()) // 8ULL
+ end
+ 
++
++const regions = require("nupp.runtime.vm.regionpages")
++
++-- Raw memory lives under the existing table descriptor. The normal table
++-- visitor is still responsible for tracing its live elements.
++local struct Lease
++    home: uint64
++    region: uint64
++    refs: uint64
++    bins: uint64
++end
++
++local function relinquish(c: Lease*): nil
++    @unsafe do
++        local h = native.pointer(c.home) as heap.Heap*
++        h.probereturned = h.probereturned + 1ULL
++        if c.refs == 0ULL then
++            error("extra release")
++        end
++        c.refs = c.refs - 1ULL
++        if c.refs == 0ULL then
++            local r = native.pointer(c.region) as regions.Region*
++            h.probeoccupied = h.probeoccupied - r.held
++            h.probeopenRegions = h.probeopenRegions - 1ULL
++            h.probedroppedCount = h.probedroppedCount + 1ULL
++            regions.drop(c.region)
++        end
++    end
++end
++
++export function scope(h: heap.Heap*, mode: uint64): uint64
++    @unsafe do
++        if mode == 0ULL then
++            if h.probecontrol ~= 0ULL then
++                local c = native.pointer(h.probecontrol) as Lease*
++                h.probecontrol = 0ULL
++                if c.bins == 0ULL then
++                    relinquish(c)
++                end
++            end
++            return 0ULL
++        end
++        if h.probecontrol ~= 0ULL then
++            error("nested scope")
++        end
++        if h.proberegionPool == 0ULL then
++            h.proberegionPool = regions.open()
++        end
++        if h.proberegionPool == 0ULL then
++            error("pool")
++        end
++        local region = regions.create(h.proberegionPool, 0ULL, 0ULL)
++        if region == 0ULL then
++            error("region")
++        end
++        local address = regions.allocate(region, native.sizeOf<Lease>(), 16ULL, false)
++        if address == 0ULL then
++            error("control")
++        end
++        local c = native.pointer(address) as Lease*
++        c.home = native.address(h as voidptr)
++        c.region = region
++        c.refs = 1ULL
++        c.bins = 0ULL
++        h.probescratchOnly = native.chooseWord(mode == 3ULL, 1ULL, 0ULL)
++        if mode >= 2ULL then
++            c.bins = regions.allocate(region, 8192ULL, 16ULL, false)
++            if c.bins == 0ULL then
++                error("bins")
++            end
++            local i: uint64 = 0ULL
++            while i < 8192ULL do
++                native.store64(native.pointer(c.bins), native.index(i), 0ULL)
++                i = i + 8ULL
++            end
++        else
++            h.probeleased = h.probeleased + 1ULL
++        end
++        h.probecontrol = address
++        h.probeopenRegions = h.probeopenRegions + 1ULL
++        h.probeoccupied = h.probeoccupied + regions.BLOCK_BYTES
++        if h.probeoccupied > h.probehighWater then
++            h.probehighWater = h.probeoccupied
++        end
++
++        return address
++    end
++end
++
++local function bucket(bytes: uint64): int64
++    return native.index(((bytes >> 3ULL) ~ (bytes >> 11ULL)) & 1023ULL) * 8
++end
++
++-- One descriptor per size is enough. Even a bucket with millions of
++-- returned arrays skips the entire free list of every other size.
++local function binFor(c: Lease*, h: heap.Heap*, bytes: uint64): uint64
++    @unsafe do
++        local slot = c.bins + (bucket(bytes) as uint64)
++        local first = native.load64(native.pointer(slot), 0)
++        local entry = first
++        while entry ~= 0ULL do
++            if native.load64(native.pointer(entry), 8) == bytes then
++                return entry + 16ULL
++            end
++            entry = native.load64(native.pointer(entry), 0)
++        end
++        local r = native.pointer(c.region) as regions.Region*
++        local before = r.held
++        entry = regions.allocate(c.region, 24ULL, 16ULL, false)
++        if entry == 0ULL then
++            error("size bin OOM")
++        end
++        h.probeoccupied = h.probeoccupied + r.held - before
++        if h.probeoccupied > h.probehighWater then
++            h.probehighWater = h.probeoccupied
++        end
++        native.store64(native.pointer(entry), 0, first)
++        native.store64(native.pointer(entry), 8, bytes)
++        native.store64(native.pointer(entry), 16, 0ULL)
++        native.store64(native.pointer(slot), 0, entry)
++        return entry + 16ULL
++    end
++end
++
++export function lend(h: heap.Heap*, bytes: uint64): uint64
++    @unsafe do
++        local c = native.pointer(h.probecontrol) as Lease*
++        local raw: uint64 = 0ULL
++        if c.bins ~= 0ULL then
++            local link = binFor(c, h, bytes)
++            local head = native.load64(native.pointer(link), 0)
++            if head ~= 0ULL then
++                raw = head
++                native.store64(native.pointer(link), 0, native.load64(native.pointer(head), 0))
++                h.probereuseBytes = h.probereuseBytes + bytes
++                h.probehits = h.probehits + 1ULL
++            end
++        else
++            c.refs = c.refs + 1ULL
++            h.probeleased = h.probeleased + 1ULL
++        end
++        if raw == 0ULL then
++            local r = native.pointer(c.region) as regions.Region*
++            local before = r.held
++            raw = regions.allocate(c.region, bytes + 16ULL, 16ULL, false)
++            if raw == 0ULL then
++                error("region OOM")
++            end
++            h.probeallocatedBlocks = h.probeallocatedBlocks + 1ULL
++            h.probebumpBytes = h.probebumpBytes + bytes
++            h.probeoccupied = h.probeoccupied + r.held - before
++            if h.probeoccupied > h.probehighWater then
++                h.probehighWater = h.probeoccupied
++            end
++        end
++        h.probebytesOut = h.probebytesOut + bytes
++        native.store64(native.pointer(raw), 0, h.probecontrol | 2ULL)
++        native.store64(native.pointer(raw), 8, bytes)
++        return raw + 16ULL
++    end
++end
++
++export function returned(base: uint64): boolean
++    @unsafe do
++        local raw = base - 16ULL
++        local mark = native.load64(native.pointer(raw), 0)
++        if mark & 3ULL ~= 2ULL then
++            return false
++        end
++        local c = native.pointer(mark - 2ULL) as Lease*
++        local h = native.pointer(c.home) as heap.Heap*
++        local bytes = native.load64(native.pointer(raw), 8)
++        h.probebytesOut = h.probebytesOut - bytes
++        if c.bins == 0ULL then
++            relinquish(c)
++        else
++            local link = binFor(c, h, bytes)
++            native.store64(native.pointer(raw), 0, native.load64(native.pointer(link), 0))
++            native.store64(native.pointer(link), 0, raw)
++        end
++        return true
++    end
++end
++
++
+ export function wordBackingRelease(base: uint64): nil
+     if base ~= 0ULL and framedbacking.holds(base) then
+         framedbacking.release(base)
+         return
+     end
++    if base ~= 0ULL and returned(base) then
++        return
++    end
+     arena.releaseWordBacking(base)
+ end
+ 
+@@ -32,6 +220,7 @@ export function wordBackingTake(owner: heap.Heap*, capacity: uint64): uint64
+         return framedbacking.take(native.address(owner as voidptr), capacity)
+     end
+     @unsafe do
++        owner.probeallWords = owner.probeallWords + capacity * 8ULL
+         local bytes = capacity * 8ULL + wordBackingPrefix()
+         if capacity <= heap.POOLED_WORDS then
+             -- An even class's room is a power of two, an odd one's half as
+@@ -69,3 +258,27 @@ export function wordBackingTake(owner: heap.Heap*, capacity: uint64): uint64
+         return native.address(raw as voidptr) + wordBackingPrefix()
+     end
+ end
++
++export function tableTake(h: heap.Heap*, capacity: uint64): uint64
++    @unsafe do
++        if not framedbacking.framed(native.address(h as voidptr)) then
++            h.probetableWords = h.probetableWords + capacity * 8ULL
++            if h.probecontrol ~= 0ULL and h.probescratchOnly == 0ULL then
++                h.probeallWords = h.probeallWords + capacity * 8ULL
++                return lend(h, capacity * 8ULL)
++            end
++        end
++    end
++    return wordBackingTake(h, capacity)
++end
++
++export function scratch(h: heap.Heap*, words: uint64): uint64
++    @unsafe do
++        h.probepattern = h.probepattern + words * 8ULL
++        if h.probecontrol ~= 0ULL then
++            h.probeallWords = h.probeallWords + words * 8ULL
++            return lend(h, words * 8ULL)
++        end
++    end
++    return wordBackingTake(h, words)
++end
+diff --git a/src/nupp/runtime/vm/heap.nupp b/src/nupp/runtime/vm/heap.nupp
+index a86a76d23..e46f41adb 100644
+--- a/src/nupp/runtime/vm/heap.nupp
++++ b/src/nupp/runtime/vm/heap.nupp
+@@ -724,6 +724,25 @@ export struct Heap
+     stateCursor: uint64
+ 
+     stateLimit: uint64
++    probescratchOnly: uint64
++    probepattern: uint64
++    probeobjBytes: uint64
++    probeallWords: uint64
++    probelistedBytes: uint64
++    probetableWords: uint64
++    probebumpBytes: uint64
++    probereuseBytes: uint64
++    probeleased: uint64
++    probereturned: uint64
++    probeoccupied: uint64
++    probehighWater: uint64
++    probeopenRegions: uint64
++    probedroppedCount: uint64
++    probebytesOut: uint64
++    probehits: uint64
++    probeallocatedBlocks: uint64
++    probecontrol: uint64
++    proberegionPool: uint64
+ end
+ 
+ -- ---- words over mappings ---------------------------------------------------
+@@ -1140,6 +1159,7 @@ export function destroy(h: Heap*): nil
+         wordsRelease(h.pending)
+         wordset.clear(h.largeSet)
+         wordset.clear(h.seen)
++        regionpages.close(h.proberegionPool)
+     end
+ end
+ 
+@@ -1605,6 +1625,7 @@ export function allocRaw(h: Heap*, kind: uint64, inlineBytes: uint64): Header*
+         o.auxPtr = header + HEADER_BYTES
+         o.auxLen = 0
+         h.liveCount = h.liveCount + 1
++        h.probeobjBytes = h.probeobjBytes + size
+         h.liveBytes = h.liveBytes + size
+         h.debt = h.debt + size
+         h.stats.allocated = h.stats.allocated + 1
+diff --git a/src/nupp/runtime/vm/objecttable.nupp b/src/nupp/runtime/vm/objecttable.nupp
+index 6d0bd8db1..04f078fbc 100644
+--- a/src/nupp/runtime/vm/objecttable.nupp
++++ b/src/nupp/runtime/vm/objecttable.nupp
+@@ -521,7 +521,7 @@ end
+ 
+ local function tableOwnedTake(owner: uint64, capacity: uint64): uint64
+     local h = native.pointer(owner) as heap.Heap*
+-    local base = backing.wordBackingTake(h, capacity * 3ULL)
++    local base = backing.tableTake(h, capacity * 3ULL)
+     if base == 0ULL then
+         return 0ULL
+     end
+@@ -693,7 +693,7 @@ end
+ -- The pool lives in its arena. Borrow the arena itself for allocation,
+ -- before returning the address the owning heap will cache.
+ local function allocateListedPool(borrows a: arena.Arena*, entries: uint64): uint64
+-    local pool = arena.pool(a, entries * 16ULL)
++    local pool = arena.pool(a, entries * 16ULL + 16ULL)
+     if pool == nil then
+         return 0ULL
+     end
+@@ -734,11 +734,15 @@ local function listedGive(owner: uint64, entries: uint64, base: uint64): nil
+         framedbacking.release(base)
+         return
+     end
++    if backing.returned(base) then
++        heap.accountResize(native.pointer(owner) as heap.Heap*, entries * 16ULL, 0ULL)
++        return
++    end
+     local pool = listedPool(owner, entries)
+     if pool ~= 0ULL then
+         @unsafe do
+             local currentPool = native.pointer(pool) as arena.Pool*
+-            arena.give(currentPool, native.pointer(base))
++            arena.give(currentPool, native.pointer(base - 16ULL))
+             heap.accountResize(native.pointer(owner) as heap.Heap*, entries * 16ULL, 0ULL)
+         end
+     end
+@@ -750,6 +754,14 @@ local function listedRaw(owner: uint64, entries: uint64): uint64
+     if framedbacking.framed(owner) then
+         return framedbacking.take(owner, entries * 2ULL)
+     end
++    @unsafe do
++        local h = native.pointer(owner) as heap.Heap*
++        h.probelistedBytes = h.probelistedBytes + entries * 16ULL
++        if h.probecontrol ~= 0ULL and h.probescratchOnly == 0ULL then
++            heap.accountResize(h, 0ULL, entries * 16ULL)
++            return backing.lend(h, entries * 16ULL)
++        end
++    end
+     local pool = listedPool(owner, entries)
+     if pool == 0ULL then
+         return 0ULL
+@@ -762,7 +774,8 @@ local function listedRaw(owner: uint64, entries: uint64): uint64
+         end
+         heap.accountResize(native.pointer(owner) as heap.Heap*, 0ULL, entries * 16ULL)
+ 
+-        return native.address(raw as voidptr)
++        native.store64(raw, 0, 0ULL)
++        return native.address(raw as voidptr) + 16ULL
+     end
+ end
+ 
+diff --git a/src/nupp/runtime/vm/valuearray.nupp b/src/nupp/runtime/vm/valuearray.nupp
+index 839a020cc..e85ada74c 100644
+--- a/src/nupp/runtime/vm/valuearray.nupp
++++ b/src/nupp/runtime/vm/valuearray.nupp
+@@ -28,7 +28,7 @@ local function arrayReserveTo(a: heap.ValueArray*, wanted: uint64, exact: boolea
+             end
+         end
+         local owner = native.pointer(a.owner) as heap.Heap*
+-        local fresh = backing.wordBackingTake(owner, capacity)
++        local fresh = backing.tableTake(owner, capacity)
+         if fresh == 0ULL then
+             return 2ULL
+         end
