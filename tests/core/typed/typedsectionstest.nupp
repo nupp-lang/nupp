@@ -99,6 +99,26 @@ function M.functionsShareOneTypeTable(): nil
     test.eq(words[pool + 4], 0, "the counter, by the same id")
 end
 
+-- A function's claims are its pool's last entry, the offset of how many bytes they take
+-- and then those, in whole words.
+function M.claimsFollowTheirFunctionsPool(): nil
+    local fn = typedFunction({COUNTER}, 2, 0, 0)
+    fn.typed.claims = "\1\2\3\4\5\6\7\8\9"
+    local block = sections.block({fn})
+    local words = block.words
+    local row = 3 + 3
+    test.eq(words[row + 2], 2, "a type and the claims")
+    local pool = words[row + 1] // WORD
+    test.eq(words[pool + 3], 7, "claims")
+    local at = words[pool + 4] // WORD
+    test.eq(at, pool + 4, "right after the pool")
+    test.eq(words[at + 1], 9, "their bytes")
+    test.eq(words[at + 2], 0x0807060504030201)
+    test.eq(words[at + 3], 9)
+    test.eq(words[row + 3], (at + 3) * WORD, "the layout after them")
+    test.eq(table.concat(block.offsets, " "), (row + 1) .. " " .. (pool + 4) .. " " .. (row + 3))
+end
+
 function M.aTypeRowNamesItsModuleDigestAndSymbol(): nil
     local block = sections.block({typedFunction({COUNTER, LABEL}, 1, 0, 0)})
     test.eq(block.words[4], 6, "a record")

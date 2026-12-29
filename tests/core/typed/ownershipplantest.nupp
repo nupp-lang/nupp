@@ -1,0 +1,696 @@
+--[[
+The check of which slots hold a claim (nupp.core.bytecode.ownership): a plan that passes
+for each rule, the same plan with one change that breaks it, and random plans run on
+counted objects, where one that passes must never read, free or keep a wrong one.
+]]
+local test = require("assert")
+local loader: any = require
+local ownership: any = loader("nupp.core.bytecode.ownership")
+
+local M = {}
+
+local type Effect = {
+    kind: string,
+    slot: integer,
+    from: integer
+}
+local type Step = {
+    effects: {Effect},
+    frees: string,
+    next: {integer},
+    drops: {integer}?,
+    lands: integer,
+    lends: {[integer]: integer}
+}
+local type Plan = {
+    slots: integer,
+    entries: {{
+        at: integer,
+        taken: {boolean}
+    }},
+    steps: {Step}
+}
+
+-- An instruction with `effects`, each a kind, a slot and a slot it comes from. It goes
+-- on to the next one unless `more` says otherwise.
+local function step(effects: {{any}}, more: {[string]: any}?): Step
+    local listed: {Effect} = {}
+    for at, effect in ipairs(effects) do
+        listed[at] = {kind = effect[1], slot = effect[2], from = effect[3] or 0}
+    end
+    local given: {[string]: any} = more or {}
+
+    return {
+        effects = listed,
+        frees = given.frees or "nothing",
+        next = given.next or {},
+        drops = given.drops,
+        lands = given.lands or 0,
+        lends = given.lends or {}
+    }
+end
+
+-- What is wrong with these steps, whose last returns, or nil.
+local function wrong(steps: {Step}, taken: {boolean}?): string?
+    for at, each in ipairs(steps) do
+        if #each.next == 0 and at < #steps then
+            each.next = {at + 1}
+        end
+    end
+
+    return (ownership.check({slots = 6, entries = {{at = 1, taken = taken or {}}}, steps = steps}))
+end
+
+local function passes(name: string, steps: {Step}, taken: {boolean}?): nil
+    test.eq(wrong(steps, taken), nil, name)
+end
+
+local function fails(name: string, needle: string, steps: {Step}, taken: {boolean}?): nil
+    local problem = wrong(steps, taken)
+    test(problem ~= nil and problem:find(needle, 1, true) ~= nil, name .. ": " .. tostring(problem))
+end
+
+local function make(slot: integer): Step
+    return step({{"owned", slot}})
+end
+
+local function drop(slot: integer): Step
+    return step({{"takes", slot}})
+end
+
+local function read(slot: integer): Step
+    return step({{"reads", slot}})
+end
+
+local function leave(): Step
+    return step({})
+end
+
+function M.aClaimEndsOnce(): nil
+    passes("dropped", {make(1), read(1), drop(1), leave()})
+    fails("kept", "a claim left", {make(1), read(1), leave()})
+    fails("dropped twice", "doesn't have", {make(1), drop(1), drop(1), leave()})
+    fails("read after", "may be freed", {make(1), drop(1), read(1), leave()})
+    fails("overwritten", "overwrites", {make(1), make(1), drop(1), leave()})
+    passes("moved", {make(1), step({{"moved", 2, 1}}), drop(2), leave()})
+    fails("moved, then dropped", "doesn't have", {make(1), step({{"moved", 2, 1}}), drop(1), leave()})
+    fails("moved, then read", "may be freed", {make(1), step({{"moved", 2, 1}}), read(1), drop(2), leave()})
+end
+
+function M.aBorrowEndsWithItsRoot(): nil
+    local copy = {{"copied", 2, 1}}
+    passes("before", {make(1), step(copy), read(2), drop(1), leave()})
+    fails("after", "may be freed", {make(1), step(copy), drop(1), read(2), leave()})
+    fails("dropped", "doesn't have", {make(1), step(copy), drop(2), drop(1), leave()})
+    passes("follows a move", {make(1), step(copy), step({{"moved", 3, 1}}), read(2), drop(3), leave()})
+    fails("through another", "may be freed", {make(1), step(copy), step({{"part", 3, 2}}), drop(1), read(3), leave()})
+    passes("a parameter's", {step({{"copied", 2, 1}}), read(2), leave()}, {false})
+    fails("a parameter dropped", "doesn't have", {drop(1), leave()}, {false})
+    passes("a parameter taken", {drop(1), leave()}, {true})
+end
+
+-- `b = r.f; r.f = x; use(b)` frees what `b` holds.
+function M.aLoanEndsAtAReplacement(): nil
+    local function replaced(kind: string, frees: string): {Step}
+        return {
+            make(1),
+            step({
+                {kind, 2, 1}
+            }),
+            make(3),
+            step({{"keeps", 1}, {"takes", 3}}, {
+                frees = frees
+            }),
+            read(2),
+            drop(1),
+            leave()
+        }
+    end
+
+    passes("a field that never changes", replaced("part", "field"))
+    fails("a field that may", "may be freed", replaced("loan", "field"))
+    passes("nothing replaced", replaced("loan", "nothing"))
+    passes("stores into what is on loan", {
+        make(1),
+        step({
+            {"loan", 2, 1}
+        }),
+        step({{"keeps", 2}}, {
+            frees = "field"
+        }),
+        step({{"keeps", 2}}, {frees = "field"}),
+        drop(1),
+        leave()
+    })
+end
+
+-- In `f(r.x)`, `f` can replace `r.x` and free its own argument.
+function M.aCallThatFreesTakesNoLoan(): nil
+    local function called(first: string, frees: string): {Step}
+        return {make(1), step({{first, 2, 1}}), step({{"reads", 2}, {"plain", 3}}, {frees = frees}), drop(1), leave()}
+    end
+
+    passes("a borrow", called("copied", "anything"))
+    passes("a call that frees nothing", called("loan", "nothing"))
+    fails("a loan", "the call may free", called("loan", "anything"))
+
+    -- In `f(r, move r)`, `f` can drop the second and then read the first.
+    local function both(first: string, from: integer): {Step}
+        return {
+            make(1),
+            make(3),
+            step({
+                {first, 2, from}
+            }),
+            step({{"reads", 2}, {"takes", 1}}, {
+                frees = "anything"
+            }),
+            drop(3),
+            leave()
+        }
+    end
+
+    passes("another argument taken", both("copied", 3))
+    fails("a borrow of an argument taken", "also gives up", both("copied", 1))
+    passes("a loan claimed first", {
+        make(1),
+        step({
+            {"loan", 2, 1}
+        }),
+        step({
+            {"reads", 2},
+            {"owned", 4}
+        }),
+        step({{"reads", 4}}, {frees = "anything"}),
+        drop(4),
+        drop(1),
+        leave()
+    })
+end
+
+function M.pathsMeetWithTheSameClaims(): nil
+    local function arms(left: Step, right: Step, after: {Step}): {Step}
+        local steps = {make(1), step({}, {next = {3, 4}}), left, right}
+        left.next = {5}
+        for _, each in ipairs(after) do
+            steps[#steps + 1] = each
+        end
+
+        return steps
+    end
+
+    passes("both", arms(drop(1), drop(1), {leave()}))
+    fails("one", "other claims", arms(drop(1), read(1), {drop(1), leave()}))
+    passes("nil or a claim", arms(step({{"plain", 2}}), make(2), {drop(2), drop(1), leave()}))
+    fails("borrows of different roots", "may be freed", {
+        make(1),
+        make(2),
+        step({}, {
+            next = {4, 5}
+        }),
+        step({{"copied", 3, 1}}, {next = {6}}),
+        step({{"copied", 3, 2}}),
+        read(3),
+        drop(1),
+        drop(2),
+        leave()
+    })
+    fails("a loop that drops each pass", "other claims", {
+        make(1),
+        read(1),
+        step({{"takes", 1}}, {
+            next = {2, 4}
+        }),
+        leave()
+    })
+end
+
+function M.aFailureDropsWhatIsLeft(): nil
+    -- The argument in slot 2 is the callee's as the call starts, so its failure drops
+    -- it.
+    local function calls(drops: {integer}): {Step}
+        return {
+            make(1),
+            make(2),
+            step({{"reads", 1}, {"takes", 2}, {"owned", 3}}, {
+                frees = "anything",
+                drops = drops
+            }),
+            drop(3),
+            drop(1),
+            leave()
+        }
+    end
+
+    passes("the caller's", calls({1}))
+    fails("a taken argument too", "drops other claims", calls({1, 2}))
+    fails("none", "drops other claims", calls({}))
+    fails("one twice", "drops other claims", calls({1, 1}))
+    fails("a result", "drops other claims", calls({1, 3}))
+    local landing = {
+        make(1),
+        step({
+            {"copied", 2, 1}
+        }),
+        step({}, {
+            frees = "anything",
+            drops = {1},
+            lands = 6
+        }),
+        drop(1),
+        leave(),
+        leave()
+    }
+    passes("goes on after", landing)
+    landing[6] = step({{"reads", 2}})
+    landing[7] = leave()
+    fails("and reads what it dropped", "may be freed", landing)
+end
+
+function M.aReturnLendsOnlyAParameter(): nil
+    local function lends(first: Step, slot: integer): {Step}
+        return {first, step({{"reads", slot}}, {lends = {[slot] = 1}})}
+    end
+
+    passes("the parameter", lends(leave(), 1), {false})
+    passes("a part of it", lends(step({{"part", 3, 1}}), 3), {false})
+    fails("a loan from it", "something else", lends(step({{"loan", 3, 1}}), 3), {false})
+    fails("another's", "something else", lends(step({{"copied", 3, 2}}), 3), {false, false})
+    fails("its own", "something else", lends(make(3), 3), {false})
+end
+
+-- After its cleanup a value is only dropped, whichever way that ends.
+function M.aCleanedUpValueIsOnlyDropped(): nil
+    local function clean(): Step
+        return step({{"spends", 1}}, {frees = "anything", drops = {1}})
+    end
+
+    local function over(): Step
+        return step({{"drops", 1}})
+    end
+
+    passes("dropped", {make(1), clean(), over(), leave()})
+    fails("read", "after its cleanup", {make(1), clean(), read(1), over(), leave()})
+    fails("cleaned up twice", "after its cleanup", {make(1), clean(), step({{"spends", 1}}), over(), leave()})
+    fails("given away", "doesn't have", {make(1), clean(), drop(1), leave()})
+    fails("kept", "a claim left", {make(1), clean(), leave()})
+    fails("a borrow read", "may be freed", {make(1), step({{"copied", 2, 1}}), clean(), read(2), over(), leave()})
+    fails("on one path", "after its cleanup", {
+        make(1),
+        step({}, {
+            next = {3, 4}
+        }),
+        step({
+            {"spends", 1}
+        }),
+        read(1),
+        step({{"drops", 1}}),
+        leave()
+    })
+end
+
+-- What a closure holds lives as long as the call, unless it can be replaced.
+function M.theClosureKeepsWhatItHolds(): nil
+    passes("a capture read", {step({{"loan", 1, 0}}), read(1), leave()})
+    fails("a capture after a call", "may be freed", {
+        step({
+            {"loan", 1, 0}
+        }),
+        step({}, {
+            frees = "anything"
+        }),
+        read(1),
+        leave()
+    })
+    passes("one never replaced", {step({{"part", 1, 0}}), step({}, {frees = "anything"}), read(1), leave()})
+    fails("dropped", "doesn't have", {step({{"loan", 1, 0}}), drop(1), leave()})
+end
+
+-- Every opcode that touches a value slot or returns has a row, whose slots it names.
+function M.everyOpcodeHasItsRow(): nil
+    local rules: any = loader("nupp.core.bytecode.ownershiprules")
+    local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+    local described: {any} = {}
+    for _, ids in ipairs({bytecode.opcodeIds(), bytecode.typedIds()}) do
+        for name in pairs(ids as {[string]: integer}) do
+            described[#described + 1] = bytecode.describe(name)
+        end
+    end
+    local listed: {[string]: boolean} = {}
+    for _, opcode in ipairs(described) do
+        listed[opcode.name] = true
+        local found = rules.of(opcode.name, opcode.fields, opcode.flow)
+        if found ~= nil and found.how == "row" then
+            local modes: {[integer]: string} = {}
+            for _, field in ipairs(opcode.fields) do
+                if field.class == "v" then
+                    modes[field.offset] = field.mode
+                end
+            end
+            local named: {[integer]: boolean} = {[0] = true}
+            for _, effect in ipairs(found.effects) do
+                local gives = not ownership.consumes(effect)
+                test.eq(modes[effect.slot], gives and "def" or "use", opcode.name .. " " .. effect.kind)
+                test(effect.from == 0 or modes[effect.from] == "use", opcode.name .. " comes from a slot it reads")
+                named[effect.slot], named[effect.from] = true, true
+            end
+            for offset in pairs(modes) do
+                test(named[offset], opcode.name .. " says nothing of the slot in byte " .. offset)
+            end
+        end
+    end
+    for _, name in ipairs(rules.names()) do
+        test(listed[name], "a row for an opcode there isn't: " .. name)
+    end
+    test(not pcall(rules.of, "NEW.THING", {{class = "v"}}, "next"), "an opcode without a row is refused")
+end
+
+-- ---- Random plans ---------------------------------------------------------
+
+-- An object: how many claims there are to it, and the fields it has claims in, one that
+-- is never replaced and one that may be.
+local record Thing
+    count: integer
+    part: Thing?
+    field: Thing?
+end
+
+-- What one run of a plan has found wrong, and the objects it made.
+local record Run
+    slots: {[integer]: Thing}
+    things: {Thing}
+    problem: string?
+end
+
+local function blame(run: Run, problem: string): nil
+    run.problem = run.problem or problem
+end
+
+local function release(run: Run, thing: Thing?): nil
+    if thing == nil then
+        return
+    end
+    thing.count = thing.count - 1
+    if thing.count == 0 then
+        release(run, thing.part)
+        release(run, thing.field)
+    elseif thing.count < 0 then
+        blame(run, "frees twice")
+    end
+end
+
+local function created(run: Run, part: Thing?, field: Thing?): Thing
+    local thing = Thing(count = 1, part = part, field = field)
+    run.things[#run.things + 1] = thing
+
+    return thing
+end
+
+local function live(run: Run, slot: integer): Thing?
+    local thing = run.slots[slot]
+    if thing ~= nil and thing.count <= 0 then
+        blame(run, "reads a freed value")
+
+        return nil
+    end
+
+    return thing
+end
+
+-- Replaces what a random live object's field holds, as a callee may.
+local function disturb(run: Run): nil
+    for _, thing in ipairs(run.things) do
+        if thing.count > 0 and math.random(2) == 1 then
+            local old = thing.field
+            thing.field = nil
+            release(run, old)
+        end
+    end
+end
+
+-- Whether each live object has as many claims as live objects and `lent` hold.
+local function counts(run: Run, lent: {Thing}): boolean
+    local held: {[Thing]: integer} = {}
+
+    local function add(thing: Thing?): nil
+        if thing ~= nil then
+            held[thing] = (held[thing] or 0) + 1
+        end
+    end
+
+    for _, thing in ipairs(lent) do
+        add(thing)
+    end
+    for _, thing in ipairs(run.things) do
+        if thing.count > 0 then
+            add(thing.part)
+            add(thing.field)
+        end
+    end
+    for _, thing in ipairs(run.things) do
+        if thing.count > 0 and held[thing] ~= thing.count then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- Makes the changes instruction `each` does to `run`. One that `failed` gives nothing.
+local function perform(run: Run, each: Step, failed: boolean): nil
+    local effects = each.effects
+    local claims = #effects == 2 and effects[1].kind == "reads" and effects[2].kind == "owned"
+    local receiver: Thing? = nil
+    local value: Thing? = nil
+    for _, effect in ipairs(effects) do
+        if effect.kind == "reads" or effect.kind == "keeps" then
+            local thing = live(run, effect.slot)
+            if effect.kind == "keeps" then
+                receiver = thing
+            elseif claims then
+                value = thing
+            end
+        elseif effect.kind == "takes" then
+            local thing = live(run, effect.slot)
+            run.slots[effect.slot] = nil as any
+            if each.frees == "field" then
+                value = thing
+            else
+                release(run, thing)
+            end
+        end
+    end
+    if each.frees == "field" then
+        if receiver == nil then
+            release(run, value)
+        else
+            local old = receiver.field
+            receiver.field = value
+            release(run, old)
+        end
+    elseif each.frees == "anything" then
+        disturb(run)
+        for _, effect in ipairs(effects) do
+            if effect.kind == "reads" then
+                live(run, effect.slot)
+            end
+        end
+    end
+    if failed then
+        return
+    end
+    for _, effect in ipairs(effects) do
+        if effect.kind == "owned" then
+            if claims then
+                if value ~= nil then
+                    value.count = value.count + 1
+                end
+                run.slots[effect.slot] = value as any
+            else
+                run.slots[effect.slot] = created(run, created(run, nil, nil), created(run, nil, nil))
+            end
+        elseif effect.kind == "plain" then
+            run.slots[effect.slot] = nil as any
+        elseif effect.kind == "copied" or effect.kind == "moved" then
+            local thing = live(run, effect.from)
+            if effect.kind == "moved" then
+                run.slots[effect.from] = nil as any
+            end
+            run.slots[effect.slot] = thing as any
+        elseif effect.kind == "part" or effect.kind == "loan" then
+            local thing = live(run, effect.from)
+            local found: Thing? = nil
+            if thing ~= nil then
+                found = effect.kind == "part" and thing.part or thing.field
+            end
+            run.slots[effect.slot] = found as any
+        end
+    end
+end
+
+-- Runs `steps` once, taking random branches, and answers what went wrong.
+local function execute(steps: {Step}): string?
+    local run = Run(slots = {}, things = {}, problem = nil)
+    run.slots[1] = created(run, created(run, nil, nil), created(run, nil, nil))
+    run.slots[2] = created(run, created(run, nil, nil), created(run, nil, nil))
+    local lent: {Thing} = {run.slots[1] as Thing}
+    local at: integer = 1
+    for _ = 1, 60 do
+        local each = steps[at]
+        local failed = each.drops ~= nil and math.random(3) == 1
+        perform(run, each, failed)
+        if run.problem ~= nil then
+            return run.problem
+        end
+        if failed then
+            for _, slot in ipairs(each.drops as {integer}) do
+                release(run, run.slots[slot])
+                run.slots[slot] = nil as any
+            end
+            at = each.lands
+        elseif #each.next == 0 then
+            at = 0
+        else
+            at = each.next[math.random(#each.next)]
+        end
+        if at == 0 then
+            if run.problem == nil and not counts(run, lent) then
+                return "leaks"
+            end
+
+            return run.problem
+        end
+    end
+
+    return run.problem
+end
+
+const SLOTS = 5
+
+local function any(): integer
+    return math.random(SLOTS)
+end
+
+-- A random instruction at `at`, which may go back, or on past the next one.
+local function random(at: integer): Step
+    local what = math.random(12)
+    local made: Step
+    if what == 1 then
+        made = make(any())
+    elseif what <= 3 then
+        made = drop(any())
+    elseif what == 4 then
+        made = step({{"copied", any(), any()}})
+    elseif what == 5 then
+        made = step({{"moved", any(), any()}})
+    elseif what == 6 then
+        made = step({{"part", any(), any()}})
+    elseif what == 7 then
+        made = step({{"loan", any(), any()}})
+    elseif what == 8 then
+        made = step({{"reads", any()}, {"owned", any()}})
+    elseif what == 9 then
+        made = step({{"keeps", any()}, {"takes", any()}}, {frees = "field"})
+    elseif what == 10 then
+        made = step({{"reads", any()}, {"takes", any()}, {"owned", any()}}, {frees = "anything"})
+    elseif what == 11 then
+        made = step({{"plain", any()}})
+    else
+        made = step({}, {next = {at + 1, math.random(at + 3)}})
+    end
+    if #made.next == 0 then
+        made.next = {at + 1}
+    end
+
+    return made
+end
+
+-- `steps` as a plan that ends by dropping what is left. A jump past the end goes there.
+local function closed(steps: {Step}, left: {integer}): Plan
+    local last = #steps + 1
+    local made: {Step} = {}
+    for at, each in ipairs(steps) do
+        local next: {integer} = {}
+        for index, to in ipairs(each.next) do
+            next[index] = math.min(to, last)
+        end
+        made[
+            at
+        ] = {
+            effects = each.effects,
+            frees = each.frees,
+            next = next,
+            drops = each.drops,
+            lands = math.min(each.lands, last),
+            lends = {}
+        }
+    end
+    local effects: {{any}} = {}
+    for at, slot in ipairs(left) do
+        effects[at] = {"takes", slot}
+    end
+    made[last] = step(effects, {next = {}})
+
+    return {slots = SLOTS, entries = {{at = 1, taken = {false, true}}}, steps = made}
+end
+
+-- `steps` closed with the drops it needs, or nil when there is something else wrong.
+local function finished(steps: {Step}): Plan?
+    local plan = closed(steps, ownership.owned(closed(steps, {}), #steps + 1))
+
+    return ownership.check(plan) == nil and plan or nil
+end
+
+-- A random plan that passes, each instruction drawn until the plan so far does.
+local function drawn(size: integer): Plan
+    local steps: {Step} = {}
+    local plan = finished(steps) as Plan
+    for _ = 1, size * 6 do
+        local at = #steps + 1
+        local each = random(at)
+        if each.frees == "anything" then
+            local taken = each.effects[2].slot
+            local drops: {integer} = {}
+            for _, slot in ipairs(ownership.owned(plan, at)) do
+                if slot ~= taken then
+                    drops[#drops + 1] = slot
+                end
+            end
+            each.drops = drops
+            each.lands = math.random(2) == 1 and at + math.random(3) or 0
+        end
+        steps[at] = each
+        local tried = finished(steps)
+        if tried == nil then
+            steps[at] = nil as any
+        else
+            plan = tried
+            if at == size then
+                break
+            end
+        end
+    end
+
+    return plan
+end
+
+function M.plansThatPassKeepTheirCounts(): nil
+    math.randomseed(1229)
+    local seen: {[string]: integer} = {}
+    for _ = 1, 150 do
+        local plan = drawn(12)
+        for _, each in ipairs(plan.steps) do
+            for _, effect in ipairs(each.effects) do
+                seen[effect.kind] = (seen[effect.kind] or 0) + 1
+            end
+        end
+        for _ = 1, 8 do
+            test.eq(execute(plan.steps), nil, "a plan that passes goes wrong when run")
+        end
+    end
+    for _, kind in ipairs({"reads", "takes", "keeps", "plain", "owned", "copied", "moved", "part", "loan"}) do
+        test((seen[kind] or 0) >= 20, "too few plans have " .. kind .. ": " .. tostring(seen[kind]))
+    end
+end
+
+return M

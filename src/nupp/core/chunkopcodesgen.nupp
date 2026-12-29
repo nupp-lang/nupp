@@ -195,7 +195,8 @@ for _, name in ipairs({
     "UNBOX_F",
     "GETUPVAL_V",
     "NEWCLOSURE_FRAME",
-    "KV"
+    "KV",
+    "PANIC"
 }) do
     NAMED_TYPED["TYPED_" .. name] = true
 end

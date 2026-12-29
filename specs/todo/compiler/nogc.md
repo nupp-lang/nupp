@@ -446,3 +446,5 @@ graph TD
   - [ ] `ownership-image` Version the plan and verify loaded code
     - Door: one-way: serialized lifetime facts and destruction actions change the image interface.
     - Reject forged borrows, moves followed by reads, missing cleanup, stale call summaries and double drops. Run the pinned seed and round trip the new format. Keep the old decoder while any supported image needs it.
+    - A function's claims are the last entry of its typed pool, which an older runtime refuses. Until the lowering writes them, `load` admits a function without claims, but no typed call from it to one with them.
+    - Refuse images without claims before anything runs with the collector off: such a function frees nothing and may keep a value it only borrowed.

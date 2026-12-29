@@ -574,6 +574,9 @@ typedrecordstest              | keep        | -                     | the record
 typedsectionstest             | keep        | -                     | the typed tables of a program artifact: its one type-id table, each function's typed pool and its frame layout
 typedruntest                  | keep        | -                     | the typed interpreter: typed programs answer as untyped ones do, loops stop before their counter wraps, typed division by zero raises
 objectadmissiontest           | keep        | -                     | typed objects in a loaded chunk: a program for each object rule that keeps it, and one change that breaks it is refused
+ownershipplantest             | keep        | -                     | the check of which slots hold a claim: a plan that passes for each rule, one change that breaks it, and random plans run on counted objects
+ownershipclaimstest           | keep        | -                     | what a compiled function says about its claims: its words read back one way only, and its instructions held to them
+ownershiploadtest             | keep        | -                     | the claims a loaded chunk comes with: load refuses the code and claims the reference check does, on written and random functions
 typedtest                     | keep        | -                     | the parser: local annotations; type expressions
 typefactoriestest             | keep        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
 typeleveltest                 | keep        | -                     | the type system: integer literal identities preserve the whole signed domain; arithmetic requires a concrete float operand to infer float; keeps the process starts its helpers make

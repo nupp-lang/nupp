@@ -1,0 +1,372 @@
+--[[
+The claims a loaded chunk comes with (nupp.runtime.core.ownershipadmission): `load`
+refuses the code or the claims nupp.core.bytecode.ownershipplan's own check does, and
+admits the rest. None of the code is run. Each refused case is an accepted one with one
+change.
+]]
+local loader: any = require
+local test = require("assert")
+const conformance = require("tests.helpers.conformance")
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
+local coretarget: any = loader("nupp.compiler.vm.coretarget")
+local ownership: any = loader("nupp.core.bytecode.ownership")
+local plans: any = loader("nupp.core.bytecode.ownershipplan")
+
+local M = {}
+
+const INSTRUCTION = 16
+-- How many arguments the carrier's function takes.
+const ARGUMENTS = 1
+
+local type Run = {
+    pc: integer,
+    slots: {integer}
+}
+
+-- What an opcode's number describes.
+const DESCRIBED: {[integer]: any} = {}
+for _, ids in ipairs({bytecode.opcodeIds(), bytecode.typedIds()}) do
+    for name in pairs(ids as {[string]: integer}) do
+        local described = bytecode.describe(name)
+        DESCRIBED[described.id] = described
+    end
+end
+
+local function needsTypedRuntime(): nil
+    local snapshot = coretarget.capture()
+    for name, id in pairs(bytecode.typedIds()) do
+        if not coretarget.supports(snapshot, (name:gsub("%.", "_")), id) then
+            test.suite.skip("the runtime does not dispatch " .. name)
+        end
+    end
+end
+
+-- `ENTER` for two integer and two float slots, then `body`'s instructions.
+local function encoded(body: {{any}}): string
+    local out: {string} = {bytecode.encode({"ENTER", 2, 2, 0, 0, 0})}
+    for index, instruction in ipairs(body) do
+        out[index + 1] = bytecode.encode(instruction)
+    end
+
+    return table.concat(out)
+end
+
+-- The function of `code` with claims that say it drops `runs`, and its slots, which the
+-- carrier decides. Its caller lends it one argument, in slot 1. The rest of the carrier
+-- repeats the last instruction.
+local function functionOf(code: string, runs: {Run}, lands: boolean?, frees: boolean?): any
+    local shape = conformance.bodyShape(nil, "objects")
+    local filled = code .. code:sub(-INSTRUCTION):rep(shape.instructions - #code // INSTRUCTION)
+
+    return {
+        code = filled,
+        entry = 0,
+        parameters = ARGUMENTS,
+        lands = lands == true,
+        claims = {slots = shape.values, taken = {}, results = {}, frees = frees ~= false, runs = runs}
+    }
+end
+
+const CONTEXT: any = {
+    describe = function(id: integer): any
+        return DESCRIBED[id]
+    end,
+    callee = function(_: integer): any
+        return nil
+    end
+}
+
+-- Whether `load` admits `fn`, which must be what the check there answers of it.
+local function admits(name: string, code: string, fn: any): boolean
+    local wrong, at = plans.check(fn, CONTEXT)
+    local admitted = conformance.loads(code, plans.encode(fn.claims), fn.lands)
+    test.eq(admitted, wrong == nil, name .. ": " .. tostring(wrong) .. " at " .. tostring(at))
+
+    return admitted
+end
+
+local function accepted(name: string, body: {{any}}, runs: {Run}): nil
+    local code = encoded(body)
+    test(admits(name, code, functionOf(code, runs)), name .. " is refused")
+end
+
+local function refused(name: string, body: {{any}}, runs: {Run}): nil
+    local code = encoded(body)
+    test(conformance.loads(code), name .. " is refused without its claims too")
+    test(not admits(name, code, functionOf(code, runs)), name .. " is admitted")
+end
+
+-- A claim made in slot 2, borrowed by slot 3 and returned.
+function M.aClaimIsGivenUpOnce(): nil
+    needsTypedRuntime()
+    local made: {any} = {"BOX.I", 2, 0}
+    local plain: {any} = {"NOT.V", 4, 1}
+    accepted("returned", {made, {"NOT.V", 3, 2}, {"Ret", 2}}, {})
+    refused("left behind", {made, plain, {"Ret", 4}}, {})
+    refused("overwritten", {made, {"BOX.I", 2, 1}, {"Ret", 2}}, {{pc = 2, slots = {2}}, {pc = 3, slots = {}}})
+    accepted("moved", {made, {"SETIDX.V", 1, 1, 2}, plain, {"Ret", 4}}, {})
+    refused("used after it moved", {made, {"SETIDX.V", 1, 1, 2}, {"Ret", 2}}, {})
+end
+
+function M.aBorrowEndsWithItsOwner(): nil
+    needsTypedRuntime()
+    local made: {any} = {"BOX.I", 2, 0}
+    local borrowed: {any} = {"MOV.V", 3, 2}
+    accepted("read before", {made, borrowed, {"NOT.V", 4, 3}, {"SETIDX.V", 1, 1, 2}, {"Ret", 4}}, {})
+    refused("read after", {made, borrowed, {"SETIDX.V", 1, 1, 2}, {"NOT.V", 4, 3}, {"Ret", 4}}, {})
+    refused("returned as a claim", {made, borrowed, {"Ret", 3}}, {})
+    refused("an argument returned", {{"Ret", 1}}, {})
+end
+
+function M.aFailureDropsWhatItHolds(): nil
+    needsTypedRuntime()
+    local body: {{any}} = {{"BOX.I", 2, 0}, {"GETIDX.V", 3, 1, 1}, {"SETIDX.V", 1, 1, 3}, {"Ret", 2}}
+    local held: Run = {pc = 2, slots = {2}}
+    accepted("both", body, {held, {pc = 4, slots = {}}})
+    refused("a cleanup left out", body, {})
+    refused("one too many", body, {{pc = 2, slots = {2, 3}}, {pc = 4, slots = {}}})
+    refused("one it gives up", body, {held, {pc = 3, slots = {2, 3}}, {pc = 4, slots = {}}})
+end
+
+-- A string in frame storage has no claim to give up. One on the heap does.
+function M.aFramedStringIsDroppedByNothing(): nil
+    needsTypedRuntime()
+
+    local function body(call: string): {{any}}
+        return {{"Move", 5, 1}, {"Move", 6, 1}, {"LibCall", 3, corelibrary.id(call), 4, 2}, {"NOT.V", 4, 1}, {"Ret", 4}}
+    end
+
+    accepted("in the frame", body("STRING_JOIN_FRAME"), {})
+    accepted("in a region", body("STRING_JOIN_REGION"), {})
+    refused("on the heap", body("STRING_JOIN"), {})
+end
+
+-- Every bit of a function's claims changed is refused, or says the same of its code.
+function M.changedClaimsAreHeldToo(): nil
+    needsTypedRuntime()
+    local code = encoded({{"BOX.I", 2, 0}, {"GETIDX.V", 3, 1, 1}, {"SETIDX.V", 1, 1, 3}, {"Ret", 2}})
+    local fn = functionOf(code, {{pc = 2, slots = {2}}, {pc = 4, slots = {}}})
+    local bytes: string = plans.encode(fn.claims)
+    test(conformance.loads(code, bytes), "the claims as written")
+    test(not conformance.loads(code, ""), "no bytes")
+    test(not conformance.loads(code, bytes:sub(1, -2)), "a byte short")
+    test(not conformance.loads(code, bytes .. "\0"), "a byte over")
+    for at = 1, #bytes do
+        for bit = 0, 7 do
+            local changed = bytes:sub(1, at - 1) .. string.char(bytes:byte(at) ~ (1 << bit)) .. bytes:sub(at + 1)
+            local read = plans.decode(changed, #fn.code // INSTRUCTION)
+            local same = false
+            if read ~= nil and read.slots == fn.claims.slots and #read.taken == 0 and #read.results == 0 then
+                same = plans.check(
+                    {code = fn.code, entry = 0, parameters = ARGUMENTS, lands = false, claims = read},
+                    CONTEXT
+                ) == nil
+            end
+            test.eq(conformance.loads(code, changed), same, "byte " .. at .. ", bit " .. bit)
+        end
+    end
+end
+
+-- A typed caller without claims wouldn't drop a result its callee gives it a claim to.
+function M.onlyAFunctionWithClaimsCallsOneTyped(): nil
+    needsTypedRuntime()
+
+    local function loads(called: string): boolean
+        local source = "local function weigh(a: float64): float64\n    return a * 2.0 + 0.5\nend\n"
+            .. "local hidden: any = weigh\n"
+            .. "local function run(count: integer): float64\n    local scale: float64 = 1.5\n"
+            .. "    for _ = 1, count do\n        scale = "
+            .. called
+            .. "(scale)\n    end\n    return scale\nend\nreturn run\n"
+
+        return conformance.loadsClaimed(source, function(functions: {any}): nil
+            -- `weigh` is the shortest there is.
+            local weigh: any, target: any = functions[1], nil
+            for _, fn in ipairs(functions) do
+                if fn.instructionCount < weigh.instructionCount then
+                    weigh = fn
+                end
+                for _, instruction in ipairs(fn.instructions as {any}) do
+                    if instruction[1] == "CALLT" then
+                        target = instruction[6]
+                    end
+                end
+            end
+            test.eq(target, called == "weigh" and weigh.owner or nil, "what " .. called .. " calls typed")
+            weigh.typed.claims = plans.encode({
+                slots = weigh.valueCount,
+                taken = {},
+                results = {},
+                frees = true,
+                runs = {}
+            })
+        end)
+    end
+
+    test(loads("hidden"), "called as anything")
+    test(not loads("weigh"), "called typed")
+end
+
+-- ---- Random code ----------------------------------------------------------
+
+const NAMES: {
+    string
+} = {
+    "BOX.I",
+    "KV",
+    "MOV.V",
+    "NOT.V",
+    "UNBOX.I",
+    "GETIDX.V",
+    "SETIDX.V",
+    "EQ.V",
+    "JT.V",
+    "JMP",
+    "PANIC",
+    "YIELD.V",
+    "SETKEY.V",
+    "GETKEY.V",
+    "Len",
+    "Add",
+    "Ret",
+    "LISTLEN",
+    "LISTGET.V",
+    "LISTSET.V"
+}
+const PROGRAMS = 60
+const GROWN = 12
+const SLOTS = 7
+const SEED = 20261229
+
+local state: integer = SEED
+
+local function draw(count: integer): integer
+    state = (state * 1103515245 + 12345) & 0x7fffffff
+
+    return (state >> 8) % count
+end
+
+-- One instruction of random slots, whose jumps stay near `at`.
+local function drawn(at: integer): string
+    local name = NAMES[draw(#NAMES) + 1] as string
+    local instruction: {any} = {name}
+    for index, field in ipairs(bytecode.describe(name).fields) do
+        local value = draw(2)
+        if field.class == "v" then
+            value = draw(SLOTS)
+        elseif field.class == "j" then
+            value = draw(4)
+            if name == "JMP" and draw(3) == 0 then
+                value = -draw(at + 1) - 1
+            end
+        elseif field.class == "k" or field.offset > 3 then
+            value = 0
+        end
+        instruction[index + 1] = value
+    end
+
+    return bytecode.encode(instruction)
+end
+
+-- Writes in the claims of `fn` what each instruction that may fail would drop, as far
+-- as the check follows it.
+local function settle(fn: any): nil
+    fn.claims.runs = {}
+    local made = plans.plan(fn, CONTEXT)
+    if made == nil then
+        return
+    end
+    local last = ""
+    for pc = 0, #fn.code // INSTRUCTION - 1 do
+        local step = made.steps[pc + 1]
+        local left: {integer} = {}
+        for _, slot in ipairs(ownership.owned(made, pc + 1) as {integer}) do
+            local keeps = true
+            for _, effect in ipairs(step.effects as {any}) do
+                if (effect.kind == "takes" or effect.kind == "drops") and effect.slot == slot then
+                    keeps = false
+                end
+            end
+            if keeps then
+                left[#left + 1] = slot - 1
+            end
+        end
+        local text = table.concat(left, ",")
+        if step.drops ~= nil and text ~= last then
+            fn.claims.runs[#fn.claims.runs + 1] = {pc = pc, slots = left}
+            last = text
+        end
+    end
+end
+
+-- Whether a path from the start of `fn` comes to instruction `at`.
+local function reaches(fn: any, at: integer): boolean
+    local size = #fn.code // INSTRUCTION
+    local seen: {[integer]: boolean}, waiting: {integer} = {}, {0}
+    while #waiting > 0 do
+        local pc = table.remove(waiting) as integer
+        if pc == at then
+            return true
+        elseif pc >= 0 and pc < size and not seen[pc] then
+            seen[pc] = true
+            local start = pc * INSTRUCTION
+            local flow = DESCRIBED[fn.code:byte(start + 1)].flow
+            if flow == "next" or flow == "branch" then
+                waiting[#waiting + 1] = pc + 1
+            end
+            if flow == "jump" or flow == "branch" then
+                local target: integer = 0
+                for index = 8, 5, -1 do
+                    target = (target << 8) | (fn.code:byte(start + index) as integer)
+                end
+                waiting[#waiting + 1] = pc + 1 + (target >= 0x80000000 and target - 0x100000000 or target)
+            end
+        end
+    end
+
+    return false
+end
+
+-- Grows programs an instruction at a time, keeping those both checks admit, and changes
+-- what each says it drops. An instruction no load would admit without claims is left
+-- out.
+function M.randomCodeIsJudgedAlike(): nil
+    needsTypedRuntime()
+    local enter: string = bytecode.encode({"ENTER", 2, 2, 0, 0, 0})
+    -- The last slot no metamethod's call is staged in.
+    local ending: string = bytecode.encode({"PANIC", conformance.bodyShape(nil, "objects").values - 5})
+    local admitted: integer, turned: integer = 0, 0
+    for program = 1, PROGRAMS do
+        local parts: {string} = {enter}
+        local lands = draw(3) == 0
+        for turn = 1, GROWN do
+            local tried = table.concat(parts) .. drawn(#parts)
+            local code = tried .. ending
+            if conformance.loads(code, nil, lands) then
+                local name = "program " .. program .. ", instruction " .. turn
+                local fn = functionOf(code, {}, lands, draw(5) ~= 0)
+                settle(fn)
+                -- What can't be reached is read by that check and not by the runtime.
+                local wrong, at = plans.check(fn, CONTEXT)
+                local dead = wrong ~= nil and conformance.loads(code, plans.encode(fn.claims), lands)
+                if dead then
+                    test(not reaches(fn, at as integer), name .. ": " .. tostring(wrong) .. " at " .. tostring(at))
+                elseif admits(name, code, fn) then
+                    admitted += 1
+                    parts[#parts + 1] = tried:sub(-INSTRUCTION)
+                    local runs = fn.claims.runs as {Run}
+                    if #runs > 0 then
+                        runs[draw(#runs) + 1].slots = {draw(SLOTS)}
+                        admits(name .. ", dropping otherwise", code, fn)
+                    end
+                else
+                    turned += 1
+                end
+            end
+        end
+    end
+    test(admitted > PROGRAMS and turned > PROGRAMS, admitted .. " admitted, " .. turned .. " refused")
+end
+
+return M

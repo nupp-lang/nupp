@@ -1835,6 +1835,7 @@ local GENERATED: any = {
     {loader("nupp.core.debuglibrarygen"), "debuglibrary", "nupp.core.debuglibrarygen"},
     {loader("nupp.core.stringfillsgen"), "stringfills", "nupp.core.stringfillsgen"},
     {loader("nupp.core.chunkopcodesgen"), "chunkopcodes", "nupp.core.chunkopcodesgen"},
+    {loader("nupp.core.claimopcodesgen"), "claimopcodes", "nupp.core.claimopcodesgen"},
     {loader("nupp.core.scalarkindsgen"), "scalarkinds", "nupp.core.scalarkindsgen"},
     {loader("nupp.core.librarylayoutsgen"), "librarylayouts", "nupp.core.librarylayoutsgen"},
     {loader("nupp.core.librarytextsgen"), "librarytexts", "nupp.core.librarytextsgen"},
