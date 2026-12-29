@@ -512,6 +512,113 @@ function M.aChangedBodyReachesItsCallers(): nil
     assert(ok, problem)
 end
 
+-- What a record's constructor does with its arguments and with the record it fills is
+-- known to a module that builds one, and is asked again when only the body changes.
+function M.aConstructorsFactsCrossAnImport(): nil
+    local scratchdir = loader("tests.helpers.scratchdir")
+    const provider = [[
+export record Node
+    n: integer
+    next: Node?
+    constructor(self, n: integer, next: Node?)
+        self.n = n
+        self.next = next
+    end
+end
+export record Twin
+    n: integer
+    constructor(self, n: integer)
+        self.n = n
+    end
+end
+local function other(): integer
+    local record Twin
+        n: integer
+        constructor(self, n: integer)
+            self.n = n
+        end
+    end
+    return Twin(1).n
+end
+local kept: {[integer]: Node} = {}
+export function count(): integer
+    return other()
+end
+]]
+    const consumer = [[
+local producer = require("producer")
+export function build(next: producer.Node): producer.Node
+    return producer.Node(1, next)
+end
+export function twin(): producer.Twin
+    return producer.Twin(1)
+end
+]]
+    local dir: string = scratchdir.holding({["producer.nupp"] = provider, ["consumer.nupp"] = consumer})
+    local source, path = dir .. "/producer.nupp", dir .. "/consumer.nupp"
+    local worker = loader("nupp.compiler.project.incremental").new(dir, {cache = false})
+
+    local function edited(line: string): any
+        worker.changeDocument(source, (provider:gsub("        self.next = next\n", line)))
+
+        return worker.checkFile(path)
+    end
+
+    local ok, problem = pcall(function(): nil
+        worker.openDocument(source, provider)
+        local before = worker.checkFile(path)
+        testAssert.eq(spell(owns(before, "build")), "new 1")
+        testAssert.eq(spell(owns(before, "twin")), "other 1", "two records of one name")
+        testAssert(edited("        self.next = next or nil\n") == before, "the same facts check no caller again")
+        testAssert.eq(spell(owns(edited("        kept[1] = self\n"), "build")), "other 1", "kept now")
+        testAssert.eq(spell(owns(edited("        self.next = next\n"), "build")), "new 1", "and new again")
+    end)
+    scratchdir.remove(dir)
+    assert(ok, problem)
+end
+
+-- A method's receiver and the record a constructor fills are the callee's first
+-- parameter, so what a call writes lands on the argument after them.
+function M.aCallsWritesReachTheRightArguments(): nil
+    const source = [[
+local record Bag
+    n: integer
+    constructor(self, first: {integer}, second: {integer})
+        first[1] = 9
+        self.n = second[1] or 0
+    end
+    function fill(self, first: {integer}, second: {integer}): nil
+        first[1] = second[1] or 0
+    end
+    function fill(self, first: {integer}, second: string): nil
+        self.n = #second
+        first[1] = 1
+    end
+end
+local function builds(xs: {integer}, ys: {integer}): Bag
+    return Bag(xs, ys)
+end
+local function fills(bag: Bag, xs: {integer}, ys: {integer}): nil
+    bag:fill(xs, ys)
+end
+local function marks(bag: Bag, xs: {integer}): nil
+    bag:fill(xs, "a")
+end
+]]
+    const expected = {builds = "xs[*]", fills = "xs[*]", marks = "bag[*] xs[*]"}
+    for _, info in ipairs(checked("owns", source).result.analysis.functions) do
+        const wanted = info.definition and expected[info.definition.name]
+        if wanted then
+            const written: {string} = {}
+            for path in pairs(info.summary.writes) do
+                written[#written + 1] = path
+            end
+            table.sort(written)
+            testAssert.eq(table.concat(written, " "), wanted, info.definition.name)
+        end
+    end
+end
+
 function M.aReplacementMayPromiseMoreAndNoLess(): nil
     const source = [[
 local function fresh(value: Cell): Cell

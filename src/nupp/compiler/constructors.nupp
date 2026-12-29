@@ -92,6 +92,12 @@ export function distinguishable(left: any, right: any): boolean
     return false
 end
 
+--- What a module publishes the facts of a record's constructor under, beside those of
+--- its functions.
+export function factKey(name: string, index: integer): string
+    return ("constructor %s %d"):format(name, index)
+end
+
 -- Public callable signatures keep the same constructor policy and generic
 -- binders as a direct construction. A generic interface is not a signature.
 local function constructorSignatures(nominal: any): {any}
