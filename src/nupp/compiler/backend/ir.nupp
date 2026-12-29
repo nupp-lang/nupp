@@ -478,6 +478,16 @@ export function isVector(kind: integer): boolean
     return kind == V128
 end
 
+--- A list of `count` zeros.
+export function zeros(count: integer): {integer}
+    local result: {integer} = {}
+    for i = 1, count do
+        result[i] = 0
+    end
+
+    return result
+end
+
 -- Whether a value of `kind` is held in the float register bank.
 export function floatBank(kind: integer): boolean
     return kind == F32 or kind == F64 or kind == V128

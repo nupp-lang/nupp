@@ -322,7 +322,7 @@ export function holdEdge(s: State, e: integer): nil
     local first = f.firstParam[f.edgeTarget[e]]
     for p = 0, f.edgeNargs[e] - 1 do
         local value = f.edgeArgs[f.edgeFirstArg[e] + p]
-        if a.used[f.params[first + p]] ~= false and not allocate.passesLiteral(f, a, f.params[first + p], value) then
+        if a.used[f.params[first + p]] ~= false and not allocate.passesLiteral(f, f.params[first + p], value) then
             hold(s, value)
         end
     end

@@ -99,8 +99,8 @@ block0(v0: i64):
 ]]
     )
     local ia = allocate.run(internal, t)
-    assert(check.run(internal, t, ia) and ia.acrossInternal[1] and ia.location[1] < 0)
-    ia.location[1] = 25
+    assert(check.run(internal, t, ia) and ia.acrossInternal[1] and ia.location[1] > 0 and ia.saveSlot[1] > 0)
+    ia.saveSlot[1] = 0
     assert(not pcall(check.run, internal, t, ia))
     verify(
         [[
@@ -213,8 +213,7 @@ block3:
 }
 ]]
     )
-    local conservative = allocate.run(irreducible, t)
-    assert(conservative.conservativeBlocks > 0 and check.run(irreducible, t, conservative))
+    assert(check.run(irreducible, t, allocate.run(irreducible, t)))
 
     local pair = parse(
         [[
@@ -243,7 +242,6 @@ block0(v0: i64, v1: i64, v2: i64):
     -- loop carries round a call take none of them: what the loop only
     -- reads keeps one each.
     local saving = target(false)
-    saving.saveAcrossCalls = true
     for r = 25, 29 do
         saving.preservedInternal[r] = true
     end
@@ -473,7 +471,6 @@ export function large(): string
     local text = diamonds(200)
     for _, tiny in ipairs({false, true}) do
         local t = target(tiny)
-        t.saveAcrossCalls = true
         for r = 25, 29 do
             t.preservedInternal[r] = true
         end
@@ -491,7 +488,6 @@ export function large(): string
     local slots: {integer} = {}
     for index, segments in ipairs({20, 200}) do
         local t = target(true)
-        t.saveAcrossCalls = true
         slots[index] = allocate.run(parse(diamonds(segments)), t).spillSlots
     end
     assert(slots[2] < 2 * slots[1], ("S0 allocation: %d slots, then %d"):format(slots[1], slots[2]))
@@ -520,7 +516,6 @@ block3(v9: i64):
 ]]
     for _, renumbers in ipairs({false, true}) do
         local f, t = parse(text), target(false)
-        t.saveAcrossCalls = true
         f.renumbers = renumbers
         local before = #f.op
         local a = allocate.run(f, t)
@@ -539,7 +534,6 @@ end
 -- edge moves a value from.
 export function altered(): string
     local f, t = parse(diamonds(12)), target(false)
-    t.saveAcrossCalls = true
     -- A call keeps no register, so what is live across one is saved.
     t.preservedC = {}
     local a = allocate.run(f, t)
@@ -581,7 +575,6 @@ end
 -- there are, and a vector has no slot to go to.
 export function unreadParametersTakeNoRegister(): string
     local t = target(true)
-    t.saveAcrossCalls = true
     local f = parse(
         [[
 function %unread(i64) -> i64 tail {
@@ -750,7 +743,6 @@ export function branchesOnLiteralsKeepTheirMeaning(): string
     const FUNCTIONS = 240
     const FUEL = 200
     local t = target(true)
-    t.saveAcrossCalls = true
     local memory = oracle.Memory(bytes = {}, stackBase = 0)
     local hooks = oracle.Hooks()
     local compared: integer = 0

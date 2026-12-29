@@ -67,13 +67,10 @@ end
 -- Whether an edge passing `value` for `parameter` makes it there, a literal,
 -- which the edge then does not read from where `value` is: the rule the
 -- allocator follows (allocate.passesLiteral), stated here on its own.
-local function literalEdge(f: ir.Function, target: allocate.Target, parameter: integer, value: integer): boolean
+local function literalEdge(f: ir.Function, parameter: integer, value: integer): boolean
     local definition = f.definitions[value]
 
-    return target.saveAcrossCalls == true
-        and definition > 0
-        and f.op[definition] == ICONST
-        and not ir.isFloat(f.valueKinds[parameter])
+    return definition > 0 and f.op[definition] == ICONST and not ir.isFloat(f.valueKinds[parameter])
 end
 
 -- Shows `each` the values block `b` reads and makes, from its end back to its
@@ -82,7 +79,6 @@ end
 local function backward(
     f: ir.Function,
     read: {boolean},
-    target: allocate.Target,
     b: integer,
     each: function(integer, boolean): nil,
     atCall: (function(): nil)?
@@ -91,7 +87,7 @@ local function backward(
         for e = f.firstEdge[i], f.firstEdge[i] + f.nedges[i] - 1 do
             for p = 0, f.edgeNargs[e] - 1 do
                 local parameter, value = f.params[f.firstParam[f.edgeTarget[e]] + p], f.edgeArgs[f.edgeFirstArg[e] + p]
-                if read[parameter] and not literalEdge(f, target, parameter, value) then
+                if read[parameter] and not literalEdge(f, parameter, value) then
                     each(value, false)
                 end
             end
@@ -154,7 +150,6 @@ local function liveIn(f: ir.Function, read: {boolean}, target: allocate.Target):
         backward(
             f,
             read,
-            target,
             b,
             function(value: integer, made: boolean): nil
                 if made then
@@ -217,7 +212,7 @@ local function vectorsAvoidCalls(f: ir.Function, read: {boolean}, target: alloca
                 end
             end
         end
-        backward(f, read, target, b, note, function(): nil
+        backward(f, read, b, note, function(): nil
             assert(next(vectors) == nil, "S0 checker: a vector value is live across a call")
         end)
     end
@@ -234,10 +229,7 @@ local function places(f: ir.Function, target: allocate.Target, a: allocate.Alloc
     end
     for v = 1, #f.valueKinds do
         local saved = a.saveSlot[v]
-        assert(
-            saved == 0 or saved > 0 and a.location[v] > 0 and saved <= a.spillSlots and target.saveAcrossCalls == true,
-            "S0 checker: invalid save slot"
-        )
+        assert(saved == 0 or saved > 0 and a.location[v] > 0 and saved <= a.spillSlots, "S0 checker: invalid save slot")
         if f.valueKinds[v] ~= 0 then
             local location = a.location[v]
             assert(location ~= 0 and (location < 0 or valid[location]), "S0 checker: unavailable register")
@@ -321,7 +313,7 @@ local function edge(r: Replay, e: integer, live: {integer}, listed: {[integer]: 
     local into = f.edgeTarget[e]
     for p = 0, f.edgeNargs[e] - 1 do
         local parameter, value = f.params[f.firstParam[into] + p], f.edgeArgs[f.edgeFirstArg[e] + p]
-        if r.read[parameter] and not literalEdge(f, r.target, parameter, value) then
+        if r.read[parameter] and not literalEdge(f, parameter, value) then
             use(r, value)
         end
     end
