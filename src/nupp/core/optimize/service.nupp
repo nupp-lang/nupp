@@ -76,6 +76,9 @@ const MILLISECONDS: number = 1000.0
 -- When `start` was called, in milliseconds.
 local began: number = 0.0
 
+-- How many times `start` has started it.
+local startCount: integer = 0
+
 -- The word that wakes the program's loops, which the worker may set, or 0.
 local alarm: integer = 0
 
@@ -248,6 +251,7 @@ export function start(waiting: boolean?): boolean
         return false
     end
     counts, refusals, sent = worker.none(), compile.none(), 0
+    startCount += 1
     began = os.monotonic()
     if waiting == true then
         kit = found
@@ -260,6 +264,12 @@ export function start(waiting: boolean?): boolean
     end
 
     return calls.profile(true)
+end
+
+--- How many times it has been started. Another start takes over from the last, so
+--- whoever started it knows by this whether the counts are still its own.
+export function starts(): integer
+    return startCount
 end
 
 --- Asks for no more, and answers what came of it all. What was published keeps running.
