@@ -8,6 +8,7 @@ const backends = require("nupp.compiler.backend.list")
 const graph = require("nupp.core.ir.graph")
 const continuations = require("nupp.core.lowering.own.typed.continuations")
 const lowering = require("nupp.core.lowering.own.typed")
+const points = require("nupp.core.ir.points")
 const state = require("nupp.core.lowering.own.typed.state")
 const machine = require("nupp.compiler.backend.ir")
 const oracle = require("nupp.compiler.backend.oracle")
@@ -973,10 +974,10 @@ function M.aFunctionGoesOnWhereItStopped(): nil
         test.eq(p.dropped[3], 5)
         test.eq(#p.dropped, 3)
     end
-    local _, points = lowering.resume(graphs[1], k.all, LAYOUT, 1)
-    test.eq(#points, 1)
-    test.eq(points[1].number, 4)
-    test.eq(#points[1].types, 3)
+    local found = points.of(graphs[1])
+    test.eq(#found, 1)
+    test.eq(found[1].number, 4)
+    test.eq(#found[1].keeps, 3)
 end
 
 -- The code of a function that can suspend is that of one that can't, up to the blocks

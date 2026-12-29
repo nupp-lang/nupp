@@ -45,8 +45,9 @@ local function resultPlace(l: Lowering, index: integer): integer
     return l.layout.results + (index - 2) * (state.WORD_BITS // state.BYTE_BITS)
 end
 
--- Part `value` of a result, of `kind`, as a word.
-local function wordOf(l: Lowering, value: integer, kind: integer): integer
+--- The part `value` of `kind` as a whole word: a boolean is 0 or 1, and an f32 has 0s
+--- above its bits.
+export function wordOf(l: Lowering, value: integer, kind: integer): integer
     if kind == ir.F64 then
         return state.unary(l, ir.OP_BITCAST, ir.I64, value)
     elseif kind == ir.F32 then
@@ -71,12 +72,14 @@ end
 --- suspension gives the first as a word and always a status, as what called it knows
 --- nothing of the function.
 export function returning(l: Lowering, values: {integer}): nil
+    local kinds = given(l, l.g.signature)
     for index = 2, #values - 1 do
-        ir.append(l.f, ir.OP_STORE, 0, 0, 2, values[index], l.context, 0, resultPlace(l, index), 0)
+        local whole = wordOf(l, values[index], kinds[index])
+        ir.append(l.f, ir.OP_STORE, 0, 0, 2, whole, l.context, 0, resultPlace(l, index), 0)
     end
     local count, first = math.min(#values, 2), values[1] or 0
     if l.resuming then
-        count, first = 2, #values > 1 and wordOf(l, first, given(l, l.g.signature)[1]) or state.word(l, 0)
+        count, first = 2, #values > 1 and wordOf(l, first, kinds[1]) or state.word(l, 0)
     end
     ir.append(l.f, ir.OP_RETURN, 0, 0, count, first, count == 2 and values[#values] or 0, 0, 0, 0)
 end

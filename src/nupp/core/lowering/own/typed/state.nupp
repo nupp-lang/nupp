@@ -4,6 +4,7 @@
 const ir = require("nupp.compiler.backend.ir")
 const operations = require("nupp.core.ir.operations")
 const {type Graph, type Immediates, type Signature, type Types} = require("nupp.core.ir.graph")
+const {type Point} = require("nupp.core.ir.points")
 
 --- What the runtime decides that a function's code knows.
 export type Layout = {
@@ -109,8 +110,8 @@ export type Lowering = {
     id: integer,
     resuming: boolean,
 
-    -- By suspending operation, the values its block reads after it.
-    live: {[integer]: {integer}}
+    -- By suspending operation, what it keeps, once something asked.
+    points: {[integer]: Point}?
 }
 
 export function unsupported(what: string): never
