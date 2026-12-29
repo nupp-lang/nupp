@@ -231,6 +231,43 @@ export function resourceOutput(config: Config, resource: string | Resource, sour
     return resourceRelative(config, source, root)
 end
 
+--- What a record keeps of a checked module's tree.
+local type TreeFacts = {
+    materializations: {any},
+    shaders: {any},
+    shaderProblems: {any},
+
+    --- What the module does that could let objects own each other, when the check asks.
+    ownership: any?
+}
+
+local function treeFacts(target: Target, path: string, checked: any): TreeFacts
+    local root = checked.result and checked.result.root
+    local shaders: {any}, problems: {any} = {}, {}
+    if target.aot == "require" and root then
+        for _, diag in ipairs(checked.diags or {}) do
+            if isFatal(diag) then
+                root = nil
+            end
+        end
+        if root then
+            shaders, problems = require("nupp.compiler.gpu.kernels").checked(root, path)
+        end
+    end
+
+    local ownership: any = nil
+    if ownershipcycles.wanted() and checked.result ~= nil and checked.result.analysis ~= nil then
+        ownership = analysis.ownershipFacts(checked.result)
+    end
+
+    return {
+        materializations = materializeObserve.collect(checked.result and checked.result.root, path),
+        shaders = shaders,
+        shaderProblems = problems,
+        ownership = ownership,
+    }
+end
+
 --- Opens the query graph a build checks through.
 ---
 --- Separate from the build so the phases that run before it can check through the
@@ -316,6 +353,10 @@ local function openSession(root: string, outDir: string, config: Config, target:
         observe = observer,
         projectNominals = projectNominals,
         bodies = keepsBodies or nil,
+        -- Nothing lowers a module from here then, so nothing reads its tree again, or
+        -- the parse of a file that was only asked what it declares.
+        treeFacts = keepsBodies and (|path: string, checked: any| -> treeFacts(target, path, checked)) or nil,
+        headerParses = not keepsBodies,
         -- Workers may load compiler products prepared by the coordinator, but never
         -- publish to those stores. Their project semantics arrive in requests.
         cacheReadOnly = isolated or nil,
@@ -531,11 +572,10 @@ export function compileChecked(job: CompileJob): Compiled
     end
     local external = job.external
     local gpuKernels: {any}? = nil
-    if not fatal and not external and target.aot == "require" and result.result and result.result.root then
-        local kernels = require("nupp.compiler.gpu.kernels")
-        local shaders, problems = kernels.checked(result.result.root, path)
-        gpuKernels = #shaders > 0 and jsonArray(shaders) or nil
-        for _, diag in ipairs(problems) do
+    local facts: TreeFacts = result.treeFacts or treeFacts(target, path, result)
+    if not fatal and not external then
+        gpuKernels = #facts.shaders > 0 and jsonArray(facts.shaders) or nil
+        for _, diag in ipairs(facts.shaderProblems) do
             checkedDiags[#checkedDiags + 1] = diag
             fatal = true
         end
@@ -597,16 +637,12 @@ export function compileChecked(job: CompileJob): Compiled
         job.contentDigest,
         name
     )
-    local ownership: any = nil
-    if ownershipcycles.wanted() and result.result ~= nil and result.result.analysis ~= nil then
-        ownership = analysis.ownershipFacts(result.result)
-    end
     local record = {
         sourcePath = path,
         sourceHash = job.sourceHash,
         interfaceHash = surface.hash,
         interfaceModules = jsonArray(surface.modules),
-        ownership = ownership,
+        ownership = facts.ownership,
         artifactHash = artifactHash,
         dependencies = jsonArray(depNames),
         runtimeModules = runtimeModules,
@@ -623,7 +659,7 @@ export function compileChecked(job: CompileJob): Compiled
         aotKey = aotKey,
         aotFamilies = families,
         coverage = coverage,
-        materializations = jsonArray(materializeObserve.collect(result.result and result.result.root, path)),
+        materializations = jsonArray(facts.materializations),
         derives = jsonArray(result.result and result.result.deriveObservations or {}),
         specializationHash = job.specializationHash,
         bodies = job.checkOnly and inc.bodies and inc.bodies.text(path) or nil,

@@ -51,6 +51,10 @@ export record Memo
     --- Set by `Q:recompute`: the next read computes again rather than trusting the
     --- value, while a re-entrant edge still sees it.
     stale: boolean?
+
+    --- Set by `Q:release`: the value was let go, and is computed again for the next
+    --- reader that wants it. The answer still stands, so what read it does too.
+    released: boolean?
 end
 
 --- A running query. Computation frames collect their reads.
@@ -255,6 +259,56 @@ local function dependenciesHeld(self: Q, entry: Memo): boolean
     return true
 end
 
+-- The value of an answer that stands. One that was let go is computed again, which
+-- moves nothing: it is what the same reads gave before.
+local function heldValue(self: Q, name: string, key: any, entry: Memo): any
+    if not entry.released then
+        return entry.value
+    end
+    local def = assert(self.defs[name])
+    local active = self.active[name] or {}
+    self.active[name] = active
+    if active[key] then
+        -- Its own computation led back here, as a cycle does.
+        markOpen(self)
+
+        return nil
+    end
+    active[key] = true
+    self.stats[name] = (self.stats[name] or 0) + 1
+    self.stack[#self.stack + 1] = Frame(deps = nil, name = name)
+    local ok, value = pcall(def.fn, self, key)
+    self.stack[#self.stack] = nil
+    active[key] = nil
+    if not ok then
+        error(value, 0)
+    end
+    entry.value, entry.released = value, nil
+
+    return value
+end
+
+-- `Q:get`, which wants the value. Validation does not, and leaves one that was let go.
+local fetch: function(self: Q, name: string, key: any, wanted: boolean): any
+
+--- Lets go of what a query answered, for a large value that is unlikely to be read
+--- again. The answer still stands for everything that read it. A reader that asks for
+--- the value has it computed again, so this is only for a query whose answer the
+--- reader takes as it comes, not one compared with `eq`.
+---
+--- @param name which query
+--- @param key what it was computed for
+function Q:release(name: string, key: any): nil
+    local m = self.memo[name]
+    local entry = m and m[key]
+    local active = self.active[name]
+    if entry == nil or active and active[key] then
+        return
+    end
+    assert(assert(self.defs[name]).eq == nil, "a compared answer is kept: " .. name)
+    entry.value, entry.released = nil, true
+end
+
 --- The value of a query, computing it only if it has to.
 ---
 --- Three cheaper results come first: an input is returned outright, a memo
@@ -267,6 +321,10 @@ end
 --- @raises any whatever the definition raised, rethrown with its own message, since a
 ---     query that could not be computed has no value to hand back
 function Q:get(name: string, key: any): any
+    return fetch(self, name, key, true)
+end
+
+fetch = function(self: Q, name: string, key: any, wanted: boolean): any
     local byInput = self.inputs[name]
     local inp = byInput and byInput[key]
     if inp then
@@ -276,7 +334,7 @@ function Q:get(name: string, key: any): any
 
     local def = self.defs[name]
     if def == nil then
-        error("unknown query: " .. tostring(name), 2)
+        error("unknown query: " .. tostring(name), 3)
     end
     local m = self.memo[name]
     local entry = m and m[key]
@@ -284,7 +342,11 @@ function Q:get(name: string, key: any): any
     if entry and entry.verifiedAt == self.revision then
         self.hits[name] = (self.hits[name] or 0) + 1
         record(self, name, key)
-        return entry.value
+        if not wanted then
+            return nil
+        end
+
+        return heldValue(self, name, key, entry)
     end
 
     local active = self.active[name]
@@ -325,7 +387,11 @@ function Q:get(name: string, key: any): any
             end
             self.hits[name] = (self.hits[name] or 0) + 1
             record(self, name, key)
-            return entry.value
+            if not wanted then
+                return nil
+            end
+
+            return heldValue(self, name, key, entry)
         end
     end
 
@@ -417,7 +483,7 @@ depChangedAt = function(self: Q, name: string, key: any): integer
     if inp then
         return inp.changedAt
     end
-    self:get(name, key)
+    fetch(self, name, key, false)
     local m = self.memo[name]
     local entry = m and m[key]
 
