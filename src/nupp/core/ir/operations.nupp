@@ -31,13 +31,17 @@ A type that holds both plain and owned parts, such as a struct with a string in 
 An operation that can `fail` names a block for its failure. It ends nothing when it
 succeeds: the next operation of the block goes on with its results. That is the success
 edge, kept in the block because most operations have one. The failure edge passes the
-error as its first argument, then values defined before the operation. Where an operand
+error as its first argument, then values defined before the operation. That error exists
+on the edge alone. It is made from the operation and its source position, and nothing
+ahead of the edge can observe that, so one piece of code can make those of a function's
+checks. Where an operand
 is `own`, the operation has taken it on both edges, unless `keeps` is set: then the
 failure edge still owns it.
 
 One that can `suspend` names a second block, for when the task is dropped while it waits,
 and a `point`: the number of the place it goes on from, unique in the function and given
-before any optimization. What is saved there is the values read on any of its edges.
+before any optimization. What is saved there is every value still read after it, in the
+block when it succeeds or on either edge.
 
 `terminator` is the last of its block.
 ]]
@@ -69,7 +73,7 @@ export const EFFECTS: {
     reads = "it reads memory something else can write",
     writes = "it writes memory something else can read",
     allocates = "it makes storage",
-    frees = "it can end the last claim of an object, which runs that object's drops",
+    frees = "it can end the last claim of an object, which runs that object's drops. One of those that fails while an error is on its way adds its text to that error, which stays the first",
     calls = "it runs code this function can't see, which can do any of these",
     terminator = "it is the last of its block"
 }
@@ -84,7 +88,7 @@ export const SETS: {
     number = "int float",
     scalar = "number bool",
     vector = "a number and how many lanes",
-    ref = "string, list, map, set, bytes, table, record, function, coroutine, region, any",
+    ref = "pack, string, list, map, set, bytes, table, record, function, coroutine, region, any",
     value = "any type"
 }
 
@@ -95,6 +99,7 @@ export const IMMEDIATES: {
     path = "steps from a base to a place: a field's ID, or `at` an index operand",
     proof = "the operation whose result shows that this can't fail, or 0",
     owner = "where storage goes: frame, iteration, result N, region %r, unique or shared",
+    point = "a suspension point's number, unique in the function",
     signature = "the types and modes of what is passed and given, and whether it fails or suspends",
     ["function"] = "a function's portable identity and its type arguments",
     member = "an interface and the ID of its method",
@@ -131,7 +136,7 @@ end
 export const OPERATIONS: {Operation} = {
     -- Constants.
     row("const", "scalar", "", "T", "", "constant", "a number's or boolean's bits"),
-    row("const.nil", "value", "", "T", "", "", "nil, of an optional type or any"),
+    row("const.nil", "value", "", "own T", "", "", "nil, of an optional type or any; a claim on it is free"),
     row("const.string", "", "", "ref string", "", "constant", "a string of the unit, which outlives everything"),
     row("const.function", "", "", "ref function", "", "function", "a function that captures nothing"),
     row("const.frozen", "ref", "", "ref T", "", "constant", "an object of the frozen region"),
@@ -153,9 +158,17 @@ export const OPERATIONS: {Operation} = {
     row("or", "int", "T T", "T", "", "", "bits set in either"),
     row("xor", "int", "T T", "T", "", "", "bits set in one"),
     row("not", "int", "T", "T", "", "", "bits not set"),
-    row("shift.left", "int", "T i64", "T", "", "", "shifted, and 0 from the width on"),
-    row("shift.right", "int", "T i64", "T", "", "", "shifted with 0s, and 0 from the width on"),
-    row("shift.arithmetic", "int", "T i64", "T", "", "", "shifted with the sign, and only it from the width on"),
+    row("shift.left", "int", "T i64", "T", "", "proof", "by a count: 0 from the width on, and below 0 the other way"),
+    row("shift.right", "int", "T i64", "T", "", "proof", "with 0s: 0 from the width on, and below 0 the other way"),
+    row(
+        "shift.arithmetic",
+        "int",
+        "T i64",
+        "T",
+        "",
+        "proof",
+        "with the sign: only it from the width on, and below 0 the other way"
+    ),
     row("count.ones", "int", "T", "i64", "", "", "how many bits are set"),
     row("count.leading", "int", "T", "i64", "", "", "how many 0s are above the highest 1"),
     row("count.trailing", "int", "T", "i64", "", "", "how many 0s are below the lowest 1"),
@@ -336,7 +349,15 @@ export const OPERATIONS: {Operation} = {
     row("call", "", "...", "...", "calls", "function signature", "a function by its identity"),
     row("call.interface", "", "ref R ...", "...", "calls", "member signature", "the method the object's type has"),
     row("call.value", "", "ref function ...", "...", "calls", "signature", "a function value"),
-    row("call.dynamic", "", "ref any own any...", "own any...", "calls", "", "a dynamic value, checked at its entry"),
+    row(
+        "call.dynamic",
+        "",
+        "ref any own pack",
+        "own pack",
+        "calls",
+        "signature",
+        "a dynamic value, checked at its entry"
+    ),
     row("call.foreign", "", "...", "...", "calls", "function signature", "a C function; it never suspends"),
     row(
         "call.library",
@@ -353,10 +374,10 @@ export const OPERATIONS: {Operation} = {
     row(
         "yield",
         "",
-        "own any...",
-        "own any...",
+        "own pack",
+        "own pack",
         "suspends fails",
-        "point signature",
+        "point",
         "gives values to the resumer and takes its answer"
     ),
     row(
@@ -435,7 +456,44 @@ export const OPERATIONS: {Operation} = {
         "code signature",
         "an arithmetic operator, concat or a comparison"
     ),
-    row("dynamic.unary", "", "ref any", "own any", "calls", "code signature", "minus, length or not")
+    row("dynamic.unary", "", "ref any", "own any", "calls", "code signature", "minus, length or not"),
+
+    -- Packs: a run of dynamic values whose number only the running program knows, as a
+    -- variadic function takes and gives. One is a value of its own type.
+    row("pack.make", "", "own any...", "own pack", "allocates", "owner", "a pack of these"),
+    row("pack.count", "", "ref pack", "i64", "", "", "how many values it has"),
+    row("pack.get", "", "ref pack i64", "ref any", "", "", "the value at a place from 0, or nil past its end"),
+    row(
+        "pack.join",
+        "",
+        "own pack own pack",
+        "own pack",
+        "allocates",
+        "owner",
+        "the first's values, then the second's"
+    ),
+    row("pack.rest", "", "own pack i64", "own pack", "allocates frees", "owner", "its values from a place on"),
+
+    -- An error is any value and where it was raised. Raising one doesn't change it.
+    row(
+        "error.of",
+        "",
+        "own any i64",
+        "own error",
+        "allocates",
+        "",
+        "an error with that value; the level sets its place, and 0 gives none"
+    ),
+    row("error.value", "", "own error", "own any", "", "", "the value it was made of"),
+    row(
+        "call.handled",
+        "",
+        "ref any ref any own pack",
+        "own pack",
+        "calls",
+        "signature",
+        "call.dynamic, where an error runs the second value as its handler before anything unwinds"
+    )
 }
 
 local byName: {[string]: integer} = {}
