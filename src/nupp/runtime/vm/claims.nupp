@@ -7,7 +7,8 @@ last one frees it. A move hands a claim on and touches no count, and neither doe
 borrow or an edge inside one owner. The count lives in the header's `epoch`, which
 only the collector uses, so one heap either collects or counts, never both.
 
-Releasing an object's last claim removes it from the weak indexes at once. Its
+Releasing an object's last claim removes it from the weak indexes at once, and from
+the weak tables that name it (nupp.runtime.vm.weaklinks). Its
 storage, and the claims its fields hold, are let go of by `drain`, a bounded number
 of steps at a time. So a long chain needs no stack and a large object no long pause.
 The objects waiting are on the heap's gray stack, which a counting heap has no other
@@ -22,6 +23,7 @@ const heap = require("nupp.runtime.vm.heap")
 const childwalk = require("nupp.runtime.vm.childwalk")
 const weak = require("nupp.runtime.vm.gcweak")
 const weakindex = require("nupp.runtime.vm.weakindex")
+const weaklinks = require("nupp.runtime.vm.weaklinks")
 
 --- The count of an object nobody frees: a constant of the image, or one that more
 --- claims were taken on than the header can count.
@@ -44,6 +46,14 @@ export struct Queue
     dropped: uint64
 
     cursor: childwalk.Cursor
+
+    --- The weak table entries that name each object.
+    links: weaklinks.Links
+end
+
+--- The links a weak table's stores keep up to date.
+export function linksOf(q: Queue*): weaklinks.Links*
+    return @unsafe native.offset(q as voidptr, native.fieldOffset<Queue>("links")) as weaklinks.Links*
 end
 
 --- How many claims an object has.
@@ -56,6 +66,7 @@ end
 --- Gives a new object its first claim, which its maker holds.
 export function begin(o: heap.Header*): nil
     @unsafe do
+        o.color = heap.COLOR_WHITE
         o.epoch = 1ULL
     end
 end
@@ -116,6 +127,7 @@ export function release(h: heap.Heap*, q: Queue*, value: uint64): nil
         q.dropped = q.dropped + 1ULL
         if claims == 1ULL then
             weakindex.weakErase(h, o)
+            weaklinks.clear(h, linksOf(q), o)
             heap.grayPush(h, o)
             q.waiting = q.waiting + 1ULL
             q.waitingBytes = q.waitingBytes + (o.size as uint64)
@@ -132,38 +144,86 @@ export function replace(h: heap.Heap*, q: Queue*, slot: uint64, value: uint64): 
     release(h, q, old)
 end
 
---- Frees waiting objects for at most `steps` steps, each one field or one object, and
---- answers whether any are left. No program code runs.
+--- Lets go of the entry of weak table `o` whose array value or hash key the cursor just
+--- answered. Both sides of a hash entry go at once: between them, the death of one
+--- would clear the entry and release the other again.
+local function forgetEntry(h: heap.Heap*, q: Queue*, o: heap.Header*, cursor: childwalk.Cursor*): nil
+    @unsafe do
+        local links = linksOf(q)
+        if cursor.phase == 0ULL then
+            local item = cursor.value
+            if weaklinks.forget(links, o, weaklinks.WEAK_VALUES, weaklinks.arrayKey(cursor.index - 1ULL), item) then
+                release(h, q, item)
+            end
+        elseif cursor.phase == 1ULL then
+            local key = cursor.value
+            childwalk.childNext(o, cursor)
+            local item = cursor.value
+            local ownsKey = weaklinks.forget(links, o, weaklinks.WEAK_KEYS, key, key)
+            local ownsItem = weaklinks.forget(links, o, weaklinks.WEAK_VALUES, key, item)
+            if ownsKey then
+                release(h, q, key)
+            end
+            if ownsItem then
+                release(h, q, item)
+            end
+        else
+            -- The metatable.
+            release(h, q, cursor.value)
+        end
+    end
+end
+
+--- Takes the next object to free into `q.current`, or pays one release that a cleared
+--- weak entry owed. Answers whether there was either.
+--- @raises string When the object is a thread.
+local function nextWaiting(h: heap.Heap*, q: Queue*, cursor: childwalk.Cursor*): boolean
+    @unsafe do
+        local owed = weaklinks.nextOwed(h)
+        if owed ~= 0ULL then
+            release(h, q, owed)
+            return true
+        end
+        q.current = heap.grayPop(h)
+        if q.current == 0ULL then
+            return false
+        end
+        -- A thread's frames end by unwinding, which knows what each slot holds.
+        if (native.pointer(q.current) as heap.Header*).kind as uint64 == heap.KIND_THREAD then
+            error("claims: a thread can't be released yet")
+        end
+        cursor.phase = 0ULL
+        cursor.index = 0ULL
+
+        return true
+    end
+end
+
+--- Frees waiting objects for at most `steps` steps, each one field, one weak entry or
+--- one object, and answers whether any are left. No program code runs.
 export function drain(h: heap.Heap*, q: Queue*, steps: uint64): boolean
     @unsafe do
         local cursor = native.offset(q as voidptr, native.fieldOffset<Queue>("cursor")) as childwalk.Cursor*
         while steps > 0ULL do
             steps = steps - 1ULL
-            if q.current == 0ULL then
-                q.current = heap.grayPop(h)
-                if q.current == 0ULL then
-                    return false
-                end
-                local fresh = native.pointer(q.current) as heap.Header*
-                local kind = fresh.kind as uint64
-                -- A thread's frames end by unwinding, which knows what each slot holds.
-                -- A weak table's entries aren't claims.
-                if kind == heap.KIND_THREAD or kind == heap.KIND_TABLE and (fresh.aux as uint64) & 3ULL ~= 0ULL then
-                    error("claims: this kind of object can't be released yet")
-                end
-                cursor.phase = 0ULL
-                cursor.index = 0ULL
+            if q.current == 0ULL and not nextWaiting(h, q, cursor) then
+                return false
             end
-            local o = native.pointer(q.current) as heap.Header*
-            if childwalk.childNext(o, cursor) ~= 0ULL then
-                release(h, q, cursor.value)
-            else
-                q.current = 0ULL
-                q.waiting = q.waiting - 1ULL
-                q.waitingBytes = q.waitingBytes - (o.size as uint64)
-                weak.release(h, o)
+            if q.current ~= 0ULL then
+                local o = native.pointer(q.current) as heap.Header*
+                if childwalk.childNext(o, cursor) == 0ULL then
+                    q.current = 0ULL
+                    q.waiting = q.waiting - 1ULL
+                    q.waitingBytes = q.waitingBytes - (o.size as uint64)
+                    weak.release(h, o)
+                elseif o.kind as uint64 == heap.KIND_TABLE and (o.aux as uint64) & 3ULL ~= 0ULL then
+                    forgetEntry(h, q, o, cursor)
+                else
+                    release(h, q, cursor.value)
+                end
             end
         end
-        return q.current ~= 0ULL or not heap.grayEmpty(h)
+
+        return q.current ~= 0ULL or weaklinks.owes(h) or not heap.grayEmpty(h)
     end
 end
