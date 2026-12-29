@@ -60,10 +60,11 @@ Keep any growth operation within the verified lifetime plan.
 A closure can copy a stable binding without changing the identity of a
 referenced payload. A mutable captured local uses a cell when aliases need
 it. A call-only closure and its private cells use `NEWCLOSURE.FRAME` and
-`NEWCELL.FRAME`. Recursion can use the active closure root. Verify every
-use, including captures of captures and reentry through a loop. A closure
-that escapes gets a stable environment. Its lifetime includes the last
-task that can resume it. Debug views must not leak a borrowed address.
+`NEWCELL.FRAME`. A local function that calls itself reads the active closure
+root, so it needs no cell and makes no cycle. Verify every use, including
+captures of captures and reentry through a loop. A closure that escapes
+gets a stable environment. Its lifetime includes the last task that can
+resume it. Debug views must not leak a borrowed address.
 
 A built string may use a frame, its caller's storage or independent
 backing. Its lifetime proof includes slices and interning.
@@ -412,7 +413,7 @@ graph TD
     - Direct, imported and unknown calls report storage, owner, result destination, reason and source. No annotation or manifest switch is needed.
     - Keep old reports readable and test missed elision separately from executed allocations, including conditional boxes and forwarded results.
 - [ ] `nogc-closures-and-strings` Place closures and strings (**PHASE**)
-  - [ ] `nogc-closures` Keep a closure and its cells in frame storage (R1)
+  - [x] `nogc-closures` Keep a closure and its cells in frame storage (R1)
     - A call-only recursive closure and its cells allocate nothing independently. Storing, returning or passing the closure to a retaining callback preserves the captured binding in stable storage.
     - A closure that captures nothing is made once, by an in-process test.
   - [ ] `nogc-strings` Keep a built string in frame storage (R1)

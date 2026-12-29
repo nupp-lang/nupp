@@ -1,6 +1,7 @@
 local preludeContracts = require("nupp.compiler.preludecontracts")
 
 local cst = require("nupp.compiler.syntax.cst")
+local bytecode = require("nupp.compiler.vm.corebytecode")
 local outsidemembers = require("nupp.compiler.syntax.outsidemembers")
 local outsidedefaults = require("nupp.compiler.vm.outsidedefaults")
 local lexer = require("nupp.compiler.syntax.lexer")
@@ -463,6 +464,12 @@ local function shared(p: any, b: any): boolean
     return b.mode == "cell" and (owner.kind == "module" or owner.main == true or p.assigned[b.definition] == true)
 end
 
+-- Whether recursive function `owner` can name itself by the closure its frame runs. One
+-- that takes a capture is called through what owns it, which that closure is not.
+local function readsItself(owner: any): boolean
+    return owner.node.kind == "localFuncStmt" and #(owner.body.takenCaptures or {}) == 0
+end
+
 local function storagePlan(p: any): any
     local storage = {}
     for _, b in ipairs(p.bindings) do
@@ -477,7 +484,7 @@ local function storagePlan(p: any): any
             -- An exported function may be captured before its statement runs:
             -- a cell made as the module starts holds it from then on.
             local hoisted = p.hoistedFunctions[b.definition] == true or p.assignedFunctions[b.definition] == true
-            if shared(p, b) or item.recursive or ownRecord or hoisted then
+            if shared(p, b) or item.recursive and not readsItself(owner) or ownRecord or hoisted then
                 storage[b.definition] = "cell"
             end
         end
@@ -3299,9 +3306,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         end
     end
     -- Capture ownership mode is independent of its transported representation.
-    -- Only shared mutable bindings and recursive declaration self-references
-    -- require a cell; a recursive const function still needs publication after
-    -- its closure has captured that cell.
+    -- A shared mutable binding requires a cell. A function that names itself reads the
+    -- closure its frame runs, unless something else needs its binding in a cell: it is
+    -- then published there after its closure has captured the cell.
     local storage = storagePlan(p)
     for _, b in ipairs(p.bindings) do
         b.storage = storage[b.definition]
@@ -3309,6 +3316,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     for _, owner in ipairs(p.owners) do
         for _, item in ipairs(owner.captures) do
             item.storage = p.bindings[item.binding + 1].storage
+            item.own = item.recursive and item.storage == "value"
         end
     end
     if options ~= nil and options.stableCaptures == true then
@@ -3662,6 +3670,7 @@ export function verify(p: any): boolean
                 "capture identity mismatch"
             )
             need(item.storage == b.storage, "capture storage mismatch")
+            need(item.own == (item.recursive and b.storage == "value"), "a function's own capture differs")
             need(item.sourceOwner == owner.parent, "capture must cross one lexical parent")
             local parent = need(p.owners[item.sourceOwner + 1], "capture parent missing")
             if item.sourceKind == "local" then
@@ -4221,8 +4230,13 @@ export function verifyOwner(p: any, owner: any, g: any): nil
                 need(captureCount == #target.captures, "closure capture count mismatch")
             elseif op == "GetUpval" then
                 local captureId = args[1]
+                local own = false
+                for _, item in ipairs(owner.captures) do
+                    own = own or item.own
+                end
                 need(
-                    type(captureId) == "number"
+                    captureId == bytecode.OWN_CLOSURE and own
+                    or type(captureId) == "number"
                     and captureId >= 0
                     and captureId < #owner.captures
                     and captureId % 1 == 0,

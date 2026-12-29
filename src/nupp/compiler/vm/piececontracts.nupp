@@ -362,7 +362,11 @@ local function code(piece: any, position: integer, at: integer, calls: integer):
                 )
             end
         elseif op == GET_UPVAL then
-            need(word(fn.code, base + 4, 4) < owner.captures, "an upvalue read is past its owner's captures")
+            local capture = word(fn.code, base + 4, 4)
+            need(
+                capture < owner.captures or capture == bytecode.OWN_CLOSURE and owner.captures > 0,
+                "an upvalue read is past its owner's captures"
+            )
         end
     end
     need(next == #places + 1, "relocations differ from code")

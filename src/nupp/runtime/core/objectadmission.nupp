@@ -46,7 +46,8 @@ such closures, each freed no later than the cell. What a function captures is re
 its closure, so for each function such a closure is of, `captures` keeps which captures
 are cells in frame storage: every closure of it has to give the same ones, and a
 function is checked after the one that makes its closures. Slot 0 of its frame holds
-the closure itself, which it may not read.
+the closure itself, which it may not read; `chunkopcodes.OWN_CLOSURE` names it, for
+the function to call and nothing more.
 
 A function that lands errors goes on after an instruction that failed, whose results
 it never wrote, or after a call that never answered, whose first result slots are then
@@ -854,10 +855,17 @@ local function holdCell(w: voidptr, a: uint64, region: uint64): boolean
     return made ~= PLAIN
 end
 
--- Slot `a` now holds capture `index` of the running closure. One that is a cell in
--- frame storage outlives the frame.
+-- Slot `a` now holds capture `index` of the running closure, or that closure itself.
+-- One that is a cell in frame storage outlives the frame, and so does a closure there.
 local function takeCapture(w: voidptr, a: uint64, index: uint64): boolean
-    local cells = closuresOf(w, native.load64(w, native.fieldOffset<Work>("owner"))) >> FRAMED_CELLS_SHIFT
+    local closures = closuresOf(w, native.load64(w, native.fieldOffset<Work>("owner")))
+    if index == opcodes.OWN_CLOSURE and closures & FRAMED_CLOSURE ~= 0ULL then
+        local running = stateOf(w, CLASS_CLOSURE)
+        hold(w, a, running, 0ULL)
+
+        return running ~= PLAIN
+    end
+    local cells = closures >> FRAMED_CELLS_SHIFT
     if index < FRAMED_CELLS and (cells >> index) & 1ULL ~= 0ULL then
         return holdCell(w, a, 0ULL)
     end

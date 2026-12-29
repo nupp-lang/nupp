@@ -36,6 +36,8 @@ export const CALL_ARGUMENTS: uint64 = 63ULL
 export const CALL_WINDOW: uint64 = 64ULL
 export const CALL_RESULTS: uint64 = 16ULL
 export const CLOSURE_CAPTURES: uint64 = 255ULL
+-- The capture that names the closure its frame runs.
+export const OWN_CLOSURE: uint64 = 65535ULL
 
 -- What an object rule's word holds (`objects`).
 export const RULE_MASK: uint64 = 255ULL

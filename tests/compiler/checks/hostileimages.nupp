@@ -888,7 +888,14 @@ local donations: {[string]: function(Place): Donated} = {
 -- Where the donor holds what is made into each opcode the compiler writes none of.
 local converted: {[string]: function(): Place?} = {
     GetUpval = function(): Place?
-        return (places[bytecode.typedIds()["GETUPVAL.V"] as integer] ?? {} as {Place})[1]
+        for _, place in ipairs(places[bytecode.typedIds()["GETUPVAL.V"] as integer] ?? {} as {Place}) do
+            -- A function that reads itself reads none of its captures.
+            if wordAt(donor, place.at + SIGNED) ~= bytecode.OWN_CLOSURE then
+                return place
+            end
+        end
+
+        return nil
     end,
     Require = function(): Place?
         return (places[bytecode.typedIds()["KSTR"] as integer] ?? {} as {Place})[1]
