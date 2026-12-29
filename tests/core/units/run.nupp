@@ -1331,6 +1331,56 @@ UNITS[#UNITS + 1] = {
     end
 }
 
+-- What claimunits.weakly leaves: the same changes, followed here. An entry lasts while
+-- the objects on its weak sides are roots, as only its table can claim the others.
+-- Thousands are entries, the rest objects.
+local function weakSurvivors(steps: any, mode: any): ...any
+    local roots: any, tables: any, x: any = {}, {{}, {}}, 88172645463325252
+    for at = 0, 15 do
+        roots[at] = {}
+    end
+    for _ = 1, steps do
+        x = x ~ (x << 13)
+        x = x ~ (x >> 7)
+        x = x ~ (x << 17)
+        local op: any, k: any, v: any, t: any = x & 31, (x >> 8) & 7, 8 + ((x >> 16) & 7), 1 + ((x >> 24) & 1)
+        if op < 16 then
+            tables[t][roots[k]] = roots[v]
+        elseif op < 20 then
+            tables[t][roots[k]] = nil
+        elseif op < 22 and mode == 3 then
+            tables[t][roots[k]] = roots[k]
+        elseif op < 26 then
+            roots[k] = {}
+        elseif op < 31 then
+            roots[v] = {}
+        else
+            tables[t] = {}
+        end
+    end
+    local rooted: any, alive: any = {}, {}
+    for at = 0, 15 do
+        rooted[roots[at]] = true
+        alive[roots[at]] = true
+    end
+    local entries: any = 0
+    for _, t in ipairs(tables) do
+        for key, value in pairs(t) do
+            if (mode & 1 == 0 or rooted[key]) and (mode & 2 == 0 or rooted[value]) then
+                entries = entries + 1
+                alive[key] = true
+                alive[value] = true
+            end
+        end
+    end
+    local objects: any = 2
+    for _ in pairs(alive) do
+        objects = objects + 1
+    end
+
+    return entries * 1000 + objects
+end
+
 -- The objects left at the end of claimunits.churn: the same sequence of changes to
 -- two-slot nodes under sixteen roots, followed here.
 local function claimSurvivors(steps: any): ...any
@@ -1373,9 +1423,19 @@ end
 -- random programs, all without a collection.
 UNITS[#UNITS + 1] = {
     name = "claimunits",
-    modules = {"claimunits", "unitentry", "nupp.runtime.vm.claims"},
-    paths = {["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp"},
-    entries = {{"claimunits", "replaced", 0}, {"claimunits", "chain", 2}, {"claimunits", "churn", 2}},
+    modules = {"claimunits", "unitentry", "nupp.runtime.vm.claims", "nupp.runtime.vm.weaklinks"},
+    paths = {
+        ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
+        ["nupp.runtime.vm.weaklinks"] = ROOT .. "/src/nupp/runtime/vm/weaklinks.nupp"
+    },
+    entries = {
+        {"claimunits", "replaced", 0},
+        {"claimunits", "chain", 2},
+        {"claimunits", "churn", 2},
+        {"claimunits", "weakly", 3},
+        {"claimunits", "weakChain", 2},
+        {"claimunits", "weakArray", 0}
+    },
     cases = function(): ...any
         local cases: any = {{"replaced", {}, 0}}
         for _, one in ipairs({{1, 1}, {1000, 7}, {200000, 64}}) do
@@ -1387,6 +1447,18 @@ UNITS[#UNITS + 1] = {
                 cases[#cases + 1] = {"churn", {steps, budget}, survivors}
             end
         end
+        for mode = 1, 3 do
+            for _, steps in ipairs({100, 3000}) do
+                local left: any = weakSurvivors(steps, mode)
+                for _, budget in ipairs({0, 1, 1000}) do
+                    cases[#cases + 1] = {"weakly", {steps, mode, budget}, left}
+                end
+            end
+        end
+        -- The table and the last key's value go last: two objects without a chain.
+        cases[#cases + 1] = {"weakChain", {1, 1}, 1}
+        cases[#cases + 1] = {"weakChain", {20000, 3}, 1}
+        cases[#cases + 1] = {"weakArray", {}, 310}
 
         return cases
     end

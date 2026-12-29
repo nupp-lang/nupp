@@ -1,13 +1,16 @@
 -- Claims on heap objects (nupp.runtime.vm.claims) with no collection at all: replacing
 -- a field with itself and with an alias, a chain far deeper than any stack, a bounded
 -- release, weak indexes that forget an object with its last claim, and random programs
--- without rings. Each answers counts run.nupp works out on its own, plus a billion for
--- every check that failed.
+-- without rings. Weak tables lose an entry with the object it names, and are freed with
+-- entries in them. Each answers counts run.nupp works out on its own, plus a billion
+-- for every check that failed.
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const claims = require("nupp.runtime.vm.claims")
+const hashes = require("nupp.runtime.vm.objecttable")
+const weaklinks = require("nupp.runtime.vm.weaklinks")
 
 const WRONG: uint64 = 1000000000ULL
 
@@ -195,6 +198,298 @@ export function churn(steps: uint64, budget: uint64): uint64
             local made = h.stats.allocated
             local bad = h.liveCount + miss(q.dropped == q.taken + made and q.waiting == 0ULL)
             answer = answer + bad * WRONG
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- A counted weak table with an empty hash part, and one claim.
+local function weakTable(h: heap.Heap*, mode: uint64): uint64
+    @unsafe do
+        h.coreTables = 1ULL
+        local bytes = native.sizeOf<heap.TableBody>()
+        local o = heap.allocRaw(h, heap.KIND_TABLE, bytes + 8ULL)
+        local body = native.address(o as voidptr) + heap.HEADER_BYTES
+        local i: uint64 = 0ULL
+        while i <= bytes do
+            native.store64(native.pointer(body + i), 0, 0ULL)
+            i = i + 8ULL
+        end
+        o.auxLen = 0ULL
+        o.auxPtr = 0ULL
+        o.aux = mode | heap.TABLE_SET
+        (native.pointer(body) as heap.TableBody*).meta = values.NIL
+        claims.begin(o)
+
+        return heap.objectValue(o)
+    end
+end
+
+local function body(t: uint64): heap.TableBody*
+    @unsafe do
+        return native.pointer(native.address(heap.objectHeader(t) as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
+    end
+end
+
+local function hashOf(t: uint64): heap.ValueTable*
+    @unsafe do
+        return native.offset(body(t) as voidptr, native.fieldOffset<heap.TableBody>("hashPtr")) as heap.ValueTable*
+    end
+end
+
+local function countSet(t: uint64, more: uint64, fewer: uint64): nil
+    @unsafe do
+        local live = heap.tableSetCount(heap.objectHeader(t))
+        native.store64(live, 0, native.load64(live, 0) + more - fewer)
+    end
+end
+
+-- Stores `value`, or nothing when it is nil, under `key`. The caller only lends both.
+local function store(h: heap.Heap*, q: claims.Queue*, t: uint64, key: uint64, value: uint64): nil
+    @unsafe do
+        local o = heap.objectHeader(t)
+        local mode = o.aux as uint64
+        local links = claims.linksOf(q)
+        local ownsKey = mode & weaklinks.WEAK_KEYS == 0ULL
+        local ownsValue = mode & weaklinks.WEAK_VALUES == 0ULL
+        local hash = hashOf(t)
+        if value ~= values.NIL then
+            if ownsKey then
+                claims.retain(q, key)
+            end
+            if ownsValue then
+                claims.retain(q, value)
+            end
+        end
+        local slot = hashes.coregetslot(hash, key)
+        local old = values.NIL
+        if slot ~= 0ULL then
+            old = native.load64(native.pointer(slot), 0)
+        end
+        if old ~= values.NIL then
+            weaklinks.unbind(links, o, key, old)
+        end
+        if value ~= values.NIL then
+            if slot ~= 0ULL then
+                native.store64(native.pointer(slot), 0, value)
+            else
+                if hash.ptr == 0ULL then
+                    hashes.coreinitialize(hash, h, 4ULL)
+                end
+                local status = hashes.coreinsert(hash, key, value)
+                while status ~= 0ULL do
+                    if hashes.coregrow(hash) ~= 0ULL then
+                        error("claim units: no room for an entry")
+                    end
+                    status = hashes.coreinsert(hash, key, value)
+                end
+            end
+            weaklinks.bind(h, links, o, key, value)
+            countSet(t, 1ULL, 0ULL)
+        elseif old ~= values.NIL then
+            native.store64(native.pointer(slot), 0, values.NIL)
+            hashes.coredeadkeys(h, o, 0ULL, 0xffffffffffffffffULL)
+        end
+        if old ~= values.NIL then
+            countSet(t, 0ULL, 1ULL)
+            if ownsKey then
+                claims.release(h, q, key)
+            end
+            if ownsValue then
+                claims.release(h, q, old)
+            end
+        end
+    end
+end
+
+-- The live entries of a table, or WRONG when its count of them is off or one names a
+-- dead object.
+local function entriesOf(t: uint64): uint64
+    @unsafe do
+        local hash = hashOf(t)
+        local position: uint64 = 0ULL
+        local found: uint64 = 0ULL
+        local bad: uint64 = 0ULL
+        while hash.ptr ~= 0ULL and position < hash.length do
+            local bucket = hashes.tableOwnedEntryBucket(hash, position)
+            local at = native.pointer(hash.ptr + bucket * 16ULL)
+            local value = native.load64(at, 8)
+            if value ~= values.NIL then
+                found = found + 1ULL
+                bad = bad + miss(countOf(native.load64(at, 0)) ~= 0ULL and countOf(value) ~= 0ULL)
+            end
+            position = position + 1ULL
+        end
+        bad = bad + miss(native.load64(heap.tableSetCount(heap.objectHeader(t)), 0) == found)
+
+        return found + bad * WRONG
+    end
+end
+
+local function finish(h: heap.Heap*, q: claims.Queue*): nil
+    while claims.drain(h, q, 64ULL) do
+    end
+end
+
+-- Random stores into two weak tables of `mode` between eight keys and eight values,
+-- each replaced now and then, as the tables are. Answers the live entries and objects
+-- at the end.
+export function weakly(steps: uint64, mode: uint64, budget: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local q = native.pointer(room(a, native.sizeOf<claims.Queue>())) as claims.Queue*
+            -- Eight keys, eight values and two tables.
+            local roots = room(a, 144ULL)
+            local i: uint64 = 0ULL
+            while i < 18ULL do
+                native.store64(native.pointer(roots + i * 8ULL), 0, values.NIL)
+                i = i + 1ULL
+            end
+            i = 0ULL
+            while i < 16ULL do
+                claims.replace(h, q, roots + i * 8ULL, node(h, 1ULL))
+                i = i + 1ULL
+            end
+            claims.replace(h, q, roots + 128ULL, weakTable(h, mode))
+            claims.replace(h, q, roots + 136ULL, weakTable(h, mode))
+            local x: uint64 = 88172645463325252ULL
+            i = 0ULL
+            while i < steps do
+                x = x ~ (x << 13ULL)
+                x = x ~ (x >> 7ULL)
+                x = x ~ (x << 17ULL)
+                local op = x & 31ULL
+                local key = roots + ((x >> 8ULL) & 7ULL) * 8ULL
+                local value = roots + 64ULL + ((x >> 16ULL) & 7ULL) * 8ULL
+                local table = roots + 128ULL + ((x >> 24ULL) & 1ULL) * 8ULL
+                local t = native.load64(native.pointer(table), 0)
+                if op < 16ULL then
+                    store(h, q, t, native.load64(native.pointer(key), 0), native.load64(native.pointer(value), 0))
+                elseif op < 20ULL then
+                    store(h, q, t, native.load64(native.pointer(key), 0), values.NIL)
+                elseif op < 22ULL and mode == 3ULL then
+                    -- One object on both weak sides.
+                    store(h, q, t, native.load64(native.pointer(key), 0), native.load64(native.pointer(key), 0))
+                elseif op < 26ULL then
+                    claims.replace(h, q, key, node(h, 1ULL))
+                elseif op < 31ULL then
+                    claims.replace(h, q, value, node(h, 1ULL))
+                else
+                    claims.replace(h, q, table, weakTable(h, mode))
+                end
+                claims.drain(h, q, budget)
+                i = i + 1ULL
+            end
+            finish(h, q)
+            answer = entriesOf(
+                native.load64(native.pointer(roots), 128)
+            ) + entriesOf(native.load64(native.pointer(roots), 136))
+            answer = answer * 1000ULL + h.liveCount
+            i = 0ULL
+            while i < 18ULL do
+                claims.replace(h, q, roots + (17ULL - i) * 8ULL, values.NIL)
+                claims.drain(h, q, budget)
+                i = i + 1ULL
+            end
+            finish(h, q)
+            local bad = h.liveCount + claims.linksOf(q).count
+            bad = bad + miss(q.dropped == q.taken + h.stats.allocated and q.waiting == 0ULL)
+            answer = answer + bad * WRONG
+            weaklinks.discard(claims.linksOf(q))
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- A weak-keyed table in which each key's value is the next key, held by nothing else.
+-- Dropping the first key empties it, however long the chain. Answers the objects left.
+export function weakChain(count: uint64, steps: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local q = native.pointer(room(a, native.sizeOf<claims.Queue>())) as claims.Queue*
+            local t = weakTable(h, weaklinks.WEAK_KEYS)
+            local first = node(h, 0ULL)
+            local last = first
+            local i: uint64 = 0ULL
+            while i < count do
+                local made = node(h, 0ULL)
+                store(h, q, t, last, made)
+                claims.release(h, q, made)
+                last = made
+                i = i + 1ULL
+            end
+            local bad = miss(entriesOf(t) == count)
+            claims.release(h, q, first)
+            bad = bad + miss(entriesOf(t) == count - 1ULL)
+            while claims.drain(h, q, steps) do
+            end
+            bad = bad + miss(entriesOf(t) == 0ULL)
+            answer = h.liveCount + bad * WRONG
+            weaklinks.discard(claims.linksOf(q))
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- Weak values in a table's array part: one object at both ends and one inside. The
+-- array is trimmed as its last items die. Answers the lengths seen, as digits.
+export function weakArray(): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local q = native.pointer(room(a, native.sizeOf<claims.Queue>())) as claims.Queue*
+            local t = weakTable(h, weaklinks.WEAK_VALUES)
+            local o = heap.objectHeader(t)
+            local ends = node(h, 0ULL)
+            local inside = node(h, 0ULL)
+            local kept = node(h, 0ULL)
+            local items = room(a, 32ULL)
+            native.store64(native.pointer(items), 0, kept)
+            native.store64(native.pointer(items), 8, ends)
+            native.store64(native.pointer(items), 16, inside)
+            native.store64(native.pointer(items), 24, ends)
+            body(t).arrayPtr = items
+            body(t).arrayLen = 4ULL
+            body(t).arrayCap = 4ULL
+            o.auxPtr = items
+            o.auxLen = 4ULL
+            local i: uint64 = 0ULL
+            while i < 4ULL do
+                weaklinks.bind(
+                    h,
+                    claims.linksOf(q),
+                    o,
+                    weaklinks.arrayKey(i),
+                    native.load64(native.pointer(items + i * 8ULL), 0)
+                )
+                i = i + 1ULL
+            end
+            claims.release(h, q, ends)
+            answer = o.auxLen
+            claims.release(h, q, inside)
+            answer = answer * 10ULL + body(t).arrayLen
+            -- Freed with an item that is still alive, whose link has to go too.
+            claims.release(h, q, t)
+            finish(h, q)
+            answer = answer * 10ULL + claims.linksOf(q).count
+            claims.release(h, q, kept)
+            finish(h, q)
+            answer = answer + h.liveCount * WRONG
+            weaklinks.discard(claims.linksOf(q))
             heap.destroy(h)
         end
     end
