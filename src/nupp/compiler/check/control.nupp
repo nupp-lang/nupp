@@ -1035,7 +1035,7 @@ export function install(c: state.Checker): state.StatHandlers
             local token = expr and S.kind(view, expr) == "name" and S.field(view, expr, "token") or nil
             if expr and token and #S.field(view, stat, "exprs") == 1 and token.text == "self" then
                 c.infer(expr)
-                local body = c.functionBodies[#c.functionBodies]
+                local body = c.functionBody
                 local receiver = body
                     and S.field(view, body, "params")
                     and S.field(view, body, "params")[1]
@@ -1069,10 +1069,10 @@ export function install(c: state.Checker): state.StatHandlers
             end
         end
         if c.edition == 2 and not annotatedPack and not constructor then
-            editions.refuseUntypedReturns(c, stat, c.functionBodies[#c.functionBodies])
+            editions.refuseUntypedReturns(c, stat, c.functionBody)
         end
         local returnedPack = constructor and T.pack({}) or c.inferListPack(S.field(view, stat, "exprs"))
-        if not annotatedPack and c.functionBodies[#c.functionBodies] then
+        if not annotatedPack and c.functionBody then
             returnedPack = editionlists.returned(c, S.field(view, stat, "exprs") or {}, returnedPack)
         end
         local ts = returnedPack.head
@@ -1127,7 +1127,7 @@ export function install(c: state.Checker): state.StatHandlers
             return returned and returned.partitionFields or nil
         end
 
-        local functionBody = c.functionBodies[#c.functionBodies]
+        local functionBody = c.functionBody
         if functionBody then
             for result = 1, #ts do
                 local returned = returnedExpression(result)

@@ -27,6 +27,9 @@
 #define VERSION 2
 #define BACKEND 2
 
+/* The version of code that only a program it is linked into has. */
+#define LINKED_BACKEND 3
+
 #if defined(__aarch64__)
 #define MACHINE 1
 #else
@@ -75,6 +78,13 @@ static int within (uint64_t bytes, uint64_t offset, uint64_t count,
          count <= (bytes - offset) / width;
 }
 
+/* Whether the code linked into the program is this section's. */
+static int islinked (const unsigned char *section) {
+  uint64_t identity = field(section, HEADER_IDENTITY);
+
+  return identity && nuppnativelinked[NATIVE_LINKED_IDENTITY] == identity;
+}
+
 /* The address of the runtime's function name `index` names, or 0. */
 static uint64_t called (const unsigned char *section, uint64_t index) {
   uint64_t bytes = field(section, HEADER_BYTES);
@@ -89,13 +99,21 @@ static uint64_t called (const unsigned char *section, uint64_t index) {
   return nuppruntimecall((const char *)section + at, (size_t)length);
 }
 
+/* Whether this program has the code of `section`: its own copy, or linked in.
+ */
+static int hascode (const unsigned char *section) {
+  uint64_t backend = field(section, HEADER_BACKEND);
+
+  return backend == BACKEND || (backend == LINKED_BACKEND && islinked(section));
+}
+
 size_t nuppnativebytes (const void *image) {
   const unsigned char *section = image;
 
   if (field(section, HEADER_MAGIC) != MAGIC ||
       field(section, HEADER_VERSION) != VERSION ||
-      field(section, HEADER_MACHINE) != MACHINE ||
-      field(section, HEADER_BACKEND) != BACKEND || !NUPP_RUNTIME_DIGEST ||
+      field(section, HEADER_MACHINE) != MACHINE || !hascode(section) ||
+      !NUPP_RUNTIME_DIGEST ||
       field(section, HEADER_RUNTIME) != NUPP_RUNTIME_DIGEST) {
     return 0;
   }
@@ -140,9 +158,7 @@ uint64_t nuppnativeidentity (const void *image) {
 }
 
 const void *nuppnativelinkedcode (const void *image) {
-  uint64_t identity = nuppnativeidentity(image);
-
-  if (!identity || nuppnativelinked[NATIVE_LINKED_IDENTITY] != identity) {
+  if (!islinked(image)) {
     return 0;
   }
 

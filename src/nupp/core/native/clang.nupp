@@ -1,0 +1,252 @@
+--[[
+An image's compiled code as files for clang (specs/todo/compiler/native-code.md, "Writing
+LLVM IR"): the functions of each source file as one file of LLVM IR, and one of assembler
+text that says where each function can be entered.
+
+`scripts/core-bridge` links them when NUPP_CORE_NATIVE_CODE names their directory. The
+image's section holds no code then. It names the code that belongs to it, and the
+runtime runs what is linked when that is the one (native/corec/nativelinked.h).
+
+The runtime enters code with registers of its own choice (native/corec/releasecalls.c),
+and clang's functions take C's. So each instruction a function can be entered at has a
+piece that loads which one it is, and goes on where the function's pieces share the
+rest.
+]]
+
+local fingerprint = require("nupp.compiler.project.fingerprint")
+const flatgraph = require("nupp.compiler.llvm.flatgraph")
+const modules = require("nupp.compiler.llvm.module")
+const encoding = require("nupp.core.optimize.encoding")
+const section = require("nupp.core.native.section")
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+const {type Module} = require("nupp.compiler.llvm.module")
+const {type Target} = require("nupp.core.native.section")
+
+--- A function written for clang. It is plain data, so it can be kept from one build to
+--- the next.
+export type Written = {
+    --- How many instructions the function has, and the bytes of those it can be entered
+    --- at, in order.
+    instructions: integer,
+    entries: {integer},
+
+    --- Its text, under the name UNNAMED, and the symbols of what it calls and how each
+    --- is declared.
+    text: string,
+    called: {string},
+    declared: {[string]: string}
+}
+
+--- Where a frame holds the addresses of its integer and float windows.
+export type Windows = {
+    integers: integer,
+    floats: integer
+}
+
+--- What a build has clang compile: the text of each file by its name, and what the
+--- image holds in place of code.
+export type Program = {
+    files: {[string]: string},
+    section: string
+}
+
+--- The file that says where each function can be entered.
+export const INDEX = "index.s"
+
+--- The names of the others, as a pattern.
+export const MODULE = "^module%d+%.ll$"
+
+const ARM64 = "aarch64"
+const WINDOWS = "windows"
+const MACOS = "macos"
+
+const WORD: integer = 8
+const HALF: integer = 4
+const ALIGNMENT: integer = 16
+
+-- The words of the linked code's header ahead of the first function's, and those of a
+-- function's ahead of its offsets (nupp.core.native.section).
+const REGION_WORDS: integer = 2
+const FUNCTION_WORDS: integer = 2
+
+-- What a function is called until the program it goes in numbers it.
+const UNNAMED = "nuppnative"
+
+-- The runtime's modules, whose C names leave the namespace out.
+const RUNTIME = "^nupp%.runtime%.%a+%."
+
+-- What the pieces do after the first loads the byte of the instruction: the byte goes
+-- in the exit record, and the frame, its windows and the context where C takes them.
+const X64_ENTRY = "  movq 8(%%rsp), %%rdi\n  movl $%d, %%eax\n  jmp %s\n"
+const X64_SHARED = [[
+  movq %%rax, (%%rdi)
+  movq %%r13, %%rsi
+  movq %d(%%r12), %%rdx
+  movq %d(%%r12), %%rcx
+  movq %%r14, %%r8
+  movq %%r12, %%r9
+  jmp %s
+]]
+const ARM64_ENTRY = "  movz w9, #%d\n  movk w9, #%d, lsl #16\n  b %s\n"
+const ARM64_SHARED = [[
+  ldr x0, [sp, #160]
+  str x9, [x0]
+  mov x1, x21
+  ldr x2, [x20, #%d]
+  ldr x3, [x20, #%d]
+  mov x4, x22
+  mov x5, x20
+  b %s
+]]
+
+-- The pieces pass arguments as System V does, on Windows too. No other program reaches
+-- the function.
+const X64_LINKAGE = "hidden x86_64_sysvcc"
+
+const HALF_BITS: integer = 16
+const HALF_MASK: integer = 0xffff
+
+local contentDigest = fingerprint.contentDigest(true)
+
+-- How much of a digest an identity holds: 60 bits, in hexadecimal digits.
+const IDENTITY_DIGITS: integer = 15
+
+local function symbolOf(callee: any): string
+    return ((((callee.module as string) .. "."):gsub(RUNTIME, "") .. callee.name):gsub("%.", "_"))
+end
+
+--- The lowered graph `g` of a function with `instructions` instructions that can be
+--- entered at the bytes `entries`, for `machine`.
+--- @raises string when it holds an operation that LLVM IR has no form for here
+export function write(g: Graph, machine: string, instructions: integer, entries: {integer}): Written
+    local file = modules.new()
+    flatgraph.add(
+        {module = file, symbolOf = symbolOf, linkage = machine == ARM64 and "hidden" or X64_LINKAGE},
+        g,
+        UNNAMED
+    )
+
+    return {
+        instructions = instructions,
+        entries = entries,
+        text = file.functions[1] as string,
+        called = file.declarations,
+        declared = file.declared
+    }
+end
+
+local function aligned(bytes: integer): integer
+    return bytes + -bytes % ALIGNMENT
+end
+
+-- The functions `ids`, in order, as one file for clang.
+local function fileOf(functions: {[integer]: Written}, ids: {integer}): string
+    local file: Module = modules.new()
+    for _, id in ipairs(ids) do
+        local written = functions[id] as Written
+        for _, symbol in ipairs(written.called) do
+            modules.declare(file, symbol, written.declared[symbol] as string)
+        end
+        local name = UNNAMED .. id
+        local text = written.text:gsub("@" .. UNNAMED .. "%(", "@" .. name .. "(", 1)
+        modules.define(file, name, text)
+    end
+
+    return modules.text(file)
+end
+
+-- The pieces that enter function `id`.
+local function entriesOf(target: Target, windows: Windows, prefix: string, id: integer, written: Written): string
+    local arm = target.machine == ARM64
+    local out: {string} = {}
+    local shared = ("Ls%d"):format(id)
+    for _, byte in ipairs(written.entries) do
+        local label = ("Le%d_%d:\n"):format(id, byte // encoding.INSTRUCTION_BYTES)
+        if arm then
+            out[#out + 1] = label .. ARM64_ENTRY:format(byte & HALF_MASK, byte >> HALF_BITS, shared)
+        else
+            out[#out + 1] = label .. X64_ENTRY:format(byte, shared)
+        end
+    end
+    local body = (arm and ARM64_SHARED or X64_SHARED):format(windows.integers, windows.floats, prefix .. UNNAMED .. id)
+    out[#out + 1] = shared .. ":\n" .. body
+
+    return table.concat(out)
+end
+
+-- What says where function `id` can be entered: as nupp.core.native.section has it.
+local function headerOf(id: integer, written: Written): string
+    local entered: {[integer]: boolean} = {}
+    for _, byte in ipairs(written.entries) do
+        entered[byte // encoding.INSTRUCTION_BYTES] = true
+    end
+    local offsets: {string} = {}
+    for index = 0, written.instructions - 1 do
+        offsets[index + 1] = entered[index] and ("Le%d_%d-Lh%d"):format(id, index, id) or "0"
+    end
+
+    return (
+        "Lh%d:\n  .quad 0, %d\n  .long %s\n  .p2align 4\n"
+    ):format(id, written.instructions, table.concat(offsets, ", "))
+end
+
+--- What clang compiles for an image of `count` functions, on `platform` (linux, macos
+--- or windows). `functions` has those written, by id from 1, and `sourceOf` answers
+--- which file each comes from.
+export function program(
+    target: Target,
+    platform: string,
+    windows: Windows,
+    functions: {[integer]: Written},
+    sourceOf: function(integer): string,
+    count: integer
+): Program
+    local prefix = platform == MACOS and "_" or ""
+    local headers: {integer} = {}
+    local index: {string} = {}
+    local entries: {string} = {}
+    local sources: {string} = {}
+    local bySource: {[string]: {integer}} = {}
+    local at = REGION_WORDS * WORD
+    for id = 1, count do
+        headers[id] = 0
+        local written = functions[id]
+        if written ~= nil then
+            headers[id] = at
+            at += aligned(FUNCTION_WORDS * WORD + written.instructions * HALF)
+            index[#index + 1] = headerOf(id, written)
+            entries[#entries + 1] = entriesOf(target, windows, prefix, id, written)
+            local source = sourceOf(id)
+            local ids = bySource[source]
+            if ids == nil then
+                sources[#sources + 1] = source
+                bySource[source] = {id}
+            else
+                ids[#ids + 1] = id
+            end
+        end
+    end
+    table.sort(sources)
+    local files: {[string]: string} = {}
+    local parts: {string} = {tostring(target.runtime), section.wordsOf(headers)}
+    for place, source in ipairs(sources) do
+        local text = fileOf(functions, bySource[source] as {integer})
+        files[("module%d.ll"):format(place)] = text
+        parts[#parts + 1] = text
+    end
+    parts[#parts + 1] = table.concat(entries)
+    local digest = contentDigest(table.concat(parts, "\0"))
+    local identity = assert(math.tointeger(tonumber(digest:sub(1, IDENTITY_DIGITS), 16))) | 1
+    local symbol = prefix .. section.LINKED
+    files[INDEX] = table.concat({
+        (".text\n.p2align 4\n.globl %s\n%s:\n  .quad %d, 0\n  .quad %d, 0\n"):format(symbol, symbol, identity, at),
+        table.concat(index),
+        table.concat(entries),
+        (
+            ".data\n.p2align 3\n.globl %s\n%s:\n  .quad 0\n"
+        ):format(prefix .. section.LINKED_SLOTS, prefix .. section.LINKED_SLOTS),
+        platform == "linux" and ".section .note.GNU-stack,\"\",%progbits\n" or ""
+    })
+
+    return {files = files, section = section.linked(target, headers, identity)}
+end

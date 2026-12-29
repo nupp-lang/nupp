@@ -183,8 +183,8 @@ function M.malformedStreamsAreRefused(): nil
     local codes = words.opcodeTable()
     test(
         refusal(function(): any
-            return words.decode(codes, {0}, 1)
-        end):find("no opcode is numbered 0", 1, true) ~= nil
+            return words.decode(codes, {241}, 1)
+        end):find("no opcode is numbered 241", 1, true) ~= nil
     )
     test(
         refusal(function(): any
@@ -199,7 +199,7 @@ function M.malformedStreamsAreRefused(): nil
     test(
         refusal(function(): any
             return words.opcodeTable({
-                {name = "X", constant = "X", number = 255, extended = false, flow = "next", fields = {}}
+                {name = "X", constant = "X", number = words.EXT, extended = false, flow = "next", fields = {}}
             })
         end):find("which the format keeps", 1, true) ~= nil
     )

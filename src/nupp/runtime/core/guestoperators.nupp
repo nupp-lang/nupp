@@ -1,0 +1,177 @@
+--[[
+What `a + b`, `a - b`, `a * b`, `a % b`, `a < b`, `a <= b` and `#a` mean for values
+the inline answers of `nupp.runtime.core.guestarith` leave: wide integers, strings,
+storage, Sets and whatever a metatable decides.
+
+Each answers as `nupp.runtime.core.guestindex` does: the value to write, or `FAILED`
+or `CALLED` in its place.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const context = require("nupp.runtime.core.context")
+const corestorage = require("nupp.runtime.core.corestorage")
+const gueststorage = require("nupp.runtime.core.gueststorage")
+const strings = require("nupp.runtime.core.corestrings")
+const wide = require("nupp.runtime.core.coreintegers")
+const tables = require("nupp.runtime.core.coretables")
+const framedtext = require("nupp.runtime.core.framedtext")
+const guestscope = require("nupp.runtime.core.guestscope")
+const guestarith = require("nupp.runtime.core.guestarith")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const guestindex = require("nupp.runtime.core.guestindex")
+const guestmeta = require("nupp.runtime.core.guestmeta")
+const guestsetops = require("nupp.runtime.core.guestsetops")
+const setoperations = require("nupp.runtime.setoperations")
+const ops = require("nupp.runtime.core.guestops")
+
+-- Records that `pc` raised `fault` over its operands and answers `FAILED`.
+local function faulted(ctx: voidptr, frame: voidptr, pc: voidptr, fault: uint64, left: uint64, right: uint64): uint64
+    guesterrors.fault(ctx, fault, left, right)
+    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+    return guestindex.FAILED
+end
+
+--- What `left` and `right` make under `operation` of `guestarith`, whose metamethod's
+--- result lands in slot `into`.
+export function arithmetic(
+    ctx: voidptr,
+    frame: voidptr,
+    pc: voidptr,
+    operation: uint64,
+    left: uint64,
+    right: uint64,
+    into: uint64
+): uint64
+    -- A number, or one of nil, true and false for operands it leaves.
+    local result = guestarith.arithmetic(operation, left, right)
+    if result == values.NIL then
+        result = guestarith.wideresult(ctx, operation, left, right)
+    end
+    if result == values.NIL then
+        ops.fail(ctx, frame, pc, ops.RESOURCE)
+
+        return guestindex.FAILED
+    elseif result == values.FALSE then
+        return faulted(ctx, frame, pc, guestscope.FAULT_MODZERO, left, right)
+    elseif result ~= values.TRUE then
+        return result
+    end
+    if operation == guestarith.ADD and corestorage.isstorage(left) then
+        -- Storage plus a count of elements is a view from there on.
+        local view = gueststorage.storageoffset(ctx, left, right)
+        if view == values.TRUE then
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+
+            return guestindex.FAILED
+        end
+
+        return view
+    elseif operation == guestarith.SUB then
+        -- A Set minus a Set is their difference, or its metatable's route.
+        local route = guestsetops.route(ctx, setoperations.DIFFERENCE, left, right)
+        if route == values.TRUE then
+            return guestsetops.operate(ctx, setoperations.DIFFERENCE, left, right)
+        elseif route ~= values.NIL then
+            return guestindex.routed(
+                ctx,
+                frame,
+                pc,
+                route,
+                left,
+                right,
+                into | setoperations.DIFFERENCE << guestindex.OPERATION_BITS
+            )
+        end
+    end
+    local callee = guestmeta.binaryMeta(ctx, guestmeta.META_ADD + operation, left, right)
+    if callee ~= 0ULL then
+        return guestindex.called(ctx, frame, pc, callee, left, right, into)
+    end
+
+    return faulted(ctx, frame, pc, guestscope.FAULT_ARITH, left, right)
+end
+
+--- Whether `left` comes before `right`, or is equal to it where `orEqual`, for operands
+--- `guestarith.compare` leaves.
+export function order(
+    ctx: voidptr,
+    frame: voidptr,
+    pc: voidptr,
+    orEqual: boolean,
+    left: uint64,
+    right: uint64,
+    into: uint64
+): uint64
+    local result = guestarith.wideorder(orEqual, left, right)
+    if result > 1ULL then
+        result = guestarith.strorder(orEqual, left, right)
+    end
+    if result <= 1ULL then
+        return native.chooseWord(result == 1ULL, values.TRUE, values.FALSE)
+    end
+    -- A metatable's function may keep both operands.
+    left = framedtext.independent(ctx, left)
+    right = framedtext.independent(ctx, right)
+    local meta = guestmeta.META_LT
+    local setOperation = setoperations.PROPER_SUBSET
+    if orEqual then
+        meta = guestmeta.META_LE
+        setOperation = setoperations.SUBSET
+    end
+    local truth = into | guestindex.TRUTH
+    -- Sets order by inclusion, or by their metatable's route.
+    local route = guestsetops.route(ctx, setOperation, left, right)
+    if route == values.TRUE then
+        return guestsetops.operate(ctx, setOperation, left, right)
+    elseif route ~= values.NIL then
+        return guestindex.routed(ctx, frame, pc, route, left, right, truth | setOperation << guestindex.OPERATION_BITS)
+    end
+    local callee = guestmeta.binaryMeta(ctx, meta, left, right)
+    if callee ~= 0ULL then
+        return guestindex.called(ctx, frame, pc, callee, left, right, truth)
+    end
+
+    return faulted(ctx, frame, pc, guestscope.FAULT_COMPARE, left, right)
+end
+
+--- The length of `value`: a string's bytes, a Set's members, or what a table's `__len`
+--- or the table itself says.
+export function length(ctx: voidptr, frame: voidptr, pc: voidptr, value: uint64, into: uint64): uint64
+    local header = guestmeta.tableof(value)
+    if header ~= 0ULL then
+        if not tables.isSet(header) then
+            local callee = guestmeta.binaryMeta(ctx, guestmeta.META_LEN, value, values.NIL)
+            if callee ~= 0ULL then
+                return guestindex.called(ctx, frame, pc, callee, value, value, into)
+            end
+        end
+
+        return values.TAG_INTEGER | tables.length(header)
+    end
+    local text = strings.header(value)
+    if text == 0ULL then
+        return faulted(ctx, frame, pc, guestscope.FAULT_LENGTH, value, values.NIL)
+    end
+
+    return values.TAG_INTEGER | strings.length(text)
+end
+
+--- `math.floor` of `value`: an integer when the floor is one an integer word holds (as
+--- Lua answers an integer when it fits), else the float; `guestindex.FAILED`, with
+--- nothing recorded, for what is no number.
+export function floor(value: uint64): uint64
+    if value & 0xffff000000000000ULL == values.TAG_INTEGER or wide.boxed(value) then
+        return value
+    elseif value & values.QNAN == values.QNAN and value ~= values.QNAN then
+        return guestindex.FAILED
+    end
+    local floored = native.floor(native.fromBits(value))
+    local limit = native.fromBits(0x42e0000000000000ULL)
+    if floored >= -limit and floored < limit then
+        return values.TAG_INTEGER | (native.word(native.toInt(floored)) & values.PAYLOAD)
+    end
+
+    return native.chooseWord(floored ~= floored, values.QNAN, native.bits(floored))
+end

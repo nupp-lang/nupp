@@ -22,21 +22,12 @@ local M = {}
 
 local windows = package.config:sub(1, 1) == "\\"
 local SOURCE = paths.root .. "/src/"
-local DERIVED = {"Move", "Nil", "Not", "JmpIf", "JmpIfNot", "GetCell"}
+local DERIVED = {"Move", "Nil", "Not", "GetCell"}
 -- The handlers that call no runtime function, whose graphs match exactly.
 local STRAIGHT = {"Move", "Nil", "Not"}
 -- The shipped handlers of DERIVED, as the native build lowered them before
 -- the derived ones replaced them.
 local SHIPPED = dofile(paths.tests .. "/compiler/pe/shippedhandlers.lua")
-
--- A uint64 constant `name` of runtime module `module`, from its source.
-local function constant(module, name)
-    local file = assert(io.open(SOURCE .. module:gsub("%.", "/") .. ".nupp", "rb"))
-    local text = file:read("a")
-    file:close()
-
-    return tonumber((assert(text:match("export const " .. name .. ": uint64 = (%d+)ULL"), name)))
-end
 
 -- A value's text with tables by sorted key, functions and cycles left out:
 -- how shippedhandlers.lua records a call's service declaration.
@@ -219,16 +210,7 @@ function M.stepOpcodesAreTheTablesNumbers()
     test.eq(exported.MOVE.value, opcode("Move"))
     test.eq(exported.NIL.value, opcode("Nil"))
     test.eq(exported.NOT.value, opcode("Not"))
-    test.eq(exported.JMP_IF.value, opcode("JmpIf"))
-    test.eq(exported.JMP_IF_NOT.value, opcode("JmpIfNot"))
     test.eq(exported.GET_CELL.value, opcode("GetCell"))
-    test.eq(exported.K.value, opcode("K"))
-    test.eq(exported.ADD.value, opcode("Add"))
-    test.eq(exported.SUB.value, opcode("Sub"))
-    test.eq(exported.LT.value, opcode("Lt"))
-    test.eq(exported.LE.value, opcode("Le"))
-    test.eq(exported.JMP.value, opcode("Jmp"))
-    test.eq(exported.RET.value, opcode("Ret"))
 end
 
 function M.moveDecodesWritesAdvancesAndDispatches()
@@ -251,7 +233,7 @@ end
 -- The evaluator's frames and safepoints name values the graph stage renumbers,
 -- so a handler graph that a compiler keeps or is sent carries none.
 function M.derivedGraphsKeepNoneOfTheEvaluatorsRecords()
-    for _, name in ipairs({"CallK", "Add", "Jmp"}) do
+    for _, name in ipairs({"GetIdx", "SetIdx", "Eq"}) do
         local g = derive(name)
         test.eq(g.safepoints, nil, name)
         test.eq(g.frames, nil, name)
@@ -300,9 +282,9 @@ local function callees(g)
     return table.concat(found, " ")
 end
 
--- The dispatched handlers, by name: every handler a runtime dispatches.
+-- The handlers the step function has an arm for, and Invalid, by name.
 local function dispatched()
-    local names = guestbuild.dispatchedHandlers()
+    local names = guestbuild.dispatchedHandlers(runtime())
     table.sort(names)
 
     return names
@@ -406,8 +388,6 @@ function M.derivedHandlersCallTheRuntimesOperations()
             end
         end
     end
-    test.eq(callees(derive("JmpIf")), "nupp.runtime.core.guestops.charge")
-    test.eq(callees(derive("JmpIfNot")), "nupp.runtime.core.guestops.charge")
     test.eq(callees(derive("GetCell")), "nupp.runtime.core.guestops.cellHeader nupp.runtime.core.guestops.fail")
 end
 
@@ -640,26 +620,8 @@ function M.derivedHandlersRunThroughGeneratedCAsTheShippedOnesDo()
     require("tests.helpers.scratchdir").remove(dir)
 end
 
--- The arms that go on in more than one place derive, verify as issued, and dispatch
--- on more than one path: a metamethod call, a finalizer or a return resumes
--- another frame.
-function M.theBaselineArmsDerive()
-    graph.verify(derive("K"))
-    for _, name in ipairs({"Add", "Sub", "Lt", "Le", "Jmp", "Ret"}) do
-        local g = derive(name)
-        graph.verify(g)
-        local dispatches = 0
-        for _, block in ipairs(g.blocks) do
-            if block.term.kind == "dispatch" then
-                dispatches = dispatches + 1
-            end
-        end
-        test(dispatches > 1, name .. " dispatches on its paths")
-    end
-end
-
--- `session` with some of its functions replaced, for a runtime that differs from a
--- built one in those alone.
+-- `session` with some of its functions replaced, for a runtime that differs from a built
+-- one in those alone.
 local function sessionWith(session, changes)
     local changed = {}
     for name, value in pairs(session) do
@@ -672,80 +634,58 @@ local function sessionWith(session, changes)
     return changed
 end
 
--- `text` with `from` replaced, which it holds once.
-local function swapped(text, from, to)
-    local at, stop = text:find(from, 1, true)
-    assert(at and not text:find(from, stop + 1, true), from)
-
-    return text:sub(1, at - 1) .. to .. text:sub(stop + 1)
-end
-
--- The typed step function takes over an instruction by having an arm of its number,
--- once the step function has none. Here LISTLEN takes the number Len leaves.
-function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
-    local fixtures, roots, handlerRoots = guestbuild.runtimeUnits(paths.root, false)
-    -- The edited modules go under a source root of their own, each where its name says,
-    -- so the project finds them by their names. It takes no source from its `build`.
-    local scratch = require("tests.helpers.scratchdir")
-    local include = fs.normalize(scratch.make())
-    local len, listlen = opcode("Len"), opcode("LISTLEN")
-    for _, fixture in ipairs(fixtures) do
-        local text
-        if fixture.moduleName == handlers.STEP_MODULE then
-            text = swapped(source(fixture.path), "export const LEN = " .. len, "")
-            text = swapped(text, "elseif opcode == LEN then", "elseif opcode == 256 then")
-        elseif fixture.moduleName == handlers.TYPED_STEP_MODULE then
-            text = swapped(source(fixture.path), " LISTLEN=" .. listlen .. " ", " LISTLEN=" .. len .. " ")
-            text = swapped(text, "opcode == " .. listlen .. " then", "opcode == " .. len .. " then")
-        end
-        if text ~= nil then
-            fixture.include = include
-            fixture.path = ("%s/%s.nupp"):format(include, (fixture.moduleName:gsub("%.", "/")))
-            assert(fs.mkdir(fs.dirname(fixture.path)) or fs.exists(fs.dirname(fixture.path)))
-            local file = assert(io.open(fixture.path, "wb"))
-            file:write(text)
-            file:close()
+-- The token of the typed step module's `OPCODES`, which names each opcode and its number.
+local function opcodesToken()
+    for _, block in ipairs(runtime().session.tree(handlers.TYPED_STEP_MODULE).root.blocks) do
+        for _, item in ipairs(block.stats) do
+            local stat = item.kind == "exportStmt" and item.stat
+            if stat and stat.kind == "localStmt" and stat.names[1].text == "OPCODES" then
+                return stat.exprs[1].token
+            end
         end
     end
-    local moved = service.buildUnits(fixtures, roots, handlerRoots)
+    error("the typed step module lists no opcodes")
+end
 
-    local names, held = guestbuild.dispatchedHandlers(moved), {}
+-- The typed step function takes over an instruction by having an arm of its number, once
+-- the step function has none, as LEN.V has for Len.
+function M.aTypedHandlerTakesANumberTheStepFunctionLeaves()
+    local names, held = guestbuild.dispatchedHandlers(runtime()), {}
     for _, name in ipairs(names) do
         held[name] = true
     end
-    test(not held.Len and held.Invalid, "the step function no longer handles Len")
-    test.eq(#names, #guestbuild.dispatchedHandlers() - 1, "it handles every other instruction")
-    local dispatch = guestlayout.dispatchNames(held, handlers.typedDispatch(moved))
-    test.eq(dispatch[len + 1], "LISTLEN")
-    test.eq(dispatch[listlen + 1], "Invalid")
-    local g = handlers.dispatched(moved, "LISTLEN")
-    graph.verify(g)
-    test.eq(canonical(g, true), canonical(handlers.dispatched(runtime(), "LISTLEN"), true))
-    local ok, problem = pcall(handlers.dispatched, moved, "Len")
+    test(not held.Len and held.Invalid and held.Move, "the step function handles Move and no Len")
+    local dispatch = guestlayout.dispatchNames(held, handlers.typedDispatch(runtime()))
+    test.eq(dispatch[opcode("Len") + 1], "LEN_V")
+    test.eq(dispatch[opcode("Move") + 1], "Move")
+    graph.verify(handlers.dispatched(runtime(), "LEN_V"))
+    local ok, problem = pcall(handlers.dispatched, runtime(), "Len")
     test(not ok and tostring(problem):find("no arm for Len", 1, true), tostring(problem))
 
     -- A number both have an arm for is refused.
-    local both = sessionWith(moved.session, {
-        tree = function(name)
-            return (name == handlers.STEP_MODULE and runtime() or moved).session.tree(name)
-        end
+    local token = opcodesToken()
+    local kept = token.text
+    token.text = kept:gsub("LEN_V=%d+", "LEN_V=" .. opcode("Move"))
+    assert(token.text ~= kept, "the typed step function lists LEN.V")
+    ok, problem = pcall(handlers.typedDispatch, {
+        catalog = runtime().catalog,
+        session = sessionWith(runtime().session, {})
     })
-    ok, problem = pcall(handlers.typedDispatch, {catalog = moved.catalog, session = both})
+    token.text = kept
     test(not ok and tostring(problem):find("an id the step function handles", 1, true), tostring(problem))
 
     -- Without the step function, the typed one derives Invalid too.
     local alone = {
-        catalog = moved.catalog,
-        session = sessionWith(moved.session, {
+        catalog = runtime().catalog,
+        session = sessionWith(runtime().session, {
             has = function(name)
-                return name ~= handlers.STEP_MODULE and moved.session.has(name)
+                return name ~= handlers.STEP_MODULE and runtime().session.has(name)
             end
         })
     }
     test.eq(table.concat(guestbuild.dispatchedHandlers(alone), " "), "Invalid")
     test.eq(handlers.moduleOf("Invalid", alone), handlers.TYPED_STEP_MODULE)
     test.eq(callees(handlers.dispatched(alone, "Invalid")), "nupp.runtime.core.guestops.fail")
-    scratch.remove(include)
 end
 
 -- A guest's entry installs the typed handlers beside the others: its program is typed

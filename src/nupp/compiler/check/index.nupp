@@ -819,7 +819,7 @@ export function install(c: state.Checker): state.ExprHandlers
         if writing then
             ft, fieldDef, fieldDefs = c.fieldWriteType(base, memberName)
             local constructor = c.constructorFieldStack[#c.constructorFieldStack]
-            local body = constructor and c.functionBodies[#c.functionBodies]
+            local body = constructor and c.functionBody
             local receiver = body
                 and syntaxview.read(c.view, body, "params")
                 and syntaxview.read(c.view, body, "params")[1]

@@ -215,9 +215,13 @@ Some programs that were legal become compile errors. That is accepted, and
 how often it happens in Nupp's own compiler and language server is measured.
 A count by type alone found 357 stores that could close a cycle among the
 compiler's 26,714, and 25 among 3,108 in Tecs. The first version of the check
-refuses 288 stores under `src/`. The compiler's types account for 157 and its
-syntax tree for 110, so an owner for each parse and one for each revision
-decide most of them. None are in the language server's own files. Another
+refused 288 stores under `src/`, 259 in a real build, where calls into other
+modules are known to make new objects. The compiler's syntax tree accounted
+for 110. Those need no annotation: a body that fills an object it made lets
+go of a fixed number of values for each object, and five places that replaced
+part of a tree now change it in place. Of the 178 left, 157 are in the
+compiler's types, which a language server replaces at every recheck, so they
+need an owner for each revision. None are in the language server's own files. Another
 6,736 stores have a type the check can't see through, and how many of those
 would raise is unknown until the check runs in a test build.
 

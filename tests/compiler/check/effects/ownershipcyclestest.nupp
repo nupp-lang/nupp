@@ -103,6 +103,83 @@ return {link = link, made = Node}
     )
 end
 
+-- A body lets go of a fixed number of values for each object it makes, so that can't
+-- pile up, and `??=` lets go of nothing.
+function M.fillingAnObjectLetsGoOfNothing(): nil
+    expect(
+        NODE
+        .. [[
+local function grow(parent: Node, label: integer): Node
+    local child = made(label)
+    parent.children[#parent.children + 1] = child
+    child.children = {}
+    child.next = made(label)
+    parent.next ??= made(label)
+    child.parent = parent
+    return child
+end
+return grow
+]],
+        "parent; "
+    )
+end
+
+function M.aFunctionInsideOnlyReadsALocalNothingAssigns(): nil
+    expect(
+        NODE
+        .. [[
+local function grow(parent: Node, label: integer): function(): integer
+    local child = made(label)
+    child.next = made(label)
+    child.parent = parent
+    return function(): integer
+        return child.label
+    end
+end
+return grow
+]],
+        "parent; "
+    )
+end
+
+function M.aLocalAFunctionInsideAssignsMayHoldAnything(): nil
+    expect(
+        NODE
+        .. [[
+local function grow(parent: Node, label: integer): function(): nil
+    local child: Node
+    local function choose(): nil
+        child = parent
+    end
+    choose()
+    child.next = made(label)
+    child.parent = parent
+    return choose
+end
+return grow
+]],
+        "parent; parent"
+    )
+end
+
+function M.replacingInALoopLetsGoOfValues(): nil
+    expect(
+        NODE
+        .. [[
+local function grow(parent: Node, count: integer): nil
+    local child = made(count)
+    parent.children[1] = child
+    child.parent = parent
+    for label = 1, count do
+        child.next = made(label)
+    end
+end
+return grow
+]],
+        "parent; parent"
+    )
+end
+
 function M.lettingGoOfSingleMembersRefusesTheirLinks(): nil
     expect(
         NODE

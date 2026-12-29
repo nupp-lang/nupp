@@ -1,11 +1,22 @@
 # The number of every typed opcode (nupp.build.declarations.numbering). One
 # opcode a line: the primary space, then EXT and the extended space when
-# there is one. A new opcode appends a line.
+# there is one. A new opcode appends a line, and one that takes over a number of
+# today's step function goes where its line has that number.
 format 1 sealed 0 digest -
 # Today's step function's opcodes (nupp.compiler.vm.corebytecode), which share
 # the dispatch table until the old route is deleted, and 83 to 97, which the span
-# instructions had.
-reserved 0-11 32 36 50 56 58-60 83-97 100-104 244-255
+# instructions had. 232 to 243 are free: a new opcode takes the first, on the line
+# before the one numbered 244, and leaves the range below.
+reserved 1-2 8 59-60 83-87 89-97 102-104 232-243
+KCONST.V
+ADD.V
+SUB.V
+MUL.V
+LT.V
+LE.V
+LOOP
+LOOPT.V
+LOOPF.V
 ENTER
 MOV.I
 MOV.F
@@ -26,9 +37,11 @@ MUL.F64
 DIV.F64
 NEG.F64
 BOX.I
+MOD.V
 BOX.F
 UNBOX.I
 UNBOX.F
+REQUIRE.V
 I2F
 JLT.I64
 JLE.I64
@@ -42,12 +55,15 @@ LT.I64
 LE.I64
 EQ.I64
 LT.F64
+CALLB
 LE.F64
 EQ.F64
 WADD.I64
 SADD.I64
 POPCNT.I32
+RETB.ONE
 POPCNT.I64
+NEWTABLE.GC
 CALL
 CALLIMPORT
 CALLF
@@ -70,8 +86,11 @@ STOREF.F64.REGION
 STOREF.V.REGION
 STOREF.I64.OWNED
 STOREF.F64.OWNED
+LEN.V
 NEW.FRAME
 NEW.REGION
+NEWCLOSURE.GC
+NEWCELL.GC
 NEW.OWNED
 NEW.GC
 REGION.OPEN
@@ -199,3 +218,15 @@ LOADE.I64
 LOADE.F64
 STOREE.I64
 STOREE.F64
+DATAGET
+DATAPUT
+DATANEW
+FRAMEGET
+DESTROY
+HANDLE
+FLOOR.V
+CALLLIB
+RETB.MANY
+CALLB.SPREAD
+RETB.SPREAD
+CALLB.PROTECTED

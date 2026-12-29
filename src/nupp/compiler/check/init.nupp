@@ -1332,7 +1332,6 @@ export function check(
         cleanupBindings = {},
         effectRegionDepths = {allocates = 0, raises = 0},
         functionDepth = 0,
-        functionBodies = {},
         temporaryOwners = {},
         scopedCaptureDepth = 0,
         closureCaptureStack = {},

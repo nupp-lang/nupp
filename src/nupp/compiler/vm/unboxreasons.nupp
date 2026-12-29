@@ -1,0 +1,100 @@
+--[[
+What a function's `UNBOX` instructions say of the values they refuse
+(specs/todo/compiler/core-interpreter.md). A value the checker called a number is
+unboxed before what computes with it runs, so when it holds something else, the
+instruction raises the error of the operation that reads it first: a comparison of
+nil, say, rather than arithmetic on one. `nupp.runtime.core.guestops.refuseNumber`
+reads the reason and words the error.
+]]
+
+local coretyping = require("nupp.compiler.vm.coretyping")
+local corelibrary = require("nupp.compiler.vm.corelibrary")
+
+--- Arithmetic on the value.
+export const ARITHMETIC = 0
+
+--- A comparison whose first operand it is, and one whose second operand it is.
+export const COMPARED = 1
+
+export const COMPARED_WITH = 2
+
+--- A bitwise operation on it.
+export const BITWISE = 3
+
+--- The function's own result, which its signature says is a number.
+export const RESULT = 4
+
+--- An argument: this and its position. One past `LAST_POSITION` says arithmetic.
+const ARGUMENT = 16
+
+const LAST_POSITION = 63
+
+--- The reason of the argument at `position`, from 1.
+export function argument(position: integer): integer
+    return position <= LAST_POSITION and ARGUMENT + position or ARITHMETIC
+end
+
+--- Why operation `op` with operands `args` takes a number as its operand `index`, or
+--- nil when it takes any value.
+export function operand(op: string, args: {integer}, index: integer): integer?
+    if op == "Lt" or op == "Le" then
+        return index == 1 and COMPARED or COMPARED_WITH
+    elseif op == "LibCall" and index > 1 and coretyping.bitwise((corelibrary.split(args[1]))) then
+        return BITWISE
+    end
+    local from = coretyping.computesFrom(op, args)
+
+    return from ~= nil and index >= from and ARITHMETIC or nil
+end
+
+--- The reason of each value of graph `g` something takes as a number: what the first
+--- operation to read it does, or the first one that reads what a move, or an edge into
+--- another block, makes of it. `kindsOf(term)` gives the checked kinds of the
+--- parameters of the function invoke `term` calls, when they are known.
+export function of(g: any, kindsOf: function(any): {string}?): {[integer]: integer}
+    local out: {[integer]: integer} = {}
+    -- What each value is copied into, in the order the copies are made.
+    local copies: {{integer}} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local args = block.args[at]
+            for index, value in ipairs(args) do
+                local reason = operand(op as string, args, index)
+                if reason ~= nil and out[value] == nil then
+                    out[value] = reason
+                end
+            end
+            if op == "Move" and block.dst[at] ~= nil then
+                copies[#copies + 1] = {args[1], block.dst[at]}
+            end
+        end
+        local term = block.term
+        if term.kind == "invoke" and not term.open and not term.spread then
+            for index, kind in ipairs(kindsOf(term) or {}) do
+                local value = term.args[index]
+                if value ~= nil and out[value] == nil and coretyping.kindClass(kind) ~= nil then
+                    out[value] = argument(index)
+                end
+            end
+        end
+        for _, edge in ipairs(term.edges or {}) do
+            local params = g.blocks[edge.target].params
+            local offset = #params - #edge.args
+            for index, value in ipairs(edge.args) do
+                copies[#copies + 1] = {value, params[index + offset]}
+            end
+        end
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for _, copy in ipairs(copies) do
+            local reason = out[copy[2]]
+            if out[copy[1]] == nil and reason ~= nil then
+                out[copy[1]], changed = reason, true
+            end
+        end
+    end
+
+    return out
+end

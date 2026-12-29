@@ -1,0 +1,6 @@
+{
+  "about": "Random graphs as LLVM IR: clang compiles the text, and its code gives and leaves in memory what the graph means",
+  "command": ["sh", "bin/nupp", "run", "tests/compiler/checks/llvm.nupp"],
+  "floor": 8,
+  "paths": ["src/nupp/compiler/llvm/", "src/nupp/compiler/vm/graphflat", "tests/compiler/checks/llvm", "tests/compiler/checks/passgraphs", "tests/compiler/checks/passspans", "tests/compiler/checks/passsums"]
+}

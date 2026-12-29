@@ -1270,7 +1270,8 @@ export function install(c: state.Checker): state.StatHandlers
         local savedUnsafe = c.unsafeDepth
         c.unsafeDepth = 0
         c.functionDepth = c.functionDepth + 1
-        c.functionBodies[#c.functionBodies + 1] = body
+        local enclosingBody = c.functionBody
+        c.functionBody = body
         c.pushScope()
         c.scope.completionScope = S.field(view, body, "body") or body
         local captureContext = {body = body, allowed = {}}
@@ -1993,7 +1994,7 @@ export function install(c: state.Checker): state.StatHandlers
         c.retPackStack[#c.retPackStack] = nil
         c.observedReturnStack[#c.observedReturnStack] = nil
         c.popScope()
-        c.functionBodies[#c.functionBodies] = nil
+        c.functionBody = enclosingBody
         c.blockYieldStack = savedBlockYields
         c.functionDepth = c.functionDepth - 1
         c.unsafeDepth = savedUnsafe

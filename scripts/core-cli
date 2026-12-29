@@ -83,15 +83,9 @@ build_settings() (
     # A release is typed whatever NUPP_CORE_TYPED says.
     [ "${NUPP_CORE_RELEASE:-}" = 1 ] || is typed "${NUPP_CORE_TYPED:-}" 0
     is release "${NUPP_CORE_RELEASE:-}" 1
+    is native "${NUPP_NATIVE:-}" llvm
     is frame-arrays "${NUPP_FRAME_ARRAYS:-}" 0
     is task-stacks "${NUPP_TASK_STACKS:-}" 0
-    # Even an empty list builds the bundled runtime. Words are joined by one
-    # space, which keeps the line one line.
-    if [ "${NUPP_CORE_GUEST_AOT_OWNERS+x}" = x ]; then
-        # shellcheck disable=SC2086 # the owners are a list of words
-        set -- $NUPP_CORE_GUEST_AOT_OWNERS
-        printf 'aot-owners=[%s] ' "$*"
-    fi
     # shellcheck disable=SC2086 # the flags are a list of words
     set -- ${NUPP_CORE_C_FLAGS:-}
     [ "$#" -eq 0 ] || printf 'c-flags=[%s] ' "$*"
@@ -864,6 +858,8 @@ case "${1:-}" in
         # generation, since a chunk is the compiler's that compiled it, and
         # so never one a parent command on another generation named.
         NUPP_CORE_CHUNK_CACHE="$CLI/chunks/${package##*/}"
+        # The chunks there are typed, and their key says nothing of it.
+        [ "${NUPP_CORE_TYPED:-}" != 0 ] || NUPP_CORE_CHUNK_CACHE="$NUPP_CORE_CHUNK_CACHE/untyped"
         if [ ! -d "$NUPP_CORE_CHUNK_CACHE" ]; then
             mkdir -p "$NUPP_CORE_CHUNK_CACHE" 2>/dev/null || NUPP_CORE_CHUNK_CACHE=
         fi

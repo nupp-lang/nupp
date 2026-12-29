@@ -1181,7 +1181,7 @@ export function install(c: state.Checker): state.ExprHandlers
         then
             -- Goose's rule: one growable arena per stack, which here is one per
             -- function. The second one opened in a body is reported.
-            local body: any = c.functionBodies[#c.functionBodies]
+            local body: any = c.functionBody
             if body ~= nil then
                 body.growableArenas = (body.growableArenas or 0) + 1
                 if body.growableArenas == 2 then
@@ -1216,7 +1216,7 @@ export function install(c: state.Checker): state.ExprHandlers
             end
         end
         if selectedExport
-            and #c.functionBodies == 0
+            and c.functionBody == nil
             and c.env
             and c.env.moduleInitializing
             and c.env.moduleInitializing(c.env, selectedExport.module)
@@ -2297,14 +2297,13 @@ export function install(c: state.Checker): state.ExprHandlers
                     local sendableArgument: any = callableArgument
                     sendableArgument.sendableContext = true
                 end
-                local reordered = {callableArgument}
-                for index = 1, #originalExprs - 1 do
-                    reordered[#reordered + 1] = originalExprs[index]
-                end
                 -- The arguments are read from their record while they stand rotated.
                 syntaxview.detach(c.view, callArgs)
-                local rotatedArgs = callArgs as cst.Args
-                rotatedArgs.exprs = reordered
+                local written = (callArgs as cst.Args).exprs as {any}
+                for index = #written, 2, -1 do
+                    written[index] = written[index - 1]
+                end
+                written[1] = callableArgument
                 local rotatedNode: any = node
                 rotatedNode.trailingCallableCall = true
                 rotatedNode.trailingCallableMember = member.text
@@ -2333,7 +2332,12 @@ export function install(c: state.Checker): state.ExprHandlers
             end
             forwardProtocol(node)
             if rotated and originalExprs then
-                (callArgs as cst.Args).exprs = originalExprs
+                local written = (callArgs as cst.Args).exprs as {any}
+                local callableArgument = written[1]
+                for index = 2, #written do
+                    written[index - 1] = written[index]
+                end
+                written[#written] = callableArgument
             end
             if rotated and surface and surface.overloadMembers then
                 -- Which candidate survived is the checker's answer, so the emitted

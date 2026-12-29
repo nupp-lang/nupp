@@ -50,7 +50,7 @@ do not fit:
 | `sJ` | `op:8 sj:24` | Unconditional jumps |
 | `AsBx` | `op:8 a:8 sbx:16` | Fused compare-and-branch with a short offset |
 
-Opcode 255 is `EXT`. Its next byte selects one of 256 extended opcodes, and
+Opcode 243 is `EXT`. Its next byte selects one of 256 extended opcodes, and
 its operands follow in a second word. The primary space holds what runs
 hot: integer and float arithmetic at 32 and 64 bits, compares, moves,
 branches, loads and stores, calls and returns. The extended space holds
@@ -186,15 +186,15 @@ and calls no function whose flag is set. The checker already infers the
 flag (`src/nupp/compiler/check/nosuspend.nupp`), and an exported
 function type carries it as `noYield` in the image's interface section,
 so a caller in another image is checked against it. A function without
-the flag keeps a plain native frame in every tier. Only flagged
-functions get the resumable layout, and only they become state machines
-on Wasm.
+the flag keeps a plain native frame. Only flagged functions are made
+resumable, in the [typed IR](../../../todo/compiler/native-code.md#suspension)
+both outputs are written from.
 
 ### Canonical suspended frame
 
-A suspended frame, and any frame a snapshot or deopt writes out, is
-canonical: the function's identity, a bytecode position, the slot array
-in this layout, and the cleanup state. A function's identity is its
+A suspended frame, and any frame a snapshot writes out, is
+canonical: the function's identity, the number of the suspension point, the
+typed values read after it, and the cleanup state. A function's identity is its
 module's interface digest and its symbol, not an image-local index. An
 exact checkpoint restores into the same build. Hot reload maps frames
 across builds through its own migration.
@@ -210,9 +210,9 @@ position would not. A module whose build records no interface digest, a
 chunk Lua's `load` compiles or a stub, has the empty digest until every
 module gets one.
 
-Native code may hold frames in other forms while it runs. It writes the
-canonical form before each call and at each poll that has something to do, as
-[handlers and staging](handlers-and-staging.md#ahead-of-time-code) says.
+Native code and the interpreter hold frames in forms of their own while they
+run, and both write and read this one. Release code made by Nupp's own backend
+uses the interpreter's frame, with a bytecode position, until it is deleted.
 
 ### Constants and source positions
 

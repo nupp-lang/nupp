@@ -136,7 +136,8 @@ local function keyOf(root: string, parts: {string}, target: coretarget.Snapshot?
     -- say. Asking those would load the compiler, which a run whose selections are all
     -- kept never does.
     local release = os.getenv("NUPP_CORE_RELEASE") == "1"
-    local kind = release and "release" or os.getenv("NUPP_CORE_TYPED") == "0" and "untyped" or "typed"
+    local compiled = os.getenv("NUPP_NATIVE") == "llvm" and "release for clang" or "release"
+    local kind = release and compiled or os.getenv("NUPP_CORE_TYPED") == "0" and "untyped" or "typed"
 
     return contentDigest(
         table.concat({common, identity, table.concat(libraries, "\1"), kind, table.concat(parts, "\0")}, "\0")

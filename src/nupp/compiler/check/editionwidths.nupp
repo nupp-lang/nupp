@@ -438,7 +438,7 @@ end
 --- Whether the function being checked is a GPU kernel, whose arithmetic is the
 --- device's own.
 local function onDevice(c: state.Checker): boolean
-    local body = c.functionBodies[#c.functionBodies]
+    local body = c.functionBody
 
     return body ~= nil and body.gpuKernel == true
 end

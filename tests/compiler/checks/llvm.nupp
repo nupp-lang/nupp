@@ -1,0 +1,292 @@
+-- A compiler check: random graphs as LLVM IR (nupp.compiler.llvm.flatgraph), compiled
+-- by clang and run.
+--
+-- The graphs are those of `passes.nupp`: any operations, loops over a span and sums of
+-- arrays, as built and after the release backend's passes, which is where vectors come
+-- from. One in three holds slots and runtime calls too. What each gives and leaves in
+-- memory, by an interpreter that shares nothing with the compiler, is what clang's code
+-- must give and leave.
+--
+-- A case is `BATCH` graphs in one file and one program, since starting clang takes
+-- longer than compiling them. The seeds are 1 to the number of graphs; NUPP_LLVM_SEED
+-- starts the range elsewhere and NUPP_LLVM_GRAPHS sets its length. `CC` names another
+-- clang.
+local loader: any = require
+local budget = require("tests.compiler.checks.budget")
+local flatgraph: any = loader("nupp.compiler.llvm.flatgraph")
+local fs: any = loader("nupp.compiler.fs")
+local graphs = require("tests.compiler.checks.passgraphs")
+local modules: any = loader("nupp.compiler.llvm.module")
+local passes: any = loader("nupp.core.optimize.passes")
+local process: any = loader("nupp.compiler.process")
+local spans = require("tests.compiler.checks.passspans")
+local sums = require("tests.compiler.checks.passsums")
+local x64: any = loader("nupp.compiler.backend.x64.encode")
+const {type Graph, type Outcome} = require("tests.compiler.checks.passgraphs")
+
+local FIRST = tonumber(os.getenv("NUPP_LLVM_SEED") or "") as integer? or 1
+local GRAPHS = tonumber(os.getenv("NUPP_LLVM_GRAPHS") or "") as integer? or 600
+local CLANG = os.getenv("CC") or "clang"
+
+const BATCH = 50
+const INPUTS = 3
+
+-- As in `passes.nupp`: which graphs are loops over a span, and which sum an array.
+const SPANS = 8
+const SUMS = 8
+const SUMS_AT = 4
+
+const WORD = 8
+const STAGE = "build/compiler-checks"
+
+-- The program around a batch: the functions the graphs call, as `passgraphs.call` has
+-- them, and a loop that reads each call from one file and writes what it left to
+-- another. The table of functions follows it.
+const DRIVER = [=[
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef uint64_t graph (void *, int64_t, int64_t, uint64_t, uint64_t, uint64_t);
+
+static uint64_t mix (uint64_t a, uint64_t b) {
+  return (a ^ b >> 7) * 0x2545f4914f6cdd1dULL + b;
+}
+
+uint64_t check_mix (uint64_t a, uint64_t b) {
+  return mix(a, b);
+}
+
+void check_log (void *memory, uint64_t value) {
+  uint64_t held;
+
+  memcpy(&held, memory, 8);
+  held = mix(held, value);
+  memcpy(memory, &held, 8);
+}
+
+uint64_t check_take (void *memory) {
+  uint64_t held, more;
+
+  memcpy(&held, (char *)memory + 8, 8);
+  more = held + 1;
+  memcpy((char *)memory + 8, &more, 8);
+
+  return held;
+}
+
+extern graph *const table[];
+
+int main (int count, char **names) {
+  FILE *in = fopen(names[1], "rb"), *out = fopen(names[2], "wb");
+  uint64_t head[7], memory[512];
+
+  while (count == 3 && fread(head, 8, 7, in) == 7) {
+    fread(memory, 8, head[1], in);
+
+    uint64_t answer = table[head[0]](memory, head[2], head[3], head[4], head[5], head[6]);
+
+    fwrite(&answer, 8, 1, out);
+    fwrite(memory, 8, head[1], out);
+  }
+
+  return fclose(out);
+}
+]=]
+
+-- One run of one function, and what it should give.
+local type Run = {
+    label: string,
+    piece: integer,
+    arguments: {integer},
+    memory: {integer},
+    expected: Outcome
+}
+
+assert(fs.mkdir(STAGE), "cannot make " .. STAGE)
+
+local function writeFile(path: string, text: string): nil
+    local file = assert(io.open(path, "wb"))
+    file:write(text)
+    file:close()
+end
+
+local function readFile(path: string): string
+    local file = assert(io.open(path, "rb"))
+    local text = file:read("*a") as string
+    file:close()
+
+    return text
+end
+
+local function start(command: {string}): nil
+    local status, output = process.captureIsolated(command, {})
+    if status ~= 0 then
+        error(("%s answered %s: %s"):format(command[1], tostring(status), (output as string):sub(1, 2000)), 0)
+    end
+end
+
+-- Whether `g` leaves for a dispatch, which nothing here can come back from.
+local function dispatches(g: Graph): boolean
+    for _, name in ipairs(g.terminators as {string}) do
+        if name == "leave" then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- The graph of `seed`, made anew, and what its inputs are drawn with.
+local function generated(seed: integer): (Graph, graphs.Random, integer)
+    local next_ = graphs.random(seed)
+    if seed % SUMS == SUMS_AT then
+        return sums.generate(next_), next_, sums.MEMORY
+    elseif seed % SPANS == 0 then
+        return spans.generate(next_), next_, graphs.MEMORY
+    end
+
+    return graphs.generate(next_, seed % 3 == 0), next_, graphs.MEMORY
+end
+
+local function symbolOf(declaration: any): string
+    return declaration.module .. "_" .. declaration.name
+end
+
+-- Adds the graph of `seed`, as built and after the passes, to `file`, and its runs to
+-- `runs`. `names` are the functions so far.
+local function add(seed: integer, file: any, names: {string}, runs: {Run}): nil
+    local built, next_, bytes = generated(seed)
+    if dispatches(built) then
+        return
+    end
+    local optimized = generated(seed)
+    passes.run(optimized)
+    local first = #names
+    for index, form in ipairs({built, optimized}) do
+        local name = ("graph%d_%d"):format(seed, index)
+        flatgraph.add({module = file, symbolOf = symbolOf}, form, name)
+        names[#names + 1] = name
+    end
+    for input = 1, INPUTS do
+        local arguments: {integer} = {}
+        for place = 1, #graphs.PARAMETERS - 1 do
+            arguments[place] = graphs.word(next_)
+        end
+        local memory: {integer} = {}
+        for at = 1, bytes do
+            memory[at] = next_(256) - 1
+        end
+        local expected = graphs.run(built, {0, table.unpack(arguments)}, memory, sums.ROUNDS)
+        for index, form in ipairs({"as built", "after the passes"}) do
+            runs[
+                #runs + 1
+            ] = {
+                label = ("seed %d, %s, input %d"):format(seed, form, input),
+                piece = first + index - 1,
+                arguments = arguments,
+                memory = memory,
+                expected = expected
+            }
+        end
+    end
+end
+
+local function packed(runs: {Run}): string
+    local parts: {string} = {}
+    for _, run in ipairs(runs) do
+        for _, value in ipairs({run.piece, #run.memory // WORD, table.unpack(run.arguments)}) do
+            parts[#parts + 1] = x64.littleEndian(value, WORD)
+        end
+        for at = 0, #run.memory - 1, WORD do
+            parts[#parts + 1] = x64.littleEndian(graphs.readMemory(run.memory, at, WORD), WORD)
+        end
+    end
+
+    return table.concat(parts)
+end
+
+-- The word that starts `at` bytes into `bytes`.
+local function wordAt(bytes: string, at: integer): integer
+    local value: integer = 0
+    for index = at + WORD, at + 1, -1 do
+        value = value << 8 | (bytes:byte(index) as integer)
+    end
+
+    return value
+end
+
+-- Holds what the program wrote to what each run should give.
+local function requireSame(runs: {Run}, output: string): nil
+    local at: integer = 0
+    for _, run in ipairs(runs) do
+        local answer = wordAt(output, at)
+        at += WORD
+        if answer ~= run.expected.answer then
+            error(("%s: gives %016x, not %016x"):format(run.label, answer, run.expected.answer), 0)
+        end
+        for place = 0, #run.memory - 1, WORD do
+            local word = wordAt(output, at)
+            local expected = graphs.readMemory(run.expected.memory, place, WORD)
+            at += WORD
+            if word ~= expected then
+                error(("%s: leaves %016x at byte %d, not %016x"):format(run.label, word, place, expected), 0)
+            end
+        end
+    end
+end
+
+-- Compiles and runs the graphs of the seeds from `first` to `last`.
+local function examine(first: integer, last: integer): nil
+    local file = modules.new()
+    local names: {string} = {}
+    local runs: {Run} = {}
+    for seed = first, last do
+        local ok, problem = pcall(add, seed, file, names, runs)
+        if not ok then
+            error(("seed %d: %s"):format(seed, tostring(problem)), 0)
+        end
+    end
+    local path = STAGE .. "/llvm"
+    writeFile(path .. ".ll", modules.text(file))
+    writeFile(
+        path .. ".c",
+        DRIVER .. "\nextern graph " .. table.concat(
+            names,
+            ", "
+        ) .. ";\ngraph *const table[] = {" .. table.concat(names, ", ") .. "};\n"
+    )
+    -- clang names the target of the text itself, which says nothing of it.
+    local command = {
+        CLANG,
+        "-O2",
+        "-Wno-override-module",
+        "-ffp-contract=off",
+        "-o",
+        path .. ".exe",
+        path .. ".c",
+        path .. ".ll"
+    }
+    -- Windows keeps `floor` and `ceil` in the C library itself.
+    if package.config:sub(1, 1) == "/" then
+        command[#command + 1] = "-lm"
+    end
+    start(command)
+    writeFile(path .. ".in", packed(runs))
+    start({path .. ".exe", path .. ".in", path .. ".out"})
+    requireSame(runs, readFile(path .. ".out"))
+end
+
+local function caseOf(first: integer): string
+    return ("graphs %d to %d"):format(first, math.min(first + BATCH, FIRST + GRAPHS) - 1)
+end
+
+local check = budget.open()
+for first = FIRST, FIRST + GRAPHS - 1, BATCH do
+    budget.plan(check, caseOf(first))
+end
+for first = FIRST, FIRST + GRAPHS - 1, BATCH do
+    budget.run(check, caseOf(first), function(): nil
+        examine(first, math.min(first + BATCH, FIRST + GRAPHS) - 1)
+    end)
+end

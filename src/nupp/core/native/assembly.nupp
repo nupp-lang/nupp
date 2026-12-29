@@ -14,12 +14,6 @@ const section = require("nupp.core.native.section")
 const stubs = require("nupp.core.native.stubs")
 const {type Piece} = require("nupp.core.native.section")
 
--- The symbol the runtime finds the code by.
-const SYMBOL = "nuppnativelinked"
-
--- The symbol of the addresses it calls the runtime through.
-const SLOTS = "nuppnativelinkedslots"
-
 const WORD: integer = 8
 
 -- How many bytes one line writes.
@@ -46,7 +40,7 @@ end
 --- `piece` for the assembler of `platform`: linux, macos or windows.
 export function text(piece: Piece, platform: string): string
     local prefix = PREFIXES[platform] or ""
-    local symbol = prefix .. SYMBOL
+    local symbol = prefix .. section.LINKED
     local machine = piece.target.machine
     local out: {
         string
@@ -61,11 +55,11 @@ export function text(piece: Piece, platform: string): string
         data(piece.code:sub(1, piece.stubs[1] or piece.slots))
     }
     for index, name in ipairs(piece.names) do
-        local cell = ("%s%s+%d"):format(prefix, SLOTS, (index - 1) * WORD)
+        local cell = ("%s%s+%d"):format(prefix, section.LINKED_SLOTS, (index - 1) * WORD)
         out[#out + 1] = stubs.linked(machine, platform, cell, piece.booleans[name] == true)
         out[#out + 1] = ".p2align 4\n"
     end
-    local slots = prefix .. SLOTS
+    local slots = prefix .. section.LINKED_SLOTS
     out[
         #out + 1
     ] = (".data\n.p2align 3\n.globl %s\n%s:\n  .space %d\n"):format(slots, slots, #piece.names * WORD + WORD)

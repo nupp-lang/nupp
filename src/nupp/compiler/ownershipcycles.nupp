@@ -5,7 +5,8 @@ Stores that could make separately owned objects own each other
 Objects whose types can lead back to each other form a family. A family is freed with
 one common owner, so its members may reference each other in any way. That owner is
 bounded unless the program lets go of members one at a time while it lives: then each
-would stay until the owner goes.
+would stay until the owner goes. A body that replaces what a field of an object it made
+holds lets go of a fixed number for each object, so that doesn't count.
 
 So a store is refused when all of these hold:
 - it links two objects that both exist already, rather than moving in a new one;
@@ -365,7 +366,7 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
         if stored.holder == nil then
             -- A new value takes the place of the one a shared variable held.
             -- A nil store lets go of whatever the variable is declared to hold.
-            if stored.fresh then
+            if stored.fresh and not stored.bounded then
                 local binding = storeeffects.definition(stored.at)
                 drop(stored.at, #values > 0 and value.inferredType or binding and binding.type)
             end
@@ -382,9 +383,7 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
                 continue
             end
 
-            if value == nil then
-                drop(stored.at, declaredAt(holder, stored.at))
-            elseif #values == 0 or stored.fresh and field then
+            if not stored.bounded and (value == nil or #values == 0 or stored.fresh and field) then
                 drop(stored.at, declaredAt(holder, stored.at))
             end
             if not stored.fresh then

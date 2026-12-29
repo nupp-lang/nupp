@@ -6,14 +6,14 @@ require("nupp.compiler.vm.programgraph")
 require("nupp.compiler.vm.taggedprofile")
 local backends = require("nupp.compiler.backend.list")
 local fs = require("nupp.compiler.fs")
-local guestaot = require("nupp.core.guestaot")
 local guestbuild = require("nupp.core.guestbuild")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local corelink = require("nupp.compiler.vm.corelink")
 local piecestore = require("nupp.core.piecestore")
 local assembly = require("nupp.core.native.assembly")
-local release = require("nupp.core.native.release")
-local section = require("nupp.core.native.section")
+const clang = require("nupp.core.native.clang")
+const release = require("nupp.core.native.release")
+const section = require("nupp.core.native.section")
 local system = require("nupp.runtime.system")
 local writer = require("nupp.core.guestartifact")
 local sharedcache = require("nupp.core.sharedcache")
@@ -152,6 +152,7 @@ local function releaseFunctions(source: any): {release.Function}
             valueCount = body.valueCount,
             digest = body.digest,
             symbol = body.symbol,
+            source = body.source,
             nparams = #signature.params,
             variadic = signature.variadic == true,
             integerCount = body.integerCount,
@@ -162,6 +163,52 @@ local function releaseFunctions(source: any): {release.Function}
     return functions
 end
 
+-- The path NUPP_CORE_RELEASE_ASSEMBLY names, for a runtime that links an image's code
+-- rather than map it (nativelinked.h), or nil.
+local function linkedPath(): string?
+    local path = os.getenv("NUPP_CORE_RELEASE_ASSEMBLY")
+
+    return path ~= "" and path or nil
+end
+
+local function writeLinked(path: string, text: string): nil
+    local ok, problem = fs.writeFile(path, text)
+    if not ok then
+        error("cannot write " .. path .. ": " .. tostring(problem), 0)
+    end
+end
+
+-- Writes `piece` where it is asked for.
+local function writeAssembly(piece: section.Piece): nil
+    local path = linkedPath()
+    if path ~= nil then
+        writeLinked(path, assembly.text(piece, system.platform))
+    end
+end
+
+-- Writes `program` to the directory asked for. Its image holds no code, so one has to
+-- be.
+local function writeProgram(program: clang.Program): nil
+    local path = linkedPath()
+    if path == nil then
+        error("NUPP_NATIVE=llvm needs NUPP_CORE_RELEASE_ASSEMBLY to name a directory for what clang compiles", 0)
+    end
+    fs.mkdir(path)
+    -- Everything in the directory is linked, so an earlier build's files go.
+    local old: {string} = {}
+    for name in fs.children(path) do
+        if program.files[name] == nil and name:find(clang.MODULE) ~= nil then
+            old[#old + 1] = name
+        end
+    end
+    for _, name in ipairs(old) do
+        os.remove(path .. "/" .. name)
+    end
+    for name, text in pairs(program.files) do
+        writeLinked(path .. "/" .. name, text)
+    end
+end
+
 -- The native code section of the program `source` when a release is asked for, or nil.
 local function releaseCode(source: any, keeping: Keeping?): string?
     if not release.requested() then
@@ -169,12 +216,27 @@ local function releaseCode(source: any, keeping: Keeping?): string?
     end
     local name = keeping ~= nil and "release code " .. fs.absolute(keeping.path) or ""
     local kept = keeping ~= nil and piecestore.recall(keeping.root, name, keeping.target) or nil
-    local piece, report, found = release.build(releaseFunctions(source), {
-        machine = system.architecture,
-        runtime = source.code or 0,
-        kept = kept
-    })
-    if piece == nil then
+    local options: release.Options = {machine = system.architecture, runtime = source.code or 0, kept = kept}
+    local functions = releaseFunctions(source)
+    local code: string? = nil
+    local report: release.Report
+    local found: release.Kept
+    if release.throughClang() then
+        local program, said, keeps = release.program(functions, options, system.platform)
+        report, found = said, keeps
+        if program ~= nil then
+            writeProgram(program)
+            code = program.section
+        end
+    else
+        local piece, said, keeps = release.build(functions, options)
+        report, found = said, keeps
+        if piece ~= nil then
+            writeAssembly(piece)
+            code = section.encode(piece)
+        end
+    end
+    if code == nil then
         io.stderr:write("nupp: no release code: this compiler has none for the runtime it builds for\n")
         return nil
     end
@@ -187,16 +249,8 @@ local function releaseCode(source: any, keeping: Keeping?): string?
     if keeping ~= nil and report.made > 0 then
         piecestore.remember(keeping.root, name, found, keeping.target)
     end
-    -- For a runtime that links the code rather than map it (nativelinked.h).
-    local assembled = os.getenv("NUPP_CORE_RELEASE_ASSEMBLY")
-    if assembled ~= nil and assembled ~= "" then
-        local ok, problem = fs.writeFile(assembled, assembly.text(piece, system.platform))
-        if not ok then
-            error("cannot write " .. assembled .. ": " .. tostring(problem), 0)
-        end
-    end
 
-    return section.encode(piece)
+    return code
 end
 
 local function catalogBytes(source: any, capacity: integer, keeping: Keeping?): string
@@ -225,76 +279,34 @@ local function catalogBytes(source: any, capacity: integer, keeping: Keeping?): 
     return transport.catalog(packed.bytes, capacity, BUNDLE_OUTPUT_WORDS, worker)
 end
 
-local function bundleBytes(source: any, capacity: integer, owners: {integer}?): string
+local function bundleBytes(source: any, capacity: integer): string
     assert(capacity == 65536 or capacity == 131072 or capacity == 1048576, "explicit guest scratch capacity")
-    local entries: {any}? = nil
-    if owners ~= nil then
-        local compiled, refusals = guestaot.compile(source, owners)
-        entries = compiled
-        for _, refusal in ipairs(refusals) do
-            io.stderr:write(
-                (
-                    "guest AOT fallback for owner %d at %s:%s: %s%s\n"
-                ):format(
-                    refusal.owner,
-                    refusal.source or "<unknown source>",
-                    tostring(refusal.line or "?"),
-                    refusal.reason,
-                    refusal.detail and string.format(" %q", refusal.detail) or ""
-                )
-            )
-        end
-    end
-    local output = guest.program(source, source.selected, capacity, nil, entries)
+    local output = guest.program(source, source.selected, capacity)
     local packed = writer.encode(source.executable, source.scopes, output.dispatch, #output.words * 4, source.raises)
-    if output.aotKey then
-        guestaot.seal(output, packed)
-    end
     local code = transport.wordBytes(output.words)
     guestbuild.memory("bundle")
 
     return transport.encode("aarch64", output.entry, code, packed.bytes, capacity, BUNDLE_OUTPUT_WORDS)
 end
 
---- The bundle of the bundled runtime for `caseName`, with a native entry for
---- each owner `aotOwners` or `profile` requests that the graph stage compiles.
-export function bundled(caseName: string, capacity: integer, aotOwners: {integer}?, profile: string?): string
-    local names = profile and guestaot.readProfile(profile) or nil
-    local named = names ~= nil and #names > 0
-    local aot = named or aotOwners ~= nil and #aotOwners > 0
-    local kernels = sharedcache.directory("kernels")
-    local source = guestbuild.guest(caseName, "normal", kernels, false, false, nil, aot, named)
+--- The bundle of the bundled runtime for `caseName`.
+export function bundled(caseName: string, capacity: integer): string
+    local source = guestbuild.guest(caseName, "normal", sharedcache.directory("kernels"), false, false)
     assert(#source.chunks == 0, "a bundle carries no binary chunks: " .. caseName)
-    local requested = aotOwners
-    if named and names ~= nil then
-        local owners = assert(
-            corelink.profileOwners(source.executable),
-            "ahead-of-time profiles require a linked program"
-        )
-        local selected, missing = guestaot.resolveProfile(names, owners)
-        requested = selected
-        for _, name in ipairs(missing) do
-            io.stderr:write("guest AOT profile target is absent: " .. name .. "\n")
-        end
-    end
 
-    return bundleBytes(source, capacity, requested)
+    return bundleBytes(source, capacity)
 end
 
 --- The core bundle the C bridge runs for case `caseName` in normal mode with
 --- `capacity` bytes of scratch: the guest's runtime and program, selected,
 --- linked and encoded as `selectUnits` does. A case that loads binary chunks
 --- has none to load beside a bundle, and is refused.
-export function bundle(caseName: string, capacity: integer, aotOwners: {integer}?, profile: string?): string
+export function bundle(caseName: string, capacity: integer): string
     if os.getenv("NUPP_CORE_CATALOG") == "1" then
-        assert(
-            (aotOwners == nil or #aotOwners == 0) and profile == nil,
-            "ahead-of-time entries require the bundled runtime"
-        )
         return catalogBytes(guestbuild.guest(caseName, "normal", nil, false, true), capacity)
     end
 
-    return bundled(caseName, capacity, aotOwners, profile)
+    return bundled(caseName, capacity)
 end
 
 export function projectBundle(

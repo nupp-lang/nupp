@@ -53,6 +53,16 @@ export const BACKEND: integer = 2
 --- The number of each machine there is code for.
 export const MACHINES: {[string]: integer} = {aarch64 = 1, x86_64 = 2}
 
+--- The version of code that clang compiled (nupp.core.native.clang), which only a
+--- program it is linked into runs: the section holds none.
+export const LINKED_BACKEND: integer = 3
+
+--- The symbol of the code that is linked into a program, and of the addresses it calls
+--- the runtime through (native/corec/nativelinked.h).
+export const LINKED = "nuppnativelinked"
+
+export const LINKED_SLOTS = "nuppnativelinkedslots"
+
 const WORD: integer = 8
 const HALF: integer = 4
 const ALIGNMENT: integer = 16
@@ -100,7 +110,8 @@ local function padded(text: string, to: integer): string
     return text .. ("\0"):rep(-#text % to)
 end
 
-local function words(list: {integer}): string
+--- `list` as words, the lowest byte of each first.
+export function wordsOf(list: {integer}): string
     local out: {string} = {}
     for index, value in ipairs(list) do
         out[index] = encoding.bytes(value, WORD)
@@ -123,7 +134,7 @@ local function headerOf(compiled: Compiled): string
         offsets[index] = encoding.bytes(at ~= nil and start + at or 0, HALF)
     end
 
-    return padded(words({0, compiled.instructions}) .. table.concat(offsets), ALIGNMENT)
+    return padded(wordsOf({0, compiled.instructions}) .. table.concat(offsets), ALIGNMENT)
 end
 
 --- Puts `functions` together, each by its image's function id from 1, for an image of
@@ -157,7 +168,7 @@ export function assemble(target: Target, functions: {[integer]: Compiled}, count
         places[index], symbols[name] = place, place
         calls[index] = stubs.of(target.machine, slots + (index - 1) * WORD - place, booleans[name] == true)
     end
-    local parts: {string} = {words({slots + #names * WORD, 0})}
+    local parts: {string} = {wordsOf({slots + #names * WORD, 0})}
     for id = 1, count do
         local compiled = functions[id]
         if compiled ~= nil then
@@ -191,7 +202,7 @@ const IDENTITY_DIGITS: integer = 15
 export function identity(piece: Piece): integer
     local digest = contentDigest(
         table.concat(
-            {tostring(piece.target.runtime), words(piece.headers), table.concat(piece.names, "\0"), piece.code},
+            {tostring(piece.target.runtime), wordsOf(piece.headers), table.concat(piece.names, "\0"), piece.code},
             "\0"
         )
     )
@@ -199,8 +210,9 @@ export function identity(piece: Piece): integer
     return assert(math.tointeger(tonumber(digest:sub(1, IDENTITY_DIGITS), 16))) | 1
 end
 
---- The section that holds `piece`.
-export function encode(piece: Piece): string
+-- The section that holds `piece`, which version `backend` of the code is, and `known`
+-- its identity.
+local function encoded(piece: Piece, backend: integer, known: integer): string
     local start = HEADER_WORDS * WORD
     local tableAt = start
     local namesAt = tableAt + #piece.headers * WORD
@@ -212,12 +224,12 @@ export function encode(piece: Piece): string
         at += #texts[index]
     end
     local code = padded(piece.code, WORD)
-    local header = words({
+    local header = wordsOf({
         MAGIC,
         VERSION,
         at + #code,
         assert(MACHINES[piece.target.machine], "native code: no such machine"),
-        BACKEND,
+        backend,
         piece.target.runtime,
         #piece.headers,
         tableAt,
@@ -226,8 +238,26 @@ export function encode(piece: Piece): string
         at,
         #piece.code,
         piece.slots,
-        identity(piece)
+        known
     })
 
-    return header .. words(piece.headers) .. words(rows) .. table.concat(texts) .. code
+    return header .. wordsOf(piece.headers) .. wordsOf(rows) .. table.concat(texts) .. code
+end
+
+--- The section that holds `piece`.
+export function encode(piece: Piece): string
+    return encoded(piece, BACKEND, identity(piece))
+end
+
+--- The section of an image whose code is linked into the program, where `known` names
+--- it. `headers` says by function id from 1 how far into it the function's header is,
+--- or 0.
+export function linked(target: Target, headers: {integer}, known: integer): string
+    local code = ("\0"):rep(REGION_WORDS * WORD)
+
+    return encoded(
+        {target = target, code = code, headers = headers, names = {}, booleans = {}, stubs = {}, slots = #code},
+        LINKED_BACKEND,
+        known
+    )
 end

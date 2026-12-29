@@ -4,6 +4,7 @@ One function's code, made ahead of time (specs/todo/compiler/native-code.md,
 address: the same bytes run wherever they are put (nupp.core.native.section).
 ]]
 
+const clang = require("nupp.core.native.clang")
 const compile = require("nupp.core.optimize.compile")
 const entries = require("nupp.core.optimize.entries")
 const flatverify = require("nupp.compiler.vm.graphflatverify")
@@ -15,6 +16,7 @@ const source = require("nupp.core.optimize.source")
 const transport = require("nupp.core.transportbundle")
 local context = require("nupp.runtime.core.context")
 local graphstage = require("nupp.compiler.pe.graphstage")
+const {type Windows, type Written} = require("nupp.core.native.clang")
 const {type Refusals} = require("nupp.core.optimize.compile")
 const {type Inlined, type Result} = require("nupp.core.optimize.construct")
 const {type Phases} = require("nupp.core.optimize.phases")
@@ -41,6 +43,9 @@ export type Compiled = {
     calls: {Call}
 }
 
+--- What a function became: code, or what clang compiles.
+export type Made = Compiled | Written
+
 const WORD_BYTES: integer = encoding.WORD_BYTES
 const INSTRUCTION_BYTES: integer = encoding.INSTRUCTION_BYTES
 const BYTE_BITS: integer = 8
@@ -56,6 +61,13 @@ const NOWHERE: integer = 0
 const INTEGERS = "nupp.runtime.core.frames.Frame.integers"
 
 const FLOATS = "nupp.runtime.core.frames.Frame.floats"
+
+--- Where `kit`'s runtime has the addresses of a frame's windows.
+export function windowsOf(kit: Kit): Windows
+    local layout = publish.layoutOf(kit)
+
+    return {integers = layout(INTEGERS), floats = layout(FLOATS)}
+end
 
 -- What a FunctionInfo's `parameterClass` and `resultClass` are of the ENTER's second
 -- word.
@@ -128,8 +140,9 @@ export function calledOf(callee: Callee): Called
     }
 end
 
--- The code of the graph `built`, whose function's opcodes are `opcodes`.
-local function emit(kit: Kit, opcodes: {integer}, built: Result, spent: Phases): Compiled
+-- The code of the graph `built`, whose function's opcodes are `opcodes`, or what clang
+-- compiles where `forClang` says so.
+local function emit(kit: Kit, opcodes: {integer}, built: Result, forClang: boolean, spent: Phases): Made
     local where: lower.Place = {
         opcodes = opcodes,
         dispatch = context.DISPATCH_TABLE,
@@ -142,7 +155,13 @@ local function emit(kit: Kit, opcodes: {integer}, built: Result, spent: Phases):
     local graph = lower.run(built.graph, where)
     started = phases.lap(spent, "lower", started)
     flatverify.verify(graph)
-    phases.lap(spent, "verify", started)
+    started = phases.lap(spent, "verify", started)
+    if forClang then
+        local written = clang.write(graph, kit.machine, #opcodes, lower.entriesOf(where))
+        phases.lap(spent, "llvm", started)
+
+        return written
+    end
     local emitted: any = graphstage.emitFlat(
         graph,
         {machine = kit.machine, dispatch = context.DISPATCH_TABLE, check = true},
@@ -181,15 +200,16 @@ end
 
 --- The code of function `id`, called `name`, whose bytecode is `words`: nil where
 --- `refusals` then says why there is none. `called` has what its calls run, to build
---- into it.
+--- into it. Where `forClang` holds it is what clang compiles.
 export function run(
     refusals: Refusals,
     kit: Kit,
     id: integer,
     name: string,
     words: {integer},
-    called: {[integer]: Called}
-): Compiled?
+    called: {[integer]: Called},
+    forClang: boolean
+): Made?
     local ok, instructions, opcodes = pcall(source.read, #words // WORDS, function(index: integer): integer
         return words[index + 1]
     end)
@@ -198,7 +218,7 @@ export function run(
         return nil
     end
 
-    local made: Compiled? = nil
+    local made: Made? = nil
     publish.fitting(refusals, id, next(called) ~= nil, function(into: Refusals, inlines: boolean): nil
         made = compile.run(into, {
             id = id,
@@ -212,9 +232,9 @@ export function run(
                 return found ~= nil and publish.inlinedOf(found) or nil
             end or nil,
             emit = function(built: Result, _: any): any
-                return emit(kit, opcodes, built, into.phases)
+                return emit(kit, opcodes, built, forClang, into.phases)
             end
-        }) as Compiled?
+        }) as Made?
     end)
 
     return made

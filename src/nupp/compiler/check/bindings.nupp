@@ -1207,7 +1207,7 @@ export function install(c: state.Checker): state.StatHandlers
             if key then
                 local root = key:match("^[^.]+")
                 local rootEntry = root and c.lookupEntry(root) or nil
-                local functionBody: any = c.functionBodies[#c.functionBodies]
+                local functionBody: any = c.functionBody
                 if root and rootEntry and functionBody then
                     if (rootEntry.functionDepth or 0) < c.functionDepth then
                         local suffix = key:sub(#root + 1)
@@ -1260,7 +1260,7 @@ export function install(c: state.Checker): state.StatHandlers
                     end
                     local root = written and written:match("^[^.*]+") or nil
                     local rootEntry = root and c.lookupEntry(root) or nil
-                    local functionBody: any = c.functionBodies[#c.functionBodies]
+                    local functionBody: any = c.functionBody
                     if written
                         and root
                         and rootEntry

@@ -410,6 +410,11 @@ export type Classes = {
 -- nil, so its nil goes nowhere.
 const CHAIN = corelibrary.id("EXACT_INTEGER_CHAIN")
 
+--- Whether library call `call` is a bitwise operation.
+export function bitwise(call: integer): boolean
+    return BITWISE[call] ~= nil
+end
+
 --- The first of the operands of operation `op` it raises on unless they are numbers.
 export function computesFrom(op: string, args: {integer}): integer?
     if ARITHMETIC[op] then

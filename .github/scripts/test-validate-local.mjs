@@ -175,7 +175,7 @@ function suiteProject(t, backend = false) {
         f.write(path, readFileSync(join(scripts, '../..', path)));
     }
     f.write('tests/a/readertest.lua', 'require("a.leaftest")');
-    if (backend) f.write('tests/compiler/pe/pesafepointtest.lua', "require('a.leaftest')");
+    if (backend) f.write('tests/compiler/pe/pegraphemittest.lua', "require('a.leaftest')");
     f.write('tests/b/roottest.lua', 'dofile("a/readertest.lua")');
     const base = f.commit('tests/a/leaftest.nupp', 'tests/tools/repository/cichangeclassifiertest.nupp',
                           'tests/tools/test/testcachetest.nupp');
@@ -490,7 +490,7 @@ esac`);
     assert.equal(read('.git/calls'), '0 --version\n0 test\n');
 });
 
-test('Linux x64 runs the backend suites and checks their result', t => {
+test('Linux x64 runs the backend suite and checks its result', t => {
     const {install, read, commit, run, base} = host(t);
     install('scripts/nupp-validation-host', `case "$1" in
     x86_64-unknown-linux-gnu) bash ;;
@@ -501,14 +501,12 @@ esac`);
     install('bin/nupp', `echo "$*" >> "$CALLS"
 case "$*" in
     *pegraphemittest*) exit "\${EMIT_STATUS:-0}" ;;
-    *pesafepointtest*) exit "\${GRAPH_STATUS:-0}" ;;
 esac`);
     const head = commit('src/nupp/compiler/backend/allocate.nupp');
     run(validator, [base, head]);
     const calls = read('.git/calls').trim().split('\n');
     assert.equal(calls.filter(line => line === 'test pegraphemittest --fresh').length, 1);
-    assert.equal(calls.filter(line => line.includes('--case=pesafepointtest/')).length, 1);
-    for (const name of ['EMIT_STATUS', 'GRAPH_STATUS']) run(validator, [base, head], 1, {[name]: '1'});
+    run(validator, [base, head], 1, {EMIT_STATUS: '1'});
 });
 
 

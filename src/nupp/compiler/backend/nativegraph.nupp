@@ -239,8 +239,7 @@ local function lower(
     unbound: boolean,
     resolved: any?,
     context: any?,
-    physicalTarget: string?,
-    frameDispatchOffset: integer?
+    physicalTarget: string?
 ): Result
     local g = bound.graph
     graph.verify(g)
@@ -1063,16 +1062,7 @@ local function lower(
                     local offset = emit("iconst", nil, nil, nil, nil, "i64", 0, tostring(layout.dispatchOffset))
                     local address = emit("iadd", nil, arguments[5], offset, nil, "i64", 0, nil)
                     local dispatch = emit("load", nil, address, nil, nil, "i64", 64, nil)
-                    -- A transfer that replaces the incoming frame can enter
-                    -- cached code. Ordinary instructions retain their frame
-                    -- and dispatch by opcode without consulting the entry map.
-                    local target: integer
-                    if frameDispatchOffset ~= nil and term.args[6] ~= 6 then
-                        local address = offsetAddress(dispatch, frameDispatchOffset)
-                        target = emit("load", nil, address, nil, nil, "i64", 64, nil)
-                    else
-                        target = recipes.dispatchTarget(emit, arguments[1], dispatch)
-                    end
+                    local target = recipes.dispatchTarget(emit, arguments[1], dispatch)
                     emit("return_call_indirect", nil, target, nil, arguments, "i64", 0, nil)
                 else
                     recipes.dispatch(emit, arguments, tableValue)
@@ -1205,11 +1195,9 @@ local function buildCompilerGraph(
     resolved: any?,
     context: any?,
     target: string?,
-    specialize: any?,
-    frameDispatchOffset: integer?
+    specialize: any?
 ): Result
     local authenticated = finalframe.requireOriginal(g, owner)
-    assert(frameDispatchOffset == nil or not authenticated and g.native.abi == "handler" and target == nil)
     if authenticated then
         finalframe.requireContext(g, owner, context)
     elseif specialize ~= nil and target == nil and service.isTestGraph(g) then
@@ -1219,15 +1207,7 @@ local function buildCompilerGraph(
             return target.graph
         end)
     end
-    local result = lower(
-        {graph = g, body = owner, pc = 0, count = 1},
-        name,
-        true,
-        resolved,
-        context,
-        target,
-        frameDispatchOffset
-    )
+    local result = lower({graph = g, body = owner, pc = 0, count = 1}, name, true, resolved, context, target)
     if authenticated then
         local callees = {}
         for symbol, item in pairs(result.callees) do
@@ -1281,10 +1261,9 @@ export function compilerGraph(
     resolved: any?,
     context: any?,
     target: string?,
-    specialize: any?,
-    frameDispatchOffset: integer?
+    specialize: any?
 ): Result
-    return buildCompilerGraph(g, name, owner, resolved, context, target, specialize, frameDispatchOffset)
+    return buildCompilerGraph(g, name, owner, resolved, context, target, specialize)
 end
 
 -- This object input keeps native calls and relocations bound

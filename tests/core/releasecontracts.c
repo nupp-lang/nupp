@@ -182,6 +182,13 @@ static void checksections (void) {
     assert(!nuppnativebytes(section));
   }
 
+  /* What clang compiled runs only where it is linked in. */
+  writesection(section, called_name);
+  section[HEADER_BACKEND] = LINKED_BACKEND;
+  assert(!nuppnativebytes(section));
+  section[HEADER_IDENTITY] = nuppnativelinked[0];
+  assert(nuppnativebytes(section) == sizeof(copy));
+
   writesection(section, called_name);
   section[HEADER_SLOTS] += WORD_BYTES;
   assert(!nuppnativebytes(section));
