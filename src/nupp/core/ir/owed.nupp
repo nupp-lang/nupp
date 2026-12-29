@@ -1,0 +1,205 @@
+--[[
+What a block of the portable typed IR has to release where it is left by the standard
+unwind successor. The verifier, the interpreter and each native backend ask here, so all
+of them release the same values in the same order.
+
+An edge for a failure or a drop can be the standard one: its target is `graphs.UNWIND`, no
+block, and it passes nothing. The block's own claims end there, the last value defined
+first, and then the function does: after a failure it raises, after a drop it is dropped.
+Any other way out names its block.
+
+- What the operation takes, the operation has ended itself, on every way out. One whose
+  row says `keeps` leaves its operands with the block when it fails.
+- An unfinished object ends as `discard` ends one. `Exit.filled` has its fields.
+- An error of the block's own was on its way when the operation failed. The new one joins
+  it as `error.add` has it, and it is what is raised. After a drop there is none to raise:
+  the new error is noted as `error.lost` has it, and one of the block's own is released
+  after its claims.
+- An error that an object's drop raises joins the one on its way too, or is noted as lost.
+  The runtime does so as it ends the object, so no release here fails, and none waits.
+]]
+
+const {type Graph, type Immediates, type Passed, type Signature, type Type, type Types} = require("nupp.core.ir.graph")
+const graphs = require("nupp.core.ir.graph")
+
+const {ROWS} = require("nupp.core.ir.rows")
+
+const OWN: integer = graphs.OWN
+
+--- One way out: the claims to end, in that order, and the fields each of them that is
+--- an unfinished object has, by ID from the least. `error` is the block's own error
+--- that was on its way as the operation failed, or 0. It isn't one of `claims`.
+export type Exit = {
+    claims: {integer},
+    filled: {[integer]: {integer}},
+    error: integer
+}
+
+--- What operation `at` leaves. Both are given, also for one that can't go that way.
+export type Exits = {
+    failed: Exit,
+    dropped: Exit
+}
+
+-- Whether the place `path` leads to from a base of type `number` holds references
+-- without claims.
+local function holdsInner(types: Types, number: integer, path: {integer}): boolean
+    local row = types.rows[number]
+    local holds: string = "own"
+    if row.kind == "cell" or row.kind == "place" then
+        holds = row.holds
+        row = types.rows[row.of[1]]
+    end
+    for _, step in ipairs(path) do
+        if step == graphs.AT then
+            holds = row.holds
+            row = types.rows[row.of[1]]
+        else
+            local next: Type? = nil
+            for _, field in ipairs(row.fields) do
+                if field.id == step then
+                    holds, next = field.holds, types.rows[field.type]
+                end
+            end
+            row = next as Type
+        end
+    end
+
+    return holds == "inner"
+end
+
+-- Calls `visit` with each claim operation `at` takes.
+local function taken(g: Graph, types: Types, at: integer, visit: function(integer): nil): nil
+    local row = ROWS[g.kinds[at]]
+    local start, count = g.operandStarts[at], g.operandCounts[at]
+    if count == 0 then
+        return
+    end
+    local immediates: Immediates = g.immediates[at] or {}
+    local signature: Signature? = row.effects.calls and immediates.signature or nil
+    if signature ~= nil then
+        -- What comes ahead of a call's own arguments is only read.
+        local parameters = (signature as Signature).parameters
+        local skip = count - #parameters
+        for index = 1, #parameters do
+            if (parameters[index] as Passed).mode == OWN then
+                visit(g.operands[start + skip + index - 1])
+            end
+        end
+        return
+    end
+    local base = g.types[g.operands[start]]
+    if (row.name == "store" or row.name == "init") and holdsInner(types, base, immediates.path or {})
+        or row.name == "list.push" and types.rows[base].holds == "inner"
+    then
+        return
+    end
+    -- Where one item stands for many, the ones after it are the last operands.
+    local items = row.takes
+    local many: integer = 0
+    for index, item in ipairs(items) do
+        many = item.many and index or many
+    end
+    for index = 1, count do
+        local place = index
+        if many > 0 and index >= many then
+            place = index > count - (#items - many) and #items - (count - index) or many
+        end
+        if items[place].mode == OWN then
+            visit(g.operands[start + index - 1])
+        end
+    end
+end
+
+-- What a block has at one of its operations.
+local record Held
+    owed: {[integer]: boolean}
+    filled: {[integer]: {integer}}
+end
+
+local function exitOf(g: Graph, types: Types, held: Held, failed: boolean): Exit
+    local claims: {integer} = {}
+    local error: integer = 0
+    for value in pairs(held.owed) do
+        if failed and types.rows[g.types[value]].kind == "error" and (error == 0 or value < error) then
+            if error > 0 then
+                claims[#claims + 1] = error
+            end
+            error = value
+        else
+            claims[#claims + 1] = value
+        end
+    end
+    table.sort(claims, function(a, b): boolean
+        return a > b
+    end)
+    local filled: {[integer]: {integer}} = {}
+    for _, value in ipairs(claims) do
+        local fields = held.filled[value]
+        if fields ~= nil then
+            filled[value] = fields as {integer}
+        end
+    end
+
+    return {claims = claims, filled = filled, error = error}
+end
+
+--- What each operation `wanted` of block `block` leaves, by operation. With no `wanted`
+--- they are those that have an edge of the standard kind.
+export function of(g: Graph, types: Types, block: integer, wanted: {[integer]: boolean}?): {[integer]: Exits}
+    local held = Held(owed = {}, filled = {})
+
+    local function gain(start: integer, count: integer): nil
+        for place = start, start + count - 1 do
+            local value = g.defined[place]
+            if g.modes[value] == OWN then
+                held.owed[value] = true
+                local fields = g.filled[value]
+                if fields ~= nil then
+                    held.filled[value] = fields as {integer}
+                end
+            end
+        end
+    end
+
+    local out: {[integer]: Exits} = {}
+    gain(g.parameterStarts[block], g.parameterCounts[block])
+    for at = g.firsts[block], g.firsts[block] + g.counts[block] - 1 do
+        local row = ROWS[g.kinds[at]]
+        local asked = wanted ~= nil and (wanted as {[integer]: boolean})[at] == true
+        if wanted == nil then
+            for edge = g.edgeStarts[at], g.edgeStarts[at] + g.edgeCounts[at] - 1 do
+                asked = asked or g.targets[edge] == graphs.UNWIND
+            end
+        end
+        local before = asked and row.effects.keeps and exitOf(g, types, held, true) or nil
+        taken(g, types, at, function(value: integer): nil
+            held.owed[value], held.filled[value] = nil, nil
+        end)
+        if asked then
+            out[at] = {failed = before or exitOf(g, types, held, true), dropped = exitOf(g, types, held, false)}
+        end
+        gain(g.resultStarts[at], g.resultCounts[at])
+        if row.name == "new" then
+            local object = g.defined[g.resultStarts[at]]
+            if held.owed[object] then
+                held.filled[object] = {}
+            end
+        elseif row.name == "init" then
+            local object = g.operands[g.operandStarts[at]]
+            local fields = held.filled[object]
+            if fields ~= nil then
+                local more: {integer} = {((g.immediates[at] as Immediates).path as {integer})[1]}
+                for _, id in ipairs(fields as {integer}) do
+                    more[#more + 1] = id
+                end
+                table.sort(more)
+                held.filled[object] = more
+            end
+        elseif row.name == "seal" then
+            held.filled[g.operands[g.operandStarts[at]]] = nil
+        end
+    end
+
+    return out
+end

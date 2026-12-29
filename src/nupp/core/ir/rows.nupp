@@ -1,0 +1,67 @@
+--[[
+The operation list of the portable typed IR (nupp.core.ir.operations) with what each row
+says taken apart, for whatever follows operations without knowing each one.
+]]
+
+const operations = require("nupp.core.ir.operations")
+const {OWN, PLAIN, REF} = require("nupp.core.ir.graph")
+
+--- An operand or a result as its row spells it.
+export type Spelled = {
+    mode: integer,
+    type: string,
+    many: boolean
+}
+
+export type Row = {
+    name: string,
+    on: string,
+    takes: {Spelled},
+    gives: {Spelled},
+    effects: {[string]: boolean},
+    immediates: {[string]: boolean}
+}
+
+local function words(text: string): {[string]: boolean}
+    local out: {[string]: boolean} = {}
+    for word in text:gmatch("%S+") do
+        out[word as string] = true
+    end
+
+    return out
+end
+
+local function spelled(text: string): {Spelled}
+    local out: {Spelled} = {}
+    local mode: integer = PLAIN
+    for found in text:gmatch("%S+") do
+        local word = found as string
+        if word == "own" then
+            mode = OWN
+        elseif word == "ref" then
+            mode = REF
+        else
+            local many = word:sub(-3) == "..."
+            out[#out + 1] = {mode = mode, type = many and word:sub(1, -4) or word, many = many}
+            mode = PLAIN
+        end
+    end
+
+    return out
+end
+
+--- What each operation takes, gives and does, by its number.
+export const ROWS: {Row} = {}
+
+for number, operation in ipairs(operations.OPERATIONS) do
+    ROWS[
+        number
+    ] = {
+        name = operation.name,
+        on = operation.on,
+        takes = spelled(operation.takes),
+        gives = spelled(operation.gives),
+        effects = words(operation.effects),
+        immediates = words(operation.immediates)
+    }
+end

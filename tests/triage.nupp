@@ -515,6 +515,7 @@ nativesectiontest             | keep        | -                     | code compi
 provednumberstest             | keep        | -                     | which numbers a type test proves, on the edges it takes, and what arithmetic on them wraps to
 exacttypestest                | keep        | -                     | the exact type of each value of a graph, and the reads its verifier refuses
 irverifytest                  | keep        | -                     | what the verifier of the portable typed IR lets through, and each rule it refuses by
+irowedtest                    | keep        | -                     | what a block of the typed IR releases where it fails or is dropped, and in which order
 irlowertest                  | keep        | -                     | the lowering of checked programs to the portable typed IR, and that the verifier takes it
 typedforeigntest              | keep        | -                     | calls of the C library from typed code, by what they pass and answer
 storeeffectstest              | keep        | -                     | the compiler: what a function stores, and where, is inferred from its body and its callees

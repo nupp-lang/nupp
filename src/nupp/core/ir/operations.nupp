@@ -604,7 +604,8 @@ export const OPERATIONS: {Operation} = {
         "frees",
         "",
         "ends an unfinished object: releases the fields that are filled, the last one first, and runs no drop of T"
-    )
+    ),
+    row("release.all", "", "own ...", "", "frees", "", "a release of each, the last one first")
 }
 
 local byName: {[string]: integer} = {}

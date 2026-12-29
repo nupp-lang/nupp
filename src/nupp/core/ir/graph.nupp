@@ -63,6 +63,10 @@ export type Type = {
     fields: {Field}
 }
 
+--- The field with an object's class, the table its methods are found in by name, where
+--- a record has one. It has no name.
+export const CLASS = 1
+
 --- What is passed to a function or given by it. `from` is the parameter a borrowed
 --- result borrows from, or 0 for what outlives everything.
 export type Passed = {
@@ -82,6 +86,10 @@ export type Signature = {
 
 --- A step of a path that takes the next index operand.
 export const AT = 0
+
+--- The target of an edge that takes a failure or a drop the standard way: it is no
+--- block, and the edge passes nothing. What happens there is in nupp.core.ir.owed.
+export const UNWIND = 0
 
 --- What an operation has besides operands. Each has the ones its row names.
 export type Immediates = {
