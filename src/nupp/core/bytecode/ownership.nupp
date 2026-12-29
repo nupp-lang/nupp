@@ -89,8 +89,8 @@ const BORROWED = 3
 const LOANED = 4
 const SPENT = 5
 
--- The root of what the running closure holds, below every parameter's.
-const CLOSURE = -1024
+-- The root of what the running closure holds: the first parameter's, whose slot has it.
+const CLOSURE = -1
 
 const FREED = "reads a value that may be freed"
 const CLAIMLESS = "gives up a claim it doesn't have"

@@ -739,7 +739,9 @@ local RUNTIME = {
     "guestloader",
     "chunkadmission",
     "objectadmission",
-    "landingchecks"
+    "landingchecks",
+    "ownershipadmission",
+    "claimopcodes"
 }
 
 -- One runtime build and selection per mode for the process: every case

@@ -93,6 +93,7 @@ export const TYPED_CALLIMPORT: uint64 = 62ULL
 export const TYPED_CALLF: uint64 = 63ULL
 export const TYPED_CALLI: uint64 = 64ULL
 export const TYPED_CALLC: uint64 = 65ULL
+export const TYPED_PANIC: uint64 = 66ULL
 export const NOT: uint64 = 86ULL
 export const LEN: uint64 = 88ULL
 export const NEW_CLOSURE: uint64 = 100ULL
@@ -258,7 +259,7 @@ export function shape(op: uint64): uint64
         return 0xF002ULL
     elseif op == TYPED_CALLC then
         return 0x60000007002ULL
-    elseif op == 66ULL then -- TYPED_PANIC
+    elseif op == TYPED_PANIC then
         return 0x6002ULL
     elseif op == 67ULL then -- TYPED_ANYCAST_I64
         return 0x27004ULL
@@ -728,7 +729,7 @@ export function objects(op: uint64): uint64
         return 0x103ULL
     elseif op == TYPED_CALLC then
         return 0x103ULL
-    elseif op == 66ULL then -- TYPED_PANIC
+    elseif op == TYPED_PANIC then
         return 0x1ULL
     elseif op == 67ULL then -- TYPED_ANYCAST_I64
         return 0x20000000001ULL

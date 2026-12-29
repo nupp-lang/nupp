@@ -54,6 +54,10 @@ nil. So each slot either could have written holds what it does whether or not it
 a slot that wasn't plain before is MIXED, no typed call there answers an object, and
 nothing that makes an object or opens or closes a region is one an error lands after.
 
+A function that comes with claims has them followed on the same walks
+(nupp.runtime.core.ownershipadmission): which slots hold one is kept after the cells of
+each kept state, and joined with them.
+
 It runs after chunkadmission has held every register to its window and every
 branch to its function.
 ]]
@@ -64,6 +68,7 @@ const os = require("nupp.runtime.vm.os")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
 const landingchecks = require("nupp.runtime.core.landingchecks")
+const ownershipadmission = require("nupp.runtime.core.ownershipadmission")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 
 const WORD: uint64 = 8ULL
@@ -143,6 +148,8 @@ const REGIONS: uint64 = 255ULL
 -- before it is refused: a walk past the depth of its loops changes nothing.
 const STATES_LIMIT: uint64 = 67108864ULL
 const WALKS: uint64 = 256ULL
+-- An artifact's words on each function's claims.
+const PLAN_WORDS: uint64 = 2ULL
 
 -- One function's check, at the start of its scratch memory.
 local struct Work
@@ -174,6 +181,10 @@ local struct Work
     lands: uint64
     -- A word per function of the artifact on the closures made of it.
     captures: uint64
+    -- The function's claims being followed, or 0, and two words per function of the
+    -- artifact on where its claims are and their bytes.
+    claims: uint64
+    plans: uint64
 end
 
 local function byteAt(d: voidptr, at: uint64, field: uint64): uint64
@@ -328,6 +339,9 @@ local function keptAt(w: voidptr, pc: uint64): uint64
     end
     local integers = native.load64(w, native.fieldOffset<Work>("integers"))
     local stride = cellCount(slotCount(w), integers) + 1ULL
+    if native.load64(w, native.fieldOffset<Work>("claims")) ~= 0ULL then
+        stride = stride + slotCount(w) * ownershipadmission.SLOT_BYTES
+    end
 
     return native.load64(w, native.fieldOffset<Work>("states")) + (index - 1ULL) * stride
 end
@@ -372,8 +386,28 @@ local function joinSlot(w: voidptr, kept: uint64, slot: uint64, open: uint64): n
     keep(w, kept, insideAt, inside)
 end
 
--- Joins the cells into the state at `kept`.
-local function join(w: voidptr, kept: uint64): nil
+-- Joins the claims being followed, when there are any, into the state at `kept`, which
+-- a path has `reached` or not. Whether both have the same.
+local function joinClaims(w: voidptr, kept: uint64, reached: boolean): boolean
+    local claims = native.load64(w, native.fieldOffset<Work>("claims"))
+    if claims == 0ULL then
+        return true
+    end
+    local integers = native.load64(w, native.fieldOffset<Work>("integers"))
+    local into = kept + 1ULL + cellCount(slotCount(w), integers)
+    if reached then
+        return ownershipadmission.join(native.pointer(claims), into)
+    end
+    ownershipadmission.keep(native.pointer(claims), into)
+
+    return true
+end
+
+-- Joins the cells into the state at `kept`. Whether what they say can be joined.
+local function join(w: voidptr, kept: uint64): boolean
+    if not joinClaims(w, kept, reachedAt(kept)) then
+        return false
+    end
     local slots = slotCount(w)
     local starts = startCells(w)
     local cells = starts + native.load64(w, native.fieldOffset<Work>("integers"))
@@ -385,7 +419,8 @@ local function join(w: voidptr, kept: uint64): nil
             keep(w, kept, cell, cellAt(w, cell))
             cell = cell + 1ULL
         end
-        return
+
+        return true
     end
     local open = cellAt(w, OPEN_CELL)
     if keptCell(kept, OPEN_CELL) < open then
@@ -408,6 +443,8 @@ local function join(w: voidptr, kept: uint64): nil
         keep(w, kept, cell, region)
         cell = cell + 1ULL
     end
+
+    return true
 end
 
 -- Takes up the kept state at `kept`, when a path reaches it.
@@ -420,6 +457,10 @@ local function resume(w: voidptr, kept: uint64): boolean
     while cell < cells do
         setCell(w, cell, keptCell(kept, cell))
         cell = cell + 1ULL
+    end
+    local claims = native.load64(w, native.fieldOffset<Work>("claims"))
+    if claims ~= 0ULL then
+        ownershipadmission.resume(native.pointer(claims), kept + 1ULL + cells)
     end
 
     return true
@@ -1062,6 +1103,48 @@ local function followsFailing(w: voidptr, d: voidptr, at: uint64, op: uint64, ru
     return op ~= opcodes.TYPED_CALLT or forgetResults(w, d, at)
 end
 
+-- Where the claims of function `owner` of the artifact are, or 0 when it has none.
+local function planOf(w: voidptr, owner: uint64): uint64
+    local plans = native.pointer(native.load64(w, native.fieldOffset<Work>("plans")))
+
+    return native.load64(plans, native.index(owner * PLAN_WORDS * WORD))
+end
+
+-- Whether the instruction at `at`, number `pc`, does with the claims being followed
+-- only what it may, and brings where it branches what that expects.
+local function branches(w: voidptr, d: voidptr, at: uint64, pc: uint64, op: uint64): boolean
+    local claims = native.load64(w, native.fieldOffset<Work>("claims"))
+    local shape = opcodes.shape(op)
+    local jumps = shape & opcodes.BRANCH_OPERAND ~= 0ULL
+    local target: uint64 = 0ULL
+    if jumps then
+        target = keptAt(w, targetOf(d, at, pc))
+    end
+    if claims == 0ULL then
+        return not jumps or join(w, target)
+    end
+    local f = native.pointer(claims)
+    local parts = jumps and ownershipadmission.parts(op)
+    if parts then
+        if not ownershipadmission.leave(f, d, at, op) or not join(w, target) then
+            return false
+        end
+        ownershipadmission.back(f)
+    end
+    local callee: uint64 = 0ULL
+    if op == opcodes.TYPED_CALLT then
+        callee = planOf(w, calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first"))))
+    end
+    local lands = native.load64(w, native.fieldOffset<Work>("lands")) ~= 0ULL
+    if not ownershipadmission.follow(f, d, at, pc, op, callee, lands) then
+        return false
+    elseif jumps and not parts then
+        return join(w, target)
+    end
+
+    return jumps or shape & opcodes.FALLS ~= 0ULL or ownershipadmission.finishes(f, op)
+end
+
 -- One walk over the function's instructions: whether each keeps its rule.
 local function walk(w: voidptr): boolean
     local d = native.pointer(native.load64(w, native.fieldOffset<Work>("artifact")))
@@ -1073,8 +1156,8 @@ local function walk(w: voidptr): boolean
         local at = code + pc * INSTRUCTION_BYTES
         local kept = keptAt(w, pc)
         if kept ~= 0ULL then
-            if reached then
-                join(w, kept)
+            if reached and not join(w, kept) then
+                return false
             end
             reached = resume(w, kept)
         end
@@ -1088,14 +1171,10 @@ local function walk(w: voidptr): boolean
             else
                 keeps = follows(w, d, at, op)
             end
-            if not keeps then
+            if not keeps or not branches(w, d, at, pc, op) then
                 return false
             end
-            local shape = opcodes.shape(op)
-            if shape & opcodes.BRANCH_OPERAND ~= 0ULL then
-                join(w, keptAt(w, targetOf(d, at, pc)))
-            end
-            reached = shape & opcodes.FALLS ~= 0ULL
+            reached = opcodes.shape(op) & opcodes.FALLS ~= 0ULL
         end
         pc = pc + 1ULL
     end
@@ -1125,6 +1204,17 @@ local function takeParameters(w: voidptr): boolean
     return true
 end
 
+-- How many arguments a call of anything gives the function.
+local function argumentsOf(w: voidptr): uint64
+    local d = native.pointer(native.load64(w, native.fieldOffset<Work>("artifact")))
+    local fn = catalog.functionRecord(d, native.load64(w, native.fieldOffset<Work>("owner")))
+    local id = native.load64(fn, native.fieldOffset<catalog.Function>("signature"))
+    local signatures = native.load64(d, native.fieldOffset<catalog.Descriptor>("signatures"))
+    local signature = native.offset(d, native.index(signatures + id * native.sizeOf<catalog.Signature>()))
+
+    return native.load64(signature, native.fieldOffset<catalog.Signature>("parameterCount"))
+end
+
 -- Walks the function until what its branches keep stops changing: whether
 -- every walk kept the rules. Its first instruction, and the typed entry ENTER
 -- names, start with plain values, since a frame's slots begin nil, but for the objects
@@ -1133,27 +1223,64 @@ local function settles(w: voidptr, entry: uint64): boolean
     if closuresOf(w, native.load64(w, native.fieldOffset<Work>("owner"))) & FRAMED_CLOSURE ~= 0ULL then
         hold(w, 0ULL, MIXED, 0ULL)
     end
-    join(w, keptAt(w, 0ULL))
+    local claims = native.load64(w, native.fieldOffset<Work>("claims"))
+    local f = native.pointer(claims)
+    if claims ~= 0ULL then
+        ownershipadmission.enter(f, false, argumentsOf(w))
+    end
+    if not join(w, keptAt(w, 0ULL)) then
+        return false
+    end
     if entry ~= 0ULL then
         setCell(w, TYPED_CELL, 1ULL)
-        if not takeParameters(w) then
+        if claims ~= 0ULL then
+            ownershipadmission.enter(f, true, 0ULL)
+        end
+        if not takeParameters(w) or not join(w, keptAt(w, entry)) then
             return false
         end
-        join(w, keptAt(w, entry))
     end
     local walks: uint64 = 0ULL
     while walks < WALKS do
         native.store64(w, native.fieldOffset<Work>("changed"), 0ULL)
+        if claims ~= 0ULL then
+            ownershipadmission.begin(f, false)
+        end
         if not walk(w) then
             return false
         end
-        if native.load64(w, native.fieldOffset<Work>("changed")) == 0ULL then
-            return true
+        if native.load64(w, native.fieldOffset<Work>("changed")) == 0ULL
+            and (claims == 0ULL or not ownershipadmission.changed(f))
+        then
+            if claims == 0ULL then
+                return true
+            end
+            -- What a failure drops is compared once every path is joined.
+            ownershipadmission.begin(f, true)
+
+            return walk(w)
         end
         walks = walks + 1ULL
     end
 
     return false
+end
+
+-- How many of the results typed signature `signature` gives are values.
+local function valueResults(signature: uint64): uint64
+    local left = (signature >> RESULT_COUNT_SHIFT) & RESULT_COUNT
+    -- Past a single result's class, the bits describe the object it is.
+    local classes = signature >> RESULT_CLASSES_SHIFT
+    local count: uint64 = 0ULL
+    while left ~= 0ULL do
+        if classes & CLASS_MASK == 0ULL then
+            count = count + 1ULL
+        end
+        classes = classes >> CLASS_BITS
+        left = left - 1ULL
+    end
+
+    return count
 end
 
 -- Whether any instruction of the `size` at `code` has a rule only the full
@@ -1201,8 +1328,9 @@ local function mark(d: voidptr, code: uint64, size: uint64, entry: uint64, targe
 end
 
 -- Whether function `owner` of artifact `d`, whose functions join the catalog from
--- `first`, keeps the rules. `captures` has a word per function.
-local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidptr): boolean
+-- `first`, keeps the rules. `captures` has a word per function, and `plans` is where
+-- there are two on the claims of each, or 0 for an artifact without claims.
+local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidptr, plans: uint64): boolean
     local fn = catalog.functionRecord(d, owner)
     local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
     local size = native.load64(fn, native.fieldOffset<catalog.Function>("instructionCount"))
@@ -1212,7 +1340,22 @@ local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidpt
         signature = signatureOf(d, owner)
     end
     local framed = native.load64(captures, native.index(owner * WORD)) & FRAMED_CLOSURE ~= 0ULL
-    if objectCount(signature) == 0ULL and not framed and not handles(d, code, size, first) then
+    local plan: uint64 = 0ULL
+    if plans ~= 0ULL then
+        local row = native.pointer(plans + owner * PLAN_WORDS * WORD)
+        plan = native.load64(row, 0)
+        if not ownershipadmission.fits(
+            plan,
+            native.load64(row, native.index(WORD)),
+            size,
+            slots,
+            signature & BYTE_MASK,
+            valueResults(signature)
+        ) then
+            return false
+        end
+    end
+    if plan == 0ULL and objectCount(signature) == 0ULL and not framed and not handles(d, code, size, first) then
         return true
     end
     -- Only a function ENTER opens gets here, or one a closure in frame storage is of.
@@ -1223,14 +1366,21 @@ local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidpt
         integers = byteAt(d, code, BYTE_A)
     end
     local cells = cellCount(slots, integers)
-    local fixed = native.sizeOf<Work>() + (size + LAYOUTS) * WORD + cells
+    -- The claims being followed come before the cells, which take any bytes.
+    local following: uint64 = 0ULL
+    local claimed: uint64 = 0ULL
+    if plan ~= 0ULL then
+        following = (ownershipadmission.bytesFor(slots) + WORD - 1ULL) & ~(WORD - 1ULL)
+        claimed = slots * ownershipadmission.SLOT_BYTES
+    end
+    local fixed = native.sizeOf<Work>() + (size + LAYOUTS) * WORD + following + cells
     local mapped = os.mapPages(fixed)
     if mapped == nil then
         return false
     end
     local w = mapped as voidptr
     local targets = native.address(w) + native.sizeOf<Work>()
-    local kept = mark(d, code, size, entry, native.pointer(targets)) * (cells + 1ULL)
+    local kept = mark(d, code, size, entry, native.pointer(targets)) * (cells + claimed + 1ULL)
     local admitted = false
     if kept <= STATES_LIMIT then
         local states = os.mapPages(kept)
@@ -1253,7 +1403,13 @@ local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidpt
             native.store64(w, native.fieldOffset<Work>("targets"), targets)
             native.store64(w, native.fieldOffset<Work>("states"), native.address(states as voidptr))
             native.store64(w, native.fieldOffset<Work>("layouts"), targets + size * WORD)
-            native.store64(w, native.fieldOffset<Work>("current"), targets + (size + LAYOUTS) * WORD)
+            native.store64(w, native.fieldOffset<Work>("current"), targets + (size + LAYOUTS) * WORD + following)
+            native.store64(w, native.fieldOffset<Work>("plans"), plans)
+            if plan ~= 0ULL then
+                local claims = targets + (size + LAYOUTS) * WORD
+                ownershipadmission.open(native.pointer(claims), plan)
+                native.store64(w, native.fieldOffset<Work>("claims"), claims)
+            end
             admitted = settles(w, entry)
             os.unmapPages(states as voidptr, kept)
         end
@@ -1266,12 +1422,13 @@ end
 -- Whether every function of the admitted chunk artifact `d`, whose functions join
 -- the catalog from `first`, uses typed objects only as
 -- nupp.core.bytecode.objectrules allows. `captures` has a word per function, as
--- chunkadmission left it.
-export function admitsObjects(d: voidptr, first: uint64, captures: voidptr): boolean
+-- chunkadmission left it. `plans` is where there are two words for each function, the
+-- address of its claims and their bytes, or 0 for an artifact that has none.
+export function admitsObjects(d: voidptr, first: uint64, captures: voidptr, plans: uint64): boolean
     local owners = native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
     local owner: uint64 = 0ULL
     while owner < owners do
-        if not admits(d, owner, first, captures) then
+        if not admits(d, owner, first, captures, plans) then
             return false
         end
         owner = owner + 1ULL

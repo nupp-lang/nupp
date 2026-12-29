@@ -1,0 +1,957 @@
+--[[
+Which value slots of a loaded chunk's function hold a claim
+(specs/todo/compiler/nogc.md#inference-and-verification): the runtime's own copy of the
+check nupp.core.bytecode.ownership makes, whose states and joins it has, on the claims
+nupp.core.bytecode.ownershipplan writes. nupp.runtime.core.objectadmission walks the
+function's instructions, joins what branches bring, and calls this at each one.
+
+A state is two bytes for each value slot: what it holds, and the slot its borrow's root
+is. A root outside the frame has `OUTSIDE` over the state, and is a parameter's slot; what
+the running closure holds has slot 0, where the closure is.
+
+An instruction's effects are listed first and then carried out: what it reads and takes,
+what it frees, what a failure leaves to drop, and what it gives. A slot that will turn out
+to have a claim may be known as plain until every path is joined, so what a failure drops
+is compared only once a walk has changed nothing (`settled`).
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+const words = require("nupp.runtime.core.claimopcodes")
+
+const WORD: uint64 = 8ULL
+const HALF: uint64 = 4ULL
+const BYTE_MASK: uint64 = 255ULL
+const SHORT_MASK: uint64 = 0xffffULL
+const LOW_MASK: uint64 = 0xffffffffULL
+const SHORT_BITS: uint64 = 16ULL
+const SLOT_BITS: uint64 = 64ULL
+const SLOT_SHIFT: uint64 = 6ULL
+const SLOT_LOW: uint64 = 63ULL
+const BYTE_A: uint64 = 1ULL
+const BYTE_B: uint64 = 2ULL
+const BYTE_C: uint64 = 3ULL
+const BYTE_D: uint64 = 4ULL
+const BYTE_E: uint64 = 5ULL
+const STAGED_SLOTS: uint64 = 4ULL
+
+--- The version of the claims this checks.
+export const VERSION: uint64 = 1ULL
+
+-- What the claims' words say (nupp.core.bytecode.ownershipplan).
+const HEADER: uint64 = 16ULL
+const FREES_NOTHING: uint64 = 0x80000000ULL
+const RESULT_CLAIM: uint64 = 0ULL
+const RESULT_NONE: uint64 = 1ULL
+
+-- What a slot holds.
+const DEAD: uint64 = 0ULL
+const PLAIN: uint64 = 1ULL
+const OWNED: uint64 = 2ULL
+const BORROWED: uint64 = 3ULL
+const LOANED: uint64 = 4ULL
+const SPENT: uint64 = 5ULL
+const HELD_MASK: uint64 = 7ULL
+const OUTSIDE: uint64 = 8ULL
+-- A borrow of a slot of the function's own when none is in one.
+const NO_ROOT: uint64 = 0ULL
+
+--- The bytes a state takes for each slot.
+export const SLOT_BYTES: uint64 = 2ULL
+
+-- The most effects one instruction has: each slot read, given and lost, and a few.
+const EFFECTS: uint64 = 1024ULL
+const EFFECT_WORD: uint64 = 4ULL
+
+-- One function's claims being followed.
+local struct Claims
+    slots: uint64
+    -- The function's words, and where their parts start.
+    plan: uint64
+    results: uint64
+    sets: uint64
+    runs: uint64
+    runCount: uint64
+    stride: uint64
+    frees: uint64
+    -- The run the instruction being walked is in, plus one, or 0 before the first.
+    run: uint64
+    -- 1 once a walk has changed nothing.
+    settled: uint64
+    changed: uint64
+    -- The state at the instruction being walked, and one to put another path's in.
+    current: uint64
+    spare: uint64
+    -- The instruction's effects: a word of 32 bits each, its kind, slot and source.
+    effects: uint64
+    count: uint64
+end
+
+--- The bytes following a function of `slots` value slots takes.
+export function bytesFor(slots: uint64): uint64
+    return native.sizeOf<Claims>() + EFFECTS * EFFECT_WORD + (slots + slots) * SLOT_BYTES
+end
+
+local function byteAt(d: voidptr, at: uint64, field: uint64): uint64
+    return native.word(native.load8(d, native.index(at + field))) & BYTE_MASK
+end
+
+local function shortAt(plan: uint64, at: uint64): uint64
+    return (native.load64(native.pointer(plan), 0) >> (at * SHORT_BITS)) & SHORT_MASK
+end
+
+local function halfAt(address: uint64): uint64
+    return native.word(native.load32(native.pointer(address), 0)) & LOW_MASK
+end
+
+local function parametersOf(plan: uint64): uint64
+    return shortAt(plan, 1ULL)
+end
+
+local function resultsOf(plan: uint64): uint64
+    return shortAt(plan, 2ULL)
+end
+
+-- The bytes a set of the slots of a function with claims `plan` takes.
+local function strideOf(plan: uint64): uint64
+    return ((shortAt(plan, 3ULL) + SLOT_LOW) >> SLOT_SHIFT) * WORD
+end
+
+local function resultsAt(plan: uint64): uint64
+    return plan + HEADER + strideOf(plan)
+end
+
+local function setsOf(plan: uint64): uint64
+    return halfAt(plan + WORD + HALF) & (FREES_NOTHING - 1ULL)
+end
+
+-- Whether a call of a function with claims `plan` may free something.
+local function freesOf(plan: uint64): boolean
+    return halfAt(plan + WORD + HALF) & FREES_NOTHING == 0ULL
+end
+
+local function setsAt(plan: uint64): uint64
+    return resultsAt(plan) + ((resultsOf(plan) + WORD - 1ULL) & ~(WORD - 1ULL))
+end
+
+-- Whether the set at `set` has slot `slot`.
+local function has(set: uint64, slot: uint64): boolean
+    return (native.load64(native.pointer(set + (slot >> SLOT_SHIFT) * WORD), 0) >> (slot & SLOT_LOW)) & 1ULL ~= 0ULL
+end
+
+-- Whether the set at `set` has no slot from `count` on, of the `stride` bytes it takes.
+local function within(set: uint64, count: uint64, stride: uint64): boolean
+    local slot = count
+    while slot < stride * 8ULL do
+        if has(set, slot) then
+            return false
+        end
+        slot = slot + 1ULL
+    end
+
+    return true
+end
+
+local function same(left: uint64, right: uint64, bytes: uint64): boolean
+    local at: uint64 = 0ULL
+    while at < bytes do
+        if native.load64(native.pointer(left + at), 0) ~= native.load64(native.pointer(right + at), 0) then
+            return false
+        end
+        at = at + WORD
+    end
+
+    return true
+end
+
+-- Whether each result a claim's words give is one there is, and the bytes after are 0.
+local function resultsFit(plan: uint64): boolean
+    local at: uint64 = 0ULL
+    local count = resultsOf(plan)
+    local first = resultsAt(plan)
+    local stop = setsAt(plan) - first
+    while at < stop do
+        local result = byteAt(native.pointer(first), at, 0ULL)
+        if at >= count and result ~= 0ULL or result > RESULT_NONE + parametersOf(plan) then
+            return false
+        end
+        at = at + 1ULL
+    end
+
+    return true
+end
+
+-- Whether the sets differ and hold only the function's slots.
+local function setsFit(plan: uint64, slots: uint64): boolean
+    local stride = strideOf(plan)
+    local sets = setsOf(plan)
+    local first = setsAt(plan)
+    local at: uint64 = 0ULL
+    while at < sets do
+        if not within(first + at * stride, slots, stride) then
+            return false
+        end
+        local other: uint64 = 0ULL
+        while other < at do
+            if same(first + other * stride, first + at * stride, stride) then
+                return false
+            end
+            other = other + 1ULL
+        end
+        at = at + 1ULL
+    end
+
+    return true
+end
+
+--- Whether the `bytes` at `plan` are the claims of a function of `size` instructions
+--- and `slots` value slots, whose typed signature takes `parameters` values and answers
+--- `results`, written the one way they are.
+export function fits(
+    plan: uint64,
+    bytes: uint64,
+    size: uint64,
+    slots: uint64,
+    parameters: uint64,
+    results: uint64
+): boolean
+    if bytes < HEADER
+        or shortAt(plan, 0ULL) ~= VERSION
+        or shortAt(plan, 3ULL) ~= slots
+        or parametersOf(plan) ~= parameters
+        or resultsOf(plan) ~= results
+        or parameters >= slots
+        or results > SLOT_BITS
+    then
+        return false
+    end
+    local stride = strideOf(plan)
+    local sets = setsOf(plan)
+    local runs = halfAt(plan + WORD)
+    -- Each set and each run takes some of the bytes, so neither product overflows.
+    if sets > bytes or runs > bytes then
+        return false
+    end
+    local runsAt = setsAt(plan) + sets * stride
+    if runsAt - plan + runs * WORD ~= bytes then
+        return false
+    end
+    if not within(plan + HEADER, parameters, stride) or not resultsFit(plan) or not setsFit(plan, slots) then
+        return false
+    end
+    local used: uint64 = 0ULL
+    local after: uint64 = 0ULL
+    local at: uint64 = 0ULL
+    while at < runs do
+        local pc, set = halfAt(runsAt + at * WORD), halfAt(runsAt + at * WORD + HALF)
+        if pc < after or pc >= size or set > used or set >= sets then
+            return false
+        end
+        if set == used then
+            used = used + 1ULL
+        end
+        after = pc + 1ULL
+        at = at + 1ULL
+    end
+
+    return used == sets
+end
+
+local function stateAt(f: voidptr): voidptr
+    return native.pointer(native.load64(f, native.fieldOffset<Claims>("current")))
+end
+
+local function slotCount(f: voidptr): uint64
+    return native.load64(f, native.fieldOffset<Claims>("slots"))
+end
+
+-- What slot `slot` holds, `OUTSIDE` with it.
+local function stateOf(f: voidptr, slot: uint64): uint64
+    return native.word(native.load8(stateAt(f), native.index(slot * SLOT_BYTES))) & BYTE_MASK
+end
+
+local function heldIn(f: voidptr, slot: uint64): uint64
+    return stateOf(f, slot) & HELD_MASK
+end
+
+local function rootOf(f: voidptr, slot: uint64): uint64
+    return native.word(native.load8(stateAt(f), native.index(slot * SLOT_BYTES + 1ULL))) & BYTE_MASK
+end
+
+local function put(f: voidptr, slot: uint64, state: uint64, root: uint64): nil
+    native.store8(stateAt(f), native.index(slot * SLOT_BYTES), state)
+    native.store8(stateAt(f), native.index(slot * SLOT_BYTES + 1ULL), root)
+end
+
+local function copyState(f: voidptr, to: uint64, from: uint64): nil
+    local at: uint64 = 0ULL
+    local stop = slotCount(f) * SLOT_BYTES
+    while at < stop do
+        native.store8(
+            native.pointer(to),
+            native.index(at),
+            native.word(native.load8(native.pointer(from), native.index(at)))
+        )
+        at = at + 1ULL
+    end
+end
+
+-- Whether a slot that holds `held` has a claim someone has to drop.
+local function owes(held: uint64): boolean
+    return held == OWNED or held == SPENT
+end
+
+-- What a slot holds where a path that has `a` there with root `rootA` meets one that
+-- has `b`, over its root's byte, or `REFUSED` when only one of them has a claim there.
+const REFUSED: uint64 = 0x10000ULL
+const ROOT_SHIFT: uint64 = 8ULL
+
+local function met(a: uint64, rootA: uint64, b: uint64, rootB: uint64): uint64
+    local heldA, heldB = a & HELD_MASK, b & HELD_MASK
+    if owes(heldA) or owes(heldB) then
+        if heldA ~= PLAIN and not owes(heldA) or heldB ~= PLAIN and not owes(heldB) then
+            return REFUSED
+        elseif heldA == SPENT or heldB == SPENT then
+            return SPENT
+        end
+
+        return OWNED
+    elseif heldA == PLAIN then
+        return b | (rootB << ROOT_SHIFT)
+    elseif heldB == PLAIN then
+        return a | (rootA << ROOT_SHIFT)
+    elseif heldA == DEAD or heldB == DEAD or rootA ~= rootB or a & OUTSIDE ~= b & OUTSIDE then
+        return DEAD
+    elseif a == b then
+        return a | (rootA << ROOT_SHIFT)
+    end
+
+    return LOANED | (a & OUTSIDE) | (rootA << ROOT_SHIFT)
+end
+
+--- Joins the state at the instruction being walked into the one kept at `kept`. Whether
+--- both have the same claims.
+export function join(f: voidptr, kept: uint64): boolean
+    local slots = slotCount(f)
+    local slot: uint64 = 0ULL
+    local into = native.pointer(kept)
+    while slot < slots do
+        local at = native.index(slot * SLOT_BYTES)
+        local state = native.word(native.load8(into, at)) & BYTE_MASK
+        local root = native.word(native.load8(into, at + 1)) & BYTE_MASK
+        local joined = met(state, root, stateOf(f, slot), rootOf(f, slot))
+        if joined == REFUSED then
+            return false
+        elseif joined ~= state | (root << ROOT_SHIFT) then
+            native.store8(into, at, joined & BYTE_MASK)
+            native.store8(into, at + 1, joined >> ROOT_SHIFT)
+            native.store64(f, native.fieldOffset<Claims>("changed"), 1ULL)
+        end
+        slot = slot + 1ULL
+    end
+
+    return true
+end
+
+--- Keeps the state at the instruction being walked at `kept`, which no path reached
+--- yet.
+export function keep(f: voidptr, kept: uint64): nil
+    copyState(f, kept, native.load64(f, native.fieldOffset<Claims>("current")))
+    native.store64(f, native.fieldOffset<Claims>("changed"), 1ULL)
+end
+
+--- Takes up the state kept at `kept`.
+export function resume(f: voidptr, kept: uint64): nil
+    copyState(f, native.load64(f, native.fieldOffset<Claims>("current")), kept)
+end
+
+-- Slot `slot` keeps nothing alive any more.
+local function ends(f: voidptr, slot: uint64): nil
+    local slots = slotCount(f)
+    local other: uint64 = 0ULL
+    while other < slots do
+        local state = stateOf(f, other)
+        if (state == BORROWED or state == LOANED) and rootOf(f, other) == slot then
+            put(f, other, DEAD, NO_ROOT)
+        end
+        other = other + 1ULL
+    end
+end
+
+-- No loan is good any more, but for the one in slot `kept`, unless that is `slots`.
+local function recall(f: voidptr, kept: uint64): nil
+    local slots = slotCount(f)
+    local slot: uint64 = 0ULL
+    while slot < slots do
+        if heldIn(f, slot) == LOANED and slot ~= kept then
+            put(f, slot, DEAD, NO_ROOT)
+        end
+        slot = slot + 1ULL
+    end
+end
+
+-- Where an effect's word has the slot it is of and the slot its value comes from.
+const OF_SHIFT: uint64 = 8ULL
+const FROM_SHIFT: uint64 = 16ULL
+-- An effect whose value the running closure holds.
+const FROM_CLOSURE: uint64 = 0x1000000ULL
+
+local function add(f: voidptr, kind: uint64, slot: uint64, from: uint64): nil
+    local count = native.load64(f, native.fieldOffset<Claims>("count"))
+    if count < EFFECTS then
+        local effects = native.pointer(native.load64(f, native.fieldOffset<Claims>("effects")))
+        native.store32(
+            effects,
+            native.index(count * EFFECT_WORD),
+            native.index(kind | (slot << OF_SHIFT) | (from << FROM_SHIFT))
+        )
+    end
+    -- One too many is refused where they are carried out.
+    native.store64(f, native.fieldOffset<Claims>("count"), count + 1ULL)
+end
+
+local function effectAt(f: voidptr, index: uint64): uint64
+    return halfAt(native.load64(f, native.fieldOffset<Claims>("effects")) + index * EFFECT_WORD)
+end
+
+-- Slots `first` up to `stop` get effect `kind`.
+local function addRange(f: voidptr, kind: uint64, first: uint64, stop: uint64): nil
+    local slot = first
+    while slot < stop do
+        add(f, kind, slot, 0ULL)
+        slot = slot + 1ULL
+    end
+end
+
+-- Adds the effects packed in `packed`, on the slots the instruction at `at` names.
+local function addNamed(f: voidptr, d: voidptr, at: uint64, packed: uint64): nil
+    local left = packed
+    while left & words.KIND_MASK ~= 0ULL do
+        local slot = byteAt(d, at, (left >> words.SLOT_SHIFT) & words.BYTE_MASK)
+        local field = (left >> words.FROM_SHIFT) & words.BYTE_MASK
+        local from = FROM_CLOSURE >> FROM_SHIFT
+        if field ~= 0ULL then
+            from = byteAt(d, at, field)
+        end
+        add(f, left & words.KIND_MASK, slot, from)
+        left = left >> words.EFFECT_BITS
+    end
+end
+
+-- Whether every effect that reads or takes finds what it needs, taking the claims. What
+-- the instruction may free ends the loans.
+local function consume(f: voidptr, frees: uint64): boolean
+    local count = native.load64(f, native.fieldOffset<Claims>("count"))
+    local kept = slotCount(f)
+    if count > EFFECTS then
+        return false
+    end
+    local index: uint64 = 0ULL
+    while index < count do
+        local effect = effectAt(f, index)
+        local kind, slot = effect & BYTE_MASK, (effect >> OF_SHIFT) & BYTE_MASK
+        if kind <= words.SPENDS then
+            local held = heldIn(f, slot)
+            if held == DEAD or held == SPENT or held == LOANED and frees == words.FREES_ANYTHING then
+                return false
+            elseif kind == words.KEEPS then
+                kept = slot
+            end
+        end
+        index = index + 1ULL
+    end
+    index = 0ULL
+    while index < count do
+        local effect = effectAt(f, index)
+        local kind, slot = effect & BYTE_MASK, (effect >> OF_SHIFT) & BYTE_MASK
+        if kind == words.TAKES or kind == words.DROPS then
+            local held = heldIn(f, slot)
+            if held ~= OWNED and held ~= PLAIN and (kind == words.TAKES or held ~= SPENT) then
+                return false
+            end
+            put(f, slot, DEAD, NO_ROOT)
+            ends(f, slot)
+        end
+        index = index + 1ULL
+    end
+    index = 0ULL
+    while index < count do
+        local effect = effectAt(f, index)
+        -- Taken in the same instruction, or borrowed from what is.
+        if effect & BYTE_MASK <= words.SPENDS and heldIn(f, (effect >> OF_SHIFT) & BYTE_MASK) == DEAD then
+            return false
+        end
+        index = index + 1ULL
+    end
+    if frees ~= 0ULL then
+        recall(f, kept)
+    end
+    index = 0ULL
+    while index < count do
+        local effect = effectAt(f, index)
+        if effect & BYTE_MASK == words.SPENDS then
+            local slot = (effect >> OF_SHIFT) & BYTE_MASK
+            local left = DEAD
+            if heldIn(f, slot) == OWNED then
+                left = SPENT
+            end
+            ends(f, slot)
+            put(f, slot, left, NO_ROOT)
+        end
+        index = index + 1ULL
+    end
+
+    return true
+end
+
+-- What effect `effect` gives its slot, over its root's byte.
+local function given(f: voidptr, effect: uint64): uint64
+    local kind = effect & BYTE_MASK
+    if kind == words.LOST then
+        return DEAD
+    elseif kind == words.PLAIN then
+        return PLAIN
+    elseif kind == words.OWNED then
+        return OWNED
+    end
+    if effect & FROM_CLOSURE ~= 0ULL then
+        return LOANED | OUTSIDE
+    end
+    local from = (effect >> FROM_SHIFT) & BYTE_MASK
+    local state, root = stateOf(f, from), rootOf(f, from)
+    if state == OWNED then
+        state = BORROWED
+        root = from
+    end
+    if kind == words.LOAN and state & HELD_MASK == BORROWED then
+        state = LOANED | (state & OUTSIDE)
+    end
+
+    return state | (root << ROOT_SHIFT)
+end
+
+-- Gives the slots what the effects do: whether each value is there to give, and
+-- overwrites no claim. An effect's word keeps what it gives before a slot changes.
+local function give(f: voidptr): boolean
+    local count = native.load64(f, native.fieldOffset<Claims>("count"))
+    local effects = native.load64(f, native.fieldOffset<Claims>("effects"))
+    local index: uint64 = 0ULL
+    while index < count do
+        local effect = effectAt(f, index)
+        local kind = effect & BYTE_MASK
+        if kind >= words.LOST then
+            local gets = given(f, effect)
+            if kind ~= words.LOST and (gets & HELD_MASK == DEAD or gets & HELD_MASK == SPENT) then
+                return false
+            end
+            native.store32(
+                native.pointer(effects),
+                native.index(index * EFFECT_WORD),
+                native.index((effect & SHORT_MASK) | (gets << FROM_SHIFT))
+            )
+        end
+        index = index + 1ULL
+    end
+    index = 0ULL
+    while index < count do
+        local effect = effectAt(f, index)
+        if effect & BYTE_MASK >= words.LOST then
+            local slot = (effect >> OF_SHIFT) & BYTE_MASK
+            if owes(heldIn(f, slot)) then
+                return false
+            end
+            put(f, slot, (effect >> FROM_SHIFT) & BYTE_MASK, effect >> (FROM_SHIFT + ROOT_SHIFT))
+        end
+        index = index + 1ULL
+    end
+
+    return true
+end
+
+-- Whether the slots with a claim are the ones the set at `set` has, or none when it is
+-- 0.
+local function balances(f: voidptr, set: uint64): boolean
+    local slots = slotCount(f)
+    local slot: uint64 = 0ULL
+    while slot < slots do
+        if owes(heldIn(f, slot)) ~= (set ~= 0ULL and has(set, slot)) then
+            return false
+        end
+        slot = slot + 1ULL
+    end
+
+    return true
+end
+
+-- Whether a failure at instruction `pc` leaves the claims its run says.
+local function fails(f: voidptr, pc: uint64): boolean
+    local runs = native.load64(f, native.fieldOffset<Claims>("runs"))
+    local count = native.load64(f, native.fieldOffset<Claims>("runCount"))
+    local run = native.load64(f, native.fieldOffset<Claims>("run"))
+    while run < count and halfAt(runs + run * WORD) <= pc do
+        run = run + 1ULL
+    end
+    native.store64(f, native.fieldOffset<Claims>("run"), run)
+    if native.load64(f, native.fieldOffset<Claims>("settled")) == 0ULL then
+        return true
+    elseif run == 0ULL then
+        return balances(f, 0ULL)
+    end
+    local set = halfAt(runs + (run - 1ULL) * WORD + HALF)
+
+    return balances(
+        f,
+        native.load64(
+            f,
+            native.fieldOffset<Claims>("sets")
+        ) + set * native.load64(f, native.fieldOffset<Claims>("stride"))
+    )
+end
+
+-- Whether the function ends well with its results from slot `first` on, as its claims
+-- say. The state is left as it was: a frame a call of anything entered goes on.
+local function returns(f: voidptr, first: uint64): boolean
+    local plan = native.load64(f, native.fieldOffset<Claims>("plan"))
+    local results = native.load64(f, native.fieldOffset<Claims>("results"))
+    local current = native.load64(f, native.fieldOffset<Claims>("current"))
+    copyState(f, native.load64(f, native.fieldOffset<Claims>("spare")), current)
+    local count = resultsOf(plan)
+    local index: uint64 = 0ULL
+    local well = true
+    while index < count do
+        local result = byteAt(native.pointer(results), index, 0ULL)
+        local slot = first + index
+        if result == RESULT_CLAIM then
+            add(f, words.TAKES, slot, 0ULL)
+        else
+            local state = stateOf(f, slot)
+            local lent = result ~= RESULT_NONE
+                and state == BORROWED | OUTSIDE
+                and rootOf(f, slot) == result - RESULT_NONE
+            if state ~= PLAIN and not lent then
+                well = false
+            end
+        end
+        index = index + 1ULL
+    end
+    well = well and consume(f, 0ULL) and balances(f, 0ULL)
+    copyState(f, current, native.load64(f, native.fieldOffset<Claims>("spare")))
+    native.store64(f, native.fieldOffset<Claims>("count"), 0ULL)
+
+    return well
+end
+
+-- Adds the effects of a call of anything whose callee is in slot `base`: `count`
+-- arguments follow it, and its results, or one pack of them when `wanted` is 0, land
+-- where they were. It spreads the pack in the slot before `spread`, unless that is 0.
+local function boxed(f: voidptr, base: uint64, count: uint64, wanted: uint64, spread: uint64): nil
+    local results = wanted
+    if results == 0ULL then
+        results = 1ULL
+    end
+    addRange(f, words.READS, base, base + count + 1ULL)
+    if spread ~= 0ULL then
+        add(f, words.READS, spread - 1ULL, 0ULL)
+    end
+    addRange(f, words.OWNED, base + 1ULL, base + 1ULL + results)
+    add(f, words.LOST, base, 0ULL)
+    addRange(f, words.LOST, base + 1ULL + results, slotCount(f))
+end
+
+-- Adds the effects of a typed call of a function with claims `plan`, whose closure is
+-- in slot `base`.
+local function typed(f: voidptr, base: uint64, plan: uint64): nil
+    add(f, words.READS, base, 0ULL)
+    local parameters, results = parametersOf(plan), resultsOf(plan)
+    local index: uint64 = 0ULL
+    while index < parameters do
+        local kind = words.READS
+        if has(plan + HEADER, index) then
+            kind = words.TAKES
+        end
+        add(f, kind, base + 1ULL + index, 0ULL)
+        index = index + 1ULL
+    end
+    index = 0ULL
+    while index < results do
+        local result = byteAt(native.pointer(resultsAt(plan)), index, 0ULL)
+        local slot = base + 1ULL + index
+        if result == RESULT_CLAIM then
+            add(f, words.OWNED, slot, 0ULL)
+        elseif result == RESULT_NONE then
+            add(f, words.PLAIN, slot, 0ULL)
+        else
+            add(f, words.COPIED, slot, base + result - RESULT_NONE)
+        end
+        index = index + 1ULL
+    end
+    add(f, words.LOST, base, 0ULL)
+    addRange(f, words.LOST, base + 1ULL + results, slotCount(f))
+end
+
+-- Adds the effects of the instruction at `at` that its opcode's row leaves to it, as
+-- `how` says: whether there are any. `callee` is the claims of what a typed call names.
+local function decide(f: voidptr, d: voidptr, at: uint64, op: uint64, how: uint64, callee: uint64): boolean
+    local a, b, c = byteAt(d, at, BYTE_A), byteAt(d, at, BYTE_B), byteAt(d, at, BYTE_C)
+    if how == words.HOW_NEW then
+        local kind = words.OWNED
+        if b == 0ULL then
+            kind = words.PLAIN
+        end
+        add(f, kind, a, 0ULL)
+    elseif how == words.HOW_BOXED then
+        if op ~= opcodes.CALL_K and op ~= opcodes.CALL_V and op ~= opcodes.P_CALL then
+            boxed(f, a, b, c, 0ULL)
+
+            return true
+        end
+        -- CallV's pack is always there, and PCall's slot is one more than it says.
+        local spread: uint64 = 0ULL
+        if op == opcodes.CALL_V then
+            spread = byteAt(d, at, BYTE_E) + 1ULL
+        elseif op == opcodes.P_CALL then
+            spread = byteAt(d, at, BYTE_E)
+        end
+        boxed(f, a, c, byteAt(d, at, BYTE_D), spread)
+
+        return a == b
+    elseif how == words.HOW_TYPED then
+        if callee == 0ULL then
+            return false
+        end
+        typed(f, a, callee)
+    elseif how == words.HOW_ANSWER then
+        addRange(f, words.TAKES, a, a + b)
+        if op == opcodes.RET_V then
+            add(f, words.TAKES, c, 0ULL)
+        end
+    elseif how == words.HOW_CLOSURE then
+        addRange(f, words.TAKES, b + 1ULL, b + 1ULL + c)
+        add(f, words.OWNED, a, 0ULL)
+    elseif how == words.HOW_LIBRARY then
+        addRange(f, words.READS, b + 1ULL, b + 1ULL + (c & librarylayouts.COUNT_MASK))
+        addRange(f, words.LOST, b, slotCount(f))
+        add(f, words.OWNED, a, 0ULL)
+    elseif how == words.HOW_HANDLER then
+        add(f, words.READS, a, 0ULL)
+        add(f, words.READS, b, 0ULL)
+        -- A call that wants its results in one pack has no error there yet.
+        if c ~= 0ULL then
+            add(f, words.TAKES, a + 1ULL, 0ULL)
+        end
+        add(f, words.OWNED, a + 1ULL, 0ULL)
+    elseif how == words.HOW_ELEMENT then
+        local kind = words.READS
+        -- The last read clears them.
+        if byteAt(d, at, BYTE_E) ~= 0ULL then
+            kind = words.TAKES
+        end
+        add(f, words.READS, b, 0ULL)
+        addRange(f, kind, c, c + byteAt(d, at, BYTE_D))
+        add(f, words.OWNED, a, 0ULL)
+    elseif how == words.HOW_POPPED then
+        local kind = words.READS
+        if byteAt(d, at, BYTE_E) == 1ULL then
+            kind = words.TAKES
+        end
+        add(f, kind, b, 0ULL)
+        add(f, words.READS, c, 0ULL)
+        add(f, words.OWNED, a, 0ULL)
+    else
+        return false
+    end
+
+    return true
+end
+
+local function swap(f: voidptr): nil
+    local current = native.load64(f, native.fieldOffset<Claims>("current"))
+    native.store64(f, native.fieldOffset<Claims>("current"), native.load64(f, native.fieldOffset<Claims>("spare")))
+    native.store64(f, native.fieldOffset<Claims>("spare"), current)
+end
+
+-- `give`, for an instruction the function may go on after though it failed: its slots
+-- then hold what they did, or nil where a call that `calls` lands its results.
+local function giveOrFail(f: voidptr, calls: boolean): boolean
+    local changed = native.load64(f, native.fieldOffset<Claims>("changed"))
+    local succeeded = native.load64(f, native.fieldOffset<Claims>("current"))
+    copyState(f, native.load64(f, native.fieldOffset<Claims>("spare")), succeeded)
+    if not give(f) then
+        return false
+    end
+    swap(f)
+    local count = native.load64(f, native.fieldOffset<Claims>("count"))
+    local index: uint64 = 0ULL
+    while index < count do
+        local effect = effectAt(f, index)
+        local kind, slot = effect & BYTE_MASK, (effect >> OF_SHIFT) & BYTE_MASK
+        if kind == words.LOST then
+            put(f, slot, DEAD, NO_ROOT)
+        elseif kind > words.LOST and calls then
+            put(f, slot, PLAIN, NO_ROOT)
+        end
+        index = index + 1ULL
+    end
+    local agree = join(f, succeeded)
+    swap(f)
+    native.store64(f, native.fieldOffset<Claims>("changed"), changed)
+
+    return agree
+end
+
+--- Whether the instruction at `at`, number `pc`, whose opcode is `op`, does with the
+--- claims only what it may, leaving in the state what it leaves there. `callee` is the
+--- claims of the function a typed call names, or 0, and `lands` whether the function
+--- may go on after it though it failed.
+export function follow(
+    f: voidptr,
+    d: voidptr,
+    at: uint64,
+    pc: uint64,
+    op: uint64,
+    callee: uint64,
+    lands: boolean
+): boolean
+    local word = words.claims(op)
+    local how = word & words.HOW_MASK
+    local frees = (word >> words.FREES_SHIFT) & words.FREES_MASK
+    native.store64(f, native.fieldOffset<Claims>("count"), 0ULL)
+    if how == words.HOW_RESULT then
+        local results = resultsOf(native.load64(f, native.fieldOffset<Claims>("plan")))
+        if op == opcodes.TYPED_RET_V and results ~= 1ULL
+            or op ~= opcodes.TYPED_RET_V and op ~= opcodes.TYPED_RET_N and results ~= 0ULL
+        then
+            return false
+        end
+
+        return returns(f, byteAt(d, at, BYTE_A))
+    end
+    local calls = how == words.HOW_BOXED or how == words.HOW_TYPED
+    if calls or how == words.HOW_LIBRARY or how == words.HOW_HANDLER then
+        frees = words.FREES_ANYTHING
+    end
+    if how == words.HOW_TYPED and callee ~= 0ULL and not freesOf(callee) then
+        frees = 0ULL
+    end
+    if frees ~= 0ULL and native.load64(f, native.fieldOffset<Claims>("frees")) == 0ULL then
+        return false
+    end
+    if word & words.STAGED ~= 0ULL then
+        local slots = slotCount(f)
+        local first: uint64 = 0ULL
+        if slots > STAGED_SLOTS then
+            first = slots - STAGED_SLOTS
+        end
+        addRange(f, words.LOST, first, slots)
+    end
+    if how == words.HOW_ROW then
+        addNamed(f, d, at, (word >> words.EFFECTS_SHIFT) & words.EFFECTS_MASK)
+    elseif how ~= 0ULL and not decide(f, d, at, op, how, callee) then
+        return false
+    end
+    if not consume(f, frees) then
+        return false
+    elseif word & words.SURE ~= 0ULL then
+        return give(f)
+    elseif not fails(f, pc) then
+        return false
+    elseif lands then
+        return giveOrFail(f, calls)
+    end
+
+    return give(f)
+end
+
+--- Whether opcode `op` has other effects where it jumps away.
+export function parts(op: uint64): boolean
+    return words.claims(op) & words.AWAY ~= 0ULL
+end
+
+--- Puts in the state what the instruction at `at`, whose opcode is `op`, leaves where
+--- it jumps away, keeping the one it started with for `back`. Whether it may.
+export function leave(f: voidptr, d: voidptr, at: uint64, op: uint64): boolean
+    local spare = native.load64(f, native.fieldOffset<Claims>("spare"))
+    copyState(f, spare, native.load64(f, native.fieldOffset<Claims>("current")))
+    native.store64(f, native.fieldOffset<Claims>("count"), 0ULL)
+    addNamed(f, d, at, words.claims(op) >> words.AWAY_SHIFT)
+
+    return consume(f, 0ULL) and give(f)
+end
+
+--- Takes up the state `leave` kept.
+export function back(f: voidptr): nil
+    copyState(
+        f,
+        native.load64(f, native.fieldOffset<Claims>("current")),
+        native.load64(f, native.fieldOffset<Claims>("spare"))
+    )
+end
+
+--- Whether a function that ends here, by an instruction that always fails or by a
+--- return to a call of anything, leaves no claim. What one that failed drops was
+--- compared.
+export function finishes(f: voidptr, op: uint64): boolean
+    return op == opcodes.TYPED_PANIC or balances(f, 0ULL)
+end
+
+--- Starts the state a function has where it is entered: as its signature says at its
+--- typed entry, when `typedly`, and with `count` arguments its caller lends otherwise.
+export function enter(f: voidptr, typedly: boolean, count: uint64): nil
+    local plan = native.load64(f, native.fieldOffset<Claims>("plan"))
+    local lent = count
+    if typedly then
+        lent = parametersOf(plan)
+    end
+    local slots = slotCount(f)
+    local slot: uint64 = 0ULL
+    while slot < slots do
+        if slot > lent then
+            put(f, slot, PLAIN, NO_ROOT)
+        elseif typedly and slot ~= 0ULL and has(plan + HEADER, slot - 1ULL) then
+            put(f, slot, OWNED, NO_ROOT)
+        else
+            put(f, slot, BORROWED | OUTSIDE, slot)
+        end
+        slot = slot + 1ULL
+    end
+end
+
+--- Starts a walk over the function. Once `settled`, what a failure drops is compared.
+export function begin(f: voidptr, settled: boolean): nil
+    native.store64(f, native.fieldOffset<Claims>("run"), 0ULL)
+    native.store64(f, native.fieldOffset<Claims>("changed"), 0ULL)
+    if settled then
+        native.store64(f, native.fieldOffset<Claims>("settled"), 1ULL)
+    end
+end
+
+--- Whether the last walk changed a state that is kept.
+export function changed(f: voidptr): boolean
+    return native.load64(f, native.fieldOffset<Claims>("changed")) ~= 0ULL
+end
+
+--- Makes `memory`, of `bytesFor` its slots, follow a function whose claims are at
+--- `plan`, which `fits` has found well formed.
+export function open(memory: voidptr, plan: uint64): nil
+    local slots = shortAt(plan, 3ULL)
+    local effects = native.address(memory) + native.sizeOf<Claims>()
+    local current = effects + EFFECTS * EFFECT_WORD
+    local sets = setsAt(plan)
+    native.store64(memory, native.fieldOffset<Claims>("slots"), slots)
+    native.store64(memory, native.fieldOffset<Claims>("plan"), plan)
+    native.store64(memory, native.fieldOffset<Claims>("results"), resultsAt(plan))
+    native.store64(memory, native.fieldOffset<Claims>("sets"), sets)
+    native.store64(memory, native.fieldOffset<Claims>("runs"), sets + setsOf(plan) * strideOf(plan))
+    native.store64(memory, native.fieldOffset<Claims>("runCount"), halfAt(plan + WORD))
+    native.store64(memory, native.fieldOffset<Claims>("stride"), strideOf(plan))
+    native.store64(memory, native.fieldOffset<Claims>("settled"), 0ULL)
+    if freesOf(plan) then
+        native.store64(memory, native.fieldOffset<Claims>("frees"), 1ULL)
+    else
+        native.store64(memory, native.fieldOffset<Claims>("frees"), 0ULL)
+    end
+    native.store64(memory, native.fieldOffset<Claims>("effects"), effects)
+    native.store64(memory, native.fieldOffset<Claims>("current"), current)
+    native.store64(memory, native.fieldOffset<Claims>("spare"), current + slots * SLOT_BYTES)
+end
