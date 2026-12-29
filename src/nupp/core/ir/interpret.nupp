@@ -527,7 +527,10 @@ end
 -- A call of a dynamic value, whose pack is operand number `last`.
 local function dynamicCall(last: integer): Control
     return function(t, f, at)
-        local _, raised = callDynamic(t, operand(f, at, 0), operand(f, at, last), nil)
+        -- The caller has only lent its pack, and `callDynamic` ends a claim.
+        local pack = operand(f, at, last)
+        objects.claim(pack)
+        local _, raised = callDynamic(t, operand(f, at, 0), pack, nil)
         if raised ~= nil then
             fail(t, raised as objects.Raised, false)
         end
@@ -666,6 +669,17 @@ CONTROL["error.of"] = function(t, f, at)
     give(f, at, 0, raisedOf(operand(f, at, 0), place))
     f.at += 1
 end
+CONTROL["error.add"] = function(t, f, at)
+    local first, second = operand(f, at, 0) as objects.Raised, operand(f, at, 1) as objects.Raised
+    first.notes[#first.notes + 1] = tasks.describe(t.program, second)
+    objects.release(t.program.heap, second.value)
+    if rawequal(second, f.raised) then
+        f.raised = nil
+    end
+    give(f, at, 0, first)
+    f.at += 1
+end
+
 CONTROL["error.value"] = function(_, f, at)
     local raised = operand(f, at, 0) as objects.Raised
     if rawequal(raised, f.raised) then

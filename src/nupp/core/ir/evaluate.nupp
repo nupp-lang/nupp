@@ -366,6 +366,9 @@ HANDLERS["any.of"] = function(t, f, at)
     return nil
 end
 
+-- Making a dynamic value here claims nothing, so a view of one is the same value.
+HANDLERS["any.view"] = HANDLERS["any.of"] as Handler
+
 HANDLERS["any.is"] = function(t, f, at)
     local number = immediatesOf(f, at).type or f.graph.arguments[at]
     give(f, at, 0, tasks.heldAs(t.program, number as integer, operand(f, at, 0)) ~= nil)
