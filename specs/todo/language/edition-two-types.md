@@ -38,6 +38,8 @@ print(names[2])                   -- nil
 - R6. Edition 1 programs mean what they mean today, since the pinned seed
   and the repository stay in edition 1 until
   [the flip](editions-and-migration.md#seed-and-pins).
+- R7. An edition 2 struct may hold any type a record may, and only a
+  `cdef struct` promises C's layout.
 
 ## Design
 
@@ -93,6 +95,53 @@ captured by value.
 A program that relied on the reference changes meaning without an error, so
 `nupp migrate --edition 2` flags each binding, argument or store after which
 either side is written.
+
+#### Fields that hold references
+
+The owner decided on 29 December 2026 that a struct may hold references. Its
+fields may be strings, arrays, maps, optionals, functions, records, interfaces,
+type variables and other structs.
+
+```nupp
+local struct Entry
+    name: string
+    tags: Array<string>
+    owner: Person?
+end
+```
+
+Copying one copies each field the way that field's type copies. Two copies of an
+`Entry` have a `name` each, and share the array and the person. Records stay
+references with identity, so an array of records holds references, and a program
+that wants its elements side by side uses a struct. Two structs are still equal
+when their fields are, each compared by its own type's `==`. A struct can't
+contain itself except through a reference.
+
+`check/init.nupp`'s `reifiableField` decides today both what a struct may hold
+and what C can read. The two become separate questions.
+
+The storage is the ownership work's: `ownership-values` lays such a struct out in
+frames, arrays, snapshots and worker copies, and drops its fields. A store into
+an element readies the new fields' claims before it lets go of the old ones, and
+an array that grows moves its elements with their claims. Nothing is built for
+the collector that work replaces, so the checker refuses these fields until then.
+
+#### C layout
+
+A `cdef struct` has C's field order, sizes and alignment, and holds only what C
+can. An ordinary struct promises none of that, so the compiler may order its
+fields, references first, and may change the order from one release to the next.
+
+A `cdef struct` is a value like any other struct: it is built, copied and
+compared the same way, and has methods. These need one, and refuse an ordinary
+struct with a fix that writes `cdef`:
+
+- a parameter or result of a `cdef function`, by pointer or by value;
+- `nupp export-c`, and a layout or an offset the program asks for;
+- a view of a struct's bytes, a file or a GPU buffer included.
+
+`nupp migrate --edition 2` writes `cdef` on each struct that is used in one of
+these ways, and on each struct such a one holds.
 
 ### Arrays
 
@@ -180,7 +229,13 @@ graph TD
     values_bare_literals["values-bare-literals Give a literal with no expected type a type (R4, R5)"]
     values_old_types_refused["values-old-types-refused Refuse {T} and {[K]: V} as types (R5, R6)"]
     values_types_migrated["values-types-migrated Rewrite the types and their uses (R5)"]
+    values_struct_c_layout["values-struct-c-layout Promise C layout for cdef struct alone (R5, R7)"]
   end
+  subgraph phase_values_struct_fields["values-struct-fields Let a struct hold references"]
+    values_struct_references["values-struct-references Admit reference fields in the checker (R7)"]
+    values_struct_library["values-struct-library Use them through the library (R7)"]
+  end
+  spec_nogc[["spec nogc"]]
   values_cases --> values_number_locals
   values_number_locals --> values_number_conversions
   values_number_conversions --> values_integer_division
@@ -200,6 +255,10 @@ graph TD
   values_map_sorted --> values_bare_literals
   values_bare_literals --> values_old_types_refused
   values_old_types_refused --> values_types_migrated
+  values_types_migrated --> values_struct_c_layout
+  values_struct_c_layout --> values_struct_references
+  values_struct_references --> values_struct_library
+  spec_nogc --> values_struct_references
 ```
 <!-- /task-graph -->
 
@@ -270,3 +329,18 @@ graph TD
   - [ ] `values-types-migrated` Rewrite the types and their uses (R5)
     - `nupp migrate --edition 2` rewrites both types, an append to `push`, and the literals that build them, and flags a table used as both a list and a map and a list that holds `nil`, each with an in-process test.
     - `bench/edition-migration/dry-run.md` records the repository's rewritten and flagged sites with these rules.
+  - [ ] `values-struct-c-layout` Promise C layout for `cdef struct` alone (R5, R7)
+    - Door: one-way: edition 2 programs that hand an ordinary struct to C stop compiling.
+    - Each use [C layout](#c-layout) lists is refused for an ordinary edition 2 struct, and accepted once its fix is applied, with an `explain` entry. Edition 1 is unchanged.
+    - A `cdef struct` is copied, compared, built from named fields and given methods as an ordinary one is, plain and typed.
+    - `nupp migrate --edition 2` writes `cdef` on a struct passed to C, on one it holds and on one `export-c` names, and leaves another alone, each with an in-process test.
+- [ ] `values-struct-fields` Let a struct hold references (**PHASE**)
+  - [ ] `values-struct-references` Admit reference fields in the checker (R7)
+    - Depends on spec: `nogc`
+    - Door: one-way: edition 2 structs with reference fields become valid programs.
+    - A struct holds each kind of field [Fields that hold references](#fields-that-hold-references) names, and one that contains itself by value, or a `cdef struct` with such a field, is refused with an `explain` entry.
+    - Changing a field of one copy leaves the other's alone, and a change to an array or record both hold shows in both, plain and typed.
+    - Equality compares each field by its own type's rule, and a struct whose fields all satisfy `Hash` works as a map's key.
+  - [ ] `values-struct-library` Use them through the library (R7)
+    - `Array`, `Span`, `HashMap`, the derives and `serde.json` take a struct with string, array and optional fields. `Columns<T>` keeps a column for each field or names the field it refuses.
+    - `docs/learn/language/types/records-and-structs.md` describes copying, identity and the C layout rule for edition 2.
