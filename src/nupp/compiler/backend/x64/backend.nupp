@@ -51,9 +51,14 @@ local function relocated(emitted: Code): code.Code
     return {bytes = assert(emitted.bytes), calls = emitted.calls as {code.Relocation}}
 end
 
-local function place(emitted: Code, address: integer, symbols: {[string]: integer}): {integer}
+local function join(emitted: Code, address: integer, symbols: {[string]: integer}): string
     local bytes = code.place(relocated(emitted), address, symbols)
-    bytes = bytes .. string.rep("\0", -#bytes & (WORD_BYTES - 1))
+
+    return bytes .. string.rep("\0", -#bytes & (WORD_BYTES - 1))
+end
+
+local function place(emitted: Code, address: integer, symbols: {[string]: integer}): {integer}
+    local bytes = join(emitted, address, symbols)
     local words: {integer} = {}
     for at = 1, #bytes, WORD_BYTES do
         local a, b, c, d = string.byte(bytes, at, at + WORD_BYTES - 1)
@@ -102,6 +107,6 @@ export const backend: Backend = {
     select = select.families,
     allocate = {target = allocatorTarget, run = allocateRegisters},
     encode = {run = encode},
-    write = {place = place, extent = extent},
+    write = {place = place, join = join, extent = extent},
     runtime = {select = selectRuntime, assembly = assembly}
 }

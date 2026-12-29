@@ -36,7 +36,7 @@ local function stepped(step: number): ...any
 end
 
 function M.aCheckStopsStartingCasesAtItsDeadline(): nil
-    local check, lines = stepped(budget.STOP / 2.5)
+    local check, lines = stepped(budget.LIMIT * (1 - budget.LAST) / 2.5)
     local ran = 0
     for _, name in ipairs({"one", "two", "three", "four"}) do
         budget.plan(check, name)
@@ -97,7 +97,7 @@ end
 function M.theRunnerFailsAKilledFailedOrOverlongCommand(): nil
     local done = {"started\ta", "passed\ta", "started\tb", "passed\tb"}
     for _, case in ipairs({
-        {status = "exit\t137", elapsed = 60000, problem = "killed at 60 s"},
+        {status = "exit\t137", elapsed = 60000, problem = "was killed, 60 s after it loaded"},
         {status = "exit\t1", elapsed = 1000, problem = "exited with status 1"},
         {status = "exit\t0", elapsed = 60001, problem = "took more than 60 s"},
         {status = "planned\tz", elapsed = 1000, problem = "reported no exit status"},
@@ -122,6 +122,24 @@ function M.aCheckMayTakeTheLimitItsFileGives(): nil
     local passed, lines = runner().verdict(check, done .. "0\n", 600001)
     test(not passed, "it took longer than its own limit")
     test(table.concat(lines, "\n"):find("took more than 600 s", 1, true))
+    local long = budget.new(
+        function(): number
+            return 0
+        end,
+        1000,
+        function(_: string, _: string): nil
+        end,
+        600000
+    )
+    test(math.abs(long.deadline - 501000) < 1, "it starts cases for five sixths of its time")
+end
+
+function M.whatACheckTakesToLoadIsNotHeldAgainstIt(): nil
+    local done = "opened\t30000\nopened\t45000\nstarted\ta\npassed\ta\nstarted\tb\npassed\tb\nexit\t0\n"
+    local passed, lines = runner().verdict(CHECK, done, 104000)
+    test(passed, table.concat(lines, "\n"))
+    test.eq(lines[1], "example: 2 cases completed in 59.0 s (floor 2), after 45.0 s to load")
+    test(not runner().verdict(CHECK, done, 106000), "its cases took longer than its limit")
 end
 
 function M.aCheckLoadsBeforeItsClockStarts(): nil
@@ -141,6 +159,7 @@ function M.aCheckLoadsBeforeItsClockStarts(): nil
     test(commands[1]:find("NUPP_CHECK_PREPARE=1 $limit 'sh' 'example'", 1, true), commands[1])
     test(not commands[1]:find("NUPP_CHECK_STARTED", 1, true), "loading is not timed")
     test(commands[2]:find("NUPP_CHECK_STARTED=", 1, true), commands[2])
+    test(commands[2]:find("NUPP_CHECK_LIMIT=60000 ", 1, true), commands[2])
     test(not commands[2]:find("NUPP_CHECK_PREPARE", 1, true), "the timed run runs its cases")
 end
 

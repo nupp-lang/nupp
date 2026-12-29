@@ -255,6 +255,10 @@ export function new(rootDir: string, opts: table?): Inc
     -- Each function's check, kept for the next one, when the session asks for it.
     local bodyRecords: any = nil
     local settleCycles = opts ~= nil and opts.settleCycles == true
+    -- Whether a file parsed for its header alone keeps the parse for a check of it. A
+    -- session that checks few of its project's files says `headerParses = false`: the
+    -- parses of all the others would be most of what it holds.
+    local headerParses = opts.headerParses ~= false
     -- Whether a file's imports are settled only once its check refused something. A
     -- project's check records every module, and which of a cycle's members were
     -- settled would follow the order they were asked for in.
@@ -451,7 +455,13 @@ export function new(rootDir: string, opts: table?): Inc
             end
             -- Depending on the parse only on a miss is the point: on a hit the header
             -- depends on the text alone, which is all it was ever computed from.
-            local header = envMod.projectHeader(env, path, self:get("parse", path))
+            local parsed: parser.ParseResult?
+            if headerParses then
+                parsed = self:get("parse", path)
+            else
+                parsed = parser.parse(self:get("fileText", path), path)
+            end
+            local header = envMod.projectHeader(env, path, parsed)
             headerStore.put(key, header)
 
             return header
@@ -1528,8 +1538,10 @@ export function new(rootDir: string, opts: table?): Inc
         if #q.stack > 0 or not result then
             return result
         end
-        -- A session that settles every file asked of it has settled these already.
-        if result.unsettled and not settleCycles and (not settleRefused or refuses(result.diags)) then
+        -- A session that settles every file asked of it settles these too. The one a
+        -- cycle was entered at reads members checked before it finished, and nothing
+        -- asks for it again once they are settled.
+        if result.unsettled and (settleCycles or not settleRefused or refuses(result.diags)) then
             settleImports(path, {})
             result = q:get("checkModule", path)
         end

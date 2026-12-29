@@ -1,0 +1,42 @@
+--[[
+The graph builders the random functions of `passobjects.nupp` are built with, compiled.
+
+This is a module of its own since it takes the whole compiler, which is slow to load:
+the random check has `passprepare.nupp` run this before its clock starts.
+]]
+local loader: any = require
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local declarations: any = loader("nupp.build.declarations")
+
+-- The instructions the functions are made of, but for those `passobjects.nupp` has its
+-- own builders of.
+const HELD = {
+    "KINT",
+    "ADD.I64",
+    "JMP",
+    "JLT.I64",
+    "MOV.V",
+    "ISNIL.V",
+    "JF.V",
+    "NEW.GC",
+    "NEW.FRAME",
+    "LOADF.I64",
+    "LOADF.V",
+    "STOREF.I64.GC",
+    "STOREF.V.GC",
+    "STOREF.I64.FRAME",
+    "STOREF.V.FRAME"
+}
+
+--- The bytecode of a module with the builders of `HELD`.
+--- @raises string where they do not compile
+export function compiled(): string
+    local only: {[string]: boolean} = {}
+    for _, name in ipairs(HELD) do
+        only[name] = true
+    end
+    local text = declarations.buildersFor(declarations.sourcesAt("."), only)
+    local bytes, problem = corechunk.compileModule(text, "src/nupp/core/optimize/builders.nupp")
+
+    return assert(bytes, problem) as string
+end

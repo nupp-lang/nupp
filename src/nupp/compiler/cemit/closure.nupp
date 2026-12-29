@@ -73,7 +73,7 @@ local function derivedHandlers(state: any, units: any, names: {string}): {any}
     local runtime = {catalog = units.catalog, session = units.session}
     local derived: {any} = {}
     for _, name in ipairs(names) do
-        local module = handlers.moduleOf(name)
+        local module = handlers.moduleOf(name, runtime)
         derived[
             #derived + 1
         ] = {
@@ -137,7 +137,7 @@ export function load(root: string): (any, any)
             constants = {}
         }
     end
-    local dispatched = guestbuild.dispatchedHandlers()
+    local dispatched = guestbuild.dispatchedHandlers(units)
     local handlerNames: {[string]: boolean} = {}
     for _, name in ipairs(dispatched) do
         handlerNames[name] = true

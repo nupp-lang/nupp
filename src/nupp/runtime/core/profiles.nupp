@@ -85,7 +85,7 @@ end
 
 -- Whether anything is recorded.
 local function recording(ctx: voidptr): boolean
-    return native.load64(servicesOf(ctx), native.fieldOffset<guestscope.Services>("profiling")) ~= 0ULL
+    return native.load64(servicesOf(ctx), native.fieldOffset<guestscope.Services>("recording")) ~= 0ULL
 end
 
 -- `bytes` zeroed bytes that stay until the entry closes, or 0.
@@ -275,6 +275,7 @@ export function begin(ctx: voidptr, on: boolean): nil
     if on then
         held = 1ULL
     end
+    native.store64(servicesOf(ctx), native.fieldOffset<guestscope.Services>("recording"), held)
     native.store64(servicesOf(ctx), native.fieldOffset<guestscope.Services>("profiling"), held)
 end
 

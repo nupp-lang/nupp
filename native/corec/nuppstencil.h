@@ -99,6 +99,10 @@ NUPP_HOLE(NUPP_HOLE_CONSTANT_B);
 NUPP_HOLE(NUPP_HOLE_CONSTANT_C);
 NUPP_HOLE(NUPP_HOLE_PC);
 
+/* What the runtime has of the function's code, right before it: the function's
+   state while this is the code it runs. */
+NUPP_HOLE(NUPP_HOLE_HEADER);
+
 /* NUPP_BYTE is a hole's low 16 bits, which hold any byte field, NUPP_WORD32
    its low 32 and NUPP_WORD64 all 64. The slot
    accesses take a hole and a constant number of bytes past it. A value is
@@ -117,6 +121,12 @@ NUPP_HOLE(NUPP_HOLE_PC);
     uint64_t word_;                                                            \
     __asm__("movabsq $" #hole ", %0" : "=r"(word_));                           \
     word_;                                                                     \
+  })
+#define NUPP_ADDRESS(hole)                                                     \
+  ({                                                                           \
+    uint64_t address_;                                                         \
+    __asm__("leaq " #hole "(%%rip), %0" : "=r"(address_));                     \
+    address_;                                                                  \
   })
 typedef uint64_t __attribute__((may_alias)) nupp_slotword;
 typedef double __attribute__((may_alias)) nupp_slotfloat;
@@ -173,6 +183,12 @@ static inline double nuppstencilfloor (double value) {
             : "=r"(word_));                                                    \
     word_;                                                                     \
   })
+#define NUPP_ADDRESS(hole)                                                     \
+  ({                                                                           \
+    uint64_t address_;                                                         \
+    __asm__("adr %0, " #hole : "=r"(address_));                                \
+    address_;                                                                  \
+  })
 
 /* What a load or a store reaches: any slot an unsigned scaled offset does. */
 typedef struct nupp_window {
@@ -226,6 +242,69 @@ static inline void nuppmarkcard (uint64_t object) {
     *(uint8_t *)(uintptr_t)card = 1;
   }
 }
+
+/* Whether a loop jumps back without the runtime, charging the program for it:
+   nothing stops the program, no finalizer waits, nothing is counted, there is
+   no breakpoint, and `code` is still what the function runs. Every load is
+   made, since it is nearly always so. */
+static inline bool nuppstencilquiet (const void *frame, void *ctx,
+                                     uint64_t code) {
+  const void *services = native_loadPointer(ctx, NUPP_BACK_SERVICES);
+  const void *heap = native_loadPointer(services, NUPP_BACK_HEAP);
+  const void *pending = native_loadPointer(heap, NUPP_BACK_PENDING);
+  const uint64_t *states = native_loadPointer(services, NUPP_BACK_STITCHED);
+  uint64_t remaining = native_load64(ctx, NUPP_BACK_REMAINING);
+  uint64_t busy = native_load64(ctx, NUPP_BACK_STATUS) |
+                  native_load64(ctx, NUPP_BACK_CANCELLED) |
+                  native_load64(services, NUPP_BACK_FINALFRAME) |
+                  native_load64(services, NUPP_BACK_BREAKPOINTS) |
+                  native_load64(services, NUPP_BACK_PROFILING);
+
+  busy |= native_load64(pending, NUPP_BACK_COUNT) ^
+          native_load64(heap, NUPP_BACK_PENDINGHEAD);
+  busy |= states[native_load64(frame, NUPP_BACK_FUNCTION)] ^ code;
+
+  if (__builtin_expect(busy != 0, 0)) {
+    return false;
+  }
+
+  if (__builtin_expect(remaining != NUPP_BACK_UNLIMITED, 0)) {
+    if (remaining == 0) {
+      return false;
+    }
+
+    native_store64(ctx, NUPP_BACK_REMAINING, remaining - 1);
+  }
+
+  return true;
+}
+
+/* The body of a stencil that jumps back in a loop. `call` is its failure path,
+   which has the runtime make the jump. */
+#define NUPP_STENCIL_BACK(call)                                                \
+  if (__builtin_expect(                                                        \
+          nuppstencilquiet(frame, ctx, NUPP_ADDRESS(NUPP_HOLE_HEADER)), 1)) {  \
+    NUPP_MUSTTAIL return NUPP_HOLE_TARGET(NUPP_STENCIL_ARGS);                  \
+  }                                                                            \
+                                                                               \
+  NUPP_MUSTTAIL return call(NUPP_STENCIL_ARGS)
+
+/* The body of the stencil that reads the length of a string. `call` is its
+   failure path, which has the runtime read that of anything else. */
+#define NUPP_STENCIL_LENGTH(call)                                              \
+  uint64_t value = NUPP_SLOT_WORD(NUPP_HOLE_SLOT_V_B, 0);                      \
+  const uint8_t *header =                                                      \
+      (const uint8_t *)(uintptr_t)(value & NUPP_CARD_PAYLOAD);                 \
+                                                                               \
+  if (__builtin_expect((value & NUPP_STRING_TAGS) != NUPP_STRING_OBJECT, 0) || \
+      __builtin_expect(header[0] != NUPP_STRING_KIND, 0)) {                    \
+    NUPP_MUSTTAIL return call(NUPP_STENCIL_ARGS);                              \
+  }                                                                            \
+                                                                               \
+  NUPP_SET_SLOT_WORD(NUPP_HOLE_SLOT_V_A, 0,                                    \
+                     NUPP_STRING_INTEGER |                                     \
+                         native_load64(header, NUPP_STRING_LENGTH));           \
+  NUPP_MUSTTAIL return NUPP_HOLE_NEXT(NUPP_STENCIL_ARGS)
 
 /* A register whose value does not outlive the call a stencil made. */
 #define NUPP_CLOBBER_WORD(name) __asm__("" : "=r"(name))

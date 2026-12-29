@@ -25,9 +25,10 @@ const flatverify = require("nupp.compiler.vm.graphflatverify")
 const opcodes = require("nupp.core.bytecode.opcodes")
 const variants = require("nupp.core.stencils.variants")
 const phases = require("nupp.core.optimize.phases")
+local context = require("nupp.runtime.core.context")
 const {type Phases} = require("nupp.core.optimize.phases")
 const {type Callee} = require("nupp.core.optimize.inline")
-const {type Builder, type Facts, type Operands, type Runtime, type Scope} = require("nupp.core.optimize.builder")
+const {type Builder, type Facts, type Operands, type Scope} = require("nupp.core.optimize.builder")
 
 --- How many sets of facts one instruction is built for.
 export const FACT_SETS = 4
@@ -37,14 +38,52 @@ export const FACT_SETS = 4
 -- forward one only jumps.
 const LOOP_JUMP = "Jmp"
 
--- What answers 1 where the backward one only jumps too.
-const QUIET: Runtime = {
-    module = "nupp.runtime.core.guestfinalizers",
-    name = "quiet",
-    params = {"voidptr"},
-    result = "uint64",
-    effect = "write"
-}
+-- The fields that say whether a finalizer runs, and how many are pending and taken.
+const HEAP_FIELD = "nupp.runtime.core.guestscope.Services.heap"
+const RUNNING = "nupp.runtime.core.guestscope.Services.finalframe"
+const PENDING = "nupp.runtime.vm.heap.Heap.pending"
+const TAKEN = "nupp.runtime.vm.heap.Heap.pendinghead"
+const WAITING = "nupp.runtime.vm.heap.Words.count"
+
+const WORD_BYTES = 8
+
+-- What takes the length of any value, and what takes a list's and goes past that. A
+-- string's is a field of it.
+const LENGTH_OF = "Len"
+const LIST_LENGTH = "LISTLEN"
+const KIND = "nupp.runtime.vm.heap.Header.kind"
+const LENGTH = "nupp.runtime.vm.heap.Header.auxLen"
+const STRING = 1
+
+-- The tag bits of a value, those of an object and of an integer, and the rest
+-- (nupp.runtime.vm.values).
+const TAG_MASK = 0x7fff000000000000
+const TAG_OBJECT = 0x7ffd000000000000
+const TAG_INTEGER = 0x7fff000000000000
+const PAYLOAD = 0xffffffffffff
+const NIL = 0x7ff9000000000000
+const QNAN = 0x7ff8000000000000
+
+-- The stores of a number into a list, by the kind of its elements
+-- (nupp.runtime.core.corestorage), and what `storeWord` asks of the list
+-- (nupp.runtime.core.guestindex): a packed table that is not frozen and has no
+-- metatable, in a heap that marks no snapshot cards.
+const STORES: {[string]: integer} = {["LISTSET.I64"] = 8, ["LISTSET.F64"] = 10}
+
+const TABLE = 2
+const FORM = "nupp.runtime.vm.heap.Header.aux"
+const FORM_SHIFT = 2
+const FORM_BITS = 0x7c
+const FLAGS = "nupp.runtime.vm.heap.Header.flags"
+const FROZEN = 64
+const MARKING = "nupp.runtime.vm.heap.Heap.marking"
+const MARKING_CARDS = 2
+const HEADER_BYTES = 32
+const META = "nupp.runtime.vm.heap.TableBody.meta"
+const TABLE_BODY = "nupp.runtime.vm.heap.TableBody"
+const PACKED = "nupp.runtime.vm.heap.CoreTableTail.storage"
+const ELEMENTS = "nupp.runtime.core.storage.Storage.base"
+const ELEMENT_BYTES = "nupp.runtime.core.storage.Storage.len"
 
 -- How deep calls are built into a graph, and how many instructions they may bring.
 const INLINE_DEPTH = 4
@@ -459,18 +498,155 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         end)
     end
 
+    -- The word, or the address, in field `name` of what `base` is the address of.
+    local function fieldOf(base: integer, name: string, kind: string): integer
+        return staged.load(b, kind, WORD_BYTES, base, staged.layout(b, "int64", name))
+    end
+
+    -- Goes on where `word` is 0, and has the interpreter make the jump at byte `pc`
+    -- where it is not.
+    local function interpretUnless(pc: integer, word: integer): nil
+        local facts = b.facts
+        local busy = staged.branch(b, staged.binaryKnown(b, "==", word, 0, false))
+        local onward = b.current
+        staged.enter(b, busy)
+        leaveAt(pc, {})
+        staged.enter(b, onward)
+        b.facts = facts
+    end
+
+    -- Leaves the jump at byte `pc` to the interpreter where a failure or a
+    -- cancellation, a budget to charge or a finalizer gives it more to do, as
+    -- nupp.runtime.core.guestfinalizers's `quiet` says. Only another thread cancels
+    -- while a loop runs, so the rest is read once for a loop that writes nothing.
+    local function requireQuiet(pc: integer): nil
+        local ctx = staged.ctx(b)
+
+        local function word(at: integer): integer
+            return staged.load(b, "uint64", WORD_BYTES, ctx, staged.constant(b, "int64", at))
+        end
+
+        interpretUnless(pc, staged.poll(b, ctx, staged.constant(b, "int64", context.CANCELLED as integer)))
+        local at = staged.constant(b, "int64", context.SERVICE_SCOPE as integer)
+        local services = staged.load(b, "voidptr", WORD_BYTES, staged.ctx(b), at)
+        local held = fieldOf(services, HEAP_FIELD, "voidptr")
+        local waiting = fieldOf(fieldOf(held, PENDING, "voidptr"), WAITING, "uint64")
+        local busy = staged.binary(b, "~", waiting, fieldOf(held, TAKEN, "uint64"))
+        busy = staged.binary(b, "|", busy, fieldOf(services, RUNNING, "uint64"))
+        busy = staged.binary(b, "|", busy, word(context.STATUS as integer))
+        local limited = staged.binaryKnown(
+            b,
+            "~",
+            word(context.REMAINING as integer),
+            context.UNLIMITED as integer,
+            false
+        )
+        interpretUnless(pc, staged.binary(b, "|", busy, limited))
+    end
+
+    -- The header of the object of kind `kind` that `value` is, going on where it is
+    -- one and adding to `misses` the blocks for where it isn't.
+    local function headerOf(value: integer, kind: integer, misses: {integer}): integer
+        local tag = staged.binaryKnown(b, "&", value, TAG_MASK, false)
+        misses[#misses + 1] = staged.branch(b, staged.binaryKnown(b, "==", tag, TAG_OBJECT, false))
+        local bits = staged.binaryKnown(b, "&", value, PAYLOAD, false)
+        local header = staged.convert(b, "NativePointer", "voidptr", bits)
+        local found = staged.load(b, "int64", 1, header, staged.layout(b, "int64", KIND))
+        misses[#misses + 1] = staged.branch(b, staged.binaryKnown(b, "==", found, kind, false))
+
+        return header
+    end
+
+    -- Goes on in one block from every one of `misses`, with the facts `facts`.
+    local function otherwise(misses: {integer}, facts: Facts): nil
+        local rest = staged.newBlock(b)
+        for _, from in ipairs(misses) do
+            staged.enter(b, from)
+            staged.reach(b, rest)
+        end
+        staged.seal(b, rest)
+        staged.enter(b, rest)
+        b.facts = facts
+    end
+
+    -- Builds instruction `index` of the current scope, which takes a length, for a
+    -- string, and goes on where its value is something else.
+    local function measure(index: integer, instruction: Instruction): nil
+        local facts, misses: {integer} = b.facts, {}
+        local header = headerOf(staged.readValue(b, instruction[3] as integer), STRING, misses)
+        local length = fieldOf(header, LENGTH, "uint64")
+        if instruction[1] == LIST_LENGTH then
+            -- It goes past the instructions that ask as Lua does.
+            staged.writeIntegerSlot(b, instruction[2] as integer, length)
+            goTo((index + (instruction[4] as integer)) * staged.INSTRUCTION_BYTES)
+        else
+            local boxed = staged.binaryKnown(b, "|", length, TAG_INTEGER, false)
+            staged.writeValue(b, instruction[2] as integer, boxed)
+            goTo(index * staged.INSTRUCTION_BYTES)
+        end
+        otherwise(misses, facts)
+    end
+
+    -- Builds instruction `index` of the current scope, which stores a number whose kind
+    -- in a list is `kind`, for an element the list holds, and goes on where it isn't
+    -- one or the store means more.
+    local function overwrite(index: integer, instruction: Instruction, kind: integer): nil
+        local facts, misses: {integer} = b.facts, {}
+        local header = headerOf(staged.readValue(b, instruction[2] as integer), TABLE, misses)
+
+        -- The word, or the address, in field `name` of the table past `before` bytes.
+        local function inTable(name: string, before: integer, result: string): integer
+            return staged.load(
+                b,
+                result,
+                WORD_BYTES,
+                header,
+                staged.binary(b, "+", before, staged.layout(b, "int64", name))
+            )
+        end
+
+        local form = staged.load(b, "int64", 4, header, staged.layout(b, "int64", FORM))
+        form = staged.binaryKnown(b, "~", staged.binaryKnown(b, "&", form, FORM_BITS, false), kind << FORM_SHIFT, false)
+        local flags = staged.load(b, "int64", 1, header, staged.layout(b, "int64", FLAGS))
+        local more = staged.binary(b, "|", form, staged.binaryKnown(b, "&", flags, FROZEN, false))
+        local body = staged.constant(b, "int64", HEADER_BYTES)
+        local metatable = staged.binaryKnown(b, "~", inTable(META, body, "int64"), NIL, false)
+        more = staged.binary(b, "|", more, metatable)
+        local at = staged.constant(b, "int64", context.SERVICE_SCOPE as integer)
+        local services = staged.load(b, "voidptr", WORD_BYTES, staged.ctx(b), at)
+        local held = fieldOf(services, HEAP_FIELD, "voidptr")
+        local marking = staged.load(b, "int64", 1, held, staged.layout(b, "int64", MARKING))
+        more = staged.binary(b, "|", more, staged.binaryKnown(b, "&", marking, MARKING_CARDS, false))
+        misses[#misses + 1] = staged.branch(b, staged.binaryKnown(b, "==", more, 0, false))
+
+        local word = instruction[6] as integer
+        local from = ((word & 0xffffffff) ~ 0x80000000) - 0x80000000 - 1
+        local before = staged.binaryKnown(b, "+", staged.readIntegerBits(b, instruction[3] as integer), from, false)
+        local tail = staged.binary(b, "+", body, staged.layout(b, "int64", TABLE_BODY))
+        local packed = inTable(PACKED, tail, "voidptr")
+        local count = staged.binaryKnown(b, ">>", fieldOf(packed, ELEMENT_BYTES, "uint64"), 3, false)
+        misses[#misses + 1] = staged.branch(b, staged.binary(b, "<", before, count))
+        local bits: integer
+        if instruction[1] == "LISTSET.F64" then
+            -- Every NaN is stored as the one NaN value.
+            bits = staged.convert(b, "NativeFloatBits", "uint64", staged.readFloat(b, instruction[4] as integer))
+            local unusual = staged.binaryKnown(b, "&", bits, QNAN, false)
+            misses[#misses + 1] = staged.branch(b, staged.binaryKnown(b, "~=", unusual, QNAN, false))
+        else
+            bits = staged.readIntegerBits(b, instruction[4] as integer)
+        end
+        local place = staged.convert(b, "NativeWordCast", "int64", staged.binaryKnown(b, "<<", before, 3, false))
+        staged.store(b, WORD_BYTES, fieldOf(packed, ELEMENTS, "voidptr"), place, bits)
+        goTo((index + (instruction[5] as integer)) * staged.INSTRUCTION_BYTES)
+        otherwise(misses, facts)
+    end
+
     -- Builds the loop's jump at byte `pc` of the current scope to byte `target`. Where
     -- the interpreter has more to do, which is rare, the jump is its own, and no way
     -- back is built: one into the loop would keep values from moving ahead of it.
     local function jump(pc: integer, target: integer): nil
         if target <= pc then
-            local quiet = staged.call(b, QUIET, {staged.ctx(b)})
-            local busy = staged.branch(b, staged.binaryKnown(b, "==", quiet, 1, false))
-            local onward, facts = b.current, b.facts
-            staged.enter(b, busy)
-            leaveAt(pc, {})
-            staged.enter(b, onward)
-            b.facts = facts
+            requireQuiet(pc)
         end
         goTo(target)
     end
@@ -513,6 +689,9 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
             goTo(pc + staged.INSTRUCTION_BYTES)
         elseif instruction[1] == LOOP_JUMP then
             jump(pc, pc + ((instruction[2] as integer) + 1) * staged.INSTRUCTION_BYTES)
+        elseif instruction[1] == LENGTH_OF then
+            measure(point.index, instruction)
+            interpret(point.index)
         elseif builder == nil then
             interpret(point.index)
         else
@@ -522,6 +701,13 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
             local opcode = opcodes.BY_NAME[instruction[1] as string]
             if marks and opcode ~= nil and variants.storesRaw(opcode) then
                 inline.markStored(b, pc)
+            end
+            if instruction[1] == LIST_LENGTH then
+                measure(point.index, instruction)
+            end
+            local kind = STORES[instruction[1] as string]
+            if kind ~= nil then
+                overwrite(point.index, instruction, kind)
             end
             builder(b, pc)
             built += 1

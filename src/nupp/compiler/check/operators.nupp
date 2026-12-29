@@ -993,10 +993,15 @@ export function install(c: state.Checker): state.ExprHandlers
                     if not (
                         lf == "any" or rf == "any" or (lf and lf == rf) or c.dynamicOperand(lt) or c.dynamicOperand(rt)
                     ) then
+                        local empty = (lt == T.nil_ or rt == T.nil_)
+                            and {help = "a value here is always nil, so this comparison would always raise if it ran"}
+                            or nil
                         c.diag(
                             "NUPP2003",
                             node,
-                            ("cannot compare %s and %s with '%s'"):format(T.tostring(lt), T.tostring(rt), op)
+                            ("cannot compare %s and %s with '%s'"):format(T.tostring(lt), T.tostring(rt), op),
+                            nil,
+                            empty
                         )
                     end
                 end

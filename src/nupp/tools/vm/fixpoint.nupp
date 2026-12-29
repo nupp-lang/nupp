@@ -283,7 +283,8 @@ export function runCore(root: string, outDir: string, say: function(line: string
         return coreFailed("stages two and three would not run on the core: " .. recipe.runtime, stages)
     end
     fs.mkdir(outDir)
-    local env: {[string]: string} = {NUPP_COMPILER_ROOT = root}
+    -- Each stage builds its own runtime, or the comparison would say nothing of it.
+    local env: {[string]: string} = {NUPP_COMPILER_ROOT = root, NUPP_CORE_RUNTIME_STORE = "0"}
     local first = fs.join(outDir, "stage1")
     removeTree(first)
     fs.mkdir(first)

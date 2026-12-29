@@ -288,6 +288,19 @@ function M.anIndexThatLeavesTheSpanIsRefusedOnTheSameTurn(): nil
     end
 end
 
+-- The index is the counter plus and less the smallest integer, which is the counter.
+function M.anIndexThatWrapsIsTheElementItSays(): nil
+    for _, pass in ipairs({ranges, passes} as {any}) do
+        local g = spans.loop({checked = true, ahead = math.mininteger, back = math.mininteger})
+        boundscheck.check(g)
+        test.eq(sumOver(g, 3), (5 * 3 + 7) * 3 + 11)
+        pass.run(g)
+        flatverify.verify(g)
+        boundscheck.check(g)
+        test.eq(sumOver(g, 3), (5 * 3 + 7) * 3 + 11)
+    end
+end
+
 function M.aCheckOnAnotherSpanStays(): nil
     local g = spans.loop({checked = true, other = true})
     test(not ranges.run(g), "nothing proves it")
@@ -303,7 +316,9 @@ function M.theCheckerRefusesAnAccessItsCompareDoesNotProve(): nil
         ["another span"] = {other = true},
         ["a turn past the last"] = {past = true},
         ["a start below zero"] = {start = -1},
-        ["a step of two"] = {step = 2}
+        ["a step of two"] = {step = 2},
+        ["an index that wraps to one below"] = {ahead = math.maxinteger, back = math.mininteger},
+        ["a step that wraps"] = {step = math.maxinteger}
     } as {[string]: spans.Shape}) do
         local ok, problem = pcall(boundscheck.check, spans.loop(shape))
         test(not ok, what .. " is refused")

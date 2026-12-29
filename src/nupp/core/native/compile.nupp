@@ -13,6 +13,7 @@ const program = require("nupp.core.stitch.program")
 const phases = require("nupp.core.optimize.phases")
 const publish = require("nupp.core.optimize.publish")
 const source = require("nupp.core.optimize.source")
+const transport = require("nupp.core.transportbundle")
 local context = require("nupp.runtime.core.context")
 local graphstage = require("nupp.compiler.pe.graphstage")
 const {type Refusals} = require("nupp.core.optimize.compile")
@@ -52,9 +53,6 @@ const BYTE_BITS: integer = 8
 
 --- The words of an instruction.
 export const WORDS: integer = INSTRUCTION_BYTES // WORD_BYTES
-
--- The bytes of a word where instructions are words.
-const HALF: integer = 4
 
 -- Where code is that holds no address: each address it is given is a distance from
 -- the function's first instruction.
@@ -155,16 +153,23 @@ local function emit(kit: Kit, opcodes: {integer}, built: Result, guarded: boolea
     started = phases.lap(spent, "lower", started)
     flatverify.verify(graph)
     phases.lap(spent, "verify", started)
-    local body: any = graphstage.emitFlat(
+    local emitted: any = graphstage.emitFlat(
         graph,
         {machine = kit.machine, dispatch = context.DISPATCH_TABLE, check = true},
         spent
     )
-    local way = entries.of(kit.machine, NOWHERE, lower.entriesOf(where), body.frameBytes as integer, {
+    local way = entries.of(kit.machine, NOWHERE, lower.entriesOf(where), emitted.frameBytes as integer, {
         integers = where.layout(INTEGERS),
         floats = where.layout(FLOATS)
     })
-    local names, booleans = publish.calledBy(body, graph)
+    -- As text the code is quick to send from one thread to another and to keep.
+    local bytes: string
+    if emitted.bytes ~= nil then
+        bytes = emitted.bytes as string
+    else
+        bytes = transport.wordBytes(emitted.words as {integer})
+    end
+    local names, booleans = publish.calledBy(emitted, graph)
     local calls: {Call} = {}
     for index, name in ipairs(names) do
         calls[index] = {name = name, boolean = booleans[name] == true}
@@ -178,8 +183,8 @@ local function emit(kit: Kit, opcodes: {integer}, built: Result, guarded: boolea
         instructions = #opcodes,
         entries = offsets,
         prologue = way.bytes,
-        body = body,
-        bytes = body.bytes ~= nil and #(body.bytes as string) or #(body.words as {integer}) * HALF,
+        body = {machine = emitted.machine, bytes = bytes, calls = emitted.calls, frameBytes = emitted.frameBytes},
+        bytes = #bytes,
         calls = calls,
         guarded = guarded
     }

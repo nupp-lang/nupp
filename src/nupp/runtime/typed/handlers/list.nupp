@@ -57,6 +57,13 @@ local {
     placed
 } = require("nupp.runtime.typed.handlers.objects")
 
+-- Eight-byte elements in some bytes. A shift, since tier 2 divides as it is told to.
+const ELEMENT_SHIFT: uint64 = 3ULL
+
+-- How many integers a value holds itself, half of them negative.
+const IMMEDIATES: uint64 = 0x1000000000000ULL
+const IMMEDIATE_HALF: uint64 = 0x800000000000ULL
+
 --- Integer slot `a` holding the length of the list in value slot `b`.
 export const LISTLEN = declare.family({
     name = "LISTLEN",
@@ -120,7 +127,7 @@ export function listgetI64(
         local object = objectAt(list)
         if native.both(isTable(object), listForm(object) == corestorage.INT64) then
             local packed = native.loadPointer(object, LIST_PACKED)
-            if before < native.load64(packed, PACKED_BYTES) // 8ULL then
+            if before < native.load64(packed, PACKED_BYTES) >> ELEMENT_SHIFT then
                 local elements = native.loadPointer(packed, PACKED_ELEMENTS)
                 slots.writeIntegerBits(frame, ints, fieldA(pc), native.load64(elements, listOffset(before)))
 
@@ -150,7 +157,7 @@ export function listgetF64(
         local object = objectAt(list)
         if native.both(isTable(object), listForm(object) == corestorage.FLOAT64) then
             local packed = native.loadPointer(object, LIST_PACKED)
-            if before < native.load64(packed, PACKED_BYTES) // 8ULL then
+            if before < native.load64(packed, PACKED_BYTES) >> ELEMENT_SHIFT then
                 local elements = native.loadPointer(packed, PACKED_ELEMENTS)
                 slots.writeFloat(
                     frame,
@@ -186,6 +193,17 @@ export function listgetV(
                 local value = native.load64(native.loadPointer(object, LIST_ELEMENTS), listOffset(before))
                 if value ~= values.NIL then
                     slots.writeValue(frame, regs, fieldA(pc), value)
+
+                    return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
+                end
+            end
+        elseif native.both(isTable(object), listForm(object) == corestorage.INT64) then
+            local packed = native.loadPointer(object, LIST_PACKED)
+            if before < native.load64(packed, PACKED_BYTES) >> ELEMENT_SHIFT then
+                local integer = native.load64(native.loadPointer(packed, PACKED_ELEMENTS), listOffset(before))
+                -- One out of the immediates' range needs an object made.
+                if integer + IMMEDIATE_HALF < IMMEDIATES then
+                    slots.writeValue(frame, regs, fieldA(pc), values.TAG_INTEGER | (integer & values.PAYLOAD))
 
                     return native.dispatch(jumpTarget(pc, fieldD(pc)), regs, ints, floats, ctx, frame)
                 end

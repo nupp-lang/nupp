@@ -189,6 +189,15 @@ export function main(argv: {string}): integer
         local emitter = require("nupp.tools.vm.corec") as {main: function({string}): integer}
 
         return emitter.main(rest)
+    elseif name == "__core-facts" then
+        -- The last step of a stage of the compiler (scripts/core-self-build).
+        local rest: {string} = {}
+        for index = 2, #argv do
+            rest[#rest + 1] = argv[index]
+        end
+        local facts = require("nupp.tools.vm.corefacts") as {main: function({string}): integer}
+
+        return facts.main(rest)
     elseif name == "__core-owned" then
         -- The native core's runtime from the owned backends (scripts/core-owned).
         local rest: {string} = {}

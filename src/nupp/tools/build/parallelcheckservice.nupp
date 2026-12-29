@@ -235,11 +235,17 @@ local function startDescription(
     -- can decode. Lowering that needs one waits (`lowerLateCore`).
     local function include(name: string): boolean
         local module = byName[name]
-        if module == nil
-            or checked[name] ~= nil
-            or kinds ~= nil and kinds[name] == nil
-            or context.guardQueued and program.queued ~= nil and program.queued[name]
-        then
+        if module == nil or checked[name] ~= nil or kinds ~= nil and kinds[name] == nil then
+            return false
+        end
+        if support[name] == nil and context.coreUnmoved ~= nil and context.coreUnmoved[name] ~= nil then
+            local unmoved = context.coreUnmoved[name]
+            unmoved.witnesses = module.witnesses
+            support[name] = unmoved
+
+            return true
+        end
+        if context.guardQueued and program.queued ~= nil and program.queued[name] then
             return false
         end
         if support[name] ~= nil then
@@ -368,7 +374,7 @@ local function lowerCoreGroup(
         assert(keptcatalog.keepsWitnesses(record, witnesses), "reflection witnesses changed for core module " .. name)
         record.witnesses = witnesses
     end
-    local built = corepiece.compile(catalog, kinds, checked)
+    local built = corepiece.compile(catalog, kinds, checked, program.instructionDetails)
     local pieces: {[string]: string} = {}
     for index, module in ipairs(catalog.modules) do
         if built[index] ~= nil then
@@ -579,7 +585,7 @@ local function checkBatch(request: any): any
         visited[name] = true
         local bytes = session.inc.fileText(saved.path)
         local image = bytes ~= nil
-            and contentDigest(bytes) == saved.source
+            and (saved.declares or contentDigest(bytes) == saved.source)
             and require("nupp.core.piecestore").recallInterface(saved.key)
             or nil
         if image == nil then
@@ -592,6 +598,10 @@ local function checkBatch(request: any): any
         -- Standalone images stay private to this worker. Its peers need only
         -- arenas delivered by the coordinator.
         local semantics, why = interfaceimage.decode(image, {nominals = context.nominals})
+        if saved.declares and semantics ~= nil then
+            -- Checked again in this build, which fills the same declarations anew.
+            return
+        end
         local imported = semantics and semantics[name]
         if imported ~= nil then
             imported.path = saved.path
@@ -630,7 +640,7 @@ local function checkBatch(request: any): any
         end
     end
     for _, saved in ipairs(offered) do
-        if saved.direct then
+        if saved.direct and not saved.declares then
             importSaved(saved)
         end
     end
@@ -907,11 +917,19 @@ end
 -- Keep the checked trees on their worker while another lane checks dependents.
 -- Lowers the component the lane just checked, unless that needs the tree
 -- of a module the build checks again: that one waits (`lowerLateCore`).
-local function lowerPendingCore(): any
+local function lowerPendingCore(kept: {string}): any
     local context = assert(workerContext)
     local pending = assert(context.pendingCore)
     context.pendingCore = nil
     local started = os.monotonic()
+    -- What the component holds that needs no lowering is described by a summary, as the
+    -- rest of the program is, unless lowering the others needs its tree.
+    local unmoved: {[string]: any} = context.coreUnmoved or {}
+    context.coreUnmoved = unmoved
+    for _, name in ipairs(kept) do
+        unmoved[name] = pending.sources[name]
+        pending.sources[name], pending.records[name] = nil, nil
+    end
     if next(pending.sources) == nil then
         return {ok = true, pieces = {}, coreRecords = pending.records, lowerMs = 0}
     end
@@ -1117,7 +1135,7 @@ local function serve(request: any): any
     elseif request.kind == "read-facts" then
         return readFacts(request)
     elseif request.kind == "lower" then
-        return lowerPendingCore()
+        return lowerPendingCore(request.kept or {})
     elseif request.kind == "lower-late" then
         return lowerLateCore()
     elseif request.kind == "describe-core" or request.kind == "continue-core" then
