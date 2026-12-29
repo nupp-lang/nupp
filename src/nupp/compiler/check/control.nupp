@@ -1951,7 +1951,7 @@ export function install(c: state.Checker): state.StatHandlers
         end
 
         local function knownInteger(t)
-            return t and (wideOf(t) ~= nil or isA(t, T.integer))
+            return t and t ~= T.any and (wideOf(t) ~= nil or isA(t, T.integer))
         end
 
         local integerLoop = knownInteger(st) and (not stepT or knownInteger(stepT))
@@ -1993,8 +1993,8 @@ export function install(c: state.Checker): state.StatHandlers
         c.pushScope()
         c.scope.completionScope = S.field(view, stat, "body")
         local counter: T.Type = wide or (integerLoop and T.integer) or T.number
-        if counter == T.number and c.edition == 2 and (st == T.any or stepT == T.any) then
-            -- Edition 2 has no `number`, and either value may count in a float.
+        if counter == T.number and (st == T.any or stepT == T.any) then
+            -- Either value may count in a float, or both in integers.
             counter = T.any
         end
         local narrow: T.Type? = nil
@@ -2234,31 +2234,6 @@ export function install(c: state.Checker): state.StatHandlers
         -- The loop calls the iterator itself, once per step, so a region that forbids
         -- suspending hears about that invocation here or not at all.
         local iteratorCallNode: any = stat
-        local iterator = S.field(view, stat, "exprs") and S.field(view, stat, "exprs")[1]
-        local callee = iterator and S.kind(view, iterator) == "call" and S.field(view, iterator, "obj") or nil
-        local calleeTok = callee and S.kind(view, callee) == "name" and S.field(view, callee, "token") or nil
-        local globalValue = c.env and c.env.globals and c.env.globals.ipairs or nil
-        local args = nil
-        if iterator and S.kind(view, iterator) == "call" then
-            args = S.field(view, iterator, "args")
-        end
-        local operands = args and S.kind(view, args) == "args" and S.field(view, args, "exprs") or {}
-        local operand = #operands == 1 and operands[1] or nil
-        local operandType = operand and c.refType(operand) or nil
-        if calleeTok
-            and calleeTok.text == "ipairs"
-            and globalValue
-            and calleeTok.definition == globalValue.definition
-            and operand
-            and globalValue.definition
-            and globalValue.definition.constant
-            and S.kind(view, operand) == "name"
-            and operandType
-            and operandType.tag == "array"
-        then
-            stat.builtinIpairs = {operand = operand, type = operandType}
-        end
-
         local sourceExprs = S.field(view, stat, "exprs") or {}
 
         local function sourceForSlot(slot: integer): any

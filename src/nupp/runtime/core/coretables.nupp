@@ -246,6 +246,16 @@ export function packedbase(table: uint64): uint64
     end
 end
 
+--- The address of the elements of a list, packed or not (`keyindex`).
+export function listBase(table: uint64): uint64
+    if packedkind(table) ~= 0ULL then
+        return packedbase(table)
+    end
+    @unsafe do
+        return arrayOf(native.pointer(table) as heap.Header*).base
+    end
+end
+
 -- Bytes per element of a packed kind, 0 for none.
 local function packedwidth(kind: uint64): uint64
     if kind == PACKED_BOOLEAN then
@@ -326,6 +336,18 @@ end
 local function packedcount(d: storage.Storage*): uint64
     @unsafe do
         return d.len // packedwidth(d.kind)
+    end
+end
+
+--- How many elements `listBase` is the address of.
+export function listLength(table: uint64): uint64
+    @unsafe do
+        local o = native.pointer(table) as heap.Header*
+        if packedkind(table) ~= 0ULL then
+            return packedcount(packedof(o))
+        end
+
+        return arrayOf(o).length
     end
 end
 

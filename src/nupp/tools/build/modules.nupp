@@ -13,11 +13,10 @@ const assert2 = require("assert")
 
 local fileops = require("nupp.runtime.standardos")
 const {type Target as Target2} = require("nupp.tools.build.manifest")
-const {type Inc} = require("nupp.compiler.project.incremental")
+const {type Inc, type Observer} = require("nupp.compiler.project.incremental")
 const {type Resource} = require("nupp.tools.build.manifest")
 const {type DependencyRecord} = require("nupp.tools.build.cache")
 const {type Reporter} = require("nupp.tools.build.progress")
-const {type Observer} = require("nupp.compiler.project.incremental")
 const {type CheckState} = require("nupp.tools.build.checkstate")
 
 local envMod = require("nupp.compiler.project.env")

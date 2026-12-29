@@ -54,7 +54,12 @@ local function place(source: string, name: string, field: string?, modules: Modu
         if bytes ~= nil then
             return {bytes = bytes as integer, alignment = bytes as integer}
         end
-        -- A struct of another module is held in place.
+        -- A struct is held in place, one of this module or of another.
+        if source:find("\nexport struct " .. kind .. "\n", 1, true) ~= nil then
+            local _, own = place(source, kind, nil, modules)
+
+            return own
+        end
         local alias, struct_ = kind:match("^([%w_]+)%.([%w_]+)$")
         local module = alias ~= nil and source:match("\nconst " .. alias .. " = require%(\"([%w_.]+)\"%)") or nil
         local text = module ~= nil and modules ~= nil and modules(module as string) or nil

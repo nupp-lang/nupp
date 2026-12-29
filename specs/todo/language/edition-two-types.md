@@ -38,6 +38,7 @@ print(names[2])                   -- nil
 - R6. Edition 1 programs mean what they mean today, since the pinned seed
   and the repository stay in edition 1 until
   [the flip](editions-and-migration.md#seed-and-pins).
+- R7. Only a `cdef struct` promises C's layout in edition 2.
 
 ## Design
 
@@ -94,18 +95,36 @@ A program that relied on the reference changes meaning without an error, so
 `nupp migrate --edition 2` flags each binding, argument or store after which
 either side is written.
 
+#### C layout
+
+A `cdef struct` has C's field order, sizes and alignment, and holds only what C
+can. An ordinary struct promises none of that, so the compiler may order its
+fields as it likes and may change the order from one release to the next. It
+needs that freedom once
+[structs hold references](struct-reference-fields.md).
+
+A `cdef struct` is a value like any other struct: it is built, copied and
+compared the same way, and has methods. These need one, and refuse an ordinary
+struct with a fix that writes `cdef`:
+
+- a parameter or result of a `cdef function`, by pointer or by value;
+- `nupp export-c`, and a layout or an offset the program asks for;
+- a view of a struct's bytes, a file or a GPU buffer included.
+
+`nupp migrate --edition 2` writes `cdef` on each struct that is used in one of
+these ways, and on each struct such a one holds.
+
 ### Arrays
 
 An `Array<T>` is a library record that holds a list and its count. The
-runtime's lists already keep numbers and booleans unboxed in one block that
-the collector never reads, and snapshots, recordings, workers and the
+runtime's lists already keep numbers and booleans unboxed in a block
+that needs no per-element release. Snapshots, recordings, workers and the
 compiled tiers already handle them, so the array adds only its bounds, its
 0-based index and its count of elements that may be `nil`. A literal makes the
 list with its elements' type and hands it over. The typed code reads and
 writes the list with `LISTGET` and `LISTSET` once `Array`'s index methods are
-written in place. An array of structs keeps their bytes side by side in the
-storage a C array has, traced through their reference fields alone, and that
-storage's own calls read and write them. Nothing emitted `SPANLEN`, `SPANGET`
+written in place. An array of structs stores values inline. Its layout
+describes how to copy, save and drop each field. Nothing emitted `SPANLEN`, `SPANGET`
 and `SPANSET`, so they are deleted.
 
 A loop over an array counts the indexes it has when the loop starts.
@@ -125,6 +144,11 @@ key's is, by the key or by its `__hash`. A loop over a map may change values and
 take keys out, and stops the program when it adds one. Any key type
 that satisfies `Hash` works, and `NaN` is refused where it is inserted. The
 operators `Set` has today keep their meaning.
+
+Lists of numbers and booleans keep them unboxed, and so does the index that
+says where each such key is, a packed list of integers that two library calls
+read and make (`keyindex.nupp`). So a map of numbers needs no per-element
+release. Any other key is found through a table.
 
 ### Until the flip
 
@@ -168,7 +192,7 @@ graph TD
     values_array_type["values-array-type Name, build and bound arrays (R3)"]
     values_array_library["values-array-library Grow and search arrays in library code (R3)"]
     values_array_opcodes["values-array-opcodes Read and write elements in typed code (R3)"]
-    values_array_collected["values-array-collected Trace, save and send arrays by their layout (R3)"]
+    values_array_collected["values-array-collected Drop, save and send arrays by their layout (R3)"]
     values_array_inline["values-array-inline Store structs inline and lend spans (R2, R3)"]
     values_array_columns["values-array-columns Move columnar storage to Columns<T> (R3, R5)"]
   end
@@ -180,6 +204,7 @@ graph TD
     values_bare_literals["values-bare-literals Give a literal with no expected type a type (R4, R5)"]
     values_old_types_refused["values-old-types-refused Refuse {T} and {[K]: V} as types (R5, R6)"]
     values_types_migrated["values-types-migrated Rewrite the types and their uses (R5)"]
+    values_struct_c_layout["values-struct-c-layout Promise C layout for cdef struct alone (R5, R7)"]
   end
   values_cases --> values_number_locals
   values_number_locals --> values_number_conversions
@@ -200,12 +225,13 @@ graph TD
   values_map_sorted --> values_bare_literals
   values_bare_literals --> values_old_types_refused
   values_old_types_refused --> values_types_migrated
+  values_types_migrated --> values_struct_c_layout
 ```
 <!-- /task-graph -->
 
 ## Tasks
 
-- [ ] `values-cases` Run a conformance case as edition 2 (**PHASE**)
+- [x] `values-cases` Run a conformance case as edition 2 (**PHASE**)
   - A case names its edition, and `conformance.run`, `refuses`, `traps` and `opcodes` compile its programs in it, including one that declares a record. The cases "number is not a type", "integer division by zero traps" and "an export without a written type is refused" run without their pending marks.
 - [ ] `values-types` Build numbers, structs and arrays (**PHASE**) (**PARALLEL**)
   - [x] `values-numbers` Compute in every width
@@ -237,12 +263,12 @@ graph TD
     - [x] `values-array-library` Grow and search arrays in library code (R3)
       - Door: one-way: `Array`'s methods become public.
       - `push`, `pop`, `insert`, `remove`, `clear`, `sort`, `find` and `slice` are Nupp code with doc comments and tests, and "array growth is library code over element access" passes without its pending mark.
-    - [ ] `values-array-opcodes` Read and write elements in typed code (R3)
+    - [x] `values-array-opcodes` Read and write elements in typed code (R3)
       - The typed code of a loop that sums an `Array<i64>` or an `Array<f64>` makes no call for an element and holds `LISTGET` of that type, and one that fills it holds `LISTSET`.
       - The task's pull request gives the loop's time beside the same loop over a list in edition 1, interpreted and compiled.
       - "a proved index needs no bounds check" is written with `Array<i64>`, asks that the array's own check is gone, and passes without its pending mark.
-    - [ ] `values-array-collected` Trace, save and send arrays by their layout (R3)
-      - A full collection over 100,000 arrays of numbers reads none of their elements, counted by `gcstats`, and "an array of scalars is never traced" names the files that do it.
+    - [ ] `values-array-collected` Drop, save and send arrays by their layout (R3)
+      - Dropping 100,000 arrays of scalars touches no elements. Copying and replacing reference-bearing elements balances independent claims and revisits no internal edge.
       - A snapshot, a recording and a worker transfer each round trip arrays of numbers, structs and records.
     - [x] `values-array-inline` Store structs inline and lend spans (R2, R3)
       - An `Array<Point>` keeps its structs' bytes in one block, traced through their reference fields alone, and a store copies the bytes.
@@ -255,9 +281,9 @@ graph TD
   - [ ] `values-map-hash` Build hashed maps and sets (R4)
     - Door: one-way: `Map`, `Set`, `HashMap` and `HashSet` become root names of edition 2.
     - `HashMap` and `HashSet` are Nupp code over the method protocol, keep insertion order across removal and growth, give `nil` for a missing key, refuse `NaN`, and iterate in the same order after a snapshot is restored.
-    - Their storage is arrays, so a full collection never reads a map or set of scalars, counted by `gcstats`.
+    - Maps and sets of scalars require no per-element release. Replacement, removal and growth transfer or drop independently held payloads exactly once.
     - The case "a literal takes the type its context expects" passes without its pending mark, and today's set operator tests pass on `HashSet`.
-  - [ ] `values-map-sorted` Build sorted maps and sets (R4)
+  - [x] `values-map-sorted` Build sorted maps and sets (R4)
     - Door: one-way: `SortedMap` and `SortedSet` become root names of edition 2.
     - Both iterate by their key's `Ord` after random insertions and removals checked against a sorted array, and `Ordered` in a bound accepts them and refuses a map that promises no order.
 - [ ] `values-one-form` Leave one way to write each (**PHASE**)
@@ -270,3 +296,8 @@ graph TD
   - [ ] `values-types-migrated` Rewrite the types and their uses (R5)
     - `nupp migrate --edition 2` rewrites both types, an append to `push`, and the literals that build them, and flags a table used as both a list and a map and a list that holds `nil`, each with an in-process test.
     - `bench/edition-migration/dry-run.md` records the repository's rewritten and flagged sites with these rules.
+  - [ ] `values-struct-c-layout` Promise C layout for `cdef struct` alone (R5, R7)
+    - Door: one-way: edition 2 programs that hand an ordinary struct to C stop compiling.
+    - Each use [C layout](#c-layout) lists is refused for an ordinary edition 2 struct, and accepted once its fix is applied, with an `explain` entry. Edition 1 is unchanged.
+    - A `cdef struct` is copied, compared, built from named fields and given methods as an ordinary one is, plain and typed.
+    - `nupp migrate --edition 2` writes `cdef` on a struct passed to C, on one it holds and on one `export-c` names, and leaves another alone, each with an in-process test.

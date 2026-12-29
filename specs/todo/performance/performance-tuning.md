@@ -64,7 +64,7 @@ it can change code quickly.
 | Compiler on the new core | The rebuild budgets | `core-rebuild-measured` |
 | Owned backends | `clang -O2` on the same graph | `arm64-clang-comparison`, `arm64-compile-latency`, `opt-backend-quality` |
 | Optimizing tier | HotSpot C1, then the managed runtimes and Rust, and the old route's baseline | `opt-checkpoint-measured`, `opt-route-speed`, `core-throughput-measured` |
-| Collector | Its budgets, and Rust's tail latency | `collector-budgets-measured`, `core-latency-measured` |
+| Ownership | Storage and release costs, and Rust's tail latency | `collector-budgets-measured`, `core-latency-measured` |
 
 A measuring task is done when its numbers are recorded, whether or not they meet
 the target. Its phase PR lists the largest gaps, which the loop takes next.
@@ -96,8 +96,8 @@ graph TD
     opt_agent_loop["opt-agent-loop Tune tier 2 in an agent loop"]
     core_throughput_measured["core-throughput-measured Measure the throughput gates"]
   end
-  subgraph phase_tune_collector["tune-collector Measure the collector and tail latency"]
-    collector_budgets_measured["collector-budgets-measured Measure the collector against its budgets"]
+  subgraph phase_tune_collector["tune-collector Measure ownership and tail latency"]
+    collector_budgets_measured["collector-budgets-measured Measure allocation and destruction costs"]
     core_latency_measured["core-latency-measured Measure the tail-latency gate"]
   end
   spec_core_interpreter[["spec core-interpreter"]]
@@ -165,12 +165,13 @@ graph TD
     - One run of at most 8 hours, on a machine and at a time no gate is running, records every change tried under `docs/evidence/agent-loop/` with its counts, times and verdict, and lands the kept ones.
   - [ ] `core-throughput-measured` Measure the throughput gates
     - The throughput and native throughput gates' reports on both machines are recorded after the loop's run.
-- [ ] `tune-collector` Measure the collector and tail latency (**PHASE**)
-  - [ ] `collector-budgets-measured` Measure the collector against its budgets
+- [ ] `tune-collector` Measure ownership and tail latency (**PHASE**)
+  - [ ] `collector-budgets-measured` Measure allocation and destruction costs
     - Depends on spec: `collector-and-barrier`
     - Depends on spec: `regions`
-    - `bench/collector/run` on both machines records barrier cost with history off and on, minor collection latency and promotion, slice overrun and resident memory.
-    - Card size and slice length keep their defaults unless a measured value makes no workload worse on pause, throughput or resident memory, and the record says why for each.
-    - `bench/gates/run --gate collector-fallbacks` runs on both machines, and the phase PR lists each fallback on a hot path.
+    - Version the ownership report and its gate. Read the original `collector-fallbacks` format in a compatibility test. Never count a missing input as zero.
+    - Compare compiler cold checks, edits, semantic tokens, formatting, independent readers, rewind and a server on both machines. Separate requested bytes, retained guest bytes, RSS, queue depth, RC, owner writes, history marks and release latency.
+    - Count graph visits and cycle searches separately from explicit snapshot walks. The production reclamation path must do neither. Confirm that eliminating an edge removes all of its bookkeeping.
+    - Record fixed boundaries and normal execution with fixed live readers. Publish the raw series, including plateaus after eviction and shutdown. See the [baseline](../../design/planning/ownership-evidence.md).
   - [ ] `core-latency-measured` Measure the tail-latency gate
     - The tail-latency gate's report on both machines is recorded, with a request's time at one and at 256 parked tasks.

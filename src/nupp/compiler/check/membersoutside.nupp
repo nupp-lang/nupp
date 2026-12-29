@@ -441,7 +441,8 @@ function Listing:publish(owner: any, overloaded: {[string]: boolean}, dispatch: 
         for _, listed in ipairs(self.listed[name] or {}) do
             for _, method in ipairs(self.defaults[name] or {}) do
                 if listed.method == nil and method.listedSignature == nil and mismatch(view, listed, method) == nil then
-                    listed.method, method.listedSignature = method, listed
+                    listed.method = method
+                    method.listedSignature = listed
                     listed.definition.suppliesDefault = true
                 end
             end

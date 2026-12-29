@@ -10,7 +10,7 @@ files in `src/nupp/compiler/queries/kinds/`. Edit those and run
 export const FORMAT: integer = 1
 
 --- How many kinds there are.
-export const COUNT: integer = 3
+export const COUNT: integer = 7
 
 --- `kinds/source.nupp`.
 export const SOURCE: integer = 1
@@ -20,3 +20,15 @@ export const CHECKCACHE: integer = 2
 
 --- `kinds/module.nupp`.
 export const MODULE: integer = 3
+
+--- `kinds/prepared.nupp`.
+export const PREPARED: integer = 4
+
+--- `kinds/lowering.nupp`.
+export const LOWERING: integer = 5
+
+--- `kinds/instantiation.nupp`.
+export const INSTANTIATION: integer = 6
+
+--- `kinds/comptime.nupp`.
+export const COMPTIME: integer = 7

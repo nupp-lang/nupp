@@ -15,6 +15,7 @@ edit a private body of nupp.cli.internal.terminal
   parse(terminal.nupp)          reruns
   signature(render)             reruns, equal to the last one: cutoff
   body(render)                  reruns
+  facts(render)                 reruns, equal ownership summary: cutoff
   lowering(render)              reruns
   code(render, stencil)         reruns, patched into the dev image
   every other query             reused
@@ -52,7 +53,7 @@ value each had.
 | Parse | File | Tokens and syntax nodes |
 | Declarations | File | The file's declarations and their source ranges |
 | Signature | Declaration | Its checked type, built from syntax and the signatures it names |
-| Facts | Declaration | Its inferred effect summary, suspension, return aliases and bounds relationships |
+| Facts | Declaration | Effects, retention, suspension, result aliases, cleanup and bounds |
 | Body | Function | Its checked body |
 | Lowering | Function | Its [typed bytecode](typed-bytecode.md) |
 | Instantiation | Generic declaration and type arguments | The specialized signature and lowering |
@@ -76,6 +77,18 @@ effect, such as a function that now allocates, reruns the callers that read
 that fact and no others. Callers that read only the signature keep their
 results. This is the per-fact keying effect summaries already use across
 modules, applied to every reader.
+
+Include parameter and field retention, result aliases, suspension and
+destruction facts in the exported summary. Recheck affected callers if
+any fact changes, even on a body edit with an unchanged signature. Stop
+when the summary stabilizes. Cache misses and stale summaries always take
+a conservative path. A running frame retains the code and layouts it used.
+
+Give revision-private nodes a common owner. Hold old results across edits
+through independent claims. Drop those claims on cancellation, eviction or
+close. Test a retained diagnostic, a syntax tree and one token separately.
+For the limits on lifetime grouping see
+[revision storage](placement-and-collector.md#regions).
 
 ### Interfaces from syntax
 
@@ -203,9 +216,8 @@ compiler that falls back to maps of maps cannot meet the memory budget above.
 - **Content hashes as in-memory IDs.** They make every comparison and table
   lookup wider. Dense session-local integers are compared in one instruction,
   and content keys are computed only for what is written out.
-- **Trees of collected nodes.** They cost a header and pointers per node,
-  scatter one function across the heap, and hand the collector the compiler's
-  largest data structures.
+- **Individually allocated syntax nodes.** A header and pointers per
+  node scatter a function across the heap and multiply ownership work.
 
 ### Sources
 

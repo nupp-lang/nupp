@@ -49,6 +49,12 @@ database, which remains the status authority.
 
 ## Design
 
+For target owner reconstruction and drop semantics see
+[snapshots and rewind](../../planning/rewrite-core/placement-and-collector.md#snapshots-and-rewind).
+References to collector internals describe the previous implementation.
+History has its own write marks and retirement log. Saved identities,
+aliasing and rewind must work with no collector linked.
+
 Rewritten 2026-11-12 against the code and plans as they are today:
 
 - Nupp `main` at `465fce8f2` (2026-11-11), the current product.

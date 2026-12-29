@@ -369,6 +369,12 @@ on-stack replacement ([Fink and Qian](#sources)).
 
 ### Deopt and recovery
 
+The JIT remains optional. Every handler implements the verified
+[storage plan](placement-and-collector.md#placement-in-bytecode), including
+the interpreter on hosts that forbid executable mappings. Specialization
+can remove operations only with a proof that preserves ownership on every
+exit. The profiler never decides how long a reference is valid.
+
 A failed guard writes the canonical frame and resumes at its bytecode
 position in tier 1, or in the interpreter where no tier 1 exists. After a
 fixed number of failures at one guard, tier 2 recompiles the function
@@ -382,8 +388,9 @@ The recovery contracts carry over from allocation elimination:
   nothing.
 - **Recipes by slot kind.** Each live value is written to its canonical
   slot by kind.
-- **Root before computing.** A recipe that allocates sees every live
-  reference visible to the collector first.
+- **Transfer ownership once.** Recovery keeps each backing owner live
+  through materialization. Record completed moves, releases and drops
+  before changing tiers. A retry cannot repeat a cleanup or a history mark.
 - **Materialization keeps identity.** A virtual object is allocated once and
   every alias refers to it.
 - **Inlined bodies recover every logical frame,** innermost to outermost.

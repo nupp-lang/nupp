@@ -614,37 +614,21 @@ conformance.case("language-core#effects", "nosuspend refuses a block that may su
     conformance.refuses(accepted, "@nosuspend do\n    coroutine.yield()\nend\nreturn 1\n")
 end)
 
-conformance.case(
-    "language-core#effects",
-    "nogc refuses an allocation on the collected heap",
-    function(): nil
-        local accepted = [[
+conformance.case("language-core#effects", "noalloc still restricts an ordinary escaping allocation", function(): nil
+    local program = [[
 local record Box
     value: string
 end
 local keep: {Box} = {}
-@nogc
-local function count(): int64
-    return #keep
-end
-return count()
-]]
-        local refused = [[
-local record Box
-    value: string
-end
-local keep: {Box} = {}
-@nogc
-local function grow(): nil
+%s
     keep[#keep + 1] = Box(value = "escapes")
 end
-grow()
 return #keep
 ]]
-        conformance.refuses(accepted, refused)
-    end,
-    {pending = "nogc"}
-)
+    local accepted = program:format("do")
+    conformance.refuses(accepted, program:format("@noalloc do"))
+    test.eq(conformance.run(accepted), 1)
+end)
 
 conformance.case(
     "language-core#predicate-refinements",
@@ -691,6 +675,33 @@ return doubled
         )
         test(counts["LISTGET.I64"] ~= nil, "an element is read unboxed from the list")
         test(counts["LISTSET.I64"] ~= nil, "and written to it")
+    end,
+    EDITION_TWO
+)
+
+conformance.case(
+    "language-core#handlers-and-library-code",
+    "a loop that sums an array of numbers calls nothing for an element",
+    function(): nil
+        local source = [[
+local function total(items: Array<KIND>): KIND
+    local sum: KIND = 0
+    for _, item in items do
+        sum = sum + item
+    end
+    return sum
+end
+return total
+]]
+        for kind, op in pairs({i64 = "LISTGET.I64", f64 = "LISTGET.F64"} as {[string]: string}) do
+            local counts = conformance.opcodes((source:gsub("KIND", kind)), true)
+            -- What stands ahead of any program calls functions of its own.
+            local before = conformance.opcodes("return 1", true)
+            test.eq(counts[op], 1, "the element is read unboxed from the list")
+            for _, call in ipairs({"CALL", "CALLF", "CALLI", "CALLC", "CALLT"}) do
+                test.eq(counts[call] or 0, before[call] or 0, kind .. ": " .. call)
+            end
+        end
     end,
     EDITION_TWO
 )

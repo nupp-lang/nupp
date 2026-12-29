@@ -22,7 +22,6 @@ local relations = require("nupp.compiler.types.relations")
 local narrowing = require("nupp.compiler.types.narrowing")
 local cst = require("nupp.compiler.syntax.cst")
 local mutation = require("nupp.compiler.check.mutation")
-local indexedViews = require("nupp.compiler.types.indexedviews")
 local settypes = require("nupp.compiler.types.settypes")
 local state = require("nupp.compiler.check.state")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
@@ -474,17 +473,6 @@ export function install(c: state.Checker): state.StatHandlers
                 c.moduleLocalAnnotated = true
             end
             local boundInitializer = initializers[j]
-            if boundInitializer
-                and S.kind(view, boundInitializer) == "methodCall"
-                and S.field(view, boundInitializer, "name")
-            then
-                local descriptor = indexedViews.describe(bound)
-                if descriptor and S.field(view, boundInitializer, "name").text == "slice" then
-                    boundInitializer.indexedViewOperation = {kind = "slice", descriptor = descriptor,}
-                elseif descriptor and S.field(view, boundInitializer, "name").text == "shared" then
-                    boundInitializer.indexedViewOperation = {kind = "shared", descriptor = descriptor,}
-                end
-            end
             c.bindVar(nameTok.text, bound, ann ~= nil, nameTok, nil, stat.isConst)
             local boundEntry = c.scope.vars[nameTok.text]
             -- A declared owner slot that starts out nil holds no obligation yet: its

@@ -397,10 +397,6 @@ export function install(c: state.Checker): state.ExprHandlers
         end
 
         node.soaFieldProjection = {name = name, ordinal = ordinal, writable = descriptor.writable,}
-        local projectedDescriptor = indexedViews.describe(projected)
-        if projectedDescriptor then
-            node.indexedViewOperation = {kind = "field", descriptor = projectedDescriptor, ordinal = ordinal,}
-        end
         local definition = nominalElement.fieldDefs and nominalElement.fieldDefs[name] or nil
         local token = at and at.token or at
         if token then
@@ -607,7 +603,6 @@ export function install(c: state.Checker): state.ExprHandlers
                 local moduleType = c.env.resolveModule(c.env, moduleName)
                 if moduleType then
                     c.infer(target)
-                    node.compilerModule = moduleName
                     node.immutablePath = true
                     node.resolvedType = moduleType
                     c.markToken(member, nil, moduleType, "property")
@@ -889,8 +884,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 end
             end
         else
-            ft, fieldDef, fieldDefs, instanceModule = c.fieldType(base, memberName);
-            (node as any).instanceExtensionModule = instanceModule
+            ft, fieldDef, fieldDefs, instanceModule = c.fieldType(base, memberName)
         end
         local nominal = base.tag == "nominal" and base or nil
         local declaration = nominal and (((nominal as T.Nominal).origin or nominal) as T.Nominal) or nil
@@ -992,7 +986,8 @@ export function install(c: state.Checker): state.ExprHandlers
             local mm = c.metamethodOf(base, contractName)
             if mm then
                 local keyType = T.literal(memberName, T.string)
-                node.indexObjectType, node.indexKeyType = base, keyType
+                node.indexObjectType = base
+                node.indexKeyType = keyType
                 node.usesIndexContract = true
                 if writing then
                     return T.any
@@ -1318,7 +1313,8 @@ export function install(c: state.Checker): state.ExprHandlers
                 receiverDefinition = receiverDefinition,
                 indexDefinition = indexDefinition,
             }
-            node.indexObjectType, node.indexKeyType = ot, it
+            node.indexObjectType = ot
+            node.indexKeyType = it
             node.usesIndexContract = true
             if view.adapter == "soa" then
                 node.soaRow = {element = view.element, writable = view.writable}
@@ -1596,7 +1592,8 @@ export function install(c: state.Checker): state.ExprHandlers
         local contractName = writing and "__newindex" or "__index"
         local mm = c.metamethodOf(ot, contractName)
         if mm then
-            node.indexObjectType, node.indexKeyType = ot, it
+            node.indexObjectType = ot
+            node.indexKeyType = it
             node.usesIndexContract = true
             if writing then
                 return T.any

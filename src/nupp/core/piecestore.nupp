@@ -29,6 +29,7 @@ local fs = require("nupp.compiler.fs")
 local fingerprint = require("nupp.compiler.project.fingerprint")
 local checkinputs = require("nupp.compiler.project.checkinputs")
 local corepiece = require("nupp.compiler.vm.corepiece")
+local plaincodec = require("nupp.compiler.project.plaincodec")
 local piececontracts = require("nupp.compiler.vm.piececontracts")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
@@ -55,6 +56,14 @@ const FORMAT = "guest-piece/2"
 const KIND = "pieces"
 -- Variables that make a build report as it goes; a reused piece would skip it.
 const REPORTING = {"EMIT_SURVEY", "EMIT_TRACE", "EMIT_STUBS", "DEBUG_REGS", "NUPP_CORE_SYMBOLS", "NUPP_MIR_OUT"}
+
+-- The digest of what a function is lowered from covers its whole encoding.
+const INPUT_ENCODING = {
+    strict = false,
+    checksum = function(_: string): integer
+        return 0
+    end
+}
 
 -- NUPP_GUEST_PIECE_TRACE=1 says what each piece key is made of.
 local tracing = os.getenv("NUPP_GUEST_PIECE_TRACE") == "1"
@@ -354,6 +363,63 @@ export function observe(
     return {modules = byPath, ["interface"] = interfaceOf, images = images}
 end
 
+-- The key of what the module `name` was last lowered to in checkout `root`, among the
+-- pieces of `kind`.
+local function lastKey(root: string, name: string, kind: string, made: string): string
+    return contentDigest(table.concat({made, "last-piece/2", kind, fs.absolute(root), name}, "\0")) .. ".last"
+end
+
+local function lastLowering(root: string, name: string, kind: string, made: string): any
+    local key = lastKey(root, name, kind, made)
+    local last = unsealed(key, sharedcache.get(sharedcache.directory(kind), key))
+    local piece = type(last) == "table" and last.piece or nil
+    if type(piece) ~= "table"
+        or piece.format ~= corepiece.FORMAT
+        or piececontracts.check(piece) ~= nil
+        or piece.module.name ~= name
+    then
+        piece = nil
+    end
+
+    return {
+        encode = function(value: any): string
+            return plaincodec.encode(value, true, INPUT_ENCODING)
+        end,
+        digest = contentDigest,
+        piece = piece,
+        before = piece ~= nil and last.inputs or nil
+    }
+end
+
+local function keepLowering(root: string, name: string, piece: any, reuse: any, kind: string, made: string): nil
+    if reuse.inputs == nil then
+        return
+    end
+    local key = lastKey(root, name, kind, made)
+    local text = sealedValue(key, {piece = piece, inputs = reuse.inputs})
+    if text ~= nil then
+        sharedcache.put(sharedcache.directory(kind), key, text as string)
+    end
+end
+
+--- What finishing the module `name` of a guest build under checkout `root` starts from
+--- (`corepiece.Reuse`): its last piece, whose functions an edit left alone keep their
+--- code. Nil when nothing may be kept.
+export function reuse(root: string, name: string, target: coretarget.Snapshot?): any
+    local made = producerOf(target)
+
+    return made and lastLowering(root, name, KIND, made as string) or nil
+end
+
+--- Keeps the module `name`'s `piece`, finished with `from`, for the next build to start
+--- from.
+export function follow(root: string, name: string, piece: any, from: any, target: coretarget.Snapshot?): nil
+    local made = producerOf(target)
+    if made ~= nil then
+        keepLowering(root, name, piece, from, KIND, made as string)
+    end
+end
+
 -- The store of checked catalog `p`'s pieces, made by `made`.
 local function storeOf(root: string, made: string, p: any, observed: any?): any
     local program = p and programOf(made, p) or made
@@ -457,6 +523,15 @@ local function storeOf(root: string, made: string, p: any, observed: any?): any
         sharedcache.touch(sharedcache.directory(kind), used)
         used = {}
         sharedcache.sweep(root)
+    end
+
+    -- As `lastLowering` and `keepLowering`, for the pieces this store holds.
+    function store.reuse(name: string): any
+        return lastLowering(root, name, kind, made)
+    end
+
+    function store.follow(name: string, piece: any, from: any): nil
+        keepLowering(root, name, piece, from, kind, made)
     end
 
     -- Keeps `piece` under `key`, sealed by its digest.

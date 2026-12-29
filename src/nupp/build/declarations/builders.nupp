@@ -79,10 +79,14 @@ export const HEAPS = "nupp.runtime.vm.heap"
 --- The module with what holds a list's elements, which a loop writes over in place.
 export const STORAGES = "nupp.runtime.core.storage"
 
+--- The module with the frames' memory, whose room a call built in asks after.
+export const ARENAS = "nupp.runtime.core.arena"
+
 -- The fields compiled code reads besides those the handlers name: the error, where a
 -- function's bytecode is (nupp.core.optimize.lower), a frame's windows
--- (nupp.core.optimize.entries), and what a loop's jump asks after and its stores
--- write (nupp.core.optimize.construct). A struct alone stands for its size.
+-- (nupp.core.optimize.entries), what a loop's jump asks after and its stores write
+-- (nupp.core.optimize.construct), and what is read instead of calling the runtime
+-- (nupp.core.optimize.expansions). A struct alone stands for its size.
 const FIELDS: {
     {string}
 } = {
@@ -93,6 +97,13 @@ const FIELDS: {
     {FRAMES, "FunctionInfo", "code"},
     {FRAMES, "FunctionInfo"},
     {CATALOGS, "Catalog", "infos"},
+    {CATALOGS, "Catalog", "reloadRoom"},
+    {FRAMES, "State", "depth"},
+    {FRAMES, "State", "limit"},
+    {FRAMES, "State", "segment"},
+    {ARENAS, "Segment", "cursor"},
+    {ARENAS, "Segment", "limit"},
+    {SERVICES, "Services", "breakpointcount"},
     {SERVICES, "Services", "finalframe"},
     {SERVICES, "Services", "heap"},
     {HEAPS, "Heap", "pending"},
@@ -100,6 +111,7 @@ const FIELDS: {
     {HEAPS, "Words", "count"},
     {HEAPS, "Header", "kind"},
     {HEAPS, "Header", "auxLen"},
+    {HEAPS, "Header", "auxPtr"},
     {HEAPS, "Header", "aux"},
     {HEAPS, "Header", "flags"},
     {HEAPS, "Heap", "marking"},

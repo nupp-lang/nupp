@@ -318,6 +318,67 @@ local function widenLiteralBindings(map: {[any]: any}, only: {[any]: boolean}?):
     end
 end
 
+--- The binder a parameter takes a value of: `T`'s own, or that of `T?`.
+local function valueBinder(param: T.Type): T.Type?
+    local raw = T.unwrapOwnership(param)
+    if raw.tag == "typevar" then
+        return raw
+    elseif raw.tag == "union" then
+        for _, member in ipairs(raw.members) do
+            if member.tag == "typevar" then
+                return member
+            end
+        end
+    end
+
+    return nil
+end
+
+--- Makes a binder inferred to be a number gradual where another of its arguments is
+--- `any`.
+---
+--- Inference takes nothing from an `any`, so `math.max(1, value)` over a dynamic
+--- `value` bound `N` to the integer of the literal alone, and typed code read a float
+--- answer as one. The answer may be that argument, so its kind is not known. A binder
+--- the call wrote out keeps what it says, and so does one a container among the
+--- parameters holds: its elements are what the container says.
+local function loosenNumberBinders(pack: T.Pack, actuals: T.Pack, map: {[any]: any}, written: {[any]: boolean}): nil
+    local dynamic: {T.Type} = {}
+    local contained: {T.Type} = {}
+
+    local function visit(param: T.Type, actual: T.Type?): nil
+        local binder = valueBinder(param)
+        if binder == nil then
+            contained[#contained + 1] = param
+        elseif actual == T.any then
+            dynamic[#dynamic + 1] = binder
+        end
+    end
+
+    local more = actuals.tail
+    local beyond: T.Type? = more ~= nil and more.kind ~= "generic" and more.type or nil
+    for index, param in ipairs(pack.head) do
+        visit(param, actuals.head[index] or beyond)
+    end
+    local tail = pack.tail
+    if tail ~= nil and tail.kind == "homogeneous" and tail.type ~= nil then
+        for index = #pack.head + 1, #actuals.head do
+            visit(tail.type, actuals.head[index])
+        end
+        visit(tail.type, beyond)
+    end
+    if #dynamic == 0 then
+        return
+    end
+    local held = generics.bindersInPack(T.pack(contained))
+    for _, binder in ipairs(dynamic) do
+        local inferred = map[binder]
+        if inferred ~= nil and not written[binder] and not held[binder] and isA(inferred, T.number) then
+            map[binder] = T.any
+        end
+    end
+end
+
 --- What a literal argument binds when its parameter is a binder the signature holds
 --- in a slot: `cell(0)` builds a `Cell<integer>`, not a cell of the one value 0, the
 --- way construction from a literal already did. Anything else binds as written. A
@@ -2924,6 +2985,7 @@ export function install(c: state.Checker): Ops
                 end
             end
             ops.validateTypeBounds(calleeT.typeParams, calleeT.typeBounds, map, node)
+            loosenNumberBinders(paramPack, argPack, map, explicitFrozen)
             const failure = generics.typeEqualityFailure(calleeT.equalities, map, c.reductionControl)
             if failure ~= nil then
                 c.diag("NUPP2151", node, failure, nil, callDetails(node))
@@ -3149,9 +3211,6 @@ export function install(c: state.Checker): Ops
             end
             if node.cdefCall and c.ownershipKind(actualForCheck) == "pinned" then
                 actualForCheck = rawType(actualForCheck)
-                if not syntaxview.isToken(argNodes[j]) then
-                    argNodes[j].passPinnedPointer = true
-                end
             end
             local ok, why, reported
             if constInferenceFailed then

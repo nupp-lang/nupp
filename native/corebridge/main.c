@@ -1100,8 +1100,10 @@ static int aheadoftime (uint64_t operation, uint64_t site) {
  * request and the bytecode it names, fills the pages it mapped and answers the
  * request. A load checks only that `code` is not null. A store is refused,
  * answering 0, unless its word lies wholly in pages CODE_MAP answered and
- * neither CODE_PROTECT nor CODE_FREE has reached since, or in one of the
- * newest CODE_REQUESTS records this thread's CODE_TAKE answered. CODE_CALL
+ * neither CODE_PROTECT nor CODE_FREE has reached since, in one of the
+ * newest CODE_REQUESTS records this thread's CODE_TAKE answered, or in a word
+ * CODE_SHARE lets every thread store in: the one at `code`, for its 8
+ * `bytes`, until it is given 0 for them. CODE_CALL
  * answers the address stitched code reaches what its stencils name by the
  * `bytes` at `code` (native/corec/stencilcalls.h), and CODE_HANDLER that of
  * the interpreter's handler that goes into it at site `bytes`. Both answer 0

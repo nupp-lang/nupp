@@ -10,9 +10,9 @@ refuses anything that would outlive the region, with no lifetime to write.
 Memory that dies with a call needs no region, because
 [frame storage](../../design/planning/rewrite-core/placement-and-collector.md#storage-classes)
 already holds it. This spec builds the region class of
-[placement and collector](../../design/planning/rewrite-core/placement-and-collector.md#regions)
-in the [core rewrite](../planning/rewrite-core.md#phases), replaces
-`bytes.allocator` with it, and ends with a program that carries no collector.
+[storage and reclamation](../../design/planning/rewrite-core/placement-and-collector.md#regions)
+in the [core rewrite](../planning/rewrite-core.md#phases) and replaces
+`bytes.allocator` with it. Ordinary source can leave the owner implicit.
 
 ```nupp
 local region = require("region")
@@ -44,7 +44,7 @@ end
 - R5. `bytes.allocator` and the `allocator` option are deleted once R4 holds.
 - R6. A region can be captured, restored, captured as a delta and rewound past
   its own drop.
-- R7. A program built with no collected-heap fallback contains no collector.
+- R7. Ordinary targets need no annotation or manifest key to omit GC.
 - R8. Everything this spec adds to `src/` uses only what the pinned seed
   understands, as [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler)
   requires.
@@ -61,9 +61,8 @@ end
 | `level.root` | Borrows the root of `level`. The region cannot be dropped while the borrow is live |
 | `own.drop(level)` | Runs the cleanups of owned values inside it in reverse order, then frees its pages |
 
-Until [`regions-owned-values`](#tasks) lands, a region's values are on the
-collected heap and its drop only ends their use, so `create` refuses a value with a
-cleanup and takes no limit.
+The current implementation uses the previous runtime until the storage
+and destruction work lands. Keep its limits on cleanups during migration.
 
 It is the mutable, uniquely owned partner of `Frozen<T>`. A region is an
 ordinary owned value, so a field, a collection or a suspended task can hold
@@ -100,9 +99,10 @@ A function's summary already says which parameters escape. It gains where:
 a parameter stored into another parameter, returned, or kept somewhere else.
 The facts are inferred and cross modules as today's do, and need only the
 checker, so they land first. With them,
-`world.enemies:push(enemy)` is accepted when both are in one region. An
-interface method and a function type state the fact with `borrows`, because they
-have no body.
+`world.enemies:push(enemy)` is accepted when both are in one region. For an
+interface or function value use the verified bound on all implementations.
+An open call without such a bound may retain the argument. No lifetime
+annotation is required.
 
 ```text
 error: `boss` can't be stored in `hud.target`, which can outlive `game.level`
@@ -111,7 +111,7 @@ error: `boss` can't be stored in `hud.target`, which can outlive `game.level`
 help: store its id, or copy the fields you need
 ```
 
-A value that is already in a region is never moved to the collected heap to
+A value that is already in a region is never moved to independent storage to
 make a program compile. That would hide a leak, and objects never move.
 
 A borrow into a region may be live across a suspension only in a task whose
@@ -121,13 +121,13 @@ without a copy when its `T` is `Send`.
 ### Storage
 
 A region allocates by bumping through its own pages, apart from the task's
-frame storage and the collected heap. Dropping one returns its pages to a
+frame storage and independent allocations. Dropping one returns its pages to a
 cache the next region draws from, so a region made and dropped each frame does
 not reach the operating system. The cache keeps up to 64 MiB, and a drop unmaps what lies free
 past that.
 
-Objects with references go in blocks of their own, apart from raw data. The collector
-scans those blocks as roots and never reads the raw ones.
+Keep raw payloads separate. The owner records external claims and
+initialized cleanup fields. Internal references need no release work.
 
 `limit` caps the bytes of pages a region holds, owned regions included. An
 allocation past it panics, which unwinds to the task boundary and drops the
@@ -161,24 +161,21 @@ history until that history is evicted, so a rewind past the drop restores it.
 
 ### No collector
 
-A target that sets `nogc = true` in `nupp.lua` holds every function it reaches
-to `@nogc`, and its image and runtime leave the collector out. Such a program
-cannot box an `any` that escapes its function, and it loads only plugins built
-the same way.
+Every target uses inferred ownership, including code that boxes an `any`
+or loads plugins. A held region is an optional limit on lifetime and
+capacity. Neither `@nogc` nor a target switch selects a memory model.
+The final removal check belongs to the
+[ownership runtime](collector-and-barrier.md#tasks).
 
 ### Working decisions
 
 `regions-questions-answered` records the owner's answer to each before
 `Region<T>` is public. Until then the work goes on with these:
 
-- **A region may not reference the collected heap.** The collector then never
-  scans a region for collected objects, and every region can move between workers and
-  be captured alone. A program that stores a collected object in a region does not
-  compile, and the error names the field that holds it and suggests storing an id
-  or copying the fields. Refusing first can be relaxed later. Allowing first
-  could not be tightened. The adopted
-  [pointer direction](../../design/planning/rewrite-core/placement-and-collector.md#pointer-direction)
-  allows such a reference, and changes when the owner agrees.
+- **A held region is self-contained.** Its internal borrows cannot escape
+  and it cannot borrow mutable outside storage for a longer lifetime.
+  Moving a region requires all outgoing claims to travel safely with it.
+  See the [pointer rule](../../design/planning/rewrite-core/placement-and-collector.md#pointer-direction).
 - **A loop body is a region.** What one pass makes and the next cannot see is
   freed at the end of the pass, so a `main` loop that never returns keeps
   nothing from it. This is
@@ -194,7 +191,7 @@ the same way.
   ([memory regions](https://go.googlesource.com/proposal/+/HEAD/design/70257-memory-regions.md)).
 - **A storage policy per region**, as Verona's `new iso<Arena>`, `<RC>` and
   `<GC>` ([Arvidsson et al.](https://arxiv.org/pdf/2309.02983)). It is one more
-  thing to choose at every creation, and `@nogc` would depend on it.
+  policy to choose at every creation.
 - **Keeping `bytes.allocator` beside `Region<T>`.** Two public answers to one
   question, one of which covers only bytes.
 
@@ -220,13 +217,12 @@ graph TD
     regions_byte_stores["regions-byte-stores Back arrays, buffers and strings from a region (R4)"]
     regions_delete_allocator["regions-delete-allocator Delete bytes.allocator (R5)"]
   end
-  subgraph phase_regions_game["regions-game Run a game frame with no fallback"]
+  subgraph phase_regions_game["regions-game Run a game frame with inferred ownership"]
     regions_snapshots["regions-snapshots Capture, restore and rewind a region (R6)"]
-    regions_tecs_frame["regions-tecs-frame Run a real Tecs frame under @nogc"]
+    regions_tecs_frame["regions-tecs-frame Run a real Tecs frame without annotations"]
   end
-  subgraph phase_regions_program["regions-program Build a program with no collector"]
-    regions_library_annotated["regions-library-annotated Annotate the standard library"]
-    regions_nogc_target["regions-nogc-target Leave the collector out of a target (R7)"]
+  subgraph phase_regions_program["regions-program Verify ordinary targets (R7)"]
+    regions_nogc_target["regions-nogc-target Check inferred ownership without opt-in"]
   end
   spec_nogc[["spec nogc"]]
   spec_snapshot_cards[["spec snapshot-cards"]]
@@ -243,8 +239,7 @@ graph TD
   regions_byte_stores --> regions_delete_allocator
   regions_delete_allocator --> regions_snapshots
   regions_snapshots --> regions_tecs_frame
-  regions_tecs_frame --> regions_library_annotated
-  regions_library_annotated --> regions_nogc_target
+  regions_tecs_frame --> regions_nogc_target
   spec_nogc --> regions_pages
   spec_snapshot_cards --> regions_cards
   spec_snapshot_policies --> regions_snapshots
@@ -270,7 +265,7 @@ graph TD
     - Scalar, vector and reference stores into a region mark its cards while history is on, and a region with no store since the last capture reports none, by an in-process test.
 - [ ] `regions-type` Make `Region<T>` public (**PHASE**)
   - [ ] `regions-questions-answered` Answer the open questions (**MANUAL**)
-    - [Working decisions](#working-decisions) records the owner's answer to each, and [placement and collector](../../design/planning/rewrite-core/placement-and-collector.md#regions) agrees with it.
+    - [Working decisions](#working-decisions) records the owner's answer to each, and [storage and reclamation](../../design/planning/rewrite-core/placement-and-collector.md#regions) agrees with it.
   - [x] `regions-create` Add `Region<T>`, `create`, `root` and drop (R1)
     - Door: one-way: `Region<T>`, `region.create` and `root` become public.
     - In-process tests hold a level in a field across calls and drop it.
@@ -290,16 +285,14 @@ graph TD
   - [ ] `regions-delete-allocator` Delete `bytes.allocator` (R5)
     - Door: one-way: `bytes.allocator` and the `allocator` option on arrays and buffers are removed.
     - The module, the option, their fixtures and their [library inventory](../../design/standard-library/nupp-library-inventory.md#bytes-and-storage) rows are gone, and the generated reference shows a region wherever it showed an allocator.
-- [ ] `regions-game` Run a game frame with no fallback (**PHASE**)
+- [ ] `regions-game` Run a game frame with inferred ownership (**PHASE**)
   - [ ] `regions-snapshots` Capture, restore and rewind a region (R6)
     - Depends on spec: `snapshot-policies`
     - A randomized in-process test restores a chain of deltas over two regions equal to an independent full capture after each tick, and a rewind past a drop restores the dropped region.
-  - [ ] `regions-tecs-frame` Run a real Tecs frame under `@nogc`
-    - A Tecs world built by this compiler runs its frame function under `@nogc` with history on, and rewinding 300 ticks and replaying their inputs gives the same state hash at each tick.
+  - [ ] `regions-tecs-frame` Run a real Tecs frame without annotations
+    - A Tecs world built by this compiler runs its frame function with history on and no ownership annotations, and rewinding 300 ticks and replaying their inputs gives the same state hash at each tick.
     - The phase PR records the capture pause at 60 Hz against the [budget](../../design/planning/rewrite-core/placement-and-collector.md#budgets).
-- [ ] `regions-program` Build a program with no collector (**PHASE**)
-  - [ ] `regions-library-annotated` Annotate the standard library
-    - The stage-zero pin names a seed that understands `@nogc`, every function on the list `nogc-library-list` keeps carries the annotation, and the list is gone.
-  - [ ] `regions-nogc-target` Leave the collector out of a target (R7)
-    - Door: one-way: a target's `nogc` key becomes public.
-    - A target with `nogc = true` builds an executable with no collector symbol in it that runs the game fixture to the same checksum, and one with a single reachable fallback fails to build, naming the site.
+- [ ] `regions-program` Verify ordinary targets (R7) (**PHASE**)
+  - [ ] `regions-nogc-target` Check inferred ownership without opt-in
+    - A fixture using the standard library, an escaped box and a region needs no special manifest or annotations. The verified plan decides every allocation and release. A dynamic import cannot bypass verification.
+    - Exercise the same calls with a plain value and a held region. Prove that only the region requires explicit lifetime limits.

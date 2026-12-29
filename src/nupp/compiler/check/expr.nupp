@@ -438,7 +438,6 @@ export function install(c: state.Checker): nil
                 return T.any
             end
             node.materializedIR = lowered
-            node.materializationEnvelope = envelope
             -- The native core lowers the IR itself rather than its rendering, so
             -- the binding each type-object path starts from is resolved here,
             -- where its name is in scope.
@@ -1089,7 +1088,6 @@ export function install(c: state.Checker): nil
     local function inferSwitch(node: cst.SwitchExpr): Type
         local selector = F.SwitchExpr.selector(c.view, node)
         local selectorT = selector and c.infer(selector) or T.any
-        node.switchSelectorType = selectorT
         local selectorKey = selector and c.pathKey(selector) or nil
         local residue = selectorT
         local seen: {[string]: cst.Node} = {}
@@ -1122,12 +1120,6 @@ export function install(c: state.Checker): nil
                 results[#results + 1] = resultType
                 resultExpressions[#resultExpressions + 1] = syntaxview.field(c.view, arm, "expr")
                 resultExpressionTypes[#resultExpressionTypes + 1] = resultType
-                local exact = staticCaseShape(syntaxview.field(c.view, arm, "expr"))
-                    and exactScalar(syntaxview.field(c.view, arm, "expr"))
-                    or nil
-                if exact then
-                    arm.switchStaticResult = exact
-                end
                 -- An owner an arm names leaves with the switch's value, so it moves
                 -- on that arm; the join then treats the arms like a branch's. Last,
                 -- after the arm's final read of it above.
@@ -1179,7 +1171,6 @@ export function install(c: state.Checker): nil
                     if not exact then
                         c.diag("NUPP2137", value, why as string)
                     else
-                        value.switchStaticValue = exact
                         local key = scalarKey(exact)
                         if seen[key] then
                             c.diag("NUPP2138", value, "duplicate static switch case", nil, {
@@ -1207,7 +1198,6 @@ export function install(c: state.Checker): nil
                     end
                 end
             else
-                arm.switchRecordIdentitySafe = recordOnly(residue)
                 local target = c.resolveType(arm.type)
                 arm.switchType = target
                 local members = finiteMembers(residue)

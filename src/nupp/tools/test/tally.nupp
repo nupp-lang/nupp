@@ -2,6 +2,7 @@
 What a run's cases came to: the rows of its report and their counts.
 ]]
 
+const tiertwo = require("nupp.tools.test.tiertwo")
 const {type Mark} = require("nupp.tools.test.console")
 
 --- The rows gathered so far. A row of `tests`, `suites` or `shards` is what the
@@ -20,7 +21,12 @@ export type Tally = {
 
     --- What this process took off a queue, so its parent can tell work that ran
     --- from work whose worker died holding it.
-    claimed: {string}
+    claimed: {string},
+
+    --- Whether this process ran a suite itself, and what tier 2 did in those that did,
+    --- where it was asked for.
+    ran: boolean,
+    tierTwo: tiertwo.Report?
 }
 
 export function new(): Tally
@@ -36,6 +42,7 @@ export function new(): Tally
         suites = {},
         shards = {},
         claimed = {},
+        ran = false,
     }
 end
 
@@ -78,6 +85,9 @@ export function addReport(tally: Tally, report: any): nil
     end
     for _, record in ipairs(report.suites as {any}) do
         tally.suites[#tally.suites + 1] = record
+    end
+    if report.tierTwo ~= nil then
+        tally.tierTwo = tiertwo.add(tally.tierTwo, report.tierTwo as tiertwo.Report)
     end
 end
 

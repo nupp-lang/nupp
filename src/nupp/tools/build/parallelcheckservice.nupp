@@ -374,7 +374,19 @@ local function lowerCoreGroup(
         assert(keptcatalog.keepsWitnesses(record, witnesses), "reflection witnesses changed for core module " .. name)
         record.witnesses = witnesses
     end
-    local built = corepiece.compile(catalog, kinds, checked, program.instructionDetails)
+    local root = os.getenv("NUPP_COMPILER_ROOT")
+    local built = corepiece.compile(
+        catalog,
+        kinds,
+        checked,
+        program.instructionDetails,
+        root ~= nil and function(name: string): any
+            return piecestore.reuse(root, name, catalog.runtimeTarget)
+        end or nil,
+        function(name: string, piece: any, from: any): nil
+            piecestore.follow(root as string, name, piece, from, catalog.runtimeTarget)
+        end
+    )
     local pieces: {[string]: string} = {}
     for index, module in ipairs(catalog.modules) do
         if built[index] ~= nil then

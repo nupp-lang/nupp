@@ -4,6 +4,7 @@ Writes what a run came to: the JSON document, or the text a person reads.
 
 const console = require("nupp.tools.test.console")
 const json = require("nupp.tools.test.json")
+const tiertwo = require("nupp.tools.test.tiertwo")
 const timingreport = require("nupp.tools.test.timingreport")
 const {REPORT_SCHEMA_VERSION} = require("nupp.tools.test.options")
 const {type Over} = require("nupp.tools.test.budgets")
@@ -100,6 +101,7 @@ export function document(run: Finished): string
         suites = json.asArray(tally.suites),
         shards = json.asArray(tally.shards),
         prediction = predictionDocument(run.predictions),
+        tierTwo = tally.tierTwo ~= nil and tiertwo.document(tally.tierTwo as tiertwo.Report) or nil,
         claimed = #tally.claimed > 0 and json.asArray(tally.claimed) or nil,
     }) .. "\n"
 end
@@ -148,6 +150,9 @@ export function text(run: Finished): string
     out[
         #out + 1
     ] = "\n" .. console.paint(tally.failed == 0 and "1;32" or "1;31", summary(tally, run.durationMs)) .. "\n"
+    if tally.tierTwo ~= nil then
+        out[#out + 1] = tiertwo.text(tally.tierTwo as tiertwo.Report)
+    end
     if run.timingRows > 0 then
         if #tally.suites > 0 then
             out[#out + 1] = timingreport.timings(tally, run.durationMs, run.predictions, run.timingRows)

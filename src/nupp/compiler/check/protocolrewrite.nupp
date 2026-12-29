@@ -709,7 +709,9 @@ export function loop(c: state.Checker, stat: any, gradual: boolean): boolean
         walked[key] = value
     end
     local header: {any} = {step, nameNode(at, held)}
-    walked.exprs, walked.protocolLoop, walked.protocolStep = header, true, true
+    walked.exprs = header
+    walked.protocolLoop = true
+    walked.protocolStep = true
     local children: {any} = {}
     for _, child in ipairs(walked) do
         if child == source then

@@ -1712,7 +1712,6 @@ export function install(c: state.Checker): Ops
                     if whole and not (fieldType and fieldType.tag == "union" and fieldType.hasNil) then
                         expr.automaticOwnerMove = held
                     else
-                        expr.fieldTake = whole or nil
                         expr.automaticOwnerMove = {owner = held, field = field, clearField = whole}
                     end
                 end
@@ -1791,7 +1790,6 @@ export function install(c: state.Checker): Ops
                     )
                     return false
                 end
-                expr.fieldTake = true
             end
             container.movedFields[field] = true
             container.movedFieldTypes = container.movedFieldTypes or {}
@@ -1805,7 +1803,6 @@ export function install(c: state.Checker): Ops
                     taking.lentParameters = taking.lentParameters or {}
                     taking.lentParameters[#taking.lentParameters + 1] = lent.owner
                 end
-                expr.fieldTake = true
                 expr.automaticOwnerMove = {owner = lent.owner, field = field, clearField = true}
             elseif container.automaticOwner then
                 expr.automaticOwnerMove = {owner = container.automaticOwner, field = field, clearField = wholeCleanup}

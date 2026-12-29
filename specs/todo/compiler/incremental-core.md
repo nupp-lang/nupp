@@ -185,6 +185,22 @@ is freed all at once and reused by the next one, without any allocation per
 node. Peak memory is then the signatures and facts plus each worker's scratch
 high-water mark.
 
+What the checker leaves on a syntax node falls into two groups.
+`scripts/checked-fields/find.nupp` lists every read and write, and `group.py`
+sorts the fields by who reads them:
+
+- **Notes** only the checker reads, about 80 fields. They live in the scratch
+  arrays and go when the function's check ends.
+- **Facts** the lowering, the language server or another later pass reads,
+  about 160 fields. They are the function's checked form, one of its outputs,
+  and are kept until whatever asked for it has read them.
+
+Each group has one accessor module, `check/nodenotes.nupp` and `nodefacts.nupp`, which
+`rewrite.py` writes along with every access. The accessors read the node first,
+so the move to arrays changes those two files and no caller. Lowering also builds
+nodes of its own, which no parse numbered: a fact of such a node stays on it, and
+the accessors answer for both.
+
 The disk cache writes the engine's tables in their in-memory layout, one file
 per kind, sealed with a digest of itself. A process maps them read-only and
 reads an entry only when a request reaches it, so a warm check touches the
@@ -313,9 +329,8 @@ graph TD
   - [x] `incr-types` Intern types into flat arrays (R4)
     - Every type has a 32-bit ID that two types share exactly when they are the same type, across tables and runs; type equality across tables is an ID comparison; structural conformance is cached by the pair of type IDs; and the checker's suites pass.
 - [ ] `incr-declarations` Check one declaration at a time (**PHASE**)
-  - [ ] `incr-signatures` Build parse, declarations and signature queries (R2)
+  - [x] `incr-signatures` Build parse, declarations and signature queries (R2)
     - Signatures are computed from syntax and named signatures alone, every body is checked against immutable signatures, and a body that tries to shape an exported signature is a diagnostic.
-    - Not yet met by a function that belongs to an exported type through a bare `self`, in the type's block or outside it: `function inside(self)` with no result type is accepted, and so is `function Gap.outside(self, by)`. Report both as `NUPP2106`. No function in `src/` is written that way (0 of 918), and 4 are elsewhere in the repository, all under `bench/gates/`.
   - [ ] `incr-facts` Key facts apart from signatures (R1)
     - A body edit that makes a function allocate reruns only the bodies that read its `allocates` fact, and an in-process test shows a caller that read only the signature keeps its result.
   - [ ] `incr-warm-check` Check a warm check against a fresh one after random edits (R1, R2)
