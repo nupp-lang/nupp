@@ -333,6 +333,7 @@ graph TD
     - Signatures are computed from syntax and named signatures alone, every body is checked against immutable signatures, and a body that tries to shape an exported signature is a diagnostic.
   - [ ] `incr-facts` Key facts apart from signatures (R1)
     - A body edit that makes a function allocate reruns only the bodies that read its `allocates` fact, and an in-process test shows a caller that read only the signature keeps its result.
+    - Check the [identity rules](../../design/planning/rewrite-core/typed-bytecode.md#image-format) for an encoding-only change, a target change and a callee body edit that alters retention through a callback. Recompute every consumed fact, including those used for inlining and suspension, and reuse unrelated units.
   - [ ] `incr-warm-check` Check a warm check against a fresh one after random edits (R1, R2)
     - The check writes a project of a few small modules in memory, applies random edits that rename a field, change a field's type, swap a type for another module's of the same name, and add or drop an import, at one, two and three modules' distance from the reader, and after each compares the warm check's diagnostics with a fresh one's, in process.
     - With either of the two stale checks of [#808](https://github.com/nupp-lang/nupp/pull/808) put back, the check fails in at least nine of ten runs with different seeds.
@@ -346,6 +347,7 @@ graph TD
   - [x] `incr-mapped-file` Map files read-only in the runtime (R5)
     - One interface maps a file read-only with POSIX `mmap` and Windows `MapViewOfFile`, its contracts pass under `scripts/core-bridge --sanitize --test`, and the suites that cover it pass on macOS, Linux and Windows.
   - [ ] `incr-disk-cache` Write the engine's tables in their in-memory layout (R5)
+    - A private cache with a mismatched layout is a miss. The portable module reader never treats that layout as input. Rebuilding private tables leaves the canonical portable module unchanged.
     - A warm `nupp check` of one file in the self-build reads only the entries its requests reach, as `timing.queries` reports.
     - An in-process test flips bytes in each cache file and deletes each one, and every check after it gives the same diagnostics as a cold run.
 - [ ] `incr-deletions` Delete the per-module machinery (**PHASE**)

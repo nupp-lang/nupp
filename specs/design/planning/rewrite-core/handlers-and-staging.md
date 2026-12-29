@@ -84,6 +84,13 @@ Neither can change error ordering, duplicate a store or skip a required
 release. A new operation needs a verifier rule, native selection or a
 helper, direct interpretation and differential coverage.
 
+Verify a new operation on the working graph and after a portable
+round trip. Reject a missing implementation, unknown required feature
+or missing cleanup edge before running either executor. Serialized
+tags stay independent of private dispatch indices. See the
+[design lineage](typed-bytecode.md#design-lineage) for the choices
+behind this boundary.
+
 ### Source layout and extension
 
 Keep graph construction and verification target independent. Put target

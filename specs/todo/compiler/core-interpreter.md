@@ -8,8 +8,10 @@ The compiler serializes the checked graph for reuse on any target. An
 optional interpreter can execute that graph without translating it.
 
 ```text
-block 1(%count: i64)
-    branch %again -> block 1(%next), block 2(%count)
+entry(%a: i64, %b: i64)
+    jump swapped(%b, %a)
+swapped(%x: i64, %y: i64)
+    return %x, %y
 ```
 
 ## Requirements
@@ -25,6 +27,10 @@ block 1(%count: i64)
 - R8. Native-only programs have no dependency on interpreter dispatch.
 - R9. Isolate legacy decoding until the seed and image obligations end.
 - R10. Preserve the [bootstrap rules](../../../AGENTS.md#the-stage-zero-compiler).
+- R11. Decode bounded function sections in one forward read. Bound
+  verification separately for each function and the entire admitted unit.
+- R12. Separate wire compatibility from semantic, continuation and target
+  compatibility. Preserve deterministic encodings across supported hosts.
 
 ## Design
 
@@ -36,6 +42,28 @@ parameters, exceptional edges and effects in the operation schema.
 Represent result destinations and suspension explicitly. Record source
 maps by stable function and local operation IDs. Validate a round trip
 without generating an executable or starting a VM.
+
+### Encoding and admission
+
+Keep the operation registry independent of private table layouts. Give
+each operation a stable tag, operand and result rules, effects and
+feature requirements. Publish the directory, counts, field widths,
+canonical ordering, required features and supported version matrix with
+the first writer. See [the wire contract][wire] for compatibility and
+[the example][example] for a small test registry.
+
+Use one bounded forward decoder for each supported portable schema.
+Resolve references in the decoded tables. Verify control flow and
+dominance, then solve flow facts with a worklist. Revisit successors
+when inputs change. Join possible escapes conservatively and require
+initialization and ownership on every edge that uses them. Check
+recursive summaries together before admitting a group. Charge work
+against local and aggregate budgets even when an input is well formed.
+A verified cache entry depends on the verifier revision and all facts
+it used. No file can mark itself trusted.
+
+[wire]: ../../design/planning/rewrite-core/typed-bytecode.md#image-format
+[example]: ../../design/compiler/portable-ir-examples.md#binary-encoding
 
 ### Frames and dispatch
 
@@ -82,9 +110,12 @@ neither can still call trusted prebuilt native modules.
 
 ### Measurement
 
-Measure interpretation, graph size, verification, load time, native startup
-and plugin latency separately. Checked tasks below describe the current
-VM. Open tasks replace that route and its implementation-specific tests.
+Measure in-memory size, encoded bytes, decode time, graph verification,
+interpretation, native startup and first plugin call separately. Report
+edges visited, worklist updates and peak temporary bytes as functions
+grow. Expect near-linear behavior on ordinary compiler and server
+functions. Record pathological joins and loops separately. Checked tasks
+describe the current VM.
 
 <!-- task-graph -->
 ```mermaid
@@ -96,7 +127,9 @@ graph TD
   end
   subgraph phase_interp_lowering["interp-lowering Build the portable typed graph"]
     interp_lower_core["interp-lower-core Lower checked declarations directly to IR (R2)"]
-    interp_ir_verify["interp-ir-verify Verify portable graphs (R4, R5)"]
+    interp_wire["interp-wire Define a portable registry and decoder (R2, R11, R12)"]
+    interp_wire_versions["interp-wire-versions Hold readers and writers to the version policy (R9, R10, R12)"]
+    interp_ir_verify["interp-ir-verify Verify portable graphs (R4, R5, R11)"]
     interp_lower_placement["interp-lower-placement Record placement in the allocation opcodes (R4)"]
     interp_lower_generics["interp-lower-generics Lower generic instantiations once per build"]
     interp_verifier["interp-verifier Verify images by one linear pass (R5)"]
@@ -130,7 +163,9 @@ graph TD
   interp_generator --> interp_binding_times
   interp_binding_times --> interp_format
   interp_format --> interp_lower_core
-  interp_lower_core --> interp_ir_verify
+  interp_lower_core --> interp_wire
+  interp_wire --> interp_wire_versions
+  interp_wire_versions --> interp_ir_verify
   interp_ir_verify --> interp_lower_placement
   interp_lower_placement --> interp_lower_generics
   interp_lower_generics --> interp_verifier
@@ -166,8 +201,17 @@ graph TD
 - [ ] `interp-lowering` Build the portable typed graph (**PHASE**)
   - [ ] `interp-lower-core` Lower checked declarations directly to IR (R2)
     - Round trip typed blocks, loops with simultaneous argument swaps, imported calls, generics and initialized result prefixes. Verify deterministic encodings across worker counts.
-  - [ ] `interp-ir-verify` Verify portable graphs (R4, R5)
+  - [ ] `interp-wire` Define a portable registry and decoder (R2, R11, R12)
+    - Door: one-way: portable modules expose stable operation tags, section framing, version rules and required features to external readers.
+    - Document the production registry and freeze golden sections for it. Independently exercise the [example registry](../../design/compiler/portable-ir-examples.md#binary-encoding) through the same decoding rules. Re-encode all 108 bytes exactly. Evaluate the loaded subtraction on 1 and 3 and obtain 4294967294.
+    - Reject each [bad section](../../design/compiler/portable-ir-examples.md#rejected-bytes), every truncated prefix, a wrapped range and overlapping sections before publication. Verify the failing byte offset or operation. Test a forward-only reader with split input buffers.
+  - [ ] `interp-wire-versions` Hold readers and writers to the version policy (R9, R10, R12)
+    - Read a supported older version and a newer minor with optional metadata. Reject unknown required sections, unsupported majors, unknown operation tags and missing ownership semantics. Verify the pinned seed still loads through its own reader.
+    - Encode the same module with different worker counts, private IDs and target layouts. Require identical bytes for identical semantic inputs. A debug-only re-encoding preserves semantic revision and resume compatibility.
+  - [ ] `interp-ir-verify` Verify portable graphs (R4, R5, R11)
     - Refuse malformed ranges, non-dominating operands, stale imports, wrong edge types, unsupported versions, illegal ownership transfers and forged continuations. Both consumers use the same verdict.
+    - Verify independent functions, recursive imports, loops carrying a moved value, conditional initialization and cancellation. Test a corrupt proof summary and a recursive group with one bad member. No initializer runs on rejection.
+    - Count reads, allocations and worklist visits on scaled straight-line graphs, nested loops and dense joins. Test each limit at and beyond its bound, including many individually valid functions over the aggregate budget. Distinguish budget exhaustion from malformed input.
   - [x] `interp-lower-placement` Record placement in the allocation opcodes (R4)
     - Each allocation site's opcode names its storage class, an in-process test checks one site per class against the proof that admitted it, except the region class, whose sites arrive with [`Region<T>`](../runtime/regions.md#tasks), and the verifier refuses a store of a `ref.frame`, `ref.region` or `ref.owned` slot into a collected object.
     - A frame object a loop builds follows [allocation in a loop](nogc.md#allocation-in-a-loop): in-process tests run a loop of 10,000,000 iterations that builds one an iteration, and check the reason given for one that outlives its iteration.
@@ -196,6 +240,7 @@ graph TD
   - [ ] `interp-conformance-run` Move the conformance cases to IR (R6)
     - Replace VM opcode counts and source presence checks with graph assertions, verifier negatives and behavioral cases. Keep legacy decoder fixtures. Retire JIT-specific expectations with their implementation.
     - Run generated and hand-written programs directly on decoded graphs. Retain expected results independent of either executor.
+    - Cover checked and wrapping operations, shifts at width boundaries, float conversions, signed zero, NaN storage, evaluation order, iteration, weak observations and cleanup. Replay refuses unsupported nondeterminism. Test both direct and callback effects.
   - [x] `interp-random-programs` Check the interpreter on generated programs (R6)
     - The check generates programs with records that own and log their `close` in blocks, loops, early returns, `break`, moves and a call's second or later result, `uint64` values and literals above the largest `int64`, and native units with 8 to 64 bit signed and unsigned fields written from more than one width, and runs each on the new interpreter against results it derives independently: each exit closes the remaining owners once in reverse order, and unsigned order, division and text match integer fixtures.
     - It also generates functions that call each other by name, through a variable and through a cast that names the wrong signature, call themselves, C and an interface's method, take and answer records, lists, strings and `any` values, yield, raise and catch, and the same programs run on stitched code with `NUPP_CORE_JIT=1`.

@@ -321,7 +321,15 @@ A constructor another module declares has no summary there yet.
 Use the existing effect paths, typed result operands and frame layout
 tables. Extend them to name the owner, drop point and exception behavior.
 A live borrowed slot requires a live backing owner through its last use.
-One typed plan drives the interpreter and native compiler.
+One typed plan drives the interpreter and native compiler. Elaborate
+drops per initialized field after moves. At a join, prove the same
+outstanding obligation on every incoming edge or guard its cleanup
+with verified initialization state. Transfer claims along selected
+edges in parallel. Preserve required observation order on all exits.
+See [ownership verification][example] for a complete path check.
+
+[example]: ../../design/compiler/portable-ir-examples.md#ownership-verification
+
 Reject an invalid plan before running a loaded unit. For cross-owner
 cycles follow the
 [cycle contract](../../design/planning/rewrite-core/placement-and-collector.md#cycles).
@@ -431,8 +439,10 @@ graph TD
     - Reload refuses an edit that breaks an ownership fact a running caller's code relied on, such as a fresh result, and accepts every other change to those facts.
   - [ ] `ownership-drops` Balance every control-flow edge
     - Verify moves, independent claims, replacement, self-assignment and initialized prefixes on early return, caught error, cancellation and unwind. A proven internal edge emits no retain, release, owner link or graph operation.
+    - Run the [cache example](../../design/compiler/portable-ir-examples.md#ownership-verification) over rejection, uncached return, insertion and eviction. Check each invalid edit at its first failing edge. A move of an existing claim needs no counter update. An independent holder survives release by the caller.
+    - Check a partially initialized caller result at a join, a loop exit and a suspend point. Drop only the initialized paths on panic or cancellation. Reject an unguarded read or repeated cleanup.
   - [ ] `ownership-image` Version the plan and verify loaded code
     - Door: one-way: serialized lifetime facts and destruction actions change the image interface.
     - Reject forged borrows, moves followed by reads, missing cleanup, stale call summaries and double drops. Run the pinned seed and round trip the new format. Keep the old decoder while any supported image needs it.
-    - A function's claims are the last entry of its typed pool, which an older runtime refuses. Until the lowering writes them, `load` admits a function without claims, but no typed call from it to one with them.
-    - Refuse images without claims before anything runs with the collector off: such a function frees nothing and may keep a value it only borrowed.
+    - Record claim and release operations only in portable typed IR. Verify the existing runtime count on independent sharing and its absence on proved internal edges. Add no claim operations or pool entries to the legacy format.
+    - Admit a verified claim-free function. Reject an omitted required transfer or drop before execution. A missing plan cannot imply that the function borrows everything.

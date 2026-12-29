@@ -119,6 +119,14 @@ as in inlining. A body edit can change ownership or suspension without
 changing the source signature. Invalidate every dependent proof and
 resume schema that consumed a changed fact.
 
+See [IR identities](typed-bytecode.md#image-format) for the distinct
+keys. A wire format change invalidates the encoding and its validation
+receipt. A change in target layout invalidates the native unit. Neither
+alone changes the source declaration or saved continuation. A semantic
+edit that preserves live field types still changes the function revision.
+Treat the compiler's mapped private tables as disposable caches. Only
+the portable encoder defines the interchange format.
+
 Key native code independently by the graph, target, ABI, CPU features,
 profile and backend revision. Rebuild invalidated functions, update
 relocations and relink the affected image. Measure the entire edit to a
