@@ -214,10 +214,12 @@ reclaim cycles.
 Some programs that were legal become compile errors. That is accepted, and
 how often it happens in Nupp's own compiler and language server is measured.
 A count by type alone found 357 stores that could close a cycle among the
-compiler's 26,714, and 25 among 3,108 in Tecs. It bounds the stores the
-checker must decide, not the ones it rejects. Another 5,919 of the compiler's
-stores go through `any`, and how many of those would raise is unknown until
-the check runs in a test build.
+compiler's 26,714, and 25 among 3,108 in Tecs. The first version of the check
+refuses 288 stores under `src/`. The compiler's types account for 157 and its
+syntax tree for 110, so an owner for each parse and one for each revision
+decide most of them. None are in the language server's own files. Another
+6,736 stores have a type the check can't see through, and how many of those
+would raise is unknown until the check runs in a test build.
 
 Joining groups when the program runs, each time a store could close a cycle,
 was rejected. A bounded cache would keep every entry it evicts for as long as
