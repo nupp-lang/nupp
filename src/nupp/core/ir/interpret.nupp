@@ -601,8 +601,6 @@ end
 function CONTROL.poll(t, f, _)
     if t.cancelled then
         fail(t, languageError(t, f, errors.CANCELLED), false)
-    elseif t.budget == 0 then
-        fail(t, languageError(t, f, errors.BUDGET), false)
     elseif t.pausing then
         t.status, t.gives = "paused", {}
     else
@@ -693,6 +691,8 @@ export function run(t: tasks.Task): string
             endNext(t)
         elseif t.status ~= "ready" then
             return t.status
+        elseif t.budget == 0 then
+            t.status, t.gives = "exhausted", {}
         else
             local f = t.frames[#t.frames]
             local at = f.at

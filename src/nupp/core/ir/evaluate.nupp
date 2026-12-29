@@ -594,10 +594,6 @@ HANDLERS["index.check"] = function(_, f, at)
     return nil
 end
 
-HANDLERS["mark.history"] = function(_, _, _)
-    return nil
-end
-
 -- Claims.
 
 function HANDLERS.claim(_, f, at)

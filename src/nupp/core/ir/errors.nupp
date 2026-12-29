@@ -9,7 +9,6 @@ export const NIL_VALUE = "nil value"
 export const WRONG_TYPE = "wrong type"
 export const NO_INTEGER = "no integer"
 export const STACK_OVERFLOW = "stack overflow"
-export const BUDGET = "budget"
 export const CANCELLED = "cancelled"
 export const NOT_CALLABLE = "not callable"
 
@@ -24,7 +23,6 @@ export const TEXTS: {
     ["wrong type"] = "value has another type",
     ["no integer"] = "number has no integer representation",
     ["stack overflow"] = "stack overflow",
-    ["budget"] = "instruction budget exhausted",
     ["cancelled"] = "task was cancelled",
     ["not callable"] = "attempt to call a value that isn't a function"
 }

@@ -66,13 +66,15 @@ export record Task
     program: Program
     frames: {Frame}
 
-    --- `ready`, `yielded`, `waiting`, `paused`, `done`, `failed` or `dropped`.
+    --- `ready`, `yielded`, `waiting`, `paused`, `done`, `failed`, `dropped`, or
+    --- `exhausted` where its budget is.
     status: string
 
     --- What it gave: its results, what it yields or waits for, or its error.
     gives: {any}
 
-    --- The operations it can still begin, or less than 0 for no limit.
+    --- The operations it can still begin, or less than 0 for no limit. It stops at the
+    --- same operation every time, which a program run while compiling needs.
     budget: integer
 
     cancelled: boolean
