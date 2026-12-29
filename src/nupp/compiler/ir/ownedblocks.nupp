@@ -1,0 +1,290 @@
+--[[
+Writes the blocks of a typed IR function (nupp.core.ir.graph) and keeps track of the
+claims each one has, so that every way out of a block passes on or ends each of them.
+
+A block is written once every edge that names it can have been, so `reserve` gives it a
+number and `write` writes the reserved ones in turn. What an operation leaves its block
+with when it fails, or when the task is dropped while it waits, is all the block owns at
+that place. The blocks that end those claims depend only on their types, so the
+operations of a function share them.
+]]
+
+const {type Defined, type Edge, type Graph, type Immediates, type Signature, type Types} = require("nupp.core.ir.graph")
+const graphs = require("nupp.core.ir.graph")
+
+const PLAIN = graphs.PLAIN
+const REF = graphs.REF
+const OWN = graphs.OWN
+
+--- The block being written: the claims it has, in the order it got them, and the error
+--- that is on its way, or 0.
+export record Open
+    owed: {integer}
+    pending: integer
+end
+
+--- What a function does that its callers have to know.
+export record Doing
+    fails: boolean
+    suspends: boolean
+    frees: boolean
+end
+
+export record Writer
+    g: Graph
+    types: Types
+    doing: Doing
+    bodies: {function(): nil}
+    cleanups: {[string]: integer}
+    points: integer
+    errorType: integer
+end
+
+--- Where an operation goes when it fails, and when the task is dropped as it waits.
+--- Each answers the edge for a block that has just the claims `open` still has.
+export type Ways = {
+    fails: (function(Open): Edge)?,
+    drops: (function(Open): Edge)?
+}
+
+export function writer(g: Graph, types: Types): Writer
+    return Writer(
+        g = g,
+        types = types,
+        doing = Doing(fails = false, suspends = false, frees = false),
+        bodies = {},
+        cleanups = {},
+        points = 0,
+        errorType = graphs.typeOf(types, "error")
+    )
+end
+
+--- What a value to define is. One of a plain type has no owner, whatever `mode` says.
+export function defined(w: Writer, number: integer, mode: integer, origin: integer?): Defined
+    if graphs.plain(w.types, number) then
+        return {type = number, mode = PLAIN, origin = 0, loaned = false}
+    end
+
+    return {type = number, mode = mode, origin = mode == REF and origin or 0, loaned = false}
+end
+
+--- The number of a block that `body` will write, which starts with `open`.
+export function reserve(w: Writer, body: function(): nil): integer
+    w.bodies[#w.bodies + 1] = body
+
+    return #w.bodies
+end
+
+--- Writes every reserved block, and those they reserve.
+export function write(w: Writer): nil
+    local at: integer = 1
+    while at <= #w.bodies do
+        w.bodies[at]()
+        if #w.g.firsts ~= at then
+            error(("%s: block %d wrote %d blocks"):format(w.g.name, at, #w.g.firsts), 0)
+        end
+        at += 1
+    end
+end
+
+--- Starts the next block with `parameters`.
+export function open(w: Writer, parameters: {Defined}): (Open, {integer})
+    local _, values = graphs.block(w.g, parameters)
+    local owed: {integer} = {}
+    for _, value in ipairs(values) do
+        if w.g.modes[value] == OWN then
+            owed[#owed + 1] = value
+        end
+    end
+
+    return Open(owed = owed, pending = 0), values
+end
+
+--- Whether the block has the claim `value` is.
+export function owes(s: Open, value: integer): boolean
+    for _, each in ipairs(s.owed) do
+        if each == value then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- Takes `value` from what the block has, where it is a claim.
+export function gone(s: Open, value: integer): nil
+    for index, each in ipairs(s.owed) do
+        if each == value then
+            table.remove(s.owed, index)
+            return
+        end
+    end
+end
+
+--- Adds an operation that takes `operands`, of which `taken` are the claims it ends. It
+--- answers its number and results.
+export function operate(
+    w: Writer,
+    s: Open,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    taken: {integer},
+    gives: {Defined},
+    immediates: Immediates?,
+    ways: Ways?,
+    position: integer?
+): (integer, {integer})
+    local edges: {Edge} = {}
+    -- These leave what they take with the block when they fail.
+    local keeps = name == "any.to" or name == "unwrap"
+    if keeps and ways ~= nil and (ways as Ways).fails ~= nil then
+        edges[1] = ((ways as Ways).fails as function(Open): Edge)(s)
+    end
+    for _, value in ipairs(taken) do
+        gone(s, value)
+    end
+    if ways ~= nil then
+        if not keeps and (ways as Ways).fails ~= nil then
+            edges[1] = ((ways as Ways).fails as function(Open): Edge)(s)
+        end
+        if (ways as Ways).drops ~= nil then
+            edges[#edges + 1] = ((ways as Ways).drops as function(Open): Edge)(s)
+        end
+    end
+    local at, results = graphs.emit(w.g, name, argument, operands, gives, immediates, edges, position)
+    for _, value in ipairs(results) do
+        if w.g.modes[value] == OWN then
+            s.owed[#s.owed + 1] = value
+        end
+    end
+
+    return at, results
+end
+
+--- An operation that can't leave its block, and its one result.
+export function one(
+    w: Writer,
+    s: Open,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    taken: {integer},
+    gives: Defined,
+    immediates: Immediates?
+): integer
+    local _, results = operate(w, s, name, argument, operands, taken, {gives}, immediates)
+
+    return results[1]
+end
+
+--- Ends the claim `value`.
+export function release(w: Writer, s: Open, value: integer): nil
+    operate(w, s, "release", w.g.types[value], {value}, {value}, {})
+end
+
+--- Ends every claim the block has but the ones `kept`, the last one first.
+export function releaseAll(w: Writer, s: Open, kept: {[integer]: boolean}): nil
+    for index = #s.owed, 1, -1 do
+        if not kept[s.owed[index]] then
+            release(w, s, s.owed[index])
+        end
+    end
+end
+
+--- One more claim on what `value` is or borrows from.
+export function claim(w: Writer, s: Open, value: integer): integer
+    return one(w, s, "claim", w.g.types[value], {value}, {}, defined(w, w.g.types[value], OWN))
+end
+
+-- The block that ends claims of the types `s` has and then the function: by raising the
+-- error it is given, after `pending`'s where there is one, or as dropped. `lost` says
+-- the error is noted, since the task is being dropped.
+local function cleanup(w: Writer, s: Open, failed: boolean, lost: boolean): Edge
+    local types: {integer} = {}
+    local pending: integer = 0
+    for index, value in ipairs(s.owed) do
+        types[index] = w.g.types[value]
+        if value == s.pending then
+            pending = index
+        end
+    end
+    local key = (failed and (lost and "lost " or "failed ") or "dropped ") .. pending .. ":" .. table.concat(types, ",")
+    local target = w.cleanups[key]
+    if target == nil then
+        target = reserve(w, function(): nil
+            local parameters: {Defined} = {}
+            if failed then
+                parameters[1] = defined(w, w.errorType, OWN)
+            end
+            for _, number in ipairs(types) do
+                parameters[#parameters + 1] = defined(w, number, OWN)
+            end
+            local held, values = open(w, parameters)
+            local raised: integer = 0
+            if failed and lost then
+                operate(w, held, "error.lost", 0, {values[1]}, {values[1]}, {})
+            elseif failed and pending > 0 then
+                local first = values[pending + 1]
+                raised = one(
+                    w,
+                    held,
+                    "error.add",
+                    0,
+                    {first, values[1]},
+                    {first, values[1]},
+                    defined(w, w.errorType, OWN)
+                )
+            elseif failed then
+                raised = values[1]
+            end
+            releaseAll(w, held, {[raised] = true})
+            if raised > 0 then
+                operate(w, held, "raise", 0, {raised}, {raised}, {})
+            else
+                operate(w, held, "dropped", 0, {}, {}, {})
+            end
+        end)
+        w.cleanups[key] = target as integer
+    end
+    local passes: {integer} = {}
+    for index, value in ipairs(s.owed) do
+        passes[index] = value
+    end
+
+    return {to = target as integer, passes = passes}
+end
+
+--- The edge for a failure nothing here catches: it ends the claims and raises.
+export function failing(w: Writer, s: Open): Edge
+    w.doing.fails = true
+
+    return cleanup(w, s, true, false)
+end
+
+--- The edge for a failure in a task that is being dropped.
+export function losing(w: Writer, s: Open): Edge
+    return cleanup(w, s, true, true)
+end
+
+--- The edge for a task dropped as it waits: it ends the claims.
+export function dropping(w: Writer, s: Open): Edge
+    return cleanup(w, s, false, false)
+end
+
+--- The number of the next suspension point.
+export function point(w: Writer): integer
+    w.points += 1
+    w.doing.suspends, w.doing.frees = true, true
+
+    return w.points
+end
+
+--- What a call of a function with `signature` can do besides return.
+export function waysOf(w: Writer, signature: Signature, ways: Ways): Ways
+    if signature.frees then
+        w.doing.frees = true
+    end
+
+    return {fails = signature.fails and ways.fails or nil, drops = signature.suspends and ways.drops or nil}
+end

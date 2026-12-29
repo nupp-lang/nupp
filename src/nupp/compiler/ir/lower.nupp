@@ -1,0 +1,1619 @@
+--[[
+Lowers the functions of a checked program to the portable typed IR (nupp.core.ir.graph),
+with a claim, a move or a release for every value that has an owner, on every way out.
+
+It reads each function's graph and the exact type of each value of it
+(nupp.compiler.vm.exacttypes). A block of that graph is a block here, and its number is
+given as an edge first names it.
+
+# Ownership
+
+A block has a claim on each value it holds, and gets one for each of its parameters. The
+function's own parameters are its caller's: they are borrows, which every block that reads
+one is passed. A value goes to what takes it at its last read, and is claimed for one
+before that. What is left of a value after its last read is released there.
+
+# Errors that land
+
+A function that has owners of its own to clean up asks after each call whether an error
+landed there, and then cleans up and raises it again. Here the call's failure edge goes
+straight to that cleanup with the error, and the question isn't asked. When a task is
+dropped as it waits in such a call, the same cleanup runs without an error. So those
+blocks are written once for each (`mode`). An error in the cleanup is added to the first,
+or is lost when there is none.
+]]
+
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+const facts = require("nupp.compiler.ir.facts")
+const {type Kinds, type Known, type Source} = require("nupp.compiler.ir.facts")
+const ownedblocks = require("nupp.compiler.ir.ownedblocks")
+const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
+const graphs = require("nupp.core.ir.graph")
+const {type Defined, type Edge, type Graph, type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
+
+const PLAIN = graphs.PLAIN
+const REF = graphs.REF
+const OWN = graphs.OWN
+
+-- The operand of a GetUpval that is the running closure itself.
+const OWN_CLOSURE = 65535
+
+const LANDED: integer = corelibrary.id("LANDED")
+const RERAISE: integer = corelibrary.id("RERAISE")
+
+-- The operation each typed instruction on numbers is, its type, and whether it can
+-- fail.
+const NUMERIC: {[string]: {
+    name: string,
+    on: string,
+    fails: boolean
+}} = {
+    ["ADD.I64"] = {name = "add.checked", on = "i64", fails = true},
+    ["SUB.I64"] = {name = "sub.checked", on = "i64", fails = true},
+    ["MUL.I64"] = {name = "mul.checked", on = "i64", fails = true},
+    ["WADD.I64"] = {name = "add.wrapping", on = "i64", fails = false},
+    ["WSUB.I64"] = {name = "sub.wrapping", on = "i64", fails = false},
+    ["WMUL.I64"] = {name = "mul.wrapping", on = "i64", fails = false},
+    ["MOD.I64"] = {name = "mod.floor", on = "i64", fails = true},
+    ["IDIV.I64"] = {name = "div.floor", on = "i64", fails = true},
+    ["NEG.I64"] = {name = "neg.checked", on = "i64", fails = true},
+    ["BAND.I64"] = {name = "and", on = "i64", fails = false},
+    ["BOR.I64"] = {name = "or", on = "i64", fails = false},
+    ["BXOR.I64"] = {name = "xor", on = "i64", fails = false},
+    ["BNOT.I64"] = {name = "not", on = "i64", fails = false},
+    ["SHL.I64"] = {name = "shift.left", on = "i64", fails = false},
+    ["SHR.I64"] = {name = "shift.right", on = "i64", fails = false},
+    ["SAR.I64"] = {name = "shift.arithmetic", on = "i64", fails = false},
+    ["ADD.F64"] = {name = "add.float", on = "f64", fails = false},
+    ["SUB.F64"] = {name = "sub.float", on = "f64", fails = false},
+    ["MUL.F64"] = {name = "mul.float", on = "f64", fails = false},
+    ["DIV.F64"] = {name = "div.float", on = "f64", fails = false},
+    ["NEG.F64"] = {name = "neg.float", on = "f64", fails = false}
+}
+
+const COMPARES: {[string]: {
+    order: string,
+    on: string
+}} = {
+    ["LT.I64"] = {order = "lt", on = "i64"},
+    ["LE.I64"] = {order = "le", on = "i64"},
+    ["EQ.I64"] = {order = "eq", on = "i64"},
+    ["LT.F64"] = {order = "lt", on = "f64"},
+    ["LE.F64"] = {order = "le", on = "f64"},
+    ["EQ.F64"] = {order = "eq", on = "f64"}
+}
+
+-- The operators on dynamic values, by the operation or library call that is one.
+const DYNAMIC: {
+    [string]: string
+} = {Add = "add", Sub = "sub", Mul = "mul", Mod = "mod", Lt = "lt", Le = "le", Eq = "eq"}
+
+const DYNAMIC_CALLS: {
+    [string]: string
+} = {
+    CONCAT2 = "concat",
+    DIVIDE = "div",
+    FLOOR_DIVIDE = "idiv",
+    POW = "pow",
+    BAND = "band",
+    BOR = "bor",
+    BXOR = "bxor",
+    SHL = "shl",
+    SHR = "shr"
+}
+
+const DYNAMIC_UNARY: {[string]: string} = {UNM = "unm", BNOT = "bnot"}
+
+-- One function being lowered.
+local record Scope
+    k: Kinds
+    w: Writer
+    its: Known
+    known: {[integer]: Known}
+    contracts: {any}
+
+    -- By block of the graph read: the function's parameters it or a later one reads,
+    -- and where it last reads each value.
+    live: {{integer}}
+    last: {{[integer]: integer}}
+
+    -- The number of the block written for a block and a mode.
+    blocks: {[string]: integer}
+
+    -- The operation that makes each value: its block and place.
+    made: {[integer]: {
+        block: integer,
+        at: integer
+    }}
+end
+
+-- A run of a block that is being written.
+local record Place
+    of: Scope
+    id: integer
+    mode: string
+    s: Open
+
+    -- What stands for each value of the graph read.
+    at: {[integer]: integer}
+
+    -- The operation being lowered. The terminator is past the last.
+    now: integer
+
+    -- The packs being put together, by the table that is one.
+    building: {[integer]: {integer}}
+
+    -- The results of asking whether an error landed.
+    asked: {[integer]: boolean}
+    stopped: boolean
+end
+
+local function refuse(p: Place, why: string): never
+    error(("lowering %s: block %d, operation %d: %s"):format(p.of.its.name, p.id, p.now, why), 0)
+end
+
+local function sourceOf(p: Place): any
+    return p.of.its.source.graph
+end
+
+local function typeOf(p: Place, value: integer): integer
+    return facts.typeOf(p.of.k, p.of.its, value)
+end
+
+local function typed(p: Place, value: integer): integer
+    return p.of.w.g.types[value]
+end
+
+-- The claim that keeps what `value` is alive, or the origin of a borrow.
+local function originOf(p: Place, value: integer): integer
+    local g = p.of.w.g
+
+    return g.modes[value] == OWN and value or g.modes[value] == REF and g.origins[value] or 0
+end
+
+local function defined(p: Place, number: integer, mode: integer, origin: integer?): Defined
+    return ownedblocks.defined(p.of.w, number, mode, origin)
+end
+
+-- The constant value `value` is, or nil.
+local function constantOf(sc: Scope, value: integer): any
+    local made = sc.made[value]
+    if made == nil then
+        return nil
+    end
+    local block = sc.its.source.graph.blocks[(made as any).block]
+    if block.op[(made as any).at] ~= "K" then
+        return nil
+    end
+
+    return sc.its.source.graph.constants[block.args[(made as any).at][1] + 1]
+end
+
+-- The word whose bytes, lowest first, are `bytes`.
+local function wordOf(bytes: string): integer
+    local word: integer = 0
+    for index = 8, 1, -1 do
+        word = word << 8 | bytes:byte(index)
+    end
+
+    return word
+end
+
+-- The number binary64 `bits` stand for.
+local function floatOf(bits: integer): number
+    local exponent = bits >> 52 & 0x7ff
+    local mantissa = bits & 0xfffffffffffff
+    local sign = bits >> 63 & 1 == 1 and -1.0 or 1.0
+    if exponent == 0x7ff then
+        return mantissa == 0 and sign / 0.0 or 0.0 / 0.0
+    elseif exponent == 0 then
+        return sign * mantissa * 2.0 ^ -1074
+    end
+
+    return sign * (1.0 + mantissa / 4503599627370496.0) * 2.0 ^ (exponent - 1023)
+end
+
+-- The integer `value` is a constant of, or nil.
+local function integerOf(sc: Scope, value: integer): integer?
+    local constant = constantOf(sc, value)
+    if constant == nil or constant.kind ~= "int64" then
+        return nil
+    end
+
+    return wordOf(constant.value)
+end
+
+local waysAt: function(Place): Ways
+
+-- An operation of `p`, which ends the claims `taken` and leaves by `ways`.
+local function operate(
+    p: Place,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    taken: {integer},
+    gives: {Defined},
+    immediates: any?,
+    ways: Ways?
+): {integer}
+    local position = sourceOf(p).blocks[p.id].pos[p.now] or 0
+    local _, results = ownedblocks.operate(
+        p.of.w,
+        p.s,
+        name,
+        argument,
+        operands,
+        taken,
+        gives,
+        immediates,
+        ways,
+        position
+    )
+
+    return results
+end
+
+local function one(
+    p: Place,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    taken: {integer},
+    gives: Defined,
+    immediates: any?,
+    ways: Ways?
+): integer
+    return operate(p, name, argument, operands, taken, {gives}, immediates, ways)[1]
+end
+
+local function onlyFails(p: Place): Ways
+    return {fails = waysAt(p).fails, drops = nil}
+end
+
+local function integerConstant(p: Place, held: integer): integer
+    return one(p, "const", p.of.k.i64, {}, {}, defined(p, p.of.k.i64, PLAIN), {constant = held})
+end
+
+local function boolean(p: Place, held: boolean): integer
+    return one(p, "const", p.of.k.bool, {}, {}, defined(p, p.of.k.bool, PLAIN), {constant = held})
+end
+
+local function none(p: Place, number: integer): integer
+    return one(p, "const.nil", number, {}, {}, defined(p, number, OWN))
+end
+
+-- `value` as one of type `want`: a claim where it is `owned`, or else something to
+-- read. `taking` says the claim `value` is can go into it.
+local function convert(p: Place, value: integer, want: integer, owned: boolean, taking: boolean): integer
+    local w, k = p.of.w, p.of.k
+    local have, mode = typed(p, value), w.g.modes[value]
+
+    -- What an operation that takes a claim is given.
+    local function given(): integer
+        if mode == PLAIN or mode == OWN and taking then
+            return value
+        end
+
+        return ownedblocks.claim(w, p.s, value)
+    end
+
+    if have == want then
+        return owned and given() or value
+    end
+    local to, from = k.all.rows[want], k.all.rows[have]
+    local origin = originOf(p, value)
+    if want == k.any then
+        if owned then
+            local source = given()
+
+            return one(p, "any.of", have, {source}, {source}, defined(p, want, OWN), {owner = "shared"})
+        end
+
+        return one(p, "any.view", have, {value}, {}, defined(p, want, REF, origin))
+    elseif to.kind == "optional" and have == k.none then
+        return none(p, want)
+    elseif to.kind == "optional" and to.of[1] == have then
+        local source = given()
+
+        return one(p, "some", have, {source}, {source}, defined(p, want, OWN))
+    elseif have == k.any then
+        if owned and not graphs.plain(k.all, want) then
+            local source = given()
+
+            return one(p, "any.to", want, {source}, {source}, defined(p, want, OWN), nil, onlyFails(p))
+        end
+
+        return one(p, "any.ref", want, {value}, {}, defined(p, want, REF, origin), nil, onlyFails(p))
+    elseif from.kind == "optional" and from.of[1] == want then
+        if owned and not graphs.plain(k.all, want) then
+            local source = given()
+
+            return one(p, "unwrap", want, {source}, {source}, defined(p, want, OWN), nil, onlyFails(p))
+        end
+
+        return one(p, "unwrap.ref", want, {value}, {}, defined(p, want, REF, origin), nil, onlyFails(p))
+    elseif have == k.i64 and want == k.f64 then
+        return one(p, "to.float", want, {value}, {}, defined(p, want, PLAIN))
+    end
+    local through = convert(p, value, k.any, owned, taking)
+
+    return convert(p, through, want, owned, true)
+end
+
+-- What stands for `value`, which has to be there. A pack that was being put together is
+-- made as it is first read.
+local function held(p: Place, value: integer): integer
+    local parts = p.building[value]
+    if parts ~= nil then
+        p.building[value] = nil
+        p.at[value] = one(p, "pack.make", 0, parts as {integer}, parts as {integer}, defined(p, p.of.k.pack, OWN), {
+            owner = "shared"
+        })
+    end
+    local found = p.at[value]
+    if found == nil then
+        refuse(p, ("value %d isn't there"):format(value))
+    end
+
+    return found as integer
+end
+
+-- How often operation or terminator `p.now` reads `value`.
+local function reads(p: Place, value: integer): integer
+    local block = sourceOf(p).blocks[p.id]
+    local count: integer = 0
+    if p.now <= #block.op then
+        for index = (facts.IMMEDIATES[block.op[p.now]] or 0) + 1, #block.args[p.now] do
+            count += block.args[p.now][index] == value and 1 or 0
+        end
+    else
+        -- A terminator passes a value on after it has read it, so it takes none.
+        count = 2
+    end
+
+    return count
+end
+
+-- `value` to read, as one of type `want`.
+local function borrow(p: Place, value: integer, want: integer): integer
+    return convert(p, held(p, value), want, false, false)
+end
+
+-- `value` with a claim, as one of type `want`.
+local function own(p: Place, value: integer, want: integer): integer
+    local there = held(p, value)
+    local final = (p.of.last[p.id][value] or 0) <= p.now and reads(p, value) == 1
+
+    return convert(p, there, want, true, final)
+end
+
+-- Releases what nothing after the operation reads.
+local function sweep(p: Place): nil
+    local kept: {[integer]: boolean} = {}
+    if p.s.pending > 0 then
+        kept[p.s.pending] = true
+    end
+    for value, there in pairs(p.at) do
+        if (p.of.last[p.id][value] or 0) > p.now then
+            kept[there] = true
+        end
+    end
+    for _, parts in pairs(p.building) do
+        for _, part in ipairs(parts) do
+            kept[part] = true
+        end
+    end
+    ownedblocks.releaseAll(p.of.w, p.s, kept)
+end
+
+-- Has `value` stand for what operation `p.now` made for `dst`. A borrow of what may go
+-- is claimed.
+local function define(p: Place, dst: integer?, value: integer): nil
+    if dst == nil or dst == 0 then
+        return
+    end
+    local g = p.of.w.g
+    local made = convert(p, value, typeOf(p, dst as integer), g.modes[value] ~= REF, true)
+    if g.modes[made] == REF and (g.origins[made] ~= 0 or g.loaned[made]) then
+        made = ownedblocks.claim(p.of.w, p.s, made)
+    end
+    p.at[dst as integer] = made
+end
+
+-- What a block to write is passed: the values standing for those `needed`, what else
+-- the block has to end, and the error on its way.
+local record Carried
+    passes: {integer}
+    sources: {[integer]: integer}
+    pending: integer
+end
+
+local function carry(p: Place, needed: {integer}): Carried
+    local out = Carried(passes = {}, sources = {}, pending = 0)
+    local places: {[integer]: integer} = {}
+
+    local function add(value: integer): integer
+        local place = places[value]
+        if place == nil then
+            place = #out.passes + 1
+            out.passes[place], places[value] = value, place
+        end
+
+        return place as integer
+    end
+
+    for _, value in ipairs(p.s.owed) do
+        local place = add(value)
+        if value == p.s.pending then
+            out.pending = place
+        end
+    end
+    for _, value in ipairs(needed) do
+        local there = p.at[value]
+        if there ~= nil and out.sources[value] == nil then
+            local g = p.of.w.g
+            if g.modes[there] ~= OWN or places[there] ~= nil then
+                out.sources[value] = add(there as integer)
+            end
+        end
+    end
+
+    return out
+end
+
+-- Starts a block that is passed what `carried` says, after an error where it is
+-- `failed`. It goes on for block `p.id` from `now`, in `mode`.
+local function resume(p: Place, carried: Carried, failed: boolean, mode: string, now: integer): (Place, integer)
+    local w = p.of.w
+    local parameters: {Defined} = {}
+    if failed then
+        parameters[1] = ownedblocks.defined(w, p.of.k.error, OWN)
+    end
+    for _, value in ipairs(carried.passes) do
+        parameters[
+            #parameters + 1
+        ] = {type = w.g.types[value], mode = w.g.modes[value], origin = w.g.origins[value], loaned = false}
+    end
+    local s, values = ownedblocks.open(w, parameters)
+    local before: integer = failed and 1 or 0
+    local q = Place(
+        of = p.of,
+        id = p.id,
+        mode = mode,
+        s = s,
+        at = {},
+        now = now,
+        building = {},
+        asked = p.asked,
+        stopped = false
+    )
+    for source, place in pairs(carried.sources) do
+        q.at[source] = values[before + place]
+    end
+    if carried.pending > 0 then
+        s.pending = values[before + carried.pending]
+    end
+
+    return q, failed and values[1] or 0
+end
+
+local function blockParameters(sc: Scope, id: integer): {integer}
+    local out: {integer} = {}
+    for _, value in ipairs(sc.its.source.graph.blocks[id].params) do
+        out[#out + 1] = value
+    end
+    for _, value in ipairs(sc.live[id]) do
+        out[#out + 1] = value
+    end
+
+    return out
+end
+
+local run: function(Place, integer): nil
+
+-- The number of the block for block `id` in `mode`.
+local function blockFor(sc: Scope, id: integer, mode: string): integer
+    local key = id .. ":" .. mode
+    local number = sc.blocks[key]
+    if number == nil then
+        number = ownedblocks.reserve(sc.w, function(): nil
+            local w = sc.w
+            local parameters: {Defined} = {}
+            if mode == "error" then
+                parameters[1] = ownedblocks.defined(w, sc.k.error, OWN)
+            end
+            local values = blockParameters(sc, id)
+            for _, value in ipairs(values) do
+                local lent = value <= sc.its.source.graph.nparams
+                parameters[
+                    #parameters + 1
+                ] = ownedblocks.defined(w, facts.typeOf(sc.k, sc.its, value), lent and REF or OWN, lent and -value or 0)
+            end
+            local s, made = ownedblocks.open(w, parameters)
+            local before: integer = mode == "error" and 1 or 0
+            local p = Place(
+                of = sc,
+                id = id,
+                mode = mode,
+                s = s,
+                at = {},
+                now = 0,
+                building = {},
+                asked = {},
+                stopped = false
+            )
+            for index, value in ipairs(values) do
+                p.at[value] = made[before + index]
+            end
+            if mode == "error" then
+                s.pending = made[1]
+            end
+            sweep(p)
+            run(p, 1)
+        end)
+        sc.blocks[key] = number as integer
+    end
+
+    return number as integer
+end
+
+-- Ends the block of `p` by going to block `id` in `mode` with `items`, one for each of
+-- its own parameters: what stands for it, or 0 for nil.
+local function goTo(p: Place, items: {integer}, id: integer, mode: string): nil
+    local sc = p.of
+    local params = sc.its.source.graph.blocks[id].params
+    local left: {[integer]: integer} = {}
+    for _, item in ipairs(items) do
+        left[item] = (left[item] or 0) + 1
+    end
+    local passes: {integer} = {}
+    if mode == "error" then
+        passes[1] = p.s.pending
+    end
+    for index, item in ipairs(items) do
+        local want = typeOf(p, params[index])
+        left[item] = (left[item] as integer) - 1
+        passes[#passes + 1] = item == 0 and none(p, want) or convert(p, item, want, true, left[item] == 0)
+    end
+    for _, value in ipairs(sc.live[id]) do
+        passes[#passes + 1] = held(p, value)
+    end
+    local kept: {[integer]: boolean} = {}
+    for _, value in ipairs(passes) do
+        kept[value] = true
+    end
+    ownedblocks.releaseAll(sc.w, p.s, kept)
+    graphs.emit(sc.w.g, "jump", 0, {}, {}, nil, {{to = blockFor(sc, id, mode), passes = passes}})
+    p.stopped = true
+end
+
+-- Where an error of operation `p.now` lands: the edge taken there, and what the values
+-- of the block after a call stand for.
+local type Landing = {
+    edge: any,
+    after: {[integer]: integer}
+}
+
+-- The operations that only make a value, which can stand between a call and the
+-- question whether an error landed.
+const QUIET: {[string]: boolean} = {K = true, Nil = true}
+
+local function landingOf(p: Place): Landing?
+    local g = sourceOf(p)
+    local block = g.blocks[p.id]
+    local after: {[integer]: integer} = {}
+    local from = p.now + 1
+    if p.now > #block.op then
+        if block.term.kind ~= "invoke" then
+            return nil
+        end
+        local edge = block.term.edges[1]
+        block, from = g.blocks[edge.target], 1
+        for index, value in ipairs(block.params) do
+            after[value] = edge.args[index - (#block.params - #edge.args)] or 0
+        end
+    end
+    local asked: integer? = nil
+    for at = from, #block.op do
+        if asked == nil and block.op[at] == "LibCall" and corelibrary.split(block.args[at][1]) == LANDED then
+            asked = block.dst[at]
+        elseif asked ~= nil and not QUIET[block.op[at]] then
+            return nil
+        end
+    end
+    if asked == nil or block.term.kind ~= "branch" or block.term.value ~= asked then
+        return nil
+    end
+
+    return {edge = block.term.edges[2], after = after}
+end
+
+-- The edge for an operation of `p` whose error lands at `landing`, or whose task is
+-- dropped there: it goes to the cleanup in `mode`.
+local function landing(p: Place, found: Landing, mode: string): Edge
+    local sc = p.of
+    local wanted: {integer} = {}
+    for index, value in ipairs(found.edge.args) do
+        wanted[index] = found.after[value] or value
+    end
+    local needed: {integer} = {}
+    for _, value in ipairs(wanted) do
+        needed[#needed + 1] = value
+    end
+    for _, value in ipairs(sc.live[found.edge.target]) do
+        needed[#needed + 1] = value
+    end
+    local carried = carry(p, needed)
+    local target = ownedblocks.reserve(sc.w, function(): nil
+        local q, raised = resume(p, carried, mode == "error", mode, p.now)
+        q.s.pending = raised
+        local items: {integer} = {}
+        for index, value in ipairs(wanted) do
+            local there = q.at[value]
+            local constant = value > 0 and there == nil and constantOf(sc, value) or nil
+            if there ~= nil then
+                items[index] = there as integer
+            elseif constant ~= nil then
+                refuse(p, "a constant is passed to a cleanup")
+            else
+                items[index] = 0
+            end
+        end
+        goTo(q, items, found.edge.target, mode)
+    end)
+
+    return {to = target, passes = carried.passes}
+end
+
+waysAt = function(p: Place): Ways
+    local w = p.of.w
+
+    return {
+        fails = function(s: Open): Edge
+            if p.mode == "" then
+                local found = landingOf(p)
+                if found ~= nil then
+                    return landing(p, found as Landing, "error")
+                end
+            elseif p.mode == "drop" then
+                return ownedblocks.losing(w, s)
+            end
+
+            return ownedblocks.failing(w, s)
+        end,
+        drops = function(s: Open): Edge
+            if p.mode == "" then
+                local found = landingOf(p)
+                if found ~= nil then
+                    return landing(p, found as Landing, "drop")
+                end
+            end
+
+            return ownedblocks.dropping(w, s)
+        end
+    }
+end
+
+-- Calls by operation `name`, whose operands ahead of the signature's are `ahead`. It
+-- leaves by `ways`, or as any other operation of `p`.
+local function call(
+    p: Place,
+    name: string,
+    ahead: {integer},
+    operands: {integer},
+    signature: Signature,
+    called: string?,
+    code: string?,
+    ways: Ways?
+): {integer}
+    local w = p.of.w
+    local all: {integer}, taken: {integer} = {}, {}
+    for _, value in ipairs(ahead) do
+        all[#all + 1] = value
+    end
+    for index, value in ipairs(operands) do
+        all[#all + 1] = value
+        if signature.parameters[index].mode == OWN then
+            taken[#taken + 1] = value
+        end
+    end
+    local gives: {Defined} = {}
+    for index, passed in ipairs(signature.results) do
+        gives[index] = defined(p, passed.type, passed.mode, 0)
+    end
+
+    return operate(
+        p,
+        name,
+        0,
+        all,
+        taken,
+        gives,
+        {signature = signature, name = called, code = code, point = signature.suspends and ownedblocks.point(w) or nil},
+        ownedblocks.waysOf(w, signature, ways or waysAt(p))
+    )
+end
+
+-- The signature of something that can do anything, which reads `parameters`.
+local function unknown(p: Place, parameters: {Passed}, results: {Passed}): Signature
+    local _ = p
+
+    return {parameters = parameters, results = results, fails = true, suspends = true, frees = true}
+end
+
+local function passed(p: Place, number: integer, mode: integer): Passed
+    return facts.passed(p.of.k, number, mode)
+end
+
+-- A dynamic call of `callee` with a pack, which gives one. `handler` is for its errors.
+local function dynamicCall(p: Place, callee: integer, handler: integer?, pack: integer, ways: Ways?): integer
+    local k = p.of.k
+    local parameters: {Passed}, operands: {integer} = {}, {}
+    if handler ~= nil then
+        parameters[1], operands[1] = passed(p, k.any, REF), handler
+    end
+    parameters[#parameters + 1], operands[#operands + 1] = passed(p, k.pack, REF), pack
+    local signature = unknown(p, parameters, {passed(p, k.pack, OWN)})
+
+    return call(
+        p,
+        handler ~= nil and "call.handled" or "call.dynamic",
+        {callee},
+        operands,
+        signature,
+        nil,
+        nil,
+        ways
+    )[1]
+end
+
+-- A pack of `values`, which are claims on dynamic values.
+local function packOf(p: Place, values: {integer}): integer
+    return one(p, "pack.make", 0, values, values, defined(p, p.of.k.pack, OWN), {owner = "shared"})
+end
+
+local function joined(p: Place, first: integer, second: integer): integer
+    return one(p, "pack.join", 0, {first, second}, {first, second}, defined(p, p.of.k.pack, OWN), {owner = "shared"})
+end
+
+-- The value of `pack` at `place`, from 0, with a claim.
+local function pick(p: Place, pack: integer, place: integer): integer
+    local value = one(p, "pack.get", 0, {pack, place}, {}, defined(p, p.of.k.any, REF, originOf(p, pack)))
+
+    return ownedblocks.claim(p.of.w, p.s, value)
+end
+
+-- The pack of the arguments `args` from `first` on, and what `spread` holds after them.
+local function argumentPack(p: Place, args: {integer}, first: integer, count: integer, spread: integer?): integer
+    local values: {integer} = {}
+    for index = first, count do
+        values[#values + 1] = own(p, args[index], p.of.k.any)
+    end
+    if spread == nil then
+        return packOf(p, values)
+    end
+    local rest = own(p, spread as integer, p.of.k.pack)
+
+    return #values == 0 and rest or joined(p, packOf(p, values), rest)
+end
+
+-- The operands of a call of `callee` by its signature: a missing argument is nil, and
+-- one it doesn't take is only evaluated.
+local function operandsFor(p: Place, callee: Known, term: any): {integer}
+    local k = p.of.k
+    local parameters = callee.signature.parameters
+    local fixed: integer = #parameters - (callee.source.variadic and 1 or 0)
+    local out: {integer} = {}
+    local spread: integer? = term.spread
+    for index = 1, fixed do
+        local want = parameters[index].type
+        if index <= #term.args then
+            out[index] = borrow(p, term.args[index], want)
+        elseif spread ~= nil then
+            local pack = held(p, spread as integer)
+            out[
+                index
+            ] = convert(
+                p,
+                one(
+                    p,
+                    "pack.get",
+                    0,
+                    {pack, integerConstant(p, index - #term.args - 1)},
+                    {},
+                    defined(p, k.any, REF, originOf(p, pack))
+                ),
+                want,
+                false,
+                false
+            )
+        else
+            out[index] = convert(p, none(p, k.none), want, false, true)
+        end
+    end
+    if callee.source.variadic then
+        local extra = fixed - #term.args
+        if spread ~= nil and extra > 0 then
+            local rest = own(p, spread as integer, k.pack)
+            out[
+                fixed + 1
+            ] = one(p, "pack.rest", 0, {rest, integerConstant(p, extra)}, {rest}, defined(p, k.pack, OWN), {
+                owner = "shared"
+            })
+        elseif spread ~= nil and extra == 0 then
+            out[fixed + 1] = borrow(p, spread as integer, k.pack)
+        else
+            out[fixed + 1] = argumentPack(p, term.args, fixed + 1, #term.args, spread)
+        end
+    end
+
+    return out
+end
+
+-- Goes on after a call with its `results`: values, or one `pack` of them.
+local function goOn(p: Place, term: any, results: {integer}, pack: integer?): nil
+    local k = p.of.k
+    local edge = term.edges[1]
+    local params = sourceOf(p).blocks[edge.target].params
+    local wanted: integer = #params - #edge.args
+    local items: {integer} = {}
+    if term.open then
+        if pack ~= nil then
+            items[1] = pack
+        else
+            local values: {integer} = {}
+            for index, value in ipairs(results) do
+                values[index] = convert(p, value, k.any, true, true)
+            end
+            items[1] = packOf(p, values)
+        end
+    else
+        for index = 1, wanted do
+            if pack ~= nil then
+                items[index] = pick(p, pack, integerConstant(p, index - 1))
+            else
+                items[index] = results[index] or 0
+            end
+        end
+    end
+    for _, value in ipairs(edge.args) do
+        items[#items + 1] = held(p, value)
+    end
+    goTo(p, items, edge.target, p.mode)
+end
+
+-- A protected call: its results after true, or false and what it raised.
+local function protectedCall(p: Place, term: any, handled: boolean): nil
+    local k, w = p.of.k, p.of.w
+    local count: integer = #term.args - (handled and 1 or 0)
+    local pack = argumentPack(p, term.args, 1, count, term.spread)
+    local callee = borrow(p, term.callee, k.any)
+    local handler = handled and borrow(p, term.args[#term.args], k.any) or nil
+
+    local function failed(_: Open): Edge
+        local needed: {integer} = {}
+        for _, value in ipairs(term.edges[1].args) do
+            needed[#needed + 1] = value
+        end
+        for _, value in ipairs(p.of.live[term.edges[1].target]) do
+            needed[#needed + 1] = value
+        end
+        local carried = carry(p, needed)
+        local target = ownedblocks.reserve(w, function(): nil
+            local q, raised = resume(p, carried, true, p.mode, p.now)
+            local value = one(q, "error.value", 0, {raised}, {raised}, defined(q, k.any, OWN))
+            local status = convert(q, boolean(q, false), k.any, true, true)
+            goOn(q, term, {}, packOf(q, {status, value}))
+        end)
+
+        return {to = target, passes = carried.passes}
+    end
+
+    local given = dynamicCall(p, callee, handler, pack, {fails = failed, drops = waysAt(p).drops})
+    local status = convert(p, boolean(p, true), k.any, true, true)
+    goOn(p, term, {}, joined(p, packOf(p, {status}), given))
+end
+
+local function invoke(p: Place, term: any): nil
+    local sc, k = p.of, p.of.k
+    local contract = sc.contracts[(term.contract as integer) + 1]
+    if contract.protected or contract.handled then
+        protectedCall(p, term, contract.handled == true)
+        return
+    end
+    local callee = sc.known[contract.target]
+    if callee == nil then
+        local pack = argumentPack(p, term.args, 1, #term.args, term.spread)
+        goOn(p, term, {}, dynamicCall(p, borrow(p, term.callee, k.any), nil, pack, nil))
+        return
+    end
+    callee.callers[sc.its.source.id] = true
+    local operands = operandsFor(p, callee, term)
+    local ahead: {integer} = {}
+    if callee.closes then
+        ahead[1] = borrow(p, term.callee, k.closure)
+    end
+    local results = call(
+        p,
+        callee.closes and "call.value" or "call",
+        ahead,
+        operands,
+        callee.signature,
+        not callee.closes and callee.name or nil,
+        nil,
+        nil
+    )
+    goOn(p, term, results, callee.packed and results[1] or nil)
+end
+
+-- Whether a value is neither nil nor false.
+local function truth(p: Place, value: integer): integer
+    local k = p.of.k
+    local there = held(p, value)
+    local number = typed(p, there)
+    local row = k.all.rows[number]
+    if number == k.bool then
+        return there
+    elseif number == k.none then
+        return boolean(p, false)
+    elseif row.kind == "optional" and row.of[1] ~= k.bool then
+        return one(p, "is.some", row.of[1], {there}, {}, defined(p, k.bool, PLAIN))
+    elseif row.kind == "optional" or number == k.any then
+        return one(p, "any.truthy", 0, {borrow(p, value, k.any)}, {}, defined(p, k.bool, PLAIN))
+    end
+
+    return boolean(p, true)
+end
+
+-- The edge a branch takes to `edge`'s block. Where the block isn't passed just what `p`
+-- has, one between them does the rest.
+local function branchTo(p: Place, edge: any): Edge
+    local sc = p.of
+    local g = sc.w.g
+    local params = sourceOf(p).blocks[edge.target].params
+    local passes: {integer} = {}
+    if p.mode == "error" then
+        passes[1] = p.s.pending
+    end
+    local seen: {[integer]: boolean} = {}
+    local claims: integer = p.mode == "error" and 1 or 0
+    local fits = true
+    for index, value in ipairs(edge.args) do
+        local there = held(p, value)
+        fits = fits and not seen[there] and g.types[there] == typeOf(p, params[index]) and g.modes[there] ~= REF
+        seen[there] = g.modes[there] ~= PLAIN
+        claims += g.modes[there] == OWN and 1 or 0
+        passes[#passes + 1] = there
+    end
+    for _, value in ipairs(sc.live[edge.target]) do
+        passes[#passes + 1] = held(p, value)
+    end
+    if fits and claims == #p.s.owed then
+        return {to = blockFor(sc, edge.target, p.mode), passes = passes}
+    end
+    local needed: {integer} = {}
+    for _, value in ipairs(edge.args) do
+        needed[#needed + 1] = value
+    end
+    for _, value in ipairs(sc.live[edge.target]) do
+        needed[#needed + 1] = value
+    end
+    local carried = carry(p, needed)
+    local target = ownedblocks.reserve(sc.w, function(): nil
+        local q = resume(p, carried, false, p.mode, p.now)
+        local items: {integer} = {}
+        for index, value in ipairs(edge.args) do
+            items[index] = held(q, value)
+        end
+        goTo(q, items, edge.target, p.mode)
+    end)
+
+    return {to = target, passes = carried.passes}
+end
+
+local function jumpTo(p: Place, edge: any): nil
+    local items: {integer} = {}
+    for index, value in ipairs(edge.args) do
+        items[index] = held(p, value)
+    end
+    goTo(p, items, edge.target, p.mode)
+end
+
+local function returned(p: Place, term: any): nil
+    local sc, k = p.of, p.of.k
+    local given: {integer} = term.values or {term.value}
+    local out: {integer} = {}
+    if sc.its.packed then
+        out[1] = argumentPack(p, given, 1, #given, term.spread)
+    else
+        for index, value in ipairs(given) do
+            out[index] = own(p, value, sc.its.signature.results[index].type)
+        end
+    end
+    local kept: {[integer]: boolean} = {}
+    for _, value in ipairs(out) do
+        kept[value] = true
+    end
+    ownedblocks.releaseAll(sc.w, p.s, kept)
+    graphs.emit(sc.w.g, "return", 0, out, {}, {signature = sc.its.signature})
+    p.stopped = true
+    local _ = k
+end
+
+local function terminate(p: Place): nil
+    local term = sourceOf(p).blocks[p.id].term
+    p.now = #sourceOf(p).blocks[p.id].op + 1
+    local _ = switch term.kind do
+        case "return" -> do
+            returned(p, term)
+            yield nil
+        end
+        case "jump" -> do
+            jumpTo(p, term.edges[1])
+            yield nil
+        end
+        case "branch" -> do
+            if p.asked[term.value] then
+                jumpTo(p, term.edges[1])
+                yield nil
+            end
+            local test = truth(p, term.value)
+            local first, second = branchTo(p, term.edges[1]), branchTo(p, term.edges[2])
+            graphs.emit(p.of.w.g, "branch", 0, {test}, {}, nil, {first, second})
+            p.stopped = true
+            yield nil
+        end
+        case "invoke" -> do
+            invoke(p, term)
+            yield nil
+        end
+        else -> refuse(p, "ends in " .. tostring(term.kind))
+    end
+end
+
+-- An operation on numbers in its typed form.
+local function numeric(p: Place, form: any, args: {integer}, first: integer): integer
+    local k = p.of.k
+    local compares = COMPARES[form.name]
+    local row = NUMERIC[form.name]
+    local on: integer = 0
+    if compares ~= nil then
+        on = graphs.typeOf(k.all, (compares as any).on)
+    elseif row ~= nil then
+        on = graphs.typeOf(k.all, (row as any).on)
+    end
+    local operands: {integer} = {}
+    for index, read in ipairs(form.reads) do
+        local value = borrow(p, args[first + index], facts.numberOf(k, read))
+        operands[index] = on > 0 and convert(p, value, on, false, false) or value
+    end
+    if compares ~= nil then
+        return one(p, "compare", on, operands, {}, defined(p, k.bool, PLAIN), {order = (compares as any).order})
+    elseif row ~= nil then
+        return one(
+            p,
+            (row as any).name,
+            on,
+            operands,
+            {},
+            defined(p, on, PLAIN),
+            nil,
+            (row as any).fails and onlyFails(p) or nil
+        )
+    elseif form.name == "MOV.I" or form.name == "MOV.F" then
+        return operands[1]
+    elseif form.name == "POPCNT.I32" then
+        local word = graphs.typeOf(k.all, "u32")
+        local low = one(p, "narrow.wrapping", word, operands, {}, defined(p, word, PLAIN))
+
+        return one(p, "count.ones", word, {low}, {}, defined(p, k.i64, PLAIN))
+    end
+
+    return refuse(p, "has no operation for " .. form.name)
+end
+
+-- An operator on dynamic values.
+local function dynamic(p: Place, name: string, code: string, args: {integer}): integer
+    local any = p.of.k.any
+    local operands: {integer}, parameters: {Passed} = {}, {}
+    for index, value in ipairs(args) do
+        operands[index], parameters[index] = borrow(p, value, any), passed(p, any, REF)
+    end
+
+    return call(p, name, {}, operands, unknown(p, parameters, {passed(p, any, OWN)}), nil, code)[1]
+end
+
+-- Whether `value` is nil, for a comparison with one.
+local function isNil(p: Place, value: integer): integer
+    local k = p.of.k
+    local there = held(p, value)
+    local row = k.all.rows[typed(p, there)]
+    if typed(p, there) == k.none then
+        return boolean(p, true)
+    elseif row.kind == "any" then
+        return one(p, "any.is", k.any, {there}, {}, defined(p, k.bool, PLAIN), {type = k.none})
+    elseif row.kind ~= "optional" then
+        return boolean(p, false)
+    end
+    local some = one(p, "is.some", row.of[1], {there}, {}, defined(p, k.bool, PLAIN))
+
+    return one(p, "not.bool", 0, {some}, {}, defined(p, k.bool, PLAIN))
+end
+
+local function library(p: Place, args: {integer}, dst: integer): integer?
+    local k = p.of.k
+    local id, method, forward = corelibrary.split(args[1])
+    local row = facts.library(id)
+    if row == nil then
+        return refuse(p, ("calls the library's %d, which has no name"):format(id))
+    elseif DYNAMIC_CALLS[row.name] ~= nil and #args == 3 then
+        return dynamic(p, "dynamic.binary", DYNAMIC_CALLS[row.name] as string, {args[2], args[3]})
+    elseif DYNAMIC_UNARY[row.name] ~= nil and #args == 2 then
+        return dynamic(p, "dynamic.unary", DYNAMIC_UNARY[row.name] as string, {args[2]})
+    end
+    local operands: {integer}, parameters: {Passed} = {}, {}
+    for index = 2, #args do
+        local want = typeOf(p, args[index]) == k.pack and k.pack or k.any
+        operands[index - 1] = borrow(p, args[index], want)
+        parameters[index - 1] = passed(p, want, REF)
+    end
+    local gives = p.of.its.packs[dst] and k.pack or k.any
+    local name = row.name .. (method and ":method" or "") .. (forward and ":forward" or "")
+
+    return call(p, "call.library", {}, operands, unknown(p, parameters, {passed(p, gives, OWN)}), name)[1]
+end
+
+local function closure(p: Place, args: {integer}): integer
+    local sc, k = p.of, p.of.k
+    local inner = sc.known[args[1]] as Known
+    local parameters: {Passed}, operands: {integer} = {}, {}
+    for index = 2, #args do
+        local want = inner.captures[index - 1] and k.cell or k.any
+        operands[index - 1], parameters[index - 1] = own(p, args[index], want), passed(p, want, OWN)
+    end
+    if #operands == 0 then
+        return one(p, "const.function", 0, {}, {}, defined(p, k.closure, REF, 0), {name = inner.name})
+    end
+
+    return one(
+        p,
+        "closure",
+        0,
+        operands,
+        operands,
+        defined(p, k.closure, OWN),
+        {
+            name = inner.name,
+            owner = "shared",
+            signature = {parameters = parameters, results = {}, fails = false, suspends = false, frees = false}
+        },
+        onlyFails(p)
+    )
+end
+
+local function constant(p: Place, index: integer): integer
+    local k = p.of.k
+    local its = sourceOf(p).constants[index + 1]
+    local _ = switch its.kind do
+        case "nil" -> do
+            return none(p, k.none)
+        end
+        case "true", "false" -> do
+            return boolean(p, its.kind == "true")
+        end
+        case "str" -> do
+            return one(p, "const.string", 0, {}, {}, defined(p, k.string, REF, 0), {constant = its.value})
+        end
+        case "int64" -> do
+            return integerConstant(p, wordOf(its.value))
+        end
+        case "num" -> do
+            return one(p, "const", k.f64, {}, {}, defined(p, k.f64, PLAIN), {constant = floatOf(wordOf(its.value))})
+        end
+        else -> nil
+    end
+
+    return refuse(p, "has a constant of kind " .. tostring(its.kind))
+end
+
+-- Reads of a pack, which is a table whose place 0 has the number of its values.
+local function packAt(p: Place, args: {integer}): integer
+    local k = p.of.k
+    local pack = held(p, args[1])
+    if integerOf(p.of, args[2]) == 0 then
+        return one(p, "pack.count", 0, {pack}, {}, defined(p, k.i64, PLAIN))
+    end
+    local place = one(
+        p,
+        "sub.wrapping",
+        k.i64,
+        {borrow(p, args[2], k.i64), integerConstant(p, 1)},
+        {},
+        defined(p, k.i64, PLAIN)
+    )
+
+    return pick(p, pack, place)
+end
+
+local function setIndex(p: Place, args: {integer}): nil
+    local k = p.of.k
+    if p.of.its.packs[args[1]] then
+        local parts = p.building[args[1]]
+        local place = integerOf(p.of, args[2])
+        if parts == nil or place == nil or place ~= 0 and place ~= #(parts as {integer}) + 1 then
+            refuse(p, "writes to a pack that is made")
+        elseif place > 0 then
+            (parts as {integer})[place as integer] = own(p, args[3], k.any)
+        end
+        return
+    end
+    local key, value = own(p, args[2], k.any), own(p, args[3], k.any)
+    local signature = unknown(p, {passed(p, k.any, REF), passed(p, k.any, OWN), passed(p, k.any, OWN)}, {})
+    call(p, "table.set", {}, {borrow(p, args[1], k.any), key, value}, signature)
+end
+
+-- An owner's cleanup. One that fails while an error is on its way goes on with the
+-- rest, so the block goes on in another.
+local function destroy(p: Place, args: {integer}): nil
+    local sc, k, w = p.of, p.of.k, p.of.w
+    local pack = packOf(p, {own(p, args[2], k.any)})
+    local callee = borrow(p, args[1], k.any)
+    if p.mode == "" then
+        dynamicCall(p, callee, nil, pack, nil)
+        return
+    end
+    local after: {integer} = {}
+    for value in pairs(p.at) do
+        if (sc.last[p.id][value] or 0) > p.now then
+            after[#after + 1] = value
+        end
+    end
+    table.sort(after)
+    local rest: integer = 0
+    local handed: Carried? = nil
+
+    -- Ends the block of `q` by going to the rest with just what it reads.
+    local function join(q: Place): nil
+        sweep(q)
+        local carried = carry(q, after)
+        if handed == nil then
+            handed = carried
+            local first = q
+            rest = ownedblocks.reserve(w, function(): nil
+                run(resume(first, carried, false, p.mode, p.now), p.now + 1)
+            end)
+        end
+        graphs.emit(w.g, "jump", 0, {}, {}, nil, {{to = rest, passes = carried.passes}})
+        q.stopped = true
+    end
+
+    local function failed(_: Open): Edge
+        local carried = carry(p, after)
+        local target = ownedblocks.reserve(w, function(): nil
+            local q, raised = resume(p, carried, true, p.mode, p.now)
+            if q.s.pending > 0 then
+                local first = q.s.pending
+                q.s.pending = one(q, "error.add", 0, {first, raised}, {first, raised}, defined(q, k.error, OWN))
+            else
+                operate(q, "error.lost", 0, {raised}, {raised}, {})
+            end
+            join(q)
+        end)
+
+        return {to = target, passes = carried.passes}
+    end
+
+    dynamicCall(p, callee, nil, pack, {fails = failed, drops = waysAt(p).drops})
+    join(p)
+end
+
+-- Raises the error that landed, or ends a function whose task was dropped.
+local function reraise(p: Place): nil
+    local pending = p.s.pending
+    ownedblocks.releaseAll(p.of.w, p.s, {[pending] = true})
+    if p.mode == "error" then
+        p.of.w.doing.fails = true
+        graphs.emit(p.of.w.g, "raise", 0, {pending}, {})
+    elseif p.mode == "drop" then
+        graphs.emit(p.of.w.g, "dropped", 0, {}, {})
+    else
+        refuse(p, "raises an error again that didn't land")
+    end
+    p.stopped = true
+end
+
+local function operation(p: Place, op: string, args: {integer}, dst: integer): integer?
+    local k = p.of.k
+    local form = p.of.its.source.typed.forms[p.id][p.now]
+    if form ~= nil then
+        return numeric(p, form, args, facts.IMMEDIATES[op] or 0)
+    end
+    local _ = switch op do
+        case "K" -> do
+            return constant(p, args[1])
+        end
+        case "Nil" -> do
+            return none(p, k.none)
+        end
+        case "Move" -> do
+            return own(p, args[1], typeOf(p, args[1]))
+        end
+        case "Not" -> do
+            return one(p, "not.bool", 0, {truth(p, args[1])}, {}, defined(p, k.bool, PLAIN))
+        end
+        case "Eq" -> do
+            if typeOf(p, args[2]) == k.none then
+                return isNil(p, args[1])
+            elseif typeOf(p, args[1]) == k.none then
+                return isNil(p, args[2])
+            end
+
+            return dynamic(p, "dynamic.binary", "eq", args)
+        end
+        case "Add", "Sub", "Mul", "Mod", "Lt", "Le" -> do
+            return dynamic(p, "dynamic.binary", DYNAMIC[op] as string, args)
+        end
+        case "Len" -> do
+            if typeOf(p, args[1]) == k.string then
+                return one(p, "length", k.string, {held(p, args[1])}, {}, defined(p, k.i64, PLAIN))
+            end
+
+            return dynamic(p, "dynamic.unary", "len", args)
+        end
+        case "NewTable" -> do
+            if p.of.its.packs[dst] then
+                p.building[dst] = {}
+                return nil
+            end
+            local room = integerConstant(p, 0)
+
+            return one(p, "table.new", 0, {room, room}, {}, defined(p, k.table, OWN), {owner = "shared"}, onlyFails(p))
+        end
+        case "GetIdx" -> do
+            if typeOf(p, args[1]) == k.pack then
+                return packAt(p, args)
+            end
+            local signature = unknown(p, {passed(p, k.any, REF), passed(p, k.any, REF)}, {passed(p, k.any, OWN)})
+
+            return call(p, "table.get", {}, {borrow(p, args[1], k.any), borrow(p, args[2], k.any)}, signature)[1]
+        end
+        case "SetIdx" -> do
+            setIndex(p, args)
+            return nil
+        end
+        case "Closure" -> do
+            return closure(p, args)
+        end
+        case "GetUpval" -> do
+            local own = args[1] == OWN_CLOSURE
+            local want = own and k.closure or p.of.its.captures[args[1] + 1] and k.cell or k.any
+
+            return one(p, "capture", want, {}, {}, defined(p, want, REF, 0), {field = own and 0 or args[1] + 1})
+        end
+        case "NewCell" -> do
+            local value = own(p, args[1], k.any)
+
+            return one(p, "cell", k.any, {value}, {value}, defined(p, k.cell, OWN), {owner = "shared"}, onlyFails(p))
+        end
+        case "GetCell" -> do
+            local cell = held(p, args[1])
+            local gives = defined(p, k.any, REF, originOf(p, cell))
+            gives.loaned = true
+
+            return one(p, "load", k.any, {cell}, {}, gives, {path = {}})
+        end
+        case "SetCell" -> do
+            local value = own(p, args[2], k.any)
+            operate(p, "replace", k.any, {held(p, args[1]), value}, {value}, {}, {path = {}})
+            p.of.w.doing.frees = true
+            return nil
+        end
+        case "Require" -> do
+            local name = sourceOf(p).constants[args[1] + 1].value
+            local text = one(p, "const.string", 0, {}, {}, defined(p, k.string, REF, 0), {constant = name})
+
+            return call(
+                p,
+                "call.library",
+                {},
+                {text},
+                unknown(p, {passed(p, k.string, REF)}, {
+                    passed(p, k.any, OWN)
+                }),
+                "REQUIRE"
+            )[1]
+        end
+        case "MathFloor" -> do
+            return call(
+                p,
+                "call.library",
+                {},
+                {borrow(p, args[1], k.any)},
+                unknown(p, {passed(p, k.any, REF)}, {
+                    passed(p, k.any, OWN)
+                }),
+                "MATH_FLOOR"
+            )[1]
+        end
+        case "Destroy" -> do
+            destroy(p, args)
+            return nil
+        end
+        case "LibCall" -> do
+            local id = corelibrary.split(args[1])
+            if id == LANDED then
+                -- Every failure has gone its own way, so none is left to land.
+                p.asked[dst] = true
+                return boolean(p, true)
+            elseif id == RERAISE then
+                reraise(p)
+                return nil
+            end
+
+            return library(p, args, dst)
+        end
+        else -> nil
+    end
+
+    return refuse(p, "has no lowering for " .. op)
+end
+
+run = function(p: Place, from: integer): nil
+    local block = sourceOf(p).blocks[p.id]
+    for at = from, #block.op do
+        p.now = at
+        local dst: integer = block.dst[at] or 0
+        local made = operation(p, block.op[at], block.args[at], dst)
+        if p.stopped then
+            return
+        elseif made ~= nil then
+            define(p, dst, made as integer)
+        end
+        sweep(p)
+    end
+    terminate(p)
+end
+
+-- Each value terminator `term` reads or passes on.
+local function passedOn(term: any): {integer}
+    local out: {integer} = {}
+    for _, value in ipairs(term.args or {}) do
+        out[#out + 1] = value
+    end
+    for _, value in ipairs(term.values or {}) do
+        out[#out + 1] = value
+    end
+    for _, value in ipairs({term.value or 0, term.callee or 0, term.spread or 0}) do
+        if value > 0 then
+            out[#out + 1] = value
+        end
+    end
+    for _, edge in ipairs(term.edges or {}) do
+        for _, value in ipairs(edge.args) do
+            out[#out + 1] = value
+        end
+    end
+
+    return out
+end
+
+-- Works out where each block last reads each value, and which of the function's
+-- parameters it or a later one reads.
+local function reading(sc: Scope): nil
+    local g = sc.its.source.graph
+    local live: {{[integer]: boolean}} = {}
+    for id, block in ipairs(g.blocks) do
+        local last: {[integer]: integer} = {}
+        for at, op in ipairs(block.op) do
+            for index = (facts.IMMEDIATES[op] or 0) + 1, #block.args[at] do
+                last[block.args[at][index]] = at
+            end
+            if block.dst[at] ~= nil and block.dst[at] ~= 0 then
+                sc.made[block.dst[at]] = {block = id, at = at}
+            end
+        end
+        for _, value in ipairs(passedOn(block.term)) do
+            last[value] = #block.op + 1
+        end
+        sc.last[id], live[id] = last, {}
+        for value in pairs(last) do
+            if value <= g.nparams then
+                live[id][value] = true
+            end
+        end
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for id = #g.blocks, 1, -1 do
+            for _, edge in ipairs(g.blocks[id].term.edges or {}) do
+                for value in pairs(live[edge.target]) do
+                    if not live[id][value] or (sc.last[id][value] or 0) <= #g.blocks[id].op then
+                        live[id][value], sc.last[id][value], changed = true, #g.blocks[id].op + 1, true
+                    end
+                end
+            end
+        end
+    end
+    for id in ipairs(g.blocks) do
+        local list: {integer} = {}
+        for value in pairs(live[id]) do
+            list[#list + 1] = value
+        end
+        table.sort(list)
+        sc.live[id] = list
+    end
+end
+
+-- Lowers one function by what is known of those it calls so far.
+local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contracts: {any}): Writer
+    local g = graphs.new(its.name, its.signature)
+    local w = ownedblocks.writer(g, k.all)
+    local sc = Scope(
+        k = k,
+        w = w,
+        its = its,
+        known = known,
+        contracts = contracts,
+        live = {},
+        last = {},
+        blocks = {},
+        made = {}
+    )
+    reading(sc)
+    ownedblocks.reserve(w, function(): nil
+        local parameters: {Defined} = {}
+        for index, each in ipairs(its.signature.parameters) do
+            parameters[index] = ownedblocks.defined(w, each.type, REF, -index)
+        end
+        local s, values = ownedblocks.open(w, parameters)
+        local p = Place(of = sc, id = 1, mode = "", s = s, at = {}, now = 0, building = {}, asked = {}, stopped = false)
+        for index, value in ipairs(values) do
+            p.at[index] = value
+        end
+        run(p, 1)
+    end)
+    ownedblocks.write(w)
+
+    return w
+end
+
+--- Lowers the functions `sources` of a program, whose calls `contracts` describe, and
+--- answers their graphs by id. `types` gets the types they use.
+---
+--- What a function does, fail, suspend or free, is only known once those it calls are.
+--- So each is taken to do nothing at first, and what calls it is lowered again when it
+--- turns out to.
+--- @raises string when a function holds something there is no lowering for
+export function lower(types: Types, sources: {Source}, contracts: {any}): {[integer]: Graph}
+    local k = facts.kinds(types)
+    local known = facts.of(k, sources)
+    local out: {[integer]: Graph} = {}
+    local pending: {integer}, waiting: {[integer]: boolean} = {}, {}
+    for index = #sources, 1, -1 do
+        pending[#pending + 1], waiting[sources[index].id] = sources[index].id, true
+    end
+    while #pending > 0 do
+        local id = table.remove(pending) as integer
+        local its = known[id] as Known
+        waiting[id] = nil
+        local w = lowered(k, its, known, contracts)
+        out[id] = w.g
+        local signature, doing = its.signature, w.doing
+        if doing.fails and not signature.fails
+            or doing.suspends and not signature.suspends
+            or doing.frees and not signature.frees
+        then
+            signature.fails = signature.fails or doing.fails
+            signature.suspends = signature.suspends or doing.suspends
+            signature.frees = signature.frees or doing.frees
+            for caller in pairs(its.callers) do
+                if not waiting[caller] then
+                    pending[#pending + 1], waiting[caller] = caller, true
+                end
+            end
+        end
+    end
+
+    return out
+end

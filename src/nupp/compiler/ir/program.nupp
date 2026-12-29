@@ -1,0 +1,70 @@
+--[[
+A checked program as the portable typed IR (nupp.core.ir): the graph of each of its
+functions, their types, and which of them set up its modules.
+
+It starts from what the evaluator gives of the program (nupp.compiler.vm.programgraph),
+so a program has the same functions here as it has in an image.
+]]
+
+const contracts = require("nupp.compiler.vm.coregraphcontracts")
+const exacttypes = require("nupp.compiler.vm.exacttypes")
+const lower = require("nupp.compiler.ir.lower")
+const programtyping = require("nupp.compiler.vm.programtyping")
+const {type Graph} = require("nupp.core.ir.graph")
+const {type Source} = require("nupp.compiler.ir.facts")
+const {type Unit} = require("nupp.core.ir.unit")
+const units = require("nupp.core.ir.unit")
+
+-- How many bytes a pointer has in the graphs this reads. Nothing in the IR depends on
+-- it.
+const POINTER_BYTES = 8
+
+--- A module and the name of the function that sets it up.
+export type Module = {
+    name: string,
+    calls: string
+}
+
+--- A program as one unit, whose entry is that of the module the program starts with.
+--- `modules` has them all, for what the unit asks its host to load.
+export type Program = {
+    unit: Unit,
+    modules: {Module}
+}
+
+--- The program `compiled`, what nupp.compiler.vm.programgraph.compile gives.
+--- @raises string when a function holds something there is no lowering for
+export function of(compiled: any): Program
+    local normalized = contracts.normalize(compiled, POINTER_BYTES)
+    local sources: {Source} = {}
+    -- A generic's versions are left out: its calls go to its one body here.
+    for _, made in ipairs(programtyping.typings(normalized, compiled)) do
+        if made.version == nil then
+            local signature = normalized.signatures[normalized.catalog[made.id + 1].signature + 1]
+            sources[
+                #sources + 1
+            ] = {
+                id = made.id,
+                graph = made.graph,
+                typed = exacttypes.of(made.graph, made.classes, made.expected, made.wraps),
+                variadic = signature.variadic == true
+            }
+        end
+    end
+    local entry = compiled.header.entry as string
+    local unit = units.new(entry)
+    local functions = lower.lower(unit.types, sources, normalized.contracts)
+    for index, source in ipairs(sources) do
+        unit.functions[index] = functions[source.id] as Graph
+    end
+    local modules: {Module} = {}
+    for index, module in ipairs(compiled.header.modules as {any}) do
+        local calls = (functions[module.chunk] as Graph).name
+        modules[index] = {name = module.name, calls = calls}
+        if module.name == entry then
+            unit.entry = calls
+        end
+    end
+
+    return {unit = unit, modules = modules}
+end
