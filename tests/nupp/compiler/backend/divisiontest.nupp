@@ -4,6 +4,7 @@
 
 const division = require("nupp.compiler.backend.division")
 const ir = require("nupp.compiler.backend.ir")
+const literal = require("nupp.compiler.backend.literal")
 
 local function lessUnsigned(a: integer, b: integer): boolean
     return a ~ math.mininteger < b ~ math.mininteger
@@ -16,17 +17,17 @@ local function divide(a: integer, b: integer): integer
     end
     local quotient = (a >> 1) // b << 1
 
-    return lessUnsigned(a - quotient * b, b) and quotient or quotient + 1
+    return lessUnsigned(literal.subtract(a, literal.multiply(quotient, b)), b) and quotient or quotient + 1
 end
 
 -- The high word of an unsigned product, from the halves of each word.
 local function high(a: integer, b: integer): integer
     const LOW = 0xffffffff
-    local lows = (a & LOW) * (b & LOW)
-    local first = (a >> 32) * (b & LOW) + (lows >> 32)
-    local second = (a & LOW) * (b >> 32) + (first & LOW)
+    local lows = literal.multiply(a & LOW, b & LOW)
+    local first = literal.add(literal.multiply(a >> 32, b & LOW), lows >> 32)
+    local second = literal.add(literal.multiply(a & LOW, b >> 32), first & LOW)
 
-    return (a >> 32) * (b >> 32) + (first >> 32) + (second >> 32)
+    return literal.add(literal.multiply(a >> 32, b >> 32), (first >> 32) + (second >> 32))
 end
 
 local function arithmeticShift(a: integer, by: integer): integer
@@ -36,11 +37,11 @@ end
 -- What `op` gives, or an error for one a division may not use.
 local function run(op: integer, a: integer, b: integer): integer
     if op == ir.OP_IADD then
-        return a + b
+        return literal.add(a, b)
     elseif op == ir.OP_ISUB then
-        return a - b
+        return literal.subtract(a, b)
     elseif op == ir.OP_IMUL then
-        return a * b
+        return literal.multiply(a, b)
     elseif op == ir.OP_BAND then
         return a & b
     elseif op == ir.OP_USHR then
@@ -52,7 +53,7 @@ local function run(op: integer, a: integer, b: integer): integer
     elseif op == ir.OP_UMULHI then
         return high(a, b)
     elseif op == ir.OP_SMULHI then
-        return high(a, b) - (a < 0 and b or 0) - (b < 0 and a or 0)
+        return literal.subtract(literal.subtract(high(a, b), a < 0 and b or 0), b < 0 and a or 0)
     end
     error("a division by a constant uses " .. tostring(ir.opNames[op]), 0)
 end
@@ -94,7 +95,7 @@ local function words(): {integer}
     end
     local bits: integer = 0x9e3779b97f4a7c15
     for _ = 1, 40 do
-        bits = bits * 0x5851f42d4c957f2d + 0x14057b7ef767814f
+        bits = literal.add(literal.multiply(bits, 0x5851f42d4c957f2d), 0x14057b7ef767814f)
         found[#found + 1] = bits
     end
 
@@ -119,7 +120,10 @@ export function unsignedDivisionsAreExact(): string
             local made = written(ir.OP_UDIV, value, divisor)
             assert(made == nil or made == quotient, ("%d // %d"):format(value, divisor))
             made = written(ir.OP_UREM, value, divisor)
-            assert(made == nil or made == value - quotient * divisor, ("%d %% %d"):format(value, divisor))
+            assert(
+                made == nil or made == literal.subtract(value, literal.multiply(quotient, divisor)),
+                ("%d %% %d"):format(value, divisor)
+            )
         end
     end
 
@@ -131,13 +135,16 @@ export function signedDivisionsRoundTowardZero(): string
     for _, divisor in ipairs(divisors()) do
         for _, value in ipairs((divisor == 0 or divisor == -1) and {} or values) do
             local quotient = value // divisor
-            if quotient * divisor ~= value and (value < 0) ~= (divisor < 0) then
+            if literal.multiply(quotient, divisor) ~= value and (value < 0) ~= (divisor < 0) then
                 quotient += 1
             end
             local made = written(ir.OP_SDIV, value, divisor)
             assert(made == nil or made == quotient, ("%d // %d"):format(value, divisor))
             made = written(ir.OP_SREM, value, divisor)
-            assert(made == nil or made == value - quotient * divisor, ("%d %% %d"):format(value, divisor))
+            assert(
+                made == nil or made == literal.subtract(value, literal.multiply(quotient, divisor)),
+                ("%d %% %d"):format(value, divisor)
+            )
         end
     end
 
