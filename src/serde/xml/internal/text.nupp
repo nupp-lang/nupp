@@ -62,8 +62,9 @@ export function position(source: string, offset: integer): (integer, integer)
     return line, limit - lineStart + 1
 end
 
---- Counts how many times `position` has run, so a test can show the success
---- path never does.
+--- How many times an error has computed a line and column, so a test can
+--- show the success path never does.
+--- @internal
 export const counters: {positions: integer} = {positions = 0}
 
 --- Raises a syntax error at a byte offset of a document.
@@ -82,7 +83,7 @@ export function fail(
     rule: string,
     message: string,
     path: string?,
-    code: errors.Code?
+    code: errors.ErrorCode?
 ): never
     local line: integer? = nil
     local column: integer? = nil

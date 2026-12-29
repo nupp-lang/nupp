@@ -444,7 +444,7 @@ local function assemble(returns: boolean): any
     local root = need(os.getenv("NUPP_COMPILER_ROOT"), "build source root required")
     local snapshotPath = root .. "/build/" .. directory .. "/snapshot.json"
     local snapshotText = read(snapshotPath)
-    local snapshot = require("nupp.serde.internal.json.values").decode(snapshotText)
+    local snapshot = require("nupp.serde.internal.json.values").decodevalue(snapshotText)
     need(snapshot.version == 1 and snapshot.target == "aarch64-apple-darwin", "fixed snapshot version/target")
     local requested = {}
     for index, entry in ipairs(paths) do

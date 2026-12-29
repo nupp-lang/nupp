@@ -90,12 +90,12 @@ local record Output<M is core.Member> is aggregates.Writer<M>
     end
 
     function writenumbertoken(exclusive self, member: M, value: string): nil
-        json.numberToken(value)
+        json.numbertoken(value)
         self:put(member, {"numberToken", value})
     end
 
     function writebiginteger(exclusive self, member: M, value: string): nil
-        documents.bigInteger(value)
+        documents.biginteger(value)
         self:put(member, {"bigInteger", value})
     end
 
@@ -105,11 +105,11 @@ local record Output<M is core.Member> is aggregates.Writer<M>
     end
 
     function writefloat(exclusive self, member: M, value: number, width: 32 | 64): nil
-        self:put(member, {"float", numbers.floating(value, width, true), width})
+        self:put(member, {"float", numbers.float(value, width, true), width})
     end
 
     function writedecimal(exclusive self, member: M, borrows value: core.Decimal): nil
-        documents.bigInteger(value.coefficient)
+        documents.biginteger(value.coefficient)
         assert(value.exponent % 1 == 0 and math.abs(value.exponent) <= 9007199254740991, "invalid decimal exponent")
         self:put(member, {"decimal", value.coefficient, value.exponent})
     end

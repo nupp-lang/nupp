@@ -56,7 +56,7 @@ local record Algorithm is provider.Algorithm
             return AdlerState(high = 0, low = 1)
         end
         const empty = ""
-        local bytes = span.fromString(empty)
+        local bytes = span.fromstring(empty)
         local state, snapshot = crc.update(self.id, nil, bytes)
 
         return CrcState(id = self.id, state = state, snapshot = snapshot)

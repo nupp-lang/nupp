@@ -87,9 +87,9 @@ export interface MutableWindow is Window
     shutdown: function(borrows self: MutableWindow): nil
 end
 
---- Closes the window. The affine terminal `open` names, so it consumes: a
---- closed window is not a value. May suspend, so a pending frame drains and is
---- not abandoned.
+--- Closes the window. The affine terminal `open` names, so it consumes: a closed
+--- window is not a value. May suspend, so a pending frame drains and is not
+--- abandoned.
 export function close(takes self: Window): nil
     local window = @unsafe own.release(self) as MutableWindow
     window:shutdown()

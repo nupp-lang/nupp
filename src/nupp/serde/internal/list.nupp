@@ -56,7 +56,14 @@ local record Adapter<V is own.Copyable, M is core.Member> is core.Adapter<{V}, M
         return values
     end
 end
-export function adapter<V is own.Copyable, M is core.Member>(
+
+--- A list of values that share one element adapter.
+---
+--- @param member the member the list sits at
+--- @param element the member each element sits at
+--- @param adapter the element adapter
+--- @return the adapter
+export function list<V is own.Copyable, M is core.Member>(
     member: M,
     element: M,
     adapter: core.Adapter<V, M>

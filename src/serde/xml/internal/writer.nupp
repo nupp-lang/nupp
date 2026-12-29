@@ -37,6 +37,7 @@ local function checkchars(value: string, what: string): nil
     end
 end
 
+--- A writer of escaped, well-formed XML.
 export record Writer
     @private parts: {string}
     @private count: integer = 0

@@ -107,7 +107,7 @@ local function compare(recorded: string): (integer, integer)
             local request = line:sub(1, tab - 1)
             local expected = line:sub(tab + 1)
             local answered = corecdecl.request(request)
-            local equal, why = same(json.decode(expected), json.decode(answered), "")
+            local equal, why = same(json.decodevalue(expected), json.decodevalue(answered), "")
             if not equal then
                 mismatches = mismatches + 1
                 if mismatches <= 20 then

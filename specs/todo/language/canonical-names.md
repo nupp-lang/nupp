@@ -238,7 +238,7 @@ graph TD
     - `scripts/toolchain.pins` names the seed, and
       `nupp fixpoint --runtime core` passes from it.
 - [ ] `canonical-library` Give the library one name for each thing (**PHASE**)
-  - [ ] `canonical-move` Rewrite the forwarded exports (R1, R2)
+  - [x] `canonical-move` Rewrite the forwarded exports (R1, R2)
     - Door: one-way: `serde.yaml` loses `NULL`, `asarray`, `asobject` and `isarray`.
     - The check reports nothing in `src`, every other public name is
       unchanged, and every suite and `nupp fixpoint --runtime core` pass.

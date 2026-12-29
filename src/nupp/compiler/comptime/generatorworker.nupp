@@ -33,7 +33,7 @@ export function main(argv: {string}): integer
     local text = requestPath and fs.readFile(requestPath)
     local wire: any = nil
     if text then
-        wire = json.decode(text, json.NULL)
+        wire = json.decodevalue(text, json.NULL)
     end
     if type(wire) ~= "table" or not resultPath then
         return 2
@@ -95,7 +95,7 @@ export function main(argv: {string}): integer
             return debug.traceback(tostring(problem))
         end
     )
-    fs.writeFile(resultPath, json.encode({ok = succeeded, error = failure, diagnostics = diagnostics}) .. "\n")
+    fs.writeFile(resultPath, json.encodevalue({ok = succeeded, error = failure, diagnostics = diagnostics}) .. "\n")
 
     return succeeded and 0 or 1
 end

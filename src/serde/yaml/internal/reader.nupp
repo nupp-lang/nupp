@@ -108,7 +108,7 @@ local function location(event: codec.Item): Location
     return Location(byte = event.index, line = event.line, column = event.column)
 end
 
-local function fail(reader: Reader, code: errors.Code, message: string, at: Location?): never
+local function fail(reader: Reader, code: errors.ErrorCode, message: string, at: Location?): never
     error(
         errors.Error(
             code = code,
@@ -396,7 +396,7 @@ local record ValueBuilder is Builder
             end
         end
 
-        return marks.asArray(result)
+        return marks.asarray(result)
     end
 
     function mapping(self, keys: {any}, values: {any}, count: integer): any
@@ -408,7 +408,7 @@ local record ValueBuilder is Builder
             end
         end
 
-        return marks.asObject(result)
+        return marks.asobject(result)
     end
 
     function locate(self, value: any, at: Location): nil
@@ -428,7 +428,7 @@ local record DocumentBuilder is Builder
         if kind == "null" then
             return documents.null()
         elseif kind == "boolean" then
-            return documents.boolean(value as boolean)
+            return documents.bool(value as boolean)
         elseif kind == "integer" then
             return documents.integer(core.Integer(decimal = tostring(value), width = 64, signed = true))
         elseif kind == "float" then

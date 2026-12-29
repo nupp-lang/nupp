@@ -40,6 +40,8 @@ See
 [command-line-applications.md](docs/learn/projects/command-line-applications.md).
 ]]
 
+export nupp.cli.internal.optparser.{TokenKind}
+
 local cliModule = {}
 const {type Entry} = require("nupp.derive")
 
@@ -47,7 +49,6 @@ const parser = require("nupp.cli.internal.optparser")
 const {type DecodeError} = require("nupp.cli.internal.decode")
 const {type ApplicationOptions, type Application, type Invocation} = require("nupp.cli.internal.application")
 
-export type TokenKind = parser.TokenKind
 type cliModule.ValueArity = parser.ValueArity
 type cliModule.Pattern = parser.Pattern
 type cliModule.OptParserConfig = parser.OptParserConfig

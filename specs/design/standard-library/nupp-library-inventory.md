@@ -534,7 +534,7 @@ the methods on its exported types.
 | `serde.xml.Reader` | Keep | `text` |  |
 | `serde.xml.ReaderOptions` | Keep |  | `comments`, `encoding`, `maxdepth`, `maxtokenbytes`, `namespaces`, `pis`, `strict` |
 | `serde.xml.Writer` | Keep | `attribute`, `cdata`, `closeStart`, `comment`, `element`, `finish`, `finishelement`, `flush`, `pi`, `put`, `ready`, `start`, `text` |  |
-| `serde.yaml` | Keep | `asarray`, `asobject`, `decode`, `decodeall`, `decodevalue`, `encode`, `encodevalue`, `isarray` | `DecodeOptions`, `NULL` |
+| `serde.yaml` | Keep | `decode`, `decodeall`, `decodevalue`, `encode`, `encodevalue` | `DecodeOptions` |
 | `serde.yaml.DecodeOptions` | Keep |  | `maxbytes`, `maxdepth`, `maxnodes` |
 
 ## Database

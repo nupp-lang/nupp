@@ -22,9 +22,17 @@ assert(titles[1] == "News")
 See [xml.md](docs/learn/runtime/data/xml.md) for the guide.
 ]]
 
+import serde.xml.internal.plan.{FieldOptions}
+import serde.xml.internal.tree.{Element}
+import serde.xml.internal.writer.{Writer}
+
+export serde.xml.internal.chars.{isname}
+export serde.xml.internal.plan.{FieldOptions}
+export serde.xml.internal.text.{counters, escapeattribute, escapetext}
+export serde.xml.internal.tree.{Attribute, Element}
+export serde.xml.internal.writer.{Writer}
+
 local cursors = require("serde.xml.internal.cursor")
-local text = require("serde.xml.internal.text")
-local chars = require("serde.xml.internal.chars")
 local plans = require("serde.xml.internal.plan")
 local trees = require("serde.xml.internal.tree")
 local writers = require("serde.xml.internal.writer")
@@ -309,17 +317,6 @@ export function reader(source: string | Chunks, options: ReaderOptions?): Reader
     return Reader(cursor = cursor)
 end
 
---- An element of a tree from [](parse): its names, attributes and nodes,
---- with lookups by name.
----
---- Without `namespaces`, a lookup matches the qualified name as written, and
---- one that passes a namespace URI raises, so feed code cannot match on a
---- prefix another publisher spells differently.
-export type Element = trees.Element
-
---- One attribute of an [](Element).
-export type Attribute = trees.Attribute
-
 --- Parses a document into an element tree.
 ---
 --- Comments, processing instructions and the DOCTYPE are left out; text
@@ -345,9 +342,6 @@ export function parse(source: string | Chunks, options: ReaderOptions?): Element
     return trees.build(reader(source, options).cursor)
 end
 
---- A writer of escaped, well-formed XML.
-export type Writer = writers.Writer
-
 --- Starts a writer.
 ---
 --- ```nupp
@@ -363,26 +357,6 @@ export type Writer = writers.Writer
 export function writer(sink: (function(chunk: string): nil)?, declaration: boolean?): Writer
     return writers.new(sink, declaration)
 end
-
---- XML mapping for one field: attributes, flattened lists, list member and
---- map entry names, the namespace to write, and timestamp and base64
---- representations.
----
---- ```nupp
---- local xml = serde.xml
---- local record Item
----     id: string
----     tags: {string} = {}
---- end
---- local items = xml.codec(Item, {fields = {
----     id = xml.FieldOptions(attribute = true),
----     tags = xml.FieldOptions(flattened = true, name = "tag"),
---- }})
---- assert(items:encode(Item(id = "7", tags = {"a", "b"})) == [[<Item id="7"><tag>a</tag><tag>b</tag></Item>]])
---- ```
-export type FieldOptions = plans.FieldOptions
-
-export const FieldOptions = plans.FieldOptions
 
 --- What a typed codec is built with.
 ---
@@ -625,18 +599,3 @@ end
 export function encode<T is own.Copyable>(binding: serde.Binding<T>, value: T): string
     return bindingCodec(binding):encode(value)
 end
-
---- Whether a string is an XML `Name` by the fifth edition's Unicode rules,
---- which the strict mode holds every name to.
-export const isname: function(value: string): boolean = chars.isname
-
---- Escapes character data for XML text.
-export const escapetext: function(value: string): string = text.escapetext
-
---- Escapes a value for a double-quoted XML attribute.
-export const escapeattribute: function(value: string): string = text.escapeattribute
-
---- How many times an error has computed a line and column, so a test can
---- show the success path never does.
---- @internal
-export const counters: {positions: integer} = text.counters
