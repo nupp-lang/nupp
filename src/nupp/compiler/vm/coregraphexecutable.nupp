@@ -222,7 +222,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         maximumArguments = math.max(maximumArguments, (g.nparams as integer) + callwindow.CALL_CHAIN) as integer
     end
     local valueBase = (g.nparams as integer) + 2
-    local slotOf, slotCount = typedrecords.slots(g, bodies, typing ~= nil and typing.captured or {}, lands or checks)
+    -- The captures the frame may hold in its own storage, the closure it runs among
+    -- them.
+    local borrowed: {[integer]: boolean} = typing ~= nil and typing.captured or {}
+    local slotOf, slotCount = typedrecords.slots(g, bodies, borrowed, lands or checks)
     -- The frame's private object range sits below call scratch, so the
     -- ordinary call ABI and its top-of-window metamethod slots still agree.
     local objectBase = valueBase + slotCount
@@ -1509,7 +1512,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     end
                     -- The slots of the call window that hold objects.
                     local passed: {integer} = {}
-                    if typedPlan.tabled[term.callee] then
+                    if typedPlan.tabled[term.callee] or borrowed[term.callee] then
                         passed[1] = callBase
                     end
                     if typedCall ~= nil then

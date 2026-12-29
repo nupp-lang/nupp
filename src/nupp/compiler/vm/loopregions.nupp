@@ -8,7 +8,8 @@ region object. A pass then starts where the first one did.
 
 An edge out of the loop closes the region too, so what the last pass built goes when
 the loop ends, by whatever way, and not when the function returns. One that leaves
-several loops closes the outermost, which frees what the others hold. It stays open
+several loops closes the outermost, which frees what the others hold. The close comes
+after the check for a landed error the edge leads to, if any (`exits`). It stays open
 where something built in the loop is used after it: an enclosing loop's close or the
 function's return frees that. An error that leaves the function frees it as a return
 does, and one that lands in it leaves the loop by an edge.
@@ -20,6 +21,10 @@ before the header does.
 ]]
 
 local {flow} = require("nupp.compiler.pe.graphcommon")
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+const frametables = require("nupp.compiler.vm.frametables")
+
+const LANDED: integer = corelibrary.id("LANDED")
 
 --- What an edge does to loops' regions, each by its number, 0 the first: the one it
 --- closes, then the one it opens.
@@ -209,6 +214,38 @@ local function usedPast(
     return false
 end
 
+-- The edges `block` of `loop`, in graph `g`, leaves the loop by, where a close may go.
+-- No close may come just before a check for a landed error, which has to follow what
+-- failed (nupp.runtime.core.landingchecks). A block that opens with one is left by its
+-- own edges in place of the edge to it, when only the loop reaches it. Past any other
+-- the region stays open: most only raise the error again, which ends the function.
+local function exits(g: any, cfg: any, loop: Loop, block: integer): {any}
+    local out: {any} = {}
+    local seen: {[integer]: boolean} = {}
+    local work: {integer} = {block}
+    while #work > 0 do
+        for _, edge in ipairs(g.blocks[table.remove(work) as integer].term.edges or {}) do
+            local target: integer = edge.target
+            if loop.body[target] or seen[target] then
+                continue
+            elseif not frametables.checked(g, g.blocks[target], 0, LANDED) then
+                out[#out + 1] = edge
+                continue
+            end
+            seen[target] = true
+            local only = true
+            for _, from in ipairs(cfg.incoming[target]) do
+                only = only and loop.body[from.from] == true
+            end
+            if only then
+                work[#work + 1] = target
+            end
+        end
+    end
+
+    return out
+end
+
 --- Places the objects `built` of graph `g`, which frame storage would hold, and answers
 --- where each goes and the regions that takes. `immediates` says how many leading
 --- operands of each operation are no values.
@@ -266,10 +303,9 @@ export function plan(g: any, built: {Built}, immediates: {[string]: integer}): (
             if not loop.body[block] or block == loop.header and not first then
                 continue
             end
-            for _, edge in ipairs(g.blocks[block].term.edges or {}) do
+            for _, edge in ipairs(exits(g, cfg, loop, block)) do
                 local crossing = regions.edges[edge]
-                if not loop.body[edge.target]
-                    and (crossing == nil or crossing.closes == nil)
+                if (crossing == nil or crossing.closes == nil)
                     and not usedPast(g, loop, edge, built, inside, uses as {[integer]: {[integer]: boolean}})
                 then
                     crossingAt(edge).closes = region

@@ -499,9 +499,12 @@ function M.aChangedBodyReachesItsCallers(): nil
     end
 
     local ok, problem = pcall(function(): nil
+        -- An edit that opens the file, or moves what follows to another line, checks
+        -- its callers again whatever the facts are.
+        worker.openDocument(provider, PROVIDER)
         local before = worker.checkFile(path)
         testAssert.eq(spell(owns(before, "build")), "new 1")
-        testAssert(edited("local n = value.n\n    return n\n") == before, "the same facts check no caller again")
+        testAssert(edited("local n = value.n return n\n") == before, "the same facts check no caller again")
         testAssert.eq(spell(owns(edited("kept[1] = value\n    return value.n\n"), "build")), "other 1", "kept now")
         testAssert.eq(spell(owns(edited("return value.n\n"), "build")), "new 1", "and no longer")
     end)

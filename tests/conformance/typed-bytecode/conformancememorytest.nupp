@@ -159,6 +159,80 @@ conformance.case(
     end
 )
 
+-- A local function that calls itself, before a loop and in one.
+local VISITED = [[
+local function visited(depth: integer): integer
+    local seen: integer = 0
+    local function visit(left: integer): nil
+        seen += 1
+        if left > 0 then
+            visit(left - 1)
+        end
+        for i = 1, left do
+            seen += 1
+        end
+        for _, step in ipairs({2, 3}) do
+            if left >= step then
+                visit(left - step)
+            end
+        end
+    end
+    visit(depth)
+    return seen
+end
+return visited(4)
+]]
+
+conformance.case(
+    "placement-and-collector#storage-classes",
+    "NEWCLOSURE.FRAME a function that calls itself around its loops",
+    function(): nil
+        conformance.lowersTo("NEWCLOSURE.FRAME", VISITED, 30)
+    end
+)
+
+-- A loop that makes an owner and a list each pass, and makes a call an error lands at.
+local OWNING = [[
+local log = ""
+local record File
+    id: integer
+
+    constructor(self, id: integer): affine(File, File.close)
+        self.id = id
+    end
+
+    function close(takes self): nil
+        log = log .. tostring(self.id)
+    end
+end
+local function risky(n: integer): integer
+    if n > 2 then
+        error("past two", 0)
+    end
+    return n
+end
+local function work(count: integer): integer
+    local total: integer = 0
+    for i = 1, count do
+        local file = File(i)
+        local parts: {integer} = {i, i}
+        total += risky(parts[1]) + #parts
+    end
+    return total
+end
+local ok, answer = pcall(work, 2)
+local failed, problem = pcall(work, 3)
+return `${ok} ${answer} ${failed} ${problem} ${log}`
+]]
+
+conformance.case(
+    "placement-and-collector#storage-classes",
+    "REGION.CLOSE a loop with an owner that an error ends",
+    function(): nil
+        conformance.lowersTo("REGION.CLOSE", OWNING, "true 7 false past two 12123")
+    end
+)
+
 conformance.case(
     "placement-and-collector#storage-classes",
     "NEWTABLE.FRAME and NEWTABLE.REGION a table only its function uses",
