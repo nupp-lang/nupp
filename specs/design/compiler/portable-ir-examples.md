@@ -156,6 +156,39 @@ Apply each change to a fresh copy. Each replacement is little-endian.
 | `60` | `02 00 00 00` | The subtraction reads its own result before definition. |
 | `68` | `03 00 00 00` | The return names a value outside the table. |
 
+### Indexed lookup
+
+Place the 108-byte example at byte 65,536 of an immutable module.
+In this fixture the function directory starts at byte 256 and has
+1,000 rows of 32 bytes. Each row holds the body offset and length as
+`u64`, then four `u32` fields for signature, flags, summary and schema
+references. These dimensions illustrate addressing only.
+
+```text
+function ID             819
+directory row           256 + 819 * 32 = 26,464
+body                    [65,536, 65,644)
+signature ID            7
+value 2 type row        65,536 + 0x1c + 2 * 4 = 65,572
+operation 1             65,536 + 0x38 + 1 * 20 = 65,612
+return operand ID       read_u32_le(65,536 + 0x68) = 2
+```
+
+The reader checks the directory once and bounds ID 819 by 1,000.
+The signature must agree with the section. The return operand points
+to value 2, whose type word names module type 3, `u32` in this fixture.
+Check the type ID against the module type count. No lookup walks the
+first 819 functions or copies an operation out to a heap object.
+
+In a second module, type 3 describes `Document`. Type 18 describes
+`Array<Document>` and stores 3 as its element type. Every value of that
+array type stores just 18 in its type row. Imports, reload and saved
+frames resolve stable identities into each module's own tables.
+
+The [layout comparison](portable-ir-layout.md) includes the five-word
+record above as the control. A different record stride changes the
+offset calculation. It never changes the meaning of the subtraction.
+
 ## Continuations
 
 A caller supplies storage for an index. Its builder initializes the

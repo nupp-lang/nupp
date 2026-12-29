@@ -235,6 +235,7 @@ graph TD
     - Capture the [index builder](../../design/compiler/portable-ir-examples.md#continuations) after registration. Restore each outcome in a fresh world. Reject a missing source owner, forged initialized field, duplicate delivery or stale continuation. Compare cleanup and wait counts across targets.
   - [ ] `snapshot-portable-history` Export any retained checkpoint
     - Restore a keyframe and deltas on another architecture after page reuse and release of the original live owners. Reject a mismatched base. Compare each state and subsequent event with a full save.
+    - Restore with type, field, function and continuation IDs renumbered in an equivalent artifact. Check shared references and resume through the destination's bindings with the original mapping gone. Reject a reused numeric ID bound to an incompatible definition.
   - [ ] `snapshot-portable-matrix` Verify cross-host resumption
     - Depends on spec: `native-code`
     - Run the [matrix](../../design/runtime/portable-snapshots.md#acceptance-matrix) on real ARM64 and x86-64 hosts across operating systems. Include native-only packages, both directions with the interpreter, different build profiles, changed revisions with migration and a missing plugin. Verify cancellation and no repeated I/O. Check exact replay on the original semantic revision only. A migrated save starts its own history.
