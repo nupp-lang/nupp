@@ -368,7 +368,7 @@ end
 
 -- A task can be dropped where it waits, and what it owns goes with it.
 function M.aWaitHasAPointAndADrop(): nil
-    local function waiting(second: integer?, suspends: boolean?): (any, any)
+    local function waiting(second: integer?, suspends: boolean?, ending: string?): (any, any)
         return owning(
             function(g: any, w: any, node: integer): nil
                 for _, point in ipairs({1, second or 2}) do
@@ -384,7 +384,7 @@ function M.aWaitHasAPointAndADrop(): nil
                 ir.emit(g, "raise", 0, {lost[1]}, {})
                 local _, dropped = ir.block(g, {own(w.node)})
                 release(g, w, dropped[1])
-                finish(g)
+                ir.emit(g, ending or "dropped", 0, {}, {})
             end,
             {fails = true, suspends = suspends ~= false, frees = true}
         )
@@ -396,6 +396,90 @@ function M.aWaitHasAPointAndADrop(): nil
     refused(g, w, "no suspension point of its own")
     g, w = waiting(nil, false)
     refused(g, w, "suspends in a function that says it doesn't")
+    g, w = waiting(nil, true, "return")
+    refused(g, w, "ends with return and is reached by a drop")
+    g, w = owning(function(g: any, w: any, node: integer): nil
+        release(g, w, node)
+        ir.emit(g, "dropped", 0, {}, {})
+    end)
+    refused(g, w, "ends with dropped and is not reached by a drop")
+end
+
+-- An element goes to the end of a list with its claim, and a list whose own objects are
+-- its elements takes them without one.
+function M.aListGrowsAtItsEnd(): nil
+    local function adding(holds: string, claimed: boolean): (any, any)
+        local w = world()
+        local list = ir.typeOf(w.all, "list", {w.node}, holds)
+        local g = ir.new(
+            "add",
+            signature(
+                {passed(list, ir.REF), passed(w.node, ir.OWN)},
+                {
+                    passed(
+                        ir.typeOf(w.all, "optional", {
+                            w.node
+                        }),
+                        ir.OWN
+                    )
+                },
+                {fails = true, frees = true}
+            )
+        )
+        local _, p = ir.block(g, {ref(list, -1), own(w.node)})
+        local value = p[2]
+        if not claimed then
+            local _, lent = ir.emit(g, "borrow", w.node, {value}, {ref(w.node, value)})
+            value = lent[1]
+        end
+        ir.emit(g, "list.push", w.node, {p[1], value}, {}, nil, {{to = 2, passes = claimed and {} or {p[2]}}})
+        if not claimed then
+            release(g, w, p[2])
+        end
+        local _, last = ir.emit(g, "list.pop", w.node, {p[1]}, {own(w.maybe)})
+        ir.emit(g, "return", 0, {last[1]}, {})
+        local _, lost = ir.block(g, claimed and {own(w.error)} or {own(w.error), own(w.node)})
+        if not claimed then
+            release(g, w, lost[2])
+        end
+        ir.emit(g, "raise", 0, {lost[1]}, {})
+
+        return g, w
+    end
+
+    local g, w = adding("own", true)
+    checker.verify(g, w.all)
+    g, w = adding("own", false)
+    refused(g, w, "which is no claim")
+    g, w = adding("inner", false)
+    refused(g, w, "of another owner without a claim")
+end
+
+function M.aSwitchListsItsValues(): nil
+    local function choosing(values: {integer}?): (any, any)
+        return owning(function(g: any, w: any, node: integer): nil
+            release(g, w, node)
+            local _, one = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 1})
+            ir.emit(g, "switch", w.i64, {one[1]}, {}, {constant = values}, {
+                {to = 2, passes = {}},
+                {to = 2, passes = {}},
+                {to = 3, passes = {}}
+            })
+            ir.block(g, {})
+            finish(g)
+            ir.block(g, {})
+            finish(g)
+        end)
+    end
+
+    local g, w = choosing({4, 9})
+    checker.verify(g, w.all)
+    g, w = choosing({4, 4})
+    refused(g, w, "lists 4 twice")
+    g, w = choosing({4})
+    refused(g, w, "another number of ways out")
+    g, w = choosing(nil)
+    refused(g, w, "lists no values")
 end
 
 -- A function that never suspends has nothing for a save: no point, and nothing to say.

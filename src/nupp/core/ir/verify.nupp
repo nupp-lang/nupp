@@ -59,6 +59,7 @@ const SETS: {
     [string]: {string}
 } = {
     int = {"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"},
+    narrow = {"i8", "i16", "i32", "u8", "u16", "u32"},
     signed = {"i8", "i16", "i32", "i64"},
     float = {"f32", "f64"},
     scalar = {"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "bool"},
@@ -85,7 +86,14 @@ const SETS: {
 -- something a caller has a borrow of.
 const TAKING: {
     [string]: boolean
-} = {replace = true, take = true, exchange = true, ["struct.with"] = true, ["module.replace"] = true}
+} = {
+    replace = true,
+    take = true,
+    exchange = true,
+    ["struct.with"] = true,
+    ["module.replace"] = true,
+    ["list.pop"] = true
+}
 
 -- The bits of each integer.
 const WIDTHS: {[string]: integer} = {i8 = 8, i16 = 16, i32 = 32, i64 = 64, u8 = 8, u16 = 16, u32 = 32, u64 = 64}
@@ -478,20 +486,50 @@ local function returning(b: Block, at: integer): nil
     end
 end
 
--- How each operand of `at` is taken, by its place.
-local function modesOf(row: Row, items: {Spelled}, signature: Signature?, skip: integer): {integer}
+-- How each operand of `at` is taken, by its place. What goes to an `inner` place goes
+-- without a claim.
+local function modesOf(row: Row, items: {Spelled}, signature: Signature?, skip: integer, inner: boolean): {integer}
     local modes: {integer} = {}
     for index, item in ipairs(items) do
         local passed = signature ~= nil and row.effects.calls and (signature as Signature).parameters[index - skip]
             or nil
-        modes[index] = passed ~= nil and (passed as Passed).mode or item.mode
+        modes[index] = passed ~= nil and (passed as Passed).mode or inner and item.mode == OWN and REF or item.mode
     end
 
     return modes
 end
 
+-- Refuses to put the last operand of `at` in a place of `base` without a claim, unless
+-- both have one owner.
+local function within(b: Block, at: integer, base: integer): nil
+    local g = b.g
+    local value = g.operands[g.operandStarts[at] + g.operandCounts[at] - 1]
+    local owner = ownerOf(b, value)
+    if owner ~= 0 and owner ~= ownerOf(b, base) then
+        refuse(b, at, ("stores value %d of another owner without a claim"):format(value))
+    end
+end
+
+-- Whether list operation `at` puts an element without a claim. The list has to be one
+-- of its type argument.
+local function listing(b: Block, at: integer, row: Row, argument: integer): boolean
+    local g = b.g
+    local base = g.operands[g.operandStarts[at]]
+    local list = kindOf(b, g.types[base])
+    if list.kind ~= "list" or list.of[1] ~= argument then
+        refuse(b, at, "has a list of another type")
+    elseif list.holds == "weak" or row.name == "list.pop" and list.holds == "inner" then
+        refuse(b, at, ("does that to a list that holds %s"):format(list.holds))
+    end
+    if list.holds == "inner" then
+        within(b, at, base)
+    end
+
+    return list.holds == "inner"
+end
+
 -- The operands and results of a place's operation, against the place.
-local function placing(b: Block, at: integer, row: Row, items: {Spelled}): integer
+local function placing(b: Block, at: integer, row: Row, items: {Spelled}): (integer, boolean)
     local g = b.g
     local immediates: Immediates = g.immediates[at] or {}
     local base = g.operands[g.operandStarts[at]]
@@ -507,17 +545,14 @@ local function placing(b: Block, at: integer, row: Row, items: {Spelled}): integ
     if allowed ~= nil and not (allowed as {[Holding]: boolean})[holds] then
         refuse(b, at, ("does that to a place that holds %s"):format(holds))
     end
-    if row.name == "store" and holds == "inner" then
-        local value = g.operands[g.operandStarts[at] + g.operandCounts[at] - 1]
-        local owner = ownerOf(b, value)
-        if owner ~= 0 and owner ~= ownerOf(b, base) then
-            refuse(b, at, ("stores value %d of another owner without a claim"):format(value))
-        end
+    local inner = holds == "inner" and (row.name == "store" or row.name == "init")
+    if inner then
+        within(b, at, base)
     elseif row.name == "take" and kindOf(b, place).kind ~= "optional" and kindOf(b, place).kind ~= "any" then
         refuse(b, at, "leaves nil in a place that can't hold it")
     end
 
-    return place
+    return place, inner
 end
 
 -- What `at` gives, against its row.
@@ -573,6 +608,24 @@ local function loan(b: Block, at: integer, row: Row): boolean
     return holds == "own"
 end
 
+-- How many edges the switch `at` has: one for each value it lists, and one for the
+-- rest.
+local function switching(b: Block, at: integer): integer
+    local listed: any = (b.g.immediates[at] or {}).constant
+    if type(listed) ~= "table" then
+        refuse(b, at, "lists no values")
+    end
+    local seen: {[any]: boolean} = {}
+    for _, each in ipairs(listed as {any}) do
+        if seen[each] then
+            refuse(b, at, ("lists %s twice"):format(tostring(each)))
+        end
+        seen[each] = true
+    end
+
+    return #(listed as {any}) + 1
+end
+
 -- Holds operation `at` to its row, and does to the block what it does.
 local function step(b: Block, at: integer, last: boolean, points: {[integer]: boolean}): nil
     local g = b.g
@@ -611,14 +664,16 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
     if row.name:find("^table%.") or row.name:find("^dynamic%.") then
         skip = 0
     end
-    local modes = modesOf(row, taken, signature, skip)
     for index = 1, count do
         readable(b, at, g.operands[g.operandStarts[at] + index - 1])
     end
-    local place: integer = 0
+    local place: integer, inner = 0, false
     if row.immediates.path and row.name ~= "raw.address" then
-        place = placing(b, at, row, taken)
+        place, inner = placing(b, at, row, taken)
+    elseif row.name == "list.push" or row.name == "list.pop" then
+        inner = listing(b, at, row, argument)
     end
+    local modes = modesOf(row, taken, signature, skip, inner)
     if row.name == "return" then
         returning(b, at)
     elseif row.effects.calls then
@@ -687,6 +742,10 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
         for _, value in ipairs(b.loans) do
             b.ended[value] = true
         end
+    elseif row.effects.moves or row.effects.calls then
+        for _, value in ipairs(b.loans) do
+            b.ended[value] = b.ended[value] or kindOf(b, g.types[value]).kind == "place"
+        end
     end
     if frees or row.effects.writes or row.effects.calls then
         b.wrote = at
@@ -719,7 +778,7 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
     elseif row.name == "branch" then
         own = 2
     elseif row.name == "switch" then
-        own = math.max(1, g.edgeCounts[at])
+        own = switching(b, at)
     end
     if g.edgeCounts[at] ~= own + (fails and 1 or 0) + (suspends and 1 or 0) then
         refuse(b, at, "has another number of ways out than it needs")
@@ -748,7 +807,7 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
     for index = 0, own - 1 do
         leave(b, at, edge + index, {})
     end
-    if row.name == "return" or row.name == "raise" then
+    if row.name == "return" or row.name == "raise" or row.name == "dropped" then
         for value in pairs(b.owed) do
             refuse(b, at, ("leaves the function with the claim value %d still has"):format(value))
         end
@@ -794,6 +853,45 @@ local function entering(b: Block): nil
             or passed.mode == REF and g.origins[value] ~= -index
         then
             refuse(b, 0, ("has parameter %d other than the function's"):format(index))
+        end
+    end
+end
+
+-- Whether each block that is reached is after a drop. One is refused that is both, or
+-- that ends the function as the other kind does.
+local function dropping(g: Graph): nil
+    local after: {[integer]: boolean} = {[1] = false}
+    local pending: {integer} = {1}
+    while #pending > 0 do
+        local number = table.remove(pending) as integer
+        local held = after[number]
+        for at = g.firsts[number], g.firsts[number] + g.counts[number] - 1 do
+            local row = ROWS[g.kinds[at]]
+            local signature = (g.immediates[at] or {}).signature
+            local suspends = row.effects.suspends
+                or row.effects.calls and signature ~= nil and (signature as Signature).suspends
+            local dropEdge: integer = -1
+            if suspends then
+                -- After the failure's, where it has one.
+                dropEdge = g.edgeStarts[at] + g.edgeCounts[at] - 1
+            end
+            if held and (row.name == "return" or row.name == "raise") or not held and row.name == "dropped" then
+                error(
+                    (
+                        "%s: block %d ends with %s and is %sreached by a drop"
+                    ):format(g.name, number, row.name, held and "" or "not "),
+                    0
+                )
+            end
+            for edge = g.edgeStarts[at], g.edgeStarts[at] + g.edgeCounts[at] - 1 do
+                local target, into = g.targets[edge], held or edge == dropEdge
+                if after[target] == nil then
+                    after[target] = into
+                    pending[#pending + 1] = target
+                elseif after[target] ~= into then
+                    error(("%s: block %d is reached by a drop and without one"):format(g.name, target), 0)
+                end
+            end
         end
     end
 end
@@ -856,4 +954,5 @@ export function verify(g: Graph, types: Types): nil
     if #g.firsts == 0 then
         error(g.name .. ": has no blocks", 0)
     end
+    dropping(g)
 end
