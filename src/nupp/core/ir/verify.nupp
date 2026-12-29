@@ -81,6 +81,12 @@ const SETS: {
     }
 }
 
+-- The operations that take a claim out of a place, which may be the last one of
+-- something a caller has a borrow of.
+const TAKING: {
+    [string]: boolean
+} = {replace = true, take = true, exchange = true, ["struct.with"] = true, ["module.replace"] = true}
+
 -- The bits of each integer.
 const WIDTHS: {[string]: integer} = {i8 = 8, i16 = 16, i32 = 32, i64 = 64, u8 = 8, u16 = 16, u32 = 32, u64 = 64}
 
@@ -685,12 +691,25 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
     if frees or row.effects.writes or row.effects.calls then
         b.wrote = at
     end
+    -- What the function does, its signature has said to its callers.
+    local promised = g.signature
+    if suspends and not promised.suspends then
+        refuse(b, at, "suspends in a function that says it doesn't")
+    elseif row.name == "raise" and not promised.fails then
+        refuse(b, at, "fails a function that says it doesn't")
+    elseif not promised.frees
+        and (suspends or TAKING[row.name] or row.effects.calls and (signature as Signature).frees)
+    then
+        refuse(b, at, "may free what a caller borrows in a function that says it doesn't")
+    end
     if suspends then
         local point = immediates.point
         if point == nil or points[point as integer] then
             refuse(b, at, "has no suspension point of its own")
         end
         points[point as integer] = true
+    elseif immediates.point ~= nil then
+        refuse(b, at, "has a suspension point and never suspends")
     end
     -- The edges: a failure's, a drop's, then a terminator's own.
     local edge = g.edgeStarts[at]

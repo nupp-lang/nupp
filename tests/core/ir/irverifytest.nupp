@@ -254,24 +254,27 @@ end
 
 function M.aLoanEndsWhereSomethingMayFreeIt(): nil
     local function calling(frees: boolean, claims: boolean): (any, any)
-        return owning(function(g: any, w: any, node: integer): nil
-            local _, name = ir.emit(g, "load", w.string, {node}, {ref(w.string, node, true)}, {path = {NAME}})
-            local value = name[1]
-            if claims then
-                local _, kept = ir.emit(g, "claim", w.string, {value}, {own(w.string)})
-                value = kept[1]
-            end
-            ir.emit(g, "call", 0, {node}, {}, {
-                name = "tests.rename",
-                signature = signature({passed(w.node, ir.REF)}, {}, {frees = frees})
-            })
-            ir.emit(g, "length", w.string, {value}, {plain(w.i64)})
-            if claims then
-                release(g, w, value)
-            end
-            release(g, w, node)
-            finish(g)
-        end)
+        return owning(
+            function(g: any, w: any, node: integer): nil
+                local _, name = ir.emit(g, "load", w.string, {node}, {ref(w.string, node, true)}, {path = {NAME}})
+                local value = name[1]
+                if claims then
+                    local _, kept = ir.emit(g, "claim", w.string, {value}, {own(w.string)})
+                    value = kept[1]
+                end
+                ir.emit(g, "call", 0, {node}, {}, {
+                    name = "tests.rename",
+                    signature = signature({passed(w.node, ir.REF)}, {}, {frees = frees})
+                })
+                ir.emit(g, "length", w.string, {value}, {plain(w.i64)})
+                if claims then
+                    release(g, w, value)
+                end
+                release(g, w, node)
+                finish(g)
+            end,
+            {frees = frees}
+        )
     end
 
     local g, w = calling(false, false)
@@ -283,26 +286,34 @@ function M.aLoanEndsWhereSomethingMayFreeIt(): nil
 end
 
 function M.aPlaceThatHoldsAClaimIsReplaced(): nil
-    local function writing(name: string): (any, any)
-        return owning(function(g: any, w: any, node: integer): nil
-            local _, text = ir.emit(g, "const.string", 0, {}, {ref(w.string, 0)}, {constant = "new"})
-            local _, kept = ir.emit(g, "claim", w.string, {text[1]}, {own(w.string)})
-            ir.emit(g, name, w.string, {node, kept[1]}, {}, {path = {NAME}})
-            release(g, w, node)
-            finish(g)
-        end)
+    local function writing(name: string, frees: boolean?): (any, any)
+        return owning(
+            function(g: any, w: any, node: integer): nil
+                local _, text = ir.emit(g, "const.string", 0, {}, {ref(w.string, 0)}, {constant = "new"})
+                local _, kept = ir.emit(g, "claim", w.string, {text[1]}, {own(w.string)})
+                ir.emit(g, name, w.string, {node, kept[1]}, {}, {path = {NAME}})
+                release(g, w, node)
+                finish(g)
+            end,
+            {frees = frees ~= false}
+        )
     end
 
     local g, w = writing("replace")
     checker.verify(g, w.all)
     g, w = writing("store")
     refused(g, w, "to a place that holds own")
-    g, w = owning(function(g: any, w: any, node: integer): nil
-        local _, taken = ir.emit(g, "take", w.string, {node}, {own(w.string)}, {path = {NAME}})
-        release(g, w, taken[1])
-        release(g, w, node)
-        finish(g)
-    end)
+    g, w = writing("replace", false)
+    refused(g, w, "may free what a caller borrows")
+    g, w = owning(
+        function(g: any, w: any, node: integer): nil
+            local _, taken = ir.emit(g, "take", w.string, {node}, {own(w.string)}, {path = {NAME}})
+            release(g, w, taken[1])
+            release(g, w, node)
+            finish(g)
+        end,
+        {frees = true}
+    )
     refused(g, w, "leaves nil in a place that can't hold it")
 end
 
@@ -357,7 +368,7 @@ end
 
 -- A task can be dropped where it waits, and what it owns goes with it.
 function M.aWaitHasAPointAndADrop(): nil
-    local function waiting(second: integer?): (any, any)
+    local function waiting(second: integer?, suspends: boolean?): (any, any)
         return owning(
             function(g: any, w: any, node: integer): nil
                 for _, point in ipairs({1, second or 2}) do
@@ -375,7 +386,7 @@ function M.aWaitHasAPointAndADrop(): nil
                 release(g, w, dropped[1])
                 finish(g)
             end,
-            {fails = true, suspends = true}
+            {fails = true, suspends = suspends ~= false, frees = true}
         )
     end
 
@@ -383,6 +394,24 @@ function M.aWaitHasAPointAndADrop(): nil
     checker.verify(g, w.all)
     g, w = waiting(1)
     refused(g, w, "no suspension point of its own")
+    g, w = waiting(nil, false)
+    refused(g, w, "suspends in a function that says it doesn't")
+end
+
+-- A function that never suspends has nothing for a save: no point, and nothing to say.
+function M.onlyWhatSuspendsHasAPoint(): nil
+    local function calling(point: integer?): (any, any)
+        return owning(function(g: any, w: any, node: integer): nil
+            ir.emit(g, "call", 0, {}, {}, {name = "tests.other", signature = signature({}, {}), point = point})
+            release(g, w, node)
+            finish(g)
+        end)
+    end
+
+    local g, w = calling()
+    checker.verify(g, w.all)
+    g, w = calling(1)
+    refused(g, w, "has a suspension point and never suspends")
 end
 
 -- A borrow goes to another block only beside the claim it is from.
