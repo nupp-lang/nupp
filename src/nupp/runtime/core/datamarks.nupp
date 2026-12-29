@@ -45,6 +45,12 @@ export function passed(mark: uint64): uint64
     return mark & STORAGE_BITS
 end
 
+-- What `mark` says but for its frame's result: the depths, and which values stack is
+-- its own.
+export function depths(mark: uint64): uint64
+    return mark & ~STORAGE_BITS
+end
+
 -- The bits that put a result where `destination`, RESULT_FRAME, RESULT_REGION or
 -- RESULT_HELD, says, for a caller whose own values stack is `own`. One in a region the
 -- program holds is on neither stack.

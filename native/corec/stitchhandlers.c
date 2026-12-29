@@ -17,6 +17,7 @@
 
 #include "chunkopcodes.h"
 #include "context.h"
+#include "directcalls.h"
 #include "frameaccess.h"
 #include "frames.h"
 #include "guestscope.h"
@@ -286,6 +287,11 @@ static void depart (const uint8_t *pc) {
   }
 }
 
+/* What `nuppstitchstep` takes for a typed call or return. */
+_Static_assert(CHUNKOPCODES_TYPED_RET_I == CHUNKOPCODES_TYPED_CALLT + 1 &&
+                   CHUNKOPCODES_TYPED_RET_N == CHUNKOPCODES_TYPED_CALLT + 6,
+               "typed calls and returns");
+
 /* Where stitched code goes on that had an instruction done for it. */
 static _Thread_local struct stitchedmove moved;
 
@@ -363,13 +369,13 @@ const struct stitchedmove *nuppstitchonward (void *ctx, void *at, void *pc,
                 &next);
 }
 
-const struct stitchedmove *nuppstitchstep (void *ctx, void *at, void *pc) {
+/* Has the interpreter do the instruction at `pc`, or one of stitching's
+ * functions, as `nuppstitchstep` says. */
+static __attribute__((noinline)) const struct stitchedmove *
+apart (void *ctx, void *at, void *pc) {
   servicescope_ServiceScope *scope =
       native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE);
   struct stitchedexit next = within(at, pc);
-
-  depart(pc);
-
   uint64_t answer = checked(scope, stitching_within(ctx, at, pc, scope));
 
   if (answer != STITCHING_STEP) {
@@ -394,6 +400,48 @@ const struct stitchedmove *nuppstitchstep (void *ctx, void *at, void *pc) {
   answer = checked(scope, stitching_resume(ctx, next.frame, next.pc, 0, scope));
 
   return onward(answer, ctx, &next);
+}
+
+/* The code that the typed call or return `opcode` at `pc` in `at` goes to once
+ * it is done, or 0 with nothing done where it isn't the common one. */
+static uint64_t direct (uint8_t opcode, void *ctx, void *at, void *pc) {
+  if (opcode == CHUNKOPCODES_TYPED_CALLT) {
+    return directcalls_call(ctx, at, pc,
+                            native_loadPointer(ctx, CONTEXT_SERVICE_SCOPE));
+  }
+
+  return directcalls_leave(ctx, at, pc);
+}
+
+const struct stitchedmove *nuppstitchstep (void *ctx, void *at, void *pc) {
+  uint8_t opcode = *(const uint8_t *)pc;
+
+  depart(pc);
+
+  if (opcode < CHUNKOPCODES_TYPED_CALLT || opcode > CHUNKOPCODES_TYPED_RET_N) {
+    return apart(ctx, at, pc);
+  }
+
+  /* The function of an untyped call goes on to box its results. */
+  if (opcode != CHUNKOPCODES_TYPED_CALLT && !frames_istyped(at)) {
+    entered = (const uint8_t *)pc + INSTRUCTION_BYTES;
+
+    return NULL;
+  }
+
+  uint64_t code = direct(opcode, ctx, at, pc);
+
+  if (!code) {
+    return apart(ctx, at, pc);
+  }
+
+  /* Written in place: a copy of words just written would wait for them. */
+  enterframe(ctx, &moved.to);
+  moved.to.failed = 0;
+  moved.code = code;
+  arrive(&moved.to);
+
+  return &moved;
 }
 
 /* Goes on once `status`, from one of stitchindex's functions, says that the

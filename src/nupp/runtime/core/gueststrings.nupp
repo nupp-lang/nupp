@@ -14,6 +14,7 @@ const numbers = require("nupp.runtime.core.hostnumbers")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const guestvalues = require("nupp.runtime.core.guestvalues")
+const framedtext = require("nupp.runtime.core.framedtext")
 
 -- Appends `value` in base `radix` (8, 10 or 16), as an unsigned 64-bit
 -- number, upper-case digits when `upper`; at least `digits` digits.
@@ -583,6 +584,50 @@ export function concat2(ctx: voidptr, a: uint64, b: uint64): uint64
         guestvalues.appendtext(h, builder, b)
         return values.TAG_OBJ | strings.finish(h, builder)
     end
+end
+
+-- What `builder` holds as a string freed as framedtext.joined's is, or 0 where it can't
+-- be.
+local function copyWritten(ctx: voidptr, builder: strings.Builder*, region: uint64): uint64
+    @unsafe do
+        local written = strings.descriptor(builder)
+        if written.error ~= 0ULL then
+            return 0ULL
+        end
+        return framedtext.copied(ctx, written.base, written.len, region)
+    end
+end
+
+-- `join` of a string and a number or of two numbers. A number is written out first,
+-- since its length isn't known before. A function of its own, since the builder has to
+-- be made where a function starts.
+local function joinWritten(ctx: voidptr, a: uint64, b: uint64, region: uint64): uint64
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local builderLifetime = strings.open(h, state as strings.Builder*)
+        local builder = state as strings.Builder*
+        guestvalues.appendtext(h, builder, a)
+        guestvalues.appendtext(h, builder, b)
+        local joined = copyWritten(ctx, builder, region)
+        if joined == 0ULL then
+            joined = values.TAG_OBJ | strings.finish(h, builder)
+        end
+        return joined
+    end
+end
+
+-- a .. b over strings and numbers, on the running frame's stack where it fits, freed as
+-- framedtext.joined's is.
+export function join(ctx: voidptr, a: uint64, b: uint64, region: uint64): uint64
+    local joined = framedtext.joined(ctx, a, b, region)
+    if joined ~= 0ULL then
+        return joined
+    elseif strings.header(a) ~= 0ULL and strings.header(b) ~= 0ULL or not concatenable(a) or not concatenable(b) then
+        return concat2(ctx, a, b)
+    end
+
+    return joinWritten(ctx, a, b, region)
 end
 
 -- Lua's posrelatI: a start position, negative counting from the end.

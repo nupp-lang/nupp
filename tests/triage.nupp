@@ -343,8 +343,10 @@ operatortest                  | keep        | -                     | the type s
 orexittest                    | keep        | -                     | the checker: `or return`, `or break` and `or continue`: the contextual exit suffixes
 overloaddoctest               | keep        | -                     | the tools: every overload guide example checks as documented
 ownedcallablestest            | retire-with | optimizing-tier       | checks owned callables in the old route's graph, which optimizing-tier deletes
+ownershipeffectstest          | keep        | -                     | the compiler: which results are new, fields or arguments, and which fields a call replaces, through its callees
 ownershipflowtest             | keep        | -                     | the checker: Table-driven capability laundering matrix
 ownershipregiontest           | keep        | -                     | the checker: cached multi owner regions keep independent state and partial acquisitions; module owner errors report their body line
+ownershipreporttest           | keep        | -                     | where a file keeps what it builds and is given, who owns it and what refused cheaper storage
 ownershiptest                 | keep        | -                     | the checker: a closeable bound destroys factory results on every exit; a callable bound retains the actual owning result; keeps the process starts its helpers make
 packagemanifesttest           | keep        | -                     | the project model: a package.nupp is data checked where each key is written; which file marks a package root
 packtest                      | keep        | -                     | the checker: protocol clauses before results keep checked coroutine packs; thread methods and bound create check
@@ -572,6 +574,9 @@ typedrecordstest              | keep        | -                     | the record
 typedsectionstest             | keep        | -                     | the typed tables of a program artifact: its one type-id table, each function's typed pool and its frame layout
 typedruntest                  | keep        | -                     | the typed interpreter: typed programs answer as untyped ones do, loops stop before their counter wraps, typed division by zero raises
 objectadmissiontest           | keep        | -                     | typed objects in a loaded chunk: a program for each object rule that keeps it, and one change that breaks it is refused
+ownershipplantest             | keep        | -                     | the check of which slots hold a claim: a plan that passes for each rule, one change that breaks it, and random plans run on counted objects
+ownershipclaimstest           | keep        | -                     | what a compiled function says about its claims: its words read back one way only, and its instructions held to them
+ownershiploadtest             | keep        | -                     | the claims a loaded chunk comes with: load refuses the code and claims the reference check does, on written and random functions
 typedtest                     | keep        | -                     | the parser: local annotations; type expressions
 typefactoriestest             | keep        | -                     | the standard library: layout only loading does not initialize workgroups or providers; factories remain callable through stored references
 typeleveltest                 | keep        | -                     | the type system: integer literal identities preserve the whole signed domain; arithmetic requires a concrete float operand to infer float; keeps the process starts its helpers make

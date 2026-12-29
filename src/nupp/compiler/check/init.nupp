@@ -3459,7 +3459,15 @@ export function check(
                 if nominalOwner then
                     members = isStatic and nominalOwner.staticByname or nominalOwner.byname
                 end
-                if nominalOwner and members and member and not members[member] then
+                -- A module that implements a slot another module's type declares adds
+                -- nothing to that type, which every module checked later reads.
+                local slot = nominalOwner and member and nominalOwner.byname[member] or nil
+                local declaredElsewhere = nominalOwner ~= nil
+                    and slot ~= nil
+                    and slot.tag == "func"
+                    and nominalOwner.moduleName ~= nil
+                    and nominalOwner.moduleName ~= c.result.moduleName
+                if nominalOwner and members and member and not members[member] and not declaredElsewhere then
                     local signature = resolvedBeforeBinding(
                         S.field(view, decl, "body"),
                         S.field(view, fname, "method") and nominalOwner and generics.ownInstance(nominalOwner) or nil

@@ -223,6 +223,11 @@ function M.theAdmissionTableIsTheGenerators(): nil
         loader("nupp.core.chunkopcodesgen").source(),
         "write what nupp.core.chunkopcodesgen's source answers after changing an opcode"
     )
+    test.eq(
+        assert(fs.readFile("src/nupp/runtime/core/claimopcodes.nupp")),
+        loader("nupp.core.claimopcodesgen").source(),
+        "write what nupp.core.claimopcodesgen's source answers after changing an ownership rule"
+    )
 end
 
 function M.operandsTheirPlaceCannotHoldAreRefused(): nil

@@ -96,6 +96,10 @@ const INLINE_DEPTH = 4
 
 const INLINE_INSTRUCTIONS = 1000
 
+-- How many operations a graph may have and still have another call built in. A call is
+-- built again for each way the frames around it may be, so what calls hold multiplies.
+const INLINE_OPERATIONS = 2500
+
 -- Which of ENTER's operands is the typed entry's instruction, or 0 for a
 -- function without one.
 const TYPED_ENTRY = 4
@@ -130,6 +134,10 @@ export type Options = {
     --- What the profile site of an instruction answers, which the graph guards
     --- and takes for true, or nil to assume nothing there.
     assumed: (function(integer): integer?)?,
+
+    --- Whether an instruction may have the interpreter do it over in place of what it
+    --- seldom does, or nil when none may.
+    leaves: (function(integer): boolean)?,
 
     --- The functions the call of a value usually runs, the most usual first.
     targets: (function(integer): {integer})?,
@@ -347,7 +355,8 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
             frames[depth] = here[depth]
         end
         local made = table.concat(frames, ",") .. ":"
-        local facts = b.facts
+        -- What a call goes into starts with no facts, and what follows it too.
+        local facts: Facts = body.instructions[index][1] == "CALLT" and {} or b.facts
         local key = made .. keyOf(facts)
         if known[key] == nil and (counts[made] or 0) >= FACT_SETS then
             facts, key = {}, made
@@ -367,7 +376,7 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     end
 
     local function goTo(pc: integer): nil
-        if b.current == 0 then
+        if staged.stopped(b) then
             return
         end
         local index = pc // staged.INSTRUCTION_BYTES + 1
@@ -379,6 +388,9 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     b = staged.new(columns(instructions), goTo)
     if options ~= nil and options.assumed ~= nil then
         b.assumed = options.assumed
+    end
+    if options ~= nil and options.leaves ~= nil then
+        b.leaves = options.leaves
     end
     if options ~= nil then
         (bodies[0] as Body).targets = options.targets
@@ -444,6 +456,8 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
             return nil
         elseif isIn(b, scope, found.callee.body) or brought + #found.instructions > INLINE_INSTRUCTIONS then
             return nil
+        elseif #b.graph.operations > INLINE_OPERATIONS then
+            return nil
         end
         brought += #found.instructions
         inlined += 1
@@ -485,6 +499,9 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
     -- Builds the call at byte `pc` as what `called` is the scope of, and leaves the
     -- block for where it runs something else.
     local function goInto(called: Scope, pc: integer): nil
+        if staged.stopped(b) then
+            return
+        end
         local caller, facts = b.scope, b.facts
         local otherwise = inline.enter(b, called, pc)
         b.facts = {}
@@ -688,6 +705,8 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         staged.enter(b, point.block)
         b.scope, b.facts = point.scope, point.facts
         b.position = point.scope.depth == 0 and point.index or body.position
+        b.first, b.acted = point.block, {}
+        b.previous = point.index > 1 and body.instructions[point.index - 1][1] as string or ""
         local pc = (point.index - 1) * staged.INSTRUCTION_BYTES
         if options ~= nil and options.observe ~= nil and point.scope.depth == 0 then
             options.observe(b, point.index)
@@ -696,9 +715,11 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         local slots = point.scope.depth > 0 and not boxed and returned(instruction) or nil
         local first, count = answered(instruction)
         local called = calledAt(point.index)
-        for _, scope in ipairs(called) do
+        for order, scope in ipairs(called) do
+            b.tries = order < #called
             goInto(scope, pc)
         end
+        b.tries = false
         -- What was built in tested the guess, and another function is called as any is.
         local assumed = b.assumed
         if #called > 0 then
@@ -748,7 +769,7 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
             built += 1
         end
         b.assumed = assumed
-        if b.current ~= 0 then
+        if not staged.stopped(b) then
             error("graph construction: the builder of " .. tostring(instruction[1]) .. " never ends", 0)
         end
     end

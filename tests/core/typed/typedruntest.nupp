@@ -15,6 +15,7 @@ local {
     HEADER,
     RECORD_WORDS,
     typedChunk,
+    typedFunctions,
     refusedChunk
 } = require("tests.helpers.typedchunks")
 
@@ -1934,6 +1935,133 @@ return run(400000)
     )
 end
 
+function M.aLoopGivesItsTablesBackHoweverItEnds(): nil
+    const ways: {
+        [string]: string
+    } = {
+        ["its last pass"] = "",
+        ["a break"] = "if i == 3 then break end",
+        ["a goto"] = "if i == 3 then goto done end",
+        ["a return"] = "if i == 3 then return total end",
+        ["an error"] = "if i == 3 then error(total, 0) end"
+    }
+    const answers: {
+        [string]: integer
+    } = {["its last pass"] = 30, ["a break"] = 12, ["a goto"] = 12, ["a return"] = 12, ["an error"] = 12}
+    for what, leave in pairs(ways) do
+        frames(
+            "REGION.CLOSE",
+            [[
+local function run(count: integer): integer
+    local total: integer = 0
+    for i = 1, count do
+        local items: {integer} = {i, i}
+        total += items[1] + items[2]
+        ]]
+            .. leave
+            .. [[
+
+    end
+    ::done::
+    return total
+end
+
+local sum: integer = 0
+for _ = 1, 100000 do
+    local _, value = pcall(run, 5)
+    sum += value as integer
+end
+return sum
+]],
+            assert(answers[what]) * 100000
+        )
+    end
+end
+
+function M.aLoopInALoopGivesItsLastTableBack(): nil
+    -- The outer loop makes nothing of its own. What the inner one's last passes made
+    -- would come to 160 MB, past what the stack reserves. The list's length is taken
+    -- because one only filled and read is no table (nupp.compiler.vm.framearrays).
+    const source = [[
+local function run(count: integer): integer
+    local total: integer = 0
+    for i = 1, count do
+        for j = 1, 2 do
+            local items: {integer} = {i, j, i, j, i, j, i, j, i, j, i, j, i, j, i, j, i, j, i, j}
+            total += items[j * 2] + #items
+        end
+    end
+    return total
+end
+
+return run(1000000)
+]]
+    frames("REGION.CLOSE", source, 43000000)
+end
+
+function M.aCheckpointAfterALoopKeepsNothingOfIt(): nil
+    -- Stopped after a pass, and after the loop, the frame's slots still name tables the
+    -- region gave back.
+    frames(
+        "REGION.CLOSE",
+        [[
+const loader: any = require
+const snapshots: any = loader("nupp.vm.snapshot")
+local yield = coroutine.yield
+local function run(count: integer): integer
+    local total: integer = 0
+    for i = 1, count do
+        yield(total)
+        local items: {integer} = {i, i, i}
+        total += items[1] + #items
+    end
+    yield(total)
+    return total * 2
+end
+local thread = coroutine.create(function(): integer
+    return run(2)
+end)
+local seen = ""
+for _ = 1, 4 do
+    local ok, value = coroutine.resume(thread)
+    seen = seen .. tostring(ok) .. tostring(value) .. " "
+    if coroutine.status(thread) ~= "dead" then
+        thread = snapshots.loadThread(snapshots.saveThread(thread))
+        collectgarbage()
+    end
+end
+return seen
+]],
+        "true0 true4 true9 true18 "
+    )
+end
+
+function M.aTableUsedAfterItsLoopIsStillThere(): nil
+    frames(
+        "REGION.CLOSE",
+        [[
+local function run(count: integer): integer
+    local total: integer = 0
+    for i = 1, count do
+        local n: integer = 0
+        while true do
+            n += 1
+            local items: {integer} = {i, n}
+            if n == 3 then
+                total += items[2] * #items
+                break
+            end
+        end
+    end
+    return total
+end
+
+return run(100000)
+]],
+        600000
+    )
+end
+
 function M.aCoroutineKeepsTheTablesInItsFrames(): nil
     frames(
         "NEWTABLE.FRAME",
@@ -2002,6 +2130,239 @@ return caught + broken(0)
     )
 end
 
+-- How many times the typed code of `source`, a Lua file's where `lua` is set, calls
+-- library function `name`.
+local function libraryCalls(source: string, name: string, lua: boolean?): integer
+    local made = compiled(source, true, lua)
+    local chunk = made as string
+    local functions = typedFunctions(chunk)
+    local call = bytecode.opcodeIds()["LibCall"]
+    local id = loader("nupp.compiler.vm.corelibrary").id(name) as integer
+    local count: integer = 0
+    for _, fn in ipairs(functions) do
+        for pc = 0, (fn.count as integer) - 1 do
+            local at = (fn.code as integer) + pc * 16
+            if chunk:byte(at + 1) == call and chunk:byte(at + 5) + chunk:byte(at + 6) * 256 == id then
+                count += 1
+            end
+        end
+    end
+
+    return count
+end
+
+-- Both interpreters answer `expected` for `source`, whose typed code joins strings by
+-- library call `name`.
+local function joins(name: string, source: string, expected: any): nil
+    test(libraryCalls(source, name) > 0, source .. " joins by " .. name)
+    if not runtimeRunsTyped() then
+        test.suite.skip("this process's runtime does not dispatch the typed opcodes")
+    end
+    same(source, expected)
+end
+
+-- A string in a frame equals, sorts and is found as one on the heap with its bytes is,
+-- short enough to be interned or not, and as another in the frame.
+function M.aStringInAFrameIsLikeAnyOther(): nil
+    joins(
+        "STRING_JOIN_FRAME",
+        [[
+local function run(a: string, b: string, whole: string, more: string, found: {[string]: integer}): string
+    local out: {string} = {}
+    local function add(value: any): nil
+        out[#out + 1] = tostring(value)
+    end
+    add(a .. b == whole)
+    add(whole == a .. b)
+    add(a .. b ~= whole)
+    add(a .. b == a .. b)
+    add(a .. b == more)
+    add(a .. b < more)
+    add(more <= a .. b)
+    add(a .. b <= whole)
+    add(#(a .. b) == #whole)
+    add(found[a .. b])
+    add(found[b .. a])
+    return table.concat(out, " ")
+end
+
+local answers: {string} = {}
+for _, length in ipairs({0, 1, 7, 8, 20, 21, 300, 512, 513, 5000}) do
+    local a, b = ("a"):rep(length), ("b"):rep(length)
+    local whole = a .. b
+    answers[#answers + 1] = run(a, b, whole, whole .. "c", {[whole] = length})
+end
+local usual = "true true false true false true false true true "
+local wrong: {string} = {}
+for index, length in ipairs({0, 1, 7, 8, 20, 21, 300, 512, 513, 5000}) do
+    local want = usual .. length .. (length == 0 and " 0" or " nil")
+    if answers[index] ~= want then
+        wrong[#wrong + 1] = length .. ": " .. answers[index]
+    end
+end
+return #wrong == 0 and "alike" or table.concat(wrong, ", ")
+]],
+        "alike"
+    )
+end
+
+function M.aJoinWritesNumbersAsAnyOtherDoes(): nil
+    joins(
+        "STRING_JOIN_FRAME",
+        [[
+local function run(n: integer, x: number, wanted: {string}): string
+    return tostring("n" .. n == wanted[1])
+        .. tostring(n .. "n" == wanted[2])
+        .. tostring("x" .. x .. "x" .. n == wanted[3])
+        .. tostring(#`${n} of ${x}`)
+end
+
+return run(-12, 2.5, {"n-12", "-12n", "x2.5x-12"})
+    .. run(math.mininteger, 1e300, {"n-9223372036854775808", "-9223372036854775808n", "x1e300x-9223372036854775808"})
+]],
+        "truetruetrue10truetruetrue29"
+    )
+end
+
+-- What is joined last leaves its function, so only what it is joined from is in the
+-- frame.
+function M.aJoinedStringThatGetsAwayIsCollected(): nil
+    local source = [[
+local function run(a: string, n: integer): string
+    return a .. "-" .. n .. "-" .. a
+end
+
+local kept: {string} = {}
+for i = 1, 200 do
+    kept[i] = run("part", i)
+end
+collectgarbage()
+return kept[1] .. " " .. kept[200]
+]]
+    joins("STRING_JOIN_FRAME", source, "part-1-part part-200-part")
+    joins("STRING_JOIN", source, "part-1-part part-200-part")
+end
+
+function M.aStringMadeInALoopNeedsOnePassOfStorage(): nil
+    joins(
+        "STRING_JOIN_REGION",
+        [[
+local function run(count: integer, found: {[string]: integer}): integer
+    local total: integer = 0
+    for i = 1, count do
+        total += found["key" .. i % 10] ?? 0
+        if "a" .. i == "a77" then
+            total += 1000
+        end
+    end
+    return total
+end
+
+return run(2000000, {key1 = 1, key5 = 5})
+]],
+        1201000
+    )
+end
+
+-- A metamethod may keep its operands, so it is given a string of its own.
+function M.aMetamethodGetsAStringItMayKeep(): nil
+    -- Only a Lua file sets a metatable, and not by the function's own name.
+    local source = [[
+local kept = {}
+local found = _G["setmetatable"]({}, {
+    __index = function(_, key)
+        kept[#kept + 1] = key
+        return #kept
+    end
+})
+local function run()
+    return found["name" .. "." .. #kept]
+end
+local total = 0
+for _ = 1, 300 do
+    total = total + run()
+end
+collectgarbage()
+return kept[1] .. " " .. kept[300] .. " " .. total
+]]
+    test(libraryCalls(source, "STRING_JOIN_FRAME", true) > 0, "the key is in the frame")
+    if not runtimeRunsTyped() then
+        test.suite.skip("this process's runtime does not dispatch the typed opcodes")
+    end
+    local ok, answer = run(source, true, true)
+    assert(ok, answer)
+    test.eq(answer, "name.0 name.299 45150")
+end
+
+function M.aCoroutineKeepsTheStringsInItsFrames(): nil
+    joins(
+        "STRING_JOIN_FRAME",
+        [[
+local function slow(a: string, wanted: string): string
+    local s = a .. "!"
+    local seen = ""
+    for i = 1, 3 do
+        coroutine.yield(i)
+        collectgarbage()
+        seen ..= tostring(s == wanted) .. #s
+    end
+    return seen
+end
+
+local threads: {any} = {}
+for i = 1, 3 do
+    threads[i] = coroutine.create(function(): string
+        return slow("n" .. i, "n2!")
+    end)
+end
+local answers = ""
+for _ = 1, 4 do
+    for _, thread in ipairs(threads) do
+        local _, value = coroutine.resume(thread)
+        if coroutine.status(thread) == "dead" then
+            answers ..= tostring(value) .. " "
+        end
+    end
+end
+return answers
+]],
+        "false3false3false3 true3true3true3 false3false3false3 "
+    )
+end
+
+-- A loaded chunk whose join in the frame is one another opcode reads, or that joins
+-- there what it then returns.
+function M.aLoadedChunkKeepsItsStringsInTheirFrames(): nil
+    if not runtimeRunsTyped() then
+        test.suite.skip("this process's runtime does not dispatch the typed opcodes")
+    end
+    local chunk, name, functions = typedChunk(
+        [[
+local function run(a: string, b: string): string
+    return a .. b .. a
+end
+
+return run("a", "b")
+]]
+    )
+    local library: any = loader("nupp.compiler.vm.corelibrary")
+    local call = bytecode.opcodeIds()["LibCall"]
+    local seen: integer = 0
+    for _, fn in ipairs(functions) do
+        for pc = 0, (fn.count as integer) - 1 do
+            local at = (fn.code as integer) + pc * 16
+            local id = chunk:byte(at + 5) + chunk:byte(at + 6) * 256
+            if chunk:byte(at + 1) == call and id == library.id("STRING_JOIN") then
+                seen += 1
+                local other = library.id("STRING_JOIN_FRAME") as integer
+                refusedChunk(chunk, name, at + 4, string.char(other & 255, other >> 8), "a framed string returned")
+                refusedChunk(chunk, name, at + 4, string.char(library.id("CONCAT2"), 0), "a metamethod's operand")
+            end
+        end
+    end
+    test.eq(seen, 1)
+end
+
 -- A pass over a table may write and clear the entries it is at.
 function M.aPassOverPairsMayChangeWhatItIsAt(): nil
     same(
@@ -2053,6 +2414,111 @@ return run(5)
 function M.aClosureOnlyItsMakerCallsIsInItsFrame(): nil
     frames("NEWCLOSURE.FRAME", TALLIES, 5005)
     frames("NEWCELL.FRAME", TALLIES, 5005)
+end
+
+-- A local function that calls itself, over a count it shares with its maker and a
+-- table it only reads.
+const DESCENT = [[
+local function run(n: integer): integer
+    local seen: integer = 0
+    local steps: {integer} = {n, n + 1, n + 2}
+    local first = steps[1]
+    local function down(left: integer): integer
+        seen += 1
+        if left == 0 then
+            return first
+        end
+        return down(left - 1) + 1
+    end
+    local answer = down(n) + down(2)
+    return answer * 100 + seen
+end
+
+return run(5)
+]]
+
+function M.aFunctionThatCallsItselfIsInItsMakersFrame(): nil
+    frames("NEWCLOSURE.FRAME", DESCENT, 1709)
+    local counts = conformance.opcodes(DESCENT, true)
+    test.eq(counts["NEWCELL.FRAME"], 1, "a cell for the count, and none for the function")
+    test.eq(counts.NewCell, nil)
+end
+
+-- One that gets away is still itself, wherever it is called from, and what it captures
+-- is as it was.
+function M.aFunctionThatCallsItselfKeepsItsIdentity(): nil
+    const uses: {
+        [string]: string
+    } = {
+        returned = "return down",
+        stored = "local kept = {down = down}\nreturn kept.down",
+        passed = "return hold(down)",
+        captured = "return function(left: integer): any return down(left) end"
+    }
+    for what, use in pairs(uses) do
+        const source = "local held: any = nil\nlocal function hold(f: any): any\nheld = f\nreturn held\nend\n"
+            .. "local function make(n: integer): any\nlocal count: integer = n * 2\n"
+            .. "local function down(left: integer): any\ncount += left\n"
+            .. "if left == 0 then\nreturn {down, count}\nend\nreturn down(left - 1)\nend\n"
+            .. use
+            .. "\nend\nlocal made: any = make(4)\nlocal first = made(3)\ncollectgarbage()\n"
+            .. "local again = first[1](1)\nreturn tostring(again[1] == first[1]) .. first[2] .. again[2]"
+        test.eq(conformance.opcodes(source, true)["NEWCLOSURE.FRAME"], nil, what)
+        same(source, "true1415")
+    end
+end
+
+-- One assigned again reads what it was given last, so a cell holds it.
+function M.aFunctionAssignedAgainCallsTheNewOne(): nil
+    same(
+        [[
+local function run(): integer
+    local function step(left: integer): integer
+        if left == 0 then
+            return 0
+        end
+        return step(left - 1) + 1
+    end
+    local old = step
+    step = function(_: integer): integer
+        return 100
+    end
+    return old(3)
+end
+
+return run()
+]],
+        101
+    )
+end
+
+function M.aFunctionThatCallsItselfSuspends(): nil
+    same(
+        [[
+local function run(n: integer): string
+    local out: {string} = {}
+    local function walk(left: integer): nil
+        if left > 0 then
+            coroutine.yield(left)
+            walk(left - 1)
+            out[#out + 1] = tostring(left)
+        end
+    end
+    local thread = coroutine.create(function(): nil
+        walk(n)
+    end)
+    while coroutine.status(thread) ~= "dead" do
+        local _, left = coroutine.resume(thread)
+        collectgarbage()
+        out[#out + 1] = tostring(left)
+    end
+    return table.concat(out, " ")
+end
+
+return run(3)
+]],
+        "3 2 1 1 2 3 nil"
+    )
 end
 
 function M.aClosureInAFrameHoldsReferences(): nil
@@ -2368,6 +2834,29 @@ function M.aLoadedChunkKeepsItsClosuresInTheirFrames(): nil
     end
     test.eq(closures, 1)
     test(cells > 0 and reads > 0, "no cell its maker reads")
+end
+
+-- A change that would let a function in frame storage do anything but call itself.
+function M.aLoadedChunkOnlyCallsItsOwnClosure(): nil
+    if not runtimeRunsTyped() then
+        test.suite.skip("this process's runtime does not dispatch the typed opcodes")
+    end
+    local chunk, name, functions = typedChunk(DESCENT)
+    local ids: any, plain: any = bytecode.typedIds(), bytecode.opcodeIds()
+    local own = string.char(bytecode.OWN_CLOSURE & 255, bytecode.OWN_CLOSURE >> 8, 0, 0)
+    local reads: integer = 0
+    for _, fn in ipairs(functions) do
+        for pc = 1, (fn.count as integer) - 1 do
+            local at = (fn.code as integer) + pc * 16
+            local op = chunk:byte(at + 1)
+            if (op == ids["GETUPVAL.V"] or op == plain["GetUpval"]) and chunk:sub(at + 5, at + 8) == own then
+                reads += 1
+                refusedChunk(chunk, name, at + 4, "\1", "a capture past every one it has")
+                refusedChunk(chunk, name, at + 16, string.char(plain["Ret"], chunk:byte(at + 2)), "a return of itself")
+            end
+        end
+    end
+    test.eq(reads, 1)
 end
 
 -- A function that takes any number of arguments is given a table of them,

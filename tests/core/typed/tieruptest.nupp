@@ -4,6 +4,7 @@
 local loader: any = require
 local test = require("assert")
 local blocks: any = loader("nupp.core.optimize.blocks")
+local compiling: any = loader("nupp.core.optimize.compile")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local executable: any = loader("nupp.compiler.vm.coregraphexecutable")
 local hot = require("tests.helpers.hotreload")
@@ -121,6 +122,19 @@ local function steady(value: any): any
     return ((value as string):gsub("tierup%d+", "tierup"))
 end
 
+-- What tier 2 refused, but for functions too large to take: a typed compiler has some
+-- that turn hot while a test runs, and no program here does.
+local function refusals(counts: any): string
+    local refused: {string} = {}
+    for _, problem in ipairs(counts.refused as {string}) do
+        if problem:find(compiling.TOO_LARGE, 1, true) == nil then
+            refused[#refused + 1] = problem
+        end
+    end
+
+    return table.concat(refused, "; ")
+end
+
 -- Tier 2 answers for `source` what the interpreter does, and compiles at least `made`
 -- pieces of it: whether this program has a tier 2.
 local function same(source: string, made: integer): boolean
@@ -130,8 +144,7 @@ local function same(source: string, made: integer): boolean
         test.suite.skip("this compiler carries no tier 2")
         return false
     end
-    local refused = table.concat(counts.refused as {string}, "; ")
-    test.eq(refused, "", "what tier 2 refused")
+    test.eq(refusals(counts), "", "what tier 2 refused")
     test.eq(steady(value), steady(expected), "tier 2")
     assert(counts.made >= made, ("tier 2 made %d of %d"):format(counts.made as integer, made))
 
@@ -237,7 +250,7 @@ end
                 return
             end
             test.eq(value, expected)
-            test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+            test.eq(refusals(counts), "", "what tier 2 refused")
             assert(stitched >= 3, ("%d of its 3 functions were stitched"):format(stitched))
             made += counts.made as integer
         end
@@ -301,6 +314,75 @@ return all
         local rounds = recorded(1) ~= nil and counted() or 0
         assert(rounds < 50000, ("the lower tiers went round %d times"):format(rounds))
     end
+end
+
+-- Fields and strings are compared in the code itself. What that can't answer the
+-- interpreter does, from the start of the instruction: a string made while the program
+-- runs, a field that is missing or was removed, a table that grew, a size of another
+-- kind, and an item past the end of its list. One item in `FEW` is such a one.
+const ITEMS = [[
+local type Item = {kind: any, size: any, parts: any}
+local function made(at: integer, odd: boolean): Item
+    local item: any = {kind = at % 3 == 0 and "leaf" or "branch", size = at, parts = {at, at + 1}}
+    if odd then
+        local way = at // FEW % 6
+        if way == 0 then
+            item.kind = "le" .. tostring(at):sub(1, 0) .. "af"
+        elseif way == 1 then
+            item.size = nil
+        elseif way == 2 then
+            item = {parts = {at, at, at}, more = 1}
+        elseif way == 3 then
+            item.size = at + 0.5
+        elseif way == 4 then
+            for extra = 1, 20 do
+                item["x" .. extra] = extra
+            end
+        else
+            item.parts = {}
+        end
+    end
+    return item
+end
+
+local function look(items: {Item}): string
+    local leaves: integer = 0
+    local size: any = 0
+    local missing: integer = 0
+    for _, item in ipairs(items) do
+        if item.kind == "leaf" then
+            leaves = leaves + 1
+        end
+        if item.size == nil then
+            missing = missing + 1
+        else
+            size = size + item.size
+        end
+        if item.parts[2] == nil then
+            missing = missing + 100
+        end
+    end
+    return leaves .. " " .. tostring(size) .. " " .. missing
+end
+
+local items: {Item} = {}
+for at = 1, 600 do
+    items[at] = made(at, at % FEW == 0)
+end
+local all: {string} = {}
+for round = 1, 60 do
+    all[#all + 1] = look(items)
+end
+return table.concat(all, ",")
+]]
+
+function M.whatCodeSeldomDoesTheInterpreterDoes(): nil
+    same((ITEMS:gsub("FEW", "97")), 1)
+end
+
+-- Each such path is soon taken too often, and the function is made again with it.
+function M.whatCodeOftenDoesIsMadePartOfIt(): nil
+    same((ITEMS:gsub("FEW", "3")), 2)
 end
 
 -- What is built into a loop boxes its results, those that fit in a value without the
@@ -469,7 +551,7 @@ return total + apply(rare, 7)
         test.suite.skip("this compiler carries no tier 2")
         return
     end
-    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(refusals(counts), "", "what tier 2 refused")
     test.eq(value, run(source))
     assert(counts.inlined >= 3, ("%d calls were built in"):format(counts.inlined as integer))
 end
@@ -550,7 +632,7 @@ return work(]]
         test.suite.skip("this compiler carries no tier 2")
         return
     end
-    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(refusals(counts), "", "what tier 2 refused")
     test.eq(value, expected)
     assert(counts.made >= 1, "nothing was made")
     -- It is the stitched code that runs freely, and it may come to that late.
@@ -594,7 +676,7 @@ return total
     assert(often ~= nil, "what runs most was not asked for, but:\n" .. all)
     assert(seldom == nil or often < seldom, "what was asked for first, of:\n" .. all)
     test.matches(all, "runsOften, line 1,", "where it is")
-    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(refusals(counts), "", "what tier 2 refused")
 end
 
 -- A benchmark's result is what stops its work from being removed.
@@ -604,7 +686,7 @@ function M.whatABenchmarkKeepsIsMade(): nil
         test.suite.skip("this compiler carries no tier 2")
         return
     end
-    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(refusals(counts), "", "what tier 2 refused")
     keptvalues.check(answer as string)
 end
 
@@ -700,7 +782,7 @@ local function sameInlined(source: string, inlined: integer): nil
         test.suite.skip("this compiler carries no tier 2")
         return
     end
-    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(refusals(counts), "", "what tier 2 refused")
     test.eq(steady(value), steady(expected), "tier 2")
     assert(counts.inlined >= inlined, ("tier 2 inlined %d calls of %d"):format(counts.inlined as integer, inlined))
 end
@@ -1084,7 +1166,7 @@ function M.aLoopIsEnteredFromEachLowerTier(): nil
             test.suite.skip("this compiler carries no tier 2")
             return
         end
-        test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+        test.eq(refusals(counts), "", "what tier 2 refused")
         test.eq(value, expected, "after " .. after)
         assert(counts.made >= 1, "nothing was compiled after " .. after)
         test.eq(stitcher.report().stitched > before, after == 1, "whether tier 1 had it after " .. after)
@@ -1198,7 +1280,7 @@ function M.storesMarkSnapshotCardsOnceAProgramAsks(): nil
         test.suite.skip("this compiler carries no tier 2")
         return
     end
-    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(refusals(counts), "", "what tier 2 refused")
     assert(counts.made >= 2, "compiled again to mark, not " .. tostring(counts.made))
 end
 
@@ -1237,7 +1319,7 @@ return ("%d %d"):format(all, sum(late, 4))
         test.suite.skip("this compiler carries no tier 2")
         return
     end
-    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(refusals(counts), "", "what tier 2 refused")
     test.eq(value, "144000 4010")
     assert(counts.inlined >= 2, ("%d calls were built in"):format(counts.inlined as integer))
 end
@@ -1265,7 +1347,7 @@ return all
         test.suite.skip("this compiler carries no tier 2")
         return
     end
-    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(refusals(counts), "", "what tier 2 refused")
     test.eq(value, run(source))
     assert(counts.made >= 1, "the worker made nothing")
     for _, step in ipairs({"build", "number-values", "verify", "bounds", "safepoints", "check", "select"}) do
@@ -1354,7 +1436,7 @@ end]]
     assert(ok, value)
     test.eq(value, expected)
     test.eq(after, expected, "once the worker was stopped")
-    test.eq(table.concat(counts.refused as {string}, "; "), "", "what tier 2 refused")
+    test.eq(refusals(counts), "", "what tier 2 refused")
     assert(counts.dropped >= 1, ("all %d were waited for"):format(counts.made as integer))
     assert(counts.reading > 0.0, "nothing says how long the program spent asking")
 end

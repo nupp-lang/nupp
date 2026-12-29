@@ -16,6 +16,7 @@ local functiontyping = require("nupp.compiler.vm.functiontyping")
 local typedrecords = require("nupp.compiler.vm.typedrecords")
 local frametables = require("nupp.compiler.vm.frametables")
 local frameclosures = require("nupp.compiler.vm.frameclosures")
+local framestrings = require("nupp.compiler.vm.framestrings")
 local callstaging = require("nupp.compiler.vm.callstaging")
 local provednumbers = require("nupp.compiler.vm.provednumbers")
 local typedbranches = require("nupp.compiler.vm.typedbranches")
@@ -161,6 +162,13 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             |block, at| -> framearrays.starts(array, block, at) or framearrays.starts(stacked, block, at)
         )
         local closures = frameclosures.find(g, read.immediates, read.lands, typedrecords.aliasesOf, typing.captures)
+        local texts = framestrings.find(
+            g,
+            read.immediates,
+            read.lands,
+            typedrecords.aliasesOf,
+            |block, at| -> framearrays.reads(array, block, at) or framearrays.reads(stacked, block, at)
+        )
         for body = 1, doubled and 2 or 1 do
             bodies[
                 body
@@ -170,7 +178,8 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 typing.callees,
                 body == 2 and signature or nil,
                 tables,
-                closures
+                closures,
+                texts
             )
         end
         typedPlan = bodies[1]
@@ -213,7 +222,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         maximumArguments = math.max(maximumArguments, (g.nparams as integer) + callwindow.CALL_CHAIN) as integer
     end
     local valueBase = (g.nparams as integer) + 2
-    local slotOf, slotCount = typedrecords.slots(g, bodies, typing ~= nil and typing.captured or {}, lands or checks)
+    -- The captures the frame may hold in its own storage, the closure it runs among
+    -- them.
+    local borrowed: {[integer]: boolean} = typing ~= nil and typing.captured or {}
+    local slotOf, slotCount = typedrecords.slots(g, bodies, borrowed, lands or checks)
     -- The frame's private object range sits below call scratch, so the
     -- ordinary call ABI and its top-of-window metamethod slots still agree.
     local objectBase = valueBase + slotCount
@@ -698,7 +710,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- in parallel, results are unboxed into typed parameters, and last a
     -- parameter typed by its checked kind unboxes what came in tagged. An edge
     -- into a loop that keeps typed objects opens its region, and one back to its
-    -- header closes it.
+    -- header or out of it closes it.
     local function edgeMoves(edge: any, results: integer, resultClass: string?): {{any}}
         local params = g.blocks[edge.target].params
         local destinations, sources = {}, {}
@@ -775,7 +787,12 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
         local crossing = typedPlan.regions.edges[edge]
         if crossing ~= nil then
-            out[#out + 1] = {crossing.opens and "REGION.OPEN" or "REGION.CLOSE", regionStarts + crossing.region}
+            if crossing.closes ~= nil then
+                out[#out + 1] = {"REGION.CLOSE", regionStarts + (crossing.closes as integer)}
+            end
+            if crossing.opens ~= nil then
+                out[#out + 1] = {"REGION.OPEN", regionStarts + (crossing.opens as integer)}
+            end
         end
 
         return out
@@ -1075,6 +1092,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             local typedObjects = typedPlan.at[block.id]
             local tables = typedPlan.tables[block.id]
             local closures = typedPlan.closures[block.id]
+            local texts = typedPlan.texts[block.id]
             local objects = array and array.block == block.id and array or nil
             local data = stacked and stacked.block == block.id and stacked or nil
             local direct = packless[block.id]
@@ -1373,11 +1391,14 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                         if forward then
                             count += corelibrary.COUNT_FORWARD_FORM
                         end
+                        id = texts ~= nil and texts[at] or id
                         emit({"LibCall", physical(dst), id, callBase, count}, position)
-                        -- Only the instructions that borrow a table in frame storage
-                        -- may find one in the call window.
-                        if typedPlan.tabled[args[2]] and physical(dst) ~= callBase + 1 then
-                            emit({"Nil", callBase + 1}, position)
+                        -- Only the instructions that borrow a table or read a string in
+                        -- frame storage may find one in the call window.
+                        for index = 2, #args do
+                            if typedPlan.tabled[args[index]] and physical(dst) ~= callBase + index - 1 then
+                                emit({"Nil", callBase + index - 1}, position)
+                            end
                         end
                         yield nil
                     end
@@ -1491,7 +1512,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                     end
                     -- The slots of the call window that hold objects.
                     local passed: {integer} = {}
-                    if typedPlan.tabled[term.callee] then
+                    if typedPlan.tabled[term.callee] or borrowed[term.callee] then
                         passed[1] = callBase
                     end
                     if typedCall ~= nil then

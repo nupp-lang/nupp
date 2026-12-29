@@ -11,6 +11,7 @@ local typedrecords: any = loader("nupp.compiler.vm.typedrecords")
 local frametables: any = loader("nupp.compiler.vm.frametables")
 local placement: any = loader("nupp.compiler.placement")
 local frameclosures: any = loader("nupp.compiler.vm.frameclosures")
+local framestrings: any = loader("nupp.compiler.vm.framestrings")
 local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
 
 local M = {}
@@ -292,6 +293,13 @@ local function looping(params: {integer}, entering: {integer}, round: {integer})
     return g
 end
 
+-- `edge` closes region `closes` of `plan` and opens region `opens`, nil for none.
+local function crosses(plan: any, edge: any, closes: integer?, opens: integer?, what: string): nil
+    local crossing = plan.regions.edges[edge] or {}
+    test.eq(crossing.closes, closes, what .. " closes")
+    test.eq(crossing.opens, opens, what .. " opens")
+end
+
 function M.anObjectBuiltInALoopGoesInItsRegion(): nil
     local g = looping({}, {}, {})
     local plan = planned(g, {[2] = counter("frame")})
@@ -299,9 +307,9 @@ function M.anObjectBuiltInALoopGoesInItsRegion(): nil
     test.eq(plan.at[2][1].object.class, "region")
     test.eq(plan.regions.count, 1)
     local entering, back = g.blocks[1].term.edges[1], g.blocks[3].term.edges[1]
-    test.eq(plan.regions.edges[entering].opens, true)
-    test.eq(plan.regions.edges[back].opens, false)
-    test(plan.regions.edges[g.blocks[2].term.edges[2]] == nil, "leaving the loop closes nothing")
+    crosses(plan, entering, nil, 0, "entering")
+    crosses(plan, back, 0, nil, "going round")
+    crosses(plan, g.blocks[2].term.edges[2], 0, nil, "leaving")
 
     typedrecords.collect(plan)
     test.eq(plan.at[2][1].object.opcode, "NEW.GC")
@@ -317,13 +325,91 @@ function M.everyLoopAroundAnObjectTakesARegion(): nil
     g.blocks[5] = block(5, {}, {}, {kind = "jump", edges = {{target = 2, args = {}}}})
     g.blocks[6] = block(6, {}, {}, {kind = "return", values = {1}, edges = {}})
     local plan = planned(g, {[2] = counter("frame")})
-    local edges = plan.regions.edges
     test.eq(plan.regions.count, 2)
-    local outer = edges[g.blocks[1].term.edges[1]]
-    local inner = edges[g.blocks[5].term.edges[1]]
-    test(outer.opens and inner.opens and outer.region ~= inner.region, "each loop opens its own")
-    local again = edges[g.blocks[4].term.edges[1]]
-    test(not again.opens and again.region == outer.region, "the outer loop closes its own")
+    crosses(plan, g.blocks[1].term.edges[1], nil, 0, "entering the outer loop")
+    crosses(plan, g.blocks[5].term.edges[1], nil, 1, "entering the inner loop")
+    crosses(plan, g.blocks[3].term.edges[1], 1, nil, "going round the inner loop")
+    crosses(plan, g.blocks[2].term.edges[2], 1, nil, "leaving the inner loop")
+    crosses(plan, g.blocks[4].term.edges[1], 0, nil, "going round the outer loop")
+    crosses(plan, g.blocks[4].term.edges[2], 0, nil, "leaving the outer loop")
+
+    -- Out of both at once, as a `goto` or a return in the inner loop goes.
+    g.blocks[3].term = {kind = "branch", value = 1, edges = {{target = 2, args = {}}, {target = 6, args = {}}}}
+    plan = planned(g, {[2] = counter("frame")})
+    crosses(plan, g.blocks[3].term.edges[2], 0, nil, "leaving both loops")
+
+    -- Back to the outer loop's header from the inner one.
+    g.blocks[3].term.edges[2].target = 5
+    plan = planned(g, {[2] = counter("frame")})
+    crosses(plan, g.blocks[3].term.edges[2], 0, nil, "going round the outer loop from the inner one")
+end
+
+function M.aLoopStaysOpenForWhatIsUsedAfterIt(): nil
+    -- Block 3, in the loop, also leaves for block 5, which reads the object.
+    local g = looping({}, {}, {})
+    g.blocks[3].term = {kind = "branch", value = 1, edges = {{target = 2, args = {}}, {target = 5, args = {}}}}
+    g.blocks[5] = block(5, {}, {{"K", 7, 0}, {"GetIdx", 8, 2, 7}}, {kind = "return", values = {8}, edges = {}})
+    local plan = planned(g, {[2] = counter("frame")})
+    test.eq(plan.at[2][1].object.opcode, "NEW.REGION")
+    crosses(plan, g.blocks[3].term.edges[2], nil, nil, "leaving with the object")
+    crosses(plan, g.blocks[2].term.edges[2], 0, nil, "leaving without it")
+
+    -- A constant with the object's number is no use of it.
+    g.blocks[5] = block(5, {}, {{"K", 8, 2}}, {kind = "return", values = {8}, edges = {}})
+    plan = planned(g, {[2] = counter("frame")})
+    crosses(plan, g.blocks[3].term.edges[2], 0, nil, "leaving with a constant")
+
+    -- One a later block reads, and one the exit passes on.
+    g.blocks[5] = block(5, {}, {}, {kind = "jump", edges = {{target = 6, args = {}}}})
+    g.blocks[6] = block(6, {}, {{"K", 7, 0}, {"GetIdx", 8, 2, 7}}, {kind = "return", values = {8}, edges = {}})
+    plan = planned(g, {[2] = counter("frame")})
+    crosses(plan, g.blocks[3].term.edges[2], nil, nil, "leaving for a later read")
+    g.blocks[3].term.edges[2].args = {2}
+    g.blocks[5] = block(5, {9}, {{"K", 7, 0}, {"GetIdx", 8, 9, 7}}, {kind = "return", values = {8}, edges = {}})
+    g.blocks[6] = nil
+    plan = planned(g, {[2] = counter("frame")})
+    crosses(plan, g.blocks[3].term.edges[2], nil, nil, "leaving with it as an argument")
+end
+
+-- A check for a landed error has to follow what failed, so no close goes before one.
+function M.leavingForALandingCheckClosesPastIt(): nil
+    local check = corelibrary.id("LANDED")
+    -- Block 3, in the loop, also leaves for block 5, which asks and goes on to block 6.
+    local g = looping({}, {}, {})
+    g.blocks[3].term = {kind = "branch", value = 1, edges = {{target = 2, args = {}}, {target = 5, args = {}}}}
+    g.blocks[5] = block(5, {}, {{"Nil", 7}, {"LibCall", 8, check, 7}}, {
+        kind = "branch",
+        value = 8,
+        edges = {{target = 6, args = {}}, {target = 4, args = {}}}
+    })
+    g.blocks[6] = block(6, {}, {}, {kind = "return", values = {1}, edges = {}})
+    local plan = planned(g, {[2] = counter("frame")})
+    crosses(plan, g.blocks[3].term.edges[2], nil, nil, "leaving for the check")
+    crosses(plan, g.blocks[5].term.edges[1], 0, nil, "going on from it")
+    crosses(plan, g.blocks[5].term.edges[2], 0, nil, "failing at it")
+    crosses(plan, g.blocks[2].term.edges[2], 0, nil, "leaving elsewhere")
+
+    -- One that something outside the loop also reaches can't tell whether it is open.
+    g.blocks[1].term = {kind = "branch", value = 1, edges = {{target = 2, args = {}}, {target = 5, args = {}}}}
+    plan = planned(g, {[2] = counter("frame")})
+    crosses(plan, g.blocks[3].term.edges[2], nil, nil, "leaving for a shared check")
+    crosses(plan, g.blocks[5].term.edges[1], nil, nil, "going on from a shared one")
+end
+
+function M.leavingByAHeaderThatBuildsNothingClosesNothing(): nil
+    -- Block 5 heads the loop; block 2, in it, builds the object.
+    local g = looping({}, {}, {})
+    g.blocks[1].term.edges[1].target = 5
+    g.blocks[2].term = {kind = "jump", edges = {{target = 3, args = {}}}}
+    g.blocks[3].term.edges[1].target = 5
+    g.blocks[5] = block(5, {}, {}, {
+        kind = "branch",
+        value = 1,
+        edges = {{target = 2, args = {}}, {target = 4, args = {}}}
+    })
+    local plan = planned(g, {[2] = counter("frame")})
+    crosses(plan, g.blocks[3].term.edges[1], 0, nil, "going round")
+    crosses(plan, g.blocks[5].term.edges[2], nil, nil, "leaving after the last pass closed it")
 end
 
 function M.aCollectedObjectInALoopTakesNoRegion(): nil
@@ -431,6 +517,85 @@ function M.aTableMadeInALoopGoesInItsRegion(): nil
     test(plan.tables[2][1] == nil, "a function with no register for the region makes it collected")
 end
 
+function M.leavingOneLoopForAnotherClosesThenOpens(): nil
+    -- The first loop leaves straight for block 4, which heads a second and makes a
+    -- table.
+    local g = looping({}, {}, {})
+    g.blocks[4] = block(4, {}, {{"NewTable", 12}, {"Len", 13, 12}}, {
+        kind = "branch",
+        value = 1,
+        edges = {{target = 5, args = {}}, {target = 6, args = {}}}
+    })
+    g.blocks[5] = block(5, {}, {}, {kind = "jump", edges = {{target = 4, args = {}}}})
+    g.blocks[6] = block(6, {}, {}, {kind = "return", values = {1}, edges = {}})
+    local read = typedrecords.reader(g, IMMEDIATES, false)
+    local plan = typedrecords.plan(read, {[2] = counter("frame")}, {}, nil, tabled(g))
+    test.eq(plan.regions.count, 2)
+    local between = plan.regions.edges[g.blocks[2].term.edges[2]]
+    test(between.closes ~= nil and between.opens ~= nil and between.closes ~= between.opens, "one of each")
+    crosses(plan, g.blocks[1].term.edges[1], nil, between.closes, "entering the first")
+    crosses(plan, g.blocks[4].term.edges[2], between.opens, nil, "leaving the second")
+end
+
+local JOIN = framestrings.JOIN
+
+-- The strings a function that joins its parameter with itself in value 2 and uses that
+-- as `use` may keep in frame storage. Value 3 is nil.
+local function texts(use: {any}, term: any?, lands: boolean?, arrays: any?): {any}
+    local last = {kind = "return", values = {1}, edges = {}}
+    local ops: {any} = {{"LibCall", 2, JOIN, 1, 1}, {"Nil", 3}, use}
+    local g = {nparams = 1, constants = {}, blocks = {block(1, {}, ops, term or last)}}
+
+    return framestrings.find(g, IMMEDIATES, lands == true, typedrecords.aliasesOf, arrays or function(): boolean
+        return false
+    end)
+end
+
+function M.aStringOnlyItsFunctionReadsGoesInFrameStorage(): nil
+    for what, use in pairs({
+        ["a comparison"] = {"Eq", 4, 2, 1},
+        ["an order"] = {"Lt", 4, 1, 2},
+        ["a key"] = {"GetIdx", 4, 1, 2},
+        ["a length"] = {"Len", 4, 2}
+    } as {[string]: {any}}) do
+        test.eq(#texts(use), 1, what)
+        test.eq(#texts(use, nil, true), 0, what .. " where errors land")
+    end
+    test.eq(#texts({"LibCall", 4, JOIN, 1, 2}), 2, "a join")
+    test.eq(#texts({"LibCall", 4, JOIN, 1, 2}, {kind = "return", values = {4}, edges = {}}), 1, "a join returned")
+    local array = texts({"GetIdx", 4, 1, 2}, nil, nil, |_, at| -> at == 3)
+    test.eq(#array, 0, "a key of an array in the frame's slots")
+end
+
+function M.aStringAnythingElseSeesStaysCollected(): nil
+    for what, use in pairs({
+        ["a call"] = {"LibCall", 4, corelibrary.id("TOSTRING"), 2},
+        ["a join that may run a metamethod"] = {"LibCall", 4, corelibrary.id("CONCAT2"), 1, 2},
+        ["a comparison with nil"] = {"Eq", 4, 2, 3},
+        ["a test"] = {"Not", 4, 2},
+        ["a read of it"] = {"GetIdx", 4, 2, 1},
+        ["a key stored under"] = {"SetIdx", 0, 1, 2, 1},
+        ["a store"] = {"SetIdx", 0, 1, 1, 2},
+        ["a cell"] = {"NewCell", 4, 2}
+    } as {[string]: {any}}) do
+        test.eq(#texts(use), 0, what)
+    end
+    test.eq(#texts({"Len", 4, 2}, {kind = "return", values = {2}, edges = {}}), 0, "a return")
+end
+
+function M.aStringMadeInALoopGoesInItsRegion(): nil
+    local g = looping({}, {}, {})
+    g.blocks[2] = block(2, {}, {{"LibCall", 2, JOIN, 1, 1}, {"Len", 6, 2}}, g.blocks[2].term)
+    local read = typedrecords.reader(g, IMMEDIATES, false)
+    local made = framestrings.find(g, IMMEDIATES, false, typedrecords.aliasesOf, |_, _| -> false)
+    local plan = typedrecords.plan(read, {}, {}, nil, nil, nil, made)
+    test.eq(plan.texts[2][1], corelibrary.id("STRING_JOIN_REGION"))
+    test.eq(plan.tabled[2], true)
+    test.eq(plan.regions.count, 1)
+    typedrecords.collect(plan)
+    test(plan.texts[2][1] == nil, "a function with no register for the region makes it collected")
+end
+
 -- What `use` with value 4, a closure of function 1 over the cell in value 3, leaves in
 -- frame storage: how many closures and cells. Function 1 only writes through the cell,
 -- unless `kept`.
@@ -494,6 +659,25 @@ function M.aClosureOnlyItsMakerCallsGoesInFrameStorage(): nil
     closures, cells = captured({"NewCell", 5, 4}, call)
     test.eq(closures, 0, "another capture")
     test.eq(cells, 1, "only the new cell, which nothing else uses")
+end
+
+-- A closure whose function reads itself may be in frame storage while that function
+-- only calls what it reads.
+function M.aClosureThatCallsItselfGoesInFrameStorage(): nil
+    local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+    local immediates = {K = 1, Closure = 1, GetUpval = 1}
+
+    local function kept(ops: {any}, term: any): boolean
+        table.insert(ops, 1, {"GetUpval", 1, bytecode.OWN_CLOSURE})
+        local g = {blocks = {block(1, {}, ops, term), block(2, {}, {}, {kind = "return", values = {}, edges = {}})}}
+
+        return frameclosures.captures(g, immediates, typedrecords.aliasesOf).kept[bytecode.OWN_CLOSURE] == true
+    end
+
+    local call = {kind = "invoke", callee = 1, args = {}, params = {}, edges = {{target = 2, args = {}}}}
+    test.eq(kept({}, call), false, "a call of itself")
+    test.eq(kept({{"NewCell", 2, 1}}, call), true, "a cell that holds it")
+    test.eq(kept({}, {kind = "return", values = {1}, edges = {}}), true, "a return of itself")
 end
 
 function M.anOwnedObjectGoesToItsFunctionsCaller(): nil

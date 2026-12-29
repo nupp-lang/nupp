@@ -1,0 +1,428 @@
+--[[
+Where a file's typed bytecode puts each value it builds or is given, and whose it is:
+the ownership report (specs/todo/compiler/nogc.md#the-report).
+
+It lists two things in the functions a program wrote. An allocation is an instruction
+that builds something, or that may, as a library call may. A call is one whose result is
+a reference: what the callee may answer comes from its summary
+(nupp.compiler.ownershipeffects), whether it is in this file, another or unknown.
+
+What an entry costs when it runs and what it could have saved are separate. `allocates`
+says whether running it takes independent storage. `missed` says that the proofs allow
+cheaper storage than the bytecode gives it.
+
+`nupp.compiler.vm.fallbackreport` lists the part of this that uses the collected heap.
+]]
+
+const allocationsites = require("nupp.compiler.allocationsites")
+const analysis = require("nupp.compiler.analysis")
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+const cst = require("nupp.compiler.syntax.cst")
+const fallbackreport = require("nupp.compiler.vm.fallbackreport")
+const framestrings = require("nupp.compiler.vm.framestrings")
+const ownershipeffects = require("nupp.compiler.ownershipeffects")
+const placement = require("nupp.compiler.placement")
+const storeeffects = require("nupp.compiler.storeeffects")
+const types = require("nupp.compiler.types")
+
+--- Where a value is: in the function's own frame, in a region, where its caller said,
+--- by itself, wherever its owner is, or unknown.
+export type Storage = "frame" | "region" | "caller" | "independent" | "owner" | "unknown"
+
+--- How often running an entry takes independent storage.
+local type Frequency = "never" | "sometimes" | "always"
+
+--- One value a function builds or is given.
+export record Entry
+    --- The function, as a listing names it, and the line it starts on.
+    name: string
+
+    firstLine: integer
+    line: integer
+    kind: "allocation" | "call"
+
+    --- What it is, such as "a record" or "the result of make".
+    what: string
+
+    storage: Storage
+
+    --- Who ends its life.
+    owner: string
+
+    --- For a call, the storage it gives its result, or nil when it gives none.
+    destination: Storage?
+
+    allocates: Frequency
+    missed: boolean
+    reason: string
+
+    --- The line of the use that refused cheaper storage, where one did.
+    cause: integer?
+end
+
+-- What each instruction that builds something in storage of the program's own builds,
+-- by the kinds of allocation placement knows it as, and that storage.
+const PLACED: {[string]: {
+    kinds: {string},
+    storage: Storage
+}} = {
+    ["NEW.FRAME"] = {kinds = {"record"}, storage = "frame"},
+    ["NEW.REGION"] = {kinds = {"record"}, storage = "region"},
+    ["NEW.RESULT"] = {kinds = {"record"}, storage = "caller"},
+    ["NEWTABLE.FRAME"] = {kinds = {"array", "map", "set", "table"}, storage = "frame"},
+    ["NEWTABLE.REGION"] = {kinds = {"array", "map", "set", "table"}, storage = "region"},
+    ["NEWCLOSURE.FRAME"] = {kinds = {"closure"}, storage = "frame"},
+    ["NEWCELL.FRAME"] = {kinds = {"cell"}, storage = "frame"}
+}
+
+-- The same of the library calls that do, by the call.
+const CALLS: {[integer]: {
+    kinds: {string},
+    storage: Storage
+}} = {
+    [framestrings.joining(false)] = {kinds = {"string"}, storage = "frame"},
+    [framestrings.joining(true)] = {kinds = {"string"}, storage = "region"}
+}
+
+-- The operand that says a frame instruction builds in a region, past its name.
+const IN_REGION: {[string]: integer} = {["NEWCLOSURE.FRAME"] = 5, ["NEWCELL.FRAME"] = 4}
+
+const OWNERS: {
+    [string]: string
+} = {frame = "this function", region = "the region around it", caller = "the caller", independent = "whatever holds it"}
+
+-- The storage a typed call gives its result, by the code `CALLT` carries.
+const DESTINATIONS: {[integer]: Storage} = {[1] = "frame", [2] = "region", [3] = "caller"}
+
+const RETURNED = "it is returned"
+
+-- The proof that decides an allocation of one of `kinds` at `line`, and which kind it
+-- is. One that keeps nothing cheaper answers first, as two on a line look the same.
+local function proofAt(reading: fallbackreport.Reading, line: integer, kinds: {string}): (placement.Proof?, string)
+    local here = reading.proofs[line] or {}
+    local better: placement.Proof? = nil
+    local named = kinds[1]
+    for _, kind in ipairs(kinds) do
+        for _, proof in ipairs(here[kind] or {}) do
+            if proof.class == "gc" then
+                return proof, kind
+            elseif better == nil then
+                better, named = proof, kind
+            end
+        end
+    end
+
+    return better, named
+end
+
+-- The names of the fields in `fields`, in order, each read out of `holder`.
+local function partsOf(holder: string, fields: ownershipeffects.Fields): {string}
+    if fields[ownershipeffects.ANY] then
+        return {"something inside `" .. holder .. "`"}
+    end
+    local names: {string} = {}
+    for field in pairs(fields) do
+        names[#names + 1] = field
+    end
+    table.sort(names)
+    for index, field in ipairs(names) do
+        names[index] = "`" .. holder .. "." .. field .. "`"
+    end
+
+    return names
+end
+
+-- What a call's first result may be, in the callee's words: what is new, its parameters
+-- and their fields.
+local function answers(owns: ownershipeffects.Owns, names: {string}): (boolean, {string}, boolean)
+    local known: {string} = {}
+    for index = 1, storeeffects.MAX_PARAMS do
+        local parameter = names[index] or "argument " .. index
+        if (owns.same[1] or 0) & (1 << (index - 1)) ~= 0 then
+            known[#known + 1] = "`" .. parameter .. "`"
+        end
+        local parts = owns.parts[1]
+        local fields = parts ~= nil and parts[index] or nil
+        if fields ~= nil then
+            for _, part in ipairs(partsOf(parameter, fields)) do
+                known[#known + 1] = part
+            end
+        end
+    end
+
+    return owns.made & 1 ~= 0, known, owns.other & 1 ~= 0
+end
+
+-- The kind of allocation a value of type `t` would be, as placement holds its uses.
+local function kindOf(t: any): string
+    local raw = types.unwrapOwnership(t)
+    if raw.tag == "func" then
+        return "closure"
+    elseif raw.tag == "nominal" and raw.declKind == "record" and raw.name ~= "Array" then
+        return "record"
+    end
+
+    return "table"
+end
+
+-- The binding `call` gives its first result, or nil. The second is whether the result
+-- needs no binding to stay here or go to the caller.
+local function boundBy(parents: {[any]: any}, call: any): (any, boolean)
+    local value = call
+    while parents[value] ~= nil and parents[value].kind == "paren" do
+        value = parents[value]
+    end
+    local parent = parents[value]
+    if parent == nil then
+        return nil, false
+    elseif parent.kind == "localStmt" and #parent.exprs == 1 then
+        return parent.names[1].definition, false
+    end
+
+    return nil, parent.kind == "callStmt"
+        or parent.kind == "returnStmt"
+        or parent.kind == "shortfn"
+        or storeeffects.indexKinds[parent.kind] == true and parent.obj == value
+end
+
+-- An entry for something allocated at `line` in `storage`.
+local function placedAt(line: integer, storage: Storage): Entry
+    return Entry(
+        name = "",
+        firstLine = 0,
+        line = line,
+        kind = "allocation",
+        what = "",
+        storage = storage,
+        owner = OWNERS[storage] or "",
+        destination = nil,
+        allocates = "never",
+        missed = false,
+        reason = "",
+        cause = nil
+    )
+end
+
+--- The entries of the typed code `code` derived from `catalog`, a checked file, by
+--- line.
+---
+--- @param code the derived functions, each with its instructions and their lines
+--- @param catalog the catalog the code was derived from
+export function of(code: any, catalog: any): {Entry}
+    local reading = fallbackreport.read(code, catalog)
+    local parsed = catalog.modules[1].parsed
+    local queries = analysis.queries(parsed.analysis)
+    local parents = queries ~= nil and allocationsites.of(parsed.root).parents or {}
+    local found: {Entry} = {}
+
+    local function allocation(instruction: any, line: integer): Entry?
+        local op = instruction[1] as string
+        local placed = PLACED[op] or op == "LibCall" and CALLS[corelibrary.split(instruction[3] as integer)] or nil
+        local kinds = placed ~= nil and placed.kinds or fallbackreport.builtBy(reading, instruction, line)
+        local storage: Storage = placed ~= nil and placed.storage or "independent"
+        local region = IN_REGION[op]
+        if region ~= nil and instruction[region] ~= 0 then
+            storage = "region"
+        end
+        local entry = placedAt(line, storage)
+        if op == "NewCell" or op == "NEWCELL.FRAME" then
+            entry.what, entry.reason = "a cell", "a closure captures a local that changes"
+            entry.allocates = placed == nil and "always" or "never"
+            return entry
+        elseif kinds == nil then
+            local reason = op ~= "CALLT" and fallbackreport.otherReason(reading, instruction) or nil
+            if reason == nil then
+                return nil
+            end
+            entry.what, entry.reason, entry.allocates = "what the runtime builds", reason, "sometimes"
+            return entry
+        end
+        local proof, kind = proofAt(reading, line, kinds)
+        entry.what = placement.describe(kind)
+        entry.reason = proof ~= nil and proof.reason or "the compiler builds it here"
+        if placed ~= nil then
+            entry.reason = storage == "caller" and RETURNED or entry.reason
+            return entry
+        end
+        entry.allocates = "always"
+        local refused = proof ~= nil and proof.class == "gc" and proof.refused[2] or nil
+        if refused ~= nil then
+            entry.reason = refused.reason
+            entry.cause = refused.at ~= nil and fallbackreport.lineOf(refused.at) or nil
+            if refused.reason == RETURNED then
+                entry.owner = "the caller"
+            end
+        elseif proof ~= nil and proof.class ~= "gc" then
+            entry.missed = true
+            entry.reason = ("%s, so %s storage would do"):format(proof.reason, proof.class)
+        end
+
+        return entry
+    end
+
+    -- The integers each body makes an `any`. The bytecode boxes one where it leaves its
+    -- register, not where the program converts it, so the conversions say where.
+    local boxes: {[any]: {Entry}} = {}
+    if queries ~= nil then
+        placement.each(queries, parsed.root, nil, |site, proof| -> do
+            if site.kind == "any" and proof.class ~= "unboxed" then
+                local body = site.body.kind == "shortfn" and site.body or site.body.body
+                local entry = placedAt(fallbackreport.lineOf(site.node), "independent")
+                entry.what, entry.allocates = placement.describe("any"), "sometimes"
+                entry.missed = proof.class ~= "gc"
+                entry.reason = "only an integer too wide for a value slot needs storage"
+                local here = boxes[body] or {}
+                boxes[body] = here
+                here[#here + 1] = entry
+            end
+        end)
+    end
+
+    -- The storage each typed call of a function's instructions gives an object its
+    -- callee answers with, by line, then by the callee's body.
+    local function destinationsOf(fn: any): {[integer]: {[any]: Storage}}
+        local out: {[integer]: {[any]: Storage}} = {}
+        for index, instruction in ipairs(fn.instructions as {any}) do
+            local callee, code = fallbackreport.objectCall(reading, instruction)
+            local line = math.tointeger(fn.lines[index] or 0) or 0
+            if callee ~= nil and callee.body ~= nil then
+                local here = out[line] or {}
+                out[line] = here
+                here[callee.body] = DESTINATIONS[code] or "independent"
+            end
+        end
+
+        return out
+    end
+
+    -- Whether the proofs let a new result of `call` in `body` live in this function's
+    -- frame, or in storage its own caller gives.
+    local function stays(call: any, body: any): boolean
+        local definition, direct = boundBy(parents, call)
+
+        return direct
+            or definition ~= nil
+            and queries ~= nil
+            and placement.escapes(queries, body, definition, true, kindOf(call.inferredType)) == nil
+    end
+
+    local function result(call: any, body: any, given: {[integer]: {[any]: Storage}}): Entry
+        local line = fallbackreport.lineOf(call)
+        local token = call.name or call.obj and (call.obj.name or call.obj.token)
+        local name = token ~= nil and token.text as string or "a function"
+        local callee = queries ~= nil and not storeeffects.dispatches(call) and queries.callee(call) or nil
+        local owns = ownershipeffects.of(callee and callee.summary)
+        local entry = Entry(
+            name = "",
+            firstLine = 0,
+            line = line,
+            kind = "call",
+            what = "the result of " .. name,
+            storage = "unknown",
+            owner = "unknown",
+            destination = nil,
+            allocates = "sometimes",
+            missed = false,
+            reason = callee == nil and "which function runs is not known here"
+            or "nothing says what " .. name .. " answers with",
+            cause = nil
+        )
+        if callee == nil or owns.top then
+            return entry
+        end
+        local names = callee.paramNames or {}
+        if call.kind == "methodCall" and names[1] ~= "self" then
+            names = {"self", table.unpack(names)}
+        end
+        local made, held, other = answers(owns, names)
+        local whole = made and #held == 0 and not other
+        local words: {string} = made and {"something new"} or {}
+        for _, each in ipairs(held) do
+            words[#words + 1] = each
+        end
+        if other then
+            words[#words + 1] = "something that others may hold"
+        end
+        if #words == 0 then
+            words[1] = "nothing that needs an owner"
+        end
+        entry.reason = name .. " answers with " .. table.concat(words, " or ")
+        local here = given[line]
+        local destination = here ~= nil and callee.body ~= nil and here[callee.body] or nil
+        if destination ~= nil and destination ~= "independent" then
+            entry.destination, entry.storage, entry.allocates = destination, destination, "never"
+            entry.owner = OWNERS[destination] or ""
+        elseif whole then
+            entry.storage, entry.owner = "independent", "this function"
+            entry.allocates = destination ~= nil and "always" or "sometimes"
+            entry.missed = stays(call, body)
+        elseif not other then
+            local owners = #held > 0 and "what owns " .. table.concat(held, " or ") or "nobody"
+            entry.owner = made and "this function or " .. owners or owners
+            if not made then
+                entry.storage, entry.allocates = "owner", "never"
+            end
+        end
+        if callee.summary.allocates == false then
+            entry.allocates = "never"
+        end
+
+        return entry
+    end
+
+    fallbackreport.eachFunction(reading, function(fn: any, owner: any, firstLine: integer): nil
+        local seen: {[string]: boolean} = {}
+
+        local function add(entry: Entry): nil
+            local key = ("%d %s %s %s"):format(entry.line, entry.what, entry.storage, entry.reason)
+            if entry.line > 0 and not seen[key] then
+                seen[key] = true
+                entry.name, entry.firstLine = owner.name as string, firstLine
+                found[#found + 1] = entry
+            end
+        end
+
+        for index, instruction in ipairs(fn.instructions as {any}) do
+            local entry = allocation(instruction, math.tointeger(fn.lines[index] or 0) or 0)
+            if entry ~= nil then
+                add(entry)
+            end
+        end
+        for _, entry in ipairs(boxes[owner.body] or {}) do
+            add(entry)
+        end
+        local given = destinationsOf(fn)
+
+        local function walk(node: any): nil
+            if node == nil or cst.isToken(node) or storeeffects.nested[node.kind] and node ~= owner.body then
+                return
+            end
+            if storeeffects.callKinds[node.kind]
+                and not storeeffects.builds(node)
+                and node.resolvedGlobal == nil
+                and node.inferredType ~= nil
+                and node.inferredType.tag ~= "nil"
+                and not storeeffects.isCopied(node.inferredType)
+            then
+                add(result(node, owner.body, given))
+            end
+            for _, child in ipairs(node) do
+                walk(child)
+            end
+        end
+
+        walk(owner.body)
+    end)
+    local order: {[Entry]: integer} = {}
+    for index, entry in ipairs(found) do
+        order[entry] = index
+    end
+    table.sort(found, function(left: Entry, right: Entry): boolean
+        if left.line ~= right.line then
+            return left.line < right.line
+        end
+        return (order[left] as integer) < (order[right] as integer)
+    end)
+
+    return found
+end

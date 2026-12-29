@@ -60,7 +60,17 @@ export struct Target
     count: uint64
 end
 
+--- One of the first STRAYS instructions tier 2's code left at, which follow the sites:
+--- its index plus one, or 0 for none yet, and how many times it did. After them is how
+--- many times it left at any other.
+export struct Stray
+    instruction: uint64
+    count: uint64
+end
+
 const TARGETS: uint64 = 4ULL
+
+const STRAYS: uint64 = 4ULL
 
 const WORD: uint64 = 8ULL
 const INSTRUCTION_SHIFT: uint64 = 4ULL
@@ -77,6 +87,11 @@ const MAPPING_BYTES: uint64 = 262144ULL
 -- The bytes of a site and its targets.
 local function siteBytes(): uint64
     return native.sizeOf<Site>() + TARGETS * native.sizeOf<Target>()
+end
+
+-- The bytes of the strays and of the count after them.
+local function strayBytes(): uint64
+    return STRAYS * native.sizeOf<Stray>() + WORD
 end
 
 local function servicesOf(ctx: voidptr): voidptr
@@ -211,7 +226,10 @@ local function make(services: voidptr, info: voidptr): uint64
         end
         index = index + 1ULL
     end
-    local made = take(services, native.sizeOf<Profile>() + jumps * native.sizeOf<Loop>() + sites * siteBytes())
+    local made = take(
+        services,
+        native.sizeOf<Profile>() + jumps * native.sizeOf<Loop>() + sites * siteBytes() + strayBytes()
+    )
     if made == 0ULL then
         return 0ULL
     end
@@ -403,6 +421,36 @@ export function failures(ctx: voidptr, id: uint64, index: uint64): uint64
     return native.load64(native.pointer(site), native.fieldOffset<Site>("failures"))
 end
 
+--- Counts that tier 2's code of function `id` left at instruction `index`: how many
+--- times it has, or 0 when none is recorded.
+export function strayed(ctx: voidptr, id: uint64, index: uint64): uint64
+    local profile = addressOf(ctx, id)
+    if profile == 0ULL then
+        return 0ULL
+    end
+    local head = native.pointer(profile)
+    local row = profile + native.sizeOf<Profile>() + native.load64(
+        head,
+        native.fieldOffset<Profile>("loops")
+    ) * native.sizeOf<Loop>() + native.load64(head, native.fieldOffset<Profile>("sites")) * siteBytes()
+    local at: uint64 = 0ULL
+    while at < STRAYS do
+        local stray = native.pointer(row)
+        local held = native.load64(stray, native.fieldOffset<Stray>("instruction"))
+        if held == 0ULL or held == index + 1ULL then
+            native.store64(stray, native.fieldOffset<Stray>("instruction"), index + 1ULL)
+            add(stray, native.fieldOffset<Stray>("count"))
+
+            return native.load64(stray, native.fieldOffset<Stray>("count"))
+        end
+        row = row + native.sizeOf<Stray>()
+        at = at + 1ULL
+    end
+    add(native.pointer(row), 0)
+
+    return native.load64(native.pointer(row), 0)
+end
+
 --- Whether function `id` has a word `index` in its profile, whose first is its
 --- entries.
 export function holds(ctx: voidptr, id: uint64, index: uint64): boolean
@@ -414,7 +462,7 @@ export function holds(ctx: voidptr, id: uint64, index: uint64): boolean
     local bytes = native.sizeOf<Profile>() + native.load64(
         head,
         native.fieldOffset<Profile>("loops")
-    ) * native.sizeOf<Loop>() + native.load64(head, native.fieldOffset<Profile>("sites")) * siteBytes()
+    ) * native.sizeOf<Loop>() + native.load64(head, native.fieldOffset<Profile>("sites")) * siteBytes() + strayBytes()
 
     return index < bytes >> 3ULL
 end

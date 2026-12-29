@@ -12,6 +12,7 @@ local addresses: any = loader("nupp.core.optimize.addresses")
 local arithmetic: any = loader("nupp.core.optimize.arithmetic")
 local boundscheck: any = loader("nupp.core.optimize.boundscheck")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local compiling: any = loader("nupp.core.optimize.compile")
 local construct: any = loader("nupp.core.optimize.construct")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local declarations: any = loader("nupp.build.declarations")
@@ -22,6 +23,7 @@ local flat: any = loader("nupp.compiler.vm.graphflat")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local opcodes: any = loader("nupp.core.bytecode.opcodes")
 local passes: any = loader("nupp.core.optimize.passes")
+local publish: any = loader("nupp.core.optimize.publish")
 local safepoints: any = loader("nupp.core.optimize.safepoints")
 local staged: any = loader("nupp.core.optimize.builder")
 local words: any = loader("nupp.core.optimize.words")
@@ -423,6 +425,87 @@ function M.aBuiltInCallPassesWhatTheRuntimeTakes(): nil
     test(seen["nupp.runtime.core.guestops.inlines"] and seen["nupp.runtime.core.guestops.callValue"], "both are called")
 end
 
+-- A call that runs several functions tries each before anything goes back to the
+-- interpreter.
+function M.aCallOfSeveralFunctionsTriesEach(): nil
+    local caller = {{"ENTER", 3, 1, 0, 0, 0}, {"MOV.V", 1, 0}, {"CALLF", 1, 1, 1}, {"PANIC", 1}}
+    local called = {{"ENTER", 2, 0, 0, 0, 0}, {"MOV.V", 1, 0}, {"Ret", 1}}
+
+    local function inlined(targets: {integer}): integer
+        local result = construct.build(caller, built(), {
+            flowOf = flowOf,
+            leaves = function(_: integer): boolean
+                return true
+            end,
+            targets = function(_: integer): {integer}
+                return targets
+            end,
+            callee = function(target: integer): any
+                return {
+                    callee = {
+                        body = target,
+                        operands = construct.columns(called),
+                        entry = 0,
+                        accepts = 1,
+                        parameters = {1, 0, 0},
+                        results = {},
+                        bytes = 512
+                    },
+                    instructions = called
+                }
+            end
+        })
+        guards.check(result)
+        passes.run(result.graph)
+        flatverify.verify(result.graph)
+
+        return result.inlined
+    end
+
+    test.eq(inlined({7}), 1)
+    test.eq(inlined({7, 8}), 2)
+    test.eq(inlined({7, 8, 9}), 3)
+end
+
+-- A graph that has grown large has no more calls built in.
+function M.aLargeGraphHasNoMoreCallsBuiltIn(): nil
+    local called = {{"ENTER", 2, 0, 0, 0, 0}, {"EQ.V", 1, 0, 0}, {"Ret", 1}}
+
+    local function inlined(calls: integer): integer
+        local caller: {any} = {{"ENTER", 3, 1, 0, 0, 0}}
+        for _ = 1, calls do
+            caller[#caller + 1] = {"MOV.V", 1, 0}
+            caller[#caller + 1] = {"CALLF", 1, 1, 1}
+        end
+        caller[#caller + 1] = {"PANIC", 1}
+
+        return construct.build(caller, built(), {
+            flowOf = flowOf,
+            targets = function(_: integer): {integer}
+                return {7}
+            end,
+            callee = function(_: integer): any
+                return {
+                    callee = {
+                        body = 7,
+                        operands = construct.columns(called),
+                        entry = 0,
+                        accepts = 1,
+                        parameters = {1, 0, 0},
+                        results = {},
+                        bytes = 512
+                    },
+                    instructions = called
+                }
+            end
+        }).inlined
+    end
+
+    test.eq(inlined(2), 2)
+    local many = inlined(80)
+    test(many > 2 and many < 80, "built in: " .. many)
+end
+
 -- A C function is called with its signature's place in the pool, the slot of its own
 -- value and how many arguments follow it.
 function M.aForeignCallNamesItsSlots(): nil
@@ -520,6 +603,53 @@ function M.aSiteIsGuessedAtFromItsProfile(): nil
     test.eq(guesses.outworn(profileOf(0, 7, 5, 1, 2), {[4] = true}), false)
     test.eq(guesses.outworn(profileOf(0, 7, 5, 1, 3), {[4] = true}), true)
     test.eq(guesses.outworn(profileOf(0, 7, 5, 1, 3), {}), false, "code that guesses at nothing stays")
+end
+
+-- An instruction may leave until it has left 64 times, and any may until those with no
+-- room of their own have.
+function M.codeStopsLeavingWhereItLeavesOften(): nil
+    const START = 3 + 2 * 2 + 14
+    local head: {integer} = {9, 2, 1}
+
+    local function straysOf(saw: {integer}): any
+        return guesses.straysOf(function(index: integer): integer?
+            return head[index + 1] or index < START and 0 or saw[index - START + 1]
+        end)
+    end
+
+    test.eq(guesses.wordsIn(head), START + 9)
+    local strays = straysOf({5, 63, 8, 64, 0, 0, 0, 0, 63})
+    test.eq(guesses.mayLeave(strays, 5), true)
+    test.eq(guesses.mayLeave(strays, 8), false, "it left 64 times")
+    test.eq(guesses.mayLeave(strays, 6), true, "it never left")
+    test.eq(guesses.mayLeave(straysOf({5, 1, 0, 0, 0, 0, 0, 0, 64}), 5), false, "too many had no room")
+    test.eq(guesses.mayLeave(straysOf({}), 5), false, "nothing counts them")
+end
+
+-- A function that its calls make too large is made without them, and refused when it is
+-- too large by itself.
+function M.aLargeFunctionKeepsItsCalls(): nil
+    local function attempts(calls: boolean, size: integer, called: integer): (string, string)
+        local refusals: any = compiling.none()
+        local ways: {string} = {}
+        publish.fitting(refusals, 7, calls, function(into: any, inlines: boolean): nil
+            ways[#ways + 1] = inlines and "built in" or "kept"
+            if size + (inlines and called or 0) > 10 then
+                compiling.refuse(into, 7, "seven", "size", "it has " .. compiling.TOO_LARGE)
+            end
+        end)
+
+        return table.concat(ways, ", "), refusals.functions[7] ~= nil and "refused" or "made"
+    end
+
+    local ways, outcome = attempts(true, 8, 1)
+    test.eq(ways .. ": " .. outcome, "built in: made")
+    ways, outcome = attempts(true, 8, 5)
+    test.eq(ways .. ": " .. outcome, "built in, kept: made")
+    ways, outcome = attempts(true, 12, 5)
+    test.eq(ways .. ": " .. outcome, "built in, kept: refused")
+    ways, outcome = attempts(false, 12, 0)
+    test.eq(ways .. ": " .. outcome, "built in: refused")
 end
 
 -- A call goes into each function its site saw at least once in sixteen times.

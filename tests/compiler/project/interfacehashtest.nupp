@@ -223,6 +223,48 @@ function M.aCleanupGivenAsAParameterIsNamedByItsPlace(): nil
     testAssert.eq(held("first"), held("second"), "one parameter, declared twice")
 end
 
+const COUNTER = [[
+export record Counter
+    held: integer
+
+    step: function(borrows self: Counter, by: integer): integer
+end
+]]
+
+const STEPS = [[
+const counter = require("counter")
+local type Counter = counter.Counter
+const Counter = counter.Counter
+
+function Counter.step(borrows self: Counter, by: integer): integer
+    return self.held + by
+end
+
+export function first(): integer
+    return Counter(held = 1):step(2)
+end
+]]
+
+-- A module may write the function another module's record declares. The record says
+-- what it said before, whichever of the two is checked first.
+function M.aFunctionWrittenElsewhereLeavesItsRecordAsDeclared(): nil
+    local session = incremental.new(ROOT, {memoryOnly = true, cache = false})
+    session.openDocument(ROOT .. "/counter.nupp", "" .. COUNTER)
+    session.openDocument(ROOT .. "/steps.nupp", "" .. STEPS)
+
+    local function counted(): string
+        local result = session.checkFile(ROOT .. "/counter.nupp")
+        testAssert.eq(#result.diags, 0, result.diags[1] and result.diags[1].message or nil)
+
+        return interfacehash.moduleInterface(result.moduleType, result.exports, nil, nil, "counter").hash
+    end
+
+    local before = counted()
+    local result = session.checkFile(ROOT .. "/steps.nupp")
+    testAssert.eq(#result.diags, 0, result.diags[1] and result.diags[1].message or nil)
+    testAssert.eq(counted(), before)
+end
+
 function M.aKindOfTypeTheDigestDoesNotKnowIsRefused(): nil
     local ok, problem = pcall(interfacehash.typeText, {tag = "invented", id = "t0", of = T.string})
     assert(not ok, "an unknown kind of type has no digest")

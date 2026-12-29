@@ -1,0 +1,783 @@
+--[[
+Whose the values are that a function gives back and replaces: the ownership half of a
+function's summary (specs/todo/compiler/nogc.md#inference-and-verification).
+
+`nupp.compiler.storeeffects` says which storage a parameter may reach. It can't say that
+a result is new, that one is a field rather than the parameter itself, or which field a
+store replaces. A caller needs those to end a lifetime: it owns a new result, it has to
+keep the owner of a returned field, and what a replaced field held may die at the call.
+
+A fact is what may happen, so a missing one is a proof. `made` alone is what makes a
+result new: something the call built and nothing else holds. Whatever this can't follow
+is `other`, which may be anything, a parameter included.
+]]
+
+local cst = require("nupp.compiler.syntax.cst")
+local storeeffects = require("nupp.compiler.storeeffects")
+
+const MAX_PARAMS: integer = storeeffects.MAX_PARAMS
+const MAX_RESULTS: integer = 16
+const MAX_ROUNDS: integer = 16
+-- The most fields named for one parameter before it is any field.
+const MAX_FIELDS: integer = 8
+
+--- The key of a set of fields for any of them, or for something inside one.
+export const ANY: string = "*"
+
+--- The names of the fields a fact speaks of, `ANY` alone for all.
+export type Fields = {[string]: boolean}
+
+--- What a function's results are and what it replaces. Masks hold result or parameter 1
+--- in bit 0.
+export type Owns = {
+    --- Nothing is known, so a result and a field may be anything.
+    top: boolean,
+
+    --- The results that may be something the call made and nothing else holds.
+    made: integer,
+
+    --- The results that may be anything else but a parameter or a field of one.
+    other: integer,
+
+    --- For each result, the parameters it may be.
+    same: {[integer]: integer},
+
+    --- For each result, the parameters it may be read out of, and which fields.
+    parts: {[integer]: {[integer]: Fields}},
+
+    --- For each parameter, the fields the function may replace.
+    writes: {[integer]: Fields},
+
+    --- For each parameter stored into another, the other and which fields. Every pair
+    --- of `storeeffects.Places.into` is here.
+    puts: {[integer]: {[integer]: Fields}}
+}
+
+local empty: Owns = {top = false, made = 0, other = 0, same = {}, parts = {}, writes = {}, puts = {}}
+local unknown: Owns = {top = true, made = 0, other = -1, same = {}, parts = {}, writes = {}, puts = {}}
+
+export function conservative(): Owns
+    return unknown
+end
+
+--- The facts a summary carries, or the conservative ones where it has none.
+export function of(summary: any): Owns
+    return summary and summary.owns or unknown
+end
+
+--- Whether result `slot` is always something the call made, which only its caller
+--- holds.
+export function isNew(owns: Owns, slot: integer): boolean
+    if owns.top or slot < 1 or slot > MAX_RESULTS then
+        return false
+    end
+    local bit = 1 << (slot - 1)
+
+    return owns.made & bit ~= 0
+        and owns.other & bit == 0
+        and (owns.same[slot] or 0) == 0
+        and next(owns.parts[slot] or {}) == nil
+end
+
+-- Adds `name` to `fields`: whether that changed them.
+local function name(fields: Fields, field: string): boolean
+    if fields[ANY] or fields[field] then
+        return false
+    end
+    local count: integer = 0
+    for _ in pairs(fields) do
+        count += 1
+    end
+    if field == ANY or count == MAX_FIELDS then
+        for each in pairs(fields) do
+            fields[each] = nil
+        end
+        fields[ANY] = true
+    else
+        fields[field] = true
+    end
+
+    return true
+end
+
+local function within(some: Fields?, all: Fields?): boolean
+    for field in pairs(some or {}) do
+        if all == nil or not all[field] and not all[ANY] then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function withinEach(some: {[integer]: Fields}?, all: {[integer]: Fields}?): boolean
+    for index, fields in pairs(some or {}) do
+        if not within(fields, all and all[index]) then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function withinPairs(some: {[integer]: {[integer]: Fields}}, all: {[integer]: {[integer]: Fields}}): boolean
+    for index, each in pairs(some) do
+        if not withinEach(each, all[index]) then
+            return false
+        end
+    end
+
+    return true
+end
+
+--- Whether a caller that relied on `previous` may call a function with `replacement`:
+--- it may do nothing more than before.
+export function preserves(previous: Owns, replacement: Owns): boolean
+    if previous.top then
+        return true
+    elseif replacement.top or replacement.made & ~previous.made ~= 0 or replacement.other & ~previous.other ~= 0 then
+        return false
+    end
+    for slot = 1, MAX_RESULTS do
+        if (replacement.same[slot] or 0) & ~(previous.same[slot] or 0) ~= 0 then
+            return false
+        end
+    end
+
+    return withinPairs(replacement.parts, previous.parts)
+        and withinEach(replacement.writes, previous.writes)
+        and withinPairs(replacement.puts, previous.puts)
+end
+
+export function same(left: Owns, right: Owns): boolean
+    return left == right or left.top == right.top and preserves(left, right) and preserves(right, left)
+end
+
+--- The facts of a call to a constructor with facts `owns` and `stores`. Its result is
+--- parameter 1 of the body, new unless the body lets something else hold it.
+export function constructing(owns: Owns, stores: storeeffects.Places): Owns
+    if owns.top or stores.top then
+        return unknown
+    end
+    local kept = stores.escapes & 1 ~= 0 or (stores.into[1] or 0) ~= 0
+    local out: Owns = {
+        top = false,
+        made = kept and 0 or 1,
+        other = kept and 1 or 0,
+        same = {},
+        parts = {},
+        writes = {},
+        puts = {}
+    }
+    for index, fields in pairs(owns.writes) do
+        if index > 1 then
+            out.writes[index - 1] = fields
+        end
+    end
+    for index, holders in pairs(owns.puts) do
+        for holder, fields in pairs(holders) do
+            if index > 1 and holder > 1 then
+                local all = out.puts[index - 1] or {}
+                out.puts[index - 1] = all
+                all[holder - 1] = fields
+            end
+        end
+    end
+
+    return out
+end
+
+-- Where a value came from: the expressions that made it, the parameters it may be,
+-- those it may be read out of and by which fields, and whether it may be anything else.
+local record Origin
+    made: {[any]: boolean}
+    same: integer
+    parts: {[integer]: Fields}
+    other: boolean
+end
+
+local function nowhere(): Origin
+    return Origin(made = {}, same = 0, parts = {}, other = false)
+end
+
+local function anywhere(): Origin
+    return Origin(made = {}, same = 0, parts = {}, other = true)
+end
+
+-- The fields at `key` of `all`, which it adds when there are none.
+local function fieldsAt(all: {[integer]: Fields}, key: integer): Fields
+    local found = all[key] or {}
+    all[key] = found
+
+    return found
+end
+
+-- Adds `from` to `into`: whether that changed it.
+local function join(into: Origin, from: Origin): boolean
+    local changed = from.other and not into.other or from.same & ~into.same ~= 0
+    into.other = into.other or from.other
+    into.same = into.same | from.same
+    for site in pairs(from.made) do
+        if not into.made[site] then
+            into.made[site], changed = true, true
+        end
+    end
+    for index, fields in pairs(from.parts) do
+        for field in pairs(fields) do
+            changed = name(fieldsAt(into.parts, index), field) or changed
+        end
+    end
+
+    return changed
+end
+
+-- What reading `field` out of `base` gives. What a value made here holds came from
+-- anywhere.
+local function readFrom(base: Origin, field: string): Origin
+    local out = nowhere()
+    out.other = base.other or next(base.made) ~= nil
+    for index = 1, MAX_PARAMS do
+        if base.parts[index] ~= nil then
+            name(fieldsAt(out.parts, index), ANY)
+        elseif base.same & (1 << (index - 1)) ~= 0 then
+            name(fieldsAt(out.parts, index), field)
+        end
+    end
+
+    return out
+end
+
+-- The parameters `origin` may be or be read out of, each with whether it is only read
+-- out of it.
+local function eachParameter(origin: Origin, visit: function(index: integer, inside: boolean): nil): nil
+    for index = 1, MAX_PARAMS do
+        if origin.parts[index] ~= nil then
+            visit(index, true)
+        end
+        if origin.same & (1 << (index - 1)) ~= 0 then
+            visit(index, false)
+        end
+    end
+end
+
+-- The field an index expression reads, or `ANY` for a key that isn't always one string.
+local function fieldOf(node: any): string
+    if node.name ~= nil then
+        return node.name.text
+    end
+    local t = node.expr and node.expr.inferredType
+    if t ~= nil and t.tag == "literal" and type(t.constant) == "string" and t.constant ~= ANY then
+        return t.constant as string
+    end
+
+    return ANY
+end
+
+--- The module's facts, as one body's calls read them.
+export type Reading = {
+    --- The visible callee of a call, or nil.
+    resolve: function(any): any,
+
+    --- The function an expression is, or nil.
+    functionOf: function(any): any
+}
+
+--- Infers what one body's results are and what it replaces, once the store facts of the
+--- body and of what it calls are known.
+---
+--- A local is every value ever assigned to it, so the order statements run in never
+--- matters. A value made here is new when it is returned only if no store, call or
+--- closure of the whole body may still hold it.
+---
+--- @param info the function, with its body, its parameters and its store facts
+--- @param contents the syntax it runs
+export function infer(info: any, contents: any, reading: Reading): Owns
+    local stores = storeeffects.of(info.summary)
+    if contents == nil or stores.top then
+        return unknown
+    end
+    local origins: {[any]: Origin} = {}
+    local selfNamed: boolean = info.paramNames[1] == "self"
+    for binding, index in pairs(info.params) do
+        local origin = nowhere()
+        origin.same = 1 << ((index as integer) - 1)
+        origins[binding] = origin
+        selfNamed = selfNamed and index ~= 1
+    end
+
+    local nodes: {any} = {}
+    -- What the functions written inside this one name.
+    local captured: {any} = {}
+
+    local function declare(token: any): nil
+        local binding = token and token.definition
+        if binding ~= nil and origins[binding] == nil then
+            origins[binding] = nowhere()
+        end
+    end
+
+    local function collect(node: any, inner: boolean): nil
+        if cst.isToken(node) then
+            local binding = node.kind == "name" and node.definition or nil
+            if binding and selfNamed and node.text == "self" and origins[binding] == nil then
+                local origin = nowhere()
+                origin.same, selfNamed = 1, false
+                origins[binding] = origin
+            end
+            if inner and binding then
+                captured[#captured + 1] = binding
+            end
+            return
+        end
+        if not inner then
+            nodes[#nodes + 1] = node
+            if node.kind == "localStmt" or node.kind == "forinStmt" then
+                for _, each in ipairs(node.names or {}) do
+                    declare(each)
+                end
+            elseif node.kind == "fornumStmt" then
+                declare(node.var)
+            elseif node.kind == "localFuncStmt" then
+                declare(node.name)
+            end
+        end
+        local within = inner or storeeffects.nested[node.kind] == true
+        for _, child in ipairs(node) do
+            collect(child, within)
+        end
+    end
+
+    collect(contents, false)
+
+    local out: Owns = {top = false, made = 0, other = 0, same = {}, parts = {}, writes = {}, puts = {}}
+    local changed = false
+    -- The values made here that something else may hold.
+    local shared: {[any]: boolean} = {}
+    -- The results past the first of a call, each a value of its own.
+    local later: {[any]: {[integer]: any}} = {}
+    local known: {[any]: Origin} = {}
+
+    local function siteOf(call: any, slot: integer): any
+        if slot == 1 then
+            return call
+        end
+        local slots = later[call] or {}
+        later[call] = slots
+        slots[slot] = slots[slot] or {}
+
+        return slots[slot]
+    end
+
+    local function share(origin: Origin): nil
+        for site in pairs(origin.made) do
+            if not shared[site] then
+                shared[site], changed = true, true
+            end
+        end
+    end
+
+    local function replaces(holder: Origin, field: string): nil
+        eachParameter(holder, function(index: integer, inside: boolean): nil
+            changed = name(fieldsAt(out.writes, index), inside and ANY or field) or changed
+        end)
+    end
+
+    local function puts(value: Origin, holder: Origin, field: string): nil
+        eachParameter(value, function(from: integer): nil
+            eachParameter(holder, function(index: integer, inside: boolean): nil
+                if from ~= index then
+                    local all = out.puts[from] or {}
+                    out.puts[from] = all
+                    changed = name(fieldsAt(all, index), inside and ANY or field) or changed
+                end
+            end)
+        end)
+    end
+
+    local evaluate: function(any, integer): Origin
+
+    local function argument(args: {any}, index: integer): Origin
+        if args[index] ~= nil then
+            return evaluate(args[index], 1)
+        end
+        local tail = args[#args]
+        if tail and storeeffects.callKinds[tail.kind] and not storeeffects.builds(tail) then
+            return evaluate(tail, index - #args + 1)
+        end
+
+        return nowhere()
+    end
+
+    local function placesOf(call: any): storeeffects.Places
+        return storeeffects.ofCall(call, reading.resolve(call), reading.functionOf)
+    end
+
+    -- The facts of the body `call` runs, or nil where only its type is known.
+    local function ownsOf(call: any): Owns?
+        local callee = not storeeffects.dispatches(call) and reading.resolve(call) or nil
+        local owns = of(callee and callee.summary)
+        if call.constructorEntry then
+            owns = constructing(owns, storeeffects.of(callee and callee.summary))
+        end
+
+        return not owns.top and owns or nil
+    end
+
+    local function resultOf(call: any, slot: integer): Origin
+        local args = storeeffects.arguments(call)
+        if args == nil or slot > MAX_RESULTS or storeeffects.reads(call) then
+            return anywhere()
+        end
+        local places = placesOf(call)
+        if places.top then
+            return anywhere()
+        end
+        local result = nowhere()
+        local bit = 1 << (slot - 1)
+        local owns = ownsOf(call)
+        if owns == nil then
+            -- A body whose facts are lost may give anything back.
+            result.other = places.elsewhere & bit ~= 0 or reading.resolve(call) ~= nil
+            for index = 1, MAX_PARAMS do
+                if (places.returns[slot] or 0) & (1 << (index - 1)) ~= 0 then
+                    local value = argument(args, index)
+                    join(result, value)
+                    join(result, readFrom(value, ANY))
+                end
+            end
+
+            return result
+        end
+        result.other = owns.other & bit ~= 0
+        if owns.made & bit ~= 0 then
+            result.made[siteOf(call, slot)] = true
+        end
+        local parts = owns.parts[slot] or {}
+        for index = 1, MAX_PARAMS do
+            if (owns.same[slot] or 0) & (1 << (index - 1)) ~= 0 then
+                join(result, argument(args, index))
+            end
+            for field in pairs(parts[index] or {}) do
+                join(result, readFrom(argument(args, index), field))
+            end
+        end
+
+        return result
+    end
+
+    local function namesLocal(node: any): boolean
+        if cst.isToken(node) then
+            return node.kind == "name" and node.definition ~= nil and origins[node.definition] ~= nil
+        end
+        for _, child in ipairs(node) do
+            if namesLocal(child) then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    local function compute(node: any, slot: integer): Origin
+        local kind = node.kind
+        if slot == 1 and storeeffects.isCopied(node.inferredType) then
+            return nowhere()
+        elseif storeeffects.callKinds[kind] and not storeeffects.builds(node) then
+            return resultOf(node, slot)
+        elseif slot ~= 1 then
+            return nowhere()
+        elseif kind == "paren" or kind == "castExpr" then
+            return evaluate(node.expr, 1)
+        elseif kind == "name" then
+            return origins[storeeffects.definition(node)] or anywhere()
+        elseif storeeffects.indexKinds[kind] then
+            return readFrom(evaluate(node.obj, 1), fieldOf(node))
+        elseif kind == "tableExpr" or storeeffects.builds(node) or kind == "funcExpr" or kind == "shortfn" then
+            -- A function that captures nothing is made once, so it is nobody's.
+            if storeeffects.nested[kind] and not namesLocal(node) then
+                return anywhere()
+            end
+            local origin = nowhere()
+            origin.made[node] = true
+            return origin
+        elseif kind == "ternary" then
+            local origin = nowhere()
+            join(origin, evaluate(node.ifTrue, 1))
+            join(origin, evaluate(node.ifFalse, 1))
+            return origin
+        elseif kind == "binop" and (node.op.kind == "or" or node.op.kind == "and" or node.op.kind == "??") then
+            local origin = nowhere()
+            join(origin, evaluate(node.lhs, 1))
+            join(origin, evaluate(node.rhs, 1))
+            return origin
+        end
+
+        return anywhere()
+    end
+
+    evaluate = function(node: any, slot: integer): Origin
+        if node == nil or cst.isToken(node) then
+            return nowhere()
+        elseif slot ~= 1 then
+            return compute(node, slot)
+        end
+        local origin = known[node]
+        if origin == nil then
+            origin = compute(node, 1)
+            known[node] = origin
+        end
+
+        return origin
+    end
+
+    -- Everything an operation nothing is known of is given may be held or changed.
+    local function publish(value: any): nil
+        local origin = evaluate(value, 1)
+        share(origin)
+        replaces(origin, ANY)
+    end
+
+    local function visitCall(call: any): nil
+        if storeeffects.reads(call) then
+            return
+        end
+        local args = storeeffects.arguments(call)
+        local places = args and placesOf(call) or nil
+        if args == nil or places == nil or places.top then
+            if call.kind ~= "call" then
+                publish(call.obj)
+            end
+            for _, value in ipairs(args or call.args and call.args.exprs or {}) do
+                publish(value.value or value)
+            end
+            return
+        end
+        local owns = ownsOf(call)
+        local returned: integer = 0
+        for slot = 1, MAX_RESULTS do
+            returned = returned | (places.returns[slot] or 0) & ~(owns and owns.same[slot] or 0)
+        end
+        local filled: integer = places.receives
+        for index = 1, MAX_PARAMS do
+            filled = filled | (places.into[index] or 0)
+        end
+        for index = 1, MAX_PARAMS do
+            local bit = 1 << (index - 1)
+            local into = places.into[index] or 0
+            local kept = places.escapes & bit ~= 0 or into ~= 0 or returned & bit ~= 0
+            local fields = owns and owns.writes[index] or owns == nil and filled & bit ~= 0 and {[ANY] = true} or {}
+            if kept or next(fields) ~= nil then
+                local value = argument(args, index)
+                if kept then
+                    share(value)
+                end
+                for field in pairs(fields) do
+                    replaces(value, field)
+                end
+                local held = owns and owns.puts[index] or {}
+                for holder = 1, MAX_PARAMS do
+                    if into & (1 << (holder - 1)) ~= 0 then
+                        local named = held[holder] or {[ANY] = true}
+                        for field in pairs(named) do
+                            puts(value, argument(args, holder), field)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local function assign(target: any, value: Origin): nil
+        if storeeffects.indexKinds[target.kind] then
+            local holder = evaluate(target.obj, 1)
+            local field = fieldOf(target)
+            share(value)
+            replaces(holder, field)
+            puts(value, holder, field)
+            if target.expr ~= nil then
+                local key = evaluate(target.expr, 1)
+                share(key)
+                puts(key, holder, ANY)
+            end
+            return
+        end
+        local origin = origins[storeeffects.definition(target)]
+        if origin == nil then
+            share(value)
+        else
+            changed = join(origin, value) or changed
+        end
+    end
+
+    local function assignEach(targets: {any}, exprs: {any}, declares: boolean): nil
+        for index, target in ipairs(targets) do
+            if #exprs == 0 then
+                break
+            end
+            local expr, slot = storeeffects.expressionAt(exprs, index)
+            local value = evaluate(expr, slot)
+            if declares then
+                changed = join(assert(origins[target.definition]), value) or changed
+            else
+                assign(target, value)
+            end
+        end
+    end
+
+    local function visit(node: any): nil
+        local kind = node.kind
+        if kind == "localStmt" then
+            assignEach(node.names or {}, node.exprs or {}, true)
+        elseif kind == "assignStmt" then
+            assignEach(node.targets or {}, node.exprs or {}, false)
+        elseif kind == "compoundAssign" then
+            local copied = storeeffects.isCopied(node.target.inferredType)
+            assign(node.target, copied and nowhere() or anywhere())
+        elseif kind == "forinStmt" then
+            -- An iterator of the library's walks its first argument.
+            local source = (node.exprs or {})[1]
+            local args = source
+                and storeeffects.callKinds[source.kind]
+                and storeeffects.reads(source)
+                and storeeffects.arguments(source)
+                or nil
+            local value = args and args[1] and readFrom(evaluate(args[1], 1), ANY) or anywhere()
+            for _, each in ipairs(node.names or {}) do
+                if not storeeffects.isCopied(each.inferredType) then
+                    changed = join(assert(origins[each.definition]), value) or changed
+                end
+            end
+        elseif kind == "localFuncStmt" then
+            changed = join(assert(origins[node.name.definition]), anywhere()) or changed
+        elseif kind == "tableExpr" or storeeffects.builds(node) then
+            share(evaluate(node.args and node.args.table, 1))
+            for _, field in ipairs(node.recordFields or {}) do
+                if field.isDefault then
+                    share(evaluate(field.value, 1))
+                end
+            end
+            for _, field in ipairs(node.fields or node.args and node.args.exprs or {}) do
+                share(evaluate(field.key, 1))
+                share(evaluate(field.value or field, 1))
+            end
+        elseif storeeffects.callKinds[kind] then
+            visitCall(node)
+        end
+        if node.effectUnknownOperation and not storeeffects.callKinds[kind] then
+            for _, child in ipairs(node) do
+                if not cst.isToken(child) then
+                    publish(child)
+                end
+            end
+        end
+    end
+
+    local settled = false
+    for _ = 1, MAX_ROUNDS do
+        changed, known = false, {}
+        for _, binding in ipairs(captured) do
+            local origin = origins[binding]
+            if origin ~= nil then
+                -- A function inside this one may keep what it names, change it or
+                -- assign it.
+                share(origin)
+                replaces(origin, ANY)
+                changed = join(origin, anywhere()) or changed
+            end
+        end
+        for _, node in ipairs(nodes) do
+            visit(node)
+        end
+        if not changed then
+            settled = true
+            break
+        end
+    end
+    if not settled then
+        return unknown
+    end
+
+    local function giveBack(exprs: {any}): boolean
+        local results: integer = #exprs
+        if results > MAX_RESULTS then
+            return false
+        end
+        local tail = exprs[results]
+        if tail and storeeffects.callKinds[tail.kind] and not storeeffects.builds(tail) then
+            results = MAX_RESULTS
+        end
+        local values: {Origin} = {}
+        local times: {[any]: integer} = {}
+        for slot = 1, results do
+            local expr, from = storeeffects.expressionAt(exprs, slot)
+            values[slot] = evaluate(expr, from)
+            for site in pairs(values[slot].made) do
+                times[site] = (times[site] or 0) + 1
+            end
+        end
+        for slot, value in ipairs(values) do
+            local bit = 1 << (slot - 1)
+            if value.other then
+                out.other = out.other | bit
+            end
+            for site in pairs(value.made) do
+                if shared[site] or times[site] as integer > 1 then
+                    out.other = out.other | bit
+                else
+                    out.made = out.made | bit
+                end
+            end
+            if value.same ~= 0 then
+                out.same[slot] = (out.same[slot] or 0) | value.same
+            end
+            for index, fields in pairs(value.parts) do
+                local parts = out.parts[slot] or {}
+                out.parts[slot] = parts
+                for field in pairs(fields) do
+                    name(fieldsAt(parts, index), field)
+                end
+            end
+        end
+
+        return true
+    end
+
+    for _, node in ipairs(nodes) do
+        if node.kind == "returnStmt" and not giveBack(node.exprs or {}) then
+            return unknown
+        end
+    end
+    if info.body.kind == "shortfn" and info.body.expr == contents then
+        giveBack({contents})
+    end
+    for from, holders in pairs(stores.into) do
+        for index = 1, MAX_PARAMS do
+            if holders & (1 << (index - 1)) ~= 0 then
+                local all = out.puts[from] or {}
+                out.puts[from] = all
+                if all[index] == nil then
+                    all[index] = {[ANY] = true}
+                end
+            end
+        end
+    end
+
+    return out
+end
+
+--- Infers these facts for every function of a module, as `storeeffects.run` does the
+--- store facts, which it follows.
+export function run(
+    functions: {any},
+    byDefinition: {[any]: any},
+    known: function(any, {[any]: any}): any,
+    contentsOf: function(any): any
+): nil
+    storeeffects.settle(functions, byDefinition, known, "owns", empty, unknown, same, function(
+        info: any,
+        resolve: function(any): any,
+        functionOf: function(any): any
+    ): Owns
+        return infer(info, contentsOf(info.body), {resolve = resolve, functionOf = functionOf})
+    end)
+end

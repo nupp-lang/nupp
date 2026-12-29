@@ -23,8 +23,11 @@ const {type Flow} = require("nupp.core.optimize.flow")
 const {type FrameState, type Graph} = require("nupp.compiler.vm.graphflat")
 
 -- The most instructions a copied loop has, and all of them that a graph has.
-const LOOP_INSTRUCTIONS = 400
-const GRAPH_INSTRUCTIONS = 4000
+const LOOP_INSTRUCTIONS = 1600
+const GRAPH_INSTRUCTIONS = 6000
+
+-- How many blocks that only go on may lead to a guard.
+const JUMPS = 4
 
 -- A way around a loop that writes nothing: the block each turn starts at, the blocks
 -- it may pass, and how many instructions they hold.
@@ -119,6 +122,34 @@ local function wayAround(
     return reads and found or nil
 end
 
+-- Whether block `at` holds a guard.
+local function guards(g: Graph, at: integer): boolean
+    local id = g.heads[at]
+    while id ~= 0 do
+        if numbering.effectOf(g, id) == "guard" then
+            return true
+        end
+        id = g.nexts[id]
+    end
+
+    return false
+end
+
+-- Whether what `at` starts does nothing but get to a guard.
+local function turnsBack(g: Graph, at: integer): boolean
+    local here = at
+    for _ = 1, JUMPS do
+        if guards(g, here) then
+            return true
+        elseif g.terminators[here] ~= "jump" then
+            return false
+        end
+        here = g.targets[flat.edgeOf(g, here, 1)]
+    end
+
+    return false
+end
+
 -- By block, whether it starts a loop whose turns share what they read as it is: nothing
 -- in it writes, or ends a turn at a guard or by leaving, so what doesn't change moves
 -- ahead.
@@ -126,12 +157,15 @@ local function sharing(g: Graph, flow: Flow, quiet: {[integer]: boolean}): {[int
     local found: {[integer]: boolean} = {}
     for _, loop in ipairs(flow.loops) do
         local shares = loop.header ~= 0
+        local inside: {[integer]: boolean} = {}
         for _, at in ipairs(loop.blocks) do
-            shares = shares and quiet[at] and g.terminators[at] ~= "leave"
-            local id = shares and g.heads[at] or 0
-            while id ~= 0 do
-                shares = shares and numbering.effectOf(g, id) ~= "guard"
-                id = g.nexts[id]
+            inside[at] = true
+        end
+        for _, at in ipairs(loop.blocks) do
+            shares = shares and quiet[at] and g.terminators[at] ~= "leave" and not guards(g, at)
+            for index = 1, shares and g.edgeCounts[at] or 0 do
+                local target = g.targets[flat.edgeOf(g, at, index)]
+                shares = shares and (inside[target] or not turnsBack(g, target))
             end
         end
         if shares then
@@ -168,7 +202,8 @@ local function copyInstructions(g: Graph, from: integer, to: integer, named: {[i
             ] = {
                 pc = state.pc,
                 slots = table.move(state.slots, 1, #state.slots, 1, {}),
-                bases = table.move(state.bases, 1, #state.bases, 1, {})
+                bases = table.move(state.bases, 1, #state.bases, 1, {}),
+                seldom = state.seldom
             }
         end
         local result = g.results[id]

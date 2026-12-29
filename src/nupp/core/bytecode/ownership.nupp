@@ -1,0 +1,564 @@
+--[[
+Which value slots hold a claim, through one function's instructions
+(specs/todo/compiler/nogc.md#inference-and-verification). A plan passes when no path
+reads a value that may be freed, gives up a claim twice, or ends with one left. It is
+checked alone: what a call does with its arguments is what the callee's signature says.
+
+A slot is `DEAD`, holding nothing to read; `PLAIN`, a value that needs no claim; `OWNED`,
+one claim or a plain value; `BORROWED`, a value its root keeps alive; or `LOANED`, a
+borrow that came out of a field whose value may be replaced. A root is the slot that has
+the claim, or a parameter or the running closure, which the caller keeps alive.
+
+A claim is `SPENT` once the cleanup of its value ran: it can only be dropped.
+
+A closure in frame storage owns what it captured but the cells there, which it borrows.
+So its claim comes with the slots of those cells, and is `SPENT` once one of them ends.
+
+Where paths meet, a slot only ever moves from `PLAIN` toward the others and from them to
+`DEAD`, so the walk over the instructions ends.
+]]
+
+--- What an instruction does with a slot.
+---
+--- It `reads` the value there, `takes` the claim there, or `keeps` an object while it
+--- replaces one of its fields. Or it gives the slot a value: a `plain` one, an `owned`
+--- one, the value of slot `from`, `copied` or `moved` with its claim, or one loaded
+--- from a field of the object there, or for slot 0 of the running closure, that is
+--- never replaced (`part`) or may be (`loan`).
+---
+--- `drops` takes a claim to end it, and `spends` reads a value that is only dropped
+--- after. One that is `lost` holds whatever the instruction left there.
+---
+--- A `cell` in frame storage is a claim, or an `outer` one the running closure borrows.
+--- What a `closure` there `captures` is read when it is a cell and taken when it isn't.
+---
+--- Every value is read and every claim taken before any slot is given one.
+export type Effect = {
+    kind: "reads"
+    | "takes"
+    | "keeps"
+    | "plain"
+    | "owned"
+    | "copied"
+    | "moved"
+    | "part"
+    | "loan"
+    | "lost"
+    | "drops"
+    | "spends"
+    | "captures"
+    | "cell"
+    | "outer"
+    | "closure",
+    slot: integer,
+    from: integer
+}
+
+--- One instruction.
+export type Step = {
+    effects: {Effect},
+
+    --- What it may free besides what it takes: what a `field` it replaces held, or
+    --- `anything` the program can reach.
+    frees: "nothing" | "field" | "anything",
+
+    --- The instructions that may come next, none after a return and one that always
+    --- fails.
+    next: {integer},
+
+    --- The slots whose claims end when it fails, or nil when it can't. It disposes of
+    --- what it took itself, as a call that takes an argument does.
+    drops: {integer}?,
+
+    --- Where the function goes on when it fails, or 0 when it ends there.
+    lands: integer,
+
+    --- For a return, the parameter each result borrows, by the result's slot. One the
+    --- caller gets a claim to is taken instead.
+    lends: {[integer]: integer}
+}
+
+--- Where a function starts, and whether each parameter there, from slot 1, is taken or
+--- lent.
+export type Entry = {
+    at: integer,
+    taken: {boolean}
+}
+
+--- One function: how many slots it has, each nil until something is put there.
+export type Plan = {
+    slots: integer,
+    entries: {Entry},
+    steps: {Step}
+}
+
+const DEAD = 0
+const PLAIN = 1
+const OWNED = 2
+const BORROWED = 3
+const LOANED = 4
+const SPENT = 5
+
+-- The root of what the running closure holds: the first parameter's, whose slot has it.
+const CLOSURE = -1
+
+const FREED = "reads a value that may be freed"
+const CLAIMLESS = "gives up a claim it doesn't have"
+const OVERWRITTEN = "overwrites a claim"
+const UNEVEN = "meets a path with other claims"
+
+-- What each slot holds, and the root of a borrow there: a slot, or a parameter's number
+-- below zero.
+local record State
+    held: {integer}
+    roots: {integer}
+
+    -- Which slots hold a cell in frame storage, and for a closure there, the slots of
+    -- the cells it borrows.
+    cells: {boolean}
+    over: {{integer}}
+end
+
+-- The cells of anything but a closure over some.
+const NONE: {integer} = {}
+
+local function copyOf(state: State): State
+    local made = State(held = {}, roots = {}, cells = {}, over = {})
+    for slot = 1, #state.held do
+        made.held[slot], made.roots[slot] = state.held[slot], state.roots[slot]
+        made.cells[slot], made.over[slot] = state.cells[slot], state.over[slot]
+    end
+
+    return made
+end
+
+local function put(state: State, slot: integer, held: integer, root: integer): nil
+    state.held[slot], state.roots[slot] = held, root
+    state.cells[slot], state.over[slot] = false, NONE
+end
+
+local function has(slots: {integer}, slot: integer): boolean
+    for _, each in ipairs(slots) do
+        if each == slot then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- The slots in either list, `left` itself when it has them all.
+local function union(left: {integer}, right: {integer}): {integer}
+    local made = left
+    for _, slot in ipairs(right) do
+        if not has(made, slot) then
+            local longer: {integer} = {}
+            for _, each in ipairs(made) do
+                longer[#longer + 1] = each
+            end
+            longer[#longer + 1] = slot
+            made = longer
+        end
+    end
+
+    return made
+end
+
+-- What slot `slot` holds where two paths meet, and its root, or nil when only one of
+-- them has a claim there.
+local function met(left: State, right: State, slot: integer): (integer?, integer)
+    local a, b = left.held[slot], right.held[slot]
+    if a > b then
+        return met(right, left, slot)
+    end
+    local root = right.roots[slot]
+    if b == SPENT then
+        return (a == PLAIN or a == OWNED or a == SPENT) and SPENT or nil, 0
+    elseif b == OWNED then
+        return a ~= DEAD and OWNED or nil, 0
+    elseif a == OWNED then
+        return nil, 0
+    elseif a == PLAIN or a == b and left.roots[slot] == root then
+        return b, root
+    elseif a == BORROWED and left.roots[slot] == root then
+        return LOANED, root
+    end
+
+    return DEAD, 0
+end
+
+local function borrows(state: State, slot: integer): boolean
+    return state.held[slot] == BORROWED or state.held[slot] == LOANED
+end
+
+-- Whether slot `slot` has a claim someone has to drop.
+local function owes(state: State, slot: integer): boolean
+    return state.held[slot] == OWNED or state.held[slot] == SPENT
+end
+
+-- Slot `slot` no longer keeps anything alive.
+local function ends(state: State, slot: integer): nil
+    for other = 1, #state.held do
+        if borrows(state, other) and state.roots[other] == slot then
+            put(state, other, DEAD, 0)
+        elseif has(state.over[other], slot) then
+            put(state, other, SPENT, 0)
+            ends(state, other)
+        end
+    end
+end
+
+-- No loan is good any more, but for the one in slot `kept`.
+local function recall(state: State, kept: integer): nil
+    for slot = 1, #state.held do
+        if state.held[slot] == LOANED and slot ~= kept then
+            put(state, slot, DEAD, 0)
+        end
+    end
+end
+
+-- Whether slot `slot` has a claim to give up.
+local function claims(state: State, slot: integer): boolean
+    return state.held[slot] == OWNED or state.held[slot] == PLAIN
+end
+
+local function reading(effect: Effect): boolean
+    return effect.kind == "reads" or effect.kind == "keeps" or effect.kind == "spends"
+end
+
+-- Whether `effect` captures a cell in frame storage, which the closure borrows.
+local function shares(state: State, effect: Effect): boolean
+    return effect.kind == "captures" and state.cells[effect.slot]
+end
+
+-- The slots of the cells `step`'s closure borrows. One the running closure borrows
+-- outlives any here.
+local function shared(state: State, step: Step): {integer}
+    local found = NONE
+    for _, effect in ipairs(step.effects) do
+        if shares(state, effect) then
+            local owner = state.held[effect.slot] == OWNED and effect.slot or state.roots[effect.slot]
+            if owner > 0 then
+                found = union(found, {owner})
+            end
+        end
+    end
+
+    return found
+end
+
+--- Whether `effect` reads or takes, and gives its slot nothing.
+export function consumes(effect: Effect): boolean
+    return effect.kind == "takes" or effect.kind == "drops" or effect.kind == "captures" or reading(effect)
+end
+
+-- Reads and takes what `step` does, and frees what it may. What is wrong, or nil.
+local function consume(state: State, step: Step): string?
+    local kept: integer = 0
+    for _, effect in ipairs(step.effects) do
+        if reading(effect) or shares(state, effect) then
+            if state.held[effect.slot] == DEAD then
+                return FREED
+            elseif state.held[effect.slot] == SPENT then
+                return "reads a value after its cleanup"
+            elseif state.held[effect.slot] == LOANED and step.frees == "anything" then
+                return "lends a value the call may free"
+            elseif effect.kind == "keeps" then
+                kept = effect.slot
+            end
+        end
+    end
+    for _, effect in ipairs(step.effects) do
+        if effect.kind == "takes"
+            or effect.kind == "drops"
+            or effect.kind == "captures" and not shares(state, effect)
+        then
+            if not claims(state, effect.slot) and (effect.kind ~= "drops" or state.held[effect.slot] ~= SPENT) then
+                return CLAIMLESS
+            end
+            put(state, effect.slot, DEAD, 0)
+            ends(state, effect.slot)
+        end
+    end
+    for _, effect in ipairs(step.effects) do
+        -- Taken in the same instruction, or borrowed from what is.
+        if reading(effect) and state.held[effect.slot] == DEAD then
+            return "reads a value it also gives up"
+        end
+    end
+    if step.frees ~= "nothing" then
+        recall(state, kept)
+    end
+    for _, effect in ipairs(step.effects) do
+        if effect.kind == "spends" then
+            ends(state, effect.slot)
+            put(state, effect.slot, state.held[effect.slot] == OWNED and SPENT or DEAD, 0)
+        end
+    end
+
+    return nil
+end
+
+-- Slot `effect.slot` now has the claim of slot `effect.from`, and what borrowed from
+-- that one borrows from this.
+local function move(state: State, effect: Effect): string?
+    if not claims(state, effect.from) then
+        return CLAIMLESS
+    elseif effect.from == effect.slot then
+        return nil
+    elseif owes(state, effect.slot) then
+        return OVERWRITTEN
+    end
+    put(state, effect.slot, state.held[effect.from], 0)
+    state.cells[effect.slot], state.over[effect.slot] = state.cells[effect.from], state.over[effect.from]
+    put(state, effect.from, DEAD, 0)
+    for other = 1, #state.held do
+        if has(state.over[other], effect.from) then
+            local renamed: {integer} = {}
+            for at, cell in ipairs(state.over[other]) do
+                renamed[at] = cell == effect.from and effect.slot or cell
+            end
+            state.over[other] = renamed
+        end
+        if borrows(state, other) and state.roots[other] == effect.from then
+            state.roots[other] = effect.slot
+        end
+    end
+
+    return nil
+end
+
+-- What `effect` gives its slot, and its root.
+local function given(state: State, effect: Effect): (integer, integer)
+    if effect.kind == "cell" or effect.kind == "closure" or effect.kind == "owned" or effect.kind == "plain" then
+        return effect.kind == "plain" and PLAIN or OWNED, 0
+    end
+    if effect.from == 0 then
+        return effect.kind == "loan" and LOANED or BORROWED, CLOSURE
+    end
+    local held, root = state.held[effect.from], state.roots[effect.from]
+    if held == OWNED then
+        held, root = BORROWED, effect.from
+    end
+    if effect.kind == "loan" and held == BORROWED then
+        held = LOANED
+    end
+
+    return held, root
+end
+
+-- Gives the slots what `step` does. What is wrong, or nil.
+local function give(state: State, step: Step, over: {integer}): string?
+    -- What each effect gives, found before a slot it comes from is written.
+    local held: {[integer]: integer}, roots: {[integer]: integer} = {}, {}
+    local cells: {[integer]: boolean} = {}
+    for at, effect in ipairs(step.effects) do
+        local kind = effect.kind
+        if kind == "lost" then
+            held[at], roots[at] = DEAD, 0
+        elseif kind ~= "moved" and not consumes(effect) then
+            held[at], roots[at] = given(state, effect)
+            cells[at] = kind == "cell" or kind == "outer" or kind == "copied" and state.cells[effect.from]
+            if held[at] == DEAD or held[at] == SPENT then
+                return FREED
+            end
+        end
+    end
+    for at, effect in ipairs(step.effects) do
+        local gets = held[at]
+        if effect.kind == "moved" then
+            local wrong = move(state, effect)
+            if wrong ~= nil then
+                return wrong
+            end
+        elseif gets ~= nil then
+            if owes(state, effect.slot) then
+                return OVERWRITTEN
+            end
+            put(state, effect.slot, gets, roots[at] as integer)
+            state.cells[effect.slot] = cells[at] == true
+            state.over[effect.slot] = effect.kind == "closure" and over or NONE
+        end
+    end
+
+    return nil
+end
+
+-- Whether `drops` names each slot that has a claim once, and no other.
+local function balances(state: State, drops: {integer}): boolean
+    local named: {[integer]: boolean} = {}
+    for _, slot in ipairs(drops) do
+        if named[slot] or not owes(state, slot) then
+            return false
+        end
+        named[slot] = true
+    end
+    for slot = 1, #state.held do
+        if owes(state, slot) and not named[slot] then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- What is wrong with returning at `step`, or nil.
+local function leaves(state: State, step: Step): string?
+    for slot, parameter in pairs(step.lends) do
+        local held = state.held[slot]
+        if held ~= PLAIN and (held ~= BORROWED or state.roots[slot] ~= -parameter) then
+            return "returns a borrow of something else"
+        end
+    end
+    if not balances(state, {}) then
+        return "returns with a claim left"
+    end
+
+    return nil
+end
+
+-- What the walk has found out so far: what each instruction starts with, and which are
+-- to be walked again.
+local record Walk
+    plan: Plan
+    states: {[integer]: State}
+    waiting: {integer}
+
+    -- Whether every path has been joined. Until then a slot that will hold a claim may
+    -- still be known as plain, so what a failure drops is compared only after.
+    settled: boolean
+end
+
+-- Joins `state` into what instruction `to` starts with. Whether their claims agree.
+local function reach(w: Walk, state: State, to: integer): boolean
+    local known = w.states[to]
+    if known == nil then
+        w.states[to] = copyOf(state)
+        w.waiting[#w.waiting + 1] = to
+
+        return true
+    end
+    local changed = false
+    for slot = 1, w.plan.slots do
+        local held, root = met(known, state, slot)
+        if held == nil then
+            return false
+        end
+        local cell = known.cells[slot] and state.cells[slot] and held ~= DEAD
+        local over = held == OWNED and union(known.over[slot], state.over[slot]) or NONE
+        if held ~= known.held[slot]
+            or root ~= known.roots[slot]
+            or cell ~= known.cells[slot]
+            or over ~= known.over[slot]
+        then
+            put(known, slot, held, root)
+            known.cells[slot], known.over[slot] = cell, over
+            changed = true
+        end
+    end
+    if changed then
+        w.waiting[#w.waiting + 1] = to
+    end
+
+    return true
+end
+
+-- What is wrong where `step` fails, having taken what it takes, or nil.
+local function fails(w: Walk, state: State, step: Step): string?
+    if step.drops == nil then
+        return nil
+    elseif w.settled and not balances(state, step.drops) then
+        return "drops other claims than it has when it fails"
+    elseif step.lands == 0 then
+        return nil
+    end
+    local landed = copyOf(state)
+    for _, slot in ipairs(step.drops) do
+        put(landed, slot, DEAD, 0)
+        ends(landed, slot)
+    end
+
+    return not reach(w, landed, step.lands) and UNEVEN or nil
+end
+
+-- What is wrong with `step`, which starts with `state`, or nil.
+local function follow(w: Walk, state: State, step: Step): string?
+    local over = shared(state, step)
+    local wrong = consume(state, step) ?? fails(w, state, step) ?? give(state, step, over)
+    if wrong == nil and #step.next == 0 and step.drops == nil then
+        wrong = leaves(state, step)
+    end
+    if wrong ~= nil then
+        return wrong
+    end
+    for _, to in ipairs(step.next) do
+        if not reach(w, state, to) then
+            return UNEVEN
+        end
+    end
+
+    return nil
+end
+
+-- Walks `plan` until something is wrong, and says what, and at which instruction.
+local function walk(plan: Plan): (Walk, string?, integer?)
+    local w = Walk(plan = plan, states = {}, waiting = {}, settled = false)
+    for _, entry in ipairs(plan.entries) do
+        local first = State(held = {}, roots = {}, cells = {}, over = {})
+        for slot = 1, plan.slots do
+            put(first, slot, PLAIN, 0)
+        end
+        for parameter, taken in ipairs(entry.taken) do
+            if taken then
+                put(first, parameter, OWNED, 0)
+            else
+                put(first, parameter, BORROWED, -parameter)
+            end
+        end
+        if not reach(w, first, entry.at) then
+            return w, UNEVEN, entry.at
+        end
+    end
+    while #w.waiting > 0 do
+        local at = table.remove(w.waiting) as integer
+        local wrong = follow(w, copyOf(w.states[at] as State), plan.steps[at])
+        if wrong ~= nil then
+            return w, wrong, at
+        end
+    end
+    w.settled = true
+    for at = 1, #plan.steps do
+        local state = w.states[at]
+        local wrong = state ~= nil and follow(w, copyOf(state as State), plan.steps[at]) or nil
+        if wrong ~= nil then
+            return w, wrong, at
+        end
+    end
+
+    return w, nil, nil
+end
+
+--- What is wrong with `plan`, and at which instruction, or nil.
+export function check(plan: Plan): (string?, integer?)
+    local _, wrong, at = walk(plan)
+
+    return wrong, at
+end
+
+--- The slots that have a claim as instruction `at` starts, as far as the walk gets. A
+--- plan is filled in with this: what an instruction leaves of them is what it drops
+--- when it fails.
+export function owned(plan: Plan, at: integer): {integer}
+    local w = walk(plan)
+    local state = w.states[at]
+    local found: {integer} = {}
+    if state ~= nil then
+        for slot = 1, plan.slots do
+            if owes(state, slot) then
+                found[#found + 1] = slot
+            end
+        end
+    end
+
+    return found
+end

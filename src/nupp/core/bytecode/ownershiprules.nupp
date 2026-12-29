@@ -1,0 +1,241 @@
+--[[
+What each opcode does with the claims in its value slots
+(specs/todo/compiler/nogc.md#inference-and-verification), from which the check of a
+function's plan (nupp.core.bytecode.ownership) is made. Every opcode with a value
+operand, or that ends the function, needs a row, and the build stops on one without.
+
+A row lists effects, each a kind and the byte its slot is named in, as in
+`reads 2, loan 1 2`: a second byte is where the value comes from, and 0 there is the
+running closure, which its caller keeps alive.
+
+Releasing a value runs no program code. So an instruction that only gives up a claim or
+replaces a field frees no more than that, and one that may call a function, as a table's
+metamethod is, may free anything.
+
+An instruction that fails has taken what it takes, and drops that itself. One that jumps
+away because its operands need the slow way has taken nothing.
+]]
+
+--- What decides an opcode's effects.
+---
+--- | How | Effects |
+--- | --- | --- |
+--- | `row` | the row's own |
+--- | `new` | `owned`, or `plain` for an object without reference fields, which byte 2
+--- counts |
+--- | `boxed` | a call of anything: reads its callee and arguments, and its results are
+--- owned |
+--- | `typed` | a call: what the callee's signature says |
+--- | `result` | a typed return: what this function's signature says of each result |
+--- | `answer` | a return to a call of anything: takes every result, and the pack it
+--- spreads |
+--- | `closure` | `owned`, and takes each capture, from past the slot byte 2 names |
+--- | `framed` | the same of a closure in frame storage, which borrows the cells there |
+--- | `library` | a library call: reads its arguments, and its result is owned, or
+--- `plain` for a string in frame storage (`framesText`) |
+--- | `handler` | `xpcall`'s: lends its handler the error, in the slot after byte 1's,
+--- and puts the answer there |
+--- | `element` | reads the slots byte 3 starts and byte 4 counts, and gives a claim to
+--- one |
+--- | `popped` | reads an element of the pack byte 2 names, and takes the pack when byte
+--- 5 is 1 |
+--- | `refused` | none yet: a function that has one doesn't pass |
+export type How = "row"
+    | "new"
+    | "boxed"
+    | "typed"
+    | "result"
+    | "answer"
+    | "closure"
+    | "framed"
+    | "library"
+    | "handler"
+    | "element"
+    | "popped"
+    | "refused"
+
+--- One effect, as nupp.core.bytecode.ownership has them, with the byte that names each
+--- slot for the slot.
+export type Effect = {
+    kind: string,
+    slot: integer,
+    from: integer
+}
+
+--- What one opcode does.
+export type Rule = {
+    how: How,
+    effects: {Effect},
+    frees: "nothing" | "field" | "anything",
+
+    --- For one that may jump away, what it does then, or nil when it's the same.
+    away: {Effect}?
+}
+
+const RULES: {[string]: Rule} = {}
+
+const KINDS: {
+    [string]: boolean
+} = {
+    reads = true,
+    takes = true,
+    drops = true,
+    spends = true,
+    keeps = true,
+    plain = true,
+    owned = true,
+    copied = true,
+    moved = true,
+    part = true,
+    loan = true,
+    cell = true
+}
+
+local function effects(text: string): {Effect}
+    local listed: {Effect} = {}
+    for part in text:gmatch("[^,]+") do
+        local kind, slot, from = part:match("^%s*(%a+) (%d+) ?(%d*)$")
+        assert(kind ~= nil and KINDS[kind], "malformed ownership effect: " .. part)
+        listed[
+            #listed + 1
+        ] = {kind = kind as string, slot = tonumber(slot) as integer, from = (tonumber(from) or 0) as integer}
+    end
+
+    return listed
+end
+
+local function each(names: string, made: Rule): nil
+    for name in names:gmatch("%S+") do
+        assert(RULES[name] == nil, "two ownership rules for " .. name)
+        RULES[name] = made
+    end
+end
+
+local function row(text: string, frees: ("nothing" | "field" | "anything")?, away: string?): Rule
+    return {
+        how = "row",
+        effects = effects(text),
+        frees = frees or "nothing",
+        away = away ~= nil and effects(away) or nil
+    }
+end
+
+local function decided(how: How): Rule
+    return {how = how, effects = {}, frees = "nothing", away = nil}
+end
+
+each("K Nil", row("plain 1"))
+each("KV KBOX KSTR LT.I64 LE.I64 EQ.I64 LT.F64 LE.F64 EQ.F64", row("plain 1"))
+-- A number too large for its slot is an object of its own.
+each("BOX.I BOX.F", row("owned 1"))
+-- A pack is one claim on every value in it.
+each("NewTable DataNew", row("owned 1"))
+each("NewCell", row("takes 2, owned 1"))
+each("NewClosure", decided("closure"))
+-- A closure in frame storage borrows the cells there it captures.
+each("NEWCLOSURE.FRAME", decided("framed"))
+each("NEWCELL.FRAME", row("takes 2, cell 1"))
+-- One claim, whose end releases what the table holds.
+each("NEWTABLE.FRAME NEWTABLE.REGION", row("owned 1"))
+-- A module is the program's, which may replace it.
+each("Require", row("owned 1", "anything"))
+each("UNBOX.I UNBOX.F ANYCAST.I64 ANYCAST.F64", row("reads 2"))
+each("Not NOT.V ISNIL.V", row("reads 2, plain 1"))
+each("JmpIf JmpIfNot JT.V JF.V", row("reads 1"))
+each("Move MOV.V", row("copied 1 2"))
+each("GetUpval GETUPVAL.V", row("loan 1 0"))
+each("GetCell GETCELL.V LOADF.V", row("loan 1 2"))
+each("SetCell SETCELL.V", row("keeps 1, takes 2", "field"))
+each("LOADF.I64 LOADF.F64 LISTLEN LOADE.I64 LOADE.F64 LISTGET.I64 LISTGET.F64", row("reads 2"))
+-- Both ways out write the slot it defines, the one away the index.
+each("LISTGET.V", row("loan 1 2", "nothing", "reads 2, plain 1"))
+each("LISTSET.I64 LISTSET.F64 STOREE.I64 STOREE.F64", row("reads 1"))
+each("LISTSET.V", row("keeps 1, takes 3", "field", "reads 1, reads 3"))
+-- A key's function may answer the value, so an answer is always a claim.
+each("GETKEY.V", row("reads 2, owned 1", "anything"))
+each("GetIdx GETIDX.V", row("reads 2, reads 3, owned 1", "anything"))
+-- So may an operator's, and a number may need an object of its own.
+each("Add Sub Mul Mod", row("reads 2, reads 3, owned 1", "anything"))
+each("Len MathFloor", row("reads 2, owned 1", "anything"))
+each("Lt Le Eq EQ.V", row("reads 2, reads 3, plain 1", "anything"))
+each("SETKEY.V", row("reads 1, takes 2", "anything"))
+-- A map keeps its key too, and claims it itself, since most writes find it there.
+each("SetIdx SETIDX.V", row("reads 1, reads 2, takes 3", "anything"))
+for _, class in ipairs({"FRAME", "REGION", "GC"}) do
+    each("STOREF.I64." .. class .. " STOREF.F64." .. class, row("reads 1"))
+    each("STOREF.V." .. class, row("keeps 1, takes 2", "field"))
+end
+-- What is yielded is the resumer's, and what it is resumed with is a new claim. A
+-- parked task still has the claims it had.
+each("YIELD.V", row("takes 2, owned 1", "anything"))
+each("AWAIT.V", row("owned 1", "anything"))
+each("PANIC", row("takes 1"))
+each("NEW.GC NEW.RESULT", row("owned 1"))
+each("NEW.FRAME NEW.REGION", decided("new"))
+each("LibCall", decided("library"))
+each("CallK CallV PCall CALL CALLIMPORT CALLF CALLI CALLC", decided("boxed"))
+each("CALLT", decided("typed"))
+each("Ret", row("takes 1"))
+each("RetN RetV", decided("answer"))
+each("RET.I RET.F RET.V RET.X RET.0 RET.N", decided("result"))
+each("DataPut", row("keeps 1, takes 2", "field"))
+each("DataGet", decided("popped"))
+each("FrameGet", decided("element"))
+each("XPHandle", decided("handler"))
+-- An affine value's cleanup borrows it. The claim is dropped apart, and nothing else
+-- may be done with it.
+each("Destroy", row("reads 1, spends 2", "anything"))
+-- An object in a region the program holds lives as long as the region.
+each("NEW.HELD", row("part 1 2"))
+-- `load` refuses these whatever their claims.
+each("NEW.OWNED STOREF.I64.OWNED STOREF.F64.OWNED DROP", decided("refused"))
+
+-- The opcodes that never fail, so nothing says what they would drop. A jump may, where
+-- it goes back: that is where a loop is stopped.
+const SURE: {[string]: boolean} = {}
+for name in (
+    "K Nil Move Not JmpIf JmpIfNot MOV.I MOV.F MOV.V MOV.X KINT KI64 KF64 KV KBOX NOT.V ISNIL.V JT.V JF.V "
+    .. "GETUPVAL.V GetUpval RET.I RET.F RET.V RET.X RET.0 RET.N Ret RetN RetV LISTLEN LISTGET.I64 LISTGET.F64 "
+    .. "LISTGET.V LISTSET.I64 LISTSET.F64 LISTSET.V LOADE.I64 LOADE.F64 STOREE.I64 STOREE.F64"
+):gmatch("%S+") do
+    SURE[name] = true
+end
+
+--- Whether opcode `name` never fails.
+export function sure(name: string): boolean
+    return SURE[name] == true
+end
+
+--- The rule of opcode `name`, whose operands are `fields` and which leaves by `flow`,
+--- or nil for one that touches no value slot.
+export function of(name: string, fields: {any}, flow: string): Rule?
+    local found = RULES[name]
+    if found == nil then
+        assert(flow ~= "stop", "no ownership rule for " .. name .. " (nupp.core.bytecode.ownershiprules)")
+        for _, field in ipairs(fields) do
+            assert(field.class ~= "v", "no ownership rule for " .. name .. " (nupp.core.bytecode.ownershiprules)")
+        end
+    end
+
+    return found
+end
+
+--- The opcodes that have a row.
+export function names(): {string}
+    local listed: {string} = {}
+    for name in pairs(RULES) do
+        listed[#listed + 1] = name
+    end
+    table.sort(listed)
+
+    return listed
+end
+
+-- `STRING_JOIN_FRAME` and `STRING_JOIN_REGION` (nupp.compiler.vm.corelibrary).
+const FRAMED_TEXT: {[integer]: boolean} = {[293] = true, [294] = true}
+
+--- Whether library call `id` answers a string in frame storage, which ends with its
+--- frame or region and so has no claim.
+export function framesText(id: integer): boolean
+    return FRAMED_TEXT[id] == true
+end

@@ -856,9 +856,9 @@ local subjectrows: {Subject} = {
         calls = {{name = "DEBUG_INFO", id = 207}}
     },
     {
-        -- string.byte, string.find and string.match leaving every result in
-        -- the scope's one result pack (`fills`), and a substring compared where
-        -- it stands. A file of their own: librarycalls' top level is full.
+        -- string.byte, string.find and string.match leaving every result in the scope's
+        -- one result pack (`fills`), a substring compared where it stands, and strings
+        -- joined. A file of their own: librarycalls' top level is full.
         name = "stringfills",
         range = false,
         output = "stringfills",
@@ -867,7 +867,13 @@ local subjectrows: {Subject} = {
             {name = "STRING_FIND_FILL", id = 187, text = "NAME_FIND", fills = "string.find"},
             {name = "STRING_MATCH_FILL", id = 188, text = "NAME_MATCH", fills = "string.match"},
             -- string.sub(s, i, j) == other, which makes no string.
-            {name = "STRING_SUB_EQUALS", id = 279, text = "NAME_SUB", min = 4, max = 4}
+            {name = "STRING_SUB_EQUALS", id = 279, text = "NAME_SUB", min = 4, max = 4},
+            -- a .. b of operands the checker proved strings or numbers, which run no
+            -- metamethod, and that in frame storage or the region open around it
+            -- (nupp.compiler.vm.framestrings).
+            {name = "STRING_JOIN", id = 292},
+            {name = "STRING_JOIN_FRAME", id = 293},
+            {name = "STRING_JOIN_REGION", id = 294}
         }
     },
     {

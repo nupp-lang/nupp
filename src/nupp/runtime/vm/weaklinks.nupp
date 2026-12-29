@@ -1,0 +1,310 @@
+--[[
+Which weak table entries name an object, for a runtime that counts claims
+(nupp.runtime.vm.claims).
+
+The collector finds a dead object's weak entries by scanning every weak table. A
+counting heap has no such scan, so each weak side of an entry leaves a link here when
+it is stored. The object's last release takes its links and clears those entries
+before it returns, so no weak read can find a dead object.
+
+What a cleared entry still claimed, such as the value under a weak key, is owed one
+release. It waits in the heap's list of weak tables, which only a collection uses
+otherwise, and `claims.drain` pays it. So a chain of weak entries needs no stack.
+
+A value that leads back to its own weak key keeps the key alive for as long as the
+table lives. A collection would free both, and a count can't see it. Such a value has
+to belong to the key itself instead.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const backing = require("nupp.runtime.vm.backing")
+const objecthash = require("nupp.runtime.vm.objecthash")
+const objecttable = require("nupp.runtime.vm.objecttable")
+
+export const WEAK_KEYS: uint64 = 1ULL
+export const WEAK_VALUES: uint64 = 2ULL
+
+--- The `color` of an object that has links here. Only a collection colors objects.
+const LINKED: uint64 = 4ULL
+
+--- Marks the key of an entry in a table's array part, its index below. No live value
+--- looks like this.
+const ARRAY_ENTRY: uint64 = 0x7ffe000000000000ULL
+
+const LINK_WORDS: uint64 = 3ULL
+const LINK_BYTES: uint64 = 24ULL
+const FEWEST_LINKS: uint64 = 8ULL
+
+--- Links in open addressing by the object they name: its address, the table's and the
+--- entry's key. An address of zero is an empty bucket. Zeroed storage holds none.
+export struct Links
+    base: uint64
+    mask: uint64
+    count: uint64
+end
+
+local function word(links: Links*, bucket: uint64, at: uint64): uint64
+    return @unsafe native.load64(native.pointer(links.base), native.index(bucket * LINK_BYTES + at * 8ULL))
+end
+
+local function put(base: uint64, bucket: uint64, target: uint64, holder: uint64, key: uint64): nil
+    local at = native.pointer(base + bucket * LINK_BYTES)
+    native.store64(at, 0, target)
+    native.store64(at, 8, holder)
+    native.store64(at, 16, key)
+end
+
+local function firstEmpty(base: uint64, mask: uint64, target: uint64): uint64
+    local bucket = objecthash.slotHash(target) & mask
+    while native.load64(native.pointer(base + bucket * LINK_BYTES), 0) ~= 0ULL do
+        bucket = (bucket + 1ULL) & mask
+    end
+
+    return bucket
+end
+
+local function grow(h: heap.Heap*, links: Links*): nil
+    @unsafe do
+        local capacity = FEWEST_LINKS
+        if links.base ~= 0ULL then
+            capacity = (links.mask + 1ULL) * 2ULL
+        end
+        local fresh = backing.wordBackingTake(h, capacity * LINK_WORDS)
+        if fresh == 0ULL then
+            error("weak links: no room")
+        end
+        local i: uint64 = 0ULL
+        while i < capacity do
+            native.store64(native.pointer(fresh + i * LINK_BYTES), 0, 0ULL)
+            i = i + 1ULL
+        end
+        i = 0ULL
+        while links.base ~= 0ULL and i <= links.mask do
+            local target = word(links, i, 0ULL)
+            if target ~= 0ULL then
+                put(
+                    fresh,
+                    firstEmpty(fresh, capacity - 1ULL, target),
+                    target,
+                    word(links, i, 1ULL),
+                    word(links, i, 2ULL)
+                )
+            end
+            i = i + 1ULL
+        end
+        local previous = links.base
+        links.base = fresh
+        links.mask = capacity - 1ULL
+        backing.wordBackingRelease(previous)
+    end
+end
+
+--- Empties a bucket and moves later links back over it, as `weakindex` does.
+local function eraseAt(links: Links*, bucket: uint64): nil
+    @unsafe do
+        local mask = links.mask
+        local hole = bucket
+        local from = (bucket + 1ULL) & mask
+        local target = word(links, from, 0ULL)
+        while target ~= 0ULL do
+            local home = objecthash.slotHash(target) & mask
+            if (from - home) & mask >= (from - hole) & mask then
+                put(links.base, hole, target, word(links, from, 1ULL), word(links, from, 2ULL))
+                hole = from
+            end
+            from = (from + 1ULL) & mask
+            target = word(links, from, 0ULL)
+        end
+        put(links.base, hole, 0ULL, 0ULL, 0ULL)
+        links.count = links.count - 1ULL
+    end
+end
+
+--- Gives back the links' storage. The heap is going away, so the links go unread.
+export function discard(links: Links*): nil
+    @unsafe do
+        backing.wordBackingRelease(links.base)
+        links.base = 0ULL
+        links.mask = 0ULL
+        links.count = 0ULL
+    end
+end
+
+--- Whether a weak side holding `value` holds it weakly. Strings and boxed integers are
+--- values, which a weak table keeps, so it claims them.
+export function weakly(value: uint64): boolean
+    if not heap.isObject(value) then
+        return false
+    end
+    @unsafe do
+        local kind = heap.objectHeader(value).kind as uint64
+        return kind ~= heap.KIND_STR and kind ~= heap.KIND_SLICE and kind ~= heap.KIND_INTEGER
+    end
+end
+
+--- The key that links use for an entry of a table's array part, its index from zero.
+export function arrayKey(index: uint64): uint64
+    return ARRAY_ENTRY | index
+end
+
+local function link(h: heap.Heap*, links: Links*, value: uint64, holder: uint64, key: uint64): nil
+    @unsafe do
+        if links.base == 0ULL or (links.count + 1ULL) * 4ULL > (links.mask + 1ULL) * 3ULL then
+            grow(h, links)
+        end
+        local o = heap.objectHeader(value)
+        local target = native.address(o as voidptr)
+        put(links.base, firstEmpty(links.base, links.mask, target), target, holder, key)
+        links.count = links.count + 1ULL
+        o.color = LINKED
+    end
+end
+
+--- Removes one link from `holder` to the object `value`. An object left with the mark
+--- and no link costs one search when it dies.
+local function unlink(links: Links*, value: uint64, holder: uint64, key: uint64): nil
+    @unsafe do
+        if links.base == 0ULL then
+            return
+        end
+        local target = native.address(heap.objectHeader(value) as voidptr)
+        local bucket = objecthash.slotHash(target) & links.mask
+        local found = word(links, bucket, 0ULL)
+        while found ~= 0ULL do
+            if found == target and word(links, bucket, 1ULL) == holder and word(links, bucket, 2ULL) == key then
+                eraseAt(links, bucket)
+                return
+            end
+            bucket = (bucket + 1ULL) & links.mask
+            found = word(links, bucket, 0ULL)
+        end
+    end
+end
+
+--- Links the weak sides of an entry just stored in table `o`. The table takes over the
+--- caller's claims on the other sides. `key` is the entry's own, or its `arrayKey`.
+export function bind(h: heap.Heap*, links: Links*, o: heap.Header*, key: uint64, value: uint64): nil
+    @unsafe do
+        local mode = o.aux as uint64
+        local holder = native.address(o as voidptr)
+        if mode & WEAK_KEYS ~= 0ULL and weakly(key) then
+            link(h, links, key, holder, key)
+        end
+        if mode & WEAK_VALUES ~= 0ULL and weakly(value) then
+            link(h, links, value, holder, key)
+        end
+    end
+end
+
+--- Undoes `bind` for an entry about to be replaced or removed. The caller releases the
+--- sides the table claimed.
+export function unbind(links: Links*, o: heap.Header*, key: uint64, value: uint64): nil
+    @unsafe do
+        local mode = o.aux as uint64
+        local holder = native.address(o as voidptr)
+        if mode & WEAK_KEYS ~= 0ULL and weakly(key) then
+            unlink(links, key, holder, key)
+        end
+        if mode & WEAK_VALUES ~= 0ULL and weakly(value) then
+            unlink(links, value, holder, key)
+        end
+    end
+end
+
+--- Lets go of one side of the entry under `key` in a table: its link if the side is
+--- weak. Answers whether the table claimed it instead, so that a release is owed.
+export function forget(links: Links*, o: heap.Header*, side: uint64, key: uint64, value: uint64): boolean
+    @unsafe do
+        if (o.aux as uint64) & side ~= 0ULL and weakly(value) then
+            unlink(links, value, native.address(o as voidptr), key)
+            return false
+        end
+        return heap.isObject(value)
+    end
+end
+
+local function clearArray(o: heap.Header*, t: heap.TableBody*, index: uint64): nil
+    @unsafe do
+        native.store64(native.pointer(t.arrayPtr), native.index(index * 8ULL), values.NIL)
+        local kept = t.arrayLen
+        while kept > 0ULL
+            and native.load64(native.pointer(t.arrayPtr), native.index((kept - 1ULL) * 8ULL)) == values.NIL do
+            kept = kept - 1ULL
+        end
+        t.arrayLen = kept
+        o.auxLen = kept
+    end
+end
+
+--- Clears the hash entry of `o` under `key`, one of whose weak sides died.
+--- @raises string When the table has no such entry.
+local function clearHashed(h: heap.Heap*, links: Links*, o: heap.Header*, t: heap.TableBody*, key: uint64): nil
+    @unsafe do
+        local hash = native.offset(t as voidptr, native.fieldOffset<heap.TableBody>("hashPtr")) as heap.ValueTable*
+        local bucket = objecttable.corebucket(hash, key)
+        if bucket == 0xffffffffffffffffULL then
+            error("weak links: a link names no entry")
+        end
+        local slot = native.pointer(t.hashPtr + bucket * 16ULL)
+        local value = native.load64(slot, 8)
+        native.store64(slot, 8, values.NIL)
+        -- The key's bits stay for a traversal that stopped here, marked so that nothing
+        -- reads the object they named.
+        objecttable.coredeadkeys(h, o, bucket, bucket + 1ULL)
+        if (o.aux as uint64) & heap.TABLE_SET ~= 0ULL then
+            local live = heap.tableSetCount(o)
+            native.store64(live, 0, native.load64(live, 0) - 1ULL)
+        end
+        if forget(links, o, WEAK_KEYS, key, key) then
+            heap.wordsPush(h.weak, key)
+        end
+        if forget(links, o, WEAK_VALUES, key, value) then
+            heap.wordsPush(h.weak, value)
+        end
+    end
+end
+
+--- Clears every weak entry that names the object `o`, whose last claim just ended.
+export function clear(h: heap.Heap*, links: Links*, o: heap.Header*): nil
+    @unsafe do
+        if o.color as uint64 ~= LINKED then
+            return
+        end
+        o.color = heap.COLOR_WHITE
+        if links.base == 0ULL then
+            return
+        end
+        local target = native.address(o as voidptr)
+        local bucket = objecthash.slotHash(target) & links.mask
+        local found = word(links, bucket, 0ULL)
+        while found ~= 0ULL do
+            if found == target then
+                local holder = native.pointer(word(links, bucket, 1ULL)) as heap.Header*
+                local key = word(links, bucket, 2ULL)
+                eraseAt(links, bucket)
+                local t = native.pointer(native.address(holder as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
+                if key & values.TAG_MASK == ARRAY_ENTRY then
+                    clearArray(holder, t, key & values.PAYLOAD)
+                else
+                    clearHashed(h, links, holder, t, key)
+                end
+                -- Erasing moved other links, so start this object's search again.
+                bucket = objecthash.slotHash(target) & links.mask
+            else
+                bucket = (bucket + 1ULL) & links.mask
+            end
+            found = word(links, bucket, 0ULL)
+        end
+    end
+end
+
+--- The next value a cleared entry had claimed, or zero.
+export function nextOwed(h: heap.Heap*): uint64
+    return @unsafe heap.wordsPop(h.weak)
+end
+
+export function owes(h: heap.Heap*): boolean
+    return @unsafe h.weak.count ~= 0ULL
+end

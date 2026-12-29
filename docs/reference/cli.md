@@ -438,6 +438,7 @@ Examples:
     nupp bc src/main.nupp
     nupp bc --json src/main.nupp
     nupp bc --fallbacks src/main.nupp
+    nupp bc --ownership src/main.nupp
 
 Usage:
   nupp bc [options] FILE
@@ -450,6 +451,8 @@ Options:
                    Select the report representation.
   --fallbacks      List each allocation the typed interpreter's form leaves on
                    the collected heap, and why, in place of the bytecode.
+  --ownership      List where each value a function builds or a call gives it
+                   is kept, who owns it and why, in place of the bytecode.
   --width COLUMNS  Columns the listing may use. Defaults to the terminal's
                    width.
   --schema         Print the JSON Schema of JSON output and exit.
@@ -464,6 +467,13 @@ its operands, and a `;` names the constant or the jump target an operand
 numbers. Under `--json` the report's `backend` is `"core"`, and each entry of
 `functions` carries its `name`, whether it is the file's `chunk` or a
 `function`, the lines it is defined on and its `instructions`.
+
+`--ownership` lists each allocation, and each call that answers with a reference, in
+the functions a file declares. An entry names the value's storage (`frame`, `region`,
+`caller`, `independent`, `owner` for one kept wherever its owner is, or `unknown`), its
+owner, and the reason, with the line that ruled out cheaper storage. `allocates` says
+whether running it takes storage of its own, and `missed` that cheaper storage would
+have done. Nothing in the source or the project turns this on.
 
 The file runs down the left
 and what each line compiled to runs down the right. A line that compiled to

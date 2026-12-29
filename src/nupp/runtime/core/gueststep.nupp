@@ -66,7 +66,9 @@ const guestgc = require("nupp.runtime.core.guestgc")
 const setoperations = require("nupp.runtime.setoperations")
 const guestsetops = require("nupp.runtime.core.guestsetops")
 const guestindex = require("nupp.runtime.core.guestindex")
+const framedtext = require("nupp.runtime.core.framedtext")
 const tiering = require("nupp.runtime.core.tiering")
+const chunkopcodes = require("nupp.runtime.core.chunkopcodes")
 
 -- The opcodes derived here, as nupp.compiler.vm.corebytecode numbers them.
 export const K = 0
@@ -323,7 +325,9 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
             result = guestarith.strorder(orEqual, left, right)
         end
         if result > 1ULL then
-            -- A table operand's __lt or __le decides, as a boolean.
+            -- A table operand's __lt or __le decides, as a boolean, and may keep both.
+            left = framedtext.independent(ctx, left)
+            right = framedtext.independent(ctx, right)
             local meta = guestmeta.META_LT
             local setOperation = setoperations.PROPER_SUBSET
             if orEqual then
@@ -896,19 +900,19 @@ export function step(pc: voidptr, regs: voidptr, ints: voidptr, floats: voidptr,
         end
         local header = native.pointer(closure & values.PAYLOAD)
         local length = native.load64(header, native.fieldOffset<heap.Header>("auxLen"))
+        local own = native.word(index) == chunkopcodes.OWN_CLOSURE
         if native.word(native.load8(header, native.fieldOffset<heap.Header>("kind"))) ~= heap.KIND_CLOSURE
-            or native.word(index) + 1ULL >= length
+            or not own and native.word(index) + 1ULL >= length
         then
             ops.fail(ctx, frame, pc, ops.INVALID)
             return native.fail()
         end
         local body = native.load64(header, native.fieldOffset<heap.Header>("auxPtr"))
-        slots.writeValue(
-            frame,
-            regs,
-            dst,
-            native.load64(native.pointer(body), native.index((native.word(index) + 1ULL) * 8ULL))
-        )
+        local value = closure
+        if not own then
+            value = native.load64(native.pointer(body), native.index((native.word(index) + 1ULL) * 8ULL))
+        end
+        slots.writeValue(frame, regs, dst, value)
         -- Admission keeps an instruction that falls through off its function's
         -- last (chunkadmission): the next one is there.
         local nextPC = native.address(pc) + ops.INSTRUCTION_BYTES

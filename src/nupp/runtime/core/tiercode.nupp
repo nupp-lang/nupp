@@ -85,9 +85,23 @@ export function stateAt(services: voidptr, id: uint64): uint64
     return table + id * WORD_BYTES
 end
 
+--- Where the code that a typed call enters function `id` at is kept, once `stitched`
+--- has its table, for an `id` below `FUNCTIONS`: 0 until directcalls has found it, and
+--- again when the function's code changes.
+export function entryAt(services: voidptr, id: uint64): uint64
+    return field(services, native.fieldOffset<guestscope.Services>("stitched")) + (FUNCTIONS + id) * WORD_BYTES
+end
+
 --- Whether a function's state is the address of code to run.
 export function usable(held: uint64): boolean
     return held > compiled.STITCH_REFUSED
+end
+
+--- Whether function `id`, which has a state, has code to run.
+export function runs(services: voidptr, id: uint64): boolean
+    local table = field(services, native.fieldOffset<guestscope.Services>("stitched"))
+
+    return usable(native.load64(native.pointer(table), native.index(id * WORD_BYTES)))
 end
 
 -- The first word of the header of the code `held`.
@@ -127,16 +141,25 @@ local function offsetIn(at: uint64, index: uint64): uint64
     return native.word(native.load32(code, native.index(native.sizeOf<compiled.Stitched>() + index * OFFSET_BYTES)))
 end
 
---- The address of the code for the instruction at `pc` of the function `frame`
---- runs: the newest there is with an entry there, from the code `held` on, or 0
---- when none has one or `held` is no code to run.
-export function codeAt(frame: voidptr, pc: voidptr, held: uint64): uint64
+--- Whether tier 2 made the code `held`, a function's newest.
+export function isTierTwo(held: uint64): boolean
+    return firstWord(held) & TIER_TWO ~= 0ULL
+end
+
+--- The address in the code `held`, of a tier 1 function, of instruction `index`, or 0.
+export function entryIn(held: uint64, index: uint64): uint64
+    local offset = offsetIn(held, index)
+
+    return native.chooseWord(offset == 0ULL, NOWHERE, held + offset)
+end
+
+--- The address of the code for instruction `index` of a function: the newest there is
+--- with an entry there, from the code `held` on, or 0 when none has one or `held` is no
+--- code to run.
+export function codeFrom(held: uint64, index: uint64): uint64
     if not usable(held) then
         return NOWHERE
     end
-    local index = (
-        native.address(pc) - native.load64(frame, native.fieldOffset<frames.Frame>("code"))
-    ) >> INSTRUCTION_SHIFT
     local at = held
     while at ~= 0ULL do
         local offset = offsetIn(at, index)
@@ -147,6 +170,13 @@ export function codeAt(frame: voidptr, pc: voidptr, held: uint64): uint64
     end
 
     return NOWHERE
+end
+
+--- What `codeFrom` answers for the instruction at `pc` of the function `frame` runs.
+export function codeAt(frame: voidptr, pc: voidptr, held: uint64): uint64
+    local code = native.load64(frame, native.fieldOffset<frames.Frame>("code"))
+
+    return codeFrom(held, (native.address(pc) - code) >> INSTRUCTION_SHIFT)
 end
 
 -- Whether tier 2's code of a function whose state is `held` has an entry at
@@ -171,9 +201,10 @@ export function refuse(state: uint64): nil
     native.store64(native.pointer(state), 0, compiled.STITCH_REFUSED)
 end
 
--- Makes the code tier 2 left at `at` the newest of the function whose state is at
--- `state`: whether the bridge published it.
-local function publish(services: voidptr, state: uint64, at: uint64): boolean
+-- Makes the code tier 2 left at `at` the newest of function `id`: whether the bridge
+-- published it.
+local function publish(services: voidptr, id: uint64, at: uint64): boolean
+    local state = stateAt(services, id)
     local held = native.load64(native.pointer(state), 0)
     local under: uint64 = 0ULL
     if usable(held) then
@@ -194,6 +225,7 @@ local function publish(services: voidptr, state: uint64, at: uint64): boolean
     end
     native.store64(services, native.fieldOffset<guestscope.Services>("tierregion"), pages)
     native.store64(native.pointer(state), 0, at)
+    native.store64(native.pointer(entryAt(services, id)), 0, 0ULL)
 
     return true
 end
@@ -317,6 +349,7 @@ export function drop(services: voidptr, id: uint64, state: uint64): nil
         return
     end
     native.store64(native.pointer(at), 0, state)
+    native.store64(native.pointer(entryAt(services, id)), 0, 0ULL)
     local request = requestAt(services, id)
     if request ~= 0ULL then
         local word = native.load64(native.pointer(request), 0)
@@ -400,6 +433,22 @@ export function abandon(services: voidptr): nil
     native.store64(services, native.fieldOffset<guestscope.Services>("making"), 0ULL)
 end
 
+--- The state of function `id` when that is the code to run and none is asked for that
+--- could replace it, or 0.
+export function settled(services: voidptr, id: uint64): uint64
+    local state = stateAt(services, id)
+    if state == 0ULL then
+        return 0ULL
+    end
+    local request = requestAt(services, id)
+    if request ~= 0ULL and native.load64(native.pointer(request), 0) > REFUSED then
+        return 0ULL
+    end
+    local held = native.load64(native.pointer(state), 0)
+
+    return native.chooseWord(usable(held), held, 0ULL)
+end
+
 --- Publishes the code asked for of function `id`, once there is an answer.
 export function collect(services: voidptr, id: uint64): nil
     local request = requestAt(services, id)
@@ -420,7 +469,7 @@ export function collect(services: voidptr, id: uint64): nil
         if answer ~= REFUSED then
             compiled.freeStitched(answer - native.sizeOf<compiled.StitchedRegion>())
         end
-    elseif answer ~= REFUSED and publish(services, stateAt(services, id), answer) then
+    elseif answer ~= REFUSED and publish(services, id, answer) then
         left = 0ULL
     end
     native.store64(native.pointer(request), 0, left)
