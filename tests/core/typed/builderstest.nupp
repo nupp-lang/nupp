@@ -425,6 +425,48 @@ function M.aBuiltInCallPassesWhatTheRuntimeTakes(): nil
     test(seen["nupp.runtime.core.guestops.inlines"] and seen["nupp.runtime.core.guestops.callValue"], "both are called")
 end
 
+-- A call that runs several functions tries each before anything goes back to the
+-- interpreter.
+function M.aCallOfSeveralFunctionsTriesEach(): nil
+    local caller = {{"ENTER", 3, 1, 0, 0, 0}, {"MOV.V", 1, 0}, {"CALLF", 1, 1, 1}, {"PANIC", 1}}
+    local called = {{"ENTER", 2, 0, 0, 0, 0}, {"MOV.V", 1, 0}, {"Ret", 1}}
+
+    local function inlined(targets: {integer}): integer
+        local result = construct.build(caller, built(), {
+            flowOf = flowOf,
+            leaves = function(_: integer): boolean
+                return true
+            end,
+            targets = function(_: integer): {integer}
+                return targets
+            end,
+            callee = function(target: integer): any
+                return {
+                    callee = {
+                        body = target,
+                        operands = construct.columns(called),
+                        entry = 0,
+                        accepts = 1,
+                        parameters = {1, 0, 0},
+                        results = {},
+                        bytes = 512
+                    },
+                    instructions = called
+                }
+            end
+        })
+        guards.check(result)
+        passes.run(result.graph)
+        flatverify.verify(result.graph)
+
+        return result.inlined
+    end
+
+    test.eq(inlined({7}), 1)
+    test.eq(inlined({7, 8}), 2)
+    test.eq(inlined({7, 8, 9}), 3)
+end
+
 -- A C function is called with its signature's place in the pool, the slot of its own
 -- value and how many arguments follow it.
 function M.aForeignCallNamesItsSlots(): nil

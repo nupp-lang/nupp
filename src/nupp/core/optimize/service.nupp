@@ -236,6 +236,10 @@ end
 -- What the runtime calls for a function that is hot. An error would leave the call
 -- unfinished, and the runtime asks for nothing more until it finishes.
 local function ask(): any
+    if kit == nil and sender == nil then
+        -- `start` itself may be what is hot.
+        return LATER
+    end
     local ok, answer = pcall(function(): integer
         local started = os.monotonic()
         local task = readTask()
