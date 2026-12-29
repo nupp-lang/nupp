@@ -79,7 +79,15 @@ export type CheckResult = {
 
     --- Set when this check, or one it read, is `partial`, so a type here may be one
     --- that was not finished: a record without its cleanup, or `any`.
-    unsettled: boolean?
+    unsettled: boolean?,
+
+    --- What the session's `treeFacts` took of the tree, when it keeps no trees.
+    --- `result` then has the source, the module's name and its effects, and no tree.
+    treeFacts: any?,
+
+    --- The functions of other modules whose facts this one's calls were compiled
+    --- against, when the tree that lists them was let go.
+    optimizationDependencies: {[string]: any}?
 }
 
 --- The compiler's query graph, with the editor and build entry points that read it.
@@ -260,6 +268,11 @@ export function new(rootDir: string, opts: table?): Inc
     -- session that checks few of its project's files says `headerParses = false`: the
     -- parses of all the others would be most of what it holds.
     local headerParses = opts.headerParses ~= false
+    -- Takes what a session wants of a checked module's tree, for one that reads no
+    -- trees once modules are checked. Each tree is then let go as its check ends,
+    -- before the modules that import it are checked; those of a whole project are most
+    -- of what checking it would hold.
+    local treeFacts = opts.treeFacts as(function(path: string, checked: CheckResult): any)?
     -- Whether a file's imports are settled only once its check refused something. A
     -- project's check records every module, and which of a cycle's members were
     -- settled would follow the order they were asked for in.
@@ -1035,7 +1048,25 @@ export function new(rootDir: string, opts: table?): Inc
             return {diags = result.errors, moduleType = nil, syntax = true, result = result}
         end
 
-        return self:get("typedModule", path)()
+        local checked = self:get("typedModule", path)()
+        if treeFacts == nil then
+            return checked
+        end
+        -- What the facts are worked out from is not something the module's check read.
+        local tree = checked.result
+        local _, facts = self:observe(|| -> treeFacts(path, checked))
+        checked.treeFacts = facts
+        checked.optimizationDependencies = tree.root.optimizationDependencies
+        checked.result = {
+            source = tree.source,
+            moduleName = tree.moduleName,
+            effects = tree.effects,
+            deriveObservations = tree.deriveObservations,
+        }
+        self:release("typedModule", path)
+        self:release("parse", path)
+
+        return checked
     end
 
     -- The announcement wraps the definition rather than living inside it, so every way
@@ -1783,7 +1814,8 @@ export function new(rootDir: string, opts: table?): Inc
             end
         end
         local root = checked and checked.result and checked.result.root
-        for key in pairs(root and root.optimizationDependencies or {}) do
+        local optimized = root and root.optimizationDependencies or checked and checked.optimizationDependencies
+        for key in pairs(optimized or {}) do
             local name = "moduleCallableFact"
             local identity = name .. "\0" .. key
             if not seen[identity] then

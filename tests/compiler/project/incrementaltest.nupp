@@ -2,6 +2,7 @@ local loader: any = require
 local legacy: any = require("tests.helpers.legacymetatables")
 local testAssert = require("assert")
 local query: any = loader("nupp.compiler.project.query")
+local stable: any = loader("nupp.compiler.stable")
 local incremental: any = loader("nupp.compiler.project.incremental")
 
 local M = {}
@@ -1643,6 +1644,97 @@ function M.anAliasASignatureNamesReadsWhatItsLocalsRequire(): nil
     loader("tests.helpers.scratchdir").remove(dir)
 end
 
+-- A value let go still stands for what read it, and is computed again only for a reader
+-- that wants it.
+function M.aReleasedValueStandsUntilItIsWanted(): nil
+    local q = query.new()
+    q:define("large", function(self: any, key: any): any
+        return {text = self:get("text", key)}
+    end)
+    q:define("size", function(self: any, key: any): any
+        return #self:get("large", key).text
+    end)
+    q:setInput("text", "a", "four")
+    q:setInput("text", "b", "other")
+    testAssert.eq(q:get("size", "a"), 4)
+    q:release("large", "a")
+    testAssert.eq(q.memo.large.a.value, nil, "the value is let go")
+
+    q:setInput("text", "b", "moved")
+    testAssert.eq(q:get("size", "a"), 4)
+    testAssert.eq(q.stats.large, 1, "validating a reader computes nothing")
+    testAssert.eq(q.stats.size, 1, "the reader stands")
+
+    testAssert.eq(q:get("large", "a").text, "four", "a reader has it again")
+    testAssert.eq(q.stats.large, 2)
+    testAssert.eq(q:get("size", "a"), 4)
+    testAssert.eq(q.stats.size, 1, "computing it again moves nothing")
+
+    q:define("even", function(self: any, key: any): any
+        return #self:get("text", key) % 2 == 0
+    end)
+    testAssert.eq(q:get("even", "b"), false)
+    testAssert.eq(q:get("even", "b"), false, "an answer of false is an answer")
+
+    q:release("large", "a")
+    q:setInput("text", "a", "longer")
+    testAssert.eq(q:get("size", "a"), 6, "a change is still seen")
+end
+
+function M.aSessionThatKeepsNoTreesFindsTheSame(): nil
+    local directory = os.tmpname()
+    os.remove(directory)
+    const LIBRARY = directory .. "/src/library.nupp"
+    const USER = directory .. "/src/user.nupp"
+    const SOURCE = "export record Held\n    value: integer\nend\n\n"
+        .. "export function held(value: integer): Held\n    return Held(value = value)\nend\n"
+    const READER = "const library = require(\"library\")\n\nexport function read(): integer\n"
+        .. "    return library.held(3).value\nend\n"
+
+    local function open(treeFacts: any): any
+        local inc = incremental.new(directory, {
+            memoryOnly = true,
+            config = {include = {"src"}},
+            cache = false,
+            treeFacts = treeFacts,
+            headerParses = treeFacts == nil
+        })
+        inc.openDocument(LIBRARY, SOURCE)
+        inc.openDocument(USER, READER)
+
+        return inc
+    end
+
+    local whole = open(nil)
+    local seen: {string} = {}
+    local inc = open(function(path: string, checked: any): any
+        assert(checked.result.root ~= nil, "the facts are taken from the tree")
+        seen[#seen + 1] = path
+
+        return {path = path}
+    end)
+    local expected = whole.checkFile(USER)
+    local checked = inc.checkFile(USER)
+    testAssert.eq(#checked.diags, 0, checked.diags[1] and checked.diags[1].message or nil)
+    testAssert.eq(stable(seen), stable({LIBRARY, USER}), "each module once, before what imports it")
+    for _, path in ipairs(seen) do
+        testAssert.eq(inc.q.memo.parse[path].value, nil, "the parse is let go")
+        testAssert.eq(inc.q.memo.typedModule[path].value, nil, "and the walk")
+        local held = inc.q.memo.checkModule[path].value
+        testAssert.eq(held.result.root, nil, "and the check's tree")
+        testAssert.eq(held.treeFacts.path, path)
+    end
+    testAssert.eq(checked.result.moduleName, expected.result.moduleName)
+    testAssert.eq(stable(checked.result.effects), stable(expected.result.effects))
+    testAssert.eq(stable(inc.projectDependencies(USER)), stable(whole.projectDependencies(USER)), "what it read")
+    testAssert.eq(stable(inc.moduleDependencies(USER)), stable(whole.moduleDependencies(USER)))
+    testAssert.eq(inc.moduleSemantic("library", LIBRARY).source, SOURCE, "what a worker sends")
+    testAssert.eq(inc.q.stats.typedModule, whole.q.stats.typedModule, "nothing is checked twice")
+
+    inc.changeDocument(LIBRARY, (SOURCE:gsub("value: integer\nend", "value: string\nend")))
+    testAssert.eq(#inc.checkFile(USER).diags, 1, "a change still reaches the reader")
+end
+
 function M.validationTerminatesOnADependencyCycle(): nil
     local q = query.new()
     q:setInput("text", "a", 1)
@@ -1782,7 +1874,6 @@ export function store(into: {any}, value: {any}): {any}
 end
 ]],
     })
-    local stable = loader("nupp.compiler.stable")
 
     local function learned(first: string): string
         local inc = incremental.new(dir, {cache = false})
