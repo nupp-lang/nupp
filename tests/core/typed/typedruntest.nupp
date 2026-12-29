@@ -1776,6 +1776,132 @@ return run(400000)
     )
 end
 
+function M.aLoopGivesItsTablesBackHoweverItEnds(): nil
+    const ways: {
+        [string]: string
+    } = {
+        ["its last pass"] = "",
+        ["a break"] = "if i == 3 then break end",
+        ["a goto"] = "if i == 3 then goto done end",
+        ["a return"] = "if i == 3 then return total end",
+        ["an error"] = "if i == 3 then error(total, 0) end"
+    }
+    const answers: {
+        [string]: integer
+    } = {["its last pass"] = 30, ["a break"] = 12, ["a goto"] = 12, ["a return"] = 12, ["an error"] = 12}
+    for what, leave in pairs(ways) do
+        frames(
+            "REGION.CLOSE",
+            [[
+local function run(count: integer): integer
+    local total: integer = 0
+    for i = 1, count do
+        local items: {integer} = {i, i}
+        total += items[1] + items[2]
+        ]]
+            .. leave
+            .. [[
+
+    end
+    ::done::
+    return total
+end
+
+local sum: integer = 0
+for _ = 1, 100000 do
+    local _, value = pcall(run, 5)
+    sum += value as integer
+end
+return sum
+]],
+            assert(answers[what]) * 100000
+        )
+    end
+end
+
+function M.aLoopInALoopGivesItsLastTableBack(): nil
+    -- The outer loop makes nothing of its own. What the inner one's last passes made
+    -- would come to 160 MB, past what the stack reserves.
+    const source = [[
+local function run(count: integer): integer
+    local total: integer = 0
+    for i = 1, count do
+        for j = 1, 2 do
+            local items: {integer} = {i, j, i, j, i, j, i, j, i, j, i, j, i, j, i, j, i, j, i, j}
+            total += items[j * 2]
+        end
+    end
+    return total
+end
+
+return run(1000000)
+]]
+    frames("REGION.CLOSE", source, 3000000)
+end
+
+function M.aCheckpointAfterALoopKeepsNothingOfIt(): nil
+    -- Stopped after a pass, and after the loop, the frame's slots still name tables the
+    -- region gave back.
+    frames(
+        "REGION.CLOSE",
+        [[
+const loader: any = require
+const snapshots: any = loader("nupp.vm.snapshot")
+local yield = coroutine.yield
+local function run(count: integer): integer
+    local total: integer = 0
+    for i = 1, count do
+        yield(total)
+        local items: {integer} = {i, i, i}
+        total += items[1] + #items
+    end
+    yield(total)
+    return total * 2
+end
+local thread = coroutine.create(function(): integer
+    return run(2)
+end)
+local seen = ""
+for _ = 1, 4 do
+    local ok, value = coroutine.resume(thread)
+    seen = seen .. tostring(ok) .. tostring(value) .. " "
+    if coroutine.status(thread) ~= "dead" then
+        thread = snapshots.loadThread(snapshots.saveThread(thread))
+        collectgarbage()
+    end
+end
+return seen
+]],
+        "true0 true4 true9 true18 "
+    )
+end
+
+function M.aTableUsedAfterItsLoopIsStillThere(): nil
+    frames(
+        "REGION.CLOSE",
+        [[
+local function run(count: integer): integer
+    local total: integer = 0
+    for i = 1, count do
+        local n: integer = 0
+        while true do
+            n += 1
+            local items: {integer} = {i, n}
+            if n == 3 then
+                total += items[2] * #items
+                break
+            end
+        end
+    end
+    return total
+end
+
+return run(100000)
+]],
+        600000
+    )
+end
+
 function M.aCoroutineKeepsTheTablesInItsFrames(): nil
     frames(
         "NEWTABLE.FRAME",

@@ -297,7 +297,8 @@ A frame object built in a loop stays until the function returns, so a long loop
 would fill 64 MiB and panic where the collected heap would have been fine. So:
 
 - An allocation that doesn't outlive its iteration goes in a region that the
-  lowering opens and closes around each iteration.
+  lowering opens and closes around each iteration. Leaving the loop closes it
+  too, unless something the last iteration built is used after the loop.
 - One that does outlive it goes on the collected heap, with that as its reason,
   unless the loop's count is a small constant.
 
