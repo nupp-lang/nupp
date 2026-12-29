@@ -408,7 +408,7 @@ graph TD
     - In-process tests carry the fact through a direct call, an import, recursion and a generic call, and refuse an unknown call, an interface method and a function value.
   - [x] `nogc-library-list` Hold the standard library to its list (R6)
     - A checked-in list names every public standard library function whose report is empty, and an in-process test fails when one gains a fallback or a listed name is missing.
-  - [ ] `ownership-report` Explain inferred storage and ownership (R4, R6)
+  - [x] `ownership-report` Explain inferred storage and ownership (R4, R6)
     - Direct, imported and unknown calls report storage, owner, result destination, reason and source. No annotation or manifest switch is needed.
     - Keep old reports readable and test missed elision separately from executed allocations, including conditional boxes and forwarded results.
 - [ ] `nogc-closures-and-strings` Place closures and strings (**PHASE**)

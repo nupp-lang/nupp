@@ -1,0 +1,225 @@
+-- Where a file's typed bytecode keeps what its functions build and are given, and who
+-- owns it (nupp.compiler.vm.ownershipreport), as `nupp bc --ownership` lists it.
+local M = {}
+
+local loader: any = require
+local coreinspect: any = loader("nupp.compiler.vm.coreinspect")
+local ownershipreport: any = loader("nupp.compiler.vm.ownershipreport")
+local functionfacts: any = loader("tests.helpers.functionfacts")
+local scratchdir: any = loader("tests.helpers.scratchdir")
+local test = loader("assert")
+
+const SOURCE = [[
+local record Point
+    x: number
+    inside: Point?
+end
+local function make(n: number): Point
+    return Point(x = n)
+end
+local function uses(): number
+    local point = make(1.0)
+    return point.x
+end
+local function forwards(): Point
+    return make(2.0)
+end
+local function either(flag: boolean, point: Point): Point
+    return flag and point or make(3.0)
+end
+local function inside(point: Point): Point?
+    return point.inside
+end
+local function reads(flag: boolean, point: Point): number
+    local one = either(flag, point)
+    local other = inside(point)
+    return one.x + (other and other.x or 0.0)
+end
+local function asks(callback: function(): Point): number
+    return callback().x
+end
+local function wide(n: integer): any
+    local out: any = n
+    return out
+end
+local function text(a: string, b: string): boolean
+    return a .. b == "ab"
+end
+]]
+
+-- The entry's facts in one line.
+local function spell(entry: any): string
+    local words: {string} = {entry.what .. " in " .. entry.storage .. " of " .. entry.owner}
+    if entry.destination then
+        words[#words + 1] = "given " .. entry.destination
+    end
+    words[#words + 1] = entry.allocates
+    if entry.missed then
+        words[#words + 1] = "missed"
+    end
+    words[#words + 1] = entry.reason .. (entry.cause and " at " .. entry.cause or "")
+
+    return table.concat(words, ", ")
+end
+
+-- The entries of `source`, each `line` and `spell`, by function, when its functions run
+-- `instructions`, each `{line, instruction}`, by name. A call names its callee by name.
+local function reported(
+    source: string,
+    instructions: {[string]: {any}},
+    objects: {[string]: boolean}
+): {[string]: string}
+    local parsed = functionfacts.checked("report", source).result
+    local owners: {any} = {}
+    local ids: {[string]: integer} = {}
+    for index, info in ipairs(parsed.analysis.functions) do
+        local name = info.definition.name
+        owners[index] = {name = name, kind = "function", body = info.body}
+        ids[name] = index - 1
+    end
+    local functions: {any} = {}
+    for index, owner in ipairs(owners) do
+        local listed: {any} = {{"ENTER", 0, 0, 0, 1, objects[owner.name] and 1 << 40 or 0}}
+        local lines: {integer} = {0}
+        for _, each in ipairs(instructions[owner.name] or {}) do
+            local instruction = {table.unpack(each[2])}
+            if instruction[1] == "CALLT" then
+                instruction = {"CALLT", 0, 0, 0, instruction[3] << 8, ids[instruction[2]]}
+            end
+            listed[#listed + 1] = instruction
+            lines[#lines + 1] = each[1]
+        end
+        functions[index] = {owner = index - 1, instructions = listed, lines = lines}
+    end
+    local out: {[string]: string} = {}
+    for _, entry in ipairs(
+        ownershipreport.of({functions = functions}, {
+            modules = {{parsed = parsed}},
+            owners = owners
+        })
+    ) do
+        local row = entry.line .. " " .. spell(entry)
+        local before = out[entry.name]
+        out[entry.name] = before and before .. "; " .. row or row
+    end
+
+    return out
+end
+
+function M.aCallSaysWhereItsResultGoes(): nil
+    local objects = {make = true}
+    local found = reported(
+        SOURCE,
+        {
+            make = {{6, {"NEW.RESULT", 0, 0, 1, 1}}},
+            uses = {{9, {"CALLT", "make", 1}}},
+            forwards = {{13, {"CALLT", "make", 3}}},
+            either = {{16, {"CALLT", "make", 0}}}
+        },
+        objects
+    )
+    test.eq(found.make, "6 a record in caller of the caller, never, it is returned")
+    test.eq(
+        found.uses,
+        "9 the result of make in frame of this function, given frame, never, make answers with something new"
+    )
+    test.eq(
+        found.forwards,
+        "13 the result of make in caller of the caller, given caller, never, make answers with something new"
+    )
+    test.eq(
+        found.either,
+        "16 the result of make in independent of this function, always, make answers with something new",
+        "a value that is only sometimes answered with has storage of its own"
+    )
+    test.eq(
+        found.reads,
+        "22 the result of either in unknown of this function or what owns `point`, sometimes, "
+        .. "either answers with something new or `point`; "
+        .. "23 the result of inside in owner of what owns `point.inside`, never, inside answers with `point.inside`"
+    )
+end
+
+-- What running a site costs is one fact, and what it could have saved another.
+function M.missedStorageIsNotAnAllocation(): nil
+    local missed = "the result of make in independent of this function, always, missed, make answers with something new"
+    local found = reported(
+        SOURCE,
+        {
+            make = {{6, {"NEW.GC", 0, 0, 1, 1}}},
+            uses = {{9, {"CALLT", "make", 0}}},
+            forwards = {{13, {"CALLT", "make", 0}}}
+        },
+        {make = true}
+    )
+    test.eq(found.make, "6 a record in independent of the caller, always, it is returned at 6")
+    test.eq(found.uses, "9 " .. missed)
+    test.eq(found.forwards, "13 " .. missed, "a forwarded result")
+    test.eq(
+        found.wide,
+        "30 an `any` in independent of whatever holds it, sometimes, "
+        .. "only an integer too wide for a value slot needs storage",
+        "a box only some integers take"
+    )
+end
+
+function M.anUnknownCallSaysSo(): nil
+    local found = reported(SOURCE, {}, {})
+    test.eq(
+        found.asks,
+        "27 the result of callback in unknown of unknown, sometimes, which function runs is not known here"
+    )
+end
+
+-- The whole way, with a callee in another file and the source line that refused better
+-- storage.
+function M.anImportedCallReportsWhatItsCalleeAnswers(): nil
+    local dir = scratchdir.holding({
+        ["nupp.lua"] = "return {include = {\".\"}}\n",
+        [
+            "points.nupp"
+        ] = [[
+export record Point
+    x: number
+    inside: Point?
+end
+export function make(n: number): Point
+    return Point(x = n)
+end
+export function inside(point: Point): Point?
+    return point.inside
+end
+]],
+        [
+            "sample.nupp"
+        ] = [[
+local points = require("points")
+local kept: {[integer]: points.Point} = {}
+export function takes(): number
+    local point = points.make(1.0)
+    local other = points.inside(point)
+    return point.x + (other and other.x or 0.0)
+end
+export function keeps(): number
+    local point = points.Point(x = 1.0)
+    kept[1] = point
+    return point.x
+end
+]]
+    })
+    local ok, found, problem = pcall(coreinspect.ownership, dir, dir .. "/sample.nupp")
+    scratchdir.remove(dir)
+    assert(ok, tostring(found))
+    assert(found, problem and problem.message)
+    local reasons: {[integer]: any} = {}
+    for _, entry in ipairs(found) do
+        reasons[entry.line] = entry
+    end
+    test.eq(reasons[4].reason, "make answers with something new")
+    test.eq(reasons[5].owner, "what owns `point.inside`")
+    test.eq(reasons[9].storage, "independent")
+    test.eq(reasons[9].cause, 10, "the store that keeps it")
+    test.eq(reasons[9].firstLine, 8)
+end
+
+return M

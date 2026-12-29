@@ -166,10 +166,11 @@ for _, subject in ipairs(corelibrary.subjects()) do
     end
 end
 
--- The proofs of a module's allocations, by line, then by kind, in source order.
-local type Proofs = {[integer]: {[string]: {placement.Proof}}}
+--- The proofs of a module's allocations, by line, then by kind, in source order.
+export type Proofs = {[integer]: {[string]: {placement.Proof}}}
 
-local function lineOf(node: any): integer
+--- The line `node` starts on, or 0.
+export function lineOf(node: any): integer
     local token = node
     while token ~= nil and token.line == nil do
         token = token[1]
@@ -196,8 +197,8 @@ local function proofsOf(parsed: any): Proofs
     return out
 end
 
--- Whether placement knows an allocation of one of `kinds` at `line`.
-local function knows(proofs: Proofs, line: integer, kinds: {string}): boolean
+--- Whether placement knows an allocation of one of `kinds` at `line`.
+export function knows(proofs: Proofs, line: integer, kinds: {string}): boolean
     local here = proofs[line] or {}
     for _, kind in ipairs(kinds) do
         if here[kind] ~= nil then
@@ -230,21 +231,106 @@ local function reasonFor(proofs: Proofs, line: integer, kinds: {string}): string
     return better or placement.describe(kinds[1]) .. " the compiler builds here"
 end
 
--- What typed call `instruction` puts on the collected heap: the object its callee, one
--- of `functions`, builds for it, when the call names no storage of its own. Nil when
--- nothing.
-local function answerOf(instruction: any, functions: {[integer]: any}, catalog: any): string?
-    local callee = functions[instruction[6] as integer]
-    local enter = callee ~= nil and callee.instructions[1] or nil
-    if enter == nil
-        or (instruction[5] as integer) >> DESTINATION_SHIFT ~= 0
-        or (enter[6] as integer) >> RESULT_OBJECT_SHIFT & 1 == 0
-    then
-        return nil
-    end
-    local name = catalog.owners[(callee.generic or callee.owner as integer) + 1].name as string
+--- The typed code of a checked file, as its reports read it.
+export record Reading
+    code: any
+    catalog: any
+    proofs: Proofs
+    -- Each function by the number of its owner.
+    functions: {[integer]: any}
+end
 
-    return ("the record %s builds for this call, which keeps no storage for it"):format(name)
+--- Reads the typed code `code` derived from `catalog`, a checked file.
+---
+--- @param code the derived functions, each with its instructions and their lines
+--- @param catalog the catalog the code was derived from
+export function read(code: any, catalog: any): Reading
+    local functions: {[integer]: any} = {}
+    for _, fn in ipairs(code.functions as {any}) do
+        functions[fn.owner as integer] = fn
+    end
+
+    return Reading(code = code, catalog = catalog, proofs = proofsOf(catalog.modules[1].parsed), functions = functions)
+end
+
+--- The owner of the function typed call `instruction` runs and the code of the storage
+--- it gives the result, 0 for none, when that function answers with an object it builds
+--- where the call says. Nil when `instruction` is anything else.
+export function objectCall(reading: Reading, instruction: any): (any, integer)
+    local callee = instruction[1] == "CALLT" and reading.functions[instruction[6] as integer] or nil
+    local enter = callee ~= nil and callee.instructions[1] or nil
+    if enter == nil or (enter[6] as integer) >> RESULT_OBJECT_SHIFT & 1 == 0 then
+        return nil, 0
+    end
+
+    return reading.catalog.owners[
+        (callee.generic or callee.owner as integer) + 1
+    ], (instruction[5] as integer) >> DESTINATION_SHIFT
+end
+
+-- Whether the program wrote function `owner`. The lowering adds its own to a module,
+-- under names no program can use, with functions of theirs inside them.
+local function written(catalog: any, owner: any): boolean
+    local at = owner
+    while at ~= nil do
+        if (at.name as string):sub(1, #ADDED) == ADDED then
+            return false
+        end
+        at = at.parent ~= nil and catalog.owners[(at.parent as integer) + 1] or nil
+    end
+
+    return owner.kind ~= "module"
+end
+
+--- Gives `visit` each function the program wrote, with the owner that names it and the
+--- line it starts on. A version of a generic (nupp.compiler.vm.genericversions)
+--- allocates what its ordinary body does, so only that one is visited.
+export function eachFunction(reading: Reading, visit: function(fn: any, owner: any, firstLine: integer): nil): nil
+    for _, fn in ipairs(reading.code.functions as {any}) do
+        local owner = reading.catalog.owners[(fn.generic or fn.owner as integer) + 1]
+        if fn.generic == nil and written(reading.catalog, owner) then
+            local defined = fn.defined as {any}?
+            visit(fn, owner, defined and math.tointeger(defined[1]) or 0)
+        end
+    end
+end
+
+--- The kinds of allocation `instruction` at `line` builds whatever it is given, or nil.
+export function builtBy(reading: Reading, instruction: any, line: integer): {string}?
+    local op = instruction[1] as string
+    if op == "NewClosure" and instruction[5] == 0 then
+        -- It captures nothing, so it is made once.
+        return nil
+    elseif op == "LibCall" then
+        local called = CALLED[CALLS[(corelibrary.split(instruction[3] as integer))] or "UNKNOWN"]
+        return called ~= nil and knows(reading.proofs, line, called) and called or nil
+    end
+
+    return BUILDS[op]
+end
+
+--- Why `instruction`, which `builtBy` knows no kind for, may put something on the
+--- collected heap, or nil.
+export function otherReason(reading: Reading, instruction: any): string?
+    local op = instruction[1] as string
+    if op == "CALLT" then
+        local callee, destination = objectCall(reading, instruction)
+        return callee ~= nil
+            and destination == 0
+            and ("the record %s builds for this call, which keeps no storage for it"):format(callee.name as string)
+            or nil
+    elseif op == "CALLC" then
+        return "a C function's result may be boxed"
+    elseif op == "YIELD.V" then
+        return "a yield packs the value it passes"
+    elseif op == "NewCell" then
+        return "a local a closure captures"
+    elseif op == "LibCall" then
+        local name = CALLS[(corelibrary.split(instruction[3] as integer))] or "UNKNOWN"
+        return not FREE[name] and "the library call " .. name .. " may allocate its result" or nil
+    end
+
+    return nil
 end
 
 --- The fallbacks of the typed code `code` derived from `catalog`, a checked file.
@@ -252,77 +338,28 @@ end
 --- @param code the derived functions, each with its instructions and their lines
 --- @param catalog the catalog the code was derived from
 export function of(code: any, catalog: any): {Fallback}
-    local parsed = catalog.modules[1].parsed
-    local proofs = proofsOf(parsed)
-    local seen: {[string]: boolean} = {}
-
-    -- Whether the program wrote function `owner`. The lowering adds its own to a
-    -- module, under names no program can use, with functions of theirs inside them.
-    local function written(owner: any): boolean
-        local at = owner
-        while at ~= nil do
-            if (at.name as string):sub(1, #ADDED) == ADDED then
-                return false
-            end
-            at = at.parent ~= nil and catalog.owners[(at.parent as integer) + 1] or nil
-        end
-
-        return owner.kind ~= "module"
-    end
-
-    local functions: {[integer]: any} = {}
-    for _, fn in ipairs(code.functions as {any}) do
-        functions[fn.owner as integer] = fn
-    end
+    local reading = read(code, catalog)
     local found: {Fallback} = {}
-    for _, fn in ipairs(code.functions as {any}) do
-        -- A version of a generic (nupp.compiler.vm.genericversions) allocates what its
-        -- ordinary body does, which is reported once.
-        local owner = catalog.owners[(fn.generic or fn.owner as integer) + 1]
-        if fn.generic == nil and written(owner) then
-            local defined = fn.defined as {any}?
-            local firstLine = defined and math.tointeger(defined[1]) or 0
-            for index, instruction in ipairs(fn.instructions as {any}) do
-                local op = instruction[1] as string
-                local line = math.tointeger(fn.lines[index] or 0) or 0
-                local builds = BUILDS[op]
-                local reason: string? = nil
-                if op == "NewClosure" and instruction[5] == 0 then
-                    -- It captures nothing, so it is made once.
-                    reason = nil
-                elseif builds ~= nil then
-                    reason = reasonFor(proofs, line, builds)
-                elseif op == "CALLT" then
-                    reason = answerOf(instruction, functions, catalog)
-                elseif op == "CALLC" then
-                    reason = "a C function's result may be boxed"
-                elseif op == "YIELD.V" then
-                    reason = "a yield packs the value it passes"
-                elseif op == "NewCell" then
-                    reason = "a local a closure captures"
-                elseif op == "LibCall" then
-                    local name = CALLS[(corelibrary.split(instruction[3] as integer))] or "UNKNOWN"
-                    local called = CALLED[name]
-                    if called ~= nil and knows(proofs, line, called) then
-                        reason = reasonFor(proofs, line, called)
-                    elseif not FREE[name] then
-                        reason = "the library call " .. name .. " may allocate its result"
-                    end
-                end
-                if reason ~= nil and line > 0 then
-                    -- One expression can take several instructions, as a chain of
-                    -- concatenations does.
-                    local key = ("%d %d %s"):format(fn.owner as integer, line, reason)
-                    if not seen[key] then
-                        seen[key] = true
-                        found[
-                            #found + 1
-                        ] = Fallback(name = owner.name as string, firstLine = firstLine, line = line, reason = reason)
-                    end
+    eachFunction(reading, function(fn: any, owner: any, firstLine: integer): nil
+        local seen: {[string]: boolean} = {}
+        for index, instruction in ipairs(fn.instructions as {any}) do
+            local line = math.tointeger(fn.lines[index] or 0) or 0
+            local builds = builtBy(reading, instruction, line)
+            local reason = builds ~= nil and reasonFor(reading.proofs, line, builds)
+                or otherReason(reading, instruction)
+            if reason ~= nil and line > 0 then
+                -- One expression can take several instructions, as a chain of
+                -- concatenations does.
+                local key = ("%d %s"):format(line, reason)
+                if not seen[key] then
+                    seen[key] = true
+                    found[
+                        #found + 1
+                    ] = Fallback(name = owner.name as string, firstLine = firstLine, line = line, reason = reason)
                 end
             end
         end
-    end
+    end)
 
     return found
 end

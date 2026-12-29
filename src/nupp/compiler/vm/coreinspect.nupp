@@ -22,6 +22,7 @@ local executable = require("nupp.compiler.vm.coregraphexecutable")
 local route = require("nupp.compiler.pe.route")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 const fallbackreport = require("nupp.compiler.vm.fallbackreport")
+const ownershipreport = require("nupp.compiler.vm.ownershipreport")
 local numbertext = require("nupp.compiler.numbertext")
 local envMod: any = require("nupp.compiler.project.env")
 local fs = require("nupp.compiler.fs")
@@ -498,6 +499,18 @@ export function inspect(root: string, path: string, text: string?, typed: boolea
     return list(catalog, path, typed)
 end
 
+-- The typed code of the source file at `path` in the project at `root` and the catalog
+-- it was derived from, or nil and why there is none.
+local function typedCode(root: string, path: string, text: string?): (any, any, Problem?)
+    local catalog, problem = catalogOf(root, path, text)
+    if catalog == nil then
+        return nil, nil, problem
+    end
+    local code, refused = derived(catalog, path, true)
+
+    return code, catalog, refused
+end
+
 --- The allocations the source file at `path` in the project at `root` leaves on the
 --- collected heap, by its typed bytecode (nupp.compiler.vm.fallbackreport).
 ---
@@ -507,14 +520,28 @@ end
 --- @return the allocations, or nil and why there is no bytecode to read
 --- @raises never
 export function fallbacks(root: string, path: string, text: string?): ({fallbackreport.Fallback}?, Problem?)
-    local catalog, problem = catalogOf(root, path, text)
-    if catalog == nil then
-        return nil, problem
-    end
-    local code, refused = derived(catalog, path, true)
+    local code, catalog, problem = typedCode(root, path, text)
     if code == nil then
-        return nil, refused
+        return nil, problem
     end
 
     return fallbackreport.of(code, catalog), nil
+end
+
+--- Where the functions of the source file at `path` in the project at `root` keep what
+--- they build and what calls give them, and who owns it
+--- (nupp.compiler.vm.ownershipreport).
+---
+--- @param root the project directory the file is checked in
+--- @param path the source file, which names it in errors
+--- @param text the source to read in place of the file's contents
+--- @return the values, or nil and why there is no bytecode to read
+--- @raises never
+export function ownership(root: string, path: string, text: string?): ({ownershipreport.Entry}?, Problem?)
+    local code, catalog, problem = typedCode(root, path, text)
+    if code == nil then
+        return nil, problem
+    end
+
+    return ownershipreport.of(code, catalog), nil
 end
