@@ -1331,6 +1331,67 @@ UNITS[#UNITS + 1] = {
     end
 }
 
+-- The objects left at the end of claimunits.churn: the same sequence of changes to
+-- two-slot nodes under sixteen roots, followed here.
+local function claimSurvivors(steps: any): ...any
+    local roots: any, x: any = {}, 88172645463325252
+    for _ = 1, steps do
+        x = x ~ (x << 13)
+        x = x ~ (x >> 7)
+        x = x ~ (x << 17)
+        local op: any, r: any, q: any, slot: any = x & 7, (x >> 8) & 15, (x >> 16) & 15, (x >> 24) & 1
+        if op < 4 then
+            roots[r] = {[slot] = roots[q]}
+        elseif op == 5 then
+            roots[r] = nil
+        elseif roots[r] then
+            if op == 4 then
+                roots[r][slot] = {}
+            else
+                roots[r] = roots[r][slot]
+            end
+        end
+    end
+    local seen: any, count: any = {}, 0
+
+    local function visit(node: any): nil
+        if node and not seen[node] then
+            seen[node], count = true, count + 1
+            visit(node[0])
+            visit(node[1])
+        end
+    end
+
+    for r = 0, 15 do
+        visit(roots[r])
+    end
+
+    return count
+end
+
+-- Claims (nupp.runtime.vm.claims): replacing a field, long chains, bounded release and
+-- random programs, all without a collection.
+UNITS[#UNITS + 1] = {
+    name = "claimunits",
+    modules = {"claimunits", "unitentry", "nupp.runtime.vm.claims"},
+    paths = {["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp"},
+    entries = {{"claimunits", "replaced", 0}, {"claimunits", "chain", 2}, {"claimunits", "churn", 2}},
+    cases = function(): ...any
+        local cases: any = {{"replaced", {}, 0}}
+        for _, one in ipairs({{1, 1}, {1000, 7}, {200000, 64}}) do
+            cases[#cases + 1] = {"chain", one, (2 * one[1] + one[2] - 1) // one[2]}
+        end
+        for _, steps in ipairs({200, 3000, 20000}) do
+            local survivors: any = claimSurvivors(steps)
+            for _, budget in ipairs({0, 1, 1000}) do
+                cases[#cases + 1] = {"churn", {steps, budget}, survivors}
+            end
+        end
+
+        return cases
+    end
+}
+
 -- Weak tables and finalizers (gcweak, gcfinal): ephemeron chains,
 -- resurrection in full and minor collections, a carded table taking a weak
 -- mode, a frozen weak table, and storage views as weak values.
