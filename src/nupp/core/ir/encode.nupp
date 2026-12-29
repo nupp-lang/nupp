@@ -1,0 +1,355 @@
+--- Writes a unit of the typed IR as bytes, in the format nupp.core.ir.wire describes.
+--- Two units that say the same have the same bytes, whatever order they were built in.
+
+local graphs = require("nupp.core.ir.graph")
+
+local scalars = require("nupp.core.ir.scalars")
+local units = require("nupp.core.ir.unit")
+local wire = require("nupp.core.ir.wire")
+
+-- What a unit names, numbered as it first names it.
+local record Writer
+    unit: units.Unit
+    strings: {string}
+    stringNumbers: {[string]: integer}
+
+    -- The new number of each type, and the old one of each new one.
+    typeNumbers: {[integer]: integer}
+    types: {integer}
+    signatures: {string}
+    signatureNumbers: {[string]: integer}
+end
+
+-- A section's bytes as they are put together.
+local type Out = {string}
+
+const NUMBER: integer = 0x100000000
+
+local function put(out: Out, value: integer): nil
+    if value < 0 or value >= NUMBER then
+        error("typed IR unit: " .. tostring(value) .. " doesn't fit in 32 bits", 0)
+    end
+    out[#out + 1] = string.char(value & 255, value >> 8 & 255, value >> 16 & 255, value >> 24)
+end
+
+local function text(w: Writer, value: string): integer
+    local known = w.stringNumbers[value]
+    if known ~= nil then
+        return known as integer
+    end
+    local number = #w.strings + 1
+    w.strings[number], w.stringNumbers[value] = value, number
+
+    return number
+end
+
+-- The new number of type `old`. What it is made of comes ahead of it, and what its
+-- fields hold after it, since a field can hold the type itself.
+local function typeOf(w: Writer, old: integer): integer
+    local known = w.typeNumbers[old]
+    if known ~= nil then
+        return known as integer
+    end
+    local row = w.unit.types.rows[old]
+    for _, each in ipairs(row.of) do
+        typeOf(w, each)
+    end
+    -- One of those may be a record whose field holds this one.
+    local again = w.typeNumbers[old]
+    if again ~= nil then
+        return again as integer
+    end
+    local number = #w.types + 1
+    w.types[number], w.typeNumbers[old] = old, number
+    for _, field in ipairs(row.fields) do
+        typeOf(w, field.type)
+    end
+
+    return number
+end
+
+local function passed(w: Writer, out: Out, items: {graphs.Passed}): nil
+    put(out, #items)
+    for _, each in ipairs(items) do
+        put(out, typeOf(w, each.type))
+        put(out, each.mode)
+        put(out, each.from)
+    end
+end
+
+local function signature(w: Writer, value: graphs.Signature): integer
+    local out: Out = {}
+    put(
+        out,
+        (value.fails and wire.FAILS or 0) | (value.suspends and wire.SUSPENDS or 0) | (value.frees and wire.FREES or 0)
+    )
+    passed(w, out, value.parameters)
+    passed(w, out, value.results)
+    local bytes = table.concat(out)
+    local known = w.signatureNumbers[bytes]
+    if known ~= nil then
+        return known as integer
+    end
+    local number = #w.signatures + 1
+    w.signatures[number], w.signatureNumbers[bytes] = bytes, number
+
+    return number
+end
+
+local function putWord(out: Out, value: integer): nil
+    put(out, value & (NUMBER - 1))
+    put(out, value >> 32)
+end
+
+local function constant(w: Writer, out: Out, value: any): nil
+    if type(value) == "boolean" then
+        put(out, value and wire.TRUE or wire.FALSE)
+    elseif math.type(value) == "integer" then
+        put(out, wire.INTEGER)
+        putWord(out, value as integer)
+    elseif type(value) == "number" then
+        put(out, wire.FLOAT)
+        putWord(out, scalars.bitsOf("f64", value as number))
+    elseif type(value) == "string" then
+        put(out, wire.TEXT)
+        put(out, text(w, value as string))
+    elseif type(value) == "table" then
+        local items = value as {any}
+        put(out, wire.LIST)
+        put(out, #items)
+        for _, each in ipairs(items) do
+            constant(w, out, each)
+        end
+    else
+        error("typed IR unit: a constant can't be a " .. type(value), 0)
+    end
+end
+
+local function immediates(w: Writer, out: Out, at: integer, value: graphs.Immediates): nil
+    local held = value as {[string]: any}
+    local mask: integer = 0
+    for _, part in ipairs(wire.PARTS) do
+        if held[part.name] ~= nil then
+            mask = mask | part.bit
+        end
+    end
+    put(out, at)
+    put(out, mask)
+    for _, part in ipairs(wire.PARTS) do
+        local each = held[part.name]
+        if each ~= nil then
+            if part.is == "number" then
+                put(out, each as integer)
+            elseif part.is == "numbers" then
+                put(out, #(each as {integer}))
+                for _, item in ipairs(each as {integer}) do
+                    put(out, item)
+                end
+            elseif part.is == "text" then
+                put(out, text(w, each as string))
+            elseif part.is == "type" then
+                put(out, typeOf(w, each as integer))
+            elseif part.is == "signature" then
+                put(out, signature(w, each as graphs.Signature))
+            else
+                constant(w, out, each)
+            end
+        end
+    end
+end
+
+-- The new number of each value of `g`, and the old ones in that order.
+local function numbered(g: graphs.Graph): ({[integer]: integer}, {integer})
+    local numbers: {[integer]: integer}, order: {integer} = {}, {}
+
+    local function define(start: integer, count: integer): nil
+        for index = start, start + count - 1 do
+            order[#order + 1] = g.defined[index]
+            numbers[g.defined[index]] = #order
+        end
+    end
+
+    for block = 1, #g.firsts do
+        define(g.parameterStarts[block], g.parameterCounts[block])
+        for at = g.firsts[block], g.firsts[block] + g.counts[block] - 1 do
+            define(g.resultStarts[at], g.resultCounts[at])
+        end
+    end
+
+    return numbers, order
+end
+
+-- The bytes of `g`.
+local function functionBytes(w: Writer, g: graphs.Graph): string
+    local numbers, order = numbered(g)
+    local head: Out, values: Out, blocks: Out, rows: Out = {}, {}, {}, {}
+    local edges: Out, reads: Out, rest: Out = {}, {}, {}
+
+    local function read(start: integer, count: integer): nil
+        for index = start, start + count - 1 do
+            local number = numbers[g.operands[index]]
+            if number == nil then
+                error(("typed IR unit: %s reads a value nothing defines"):format(g.name), 0)
+            end
+            put(reads, number as integer)
+        end
+    end
+
+    put(head, text(w, g.name))
+    put(head, signature(w, g.signature))
+    for _, old in ipairs(order) do
+        put(values, typeOf(w, g.types[old]))
+        put(values, g.modes[old] | (g.loaned[old] and wire.LOANED or 0))
+        local origin = g.origins[old]
+        if origin > 0 then
+            put(values, numbers[origin] as integer)
+        else
+            put(values, origin & (NUMBER - 1))
+        end
+    end
+    for block = 1, #g.firsts do
+        put(blocks, g.parameterCounts[block])
+        put(blocks, g.counts[block])
+    end
+    local edgeCount: integer, held: integer = 0, 0
+    for at = 1, #g.kinds do
+        put(rows, g.kinds[at])
+        put(rows, g.arguments[at] > 0 and typeOf(w, g.arguments[at]) or 0)
+        put(rows, g.operandCounts[at])
+        put(rows, g.resultCounts[at])
+        put(rows, g.edgeCounts[at])
+        put(rows, g.positions[at])
+        read(g.operandStarts[at], g.operandCounts[at])
+        for edge = g.edgeStarts[at], g.edgeStarts[at] + g.edgeCounts[at] - 1 do
+            put(edges, g.targets[edge])
+            put(edges, g.passedCounts[edge])
+            read(g.passedStarts[edge], g.passedCounts[edge])
+            edgeCount += 1
+        end
+        local each = g.immediates[at]
+        if each ~= nil then
+            immediates(w, rest, at, each as graphs.Immediates)
+            held += 1
+        end
+    end
+    put(head, #order)
+    put(head, #g.firsts)
+    put(head, #g.kinds)
+    put(head, edgeCount)
+    put(head, #reads)
+    put(head, held)
+
+    return table.concat({
+        table.concat(head),
+        table.concat(values),
+        table.concat(blocks),
+        table.concat(rows),
+        table.concat(edges),
+        table.concat(reads),
+        table.concat(rest)
+    })
+end
+
+local function manifestBytes(w: Writer): string
+    local out: Out = {}
+    local unit = w.unit
+    put(out, text(w, unit.module))
+    put(out, text(w, unit.entry))
+    put(out, #unit.features)
+    for _, feature in ipairs(unit.features) do
+        put(out, text(w, feature))
+    end
+    put(out, #unit.imports)
+    for _, import in ipairs(unit.imports) do
+        put(out, text(w, import.name))
+        put(out, text(w, import.kind))
+        put(out, signature(w, import.signature))
+    end
+    put(out, #unit.methods)
+    for _, method in ipairs(unit.methods) do
+        put(out, typeOf(w, method.type))
+        put(out, text(w, method.member))
+        put(out, text(w, method.calls))
+    end
+    put(out, #unit.variables)
+    for _, variable in ipairs(unit.variables) do
+        put(out, typeOf(w, variable))
+    end
+
+    return table.concat(out)
+end
+
+local function typeBytes(w: Writer): string
+    local out: Out = {}
+    put(out, #w.types)
+    for _, old in ipairs(w.types) do
+        local row = w.unit.types.rows[old]
+        put(out, text(w, row.kind))
+        put(out, text(w, row.name))
+        put(out, row.lanes)
+        put(out, text(w, row.holds))
+        put(out, #row.of)
+        for _, each in ipairs(row.of) do
+            put(out, typeOf(w, each))
+        end
+        put(out, #row.fields)
+        for _, field in ipairs(row.fields) do
+            put(out, field.id)
+            put(out, text(w, field.name))
+            put(out, typeOf(w, field.type))
+            put(out, text(w, field.holds))
+        end
+    end
+
+    return table.concat(out)
+end
+
+local function stringBytes(w: Writer): string
+    local out: Out = {}
+    put(out, #w.strings)
+    for _, each in ipairs(w.strings) do
+        put(out, #each)
+    end
+
+    return table.concat(out) .. table.concat(w.strings)
+end
+
+--- The bytes of `unit`.
+--- @raises string when it names a value or a constant that can't be written
+export function encode(unit: units.Unit): string
+    local w = Writer(
+        unit = unit,
+        strings = {},
+        stringNumbers = {},
+        typeNumbers = {},
+        types = {},
+        signatures = {},
+        signatureNumbers = {}
+    )
+    -- What names comes ahead of what is named, so the tables are complete when written.
+    local manifest = manifestBytes(w)
+    local functions: {string} = {}
+    for index, g in ipairs(unit.functions) do
+        functions[index] = functionBytes(w, g)
+    end
+    local types = typeBytes(w)
+    local count: Out = {}
+    put(count, #w.signatures)
+    local signatures = table.concat(count) .. table.concat(w.signatures)
+    local kinds: {integer} = {wire.STRINGS, wire.TYPES, wire.SIGNATURES, wire.MANIFEST}
+    local sections = {stringBytes(w), types, signatures, manifest}
+    for _, bytes in ipairs(functions) do
+        kinds[#kinds + 1], sections[#sections + 1] = wire.FUNCTION, bytes
+    end
+    local out: Out = {wire.MAGIC}
+    put(out, wire.FORMAT)
+    put(out, #sections)
+    for index, bytes in ipairs(sections) do
+        put(out, kinds[index])
+        put(out, 0)
+        put(out, #bytes)
+        out[#out + 1] = wire.digest(bytes)
+    end
+
+    return table.concat(out) .. table.concat(sections)
+end

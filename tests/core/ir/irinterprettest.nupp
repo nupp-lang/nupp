@@ -1,0 +1,343 @@
+--[[
+The typed IR run as it is (nupp.core.ir.interpret): each case writes a function, holds it to
+the verifier and compares what it does with an answer written out here.
+]]
+local loader: any = require
+local test = require("assert")
+local typedir = require("tests.helpers.typedir")
+local ir: any = loader("nupp.core.ir.graph")
+local checker: any = loader("nupp.core.ir.verify")
+local interpret: any = loader("nupp.core.ir.interpret")
+local objects: any = loader("nupp.core.ir.objects")
+local tasks: any = loader("nupp.core.ir.task")
+local units: any = loader("nupp.core.ir.unit")
+
+local M = {}
+
+const NAME = typedir.NAME
+const NEXT = typedir.NEXT
+const world, plain, own, ref, passed = typedir.world, typedir.plain, typedir.own, typedir.ref, typedir.passed
+const signature, declare, value, effect = typedir.signature, typedir.declare, typedir.value, typedir.effect
+const number, text, raising = typedir.number, typedir.text, typedir.raising
+const declareNode, declareFibonacci = typedir.declareNode, typedir.declareFibonacci
+
+local function start(w: any, name: string, arguments: {any}): any
+    for _, g in ipairs(w.unit.functions) do
+        checker.verify(g, w.all)
+    end
+
+    return interpret.start(interpret.program(w.unit, w.host), name, arguments)
+end
+
+-- Runs a function and answers its status, what it gave, and its task.
+local function run(w: any, name: string, arguments: {any}): (string, {any}, any)
+    local task = start(w, name, arguments)
+    local status = interpret.run(task)
+
+    return status, task.gives, task
+end
+
+local function errorText(task: any): string
+    return tasks.describe(task.program, task.gives[1])
+end
+
+-- The operations that need another component: foreign memory, the frozen region, and
+-- Lua's tables and operators.
+function M.everyOperationIsKnown(): nil
+    test.eq(table.concat(interpret.missing(), " "), "const.frozen raw.load raw.store raw.address raw.offset")
+end
+
+function M.aLoopSwapsItsParameters(): nil
+    local w = world()
+    declareFibonacci(w)
+    local status, gives = run(w, "fibonacci", {90})
+    test.eq(status, "done")
+    test.eq(gives[1], 2880067194370816120)
+    local failed, _, task = run(w, "fibonacci", {100})
+    test.eq(failed, "failed")
+    test.eq(errorText(task), "tests.unit:0: integer overflow")
+end
+
+-- Gives nodes a drop that tells the host their names, and fails for one called "bad".
+local function declareDrop(w: any): {string}
+    local names: {string} = {}
+    w.host["tests.tell"] = function(_: any, arguments: {any}): {any}
+        names[#names + 1] = arguments[1]
+        if arguments[1] == "bad" then
+            error("no end for bad", 0)
+        end
+
+        return {}
+    end
+    local tell = signature({passed(w.string, ir.REF)}, {}, {fails = true})
+    local g = declare(w, "drop", {passed(w.node, ir.REF)}, {}, {fails = true})
+    local _, p = ir.block(g, {ref(w.node, -1)})
+    local name = value(g, "load", w.string, {p[1]}, ref(w.string, -1, true), {path = {NAME}})
+    effect(g, "call.library", 0, {name}, {name = "tests.tell", signature = tell}, {{to = 2, passes = {}}})
+    effect(g, "return", 0, {})
+    raising(g, w, {})
+    w.unit.methods[1] = {type = w.node, member = units.DROP, calls = "drop"}
+
+    return names
+end
+
+-- Calls `node` in `g` with a name and a next node, or none, and releases nothing on
+-- failure.
+local function makeNode(g: any, w: any, name: string, following: integer?, lost: integer): integer
+    local next: integer = 0
+    if following == nil then
+        next = value(g, "const.nil", w.maybe, {}, own(w.maybe))
+    else
+        next = value(g, "some", w.node, {following as integer}, own(w.maybe))
+    end
+    local makes = signature({passed(w.string, ir.OWN), passed(w.maybe, ir.OWN)}, {passed(w.node, ir.OWN)}, {
+        fails = true
+    })
+
+    return value(g, "call", 0, {text(g, w, name), next}, own(w.node), {name = "node", signature = makes}, {
+        {to = lost, passes = {}}
+    })
+end
+
+function M.theLastReleaseDropsAnObjectAndThenWhatItHolds(): nil
+    local w = world()
+    declareNode(w)
+    local names = declareDrop(w)
+    local g = declare(w, "chain", {}, {}, {fails = true, frees = true})
+    ir.block(g, {})
+    local third = makeNode(g, w, "third", nil, 2)
+    local second = makeNode(g, w, "second", third, 2)
+    local first = makeNode(g, w, "first", second, 2)
+    local again = value(g, "claim", w.node, {first}, own(w.node))
+    effect(g, "release", w.node, {first})
+    effect(g, "release", w.node, {again})
+    effect(g, "return", 0, {})
+    raising(g, w, {})
+    local status, _, task = run(w, "chain", {})
+    test.eq(status, "done")
+    test.eq(table.concat(names, " "), "first second third")
+    test.eq(task.program.heap.live, 0)
+end
+
+-- What a frame owns goes along the failure edge, and a drop that fails there adds to
+-- the error on its way.
+function M.aDropsErrorJoinsTheOneOnItsWay(): nil
+    local w = world()
+    declareNode(w)
+    declareDrop(w)
+    local g = declare(w, "fails", {passed(w.i64, ir.PLAIN)}, {passed(w.i64, ir.PLAIN)}, {fails = true})
+    local _, p = ir.block(g, {plain(w.i64)})
+    local bad = makeNode(g, w, "bad", nil, 3)
+    local quotient = value(g, "div.floor", w.i64, {number(g, w, 10), p[1]}, plain(w.i64), nil, {
+        {to = 2, passes = {bad}}
+    })
+    effect(g, "release", w.node, {bad})
+    effect(g, "return", 0, {quotient})
+    raising(g, w, {w.node})
+    raising(g, w, {})
+    local status, _, task = run(w, "fails", {0})
+    test.eq(status, "failed")
+    test.eq(errorText(task), "tests.unit:0: attempt to divide by zero\ntests.unit:0: no end for bad")
+    test.eq(task.program.heap.live, 0)
+    local done, gives, other = run(w, "fails", {-3})
+    test.eq(done, "done")
+    test.eq(gives[1], -4)
+    test.eq(other.lost[1], "tests.unit:0: no end for bad")
+    test.eq(other.program.heap.live, 0)
+end
+
+-- A place gives its value, takes another and releases the old one.
+function M.aPlaceIsReplacedAndTaken(): nil
+    local w = world()
+    declareNode(w)
+    local names = declareDrop(w)
+    local g = declare(w, "swap", {}, {passed(w.string, ir.OWN)}, {fails = true, frees = true})
+    ir.block(g, {})
+    local inner = makeNode(g, w, "inner", nil, 2)
+    local outer = makeNode(g, w, "outer", inner, 2)
+    effect(g, "replace", w.string, {outer, text(g, w, "renamed")}, {path = {NAME}})
+    local taken = value(g, "take", w.maybe, {outer}, own(w.maybe), {path = {NEXT}})
+    local none = value(g, "load", w.maybe, {outer}, ref(w.maybe, outer, true), {path = {NEXT}})
+    local empty = value(g, "is.some", w.node, {none}, plain(w.bool))
+    effect(g, "release", w.node, {outer})
+    effect(g, "branch", 0, {empty}, nil, {{to = 3, passes = {taken}}, {to = 4, passes = {taken}}})
+    raising(g, w, {})
+    for _, answer in ipairs({"still there", "empty"}) do
+        local _, q = ir.block(g, {own(w.maybe)})
+        effect(g, "release", w.maybe, {q[1]})
+        effect(g, "return", 0, {text(g, w, answer)})
+    end
+    local status, gives, task = run(w, "swap", {})
+    test.eq(status, "done")
+    test.eq(gives[1], "empty")
+    test.eq(table.concat(names, " "), "renamed inner")
+    test.eq(task.program.heap.live, 0)
+end
+
+-- A region runs every drop, the last object's first, before it frees any.
+function M.aRegionEndsAllItsObjects(): nil
+    local w = world()
+    local names = declareDrop(w)
+    local g = declare(w, "region", {}, {}, {fails = true})
+    ir.block(g, {})
+    local region = value(g, "region.open", 0, {}, own(w.region))
+    for _, name in ipairs({"one", "two"}) do
+        local none = value(g, "const.nil", w.maybe, {}, own(w.maybe))
+        local named = text(g, w, name)
+        local made = value(g, "new", w.node, {region}, ref(w.node, region), {owner = "region"}, {
+            {to = 2, passes = {region, none, named}}
+        })
+        effect(g, "init", w.string, {made, named}, {path = {NAME}})
+        effect(g, "init", w.maybe, {made, none}, {path = {NEXT}})
+        effect(g, "seal", w.node, {made})
+    end
+    effect(g, "region.close", 0, {region})
+    effect(g, "return", 0, {})
+    raising(g, w, {w.region, w.maybe, w.string})
+    local status, _, task = run(w, "region", {})
+    test.eq(status, "done")
+    test.eq(table.concat(names, " "), "two one")
+    test.eq(task.program.heap.live, 0)
+end
+
+-- counts down by calls of itself, and at 0 divides by what it is given.
+local function declareDescent(w: any): nil
+    local takes = {passed(w.i64, ir.PLAIN), passed(w.i64, ir.PLAIN)}
+    local g = declare(w, "descend", takes, {passed(w.i64, ir.PLAIN)}, {fails = true})
+    local _, p = ir.block(g, {plain(w.i64), plain(w.i64)})
+    local last = value(g, "compare", w.i64, {p[1], number(g, w, 0)}, plain(w.bool), {order = "eq"})
+    effect(g, "branch", 0, {last}, nil, {{to = 2, passes = {p[2]}}, {to = 3, passes = {p[1], p[2]}}})
+    local _, q = ir.block(g, {plain(w.i64)})
+    effect(g, "return", 0, {
+        value(g, "div.floor", w.i64, {number(g, w, 100), q[1]}, plain(w.i64), nil, {
+            {to = 4, passes = {}}
+        })
+    })
+    local _, r = ir.block(g, {plain(w.i64), plain(w.i64)})
+    local less = value(g, "sub.wrapping", w.i64, {r[1], number(g, w, 1)}, plain(w.i64))
+    effect(g, "return", 0, {
+        value(g, "call", 0, {less, r[2]}, plain(w.i64), {name = "descend", signature = g.signature}, {
+            {to = 4, passes = {}}
+        })
+    })
+    raising(g, w, {})
+end
+
+function M.anErrorLeavesEveryCall(): nil
+    local w = world()
+    declareDescent(w)
+    local status, gives, task = run(w, "descend", {5000, 7})
+    test.eq(status, "done")
+    test.eq(gives[1], 14)
+    status, _, task = run(w, "descend", {5000, 0})
+    test.eq(status, "failed")
+    test.eq(errorText(task), "tests.unit:0: attempt to divide by zero")
+    status, _, task = run(w, "descend", {interpret.FRAMES + 1, 1})
+    test.eq(status, "failed")
+    test.eq(errorText(task), "tests.unit:0: stack overflow")
+end
+
+-- A handler runs while the frames of the error are there, and its answer is the error.
+function M.aHandlerRunsBeforeAnythingUnwinds(): nil
+    local w = world()
+    declareDescent(w)
+    local depth: integer = 0
+    w.host["tests.depth"] = function(task: any, _: {any}): {any}
+        depth = #task.frames
+
+        return {}
+    end
+    local packs = {passed(w.pack, ir.OWN)}
+    local h = declare(w, "handler", packs, packs)
+    local _, p = ir.block(h, {own(w.pack)})
+    effect(h, "call.library", 0, {}, {name = "tests.depth", signature = signature({}, {})})
+    effect(h, "release", w.pack, {p[1]})
+    local answer = value(h, "any.of", w.string, {text(h, w, "handled")}, own(w.any), {owner = "unique"})
+    effect(h, "return", 0, {value(h, "pack.make", 0, {answer}, own(w.pack), {owner = "unique"})})
+
+    local functionType = ir.typeOf(w.all, "function")
+    local g = declare(w, "protected", {}, {passed(w.any, ir.OWN)}, {})
+    ir.block(g, {})
+    local values: {integer} = {}
+    for index, name in ipairs({"descend", "handler"}) do
+        local held = value(g, "const.function", 0, {}, ref(functionType, 0), {name = name})
+        local claimed = value(g, "claim", functionType, {held}, own(functionType))
+        values[index] = value(g, "any.of", functionType, {claimed}, own(w.any), {owner = "unique"})
+    end
+    local arguments: {integer} = {}
+    for index, constant in ipairs({3, 0}) do
+        arguments[index] = value(g, "any.of", w.i64, {number(g, w, constant)}, own(w.any), {owner = "unique"})
+    end
+    local pack = value(g, "pack.make", 0, arguments, own(w.pack), {owner = "unique"})
+    local takes = signature({passed(w.pack, ir.OWN)}, {passed(w.pack, ir.OWN)}, {fails = true})
+    takes.parameters = {passed(w.any, ir.REF), passed(w.pack, ir.OWN)}
+    local given = value(g, "call.handled", 0, {values[1], values[2], pack}, own(w.pack), {signature = takes}, {
+        {to = 2, passes = {values[1], values[2]}}
+    })
+    effect(g, "release", w.pack, {given})
+    effect(g, "release", w.any, {values[1]})
+    effect(g, "release", w.any, {values[2]})
+    effect(g, "return", 0, {value(g, "const.nil", w.any, {}, own(w.any))})
+    local _, q = ir.block(g, {own(w.error), own(w.any), own(w.any)})
+    effect(g, "release", w.any, {q[2]})
+    effect(g, "release", w.any, {q[3]})
+    effect(g, "return", 0, {value(g, "error.value", 0, {q[1]}, own(w.any))})
+    local status, gives, task = run(w, "protected", {})
+    test.eq(status, "done")
+    test.eq(gives[1].value, "handled")
+    -- `protected`, four calls of `descend` and the handler.
+    test.eq(depth, 6)
+    test.eq(task.program.heap.live, 0)
+end
+
+-- A task gives values and goes on with the answer, or is dropped where it waits.
+function M.aTaskWaitsAndGoesOnOrIsDropped(): nil
+    local w = world()
+    declareNode(w)
+    local names = declareDrop(w)
+    local g = declare(w, "waits", {passed(w.pack, ir.OWN)}, {passed(w.pack, ir.OWN)}, {
+        fails = true,
+        suspends = true,
+        frees = true
+    })
+    local _, p = ir.block(g, {own(w.pack)})
+    local node = makeNode(g, w, "kept", nil, 2)
+    g.targets[#g.targets] = 4
+    g.passedStarts[#g.targets], g.passedCounts[#g.targets] = #g.operands + 1, 1
+    g.operands[#g.operands + 1] = p[1]
+    local answer = value(g, "yield", 0, {p[1]}, own(w.pack), {point = 1}, {
+        {to = 2, passes = {node}},
+        {to = 3, passes = {node}}
+    })
+    effect(g, "release", w.node, {node})
+    effect(g, "return", 0, {answer})
+    raising(g, w, {w.node})
+    local _, dropped = ir.block(g, {own(w.node)})
+    effect(g, "release", w.node, {dropped[1]})
+    effect(g, "dropped", 0, {})
+    raising(g, w, {w.pack})
+    for _, each in ipairs(w.unit.functions) do
+        checker.verify(each, w.all)
+    end
+    for _, drops in ipairs({false, true}) do
+        local program = interpret.program(w.unit, w.host)
+        local sent = tasks.packOf(program, {objects.NIL})
+        local task = interpret.start(program, "waits", {sent})
+        test.eq(interpret.run(task), "yielded")
+        test(objects.same(task.gives[1], sent), "the resumer has what was yielded")
+        objects.release(program.heap, sent)
+        if drops then
+            test.eq(interpret.drop(task), "dropped")
+        else
+            local back = tasks.packOf(program, {tasks.textOf(program, "back")})
+            test.eq(interpret.resume(task, {back}), "done")
+            test.eq(task.gives[1].fields[0].value, "back")
+            objects.release(program.heap, back)
+            interpret.run(task)
+        end
+        test.eq(program.heap.live, 0)
+    end
+    test.eq(table.concat(names, " "), "kept kept")
+end
+
+return M

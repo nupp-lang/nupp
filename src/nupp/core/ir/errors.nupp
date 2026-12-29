@@ -1,0 +1,28 @@
+--- The errors the language itself raises, by the name an operation's `code` immediate
+--- has (`nupp.core.ir.operations`).
+
+export const OVERFLOW = "overflow"
+
+export const ZERO_DIVISOR = "zero divisor"
+export const OUT_OF_BOUNDS = "out of bounds"
+export const NIL_VALUE = "nil value"
+export const WRONG_TYPE = "wrong type"
+export const NO_INTEGER = "no integer"
+export const STACK_OVERFLOW = "stack overflow"
+export const CANCELLED = "cancelled"
+export const NOT_CALLABLE = "not callable"
+
+--- What each says.
+export const TEXTS: {
+    [string]: string
+} = {
+    ["overflow"] = "integer overflow",
+    ["zero divisor"] = "attempt to divide by zero",
+    ["out of bounds"] = "index out of bounds",
+    ["nil value"] = "value is nil",
+    ["wrong type"] = "value has another type",
+    ["no integer"] = "number has no integer representation",
+    ["stack overflow"] = "stack overflow",
+    ["cancelled"] = "task was cancelled",
+    ["not callable"] = "attempt to call a value that isn't a function"
+}
