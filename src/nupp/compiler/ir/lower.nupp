@@ -29,6 +29,7 @@ const {type Kinds, type Known, type Source} = require("nupp.compiler.ir.facts")
 const ownedblocks = require("nupp.compiler.ir.ownedblocks")
 const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
 const graphs = require("nupp.core.ir.graph")
+const library = require("nupp.compiler.ir.library")
 const {type Defined, type Edge, type Graph, type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
 
 const PLAIN = graphs.PLAIN
@@ -1112,15 +1113,44 @@ local function numeric(p: Place, form: any, args: {integer}, first: integer): in
     return refuse(p, "has no operation for " .. form.name)
 end
 
--- An operator on dynamic values.
+-- Whether `value` can be an object that has metamethods.
+local function canHaveMethods(p: Place, value: integer): boolean
+    local rows = p.of.k.all.rows
+    local row = rows[typeOf(p, value)]
+    if row.kind == "optional" then
+        row = rows[row.of[1]]
+    end
+
+    return row.kind == "any" or row.kind == "table" or row.kind == "pack"
+end
+
+-- The signature of a call that reads `parameters`, where `fails` and `frees` say what
+-- it does by itself and `runs` that it can run code of the program, which can do
+-- anything.
+local function reading(
+    parameters: {Passed},
+    results: {Passed},
+    fails: boolean,
+    frees: boolean,
+    runs: boolean
+): Signature
+    return {parameters = parameters, results = results, fails = fails or runs, suspends = runs, frees = frees or runs}
+end
+
+-- An operator on dynamic values. Two values are compared by a metamethod only where
+-- both are objects.
 local function dynamic(p: Place, name: string, code: string, args: {integer}): integer
     local any = p.of.k.any
     local operands: {integer}, parameters: {Passed} = {}, {}
+    local objects: integer = 0
     for index, value in ipairs(args) do
         operands[index], parameters[index] = borrow(p, value, any), passed(p, any, REF)
+        objects += canHaveMethods(p, value) and 1 or 0
     end
+    local runs = objects > (code == "eq" and 1 or 0)
+    local signature = reading(parameters, {passed(p, any, OWN)}, code ~= "eq", false, runs)
 
-    return call(p, name, {}, operands, unknown(p, parameters, {passed(p, any, OWN)}), nil, code)[1]
+    return call(p, name, {}, operands, signature, nil, code)[1]
 end
 
 -- Whether `value` is nil, for a comparison with one.
@@ -1140,27 +1170,93 @@ local function isNil(p: Place, value: integer): integer
     return one(p, "not.bool", 0, {some}, {}, defined(p, k.bool, PLAIN))
 end
 
-local function library(p: Place, args: {integer}, dst: integer): integer?
+-- Calls `name` of the library with the borrows `operands`, whose types are `kinds`.
+local function libraryCall(
+    p: Place,
+    name: string,
+    suffix: string,
+    operands: {integer},
+    kinds: {integer},
+    gives: integer,
+    objects: boolean
+): integer
+    local row = library.rowOf(name)
+    local parameters: {Passed} = {}
+    for index, kind in ipairs(kinds) do
+        parameters[index] = passed(p, kind, REF)
+    end
+    local runs = row.runs == "always" or row.runs == "objects" and objects
+    local signature = reading(parameters, {passed(p, gives, OWN)}, row.fails, row.frees, runs)
+
+    return call(p, "call.library", {}, operands, signature, name .. suffix)[1]
+end
+
+-- `error(value, level)`: the block ends there, for wherever its errors go.
+local function raising(p: Place, args: {integer}): nil
+    local k = p.of.k
+    local value, level = own(p, args[2], k.any), borrow(p, args[3], k.i64)
+    local raised = one(p, "error.of", 0, {value, level}, {value}, defined(p, k.error, OWN))
+    operate(p, "jump", 0, {}, {raised}, {}, nil, {
+        fails = function(s: Open): Edge
+            local edge = (waysAt(p).fails as function(Open): Edge)(s)
+            table.insert(edge.passes, 1, raised)
+
+            return edge
+        end,
+        drops = nil
+    })
+    p.stopped = true
+end
+
+-- A string of strings and numbers.
+local function concatenated(p: Place, args: {integer}): integer
+    local k = p.of.k
+    local parts: {integer} = {}
+    for index, value in ipairs(args) do
+        if typeOf(p, value) == k.string then
+            parts[index] = held(p, value)
+        else
+            parts[index] = libraryCall(p, "TOSTRING", "", {borrow(p, value, k.any)}, {k.any}, k.string, false)
+        end
+    end
+
+    return one(p, "string.concat", 0, parts, {}, defined(p, k.string, OWN), {owner = "shared"}, onlyFails(p))
+end
+
+local function isText(p: Place, value: integer): boolean
+    local k, number = p.of.k, typeOf(p, value)
+
+    return number == k.string or number == k.i64 or number == k.f64
+end
+
+local function libraryOperation(p: Place, args: {integer}, dst: integer): integer?
     local k = p.of.k
     local id, method, forward = corelibrary.split(args[1])
     local row = facts.library(id)
     if row == nil then
         return refuse(p, ("calls the library's %d, which has no name"):format(id))
+    elseif row.name == "ERROR" and #args == 3 then
+        raising(p, args)
+
+        return nil
+    elseif row.name == "CONCAT2" and #args == 3 and isText(p, args[2]) and isText(p, args[3]) then
+        return concatenated(p, {args[2], args[3]})
     elseif DYNAMIC_CALLS[row.name] ~= nil and #args == 3 then
         return dynamic(p, "dynamic.binary", DYNAMIC_CALLS[row.name] as string, {args[2], args[3]})
     elseif DYNAMIC_UNARY[row.name] ~= nil and #args == 2 then
         return dynamic(p, "dynamic.unary", DYNAMIC_UNARY[row.name] as string, {args[2]})
     end
-    local operands: {integer}, parameters: {Passed} = {}, {}
+    local operands: {integer}, kinds: {integer} = {}, {}
+    local objects = false
     for index = 2, #args do
         local want = typeOf(p, args[index]) == k.pack and k.pack or k.any
-        operands[index - 1] = borrow(p, args[index], want)
-        parameters[index - 1] = passed(p, want, REF)
+        operands[index - 1], kinds[index - 1] = borrow(p, args[index], want), want
+        objects = objects or canHaveMethods(p, args[index])
     end
-    local gives = p.of.its.packs[dst] and k.pack or k.any
-    local name = row.name .. (method and ":method" or "") .. (forward and ":forward" or "")
+    local gives = p.of.its.packs[dst] and k.pack or graphs.typeOf(k.all, library.rowOf(row.name).gives)
+    local suffix = (method and ":method" or "") .. (forward and ":forward" or "")
 
-    return call(p, "call.library", {}, operands, unknown(p, parameters, {passed(p, gives, OWN)}), name)[1]
+    return libraryCall(p, row.name, suffix, operands, kinds, gives, objects)
 end
 
 local function closure(p: Place, args: {integer}): integer
@@ -1412,28 +1508,12 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
             local name = sourceOf(p).constants[args[1] + 1].value
             local text = one(p, "const.string", 0, {}, {}, defined(p, k.string, REF, 0), {constant = name})
 
-            return call(
-                p,
-                "call.library",
-                {},
-                {text},
-                unknown(p, {passed(p, k.string, REF)}, {
-                    passed(p, k.any, OWN)
-                }),
-                "REQUIRE"
-            )[1]
+            return libraryCall(p, "REQUIRE", "", {text}, {k.string}, k.any, false)
         end
         case "MathFloor" -> do
-            return call(
-                p,
-                "call.library",
-                {},
-                {borrow(p, args[1], k.any)},
-                unknown(p, {passed(p, k.any, REF)}, {
-                    passed(p, k.any, OWN)
-                }),
-                "MATH_FLOOR"
-            )[1]
+            local objects = canHaveMethods(p, args[1])
+
+            return libraryCall(p, "MATH_FLOOR", "", {borrow(p, args[1], k.any)}, {k.any}, k.any, objects)
         end
         case "Destroy" -> do
             destroy(p, args)
@@ -1450,7 +1530,7 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
                 return nil
             end
 
-            return library(p, args, dst)
+            return libraryOperation(p, args, dst)
         end
         else -> nil
     end
@@ -1499,7 +1579,7 @@ end
 
 -- Works out where each block last reads each value, and which of the function's
 -- parameters it or a later one reads.
-local function reading(sc: Scope): nil
+local function lastReads(sc: Scope): nil
     local g = sc.its.source.graph
     local live: {{[integer]: boolean}} = {}
     for id, block in ipairs(g.blocks) do
@@ -1560,7 +1640,7 @@ local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contract
         blocks = {},
         made = {}
     )
-    reading(sc)
+    lastReads(sc)
     ownedblocks.reserve(w, function(): nil
         local parameters: {Defined} = {}
         for index, each in ipairs(its.signature.parameters) do

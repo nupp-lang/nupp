@@ -51,8 +51,7 @@ export function of(compiled: any): Program
             }
         end
     end
-    local entry = compiled.header.entry as string
-    local unit = units.new(entry)
+    local unit = units.new("")
     local functions = lower.lower(unit.types, sources, normalized.contracts)
     for index, source in ipairs(sources) do
         unit.functions[index] = functions[source.id] as Graph
@@ -61,8 +60,8 @@ export function of(compiled: any): Program
     for index, module in ipairs(compiled.header.modules as {any}) do
         local calls = (functions[module.chunk] as Graph).name
         modules[index] = {name = module.name, calls = calls}
-        if module.name == entry then
-            unit.entry = calls
+        if module.chunk == compiled.header.entry then
+            unit.module, unit.entry = module.name, calls
         end
     end
 
