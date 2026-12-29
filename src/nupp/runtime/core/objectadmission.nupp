@@ -1106,8 +1106,11 @@ end
 -- Where the claims of function `owner` of artifact `d` are, or 0 when it has none.
 local function planOf(d: voidptr, owner: uint64): uint64
     local claims = catalog.descriptorClaims(d, owner)
+    if claims == 0ULL then
+        return 0ULL
+    end
 
-    return claims == 0ULL and 0ULL or claims + WORD
+    return claims + WORD
 end
 
 -- Whether the instruction at `at`, number `pc`, does with the claims being followed

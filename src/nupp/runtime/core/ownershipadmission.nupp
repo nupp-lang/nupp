@@ -502,7 +502,11 @@ local function given(f: voidptr, effect: uint64): uint64
         return BORROWED | OUTSIDE | CELL
     end
     if effect & FROM_CLOSURE ~= 0ULL then
-        return (kind == words.LOAN and LOANED or BORROWED) | OUTSIDE
+        if kind == words.LOAN then
+            return LOANED | OUTSIDE
+        end
+
+        return BORROWED | OUTSIDE
     end
     local from = (effect >> FROM_SHIFT) & BYTE_MASK
     local state, root = stateOf(f, from), rootOf(f, from)
