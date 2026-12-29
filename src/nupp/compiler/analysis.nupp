@@ -339,6 +339,18 @@ local function callArgs(call)
     return args.exprs or {}
 end
 
+-- The argument of `call` that is its callee's parameter `index`, or nil where the call
+-- writes none. A method's receiver is its first parameter. So is the object that a
+-- constructor fills, which is new and is no argument.
+local function argumentAt(call: any, index: integer): any
+    local method = call.kind == "methodCall"
+    if index == 1 and method then
+        return call.obj
+    end
+
+    return callArgs(call)[(method or call.constructorEntry) and index - 1 or index]
+end
+
 -- A constructor call resolves through the overload entry selected by the checker, not
 -- through the record name's definition. Keep that distinction behind the same lookup
 -- used for ordinary calls so every effect consumer sees the chosen body.
@@ -629,7 +641,7 @@ local function inferFunction(info, byDefinition)
         return token and rooted[find(token.definition)] or nil
     end
 
-    local function substitute(into, path, callee, args)
+    local function substitute(into, path, callee, call)
         if path:sub(1, 1) == "$" then
             into[path] = true
             return
@@ -645,15 +657,18 @@ local function inferFunction(info, byDefinition)
         if not index then
             into["$capture"] = true
             return
+        elseif index == 1 and call.constructorEntry then
+            return
         end
-        local actual = rootsOf(args[index])
+        local argument = argumentAt(call, index)
+        local actual = rootsOf(argument)
         if actual then
             for name in pairs(actual) do
                 into[name .. rest] = true
             end
             return
         end
-        local token = directName(args[index])
+        local token = directName(argument)
         if not token or not localDefinitions[token.definition] then
             into["$capture"] = true
         end
@@ -689,7 +704,6 @@ local function inferFunction(info, byDefinition)
             end
         end
         local known = knownCall(call, byDefinition)
-        local args = callArgs(call)
         if not known and call.construction and not call.constructorEntry then
             -- A construction with no declared constructor builds the value from its
             -- arguments and runs nothing else: an allocation, and the arguments are
@@ -709,7 +723,7 @@ local function inferFunction(info, byDefinition)
             end
             for _, list in ipairs(LISTS) do
                 for path in pairs(effects[list] or {}) do
-                    substitute(out[list], path, known, args)
+                    substitute(out[list], path, known, call)
                 end
             end
             joinCallee(known, call.callBoundsProven and "p" or "c")
@@ -725,7 +739,7 @@ local function inferFunction(info, byDefinition)
             out.yields = true
             out.rawYields = true
         elseif PURE_BUILTINS[call.resolvedGlobal or ""] then
-            for root in pairs(rootsOf(args[1]) or noRoots) do
+            for root in pairs(rootsOf(callArgs(call)[1]) or noRoots) do
                 out.reads[root .. "[*]"] = true
             end
         elseif name == "error" or name == "assert" then
@@ -755,13 +769,13 @@ local function inferFunction(info, byDefinition)
         if not known or known.summary.top then
             return noRoots
         end
-        local args, roots = callArgs(expr), {}
+        local roots = {}
         for value in pairs(known.summary.returns or {}) do
             local resultIndex, root = value:match("^(%d+)=([%a_][%w_]*)$")
             if resultIndex and root then
                 for j, name in ipairs(known.paramNames or {}) do
                     if name == root then
-                        local actual = rootsOf(args[j])
+                        local actual = rootsOf(argumentAt(expr, j))
                         if actual then
                             local slot = tonumber(resultIndex)
                             local found = roots[slot]
@@ -1016,7 +1030,6 @@ local function aliasClasses(body, byDefinition)
             return {}
         end
         local known = knownCall(expr, byDefinition)
-        local args = callArgs(expr)
         local aliases = {}
         if known and not known.summary.top then
             local prefix = tostring(resultIndex or 1) .. "="
@@ -1025,7 +1038,7 @@ local function aliasClasses(body, byDefinition)
                     local root = value:sub(#prefix + 1):match("^([%a_][%w_]*)")
                     for j, name in ipairs(known.paramNames or {}) do
                         if name == root then
-                            local actual = directName(args[j])
+                            local actual = directName(argumentAt(expr, j))
                             if actual then
                                 aliases[#aliases + 1] = actual
                             end
@@ -1037,7 +1050,7 @@ local function aliasClasses(body, byDefinition)
             -- An opaque call may hand any direct argument back. Treating all of them as
             -- aliases loses opportunities but prevents a later mutation through its
             -- result from evading the proof.
-            for _, arg in ipairs(args) do
+            for _, arg in ipairs(callArgs(expr)) do
                 local actual = directName(arg)
                 if actual then
                     aliases[#aliases + 1] = actual
@@ -1352,7 +1365,6 @@ function questions.body(body: any, byDefinition: any): any
                     stable, reason, related = false, "a call in the loop may mutate or expose the array", value
                     return
                 end
-                local args = callArgs(value)
                 for path in pairs(summary.shapes) do
                     if path:sub(1, 1) == "$" then
                         stable, reason, related = false, "a call may change a captured table's shape", value
@@ -1366,7 +1378,7 @@ function questions.body(body: any, byDefinition: any): any
                             break
                         end
                     end
-                    local actual = index and directName(args[index]) or nil
+                    local actual = index and directName(argumentAt(value, index)) or nil
                     if not actual then
                         stable, reason, related = false, "a call may change an unresolved argument's shape", value
                         return

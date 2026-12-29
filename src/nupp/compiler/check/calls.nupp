@@ -1714,6 +1714,13 @@ export function install(c: state.Checker): Ops
                 if entry then
                     node.constructorIndex = entry.index
                     node.constructorEntry = entry
+                    local origin = (calleeT.origin or calleeT) as T.Nominal
+                    if origin.moduleName and origin.moduleName ~= c.result.moduleName then
+                        node.exactConstructor = {
+                            module = origin.moduleName,
+                            member = require("nupp.compiler.constructors").factKey(origin.name, entry.index or 1)
+                        }
+                    end
                 end
                 if entry and calleeT.typeParams and node.argumentPack then
                     local map = node.genericBindings or {}
