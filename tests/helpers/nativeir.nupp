@@ -1,0 +1,215 @@
+--[[
+Runs what Nupp's backend makes of the portable typed IR (nupp.core.lowering.own.typed) for
+the tests of it. A function is verified, lowered and run by the machine IR's interpreter,
+both as lowered and after registers were given out, and both backends encode it.
+]]
+
+const allocate = require("nupp.compiler.backend.allocate")
+const allocationcheck = require("nupp.compiler.backend.allocationcheck")
+const backends = require("nupp.compiler.backend.list")
+const graph = require("nupp.core.ir.graph")
+const lowering = require("nupp.core.lowering.own.typed")
+const shapes = require("nupp.core.lowering.own.typed.shapes")
+const state = require("nupp.core.lowering.own.typed.state")
+const machine = require("nupp.compiler.backend.ir")
+const oracle = require("nupp.compiler.backend.oracle")
+const verifier = require("nupp.core.ir.verify")
+const {type Defined, type Graph, type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
+
+local test = require("assert")
+
+export const FUEL = 100000
+export const CONTEXT = 64
+export const LAYOUT: state.Layout = {results = 512}
+export const MEMORY = 1024
+
+--- An error is a number here: what `FAILURE` was given with this added.
+export const MADE = 1 << 40
+
+export const LEAST: integer = 1 << 63
+export const MOST: integer = ~LEAST
+
+export type Kinds = {
+    all: Types,
+    of: {[string]: integer}
+}
+
+export function world(): Kinds
+    local all = graph.types()
+    local of: {[string]: integer} = {}
+    for _, kind in ipairs({
+        "i8",
+        "i16",
+        "i32",
+        "i64",
+        "u8",
+        "u16",
+        "u32",
+        "u64",
+        "f32",
+        "f64",
+        "bool",
+        "ptr",
+        "string",
+        "error"
+    }) do
+        of[kind] = graph.typeOf(all, kind)
+    end
+
+    return {all = all, of = of}
+end
+
+--- The number of the type `kind`.
+export function number(k: Kinds, kind: string): integer
+    return k.of[kind] as integer
+end
+
+export function plain(type_: integer): Defined
+    return {type = type_, mode = graph.PLAIN, origin = 0, loaned = false}
+end
+
+export function own(type_: integer): Defined
+    return {type = type_, mode = graph.OWN, origin = 0, loaned = false}
+end
+
+export function passed(type_: integer): Passed
+    return {type = type_, mode = graph.PLAIN, from = 0}
+end
+
+export function signature(parameters: {integer}, results: {integer}, fails: boolean): Signature
+    local takes: {Passed}, gives: {Passed} = {}, {}
+    for index, type_ in ipairs(parameters) do
+        takes[index] = passed(type_)
+    end
+    for index, type_ in ipairs(results) do
+        gives[index] = passed(type_)
+    end
+
+    return {parameters = takes, results = gives, fails = fails, suspends = false, frees = false}
+end
+
+--- What a run gave: the results, or the reason of the check that failed, or the error a
+--- call gave.
+export type Answer = {
+    values: {integer},
+    failed: integer?
+}
+
+--- What answers the calls a function makes, by the function's name: it is given what
+--- follows the context and answers the results and an error, or 0.
+export type Callee = function(arguments: {integer}, memory: oracle.Memory): (integer, integer)
+
+--- `size` bytes of 0, with the stack after them.
+export function zeros(size: integer): oracle.Memory
+    local bytes: {integer} = {}
+    for at = 1, size do
+        bytes[at] = 0
+    end
+
+    return oracle.Memory(bytes = bytes, stackBase = size)
+end
+
+--- Runs `f` on `arguments`.
+export function answer(
+    f: machine.Function,
+    g: Graph,
+    arguments: {integer},
+    callees: {[string]: Callee},
+    memory: oracle.Memory,
+    types: Types
+): Answer
+    local bytes = memory.bytes
+    local given: {integer} = {CONTEXT}
+    for index, value in ipairs(arguments) do
+        given[index + 1] = value
+    end
+    local hooks = oracle.Hooks(call = function(
+        import: integer,
+        _: integer,
+        args: {integer}
+    ): (integer, integer, integer)
+        assert(args[1] == CONTEXT, "a call without the context")
+        local name = f.importNames[import]
+        if name == state.FAILURE then
+            return oracle.OK, MADE + args[2], 0
+        end
+        local callee = assert(callees[name], name)
+        local first, second = callee({table.unpack(args, 2)}, memory)
+
+        return oracle.OK, first, second
+    end)
+    local made = oracle.run(f, given, memory, hooks, FUEL)
+    test.eq(made.status, oracle.OK, g.name)
+    local count: integer = 0
+    for _, result in ipairs(g.signature.results) do
+        count += #shapes.partsOf(types, result.type)
+    end
+    if g.signature.fails then
+        local failure = count > 0 and made.word2 or made.word
+        if failure ~= 0 then
+            return {values = {}, failed = failure}
+        end
+    end
+    local values: {integer} = {}
+    for index = 1, count + (g.signature.fails and 1 or 0) do
+        if index == 1 then
+            values[1] = made.word
+        elseif index == count + (g.signature.fails and 1 or 0) then
+            values[index] = made.word2
+        else
+            local value: integer = 0
+            for at = 8, 1, -1 do
+                value = value << 8 | bytes[CONTEXT + LAYOUT.results + (index - 2) * 8 + at]
+            end
+            values[index] = value
+        end
+    end
+    values[count + 1] = nil
+
+    return {values = values, failed = nil}
+end
+
+--- `g` lowered and allocated, after both backends encoded it.
+export function lowered(k: Kinds, g: Graph): {machine.Function}
+    verifier.verify(g, k.all)
+    local forms: {machine.Function} = {lowering.lower(g, k.all, LAYOUT, 1)}
+    for _, backend in ipairs(backends.backends) do
+        local f = lowering.lower(g, k.all, LAYOUT, 1)
+        local target = backend.allocate.target({})
+        local allocation = allocate.run(f, target)
+        allocationcheck.run(f, target, allocation)
+        backend.encode.run(f, allocation, {})
+        forms[#forms + 1] = f
+    end
+
+    return forms
+end
+
+--- What every form of `g` answers, which is to be the same.
+export function run(
+    k: Kinds,
+    forms: {machine.Function},
+    g: Graph,
+    arguments: {integer},
+    callees: {[string]: Callee}?
+): Answer
+    local first: Answer? = nil
+    for _, f in ipairs(forms) do
+        local each = answer(f, g, arguments, callees or {}, zeros(MEMORY), k.all)
+        if first ~= nil then
+            test.eq(each.failed, first.failed, g.name)
+            test.eq(table.concat(each.values, " "), table.concat(first.values, " "), g.name)
+        else
+            first = each
+        end
+    end
+
+    return first as Answer
+end
+
+--- The reason of the check that failed.
+export function reason(made: Answer): integer?
+    local failed = made.failed
+
+    return failed ~= nil and failed - MADE & 15 or nil
+end

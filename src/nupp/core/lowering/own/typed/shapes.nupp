@@ -1,0 +1,224 @@
+--[[
+How values of the typed IR lie in memory (nupp.core.lowering.own.typed).
+
+An object starts with the runtime's header (nupp.runtime.vm.heap's `Header`), whose bytes 4
+to 7 count its claims. A record's fields follow in the order of their declaration, each at
+its own width and alignment. A list's elements are elsewhere: its header has their address
+and how many there are, and the room for them follows it.
+
+A reference is the object's address, 0 for nil. A struct lies where it is held, without a
+header. An optional of anything but a reference has a byte ahead of it that says whether
+there is one, and is all 0s where there is none. So what is nil holds no reference, and
+whoever claims or releases one looks at the references alone. An `any` is the runtime's
+tagged word.
+
+The runtime frees an object without knowing its type: it finds what the object holds in a
+table that `tableOf` describes.
+]]
+
+const ir = require("nupp.compiler.backend.ir")
+const state = require("nupp.core.lowering.own.typed.state")
+const {type Lowering} = require("nupp.core.lowering.own.typed.state")
+const {type Holding, type Types} = require("nupp.core.ir.graph")
+
+export const HEADER = 32
+
+--- Where in a header the claims are, and in a list's the elements' address and count.
+export const CLAIMS = 4
+
+export const ELEMENTS = 16
+export const COUNT = 24
+
+--- Where after its header a list has how many elements there is room for.
+export const ROOM = 32
+
+--- A part of a value: its machine kind, where it is from the value's start, its bits in
+--- memory, and whether those are read with a sign.
+export type Part = {
+    kind: integer,
+    offset: integer,
+    width: integer,
+    signed: boolean
+}
+
+--- What an object is to let go of: the offset of each reference it has a claim on, of
+--- each weak one, and of each `any`, from the object's start, or from an element's in a
+--- list, whose elements are `stride` bytes apart. `stride` is 0 for a record.
+export type Table = {
+    size: integer,
+    stride: integer,
+    references: {integer},
+    weak: {integer},
+    dynamic: {integer}
+}
+
+--- A reference or an `any` among the parts of a value: its place there.
+export type Claimed = {
+    part: integer,
+    dynamic: boolean
+}
+
+-- What `flatten` tells of a type as it goes over its parts.
+local type Walk = {
+    types: Types,
+    parts: {Part},
+    claimed: {Claimed},
+    weak: {integer},
+
+    -- The next free byte, and the greatest alignment so far.
+    offset: integer,
+    align: integer
+}
+
+local function scalar(kind: string): boolean
+    return state.WIDTHS[kind] ~= nil
+end
+
+-- Whether an optional of a `kind` says ahead of it whether it is one.
+local function marked(kind: string): boolean
+    return scalar(kind) or kind == "struct" or kind == "optional" or kind == "any"
+end
+
+local function align(offset: integer, to: integer): integer
+    return (offset + to - 1) // to * to
+end
+
+local function put(w: Walk, kind: integer, width: integer, signed: boolean): nil
+    local bytes = width // state.BYTE_BITS
+    w.offset, w.align = align(w.offset, bytes), math.max(w.align, bytes)
+    w.parts[#w.parts + 1] = {kind = kind, offset = w.offset, width = width, signed = signed}
+    w.offset += bytes
+end
+
+local alignmentOf: function(Types, integer): integer
+
+-- Adds the parts of type `number`, held as `holds` says.
+local function flatten(w: Walk, number: integer, holds: Holding): nil
+    local row = w.types.rows[number]
+    local kind = row.kind
+    if scalar(kind) then
+        local machine = kind == "f64" and ir.F64 or kind == "f32" and ir.F32 or kind == "bool" and ir.I8 or ir.I64
+        put(w, machine, state.widthOf(kind), state.SIGNED[kind] == true)
+    elseif kind == "struct" then
+        local whole = alignmentOf(w.types, number)
+        w.offset, w.align = align(w.offset, whole), math.max(w.align, whole)
+        for _, field in ipairs(row.fields) do
+            flatten(w, field.type, holds == "own" and field.holds or holds)
+        end
+        w.offset = align(w.offset, whole)
+    elseif kind == "optional" and marked(w.types.rows[row.of[1]].kind) then
+        put(w, ir.I8, state.BYTE_BITS, false)
+        flatten(w, row.of[1], holds)
+    elseif kind == "optional" then
+        flatten(w, row.of[1], holds)
+    elseif kind == "vector" or kind == "mask" then
+        state.unsupported("a value of type " .. kind)
+    elseif kind ~= "nil" then
+        put(w, state.POINTER, state.WORD_BITS, false)
+        if holds == "own" then
+            w.claimed[#w.claimed + 1] = {part = #w.parts, dynamic = kind == "any"}
+        elseif holds == "weak" then
+            w.weak[#w.weak + 1] = #w.parts
+        end
+    end
+end
+
+local function walk(types: Types, number: integer, holds: Holding, from: integer): Walk
+    local w: Walk = {types = types, parts = {}, claimed = {}, weak = {}, offset = from, align = 1}
+    flatten(w, number, holds)
+
+    return w
+end
+
+alignmentOf = function(types: Types, number: integer): integer
+    local most: integer = 1
+    for _, field in ipairs(types.rows[number].fields) do
+        most = math.max(most, walk(types, field.type, "plain", 0).align)
+    end
+
+    return most
+end
+
+--- The parts of type `number` in memory, from its start.
+export function partsOf(types: Types, number: integer): {Part}
+    return walk(types, number, "plain", 0).parts
+end
+
+--- The references and `any`s that a value of type `number` has claims on, held as
+--- `holds` says.
+export function claimedBy(types: Types, number: integer, holds: Holding): {Claimed}
+    return walk(types, number, holds, 0).claimed
+end
+
+--- Whether a value of type `number` has a weak reference in it.
+export function hasWeak(types: Types, number: integer): boolean
+    return #walk(types, number, "own", 0).weak > 0
+end
+
+--- How far apart the elements of a list of type `number` are.
+export function strideOf(types: Types, number: integer): integer
+    local w = walk(types, number, "plain", 0)
+
+    return align(w.offset, w.align)
+end
+
+--- Where field `id` of the record or struct `number` starts, from the first byte of the
+--- object or the struct, its type and how the field holds it.
+--- @raises string when it has no such field
+export function fieldOf(types: Types, number: integer, id: integer): (integer, integer, Holding)
+    local row = types.rows[number]
+    local offset: integer = row.kind == "record" and HEADER or 0
+    for _, field in ipairs(row.fields) do
+        local w = walk(types, field.type, field.holds, offset)
+        if field.id == id then
+            return align(offset, w.align), field.type, field.holds
+        end
+        offset = w.offset
+    end
+    error(("typed IR: %s has no field %d"):format(row.name, id), 0)
+end
+
+--- Which parts of a value of the struct `number` are its field `id`: the first, and how
+--- many, its type and how the field holds it.
+--- @raises string when it has no such field
+export function partsOfField(l: Lowering, number: integer, id: integer): (integer, integer, integer, Holding)
+    local first: integer = 1
+    for _, field in ipairs(l.types.rows[number].fields) do
+        local count = #state.partsOf(l, field.type)
+        if field.id == id then
+            return first, count, field.type, field.holds
+        end
+        first += count
+    end
+    error(("typed IR: %s has no field %d"):format(l.types.rows[number].name, id), 0)
+end
+
+--- What the runtime is to know of an object of type `number`, a record or a list.
+export function tableOf(types: Types, number: integer): Table
+    local row = types.rows[number]
+    local made: Table = {size = HEADER, stride = 0, references = {}, weak = {}, dynamic = {}}
+
+    local function note(w: Walk): nil
+        for _, each in ipairs(w.claimed) do
+            local into = each.dynamic and made.dynamic or made.references
+            into[#into + 1] = w.parts[each.part].offset
+        end
+        for _, part in ipairs(w.weak) do
+            made.weak[#made.weak + 1] = w.parts[part].offset
+        end
+    end
+
+    if row.kind == "list" then
+        made.size, made.stride = ROOM + state.WORD_BITS // state.BYTE_BITS, strideOf(types, row.of[1])
+        note(walk(types, row.of[1], row.holds, 0))
+        return made
+    end
+    for _, field in ipairs(row.fields) do
+        local w = walk(types, field.type, field.holds, made.size)
+        note(w)
+        made.size = w.offset
+    end
+    made.size = align(made.size, state.WORD_BITS // state.BYTE_BITS)
+
+    return made
+end

@@ -18,6 +18,7 @@ hands each what the one before it gave, whether that is a result, an error, or
 
 const calls = require("nupp.core.lowering.own.typed.calls")
 const ir = require("nupp.compiler.backend.ir")
+const objects = require("nupp.core.lowering.own.typed.objects")
 const points = require("nupp.core.ir.points")
 const state = require("nupp.core.lowering.own.typed.state")
 const {type Lowering} = require("nupp.core.lowering.own.typed.state")
@@ -136,6 +137,7 @@ end
 --- Adds the blocks that what was lowered goes to seldom. They read its values, so they
 --- are added before another way into the same block gives those another name.
 export function addSeldom(l: Lowering): nil
+    objects.addDetours(l)
     addLosses(l)
     addSaves(l)
     calls.addStubs(l)

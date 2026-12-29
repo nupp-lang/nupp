@@ -34,6 +34,7 @@ const calls = require("nupp.core.lowering.own.typed.calls")
 const continuations = require("nupp.core.lowering.own.typed.continuations")
 const ir = require("nupp.compiler.backend.ir")
 const numbers = require("nupp.core.lowering.own.typed.numbers")
+const objects = require("nupp.core.lowering.own.typed.objects")
 const operations = require("nupp.core.ir.operations")
 const points = require("nupp.core.ir.points")
 const state = require("nupp.core.lowering.own.typed.state")
@@ -186,6 +187,9 @@ local function operation(l: Lowering, at: integer): nil
         return
     elseif not numbers.numeric(l, at, name, kind)
         and not numbers.converting(l, at, name, kind)
+        and not objects.placing(l, at, name)
+        and not objects.owning(l, at, name)
+        and not objects.holding(l, at, name)
         and not terminator(l, at, name)
     then
         state.unsupported(name)
@@ -193,8 +197,9 @@ local function operation(l: Lowering, at: integer): nil
 end
 
 -- Which blocks are reached from the operations `from` on, each to the end of its block.
--- A check whose failure only raises goes to none. Nothing is dropped but what waits, so
--- only the code that goes on from there reaches the blocks for a drop.
+-- A check whose failure only raises goes to none, unlike what the runtime made the
+-- error of. Nothing is dropped but what waits, so only the code that goes on from there
+-- reaches the blocks for a drop.
 local function reached(l: Lowering, from: {integer}): {boolean}
     local g = l.g
     local seen: {boolean} = {}
@@ -216,7 +221,8 @@ local function reached(l: Lowering, from: {integer}): {boolean}
     local function follow(first: integer): nil
         local at = first
         while true do
-            local ends = operations.OPERATIONS[g.kinds[at]].effects:find("terminator", 1, true) ~= nil
+            local effects = operations.OPERATIONS[g.kinds[at]].effects
+            local ends = effects:find("terminator", 1, true) ~= nil
             local signature = state.immediatesOf(l, at).signature
             if ends then
                 reach(at, g.edgeCounts[at])
@@ -225,7 +231,7 @@ local function reached(l: Lowering, from: {integer}): {boolean}
                 reach(at, 1)
             elseif signature == nil
                 and g.edgeCounts[at] > 0
-                and not state.onlyRaises(l, g.targets[g.edgeStarts[at]])
+                and (effects:find("allocates", 1, true) ~= nil or not state.onlyRaises(l, g.targets[g.edgeStarts[at]]))
             then
                 reach(at, 1)
             end
@@ -290,6 +296,7 @@ local function starting(g: Graph, types: Types, layout: Layout, id: integer, nam
         imports = {},
         stubs = {},
         saves = {},
+        detours = {},
         losses = {},
         raises = false,
         cold = {},

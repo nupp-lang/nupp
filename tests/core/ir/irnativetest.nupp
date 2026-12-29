@@ -13,193 +13,29 @@ const state = require("nupp.core.lowering.own.typed.state")
 const machine = require("nupp.compiler.backend.ir")
 const oracle = require("nupp.compiler.backend.oracle")
 const verifier = require("nupp.core.ir.verify")
+const {type Defined, type Edge, type Graph, type Immediates, type Signature} = require("nupp.core.ir.graph")
 const {
-    type Defined,
-    type Edge,
-    type Graph,
-    type Immediates,
-    type Passed,
-    type Signature,
-    type Types
-} = require("nupp.core.ir.graph")
+    CONTEXT,
+    FUEL,
+    LAYOUT,
+    LEAST,
+    lowered,
+    MADE,
+    MOST,
+    number,
+    own,
+    plain,
+    reason,
+    run,
+    signature,
+    world,
+    type Kinds,
+    type Answer
+} = require("tests.helpers.nativeir")
 
 local test = require("assert")
 
 local M = {}
-
-const FUEL = 100000
-const CONTEXT = 64
-const LAYOUT: state.Layout = {results = 512}
-const MEMORY = 1024
-
--- An error is a number here: what `FAILURE` was given with this added.
-const MADE = 1 << 40
-
-const LEAST: integer = 1 << 63
-const MOST: integer = ~LEAST
-
-local type Kinds = {
-    all: Types,
-    of: {[string]: integer}
-}
-
-local function world(): Kinds
-    local all = graph.types()
-    local of: {[string]: integer} = {}
-    for _, kind in ipairs({
-        "i8",
-        "i16",
-        "i32",
-        "i64",
-        "u8",
-        "u16",
-        "u32",
-        "u64",
-        "f32",
-        "f64",
-        "bool",
-        "ptr",
-        "string",
-        "error"
-    }) do
-        of[kind] = graph.typeOf(all, kind)
-    end
-
-    return {all = all, of = of}
-end
-
--- The number of the type `kind`.
-local function number(k: Kinds, kind: string): integer
-    return k.of[kind] as integer
-end
-
-local function plain(type_: integer): Defined
-    return {type = type_, mode = graph.PLAIN, origin = 0, loaned = false}
-end
-
-local function own(type_: integer): Defined
-    return {type = type_, mode = graph.OWN, origin = 0, loaned = false}
-end
-
-local function passed(type_: integer): Passed
-    return {type = type_, mode = graph.PLAIN, from = 0}
-end
-
-local function signature(parameters: {integer}, results: {integer}, fails: boolean): Signature
-    local takes: {Passed}, gives: {Passed} = {}, {}
-    for index, type_ in ipairs(parameters) do
-        takes[index] = passed(type_)
-    end
-    for index, type_ in ipairs(results) do
-        gives[index] = passed(type_)
-    end
-
-    return {parameters = takes, results = gives, fails = fails, suspends = false, frees = false}
-end
-
--- What a run gave: the results, or the reason of the check that failed, or the error a
--- call gave.
-local type Answer = {
-    values: {integer},
-    failed: integer?
-}
-
--- What answers the calls a function makes, by the function's name: it is given what
--- follows the context and answers the results and an error, or 0.
-local type Callee = function(arguments: {integer}, memory: oracle.Memory): (integer, integer)
-
--- Runs `f` on `arguments`.
-local function answer(f: machine.Function, g: Graph, arguments: {integer}, callees: {[string]: Callee}): Answer
-    local bytes: {integer} = {}
-    for at = 1, MEMORY do
-        bytes[at] = 0
-    end
-    local memory = oracle.Memory(bytes = bytes, stackBase = MEMORY)
-    local given: {integer} = {CONTEXT}
-    for index, value in ipairs(arguments) do
-        given[index + 1] = value
-    end
-    local hooks = oracle.Hooks(call = function(
-        import: integer,
-        _: integer,
-        args: {integer}
-    ): (integer, integer, integer)
-        assert(args[1] == CONTEXT, "a call without the context")
-        local name = f.importNames[import]
-        if name == state.FAILURE then
-            return oracle.OK, MADE + args[2], 0
-        end
-        local callee = assert(callees[name], name)
-        local first, second = callee({table.unpack(args, 2)}, memory)
-
-        return oracle.OK, first, second
-    end)
-    local made = oracle.run(f, given, memory, hooks, FUEL)
-    test.eq(made.status, oracle.OK, g.name)
-    local count = #g.signature.results
-    if g.signature.fails then
-        local failure = count > 0 and made.word2 or made.word
-        if failure ~= 0 then
-            return {values = {}, failed = failure}
-        end
-    end
-    local values: {integer} = {}
-    for index = 1, count + (g.signature.fails and 1 or 0) do
-        if index == 1 then
-            values[1] = made.word
-        elseif index == count + (g.signature.fails and 1 or 0) then
-            values[index] = made.word2
-        else
-            local value: integer = 0
-            for at = 8, 1, -1 do
-                value = value << 8 | bytes[CONTEXT + LAYOUT.results + (index - 2) * 8 + at]
-            end
-            values[index] = value
-        end
-    end
-    values[count + 1] = nil
-
-    return {values = values, failed = nil}
-end
-
--- `g` lowered and allocated, after both backends encoded it.
-local function lowered(k: Kinds, g: Graph): {machine.Function}
-    verifier.verify(g, k.all)
-    local forms: {machine.Function} = {lowering.lower(g, k.all, LAYOUT, 1)}
-    for _, backend in ipairs(backends.backends) do
-        local f = lowering.lower(g, k.all, LAYOUT, 1)
-        local target = backend.allocate.target({})
-        local allocation = allocate.run(f, target)
-        allocationcheck.run(f, target, allocation)
-        backend.encode.run(f, allocation, {})
-        forms[#forms + 1] = f
-    end
-
-    return forms
-end
-
--- What every form of `g` answers, which is to be the same.
-local function run(forms: {machine.Function}, g: Graph, arguments: {integer}, callees: {[string]: Callee}?): Answer
-    local first: Answer? = nil
-    for _, f in ipairs(forms) do
-        local each = answer(f, g, arguments, callees or {})
-        if first ~= nil then
-            test.eq(each.failed, first.failed, g.name)
-            test.eq(table.concat(each.values, " "), table.concat(first.values, " "), g.name)
-        else
-            first = each
-        end
-    end
-
-    return first as Answer
-end
-
--- The reason of the check that failed.
-local function reason(made: Answer): integer?
-    local failed = made.failed
-
-    return failed ~= nil and failed - MADE & 15 or nil
-end
 
 -- A function of one operation on parameters of types `takes`, or on constants where
 -- `constants` has one, that gives a `gives`.
@@ -351,8 +187,8 @@ local function pairs_(
             for _, a in ipairs(samples(kind)) do
                 local wanted, why = expected(a, b, kind)
                 local label = ("%s.%s %d %d"):format(name, kind, a, b)
-                holds(run(forms, g, {a, b}), wanted, why, label)
-                holds(run(fixed, constant, {a, b}), wanted, why, label .. ", a constant")
+                holds(run(k, forms, g, {a, b}), wanted, why, label)
+                holds(run(k, fixed, constant, {a, b}), wanted, why, label .. ", a constant")
             end
         end
     end
@@ -478,13 +314,13 @@ function M.bitsAreCounted(): nil
                 ["count.trailing"] = trailing,
                 ["not"] = low(~a, kind)
             }) do
-                local answered = run(made[name] as {machine.Function}, graphs[name] as Graph, {a})
+                local answered = run(k, made[name] as {machine.Function}, graphs[name] as Graph, {a})
                 test.eq(answered.values[1], wanted, ("%s.%s %d"):format(name, kind, a))
             end
             local negated = graphs["neg.checked"]
             if negated ~= nil then
                 holds(
-                    run(made["neg.checked"] as {machine.Function}, negated as Graph, {
+                    run(k, made["neg.checked"] as {machine.Function}, negated as Graph, {
                         a
                     }),
                     exact("sub", 0, a, kind),
@@ -511,7 +347,7 @@ function M.comparisonsKnowTheSign(): nil
                         or order == "lt" and less
                         or order == "le" and (less or a == b)
                     local label = ("%s.%s %d %d"):format(order, kind, a, b)
-                    test.eq(run(forms, g, {a, b}).values[1], wanted and 1 or 0, label)
+                    test.eq(run(k, forms, g, {a, b}).values[1], wanted and 1 or 0, label)
                 end
             end
         end
@@ -560,7 +396,7 @@ function M.aFloatIsAnIntegerOrFails(): nil
             if value == value and value >= first and value < beyond and math.floor(value) == value then
                 wanted = value >= 2.0 ^ 63 and LEAST + ((value - 2.0 ^ 63) as integer) or value as integer
             end
-            holds(run(forms, g, {bits(value)}), wanted, "integer", ("to.int.%s %g"):format(kind, value))
+            holds(run(k, forms, g, {bits(value)}), wanted, "integer", ("to.int.%s %g"):format(kind, value))
         end
     end
     for name, answers in pairs({
@@ -571,7 +407,7 @@ function M.aFloatIsAnIntegerOrFails(): nil
         local g = single(k, name, number(k, "f64"), {number(k, "f64")}, number(k, "f64"), false)
         local forms = lowered(k, g)
         for value, wanted in pairs(answers) do
-            test.eq(run(forms, g, {bits(value)}).values[1], bits(wanted), ("%s %g"):format(name, value))
+            test.eq(run(k, forms, g, {bits(value)}).values[1], bits(wanted), ("%s %g"):format(name, value))
         end
     end
 end
@@ -600,8 +436,8 @@ function M.anIntegerIsNarrowedOrFails(): nil
         }) do
             local label = ("narrow.%s %d"):format(kind, value)
             local fits = low(value, kind) == value and (kind ~= "u64" or value >= 0)
-            holds(run(forms, checked, {value}), fits and value or nil, "integer", label)
-            test.eq(run(others, wrapping, {value}).values[1], low(value, kind), label)
+            holds(run(k, forms, checked, {value}), fits and value or nil, "integer", label)
+            test.eq(run(k, others, wrapping, {value}).values[1], low(value, kind), label)
         end
     end
 end
@@ -612,8 +448,8 @@ function M.aWordBecomesSignedOrFails(): nil
     local wrapping = single(k, "signed.wrapping", 0, {number(k, "u64")}, number(k, "i64"), false)
     local forms, others = lowered(k, checked), lowered(k, wrapping)
     for _, value in ipairs({0, 1, MOST, LEAST, -1}) do
-        holds(run(forms, checked, {value}), value >= 0 and value or nil, "integer", "signed.checked")
-        test.eq(run(others, wrapping, {value}).values[1], value)
+        holds(run(k, forms, checked, {value}), value >= 0 and value or nil, "integer", "signed.checked")
+        test.eq(run(k, others, wrapping, {value}).values[1], value)
     end
 end
 
@@ -646,9 +482,9 @@ function M.aLoopKeepsItsValuesInRegisters(): nil
     local k = world()
     local g = fibonacci(k)
     local forms = lowered(k, g)
-    test.eq(run(forms, g, {10}).values[1], 55)
-    test.eq(run(forms, g, {0}).values[1], 0)
-    test.eq(reason(run(forms, g, {200})), state.REASONS.overflow)
+    test.eq(run(k, forms, g, {10}).values[1], 55)
+    test.eq(run(k, forms, g, {0}).values[1], 0)
+    test.eq(reason(run(k, forms, g, {200})), state.REASONS.overflow)
     -- Nothing but the call that makes the error touches memory.
     for _, f in ipairs(forms) do
         local calls: integer = 0
@@ -698,10 +534,10 @@ function M.aCallGivesItsResultsAndItsError(): nil
         return arguments[1], arguments[2] == 3 and 99 or 0
     end
 
-    local answered = run(forms, g, {5, 7}, {["tests.three"] = three_})
+    local answered = run(k, forms, g, {5, 7}, {["tests.three"] = three_})
     test.eq(answered.values[1], 77)
     test.eq(answered.values[2], 500)
-    test.eq(run(forms, g, {3, 7}, {["tests.three"] = three_}).failed, 99)
+    test.eq(run(k, forms, g, {3, 7}, {["tests.three"] = three_}).failed, 99)
 end
 
 function M.aSwitchTakesItsCase(): nil
@@ -721,9 +557,9 @@ function M.aSwitchTakesItsCase(): nil
         graph.emit(g, "return", 0, {sum[1]}, {})
     end
     local forms = lowered(k, g)
-    test.eq(run(forms, g, {4}).values[1], 104)
-    test.eq(run(forms, g, {-2}).values[1], 198)
-    test.eq(run(forms, g, {5}).values[1], 305)
+    test.eq(run(k, forms, g, {4}).values[1], 104)
+    test.eq(run(k, forms, g, {-2}).values[1], 198)
+    test.eq(run(k, forms, g, {5}).values[1], 305)
 end
 
 -- What `read` does the next time it is called: gives a first part and a status, or

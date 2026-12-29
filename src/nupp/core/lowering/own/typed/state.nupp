@@ -17,7 +17,7 @@ export type Layout = {
 export const FAILURE = "nupp.runtime.core.failure.made"
 
 --- Why a check failed, which is the low bits of what `FAILURE` is given.
-export const REASONS: {[string]: integer} = {overflow = 1, zero = 2, index = 3, integer = 4}
+export const REASONS: {[string]: integer} = {overflow = 1, zero = 2, index = 3, integer = 4, nothing = 5}
 
 export const REASON_BITS = 4
 
@@ -62,6 +62,27 @@ export type Save = {
     status: integer
 }
 
+--- A value whose claims an operation took: its type and its machine values.
+export type Owed = {
+    type: integer,
+    parts: {integer}
+}
+
+--- A block that calls the runtime function `name` for what is seldom left to it, and
+--- comes back. `at` is the operation whose failure edge an error of the call takes, or
+--- 0 for one that has none. The operation took the claims of `owed`, so they are
+--- released on the way to that edge. `name` is empty where the block does only that,
+--- and `reason` is then why the operation failed.
+export type Detour = {
+    label: integer,
+    back: integer,
+    name: string,
+    takes: {integer},
+    at: integer,
+    owed: Owed?,
+    reason: string
+}
+
 --- The state of one lowering.
 export type Lowering = {
     g: Graph,
@@ -90,6 +111,7 @@ export type Lowering = {
     imports: {[string]: integer},
     stubs: {Stub},
     saves: {Save},
+    detours: {Detour},
 
     -- In the code that goes on from suspension points, the calls that may not have
     -- succeeded.
@@ -148,17 +170,17 @@ export function addParts(l: Lowering, number: integer, into: {integer}): nil
         for _, field in ipairs(row.fields) do
             addParts(l, field.type, into)
         end
-    elseif kind == "vector" or kind == "mask" or kind == "any" or kind == "pack" or kind == "nil" then
+    elseif kind == "vector" or kind == "mask" then
         unsupported("a value of type " .. kind)
     elseif kind == "optional" then
         -- A reference that is nil is 0. Anything else says ahead of it whether it is
         -- one.
         local inner = l.types.rows[row.of[1]].kind
-        if WIDTHS[inner] ~= nil or inner == "struct" or inner == "optional" then
+        if WIDTHS[inner] ~= nil or inner == "struct" or inner == "optional" or inner == "any" then
             into[#into + 1] = ir.I8
         end
         addParts(l, row.of[1], into)
-    else
+    elseif kind ~= "nil" then
         into[#into + 1] = POINTER
     end
 end
@@ -362,18 +384,30 @@ export function onlyRaises(l: Lowering, block: integer): boolean
     return nameOf(l, at) == "raise" and operandId(l, at, 1) == g.defined[g.parameterStarts[block]]
 end
 
---- Leaves for operation `at`'s failure edge where `test` isn't 0, and goes on in the
---- next block. The operation's proof was looked at before.
-export function failing(l: Lowering, at: integer, test: integer, reason: string): nil
+-- What an edge to where operation `at` fails for `reason` names, and passes.
+local function failure(l: Lowering, at: integer, reason: string): (integer, {integer})
     local edge = l.g.edgeStarts[at]
     if onlyRaises(l, l.g.targets[edge]) then
         l.raises = true
-        leave(l, test, raising(l), {word(l, placed(l, at, reason))})
-    else
-        local label = named(l)
-        l.stubs[#l.stubs + 1] = {label = label, edge = edge, placed = placed(l, at, reason)}
-        leave(l, test, label, {})
+        return raising(l), {word(l, placed(l, at, reason))}
     end
+    local label = named(l)
+    l.stubs[#l.stubs + 1] = {label = label, edge = edge, placed = placed(l, at, reason)}
+
+    return label, {}
+end
+
+--- Leaves for operation `at`'s failure edge where `test` isn't 0, and goes on in the
+--- next block. The operation's proof was looked at before.
+export function failing(l: Lowering, at: integer, test: integer, reason: string): nil
+    local label, passes = failure(l, at, reason)
+    leave(l, test, label, passes)
+end
+
+--- Ends the block by going to operation `at`'s failure edge.
+export function fail(l: Lowering, at: integer, reason: string): nil
+    local label, passes = failure(l, at, reason)
+    go(l, label, passes)
 end
 
 --- Whether operation `at` has a proof that it can't fail.
