@@ -4,11 +4,10 @@ category: Planning
 
 # Rewrite the compiler core
 
-Nupp replaces its compiler core: the bytecode, the handlers that define what
-each operation means, the lowering to that bytecode, the partial evaluator and
-the tiers that run it. The syntax, checker, types, project model, tooling,
-graph stage, owned backend and standard library stay, and move to the new
-semantics through one edition flip.
+Nupp extends the existing compiler with verified ownership, typed bytecode
+and shared handlers for the interpreter, optional JIT and ahead-of-time
+builds. The checker, project model, tooling, graph stage, owned backend
+and library move to the new semantics through the edition migration.
 
 ## Requirements
 
@@ -27,7 +26,13 @@ semantics through one edition flip.
   conformance and fixpoint, never on a performance number, as
   [Correct first](#correct-first) says.
 - Reach the targets in [Gates](#gates) after that, by proving lifetimes and
-  eliding the collector wherever a proof exists.
+  eliminating unnecessary storage and reference traffic.
+- Run without GC in every target, including the compiler, language server,
+  interpreter, optional JIT, ahead-of-time builds and dynamically loaded
+  code. Infer ownership without lifetime annotations. See the
+  [decision](../../design/planning/rewrite-core/placement-and-collector.md)
+  and [evidence](../../design/planning/ownership-evidence.md).
+  The existing runtime remains a migration baseline until cutover.
 - Rebuild after a body edit in about the time it takes to start, by
   invalidating per declaration and building dev binaries from stencils.
 - Keep the stage-zero rules in [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler):
@@ -41,6 +46,12 @@ semantics through one edition flip.
 
 ## Design
 
+The ownership contract governs all new work. Checked tasks record the
+implementation at the time they landed.
+Changing storage policy does not restart the checker, editor, existing
+typed lowering, stencil JIT or optimizing tier. Extend their contracts,
+then remove the collecting execution path after bootstrap and parity.
+
 ### Contracts
 
 Five design records hold the decisions the phases build. Each is approved
@@ -52,7 +63,7 @@ replaces.
 | [Language core](../../design/planning/rewrite-core/language-core.md) | Numbers and untyped constants, 0-based indexing, `T?`, UTF-8 strings and `bytes`, nominal records and structs, structural interfaces, the method protocol, collections, errors, closures, module state, effects, refinements, comptime |
 | [Typed bytecode](../../design/planning/rewrite-core/typed-bytecode.md) | Instruction encoding, typed opcodes, frame layouts, generics, placement opcodes, debug tables, versioning, verification, the image format |
 | [Handlers and staging](../../design/planning/rewrite-core/handlers-and-staging.md) | Handlers as the one semantics, static and dynamic values, `assume`, builder functions, the interpreter, specialized opcodes, stencils, the optimizing tier, deoptimization, profile-guided ahead-of-time builds |
-| [Placement and collector](../../design/planning/rewrite-core/placement-and-collector.md) | Placement classes, `@nogc`, regions, the pointer-direction rule, the shared barrier, untraced storage, the frozen start-up region, incremental collection on a time budget, unobservable collection |
+| [Storage and reclamation](../../design/planning/rewrite-core/placement-and-collector.md) | Inferred owners, regions, result storage, explicit destruction, independent sharing, cycle safety, history and worker transfer |
 | [Incremental compiler](../../design/planning/rewrite-core/incremental-compiler.md) | Queries per declaration, early cutoff, flat interned data, arenas, parallel checking, per-function code units and image patching |
 
 ### Gates
@@ -72,7 +83,7 @@ scripts that report each gate.
 | Throughput | Are We Fast Yet, at steady state | Geometric mean at or below 1.0 of the managed-runtime reference | `core-throughput-measured` |
 | Native throughput | Idiomatic Benchmarks Game programs | Geometric mean at or below 1.2 of the native reference | `core-throughput-measured` |
 | Tail latency | The 60 Hz game fixture and a libuv server under load | p99 and p999 at or below 1.1 of the native reference | `core-latency-measured` |
-| Collector fallbacks | The fallback report | Zero fallbacks on the hot paths of the idiomatic fixtures, without annotations | `collector-budgets-measured` |
+| Ownership cost | The placement report and executed operations | Zero avoidable shared allocations on hot paths without annotations | `collector-budgets-measured` |
 
 The tasks in the last column belong to
 [performance tuning](../performance/performance-tuning.md#tasks), which no
@@ -93,7 +104,7 @@ The order is correctness, then speed:
    gates show how far each step moved and what is left.
 
 New language and runtime features wait for the conformance suite to pass on the
-new interpreter, so that each is written once, for the new core. `@nogc` and
+new interpreter, so that each is written once, for the new core. Ownership inference and
 `Region<T>` do not wait beyond their own specs.
 
 ### Phases
@@ -108,10 +119,10 @@ core has replaced by then.
 | 1 | New edition in the current compiler, seed release, repository-wide flip | The repository is on the new edition |
 | 2 | Conformance suite in Nupp, Lua tests retired or ported, runner ported, suite budgets | The suite is in Nupp, and no Lua test of retired semantics remains |
 | 3 | Typed bytecode, handlers, generated interpreter, placement in bytecode, comptime on the interpreter, incremental queries | The conformance suite passes on the interpreter |
-| 3b | Placement for every allocation, the fallback report, `@nogc`, snapshot cards, `Region<T>`, a Tecs frame with rewind, programs with no collector | A Tecs frame rewinds under `@nogc` |
+| 3b | Ownership summaries, verified placement and drops, snapshot cards and regions | A Tecs frame rewinds without annotations |
 | 4 | Clang-built stencils on both architectures, dev builds from stencils, the compiler built by the new core | The compiler builds itself on the new core, and fixpoint passes |
 | 5 | Optimizing tier from staged handlers, partial escape analysis, profile-guided ahead-of-time builds, the arm64 owned backend | The conformance suite passes on tier 2 and in release builds |
-| 6 | Shared barrier, untraced storage, frozen region, time-sliced collection, safepoint elision | The conformance suite passes on the new collector under its stress modes |
+| 6 | Nontracing owners, frozen data, release queues and worker transfer | All tiers pass conformance, retention checks and fixpoint with no collector linked |
 
 Phases 0 to 2 have member specs now. Each later phase starts with a task
 that writes its member spec, so the spec reflects what the earlier phases
@@ -128,7 +139,7 @@ is still needed.
 | 3 | The all-known evaluator and the comptime evaluator built on it, once comptime runs on the new interpreter |
 | 4 | The untyped bytecode and the `gueststep` handlers, once the compiler builds itself on the new core, and the per-module query graph, interface images and record-tree syntax, once every check runs through declaration queries |
 | 5 | The core-form route (`pe/evaluate.nupp`'s per-construct rules, `pe/policy.nupp`) and generated C, once the conformance suite and fixpoint pass on the optimizing tier without them |
-| 6 | Collector paths for tables, metatables and `__gc` finalizers |
+| 6 | Tracing, remembered sets, collector barriers, finalizers and experimental runtime graph discovery after bootstrap and parity checks |
 
 ### Line budget
 
@@ -148,7 +159,7 @@ the waits its own spec names are met.
 | --- | --- | --- |
 | 1 | rewrite-core and its member specs: performance-gates, editions-and-migration, edition-two-types, test-suite-reset, then core-interpreter, incremental-core, nogc, snapshot-cards, regions, stencil-tier, optimizing-tier, owned-backend-arm64 and collector-and-barrier as their phases write them | Every later task runs on the new core. |
 | 2 | nupp-text-patterns (except specialization), snapshot-policies (except dirty tracking and delta capture), nupp-language-contract's library and diagnostic tasks, associated-types-adoption, nupp-workspaces, nupp-api-on-main, os-filesystem, compression, copy-reduction, debugger's first release | They do not depend on the route being replaced. |
-| 3 | vectorization, x64-register-allocation, nupp-text-patterns specialization, parallel-game-storage worker-lane jobs, simd-and-wasm-packs, math-everyday-geometry, task-queues-and-progress, workers-and-channels, error-handling, effect-bounds, imports, write-tracking | They wait to be re-pointed at the optimizing tier and the new collector, or are language features, which wait for core-interpreter. |
+| 3 | vectorization, x64-register-allocation, nupp-text-patterns specialization, parallel-game-storage worker-lane jobs, simd-and-wasm-packs, math-everyday-geometry, task-queues-and-progress, workers-and-channels, error-handling, effect-bounds, imports, write-tracking | They wait to be re-pointed at the optimizing tier and the ownership runtime, or are language features, which wait for core-interpreter. |
 
 device-track and performance-tuning have no stage. Take device-track whenever
 someone is free for it, and a tuning step whenever a tier it measures has
@@ -165,9 +176,10 @@ These are the waits between specs beyond each member spec's own:
   its game phase on snapshot-policies.
 - snapshot-policies' `snapshot-dirty-tracking` and `snapshot-delta-capture`
   wait on snapshot-cards, which marks what each store changes.
-- collector-and-barrier starts on snapshot-cards, and deletes the old collector
-  paths only once regions lands, because `bytes.allocator` still uses a
-  finalizer until then.
+- The ownership runtime (`collector-and-barrier`) builds on snapshot-cards
+  and the verified plans in `nogc`. Final removal waits on regions, the
+  optimizing tier and the arm64 backend. The filenames keep existing
+  links and dependencies stable.
 - debugger's first release waits on no other spec. debugger-copies waits on
   snapshot-policies, debugger-history on snapshot-cards and snapshot-policies,
   debugger-live on stencil-tier, and debugger-optimized on optimizing-tier.
@@ -199,6 +211,7 @@ graph TD
   snapshot_cards --> regions
   snapshot_cards --> snapshot_policies["snapshot-policies deltas"]
   snapshot_policies --> regions
+  nogc --> collector_and_barrier
   regions --> collector_and_barrier
   optimizing_tier --> stage_three["stage 3 specs"]
 ```
@@ -242,7 +255,7 @@ include the ones this table gives it.
 | --- | --- | --- |
 | `value-layouts` | Not needed | Typed values carry no tags and tables retire, so numeric subtypes, packed array switches and their equality have no layout left to verify. Equality and identity are conformance cases. |
 | `image-identity` | optimizing-tier `opt-native-section` | Code identity, source positions, plugin loading and the pinned format's decoder are checked where the loader reads the native code section. |
-| `memory-stress` | collector-and-barrier | Retention under collect-at-every-allocation is the new collector's to prove. |
+| `memory-stress` | collector-and-barrier | Test retention across repeated edits, cancellation and release. |
 | `byte-types` | collector-and-barrier | Bytes are untraced storage, and shared backing is the shared immutable heap. |
 | `nominal-metadata` | Not needed | Interface images are deleted in phase 4, and declaration queries carry nominal identity instead. |
 | `schema-roots` | Not needed | Prototypes, weak modes and metamethod roots go with metatables, whose collector paths phase 6 deletes. |
@@ -250,7 +263,7 @@ include the ones this table gives it.
 | `records-structs`, `records-structs-layout`, `records-structs-writes` | Not needed | The language core replaces the struct-reference design, its record and struct sections have conformance cases, and the lowering takes layouts from types. |
 | `hot-reload` | optimizing-tier `opt-hot-reload` | Inlined bodies are tier 2's to invalidate. |
 | `benchmark-suite` | Not needed | performance-gates pins the references, the workloads and the reports. |
-| `generational-gc`, `allocation-fast-path`, `gc-tuning` | collector-and-barrier | The sticky-mark collector and its size classes replace the collector these measured. |
+| `generational-gc`, `allocation-fast-path`, `gc-tuning` | collector-and-barrier | Retire generational tuning. Measure allocation and destruction instead. |
 | `frame-layouts` | optimizing-tier `opt-safepoint-maps` | Frame and region storage is rooted through frame layout tables in the interpreter and through safepoint maps in tier 2. |
 | `backend-quality` | performance-tuning `opt-backend-quality` | Tier 2's graphs are what the owned backends are compared with `clang -O2` on. |
 | `graph-optimizations` | performance-tuning `opt-graph-optimizations` | Frame write-back, typed calls and grouped exits are tier 2's. |
@@ -316,13 +329,13 @@ graph TD
   subgraph phase_core_collector_plan["core-collector-plan Write the collector and barrier spec"]
     core_collector_plan["core-collector-plan Write the collector and barrier spec"]
   end
-  subgraph phase_core_regions_gate["core-regions-gate Keep a game frame off the collected heap"]
-    core_nogc_landed["core-nogc-landed Land the fallback report and @nogc"]
+  subgraph phase_core_regions_gate["core-regions-gate Run a game frame with inferred ownership"]
+    core_nogc_landed["core-nogc-landed Land inferred ownership and the placement report"]
     core_snapshot_cards_landed["core-snapshot-cards-landed Land snapshot cards"]
     core_regions_landed["core-regions-landed Land regions"]
   end
-  subgraph phase_core_latency_gate["core-latency-gate Land the collector and check the finished core"]
-    core_collector_landed["core-collector-landed Land the collector and barrier"]
+  subgraph phase_core_latency_gate["core-latency-gate Remove the collector and check the finished core"]
+    core_collector_landed["core-collector-landed Land the ownership runtime and remove the collector"]
     core_scheduler_scaling["core-scheduler-scaling Keep the server's cost flat in parked tasks"]
     core_structure_pass["core-structure-pass Check the new core's size and structure"]
   end
@@ -448,20 +461,20 @@ graph TD
   - Writes spec: `specs/todo/runtime/collector-and-barrier.md`
   - The spec has `## Requirements`, `## Design` and `## Tasks`, and builds the shared barrier, untraced storage, the frozen start-up region, time-sliced collection and safepoint elision the placement contract fixes.
   - Its tasks include what `snapshot-dirty-tracking` and `snapshot-delta-capture` need from the barrier.
-- [ ] `core-regions-gate` Keep a game frame off the collected heap (**PHASE**)
-  - [ ] `core-nogc-landed` Land the fallback report and `@nogc`
+- [ ] `core-regions-gate` Run a game frame with inferred ownership (**PHASE**)
+  - [ ] `core-nogc-landed` Land inferred ownership and the placement report
     - Depends on spec: `nogc`
-    - The fallback report covers every kind of allocation, and `@nogc` refuses a function that can reach a fallback.
+    - Every allocation and outgoing edge has a verified plan, including exceptional exits, without source annotations.
   - [ ] `core-snapshot-cards-landed` Land snapshot cards
     - Depends on spec: `snapshot-cards`
-    - A capture on today's collector names what changed since the last one.
+    - A capture names changed and retired identities without collector metadata.
   - [ ] `core-regions-landed` Land regions
     - Depends on spec: `regions`
-    - A Tecs frame runs under `@nogc` with rewind, and a target builds with no collector.
-- [ ] `core-latency-gate` Land the collector and check the finished core (**PHASE**)
-  - [ ] `core-collector-landed` Land the collector and barrier
+    - A Tecs frame runs with rewind and no ownership annotations or target switch.
+- [ ] `core-latency-gate` Remove the collector and check the finished core (**PHASE**)
+  - [ ] `core-collector-landed` Land the ownership runtime and remove the collector
     - Depends on spec: `collector-and-barrier`
-    - The conformance suite passes on the new collector under its stress modes.
+    - The compiler and LSP run without tracing, cycle search or runtime graph discovery. Conformance, snapshot replay, retention and bootstrap checks pass on every supported tier.
   - [ ] `core-scheduler-scaling` Keep the server's cost flat in parked tasks
     - The scheduler does the same work per request, counted in tasks it visits, with one task or 256 parked on `io.net`, and visits none while the server is idle, each in an in-process test. Today 256 parked tasks make a request about twelve times slower and burn about 0.6 of a core while idle.
     - A connection accepted in one task can be handed to a task it spawns and served there. Today its cell closes when the accept loop's iteration ends, before the child runs, and the client sees a reset.

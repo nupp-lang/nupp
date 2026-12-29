@@ -398,6 +398,12 @@ line-identical Lua property.
 
 ### 4. Collector
 
+This section records the existing runtime for migration and seed
+compatibility. The [ownership decision](../../planning/rewrite-core/placement-and-collector.md)
+supersedes its collection, pacing, barriers, weak handling and reclamation
+rules for the target core. Keep layout and recovery information needed for
+suspension and snapshots. No target relies on this collector.
+
 4.1 Precise, incremental, non-moving tri-color mark-sweep, one heap per
 worker, no concurrent mutation of a heap by another thread.
 

@@ -327,7 +327,7 @@ graph TD
   - [ ] `debug-report-written` Write the report before anything unwinds (R2, R3, R4)
     - A failure in nested calls that own affine values writes a report with every frame and variable as they were at the raise, and the cleanups then run once each in the order they have without it.
     - A program's output, exit status and cleanup order are the same with reports on and off, for the uncaught-error cases of `tests/core`.
-    - Reports are taken for a stack overflow, a heap at its limit, an error object with a `__tostring` that raises, an error raised by a cleanup and an error in a second worker, and the collector's allocation count is unchanged across each.
+    - Reports are taken for a stack overflow, a heap at its limit, an error object with a `__tostring` that raises, an error raised by a cleanup and an error in a second worker, and the guest allocation count is unchanged across each.
     - A report past each limit in [Taking a report](#taking-a-report) records what it cut, and the 17th failure of a run writes none.
     - A cyclic object graph is written once per object.
   - [ ] `debug-report-withheld` Keep secrets out of the report (R5)

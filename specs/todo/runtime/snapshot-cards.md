@@ -7,11 +7,9 @@ category: Runtime
 In code compiled for recording or rewind, a store marks the card its object
 lies on, and a capture copies only what the marks name. Other code carries no
 mark. This spec builds the layout descriptions, the snapshot card table
-and the page ranges on today's collector, so
-[snapshot deltas](snapshot-policies.md#tasks) and
-[`Region<T>`](regions.md) need not wait for the new one. The
-[collector and barrier](collector-and-barrier.md) adds the collector's own
-card table beside this one later. It follows the
+and the page ranges used by [snapshot deltas](snapshot-policies.md#tasks)
+and [regions](regions.md). Ownership writes and snapshot marks have
+independent proofs. History requires no collector table. This follows the
 [core interpreter](../compiler/core-interpreter.md) in the
 [core rewrite](../planning/rewrite-core.md#phases), and builds
 [dirty tracking](../../design/planning/rewrite-core/placement-and-collector.md#dirty-tracking).
@@ -20,7 +18,7 @@ card table beside this one later. It follows the
 
 - R1. Each type has one layout description, and every walk of an object reads
   only it, in every storage class.
-- R2. While marking is on, every store into a collected object or a held region
+- R2. While marking is on, every store into an independently owned object or a held region
   marks the snapshot card its object's header lies on, scalar and vector stores
   included. A store of the value already there marks it too.
 - R3. While marking is off, a store in the program's code does no extra test
@@ -31,7 +29,7 @@ card table beside this one later. It follows the
   its own marks.
 - R5. Large buffers report the ranges written, and one C can write is reported
   whole.
-- R6. The collector reports each identity it frees while history is on.
+- R6. The runtime reports each identity it frees while history is on.
 - R7. Everything this spec adds to `src/` uses only what the pinned seed
   understands, as [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler)
   requires.
@@ -44,14 +42,13 @@ A type's description is two counts: its reference words and its raw words. The
 lowering puts every reference first and makes each field a word, so the counts
 give the size and where each reference is. The image carries them in each
 instruction that allocates the type and in each typed signature that names it.
-A collected object's header holds them as what it traces and its size, and a
-frame, region or owned object's as its layout word.
+Each allocation identifies a layout. Frame and region storage use the
+same counts as independent objects. Destruction additionally needs the
+ownership action for each initialized field.
 
-`nupp.runtime.core.storagelayout` reads the counts from an object of any class.
-Captures, saves and copies to another worker ask it. The collector traces a
-collected object by the count in its header. It scans a task's data stack word
-by word, because a stack also holds arrays and tables' backing, and a raw word
-there can keep an object alive but never free one.
+`nupp.runtime.core.storagelayout` reads the counts for capture, restore and
+worker copies. Recover live stack values from frame maps. A raw word that
+looks like an address never keeps an owner alive.
 
 ### Snapshot cards
 
@@ -72,9 +69,9 @@ on the cards as well.
 Marking is on while a program records or keeps history to rewind. The bytecode
 is the same either way, and an ordinary program runs the code it runs today:
 
-- **A store with a barrier**, of a reference or into a table, already tests one
-  byte of the heap for a running collection. Marking is another bit of that
-  byte, so such a store tests nothing more while it is off.
+- **A reference or table store** takes the marking form when history is
+  active, even when no ownership action is needed. With marking off the
+  ordinary handler does no history work.
 - **A store of a raw word** has no barrier and no test. While marking is on, the
   interpreter's dispatch table sends those opcodes to a handler that marks the
   object and then runs the ordinary one. No opcode is added.
@@ -96,7 +93,7 @@ it from a function of its own, and marks are complete once that returns. The
 first capture afterward is a full one. Turning
 marking off goes the same way back.
 
-Card size is measured again with the collector's own table in place, by
+Card sizes and marking costs with history off and on are measured by
 [`collector-budgets-measured`](../performance/performance-tuning.md#tasks).
 
 ### Captures
@@ -106,7 +103,7 @@ objects on them, by identity, into a list of its own. It clears a card only once
 its objects are on the list, and the list stays as it was while later captures
 clear theirs, so a consumer such as the debugger's history can read it any time
 later. A capture that fails gives its list back, which marks those objects
-again. The objects the collector freed since the last accepted capture are a
+again. The objects the runtime dropped since the last accepted capture are a
 second list, which the heap keeps until the capture is accepted. Moderate
 untraced storage is compared byte for byte against the preceding accepted
 capture, which the snapshot spec does.
@@ -122,23 +119,10 @@ that lent it. So a buffer whose address C was ever given counts as changed at
 every capture, and its bytes are compared with the preceding capture's. Compiled
 code that writes a buffer directly marks its page the same way, inline.
 
-### What moved here
-
-| Here | From collector and barrier |
-| --- | --- |
-| `cards-layouts` | `collector-layout-descriptions` |
-| `cards-tables` | The snapshot half of `collector-card-tables` |
-| `cards-captured` | `collector-capture-cards` |
-| `cards-page-ranges` | `collector-page-ranges` |
-| `cards-freed-identities` | `collector-freed-identities` |
-
-Later tiers take the same store forms when they land, and
-`collector-barrier-every-tier` still holds every tier to them.
-
 ### Rejected alternatives
 
-- **Waiting for the new collector.** Marking a card needs no generations,
-  slices or pacing.
+- **Reusing ownership writes.** Scalar changes and writes inside one
+  region can change a snapshot without changing ownership.
 - **A store that always marks, into a page nobody reads while history is off.**
   Every program would pay for a store that only rewind uses.
 - **A test of the history flag at each store of a raw word.** It is a load and a
@@ -183,11 +167,11 @@ graph TD
 - [ ] `cards-stores` Mark what each store changes (**PHASE**)
   - [ ] `cards-layouts` Walk every storage class by one layout description (R1)
     - Depends on spec: `core-interpreter`
-    - An in-process test reads the same two counts from a frame, a region and a collected object of the same type, and the collector's walk of the collected one finds exactly the references they name.
+    - An in-process test reads the same layout counts from a frame, region and independent object. Raw payloads cannot be mistaken for references.
     - Captures, saves and worker copies of typed objects read a type's counts through `storagelayout` alone.
   - [ ] `cards-tables` Map a snapshot card table per chunk (R2)
-    - While marking is on, each chunk maps the table at one byte per 512-byte card, and an in-process test reads the expected card bytes after a scalar, a vector and a reference store into a collected object.
-    - A minor collection of today's collector clears no snapshot card, by an in-process test that interleaves both.
+    - While marking is on, each chunk maps the table at one byte per 512-byte card, and an in-process test reads the expected card bytes after a scalar, a vector and a reference store into an independently owned object.
+    - Interleave a drop and a capture. An in-process test proves that releasing storage does not erase a pending identity or mark.
   - [ ] `cards-marking-option` Mark only in code compiled for it (R3)
     - With marking off, no chunk maps a card table, and an in-process test finds every conformance function's bytecode and compiled code the same bytes whether the compiler was asked for the marking form of another function or not. The phase PR records that they, and the ordinary dispatch table's handlers, are also the same bytes at its merge base and its head.
     - With marking on, a randomized in-process test finds every store of the interpreter, of each compiled tier on `main` by then and of the runtime's own functions on a dirty card.
@@ -201,4 +185,4 @@ graph TD
     - A buffer whose address C was given, before marking was on or after, is reported whole at every capture until it is freed, by an in-process test.
     - A randomized in-process test finds every write into a buffer, by the interpreter, compiled code, a copy, a fill, a byte buffer's commit and a file or socket read, in a reported range.
   - [ ] `cards-freed-identities` Report freed identities while history is on (R6)
-    - While history is on, the sweep reports each identity it frees since the last capture, and with history off it records none, each by an in-process test.
+    - While history is on, the release path reports each retired identity since the last capture, and with history off it records none, each by an in-process test.

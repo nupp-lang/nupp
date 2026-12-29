@@ -11,7 +11,7 @@ comptime on it, and deletes the all-known evaluator comptime runs on today.
 It is phase 3 of the [core rewrite](../planning/rewrite-core.md#phases), and
 it builds what [typed bytecode](../../design/planning/rewrite-core/typed-bytecode.md),
 [handlers and staging](../../design/planning/rewrite-core/handlers-and-staging.md)
-and [placement and collector](../../design/planning/rewrite-core/placement-and-collector.md)
+and [storage and reclamation](../../design/planning/rewrite-core/placement-and-collector.md)
 fix for the interpreter.
 
 ```text
@@ -155,7 +155,7 @@ plus `control` for moves, constants, jumps and returns:
 | `list.nupp` | `LISTLEN`, `LISTGET.*` and `LISTSET.*`, a list's length and elements |
 | `liststruct.nupp` | `LOADE.*` and `STOREE.*`, a number in a struct an array holds |
 | `call.nupp` | `CALL`, `CALLI`, `CALLF`, `CALLIMPORT`, `CALLC` |
-| `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.HELD`, `NEW.OWNED`, `NEW.GC`, `NEWTABLE.*`, `NEWCLOSURE.FRAME`, `NEWCELL.FRAME` |
+| `alloc.nupp` | `NEW.FRAME`, `NEW.REGION`, `NEW.HELD`, `NEW.OWNED`, `NEW.SHARED`, `NEWTABLE.*`, `NEWCLOSURE.FRAME`, `NEWCELL.FRAME` |
 | `suspend.nupp` | `YIELD`, `AWAIT` |
 | `failure.nupp` | `PANIC` |
 | `dynamic.nupp` | `ANYBOX`, `ANYCAST` |
@@ -195,7 +195,7 @@ refuses a list whose sealed lines changed.
 
 A typed function runs in today's frame (`runtime/core/frames.nupp`), whose
 window plan already splits a frame by kind: `ref.*` and `box` slots are its
-value window, which the collector scans, `raw` integer and float slots are its
+value window, which recovery reads, `raw` integer and float slots are its
 integer and float windows, and `vec` slots its vector window. A slot operand
 indexes the window its opcode's kind names, so the lowering numbers slots per
 kind and the frame layout table is the window plan with its safepoint bitsets.
@@ -337,7 +337,7 @@ A function declared with `...` has no typed entry, and one with an entry is
 refused: it reads its extra arguments from a table only today's calls make.
 
 **What does not change.** `Frame`, the window order and the resume point stay
-as they are, so the collector, tracebacks, snapshots and suspension walk a
+as they are, so recovery, tracebacks, snapshots and suspension walk a
 frame a typed call made as they walk any other. Calls through a function value,
 an interface, `pcall` and a coroutine's start stay boxed: the callee is not
 known, so its signature is not either.
@@ -397,8 +397,8 @@ names, the result's first and then each parameter's in order:
 **A parameter that is an object.** The callee reads and writes the caller's object
 where it is, in any storage, and may pass it to another typed call. It never returns
 it or stores it, so the caller may keep it in its frame or a loop's region. The
-callee can't know which, so its stores of references take the collected heap's
-barrier. Two parameters may be the same object. The promise covers the object alone:
+callee uses the destination's verified ownership and history operations.
+Two parameters may be the same object. The promise covers the object alone:
 a reference the callee loads from a field may be stored anywhere, so an object stored
 in a field of an argument counts as escaping at the call.
 
@@ -481,7 +481,7 @@ placement from the effect facts in
 
 - **Placement.** A site takes the first class its proof admits, in the order
   [storage classes](../../design/planning/rewrite-core/placement-and-collector.md#storage-classes)
-  gives, and an unproven site takes `NEW.GC`. Today's frame arrays
+  gives, and an unproven site needs a safe owner. Today's frame arrays
   (`vm/framearrays.nupp`) and local record decisions (`vm/localrecord.nupp`)
   are the first proofs it reads.
 - **Generics.** Each instantiation is lowered once per build and shared across
@@ -632,25 +632,19 @@ lowering never uses.
 
 ### Records that outlive their function
 
-A record a table, a field, an `any` or an unknown call may hold stays a table on
-today's heap, since whatever reads it there reads a table. `NEW.GC` makes a typed
-object only where nothing but field accesses and typed calls see it and neither a
-frame nor a region can hold it. Giving the others a typed layout is the record part of
-`interp-typed-references`, which waits for tier 2 and a measurement.
+The old image uses tables or `NEW.GC` for escaping records. Preserve its
+decoder. In the target format use a unique owner when the value moves and
+a shared claim when another lifetime can coexist. Preserve record identity
+through fields, table entries, `any`, loaded code and unknown calls. The
+verifier never infers exclusivity from the absence of a known caller.
 
 ### Owned records
 
-An owned record needs no storage class of its own. One that stays in its function
-lives in its frame or a loop's region, one its function returns is built where the
-caller asks, and its cleanup is called with the object once. One that outlives its
-function, as a field of another object does, is a table on the collected heap like any
-other record that does, and its cleanup still runs once. The fallback report gives the
-reason, so `@nogc` refuses it.
-
-`NEW.OWNED`, `STOREF.*.OWNED` and `DROP` keep their numbers, and `load` refuses them.
-A block of its own would spare the collector such a record and let `@nogc` accept it,
-but the block holds numbers alone and no reference, `load` would need a rule that
-follows its one release, and a snapshot can't save it.
+An owned record may live in a frame, region, caller destination or
+independent allocation. Keep the cleanup obligation distinct from the
+choice of storage. The old format reserves `NEW.OWNED` and `DROP`. Only
+accept new forms after verifying their transfers, exits and snapshot
+layouts. A partial result drops only initialized fields.
 
 ### Frozen data
 
