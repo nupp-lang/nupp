@@ -23,6 +23,7 @@ written since, and a shift's count that is a constant or masked by one, are take
 
 const graphs = require("nupp.core.ir.graph")
 const operations = require("nupp.core.ir.operations")
+const savedpoints = require("nupp.core.ir.points")
 const {
     type Field,
     type Graph,
@@ -77,6 +78,7 @@ const SETS: {
         "coroutine",
         "region",
         "any",
+        "optional",
         "cell",
         "error"
     }
@@ -155,6 +157,9 @@ const PLACES: {
 }
 
 -- What is known in the block being checked.
+-- What can have an unfinished object.
+const FINISHING: {[string]: boolean} = {init = true, seal = true, discard = true}
+
 local record Block
     g: Graph
     types: Types
@@ -167,9 +172,8 @@ local record Block
     ended: {[integer]: boolean}
     loans: {integer}
 
-    -- The object being filled, or 0, and the fields it has.
-    filling: integer
-    filled: {[integer]: boolean}
+    -- The fields each unfinished object has.
+    unfinished: {[integer]: {[integer]: boolean}}
 
     -- The operation that last wrote anything another could read.
     wrote: integer
@@ -293,6 +297,9 @@ end
 
 -- Refuses `value` unless it is what `item` spells.
 local function matches(b: Block, at: integer, value: integer, item: Spelled, argument: integer, place: integer): nil
+    if item.type == "" then
+        return
+    end
     local g = b.g
     local number, kind = expected(b, at, item.type, argument, place)
     if number ~= nil and g.types[value] ~= number or kind ~= nil and kindOf(b, g.types[value]).kind ~= kind then
@@ -323,6 +330,26 @@ local function spread(items: {Spelled}, count: integer): {Spelled}?
     end
 
     return out
+end
+
+-- Refuses to pass `value` as `parameter` unless both are finished or have the same
+-- fields.
+local function alike(b: Block, at: integer, value: integer, parameter: integer): nil
+    local has, wants = b.unfinished[value], b.g.filled[parameter]
+    local same = (has == nil) == (wants == nil)
+    if same and has ~= nil then
+        local count: integer = 0
+        for _ in pairs(has as {[integer]: boolean}) do
+            count += 1
+        end
+        same = count == #(wants as {integer})
+        for _, id in ipairs(wants as {integer}) do
+            same = same and (has as {[integer]: boolean})[id] == true
+        end
+    end
+    if not same then
+        refuse(b, at, ("passes value %d with other fields filled than value %d has"):format(value, parameter))
+    end
 end
 
 -- Holds edge `edge` of operation `at` to the parameters of its target. All the block
@@ -357,6 +384,9 @@ local function leave(b: Block, at: integer, edge: integer, first: {integer}): ni
                 end
                 became[value] = parameter
             end
+        end
+        if index > #first then
+            alike(b, at, value, parameter)
         end
         if index > #first and g.types[value] ~= g.types[parameter] then
             refuse(b, at, ("passes value %d as another type"):format(value))
@@ -589,6 +619,55 @@ local function giving(b: Block, at: integer, row: Row, argument: integer, place:
     end
 end
 
+-- What `at` does to an unfinished object: fills a field, seals it or discards it.
+local function finishing(b: Block, at: integer, row: Row, path: {integer}): nil
+    local g = b.g
+    local object = g.operands[g.operandStarts[at]]
+    local has = b.unfinished[object]
+    if has == nil then
+        refuse(b, at, ("has value %d, which is finished"):format(object))
+    end
+    local filled = has as {[integer]: boolean}
+    if row.name == "init" then
+        if #path ~= 1 or filled[path[1]] then
+            refuse(b, at, "fills a place that isn't empty")
+        end
+        filled[path[1]] = true
+        return
+    elseif row.name == "seal" then
+        for _, field in ipairs(kindOf(b, g.types[object]).fields) do
+            if not filled[field.id] then
+                refuse(b, at, "seals an object with an empty field")
+            end
+        end
+    end
+    b.unfinished[object] = nil
+end
+
+-- Refuses the fields a parameter says it has, unless it is an object the block owns and
+-- they are some of its own, each once and in order.
+local function admitting(b: Block, value: integer): nil
+    local listed = b.g.filled[value]
+    if listed == nil then
+        return
+    end
+    local ids: {[integer]: boolean}, has: {[integer]: boolean} = {}, {}
+    for _, field in ipairs(kindOf(b, b.g.types[value]).fields) do
+        ids[field.id] = true
+    end
+    local last: integer = 0
+    for _, id in ipairs(listed as {integer}) do
+        if not ids[id] or id <= last then
+            refuse(b, 0, ("has parameter %d with fields it can't have"):format(value))
+        end
+        has[id], last = true, id
+    end
+    if b.number == 1 or b.g.modes[value] ~= OWN then
+        refuse(b, 0, ("has parameter %d unfinished, which isn't its own to finish"):format(value))
+    end
+    b.unfinished[value] = has
+end
+
 -- Whether what `at` gives is a loan: read where a claim is held, or from one.
 local function loan(b: Block, at: integer, row: Row): boolean
     local g = b.g
@@ -665,7 +744,11 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
         skip = 0
     end
     for index = 1, count do
-        readable(b, at, g.operands[g.operandStarts[at] + index - 1])
+        local value = g.operands[g.operandStarts[at] + index - 1]
+        readable(b, at, value)
+        if b.unfinished[value] ~= nil and (index > 1 or not FINISHING[row.name]) then
+            refuse(b, at, ("has value %d before it is sealed"):format(value))
+        end
     end
     local place: integer, inner = 0, false
     if row.immediates.path and row.name ~= "raw.address" then
@@ -678,14 +761,17 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
         returning(b, at)
     elseif row.effects.calls then
         calling(b, at, signature as Signature, skip)
+        if row.name == "call.dynamic" or row.name == "call.handled" then
+            local parameters = (signature as Signature).parameters
+            if parameters[#parameters].mode ~= REF then
+                refuse(b, at, "takes the pack its caller only lends")
+            end
+        end
     else
         for index, item in ipairs(taken) do
             matches(b, at, g.operands[g.operandStarts[at] + index - 1], item, argument, place)
         end
         giving(b, at, row, argument, place)
-    end
-    if b.filling ~= 0 and row.name ~= "init" and row.name ~= "seal" then
-        refuse(b, at, ("comes before value %d is sealed"):format(b.filling))
     end
     -- Which ways out it has.
     local suspends = row.effects.suspends or row.effects.calls and (signature as Signature).suspends
@@ -820,22 +906,18 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
         end
         define(b, at, value)
     end
-    if row.name == "new" and #kindOf(b, argument).fields > 0 then
-        b.filling, b.filled = g.defined[g.resultStarts[at]], {}
-    elseif row.name == "init" then
-        local path = immediates.path or {}
-        if g.operands[g.operandStarts[at]] ~= b.filling or #path ~= 1 or b.filled[path[1]] then
-            refuse(b, at, "fills a place that isn't empty")
-        end
-        b.filled[path[1]] = true
-    elseif row.name == "seal" then
-        local object = g.operands[g.operandStarts[at]]
-        for _, field in ipairs(kindOf(b, g.types[object]).fields) do
-            if object ~= b.filling or not b.filled[field.id] then
-                refuse(b, at, "seals an object with an empty field")
+    if row.name == "new" then
+        b.unfinished[g.defined[g.resultStarts[at]]] = {}
+    elseif FINISHING[row.name] then
+        finishing(b, at, row, immediates.path or {})
+    end
+    -- An object of a region has no claim to pass on, so it is finished in its block.
+    if last then
+        for value in pairs(b.unfinished) do
+            if g.modes[value] == REF then
+                refuse(b, at, ("leaves value %d unfinished in its region"):format(value))
             end
         end
-        b.filling = 0
     end
 end
 
@@ -911,8 +993,7 @@ export function verify(g: Graph, types: Types): nil
             owed = {},
             ended = {},
             loans = {},
-            filling = 0,
-            filled = {},
+            unfinished = {},
             wrote = 0
         )
         if g.firsts[number] ~= next or g.counts[number] < 1 then
@@ -931,6 +1012,7 @@ export function verify(g: Graph, types: Types): nil
             end
             seen[value] = true
             define(b, 0, value)
+            admitting(b, value)
         end
         for index = 0, g.parameterCounts[number] - 1 do
             local value = g.defined[g.parameterStarts[number] + index]
@@ -955,4 +1037,16 @@ export function verify(g: Graph, types: Types): nil
         error(g.name .. ": has no blocks", 0)
     end
     dropping(g)
+    for _, point in ipairs(savedpoints.of(g)) do
+        for _, value in ipairs(point.saved) do
+            if value ~= savedpoints.CLOSURE and types.rows[g.types[value]].kind == "ptr" then
+                error(
+                    (
+                        "%s: point %d keeps address %d, which means nothing after a wait"
+                    ):format(g.name, point.number, value),
+                    0
+                )
+            end
+        end
+    end
 end

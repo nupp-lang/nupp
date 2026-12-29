@@ -230,15 +230,17 @@ function M.aHandlerRunsBeforeAnythingUnwinds(): nil
     end
     local pack = value(g, "pack.make", 0, arguments, own(w.pack), {owner = "unique"})
     local takes = signature({passed(w.pack, ir.OWN)}, {passed(w.pack, ir.OWN)}, {fails = true})
-    takes.parameters = {passed(w.any, ir.REF), passed(w.pack, ir.OWN)}
+    takes.parameters = {passed(w.any, ir.REF), passed(w.pack, ir.REF)}
     local given = value(g, "call.handled", 0, {values[1], values[2], pack}, own(w.pack), {signature = takes}, {
-        {to = 2, passes = {values[1], values[2]}}
+        {to = 2, passes = {values[1], values[2], pack}}
     })
+    effect(g, "release", w.pack, {pack})
     effect(g, "release", w.pack, {given})
     effect(g, "release", w.any, {values[1]})
     effect(g, "release", w.any, {values[2]})
     effect(g, "return", 0, {value(g, "const.nil", w.any, {}, own(w.any))})
-    local _, q = ir.block(g, {own(w.error), own(w.any), own(w.any)})
+    local _, q = ir.block(g, {own(w.error), own(w.any), own(w.any), own(w.pack)})
+    effect(g, "release", w.pack, {q[4]})
     effect(g, "release", w.any, {q[2]})
     effect(g, "release", w.any, {q[3]})
     effect(g, "return", 0, {value(g, "error.value", 0, {q[1]}, own(w.any))})

@@ -100,7 +100,7 @@ export const SETS: {
     number = "int float",
     scalar = "number bool",
     vector = "a number and how many lanes",
-    ref = "pack, string, list, map, set, bytes, table, record, function, coroutine, region, any",
+    ref = "pack, string, list, map, set, bytes, table, record, function, coroutine, region, any, or optional, where nil has no claim",
     value = "any type"
 }
 
@@ -120,8 +120,8 @@ export const IMMEDIATES: {
     order = "for a comparison: eq ne lt le",
     lane = "a lane's number",
     lanes = "a lane's number for each lane",
-    field = "a field's ID, or a capture's or module variable's number, each from 1",
-    code = "which error the language raises"
+    field = "a field's ID, or a capture's or module variable's number, each from 1; capture 0 is the running function itself",
+    code = "which error the language raises; for dynamic.binary, add sub mul div mod pow idiv band bor bxor shl shr concat eq lt le; for dynamic.unary, unm len bnot not"
 }
 
 local function row(
@@ -247,8 +247,10 @@ export const OPERATIONS: {Operation} = {
     row("struct.with", "value", "own T own S", "own T", "frees", "path", "the struct with that part replaced"),
     row("struct.take", "value", "own T", "own ...", "", "signature", "its fields, each with its claim"),
 
-    -- Storage. An object is initialized field by field, and is complete once it is
-    -- sealed. An edge that leaves before then drops what is initialized.
+    -- Storage. An object is unfinished until it is sealed: it is filled field by field,
+    -- and only `init`, `seal`, `discard` and an edge can have it. A block it is passed
+    -- to says which fields are filled, so a function can fail or wait with some of a
+    -- result made.
     row("new", "ref", "", "own T", "allocates fails", "owner", "an object with no field initialized"),
     row("new.list", "value", "i64", "own list", "allocates fails", "owner", "a list with room for that many T"),
     row("init", "value", "ref R own S", "", "writes", "path", "puts the first value in a place of an unsealed object"),
@@ -379,7 +381,7 @@ export const OPERATIONS: {Operation} = {
     row(
         "call.dynamic",
         "",
-        "ref any own pack",
+        "ref any ref pack",
         "own pack",
         "calls",
         "signature",
@@ -531,7 +533,7 @@ export const OPERATIONS: {Operation} = {
     row(
         "call.handled",
         "",
-        "ref any ref any own pack",
+        "ref any ref any ref pack",
         "own pack",
         "calls",
         "signature",
@@ -572,7 +574,29 @@ export const OPERATIONS: {Operation} = {
 
     -- An unsigned 64-bit number as a signed one. The other way is narrow of u64.
     row("signed.checked", "", "u64", "i64", "fails", "proof", "the same number, or a failure when it doesn't fit"),
-    row("signed.wrapping", "", "u64", "i64", "", "", "the same bits")
+    row("signed.wrapping", "", "u64", "i64", "", "", "the same bits"),
+
+    -- A value seen as a dynamic one, and an error that has another after it.
+    row("any.view", "value", "ref T", "ref any", "", "", "a borrow of it as a dynamic value; a plain one is copied"),
+    row(
+        "error.add",
+        "",
+        "own error own error",
+        "own error",
+        "allocates frees",
+        "",
+        "the first, with the second's text after its own"
+    ),
+    row("string.concat", "", "ref string...", "own string", "allocates fails", "owner", "one string of them all"),
+    row(
+        "discard",
+        "ref",
+        "own T",
+        "",
+        "frees",
+        "",
+        "ends an unfinished object: releases the fields that are filled, the last one first, and runs no drop of T"
+    )
 }
 
 local byName: {[string]: integer} = {}

@@ -5,6 +5,7 @@ local test = require("assert")
 local ir: any = loader("nupp.core.ir.graph")
 local operations: any = loader("nupp.core.ir.operations")
 local checker: any = loader("nupp.core.ir.verify")
+local points: any = loader("nupp.core.ir.points")
 
 local M = {}
 
@@ -146,6 +147,80 @@ function M.anObjectIsFilledBeforeAnythingSeesIt(): nil
     refused(making(w, 2), w, "with an empty field")
 end
 
+local function release(g: any, w: any, value: integer): nil
+    ir.emit(g, "release", g.types[value], {value}, {})
+    local _ = w
+end
+
+-- The builder of specs/design/compiler/portable-ir-examples.md: it fills one field,
+-- waits for the other and finishes. Where the wait fails or is dropped it ends what it
+-- filled.
+local function building(edit: string): (any, any, integer)
+    local w = world()
+    local g = ir.new(
+        "build",
+        signature({passed(w.string, ir.OWN)}, {passed(w.node, ir.OWN)}, {
+            fails = true,
+            suspends = true,
+            frees = true
+        })
+    )
+
+    local function unfinished(...: integer): any
+        local made = own(w.node)
+        made.filled = {...}
+
+        return made
+    end
+
+    local _, source = ir.block(g, {own(w.string)})
+    local _, made = ir.emit(g, "new", w.node, {}, {own(w.node)}, {owner = "shared"}, {{to = 5, passes = {source[1]}}})
+    ir.emit(g, "init", w.string, {made[1], source[1]}, {}, {path = {NAME}})
+    ir.emit(g, "poll", 0, {}, {}, {point = 4}, {{to = 3, passes = {made[1]}}, {to = 4, passes = {made[1]}}})
+    if edit == "read" then
+        ir.emit(g, "load", w.i64, {made[1]}, {plain(w.i64)}, {path = {COUNT}})
+    end
+    ir.emit(g, "jump", 0, {}, {}, nil, {{to = 2, passes = {made[1]}}})
+
+    local _, ready = ir.block(g, {edit == "forged" and unfinished(NAME, NEXT) or unfinished(NAME)})
+    local _, none = ir.emit(g, "const.nil", w.maybe, {}, {own(w.maybe)})
+    local _, zero = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 0})
+    ir.emit(g, "init", w.maybe, {ready[1], none[1]}, {}, {path = {NEXT}})
+    ir.emit(g, "init", w.i64, {ready[1], zero[1]}, {}, {path = {COUNT}})
+    ir.emit(g, "seal", w.node, {ready[1]}, {})
+    ir.emit(g, "return", 0, {ready[1]}, {}, {signature = g.signature})
+
+    local _, lost = ir.block(g, {own(w.error), unfinished(NAME)})
+    ir.emit(g, edit == "released" and "release" or "discard", w.node, {lost[2]}, {})
+    ir.emit(g, "raise", 0, {lost[1]}, {})
+
+    local _, dropped = ir.block(g, {unfinished(NAME)})
+    ir.emit(g, "discard", w.node, {dropped[1]}, {})
+    ir.emit(g, "dropped", 0, {}, {})
+
+    local _, unmade = ir.block(g, {own(w.error), own(w.string)})
+    release(g, w, unmade[2])
+    ir.emit(g, "raise", 0, {unmade[1]}, {})
+
+    return g, w, made[1]
+end
+
+function M.aResultIsMadeAcrossAWait(): nil
+    local g, w, made = building("")
+    checker.verify(g, w.all)
+    local point = points.of(g)[1]
+    test.eq(table.concat(point.saved, " "), tostring(made))
+    test.eq(table.concat(point.filled[made], " "), tostring(NAME))
+    for _, each in ipairs({
+        {"read", "before it is sealed"},
+        {"forged", "with other fields filled"},
+        {"released", "before it is sealed"}
+    }) do
+        g, w = building(each[1])
+        refused(g, w, each[2])
+    end
+end
+
 -- One block that is given a node it owns, which `body` does something with.
 local function owning(body: function(any, any, integer): nil, more: any?): (any, any)
     local w = world()
@@ -154,11 +229,6 @@ local function owning(body: function(any, any, integer): nil, more: any?): (any,
     body(g, w, node[1])
 
     return g, w
-end
-
-local function release(g: any, w: any, value: integer): nil
-    ir.emit(g, "release", g.types[value], {value}, {})
-    local _ = w
 end
 
 local function finish(g: any): nil
@@ -403,6 +473,134 @@ function M.aWaitHasAPointAndADrop(): nil
         ir.emit(g, "dropped", 0, {}, {})
     end)
     refused(g, w, "ends with dropped and is not reached by a drop")
+end
+
+-- A frame has what is read after its point and no constant, and no point keeps an
+-- address.
+function M.aPointListsWhatIsReadAfterIt(): nil
+    local function keeping(address: boolean, captures: boolean): (any, any, integer)
+        local kept: integer = 0
+        local g, w = owning(
+            function(g: any, w: any, node: integer): nil
+                local _, one = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 1})
+                local _, two = ir.emit(g, "add.wrapping", w.i64, {one[1], one[1]}, {plain(w.i64)})
+                kept = two[1]
+                local pointer = ir.typeOf(w.all, "ptr")
+                local there: integer = 0
+                if address then
+                    local _, at = ir.emit(g, "raw.address", w.node, {node}, {plain(pointer)}, {path = {COUNT}})
+                    there = at[1]
+                end
+                if captures then
+                    ir.emit(g, "capture", w.string, {}, {ref(w.string, 0)}, {field = 1})
+                end
+                ir.emit(g, "poll", 0, {}, {}, {point = 1}, {{to = 2, passes = {node}}, {to = 3, passes = {node}}})
+                if address then
+                    ir.emit(g, "raw.offset", 0, {there, one[1]}, {plain(pointer)})
+                end
+                ir.emit(g, "add.wrapping", w.i64, {two[1], one[1]}, {plain(w.i64)})
+                release(g, w, node)
+                finish(g)
+                local _, lost = ir.block(g, {own(w.error), own(w.node)})
+                release(g, w, lost[2])
+                ir.emit(g, "raise", 0, {lost[1]}, {})
+                local _, dropped = ir.block(g, {own(w.node)})
+                release(g, w, dropped[1])
+                ir.emit(g, "dropped", 0, {}, {})
+            end,
+            {fails = true, suspends = true, frees = true}
+        )
+
+        return g, w, kept
+    end
+
+    local g, w, kept = keeping(false, false)
+    checker.verify(g, w.all)
+    local found = points.of(g)
+    test.eq(#found, 1)
+    test.eq(found[1].number, 1)
+    test.eq(table.concat(found[1].saved, " "), "1 " .. kept)
+    g, w, kept = keeping(false, true)
+    test.eq(table.concat(points.of(g)[1].saved, " "), "0 1 " .. kept)
+    g, w = keeping(true, false)
+    refused(g, w, "which means nothing after a wait")
+end
+
+-- The cache of specs/design/compiler/portable-ir-examples.md: it is given a document,
+-- and gives it back, drops it or keeps a claim of its own on it in a slot. `edit` is
+-- the line of the example's rejected variants to break it by.
+local function choosing(edit: string): (any, any)
+    local w = world()
+    local slot = ir.intern(w.all, {
+        kind = "record",
+        name = "tests.Slot",
+        of = {},
+        lanes = 0,
+        holds = "plain",
+        fields = {{id = 1, name = "value", type = w.maybe, holds = "own"}}
+    })
+    local g = ir.new(
+        "choose",
+        signature({passed(w.node, ir.OWN), passed(slot, ir.REF), passed(w.bool, ir.PLAIN)}, {passed(w.maybe, ir.OWN)}, {
+            frees = true
+        })
+    )
+
+    local function give(value: integer): nil
+        ir.emit(g, "return", 0, {value}, {}, {signature = g.signature})
+    end
+
+    local _, entry = ir.block(g, {own(w.node), ref(slot, -2), plain(w.bool)})
+    local _, view = ir.emit(g, "borrow", w.node, {entry[1]}, {ref(w.node, entry[1])})
+    local _, valid = ir.emit(g, "load", w.i64, {view[1]}, {plain(w.i64)}, {path = {COUNT}})
+    local _, zero = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 0})
+    local _, test = ir.emit(g, "compare", w.i64, {zero[1], valid[1]}, {plain(w.bool)}, {order = "lt"})
+    ir.emit(g, "branch", 0, {test[1]}, {}, nil, {
+        {to = 2, passes = {entry[1], entry[2], entry[3]}},
+        {to = 5, passes = {entry[1]}}
+    })
+
+    local _, keep = ir.block(g, {own(w.node), ref(slot, -2), plain(w.bool)})
+    if edit == "read" then
+        ir.emit(g, "load", w.i64, {view[1]}, {plain(w.i64)}, {path = {COUNT}})
+    end
+    ir.emit(g, "branch", 0, {keep[3]}, {}, nil, {
+        {to = 3, passes = {keep[1], keep[2]}},
+        {to = 4, passes = edit == "twice" and {keep[1], keep[1]} or {keep[1]}}
+    })
+
+    local _, share = ir.block(g, {own(w.node), ref(slot, -2)})
+    local _, extra = ir.emit(g, edit == "moved" and "move" or "claim", w.node, {share[1]}, {own(w.node)})
+    local _, some = ir.emit(g, "some", w.node, {extra[1]}, {own(w.maybe)})
+    ir.emit(g, "replace", w.maybe, {share[2], some[1]}, {}, {path = {1}})
+    ir.emit(g, "jump", 0, {}, {}, nil, {{to = 4, passes = {share[1]}}})
+
+    local _, out = ir.block(g, edit == "twice" and {own(w.node), own(w.node)} or {own(w.node)})
+    local _, given = ir.emit(g, "some", w.node, {out[1]}, {own(w.maybe)})
+    give(given[1])
+
+    local _, bad = ir.block(g, {own(w.node)})
+    if edit ~= "kept" then
+        release(g, w, bad[1])
+    end
+    local _, none = ir.emit(g, "const.nil", w.maybe, {}, {own(w.maybe)})
+    give(none[1])
+
+    return g, w
+end
+
+function M.aCacheKeepsAClaimOfItsOwn(): nil
+    local g, w = choosing("")
+    checker.verify(g, w.all)
+    for _, each in ipairs({
+        {"read", "which this block doesn't have"},
+        {"moved", "after its claim went"},
+        {"twice", "as a claim it isn't"},
+        {"kept", "leaves the function with the claim"}
+    }) do
+        g, w = choosing(each[1])
+        refused(g, w, each[2])
+    end
 end
 
 -- An element goes to the end of a list with its claim, and a list whose own objects are
