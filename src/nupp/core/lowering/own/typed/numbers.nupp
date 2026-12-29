@@ -1,0 +1,534 @@
+-- The typed IR's operations on numbers: arithmetic, comparisons and conversions.
+
+const division = require("nupp.compiler.backend.division")
+const ir = require("nupp.compiler.backend.ir")
+const state = require("nupp.core.lowering.own.typed.state")
+const {type Lowering} = require("nupp.core.lowering.own.typed.state")
+
+-- The machine conditions of each order: of signed words, of the rest and of floats.
+const SIGNED_ORDERS: {
+    [string]: integer
+} = {eq = state.EQUAL, ne = state.DIFFERENT, lt = state.BELOW, le = ir.condition("sle")}
+const WORD_ORDERS: {
+    [string]: integer
+} = {eq = state.EQUAL, ne = state.DIFFERENT, lt = state.BELOW_WORDS, le = ir.condition("ule")}
+const FLOAT_ORDERS: {
+    [string]: integer
+} = {eq = state.EQUAL, ne = state.FLOAT_DIFFERENT, lt = state.FLOAT_BELOW, le = ir.condition("le")}
+
+-- The operations that are one machine operation on a float's operands.
+const FLOATS: {
+    [string]: integer
+} = {
+    ["add.float"] = ir.OP_FADD,
+    ["sub.float"] = ir.OP_FSUB,
+    ["mul.float"] = ir.OP_FMUL,
+    ["div.float"] = ir.OP_FDIV,
+    ["neg.float"] = ir.OP_FNEG,
+    fma = ir.OP_FMA,
+    sqrt = ir.OP_SQRT,
+    floor = ir.OP_FLOOR,
+    ceil = ir.OP_CEIL
+}
+
+-- The ones that never leave an integer's width, and those that are state.cut to it.
+const BITS: {[string]: integer} = {["and"] = ir.OP_BAND, ["or"] = ir.OP_BOR, xor = ir.OP_BXOR}
+const WRAPPING: {
+    [string]: integer
+} = {["add.wrapping"] = ir.OP_IADD, ["sub.wrapping"] = ir.OP_ISUB, ["mul.wrapping"] = ir.OP_IMUL}
+const CHECKED: {
+    [string]: integer
+} = {["add.checked"] = ir.OP_IADD, ["sub.checked"] = ir.OP_ISUB, ["mul.checked"] = ir.OP_IMUL}
+
+-- What the operation on 64-bit words `a` and `b` that came to `made` lost, not 0 where
+-- it left the width.
+local function wordOverflow(l: Lowering, op: integer, a: integer, b: integer, made: integer, signed: boolean): integer
+    if not signed then
+        if op == ir.OP_IMUL then
+            return state.compare(l, state.DIFFERENT, state.binary(l, ir.OP_UMULHI, a, b), state.word(l, 0))
+        end
+
+        return state.compare(l, state.BELOW_WORDS, op == ir.OP_IADD and made or a, op == ir.OP_IADD and a or b)
+    elseif op == ir.OP_IMUL then
+        -- The high half is all sign where the low one has the product.
+        local sign = state.binary(l, ir.OP_SSHR, made, state.word(l, state.WORD_BITS - 1))
+
+        return state.compare(l, state.DIFFERENT, state.binary(l, ir.OP_SMULHI, a, b), sign)
+    end
+    -- A sum has another sign than both terms, a difference than the first of two whose
+    -- signs differ.
+    local first = state.binary(l, ir.OP_BXOR, a, made)
+    local second = state.binary(l, ir.OP_BXOR, op == ir.OP_IADD and b or a, op == ir.OP_IADD and made or b)
+
+    return state.compare(l, state.BELOW, state.binary(l, ir.OP_BAND, first, second), state.word(l, 0))
+end
+
+-- A sum, a difference or a product that fails where it leaves the width.
+local function checked(l: Lowering, at: integer, op: integer, a: integer, b: integer, kind: string): nil
+    local made = state.binary(l, op, a, b)
+    if not state.proven(l, at) then
+        local width, signed = state.widthOf(kind), state.SIGNED[kind] == true
+        local lost = width == state.WORD_BITS and wordOverflow(l, op, a, b, made, signed)
+            or state.compare(l, state.DIFFERENT, state.cut(l, made, width, signed), made)
+        state.failing(l, at, lost, "overflow")
+    end
+    state.give(l, at, made)
+end
+
+-- A sum or a difference that stops at the width's ends.
+local function saturating(l: Lowering, op: integer, a: integer, b: integer, kind: string): integer
+    local width, signed = state.widthOf(kind), state.SIGNED[kind] == true
+    local made = state.binary(l, op, a, b)
+    local least: integer = signed and -1 << width - 1 or 0
+    local most: integer = signed and ~least or width == state.WORD_BITS and -1 or (1 << width) - 1
+    if width < state.WORD_BITS then
+        local low = state.choose(
+            l,
+            ir.I64,
+            state.compare(l, state.BELOW, made, state.word(l, least)),
+            state.word(l, least),
+            made
+        )
+
+        return state.choose(
+            l,
+            ir.I64,
+            state.compare(l, state.BELOW, state.word(l, most), low),
+            state.word(l, most),
+            low
+        )
+    end
+    local lost = wordOverflow(l, op, a, b, made, signed)
+    local ending = state.word(l, op == ir.OP_IADD and most or least)
+    if signed then
+        -- The end is the one on the first state.operand's side of 0.
+        ending = state.binary(
+            l,
+            ir.OP_BXOR,
+            state.binary(l, ir.OP_SSHR, a, state.word(l, state.WORD_BITS - 1)),
+            state.word(l, most)
+        )
+    end
+
+    return state.choose(l, ir.I64, lost, ending, made)
+end
+
+-- The quotient or the remainder of unsigned words, and of signed ones state.cut toward
+-- 0, by a constant without a division.
+local function divide(l: Lowering, op: integer, a: integer, b: integer, constant: integer?): integer
+    if constant ~= nil then
+        local made = division.byConstant(
+            {
+                emit = function(operation: integer, first: integer, second: integer, _: boolean): integer
+                    return state.binary(l, operation, first, second)
+                end,
+                constant = function(value: integer): integer
+                    return state.word(l, value)
+                end
+            },
+            op,
+            a,
+            constant as integer
+        )
+        if made ~= nil then
+            return made as integer
+        end
+    end
+
+    return state.binary(l, op, a, b)
+end
+
+-- The quotient rounded down or what it leaves.
+local function floored(l: Lowering, at: integer, kind: string, remainder: boolean): nil
+    local width, signed = state.widthOf(kind), state.SIGNED[kind] == true
+    local a, b = state.operand(l, at, 1), state.operand(l, at, 2)
+    local constant = l.constants[state.operandId(l, at, 2)]
+    local zero = state.word(l, 0)
+    if not state.proven(l, at) and (constant == nil or constant == 0) then
+        state.failing(l, at, state.compare(l, state.EQUAL, b, zero), "zero")
+    end
+    if constant == 0 then
+        -- Nothing gets here.
+        state.give(l, at, zero)
+        return
+    elseif not signed then
+        state.give(l, at, divide(l, remainder and ir.OP_UREM or ir.OP_UDIV, a, b, constant))
+        return
+    elseif constant ~= nil and constant > 0 and constant & constant - 1 == 0 then
+        local size: integer = 0
+        while 1 << size ~= constant do
+            size += 1
+        end
+        state.give(
+            l,
+            at,
+            remainder and state.binary(l, ir.OP_BAND, a, state.word(l, (constant as integer) - 1))
+            or state.binary(l, ir.OP_SSHR, a, state.word(l, size))
+        )
+        return
+    end
+    -- The least integer by -1 has no quotient, and one processor traps on it.
+    local risky = constant == nil or constant == -1
+    if risky and remainder then
+        -- By -1 leaves 0, as by 1 does.
+        b, constant = state.choose(
+            l,
+            ir.I64,
+            state.compare(l, state.EQUAL, b, state.word(l, -1)),
+            state.word(l, 1),
+            b
+        ), nil
+    elseif risky and not state.proven(l, at) and width == state.WORD_BITS then
+        local least, last = state.compare(
+            l,
+            state.EQUAL,
+            a,
+            state.word(l, state.LEAST)
+        ), state.compare(l, state.EQUAL, b, state.word(l, -1))
+        state.failing(l, at, state.add(l, ir.OP_BAND, ir.I8, 2, least, last, 0, 0), "overflow")
+    end
+    local quotient = divide(l, ir.OP_SDIV, a, b, constant ~= -1 and constant or nil)
+    local rest = state.binary(l, ir.OP_ISUB, a, state.binary(l, ir.OP_IMUL, quotient, b))
+    -- What is left has the dividend's sign, and is to have the divisor's.
+    local wrong = state.compare(l, state.BELOW, state.binary(l, ir.OP_BXOR, rest, b), state.word(l, 0))
+    local off = state.add(
+        l,
+        ir.OP_BAND,
+        ir.I8,
+        2,
+        state.compare(l, state.DIFFERENT, rest, state.word(l, 0)),
+        wrong,
+        0,
+        0
+    )
+    if remainder then
+        state.give(l, at, state.choose(l, ir.I64, off, state.binary(l, ir.OP_IADD, rest, b), rest))
+        return
+    end
+    local made = state.choose(l, ir.I64, off, state.binary(l, ir.OP_ISUB, quotient, state.word(l, 1)), quotient)
+    if risky and not state.proven(l, at) and width < state.WORD_BITS then
+        state.failing(l, at, state.compare(l, state.DIFFERENT, state.cut(l, made, width, true), made), "overflow")
+    end
+    state.give(l, at, made)
+end
+
+-- `value` moved by `count` bits: `op` one way, and for a count below 0 the other way.
+-- `filled` is what `op` gives for a count from 64 on.
+local function shifted(l: Lowering, op: integer, value: integer, other: integer, count: integer): integer
+    local back = state.binary(l, ir.OP_ISUB, state.word(l, 0), count)
+    local reverse = op == ir.OP_ISHL and ir.OP_USHR or ir.OP_ISHL
+    local least = state.word(l, state.WORD_BITS)
+    local away = state.choose(
+        l,
+        ir.I64,
+        state.compare(l, state.BELOW_WORDS, back, least),
+        state.binary(l, reverse, other, back),
+        state.word(l, 0)
+    )
+    if op == ir.OP_SSHR then
+        local sign = state.binary(l, op, value, state.word(l, state.WORD_BITS - 1))
+        away = state.choose(l, ir.I64, state.compare(l, state.BELOW, count, state.word(l, 0)), away, sign)
+    end
+
+    return state.choose(
+        l,
+        ir.I64,
+        state.compare(l, state.BELOW_WORDS, count, least),
+        state.binary(l, op, value, count),
+        away
+    )
+end
+
+local function shift(l: Lowering, at: integer, op: integer, kind: string): nil
+    local width, signed = state.widthOf(kind), state.SIGNED[kind] == true
+    local value, count = state.operand(l, at, 1), state.operand(l, at, 2)
+    local constant = l.constants[state.operandId(l, at, 2)]
+    -- The bits a shift moves in from above the width.
+    local bare = signed and state.cut(l, value, width, false) or value
+    local moved = value
+    if op == ir.OP_USHR then
+        moved = bare
+    elseif op == ir.OP_SSHR and not signed then
+        moved = state.cut(l, value, width, true)
+    end
+    local made: integer
+    if state.proven(l, at) or constant ~= nil and constant >= 0 and constant < state.WORD_BITS then
+        made = state.binary(l, op, moved, count)
+    else
+        made = shifted(l, op, moved, bare, count)
+    end
+    state.give(l, at, state.cut(l, made, width, signed))
+end
+
+-- How many bits of an integer are set, or are 0s ahead of its highest 1 or below its
+-- lowest.
+local function counted(l: Lowering, name: string, value: integer, kind: string): integer
+    local width = state.widthOf(kind)
+    local bits = state.SIGNED[kind] and state.cut(l, value, width, false) or value
+    if name == "count.ones" then
+        return state.unary(l, ir.OP_POPCNT, ir.I64, bits)
+    elseif name == "count.trailing" then
+        if width < state.WORD_BITS then
+            bits = state.binary(l, ir.OP_BOR, bits, state.word(l, 1 << width))
+        end
+        local below = state.binary(l, ir.OP_ISUB, bits, state.word(l, 1))
+
+        return state.unary(
+            l,
+            ir.OP_POPCNT,
+            ir.I64,
+            state.binary(l, ir.OP_BAND, state.unary(l, ir.OP_BNOT, ir.I64, bits), below)
+        )
+    end
+    local step: integer = 1
+    while step < width do
+        bits = state.binary(l, ir.OP_BOR, bits, state.binary(l, ir.OP_USHR, bits, state.word(l, step)))
+        step *= 2
+    end
+
+    return state.binary(l, ir.OP_ISUB, state.word(l, width), state.unary(l, ir.OP_POPCNT, ir.I64, bits))
+end
+
+-- The integer a float is, or a failure.
+local function integral(l: Lowering, at: integer, kind: string): nil
+    local width, signed = state.widthOf(kind), state.SIGNED[kind] == true
+    local value = state.operand(l, at, 1)
+    -- Every width but 64 without a sign is inside a signed state.word.
+    local whole = width < state.WORD_BITS or signed
+    local made = state.unary(l, whole and ir.OP_FCVT_TO_SINT_SAT or ir.OP_FCVT_TO_UINT_SAT, ir.I64, value)
+    if not state.proven(l, at) then
+        local back = state.unary(l, whole and ir.OP_FCVT_FROM_SINT or ir.OP_FCVT_FROM_UINT, ir.F64, made)
+        local other = state.add(l, ir.OP_FCMP, ir.I8, 2, back, value, 0, state.FLOAT_DIFFERENT)
+        -- A float past the largest integer comes to that, which no float is.
+        local beyond = width == state.WORD_BITS
+            and state.compare(l, state.EQUAL, made, state.word(l, signed and ~state.LEAST or -1))
+            or state.compare(l, state.DIFFERENT, state.cut(l, made, width, signed), made)
+        state.failing(l, at, state.either(l, other, beyond), "integer")
+    end
+    state.give(l, at, made)
+end
+
+local function ordered(l: Lowering, at: integer, kind: string): integer
+    local orders = state.SIGNED[kind] and SIGNED_ORDERS or WORD_ORDERS
+    local op: integer = ir.OP_ICMP
+    if kind == "f64" or kind == "f32" then
+        orders, op = FLOAT_ORDERS, ir.OP_FCMP
+    end
+    local condition = orders[state.immediatesOf(l, at).order or ""]
+
+    return state.add(l, op, ir.I8, 2, state.operand(l, at, 1), state.operand(l, at, 2), 0, condition as integer)
+end
+
+--- Records or makes the constant `at` is.
+export function constant(l: Lowering, at: integer, kind: string): nil
+    local bits = state.immediatesOf(l, at).constant
+    if kind == "bool" then
+        state.give(l, at, state.literal(l, ir.I8, (bits == true or bits == 1) and 1 or 0))
+    elseif kind == "f64" or kind == "f32" then
+        state.give(l, at, state.literal(l, kind == "f64" and ir.F64 or ir.F32, bits as integer))
+    else
+        l.constants[
+            l.g.defined[l.g.resultStarts[at]]
+        ] = state.numberOf(bits as integer, state.widthOf(kind), state.SIGNED[kind] == true)
+    end
+end
+
+--- Lowers operation `at`, called `name`, on type `kind`, which is one on numbers.
+--- Answers whether it was.
+export function numeric(l: Lowering, at: integer, name: string, kind: string): boolean
+    local width, signed = state.WIDTHS[kind] or 0, state.SIGNED[kind] == true
+    local floating, checks, wraps, bitwise = FLOATS[name], CHECKED[name], WRAPPING[name], BITS[name]
+    if floating ~= nil then
+        local count = l.g.operandCounts[at]
+        state.give(
+            l,
+            at,
+            state.add(
+                l,
+                floating as integer,
+                kind == "f64" and ir.F64 or ir.F32,
+                count,
+                state.operand(l, at, 1),
+                count > 1 and state.operand(l, at, 2) or 0,
+                count > 2 and state.operand(l, at, 3) or 0,
+                0
+            )
+        )
+        return true
+    elseif checks ~= nil then
+        checked(l, at, checks as integer, state.operand(l, at, 1), state.operand(l, at, 2), kind)
+        return true
+    elseif wraps ~= nil then
+        state.give(
+            l,
+            at,
+            state.cut(
+                l,
+                state.binary(l, wraps as integer, state.operand(l, at, 1), state.operand(l, at, 2)),
+                width,
+                signed
+            )
+        )
+        return true
+    elseif bitwise ~= nil then
+        state.give(l, at, state.binary(l, bitwise as integer, state.operand(l, at, 1), state.operand(l, at, 2)))
+        return true
+    end
+
+    return switch name do
+        case "neg.checked" -> do
+            checked(l, at, ir.OP_ISUB, state.word(l, 0), state.operand(l, at, 1), kind)
+            yield true
+        end
+        case "div.floor", "mod.floor" -> do
+            floored(l, at, kind, name == "mod.floor")
+            yield true
+        end
+        case "add.saturating", "sub.saturating" -> do
+            local op = name == "add.saturating" and ir.OP_IADD or ir.OP_ISUB
+            state.give(l, at, saturating(l, op, state.operand(l, at, 1), state.operand(l, at, 2), kind))
+            yield true
+        end
+        case "not" -> do
+            state.give(
+                l,
+                at,
+                state.cut(
+                    l,
+                    state.unary(l, ir.OP_BNOT, ir.I64, state.operand(l, at, 1)),
+                    signed and state.WORD_BITS or width,
+                    signed
+                )
+            )
+            yield true
+        end
+        case "shift.left" -> do
+            shift(l, at, ir.OP_ISHL, kind)
+            yield true
+        end
+        case "shift.right" -> do
+            shift(l, at, ir.OP_USHR, kind)
+            yield true
+        end
+        case "shift.arithmetic" -> do
+            shift(l, at, ir.OP_SSHR, kind)
+            yield true
+        end
+        case "count.ones", "count.leading", "count.trailing" -> do
+            state.give(l, at, counted(l, name, state.operand(l, at, 1), kind))
+            yield true
+        end
+        case "trunc" -> do
+            local value, machine = state.operand(l, at, 1), kind == "f64" and ir.F64 or ir.F32
+            local below = state.add(l, ir.OP_FCMP, ir.I8, 2, value, state.literal(l, machine, 0), 0, state.FLOAT_BELOW)
+            local up = state.unary(l, ir.OP_CEIL, machine, value)
+            state.give(l, at, state.choose(l, machine, below, up, state.unary(l, ir.OP_FLOOR, machine, value)))
+            yield true
+        end
+        else -> false
+    end
+end
+
+--- Lowers a comparison or a conversion, and answers whether `at` is one.
+export function converting(l: Lowering, at: integer, name: string, kind: string): boolean
+    local width, signed = state.WIDTHS[kind] or 0, state.SIGNED[kind] == true
+    local machine = kind == "f32" and ir.F32 or ir.F64
+
+    return switch name do
+        case "compare" -> do
+            state.give(l, at, ordered(l, at, kind))
+            yield true
+        end
+        case "not.bool" -> do
+            state.give(l, at, state.compare(l, state.EQUAL, state.operand(l, at, 1), state.literal(l, ir.I8, 0)))
+            yield true
+        end
+        case "select" -> do
+            local test, start = state.operand(l, at, 1), l.g.operandStarts[at]
+            local yes: {integer}, no: {integer}, made: {integer} = {}, {}, {}
+            state.addValues(l, start + 1, 1, yes)
+            state.addValues(l, start + 2, 1, no)
+            for part, each in ipairs(state.partsOf(l, l.g.arguments[at])) do
+                made[part] = state.choose(l, each, test, yes[part], no[part])
+            end
+            state.giveAll(l, at, made)
+            yield true
+        end
+        case "narrow.checked" -> do
+            local value = state.operand(l, at, 1)
+            if not state.proven(l, at) and kind ~= "i64" then
+                local other = width == state.WORD_BITS and state.compare(l, state.BELOW, value, state.word(l, 0))
+                    or state.compare(l, state.DIFFERENT, state.cut(l, value, width, signed), value)
+                state.failing(l, at, other, "integer")
+            end
+            state.give(l, at, value)
+            yield true
+        end
+        case "signed.checked" -> do
+            local value = state.operand(l, at, 1)
+            if not state.proven(l, at) then
+                state.failing(l, at, state.compare(l, state.BELOW, value, state.word(l, 0)), "integer")
+            end
+            state.give(l, at, value)
+            yield true
+        end
+        case "narrow.wrapping" -> do
+            state.give(l, at, state.cut(l, state.operand(l, at, 1), width, signed))
+            yield true
+        end
+        case "to.float" -> do
+            state.give(l, at, state.unary(l, ir.OP_FCVT_FROM_SINT, machine, state.operand(l, at, 1)))
+            yield true
+        end
+        case "to.float.unsigned" -> do
+            state.give(l, at, state.unary(l, ir.OP_FCVT_FROM_UINT, machine, state.operand(l, at, 1)))
+            yield true
+        end
+        case "to.int.checked" -> do
+            integral(l, at, kind)
+            yield true
+        end
+        case "widen.float" -> do
+            state.give(l, at, state.unary(l, ir.OP_FPROMOTE, ir.F64, state.operand(l, at, 1)))
+            yield true
+        end
+        case "narrow.float" -> do
+            state.give(l, at, state.unary(l, ir.OP_FDEMOTE, ir.F32, state.operand(l, at, 1)))
+            yield true
+        end
+        case "bits.of" -> do
+            local value = state.operand(l, at, 1)
+            state.give(
+                l,
+                at,
+                machine == ir.F64 and state.unary(l, ir.OP_BITCAST, ir.I64, value)
+                or state.unary(l, ir.OP_UEXTEND, ir.I64, state.unary(l, ir.OP_BITCAST, ir.I32, value))
+            )
+            yield true
+        end
+        case "bits.to" -> do
+            local value = state.operand(l, at, 1)
+            local bits = machine == ir.F64 and value or state.unary(l, ir.OP_IREDUCE, ir.I32, value)
+            state.give(l, at, state.unary(l, ir.OP_BITCAST, machine, bits))
+            yield true
+        end
+        else -> false
+    end
+end
+
+--- Fails unless the index of operation `at` is from 0 to below the length.
+export function checkIndex(l: Lowering, at: integer): nil
+    if state.proven(l, at) then
+        return
+    end
+    local index, length = state.operand(l, at, 1), state.operand(l, at, 2)
+    local outside = state.compare(l, state.NOT_BELOW_WORDS, index, length)
+    local g = l.g
+    local known = l.constants[state.operandId(l, at, 2)]
+    if known == nil or known < 0 then
+        -- A length below 0 is past every index as a state.word. What gives a length
+        -- never does.
+        outside = state.either(l, outside, state.compare(l, state.BELOW, length, state.word(l, 0)))
+    end
+    state.failing(l, at, outside, "index")
+end

@@ -1,12 +1,14 @@
 -- What Nupp's backend makes of the portable typed IR
--- (nupp.core.lowering.own.typedgraph). Each function here is verified, lowered and run
+-- (nupp.core.lowering.own.typed). Each function here is verified, lowered and run
 -- by the machine IR's interpreter, both as lowered and after registers were given out,
 -- and both backends encode it.
 const allocate = require("nupp.compiler.backend.allocate")
 const allocationcheck = require("nupp.compiler.backend.allocationcheck")
 const backends = require("nupp.compiler.backend.list")
 const graph = require("nupp.core.ir.graph")
-const lowering = require("nupp.core.lowering.own.typedgraph")
+const continuations = require("nupp.core.lowering.own.typed.continuations")
+const lowering = require("nupp.core.lowering.own.typed")
+const state = require("nupp.core.lowering.own.typed.state")
 const machine = require("nupp.compiler.backend.ir")
 const oracle = require("nupp.compiler.backend.oracle")
 const verifier = require("nupp.core.ir.verify")
@@ -26,7 +28,7 @@ local M = {}
 
 const FUEL = 100000
 const CONTEXT = 64
-const LAYOUT: lowering.Layout = {results = 512}
+const LAYOUT: state.Layout = {results = 512}
 const MEMORY = 1024
 
 -- An error is a number here: what `FAILURE` was given with this added.
@@ -123,7 +125,7 @@ local function answer(f: machine.Function, g: Graph, arguments: {integer}, calle
     ): (integer, integer, integer)
         assert(args[1] == CONTEXT, "a call without the context")
         local name = f.importNames[import]
-        if name == lowering.FAILURE then
+        if name == state.FAILURE then
             return oracle.OK, MADE + args[2], 0
         end
         local callee = assert(callees[name], name)
@@ -162,9 +164,9 @@ end
 -- `g` lowered and allocated, after both backends encoded it.
 local function lowered(k: Kinds, g: Graph): {machine.Function}
     verifier.verify(g, k.all)
-    local forms: {machine.Function} = {lowering.lower(g, k.all, LAYOUT)}
+    local forms: {machine.Function} = {lowering.lower(g, k.all, LAYOUT, 1)}
     for _, backend in ipairs(backends.backends) do
-        local f = lowering.lower(g, k.all, LAYOUT)
+        local f = lowering.lower(g, k.all, LAYOUT, 1)
         local target = backend.allocate.target({})
         local allocation = allocate.run(f, target)
         allocationcheck.run(f, target, allocation)
@@ -316,7 +318,7 @@ end
 -- Whether `made` is `expected`, or failed for `why` where that is nil.
 local function holds(made: Answer, expected: integer?, why: string, label: string): nil
     if expected == nil then
-        test.eq(reason(made), lowering.REASONS[why], label)
+        test.eq(reason(made), state.REASONS[why], label)
         test.eq((made.failed as integer) - MADE >> 4, 7, label .. ": the place")
     else
         test.eq(made.failed, nil, label)
@@ -645,7 +647,7 @@ function M.aLoopKeepsItsValuesInRegisters(): nil
     local forms = lowered(k, g)
     test.eq(run(forms, g, {10}).values[1], 55)
     test.eq(run(forms, g, {0}).values[1], 0)
-    test.eq(reason(run(forms, g, {200})), lowering.REASONS.overflow)
+    test.eq(reason(run(forms, g, {200})), state.REASONS.overflow)
     -- Nothing but the call that makes the error touches memory.
     for _, f in ipairs(forms) do
         local calls: integer = 0
@@ -723,6 +725,285 @@ function M.aSwitchTakesItsCase(): nil
     test.eq(run(forms, g, {5}).values[1], 305)
 end
 
+-- What `read` does the next time it is called: gives a first part and a status, or
+-- waits.
+local type Reading = {
+    first: integer,
+    status: integer
+}
+
+-- A program of functions by number, and the runtime under it: a stack of frames, the
+-- innermost first, and what waits for an answer.
+local type Program = {
+    graphs: {Graph},
+    normal: {machine.Function},
+    resumed: {machine.Function},
+    memory: oracle.Memory,
+    free: integer,
+    frames: {{integer}},
+    dropped: {integer},
+    reading: Reading
+}
+
+const FRAMES = 1024
+const PROGRAM_MEMORY = 8192
+
+local function enter(p: Program, f: machine.Function, arguments: {integer}): (integer, integer)
+    local hooks = oracle.Hooks(call = function(
+        import: integer,
+        _: integer,
+        args: {integer}
+    ): (integer, integer, integer)
+        local name = f.importNames[import]
+        if name == state.FAILURE then
+            return oracle.OK, MADE + args[2], 0
+        elseif name == continuations.SAVE then
+            local words = p.free
+            p.free += args[4] * 8
+            p.frames[#p.frames + 1] = {args[2], args[3], words}
+            return oracle.OK, words, 0
+        elseif name == "tests.read" then
+            return oracle.OK, p.reading.first, p.reading.status
+        elseif name == "tests.clean" then
+            p.dropped[#p.dropped + 1] = args[2]
+            return oracle.OK, 0, 0
+        end
+        for id, g in ipairs(p.graphs) do
+            if g.name == name then
+                local first, status = enter(p, p.normal[id], args)
+
+                return oracle.OK, first, status
+            end
+        end
+        error("no function " .. name, 0)
+    end)
+    local made = oracle.run(f, arguments, p.memory, hooks, FUEL)
+    test.eq(made.status, oracle.OK, f.name)
+
+    return made.word, made.word2
+end
+
+-- Goes on with every frame the program has, given what the first of them waits for.
+-- Those a function makes as it goes on are inside the ones that are left.
+local function continued(p: Program, first: integer, status: integer): (integer, integer)
+    local frames = p.frames
+    p.frames = {}
+    for index, frame in ipairs(frames) do
+        first, status = enter(p, p.resumed[frame[1]], {CONTEXT, frame[3], frame[2], first, status})
+        if status == state.SUSPENDED then
+            for rest = index + 1, #frames do
+                p.frames[#p.frames + 1] = frames[rest]
+            end
+
+            return first, status
+        end
+    end
+
+    return first, status
+end
+
+-- The function that reads: it adds what `read` gives to its arguments, and has values
+-- of each kind and a constant to keep while it waits.
+local function reader(k: Kinds, suspends: boolean): Graph
+    local i64, f64, bool = number(k, "i64"), number(k, "f64"), number(k, "bool")
+    local does = signature({i64, f64}, {f64, i64}, true)
+    does.suspends, does.frees = suspends, suspends
+    local callee = signature({i64}, {i64, f64}, true)
+    callee.suspends, callee.frees = suspends, suspends
+    local g = graph.new("tests.total", does)
+    local _, p = graph.block(g, {plain(i64), plain(f64)})
+    local _, held = graph.emit(g, "const", i64, {}, {plain(i64)}, {constant = 100})
+    local _, less = graph.emit(g, "compare", i64, {p[1], held[1]}, {plain(bool)}, {order = "lt"})
+    local edges: {Edge} = {{to = 2, passes = {p[1]}}}
+    if suspends then
+        edges[2] = {to = 3, passes = {p[1]}}
+    end
+    local _, read = graph.emit(
+        g,
+        "call",
+        0,
+        {p[1]},
+        {plain(i64), plain(f64)},
+        {name = "tests.read", signature = callee, point = suspends and 4 or nil},
+        edges,
+        5
+    )
+    local _, sum = graph.emit(
+        g,
+        "add.checked",
+        i64,
+        {read[1], held[1]},
+        {plain(i64)},
+        nil,
+        {{to = 2, passes = {p[1]}}},
+        6
+    )
+    local _, both = graph.emit(g, "add.float", f64, {read[2], p[2]}, {plain(f64)})
+    local _, chosen = graph.emit(g, "select", i64, {less[1], sum[1], p[1]}, {plain(i64)})
+    graph.emit(g, "return", 0, {both[1], chosen[1]}, {})
+    local clean = signature({i64}, {}, false)
+    local _, lost = graph.block(g, {own(number(k, "error")), plain(i64)})
+    graph.emit(g, "call", 0, {lost[2]}, {}, {name = "tests.clean", signature = clean})
+    graph.emit(g, "raise", 0, {lost[1]}, {})
+    if suspends then
+        local _, gone = graph.block(g, {plain(i64)})
+        graph.emit(g, "call", 0, {gone[1]}, {}, {name = "tests.clean", signature = clean})
+        graph.emit(g, "dropped", 0, {}, {})
+    end
+
+    return g
+end
+
+-- The function that calls it twice and adds what it gives.
+local function twice(k: Kinds): Graph
+    local i64, f64 = number(k, "i64"), number(k, "f64")
+    local does = signature({i64}, {i64}, true)
+    does.suspends, does.frees = true, true
+    local callee = signature({i64, f64}, {f64, i64}, true)
+    callee.suspends, callee.frees = true, true
+    local g = graph.new("tests.twice", does)
+    local _, p = graph.block(g, {plain(i64)})
+    local _, half = graph.emit(g, "const", f64, {}, {plain(f64)}, {constant = bits(0.5)})
+    local sums: {integer} = {}
+    for point = 1, 2 do
+        local _, made = graph.emit(
+            g,
+            "call",
+            0,
+            {p[1], half[1]},
+            {plain(f64), plain(i64)},
+            {name = "tests.total", signature = callee, point = point},
+            {{to = 2, passes = {}}, {to = 3, passes = {}}}
+        )
+        sums[point] = made[2]
+    end
+    local _, sum = graph.emit(g, "add.wrapping", i64, sums, {plain(i64)})
+    graph.emit(g, "return", 0, {sum[1]}, {})
+    local _, lost = graph.block(g, {own(number(k, "error"))})
+    graph.emit(g, "raise", 0, {lost[1]}, {})
+    graph.block(g, {})
+    graph.emit(g, "dropped", 0, {}, {})
+
+    return g
+end
+
+-- `graphs` as a program, `form` of each: as lowered, or after registers were given out.
+local function program(k: Kinds, graphs: {Graph}, form: integer): Program
+    local bytes: {integer} = {}
+    for at = 1, PROGRAM_MEMORY do
+        bytes[at] = 0
+    end
+    local p: Program = {
+        graphs = graphs,
+        normal = {},
+        resumed = {},
+        memory = oracle.Memory(bytes = bytes, stackBase = PROGRAM_MEMORY),
+        free = FRAMES,
+        frames = {},
+        dropped = {},
+        reading = {first = 0, status = 0}
+    }
+    for id, g in ipairs(graphs) do
+        verifier.verify(g, k.all)
+        p.normal[id] = lowering.lower(g, k.all, LAYOUT, id)
+        p.resumed[id] = lowering.resume(g, k.all, LAYOUT, id) as machine.Function
+        if form > 0 then
+            local target = backends.backends[form].allocate.target({})
+            for _, f in ipairs({p.normal[id], p.resumed[id]}) do
+                allocationcheck.run(f, target, allocate.run(f, target))
+            end
+        end
+    end
+
+    return p
+end
+
+-- Leaves `value` where a function gives its second part.
+local function leaveSecond(p: Program, value: integer): nil
+    for at = 0, 7 do
+        p.memory.bytes[CONTEXT + LAYOUT.results + at + 1] = value >> at * 8 & 255
+    end
+end
+
+function M.aFunctionGoesOnWhereItStopped(): nil
+    local k = world()
+    local graphs = {reader(k, true), twice(k)}
+    for form = 0, #backends.backends do
+        local p = program(k, graphs, form)
+        leaveSecond(p, bits(1.25))
+        -- Without stopping.
+        p.reading = {first = 7, status = 0}
+        local first, status = enter(p, p.normal[2], {CONTEXT, 3})
+        test.eq(status, 0)
+        test.eq(first, 214)
+        test.eq(#p.frames, 0)
+        -- Stopping in both calls, and an answer for each.
+        p.reading = {first = 0, status = state.SUSPENDED}
+        first, status = enter(p, p.normal[2], {CONTEXT, 3})
+        test.eq(status, state.SUSPENDED)
+        test.eq(#p.frames, 2)
+        test.eq(p.frames[1][1], 1)
+        test.eq(p.frames[1][2], 4)
+        test.eq(p.frames[2][1], 2)
+        test.eq(p.frames[2][2], 1)
+        leaveSecond(p, bits(1.25))
+        first, status = continued(p, 7, 0)
+        test.eq(status, state.SUSPENDED)
+        test.eq(#p.frames, 2)
+        test.eq(p.frames[2][2], 2)
+        leaveSecond(p, bits(1.25))
+        first, status = continued(p, 8, 0)
+        test.eq(status, 0)
+        test.eq(first, 215)
+        test.eq(#p.dropped, 0)
+        -- The answer is an error: the function's block for it runs, and its caller's.
+        enter(p, p.normal[2], {CONTEXT, 3})
+        first, status = continued(p, 0, 77)
+        test.eq(status, 77)
+        test.eq(p.dropped[1], 3)
+        -- A check fails after it went on.
+        enter(p, p.normal[2], {CONTEXT, 9})
+        first, status = continued(p, MOST, 0)
+        test.eq(status - MADE & 15, state.REASONS.overflow)
+        test.eq(p.dropped[2], 9)
+        -- The task is dropped: what waits cleans up, and so do its callers.
+        enter(p, p.normal[2], {CONTEXT, 5})
+        first, status = continued(p, 0, state.DROPPED)
+        test.eq(status, state.DROPPED)
+        test.eq(p.dropped[3], 5)
+        test.eq(#p.dropped, 3)
+    end
+    local _, points = lowering.resume(graphs[1], k.all, LAYOUT, 1)
+    test.eq(#points, 1)
+    test.eq(points[1].number, 4)
+    test.eq(#points[1].types, 3)
+end
+
+-- The code of a function that can suspend is that of one that can't, up to the blocks
+-- that seldom run.
+function M.aSuspensionPointCostsNothing(): nil
+    local k = world()
+
+    local function often(suspends: boolean): string
+        local g = reader(k, suspends)
+        verifier.verify(g, k.all)
+        local f = lowering.lower(g, k.all, LAYOUT, 1)
+        local lines: {string} = {}
+        for block = 1, #f.blockStart do
+            if not (f.cold as {[integer]: boolean})[block] then
+                for at = f.blockStart[block], f.blockEnd[block] do
+                    local line = {f.op[at], f.kind[at], f.imm[at], f.aux[at], f.nargs[at], f.nedges[at]}
+                    lines[#lines + 1] = table.concat(line, " ")
+                end
+            end
+        end
+
+        return table.concat(lines, "\n")
+    end
+
+    test.eq(often(true), often(false))
+end
+
 function M.whatHasNoFormIsNamed(): nil
     local k = world()
     local g = graph.new("texts", signature({}, {number(k, "i64")}, false))
@@ -738,7 +1019,7 @@ function M.whatHasNoFormIsNamed(): nil
     local _, length = graph.emit(g, "length", number(k, "string"), {text[1]}, {plain(number(k, "i64"))})
     graph.emit(g, "return", 0, {length[1]}, {})
     verifier.verify(g, k.all)
-    local ok, problem = pcall(lowering.lower, g, k.all, LAYOUT)
+    local ok, problem = pcall(lowering.lower, g, k.all, LAYOUT, 1)
     test.eq(ok, false)
     test.eq(problem, "typed IR: no machine form of const.string yet")
 end

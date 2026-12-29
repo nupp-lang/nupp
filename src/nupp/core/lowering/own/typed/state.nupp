@@ -1,0 +1,422 @@
+-- What lowering a function of the typed IR (nupp.core.lowering.own.typed) knows as it
+-- goes, and the operations everything there adds.
+
+const ir = require("nupp.compiler.backend.ir")
+const operations = require("nupp.core.ir.operations")
+const {type Graph, type Immediates, type Signature, type Types} = require("nupp.core.ir.graph")
+
+--- What the runtime decides that a function's code knows.
+export type Layout = {
+    --- Where in a context a function leaves what no register gives.
+    results: integer
+}
+
+--- The runtime function that makes the error of a failed check. It takes the context
+--- and the check's place and reason as one word (`placed`), and gives the error.
+export const FAILURE = "nupp.runtime.core.failure.made"
+
+--- Why a check failed, which is the low bits of what `FAILURE` is given.
+export const REASONS: {[string]: integer} = {overflow = 1, zero = 2, index = 3, integer = 4}
+
+export const REASON_BITS = 4
+
+export const WORD_BITS = 64
+export const BYTE_BITS = 8
+export const LEAST: integer = 1 << 63
+export const POINTER = ir.I64
+
+--- What a function that can suspend gives in place of an error: that it did, or, where
+--- its task was dropped while it waited, that it cleaned up. No error is at these.
+export const SUSPENDED = 1
+
+export const DROPPED = 2
+
+--- An integer's or a float's width in bits, and which are read with a sign.
+export const WIDTHS: {
+    [string]: integer
+} = {i8 = 8, i16 = 16, i32 = 32, i64 = 64, u8 = 8, u16 = 16, u32 = 32, u64 = 64, f32 = 32, f64 = 64, bool = 8, ptr = 64}
+
+export const SIGNED: {[string]: boolean} = {i8 = true, i16 = true, i32 = true, i64 = true}
+
+export const EQUAL = ir.condition("eq")
+export const DIFFERENT = ir.condition("ne")
+export const BELOW = ir.condition("slt")
+export const BELOW_WORDS = ir.condition("ult")
+export const NOT_BELOW_WORDS = ir.condition("uge")
+export const FLOAT_DIFFERENT = ir.condition("ne")
+export const FLOAT_BELOW = ir.condition("lt")
+
+--- A failure edge with a block of its own: what that is called, the edge, and what
+--- `FAILURE` is given.
+export type Stub = {
+    label: integer,
+    edge: integer,
+    placed: integer
+}
+
+--- A block for what is seldom left of the call `at`, whose `status` is not 0.
+export type Save = {
+    label: integer,
+    at: integer,
+    status: integer
+}
+
+--- The state of one lowering.
+export type Lowering = {
+    g: Graph,
+    types: Types,
+    layout: Layout,
+    f: ir.Function,
+
+    -- By type, the machine kinds of its parts.
+    parts: {[integer]: {integer}},
+
+    -- By value, the place in `held` of its first machine value, which the rest follow,
+    -- or 0 for a word constant, which `constants` has and a block makes where it is
+    -- read.
+    named: {integer},
+    held: {integer},
+    constants: {[integer]: integer},
+
+    -- The last machine value given out, and the context.
+    last: integer,
+    context: integer,
+
+    -- The words the current block made.
+    words: {[integer]: integer},
+
+    -- The import of each function's name.
+    imports: {[string]: integer},
+    stubs: {Stub},
+    saves: {Save},
+
+    -- In the code that goes on from suspension points, the calls that may not have
+    -- succeeded.
+    losses: {Save},
+
+    -- Whether a check goes to the function's block for raising.
+    raises: boolean,
+    cold: {[integer]: boolean},
+
+    -- What an edge calls a block that has no number yet, below 0: block `b` of the
+    -- graph is -b, the block for raising comes after those, and any other takes the
+    -- next one down. `numbers` has the number of each that was begun.
+    label: integer,
+    numbers: {[integer]: integer},
+
+    -- The function's number in the program, and whether this is the code that goes on
+    -- from its suspension points.
+    id: integer,
+    resuming: boolean,
+
+    -- By suspending operation, the values its block reads after it.
+    live: {[integer]: {integer}}
+}
+
+export function unsupported(what: string): never
+    error("typed IR: no machine form of " .. what .. " yet", 0)
+end
+
+export function widthOf(kind: string): integer
+    return WIDTHS[kind] as integer
+end
+
+export function nameOf(l: Lowering, at: integer): string
+    return operations.OPERATIONS[l.g.kinds[at]].name
+end
+
+export function immediatesOf(l: Lowering, at: integer): Immediates
+    return l.g.immediates[at] or {}
+end
+
+export function kindOf(l: Lowering, type_: integer): string
+    return l.types.rows[type_].kind
+end
+
+--- Adds the machine kinds of the parts of a value of type `number` to `into`.
+export function addParts(l: Lowering, number: integer, into: {integer}): nil
+    local row = l.types.rows[number]
+    local kind = row.kind
+    if kind == "f64" or kind == "f32" then
+        into[#into + 1] = kind == "f64" and ir.F64 or ir.F32
+    elseif kind == "bool" then
+        into[#into + 1] = ir.I8
+    elseif WIDTHS[kind] ~= nil then
+        into[#into + 1] = ir.I64
+    elseif kind == "struct" then
+        for _, field in ipairs(row.fields) do
+            addParts(l, field.type, into)
+        end
+    elseif kind == "vector" or kind == "mask" or kind == "any" or kind == "pack" or kind == "nil" then
+        unsupported("a value of type " .. kind)
+    elseif kind == "optional" then
+        -- A reference that is nil is 0. Anything else says ahead of it whether it is
+        -- one.
+        local inner = l.types.rows[row.of[1]].kind
+        if WIDTHS[inner] ~= nil or inner == "struct" or inner == "optional" then
+            into[#into + 1] = ir.I8
+        end
+        addParts(l, row.of[1], into)
+    else
+        into[#into + 1] = POINTER
+    end
+end
+
+export function partsOf(l: Lowering, number: integer): {integer}
+    local parts = l.parts[number]
+    if parts == nil then
+        parts = {}
+        addParts(l, number, parts)
+        l.parts[number] = parts
+    end
+
+    return parts
+end
+
+--- Adds `op` on the first `count` of `a`, `b` and `c`, and answers what it gives.
+export function add(
+    l: Lowering,
+    op: integer,
+    kind: integer,
+    count: integer,
+    a: integer,
+    b: integer,
+    c: integer,
+    aux: integer
+): integer
+    l.last += 1
+    ir.append(l.f, op, l.last, kind, count, a, b, c, 0, aux)
+
+    return l.last
+end
+
+export function unary(l: Lowering, op: integer, kind: integer, a: integer): integer
+    return add(l, op, kind, 1, a, 0, 0, 0)
+end
+
+--- `op` on two words.
+export function binary(l: Lowering, op: integer, a: integer, b: integer): integer
+    return add(l, op, ir.I64, 2, a, b, 0, 0)
+end
+
+export function compare(l: Lowering, condition: integer, a: integer, b: integer): integer
+    return add(l, ir.OP_ICMP, ir.I8, 2, a, b, 0, condition)
+end
+
+export function choose(l: Lowering, kind: integer, test: integer, yes: integer, no: integer): integer
+    return add(l, ir.OP_SELECT, kind, 3, test, yes, no, 0)
+end
+
+export function either(l: Lowering, a: integer, b: integer): integer
+    return add(l, ir.OP_BOR, ir.I8, 2, a, b, 0, 0)
+end
+
+--- The machine value of the word `value`, which a block makes once.
+export function word(l: Lowering, value: integer): integer
+    local made = l.words[value]
+    if made == nil then
+        l.last += 1
+        made = l.last
+        ir.append(l.f, ir.OP_ICONST, l.last, ir.I64, 0, 0, 0, 0, value, 0)
+        l.words[value] = l.last
+    end
+
+    return made as integer
+end
+
+--- A boolean's literal, or a float's of `kind` from its bits.
+export function literal(l: Lowering, kind: integer, bits: integer): integer
+    l.last += 1
+    ir.append(l.f, ir.isFloat(kind) and ir.OP_FCONST or ir.OP_ICONST, l.last, kind, 0, 0, 0, 0, bits, 0)
+
+    return l.last
+end
+
+--- The first machine value of value `id`.
+export function valueOf(l: Lowering, id: integer): integer
+    local constant = l.constants[id]
+
+    return constant ~= nil and word(l, constant as integer) or l.held[l.named[id]]
+end
+
+export function operandId(l: Lowering, at: integer, index: integer): integer
+    return l.g.operands[l.g.operandStarts[at] + index - 1]
+end
+
+export function operand(l: Lowering, at: integer, index: integer): integer
+    return valueOf(l, operandId(l, at, index))
+end
+
+--- Adds the machine values of the `count` values from `start` of the runs to `into`.
+export function addValues(l: Lowering, start: integer, count: integer, into: {integer}): nil
+    for place = start, start + count - 1 do
+        local id = l.g.operands[place]
+        for part = 1, #partsOf(l, l.g.types[id]) do
+            into[#into + 1] = part == 1 and valueOf(l, id) or l.held[l.named[id] + part - 1]
+        end
+    end
+end
+
+--- The number `width` low bits of `bits` are, with a sign or without one.
+export function numberOf(bits: integer, width: integer, signed: boolean): integer
+    if width == WORD_BITS then
+        return bits
+    end
+    local low = bits & (1 << width) - 1
+
+    return signed and low >> width - 1 ~= 0 and low - (1 << width) or low
+end
+
+--- `value` cut to the low `width` bits, as a whole word.
+export function cut(l: Lowering, value: integer, width: integer, signed: boolean): integer
+    if width == WORD_BITS then
+        return value
+    elseif not signed then
+        return binary(l, ir.OP_BAND, value, word(l, (1 << width) - 1))
+    end
+    local amount = word(l, WORD_BITS - width)
+
+    return binary(l, ir.OP_SSHR, binary(l, ir.OP_ISHL, value, amount), amount)
+end
+
+--- Ends the machine block being filled.
+export function finish(l: Lowering): nil
+    l.f.blockEnd[#l.f.blockStart] = #l.f.op
+end
+
+--- Begins the next machine block, whose parameters are given after this.
+export function begin(l: Lowering): integer
+    local f = l.f
+    local number = #f.blockStart + 1
+    f.blockStart[number], f.firstParam[number], f.nparams[number] = #f.op + 1, #f.params + 1, 0
+
+    return number
+end
+
+export function parameter(l: Lowering, block: integer, kind: integer): integer
+    local f = l.f
+    l.last += 1
+    f.params[#f.params + 1] = l.last
+    f.nparams[block] += 1
+    ir.value(f, l.last, kind, -block)
+
+    return l.last
+end
+
+--- What an edge calls block `block` of the graph.
+export function towards(block: integer): integer
+    return -block
+end
+
+--- What an edge calls the block that raises.
+export function raising(l: Lowering): integer
+    return -(#l.g.firsts + 1)
+end
+
+--- What edges are to call a block that is added later.
+export function named(l: Lowering): integer
+    l.label -= 1
+
+    return l.label
+end
+
+--- Begins the block edges call `label`.
+export function place(l: Lowering, label: integer): integer
+    local number = begin(l)
+    l.numbers[label], l.words = number, {}
+
+    return number
+end
+
+--- Ends the block with a branch to `label` where `test` isn't 0, and goes on in the
+--- next one.
+export function leave(l: Lowering, test: integer, label: integer, passes: {integer}): nil
+    local f = l.f
+    local last = ir.append(f, ir.OP_BRIF, 0, 0, 1, test, 0, 0, 0, 0)
+    ir.edge(f, last, label, passes)
+    ir.edge(f, last, #f.blockStart + 1, {})
+    finish(l)
+    begin(l)
+end
+
+--- Ends the block by going to `label`.
+export function go(l: Lowering, label: integer, passes: {integer}): nil
+    ir.edge(l.f, ir.append(l.f, ir.OP_JUMP, 0, 0, 0, 0, 0, 0, 0, 0), label, passes)
+    finish(l)
+end
+
+--- What `FAILURE` is given for operation `at` failing for `reason`.
+export function placed(l: Lowering, at: integer, reason: string): integer
+    return l.g.positions[at] << REASON_BITS | (REASONS[reason] as integer)
+end
+
+--- Whether `block` only raises the error it is given.
+export function onlyRaises(l: Lowering, block: integer): boolean
+    local g = l.g
+    if g.counts[block] ~= 1 or g.parameterCounts[block] ~= 1 then
+        return false
+    end
+    local at = g.firsts[block]
+
+    return nameOf(l, at) == "raise" and operandId(l, at, 1) == g.defined[g.parameterStarts[block]]
+end
+
+--- Leaves for operation `at`'s failure edge where `test` isn't 0, and goes on in the
+--- next block. The operation's proof was looked at before.
+export function failing(l: Lowering, at: integer, test: integer, reason: string): nil
+    local edge = l.g.edgeStarts[at]
+    if onlyRaises(l, l.g.targets[edge]) then
+        l.raises = true
+        leave(l, test, raising(l), {word(l, placed(l, at, reason))})
+    else
+        local label = named(l)
+        l.stubs[#l.stubs + 1] = {label = label, edge = edge, placed = placed(l, at, reason)}
+        leave(l, test, label, {})
+    end
+end
+
+--- Whether operation `at` has a proof that it can't fail.
+export function proven(l: Lowering, at: integer): boolean
+    return (immediatesOf(l, at).proof or 0) ~= 0
+end
+
+--- Says that value `id` is `parts`.
+export function hold(l: Lowering, id: integer, parts: {integer}): nil
+    l.named[id] = #l.held + 1
+    for _, value in ipairs(parts) do
+        l.held[#l.held + 1] = value
+    end
+end
+
+--- Says that operation `at` gives the one machine value `value`.
+export function give(l: Lowering, at: integer, value: integer): nil
+    hold(l, l.g.defined[l.g.resultStarts[at]], {value})
+end
+
+--- Says that operation `at` gives the machine values `parts`, over all its results.
+export function giveAll(l: Lowering, at: integer, parts: {integer}): nil
+    local g = l.g
+    local next: integer = 1
+    for index = 0, g.resultCounts[at] - 1 do
+        local id = g.defined[g.resultStarts[at] + index]
+        local own: {integer} = {}
+        for part = 1, #partsOf(l, g.types[id]) do
+            own[part], next = parts[next], next + 1
+        end
+        hold(l, id, own)
+    end
+end
+
+--- What the `index`th edge of operation `at` passes, after `first` where there is one.
+export function passedBy(l: Lowering, at: integer, index: integer, first: integer?): {integer}
+    local edge = l.g.edgeStarts[at] + index - 1
+    local values: {integer} = first ~= nil and {first as integer} or {}
+    addValues(l, l.g.passedStarts[edge], l.g.passedCounts[edge], values)
+
+    return values
+end
+
+--- What an edge calls the target of the `index`th edge of operation `at`.
+export function targetOf(l: Lowering, at: integer, index: integer): integer
+    return towards(l.g.targets[l.g.edgeStarts[at] + index - 1])
+end
