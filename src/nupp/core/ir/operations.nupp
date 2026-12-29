@@ -43,11 +43,15 @@ and a `point`: the number of the place it goes on from, unique in the function a
 before any optimization. What is saved there is every value still read after it, in the
 block when it succeeds or on either edge.
 
-A program is saved only where it asks to be, by a call that suspends the task that makes
-it. The other tasks are saved where they wait. So the points are the calls and waits that
+A program is saved only where it asks to be, by a call of `snapshot.point`, which suspends
+the task that makes it. The other tasks are saved where they wait. So the points are the calls and waits that
 can suspend, and nothing else is a place to save from: not a loop's back edge, an
 allocation or a store. Where a value is at a point is a table beside the code. A function
 that never suspends has no points, and between two points a save constrains nothing.
+
+A block a drop goes to, and every one after it, only cleans up. Its last is `dropped`, not
+`return`, as there are no results, nor `raise`. The caller then goes on from the drop edge
+of its own call. An error on the way goes to `error.lost`.
 
 `terminator` is the last of its block.
 ]]
@@ -79,7 +83,8 @@ export const EFFECTS: {
     reads = "it reads memory something else can write",
     writes = "it writes memory something else can read",
     allocates = "it makes storage",
-    frees = "it can end the last claim of an object, which runs that object's drops. One of those that fails while an error is on its way adds its text to that error, which stays the first",
+    frees = "it can end the last claim of an object, which runs that object's drops. One of those that fails while an error is on its way adds its text to that error, which stays the first. With no error on its way, that text is noted as error.lost does and the program goes on",
+    moves = "it can move a list's storage, so a place that was lent ends here",
     calls = "it runs code this function can't see, which can do any of these",
     terminator = "it is the last of its block"
 }
@@ -89,6 +94,7 @@ export const SETS: {
     [string]: string
 } = {
     int = "i8 i16 i32 i64 u8 u16 u32 u64",
+    narrow = "i8 i16 i32 u8 u16 u32",
     signed = "i8 i16 i32 i64",
     float = "f32 f64",
     number = "int float",
@@ -114,7 +120,7 @@ export const IMMEDIATES: {
     order = "for a comparison: eq ne lt le",
     lane = "a lane's number",
     lanes = "a lane's number for each lane",
-    field = "a field's ID",
+    field = "a field's ID, or a capture's or module variable's number, each from 1",
     code = "which error the language raises"
 }
 
@@ -195,7 +201,15 @@ export const OPERATIONS: {Operation} = {
     row("compare", "scalar", "T T", "bool", "", "order", "a comparison, false for a NaN but where it is ne"),
     row("not.bool", "", "bool", "bool", "", "", "the other one"),
     row("select", "value", "bool T T", "T", "", "", "the first where the boolean is true; plain values only"),
-    row("extend", "int", "T", "i64", "", "", "the same number, wider"),
+    row(
+        "extend",
+        "narrow",
+        "T",
+        "i64",
+        "",
+        "",
+        "the same number, wider; a u64 goes by signed.checked or signed.wrapping"
+    ),
     row("narrow.checked", "int", "i64", "T", "fails", "proof", "the same number, or a failure when it doesn't fit"),
     row("narrow.wrapping", "int", "i64", "T", "", "", "its low bits"),
     row("to.float", "float", "i64", "T", "", "", "the nearest float to a signed integer"),
@@ -240,7 +254,15 @@ export const OPERATIONS: {Operation} = {
     row("init", "value", "ref R own S", "", "writes", "path", "puts the first value in a place of an unsealed object"),
     row("seal", "ref", "ref T", "", "", "", "says every field is initialized"),
     row("region.open", "", "", "own region", "allocates", "", "storage freed at once"),
-    row("region.close", "", "own region", "", "frees", "", "frees it, after the drops of what it holds"),
+    row(
+        "region.close",
+        "",
+        "own region",
+        "",
+        "frees",
+        "",
+        "runs the drops of all it holds, the last object made first, then frees it"
+    ),
 
     -- Places. A base is an object, a cell, or a place that was lent. An index fails
     -- where it is outside, unless `proof` names what shows it isn't.
@@ -449,7 +471,15 @@ export const OPERATIONS: {Operation} = {
     -- The last of a block.
     row("jump", "", "", "", "terminator", "", "goes to a block"),
     row("branch", "", "bool", "", "terminator", "", "goes to the first of two blocks where it is true"),
-    row("switch", "scalar", "T", "", "terminator", "constant", "goes to the block of its value, or to the last"),
+    row(
+        "switch",
+        "scalar",
+        "T",
+        "",
+        "terminator",
+        "constant",
+        "goes to the block of its value, or to the last; the constant lists the values, all different, in the order of the other edges"
+    ),
     row("return", "", "...", "", "terminator", "signature", "gives the results"),
     row("raise", "", "own error", "", "terminator", "", "fails the function"),
     row("raise.code", "", "", "own error", "allocates", "code", "makes an error the language raises, with its place"),
@@ -505,8 +535,44 @@ export const OPERATIONS: {Operation} = {
         "own pack",
         "calls",
         "signature",
-        "call.dynamic, where an error runs the second value as its handler before anything unwinds"
-    )
+        "call.dynamic, where an error nothing on the way catches runs the second value as its handler, where it is made and before anything unwinds; a failure block that only cleans up and raises the error doesn't catch it"
+    ),
+
+    -- The end of a task that was dropped while it waited.
+    row(
+        "dropped",
+        "",
+        "",
+        "",
+        "terminator",
+        "",
+        "ends the function after its cleanup; the caller goes on from its drop edge"
+    ),
+    row("error.lost", "", "own error", "", "frees", "", "notes on the task an error that has nowhere to go"),
+
+    -- The end of a list, which is where one grows.
+    row(
+        "list.push",
+        "value",
+        "ref list own T",
+        "",
+        "writes allocates moves fails",
+        "",
+        "puts one more element at the end"
+    ),
+    row(
+        "list.pop",
+        "value",
+        "ref list",
+        "own T?",
+        "reads writes",
+        "",
+        "takes the last element, or gives nil when there is none"
+    ),
+
+    -- An unsigned 64-bit number as a signed one. The other way is narrow of u64.
+    row("signed.checked", "", "u64", "i64", "fails", "proof", "the same number, or a failure when it doesn't fit"),
+    row("signed.wrapping", "", "u64", "i64", "", "", "the same bits")
 }
 
 local byName: {[string]: integer} = {}
