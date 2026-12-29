@@ -131,7 +131,6 @@ local function built(handler)
         -- The code of each handler graph the interpreter has run.
         emitted = {},
         dispatch = context.DISPATCH_TABLE.value,
-        templates = context.TEMPLATES.value,
         serviceScope = context.SERVICE_SCOPE.value,
         scopeError = closure.layout.offsets.error,
         auxPtr = assert(targetlayout.of(heap, "aarch64-apple-darwin")).offsets.auxPtr,
@@ -345,9 +344,8 @@ local function compiled(s, program, options, phases)
     if not s.graphs[program.code:byte(entry * 16 + 1)] then
         return nil
     end
-    -- Compiled code counts no back edges: its function is compiled already.
     local destination = target(s, "compiled")
-    local with = {check = true, entry = entry, context = {[s.templates] = 0}, machine = destination.machine}
+    local with = {check = true, entry = entry, machine = destination.machine}
     for k, v in pairs(options or {}) do
         with[k] = v
     end

@@ -255,9 +255,9 @@ export function shape(op: uint64): uint64
     elseif op == TYPED_CALLIMPORT then
         return 0x7102ULL
     elseif op == TYPED_CALLF then
-        return 0xF002ULL
+        return 0x7002ULL
     elseif op == TYPED_CALLI then
-        return 0xF002ULL
+        return 0x7002ULL
     elseif op == TYPED_CALLC then
         return 0x60000007002ULL
     elseif op == TYPED_PANIC then
