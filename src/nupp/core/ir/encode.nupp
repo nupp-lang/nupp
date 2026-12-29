@@ -134,7 +134,8 @@ end
 local function functionBytes(w: Writer, g: graphs.Graph): string
     local numbers, order = numbered(g)
     local head: Out, values: Out, blocks: Out, rows: Out = {}, {}, {}, {}
-    local edges: Out, reads: Out, rest: Out = {}, {}, {}
+    local edges: Out, reads: Out, rest: Out, fills: Out = {}, {}, {}, {}
+    local unfinished: integer = 0
 
     local function read(start: integer, count: integer): nil
         for index = start, start + count - 1 do
@@ -156,6 +157,15 @@ local function functionBytes(w: Writer, g: graphs.Graph): string
             put(values, numbers[origin] as integer)
         else
             put(values, origin & (NUMBER - 1))
+        end
+        local filled = g.filled[old]
+        if filled ~= nil then
+            unfinished += 1
+            put(fills, numbers[old] as integer)
+            put(fills, #(filled as {integer}))
+            for _, id in ipairs(filled as {integer}) do
+                put(fills, id)
+            end
         end
     end
     for block = 1, #g.firsts do
@@ -189,6 +199,7 @@ local function functionBytes(w: Writer, g: graphs.Graph): string
     put(head, edgeCount)
     put(head, #reads)
     put(head, held)
+    put(head, unfinished)
 
     return table.concat({
         table.concat(head),
@@ -197,7 +208,8 @@ local function functionBytes(w: Writer, g: graphs.Graph): string
         table.concat(rows),
         table.concat(edges),
         table.concat(reads),
-        table.concat(rest)
+        table.concat(rest),
+        table.concat(fills)
     })
 end
 

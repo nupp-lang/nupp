@@ -19,11 +19,14 @@ or as many 0s, but one of a reference is only that, since no object is 0.
 A frame is a function, the number of the point it waits at, and the words of what it reads
 after it, by value number. A task that waits for something has that too, so what waits is
 asked for once however often it is saved. A record that isn't finished says of each field
-whether it is filled. A place that was lent is its object and the way to it from there. How often an object is claimed isn't written: the reader counts
-who claims it.
+whether it is filled. The program says which fields
+those are, so a save with others is refused. A place that was lent is its object and the way
+to it from there. How often an object is claimed isn't written: the reader counts who claims
+it.
 ]]
 local graphs = require("nupp.core.ir.graph")
 local operations = require("nupp.core.ir.operations")
+local points = require("nupp.core.ir.points")
 
 export const MAGIC = "NUPPSV\0\1"
 export const MAJOR = 1
@@ -114,41 +117,22 @@ export function constants(g: graphs.Graph, at: integer): {integer}
     return out
 end
 
---- What is saved of a function that waits at operation `at`: the values something reads
---- after it, in order. A value that `const` makes in the block is made again.
-export function kept(g: graphs.Graph, at: integer): {integer}
-    local read: {[integer]: boolean} = {}
-
-    local function run(start: integer, count: integer): nil
-        for index = start, start + count - 1 do
-            read[g.operands[index]] = true
+--- The point `number` of `g`, or nil.
+export function pointOf(g: graphs.Graph, number: integer): points.Point?
+    for _, point in ipairs(points.of(g)) do
+        if point.number == number then
+            return point
         end
     end
 
-    local block: integer = 1
-    while g.firsts[block] + g.counts[block] <= at do
-        block += 1
-    end
-    for each = at, g.firsts[block] + g.counts[block] - 1 do
-        if each > at then
-            run(g.operandStarts[each], g.operandCounts[each])
-        end
-        for edge = g.edgeStarts[each], g.edgeStarts[each] + g.edgeCounts[each] - 1 do
-            run(g.passedStarts[edge], g.passedCounts[edge])
-        end
-    end
-    -- What is made at the point or after it isn't there yet.
-    for each = at, g.firsts[block] + g.counts[block] - 1 do
-        for index = g.resultStarts[each], g.resultStarts[each] + g.resultCounts[each] - 1 do
-            read[g.defined[index]] = nil
-        end
-    end
-    for _, each in ipairs(constants(g, at)) do
-        read[g.defined[g.resultStarts[each]]] = nil
-    end
+    return nil
+end
+
+--- The values of `point` a frame writes. Its closure is written apart.
+export function saved(point: points.Point): {integer}
     local out: {integer} = {}
-    for value = 1, #g.types do
-        if read[value] then
+    for _, value in ipairs(point.saved) do
+        if value ~= points.CLOSURE then
             out[#out + 1] = value
         end
     end

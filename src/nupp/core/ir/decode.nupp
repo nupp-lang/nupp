@@ -152,8 +152,9 @@ local function graph(r: Reader, all: {graphs.Signature}): graphs.Graph
     local g = graphs.new(name, signature(r, all))
     local values, blocks, rows = number(r), number(r), number(r)
     local edges, reads, held = number(r), number(r), number(r)
+    local unfinished = number(r)
     -- Of numbers this small the sum is exact.
-    local least = values * 3 + blocks * 2 + rows * 6 + edges * 2 + reads + held * 2
+    local least = values * 3 + blocks * 2 + rows * 6 + edges * 2 + reads + held * 2 + unfinished * 2
     if least > (r.last - r.at + 1) // wire.NUMBER_BYTES then
         refuse(r, "counts more than it has room for")
     end
@@ -233,6 +234,15 @@ local function graph(r: Reader, all: {graphs.Signature}): graphs.Graph
         -- In order, so that none has two.
         before = among(r, before + 1, rows, "operation")
         g.immediates[before] = immediates(r, all)
+    end
+    before = 0
+    for _ = 1, unfinished do
+        before = among(r, before + 1, values, "value")
+        local filled: {integer} = {}
+        for index = 1, count(r, 1) do
+            filled[index] = number(r)
+        end
+        g.filled[before] = filled
     end
 
     return g

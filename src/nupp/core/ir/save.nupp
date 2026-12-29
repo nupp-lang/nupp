@@ -7,6 +7,7 @@ local encode = require("nupp.core.ir.encode")
 local format = require("nupp.core.ir.saveformat")
 local graphs = require("nupp.core.ir.graph")
 local objects = require("nupp.core.ir.objects")
+local points = require("nupp.core.ir.points")
 local scalars = require("nupp.core.ir.scalars")
 local tasks = require("nupp.core.ir.task")
 local writer = require("nupp.core.ir.writer")
@@ -265,7 +266,7 @@ local function frame(s: Saver, out: Out, f: tasks.Frame, started: boolean): nil
             refuse(g.name .. " doesn't wait at a point of its own")
         end
         put(out, point as integer)
-        values = format.kept(g, f.at)
+        values = format.saved(format.pointOf(g, point as integer) as points.Point)
     else
         -- It has only what it was passed.
         put(out, 0)

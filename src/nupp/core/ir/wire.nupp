@@ -23,13 +23,14 @@ A text is its number among the strings, from 1, and a list its count and then it
 function is its columns, each a run as long as a count ahead of them all:
 
     name, signature
-    how many values, blocks, operations, edges, reads and immediates
+    how many values, blocks, operations, edges, reads, immediates and unfinished objects
     values       type, mode and whether it is a loan, origin
     blocks       parameters, operations
     operations   number, type argument, operands, results, edges, position
     edges        target, values passed
     reads        the values of operands and edges, operation by operation
     immediates   operation, which it has, and those
+    unfinished   parameter, the IDs of the fields it has
 
 Where a run starts isn't written: runs follow one another, so none can overlap another or
 leave the function. Values are numbered in the order they are defined, a block's parameters

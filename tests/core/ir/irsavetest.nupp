@@ -347,21 +347,97 @@ function M.aLentPlaceIsTheSameOne(): nil
     test.eq(other.heap.live, 0)
 end
 
--- A record that isn't finished keeps which fields are filled.
+-- A function that fills one field of a node, yields and fills the other.
+local function building(): (any, string)
+    local w = typedir.world()
+    typedir.declareNode(w)
+    local g = declare(w, "build", {passed(w.string, ir.OWN), passed(w.pack, ir.OWN)}, {passed(w.node, ir.OWN)}, {
+        fails = true,
+        suspends = true,
+        frees = true
+    })
+
+    local function begun(): any
+        local made = own(w.node)
+        made.filled = {typedir.NAME}
+
+        return made
+    end
+
+    local _, p = ir.block(g, {own(w.string), own(w.pack)})
+    local made = value(g, "new", w.node, {}, own(w.node), {owner = "shared"}, {{to = 4, passes = {p[1], p[2]}}})
+    effect(g, "init", w.string, {made, p[1]}, {path = {typedir.NAME}})
+    local answer = value(g, "yield", 0, {p[2]}, own(w.pack), {point = 1}, {
+        {to = 2, passes = {made}},
+        {to = 3, passes = {made}}
+    })
+    effect(g, "release", w.pack, {answer})
+    effect(g, "init", w.maybe, {made, value(g, "const.nil", w.maybe, {}, own(w.maybe))}, {path = {typedir.NEXT}})
+    effect(g, "seal", w.node, {made})
+    effect(g, "return", 0, {made})
+    local _, lost = ir.block(g, {own(w.error), begun()})
+    effect(g, "discard", w.node, {lost[2]})
+    effect(g, "raise", 0, {lost[1]})
+    local _, dropped = ir.block(g, {begun()})
+    effect(g, "discard", w.node, {dropped[1]})
+    effect(g, "dropped", 0, {})
+    typedir.raising(g, w, {w.string, w.pack})
+
+    return w, encode.encode(w.unit)
+end
+
+-- A record that isn't finished keeps which fields are filled, and is finished or ended
+-- where it goes on. A save that says others are is refused.
 function M.anUnfinishedRecordStaysUnfinished(): nil
-    local w, _, bytes = nested()
-    local p = fresh(w, bytes)
-    local type = p.unit.types.known["record\0tests.Node\0" .. "0\0plain"]
-    local node = objects.make(p.heap, tasks.shapeOf(p, type), nil)
-    node.fields[typedir.NAME] = "half"
-    local saved = save.save(p, {}, {tasks.dynamicOf(p, type, node)})
+    local w, bytes = building()
+    test.eq(encode.encode(decode.decode(bytes)), bytes)
+
+    local function begins(): (any, any, any)
+        local p = fresh(w, bytes)
+        local task = interpret.start(p, "build", {"half", tasks.packOf(p, {})})
+        test.eq(interpret.run(task), "yielded")
+        objects.release(p.heap, task.gives[1])
+        interpret.finishEnds(p)
+
+        return p, task, task.frames[1].values
+    end
+
+    local p, task = begins()
+    local saved = save.save(p, {task}, {})
     local other = fresh(w, bytes)
-    local came = restore.restore(other, saved).beside[1].value
-    test.eq(came.whole, false)
-    test.eq(came.fields[typedir.NAME], "half")
-    test.eq(came.fields[typedir.NEXT], nil)
-    node.whole = true
-    test.eq(pcall(save.save, p, {}, {tasks.dynamicOf(p, type, node)}), false, "a finished one has every field")
+    local waits = restore.restore(other, saved).waiting[1]
+    test.eq(interpret.resume(waits, {tasks.packOf(other, {})}), "done")
+    test.eq(waits.gives[1].fields[typedir.NAME], "half")
+    objects.release(other.heap, waits.gives[1])
+    interpret.finishEnds(other)
+    test.eq(other.heap.live, 0)
+    other = fresh(w, bytes)
+    test.eq(interpret.drop(restore.restore(other, saved).waiting[1]), "dropped")
+    test.eq(other.heap.live, 0)
+
+    for _, edit in ipairs({"more", "fewer", "whole", "beside"}) do
+        local values: any
+        p, task, values = begins()
+        local node: any
+        for _, each in pairs(values) do
+            if type(each) == "table" and each.shape ~= nil and each.shape.kind == "record" then
+                node = each
+            end
+        end
+        local beside: {any} = {}
+        if edit == "more" then
+            node.fields[typedir.NEXT] = objects.NIL
+        elseif edit == "fewer" then
+            node.fields[typedir.NAME] = nil
+        elseif edit == "whole" then
+            node.fields[typedir.NEXT], node.whole = objects.NIL, true
+        else
+            beside[1] = tasks.dynamicOf(p, node.shape.type, node)
+        end
+        local ok, why = pcall(restore.restore, fresh(w, bytes), save.save(p, {task}, beside))
+        test.eq(ok, false, edit)
+        test(tostring(why):find("unfinished object", 1, true) ~= nil, tostring(why))
+    end
 end
 
 -- Where in the source a program is from doesn't tell its revisions apart.

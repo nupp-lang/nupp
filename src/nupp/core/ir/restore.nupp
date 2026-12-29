@@ -9,6 +9,7 @@ local dynamic = require("nupp.core.ir.dynamic")
 local evaluate = require("nupp.core.ir.evaluate")
 local graphs = require("nupp.core.ir.graph")
 local objects = require("nupp.core.ir.objects")
+local points = require("nupp.core.ir.points")
 local reader = require("nupp.core.ir.reader")
 local save = require("nupp.core.ir.save")
 local scalars = require("nupp.core.ir.scalars")
@@ -39,6 +40,9 @@ local record Restorer
 
     -- The type of each place that was lent, by its number.
     placeTypes: {[integer]: integer}
+
+    -- The objects a frame has only begun to make.
+    unfinished: {[any]: boolean}
 
     -- The values something claims.
     claimed: {any}
@@ -366,15 +370,22 @@ local function bodies(r: Reader, s: Restorer): nil
     end
 end
 
--- The operation of `g` that has point `point`.
-local function operationAt(r: Reader, g: graphs.Graph, point: integer): integer
-    for at, immediates in pairs(g.immediates) do
-        if immediates.point == point then
-            return at
+-- Holds the object `value` to the fields the program has filled by then, `filled`.
+local function begun(r: Reader, s: Restorer, value: any, type: integer, filled: {integer}): nil
+    local object = value as objects.Object
+    local has: {[integer]: boolean} = {}
+    for _, id in ipairs(filled) do
+        has[id] = true
+    end
+    for _, field in ipairs(s.all.rows[type].fields) do
+        if (object.fields[field.id] ~= nil) ~= (has[field.id] == true) then
+            refuse(r, "has an unfinished object with other fields than the program filled")
         end
     end
-
-    return refuse(r, ("waits at point %d of %s, which there isn't"):format(point, g.name))
+    if s.unfinished[object] then
+        refuse(r, "has one unfinished object in two places")
+    end
+    s.unfinished[object] = true
 end
 
 local function frame(r: Reader, s: Restorer, t: tasks.Task, started: boolean): tasks.Frame
@@ -384,10 +395,14 @@ local function frame(r: Reader, s: Restorer, t: tasks.Task, started: boolean): t
         refuse(r, "calls " .. name .. ", which there isn't")
     end
     local g = found as graphs.Graph
-    local at: integer, point = g.firsts[1], reader.number(r)
+    local at: integer, number = g.firsts[1], reader.number(r)
+    local point = format.pointOf(g, number)
     if started then
-        at = operationAt(r, g, point)
-    elseif point ~= 0 then
+        if point == nil then
+            refuse(r, ("waits at point %d of %s, which there isn't"):format(number, name))
+        end
+        at = (point as points.Point).at
+    elseif number ~= 0 then
         refuse(r, "is at a point before it began")
     end
     local f = tasks.newFrame(g, {}, at)
@@ -406,7 +421,7 @@ local function frame(r: Reader, s: Restorer, t: tasks.Task, started: boolean): t
     f.takes = takes ~= "" and takes or nil
     local values: {integer} = {}
     if started then
-        values = format.kept(g, at)
+        values = format.saved(point as points.Point)
         for _, each in ipairs(format.constants(g, at)) do
             local made = evaluate.HANDLERS["const"] as evaluate.Handler
             made(t, f, each)
@@ -419,6 +434,9 @@ local function frame(r: Reader, s: Restorer, t: tasks.Task, started: boolean): t
     for _, value in ipairs(values) do
         local came = words(r, s, g.types[value])
         f.values[value] = came
+        if started and (point as points.Point).filled[value] ~= nil then
+            begun(r, s, came, g.types[value], (point as points.Point).filled[value] as {integer})
+        end
         if g.modes[value] == graphs.OWN then
             s.claimed[#s.claimed + 1] = came
             if came is objects.Raised then
@@ -542,6 +560,10 @@ local function settle(r: Reader, s: Restorer): integer
             live += 1
             if object.region == nil and object.claims == 0 then
                 refuse(r, "has an object that nothing keeps")
+            elseif object.shape.kind == "record"
+                and (object.whole == (s.unfinished[object] == true) or not object.whole and object.claims > 1)
+            then
+                refuse(r, "has an unfinished object that something else has")
             end
         end
     end
@@ -569,6 +591,7 @@ export function restore(p: tasks.Program, bytes: string): Restored
         objects = {},
         tags = {},
         placeTypes = {},
+        unfinished = {},
         claimed = {},
         entries = {},
         variables = {},
