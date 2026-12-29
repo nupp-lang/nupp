@@ -1075,6 +1075,86 @@ local function held<T>(list: {T}, other: T): T return list[1] end
     end
 end
 
+-- A closure that takes what it captures is called through the table that owns them,
+-- whether or not its own code types a number, and releases them however it ends.
+function M.aClosureThatTakesItsCapturesIsCalledThroughItsOwner(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local head = [[
+local own = require("own")
+local closed: {integer} = {}
+local record Resource is own.Closeable
+    value: integer
+    function close(takes self): nil
+        local value = self.value
+        @unsafe own.release(self)
+        closed[#closed + 1] = value
+    end
+end
+local function report(ok: boolean, answer: any): string
+    return tostring(ok) .. " " .. tostring(answer) .. " " .. table.concat(closed, ",")
+end
+]]
+    local cases: {
+        {string}
+    } = {
+        {
+            [[
+local function captured(id: integer): integer
+    local resource = Resource(value = id)
+    local function body(): integer takes (resource)
+        return resource.value * 2
+    end
+    local other = Resource(value = id + 1)
+    local function skipped(): integer takes (other)
+        return other.value * 2
+    end
+    return body() * 10 + #closed
+end
+return report(pcall(captured, 6))
+]],
+            "true 121 6,7"
+        },
+        {
+            [[
+local function failing(least: integer): integer
+    local resource = Resource(value = 6)
+    local function body(): integer takes (resource)
+        if resource.value >= least then
+            error("late", 0)
+        end
+        return resource.value
+    end
+    return body()
+end
+return report(pcall(failing, 6)) .. " " .. report(pcall(failing, 7))
+]],
+            "false late 6 true 6 6,6"
+        },
+        {
+            [[
+local function passed(count: integer): integer
+    local resource = Resource(value = 6)
+    local function body(by: integer): integer takes (resource)
+        return count * by + 1
+    end
+    return body(count + 1) + 1
+end
+return report(pcall(passed, 4))
+]],
+            "true 22 6"
+        }
+    }
+    for _, case in ipairs(cases) do
+        for _, typed in ipairs({true, false}) do
+            local ok, answer = run(head .. case[1], typed)
+            test.eq(answer, case[2])
+            test.eq(ok, true)
+        end
+    end
+end
+
 function M.valuesTypedByTheirVariablesComputeUnboxed(): nil
     -- A table's element read into an integer variable, a loop-carried sum
     -- it feeds, and a value that arrives tagged into a typed loop parameter.

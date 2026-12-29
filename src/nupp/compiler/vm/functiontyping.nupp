@@ -174,6 +174,11 @@ export function facts(
     for value, made in pairs(constructionsites.of(g)) do
         constructions[value] = kept(made)
     end
+    -- What names a closure that takes its captures holds the table its factory made
+    -- around it (nupp.compiler.vm.ownedclosures), which no typed call can enter, and
+    -- the factory calls the closure itself as today's calls do.
+    local body = owner.body
+    local wrapped = body ~= nil and #(body.takenCaptures or {}) > 0
     local cleaners: {[integer]: integer} = {}
     for value, cleaner in pairs(constructionsites.cleanupsOf(g)) do
         local id = idOf(cleaner)
@@ -192,7 +197,7 @@ export function facts(
         fits = used ~= nil and used.intCount <= OBJECT_REGISTERS and used.floatCount <= OBJECT_REGISTERS,
         makes = owner.kind == "function",
         captures = frameclosures.captures(g, slotassignment.IMMEDIATE_OPERANDS, typedrecords.aliasesOf),
-        entry = typedentries.entryOf(g, signature, classes),
+        entry = not wrapped and typedentries.entryOf(g, signature, classes) or nil,
         callees = {}
     }
 end
