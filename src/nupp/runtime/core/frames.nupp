@@ -135,13 +135,13 @@ export const DATA_KEPT: uint64 = 1048576ULL
 
 -- A result word's count and the bits that give each result's class after it
 -- (`FunctionInfo.resultClass`).
-const RESULT_COUNT: uint64 = 15ULL
-const RESULT_FIRST: uint64 = 4ULL
-const RESULT_BITS: uint64 = 2ULL
-const RESULT_CLASS: uint64 = 3ULL
-const INTEGER_RESULT: uint64 = 1ULL
-const FLOAT_RESULT: uint64 = 2ULL
-const VECTOR_RESULT: uint64 = 3ULL
+export const RESULT_COUNT: uint64 = 15ULL
+export const RESULT_FIRST: uint64 = 4ULL
+export const RESULT_BITS: uint64 = 2ULL
+export const RESULT_CLASS: uint64 = 3ULL
+export const INTEGER_RESULT: uint64 = 1ULL
+export const FLOAT_RESULT: uint64 = 2ULL
+export const VECTOR_RESULT: uint64 = 3ULL
 
 local function depth(stack: voidptr): uint64
     return native.load64(
@@ -257,6 +257,10 @@ export function restoreData(state: voidptr, mark: uint64): uint64
     local data = native.load64(state, native.fieldOffset<State>("data"))
     if data == 0ULL then
         return native.chooseWord(mark == 0ULL, 1ULL, 0ULL)
+    end
+    -- Most frames leave the stacks as they found them.
+    if datamarks.depths(mark) == markOf(data, datamarks.markedOwn(mark), 0ULL) then
+        return 1ULL
     end
     local tagged = stackOf(data, datamarks.markedOwn(mark))
     local raw = native.offset(native.pointer(data), native.fieldOffset<DataStacks>("raw"))
@@ -893,7 +897,7 @@ end
 
 -- After a release from `segment`: when it emptied a chunk above the first,
 -- the chunk below holds the top frame again.
-local function settle(state: voidptr, segment: voidptr): nil
+export function settle(state: voidptr, segment: voidptr): nil
     if native.load64(segment, native.fieldOffset<arena.Segment>("top")) ~= 0ULL
         or native.load64(segment, native.fieldOffset<Chunk>("tag")) ~= CHUNK
     then
@@ -971,7 +975,7 @@ export function prepareFixed(
 end
 
 -- One class's `count` words from `from` to `to`, eight bytes each.
-local function copyWords(to: voidptr, from: voidptr, count: uint64): nil
+export function copyWords(to: voidptr, from: voidptr, count: uint64): nil
     local i: uint64 = 0ULL
     while i < count do
         native.store64(to, native.index(i * 8ULL), native.load64(from, native.index(i * 8ULL)))
@@ -980,35 +984,35 @@ local function copyWords(to: voidptr, from: voidptr, count: uint64): nil
 end
 
 -- Slot `slot` of `window`, whose slots take `bytes` each.
-local function slotAt(window: voidptr, slot: uint64, bytes: uint64): voidptr
+export function slotAt(window: voidptr, slot: uint64, bytes: uint64): voidptr
     return native.offset(window, native.index(slot * bytes))
 end
 
-const VECTOR_BYTES: uint64 = 16ULL
-const BYTE: uint64 = 0xffULL
+export const VECTOR_BYTES: uint64 = 16ULL
+export const BYTE: uint64 = 0xffULL
 -- Where in an instruction a typed call names its value, integer, float and
 -- vector slots, and what each instruction takes.
-const FIELD_A: uint64 = 1ULL
-const FIELD_B: uint64 = 2ULL
-const FIELD_C: uint64 = 3ULL
-const FIELD_D: uint64 = 4ULL
+export const FIELD_A: uint64 = 1ULL
+export const FIELD_B: uint64 = 2ULL
+export const FIELD_C: uint64 = 3ULL
+export const FIELD_D: uint64 = 4ULL
 const FIELD_DESTINATION: uint64 = 5ULL
 const FIELD_HELD: uint64 = 6ULL
 const DESTINATION_MASK: uint64 = 7ULL
 const INSTRUCTION_BYTES: uint64 = 16ULL
 
-local function byteAt(pc: voidptr, field: uint64): uint64
+export function byteAt(pc: voidptr, field: uint64): uint64
     return native.word(native.load8(pc, native.index(field))) & BYTE
 end
 
 -- Where the typed call at `pc` puts its result: a RESULT_ code, in the bits of
 -- its fourth operand past the vector slot.
-local function destinationAt(pc: voidptr): uint64
+export function destinationAt(pc: voidptr): uint64
     return byteAt(pc, FIELD_DESTINATION) & DESTINATION_MASK
 end
 
 -- The instruction the frame `parent` waits at for the child it called.
-local function waitingAt(parent: voidptr): voidptr
+export function waitingAt(parent: voidptr): voidptr
     return native.pointer(
         native.load64(
             parent,

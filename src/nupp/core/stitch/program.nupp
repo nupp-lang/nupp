@@ -7,8 +7,9 @@ exception (`TODAYS`), and so are forward jumps, `Jmp` as `JMP`; one that tests w
 a typed comparison left is stitched as the comparison that jumps. A jump back is
 where the runtime stops a cancelled program and runs finalizers, so the code looks
 whether there is any of that to do before it jumps (`variants.BACK`). The runtime
-makes a typed call, since that is where the function it calls is
-stitched (nupp.runtime.core.stitching).
+makes a typed call and a typed return: the function called is stitched there
+(nupp.runtime.core.stitching), and what each does to the frames is one call of the
+runtime (nupp.runtime.core.directcalls) rather than a dozen.
 ]]
 
 const opcodes = require("nupp.core.bytecode.opcodes")
@@ -115,6 +116,13 @@ for _, opcode in ipairs(opcodes.LIST) do
     if not opcode.extended then
         typed[opcode.number] = opcode
     end
+end
+
+-- What the runtime does for stitched code though it has a stencil: a typed call or
+-- return is one call of the runtime there and many in a copy of its handler.
+const DONE_BY_RUNTIME: {[integer]: boolean} = {}
+for _, name in ipairs({"CALLT", "RET.I", "RET.F", "RET.V", "RET.X", "RET.0", "RET.N"}) do
+    DONE_BY_RUNTIME[byName[name].number as integer] = true
 end
 
 -- The signed 32 bits in the high half of `word`.
@@ -228,7 +236,7 @@ export function read(
             opcode = variants.LENGTH
         elseif number == LIBRARY_CALL and DIRECT[signed(low)] then
             opcode = variants.LIBRARY
-        elseif opcode == byName.CALLT then
+        elseif DONE_BY_RUNTIME[number] then
             opcode = nil
         elseif opcode == byName.ENTER and signed(low) ~= 0 then
             entries[signed(low) + 1] = true
