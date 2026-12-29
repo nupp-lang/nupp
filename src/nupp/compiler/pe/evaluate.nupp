@@ -2226,6 +2226,13 @@ local function noteWord(ev: any, node: any, op: string, value: any, safe: boolea
     end
 end
 
+-- Whether checked binop `node` reads a `uint64`, whose operations are the
+-- profile's: a known one may be a host integer that says nothing of it, as
+-- `-2 as uint64` is, and the host would compute on it as signed.
+local function computesUnsigned(node: any): boolean
+    return typeKind(node.lhs.inferredType) == "uint64" or typeKind(node.rhs.inferredType) == "uint64"
+end
+
 local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs: any): any
     if op == "==" or op == "~=" then
         -- The profile compares a substring in place, so the call that would make it is
@@ -2241,6 +2248,7 @@ local function guestBinary(ev: any, e: any, node: any, op: string, lhs: any, rhs
         and isKnown(b)
         and not isWord(a)
         and not isWord(b)
+        and not computesUnsigned(node)
         and not numeric.overflows(node, op, a.value, b.value)
     then
         local folded = tryFold(node, numeric.checked, node, op, a.value, b.value)
@@ -3390,8 +3398,10 @@ end
 -- every variable known.
 local function decidedNow(ev: any, e: any): boolean
     local kind = e.kind
-    if kind == "const" then
-        return not (ev.tagged and typeKind(e.type) == "uint64")
+    if ev.tagged and typeKind(e.type) == "uint64" then
+        return false
+    elseif kind == "const" then
+        return true
     elseif kind == "var" then
         if ev.m.vars[e.var].owner == nil or ev.tagged and captured(ev, e.var) then
             return false

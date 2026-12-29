@@ -1,0 +1,25 @@
+-- > 8388607 0 true false
+-- > 3 4
+-- > b is 18446744073709551614
+-- Known integers cast to uint64: the compiler computed on them as signed.
+local function casts(): string
+    local a: uint64 = 8388607 as uint64
+    local b: uint64 = (-2) as uint64
+    return tostring(a % b) .. " " .. tostring(a // b) .. " " .. tostring(a < b) .. " " .. tostring(a >= b)
+end
+
+local function chains(): string
+    local five: uint64 = 5 as uint64
+    local seven: uint64 = 7 as uint64
+    local ten: uint64 = 10 as uint64
+    local below: uint64 = 2 as uint64
+
+    return tostring(((five - seven) // ten) % ten + below) .. " " .. tostring((five - seven) % ten)
+end
+
+local function text(): string
+    local b: uint64 = (-2) as uint64
+    return "b is " .. b
+end
+
+return casts() .. "\n" .. chains() .. "\n" .. text()
