@@ -1,0 +1,108 @@
+--[[
+What a function of the portable typed IR keeps while it waits. The interpreter, each
+native backend and whatever writes a saved program ask here, so a task saved by one goes
+on in another.
+
+A frame is the function's number, the point's number, and the values `saved` lists, in
+that order. The list is of the graph as its file has it: an optimizer may remove or move
+those values, but gives them again at the point.
+
+- A value is saved where something reads it after the point: a later operation of the
+  block, or an edge of one, or an edge of the point itself.
+- What a `const` of the block made isn't saved, as it is made again.
+- `CLOSURE` is first, for the function value that runs, where the function reads any
+  capture. It is a borrow, which the caller lends.
+- What the call was lent is still read after it, by the `release` at the latest, so its
+  owner is always in this frame or in one further out. That is why the pack of a
+  `call.dynamic` is lent and not moved.
+
+Each part of a value is a word. A signed integer has its sign extended and an unsigned
+one zeros above it, a bool is 0 or 1, and an f32 has its bits in the low half and zeros
+above. In a saved program a reference is the number of its object there. So native code
+and the interpreter hand each other a task by saving it, never as frames in memory. The
+claim of an owned value is the frame's while the task waits, and one that is dropped goes
+on from the drop edge of its point to end it.
+
+Nothing waits in an object's drop or in the handler of a `call.handled`: a call there
+that would wait fails. So a frame never has to say that it is one of those.
+]]
+
+const operations = require("nupp.core.ir.operations")
+const {type Graph} = require("nupp.core.ir.graph")
+
+--- Stands in `Point.saved` for the function value that runs.
+export const CLOSURE = 0
+
+--- A point's number, its operation, and what a frame there holds.
+export type Point = {
+    number: integer,
+    at: integer,
+    saved: {integer}
+}
+
+const CONST = operations.numberOf("const")
+const CAPTURE = operations.numberOf("capture")
+
+local function readsCaptures(g: Graph): boolean
+    for _, kind in ipairs(g.kinds) do
+        if kind == CAPTURE then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Adds the points of `block` to `out`, the last one first.
+local function gather(g: Graph, block: integer, closes: boolean, out: {Point}): nil
+    local first = g.firsts[block]
+    local last: integer = first + g.counts[block] - 1
+    local again: {[integer]: boolean}, live: {[integer]: boolean} = {}, {}
+    for at = first, last do
+        if g.kinds[at] == CONST then
+            again[g.defined[g.resultStarts[at]]] = true
+        end
+    end
+
+    local function read(start: integer, count: integer): nil
+        for place = start, start + count - 1 do
+            local value = g.operands[place]
+            if not again[value] then
+                live[value] = true
+            end
+        end
+    end
+
+    for at = last, first, -1 do
+        for place = g.resultStarts[at], g.resultStarts[at] + g.resultCounts[at] - 1 do
+            live[g.defined[place]] = nil
+        end
+        for edge = g.edgeStarts[at], g.edgeStarts[at] + g.edgeCounts[at] - 1 do
+            read(g.passedStarts[edge], g.passedCounts[edge])
+        end
+        local number = g.immediates[at]?.point
+        if number ~= nil then
+            local saved: {integer} = closes and {CLOSURE} or {}
+            for value in pairs(live) do
+                saved[#saved + 1] = value
+            end
+            table.sort(saved)
+            out[#out + 1] = {number = number, at = at, saved = saved}
+        end
+        read(g.operandStarts[at], g.operandCounts[at])
+    end
+end
+
+--- The points of `g`, by number.
+export function of(g: Graph): {Point}
+    local out: {Point} = {}
+    local closes = readsCaptures(g)
+    for block = 1, #g.firsts do
+        gather(g, block, closes, out)
+    end
+    table.sort(out, function(a, b): boolean
+        return a.number < b.number
+    end)
+
+    return out
+end

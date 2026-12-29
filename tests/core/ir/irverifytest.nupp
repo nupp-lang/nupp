@@ -5,6 +5,7 @@ local test = require("assert")
 local ir: any = loader("nupp.core.ir.graph")
 local operations: any = loader("nupp.core.ir.operations")
 local checker: any = loader("nupp.core.ir.verify")
+local points: any = loader("nupp.core.ir.points")
 
 local M = {}
 
@@ -403,6 +404,57 @@ function M.aWaitHasAPointAndADrop(): nil
         ir.emit(g, "dropped", 0, {}, {})
     end)
     refused(g, w, "ends with dropped and is not reached by a drop")
+end
+
+-- A frame has what is read after its point and no constant, and no point keeps an
+-- address.
+function M.aPointListsWhatIsReadAfterIt(): nil
+    local function keeping(address: boolean, captures: boolean): (any, any, integer)
+        local kept: integer = 0
+        local g, w = owning(
+            function(g: any, w: any, node: integer): nil
+                local _, one = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 1})
+                local _, two = ir.emit(g, "add.wrapping", w.i64, {one[1], one[1]}, {plain(w.i64)})
+                kept = two[1]
+                local pointer = ir.typeOf(w.all, "ptr")
+                local there: integer = 0
+                if address then
+                    local _, at = ir.emit(g, "raw.address", w.node, {node}, {plain(pointer)}, {path = {COUNT}})
+                    there = at[1]
+                end
+                if captures then
+                    ir.emit(g, "capture", w.string, {}, {ref(w.string, 0)}, {field = 1})
+                end
+                ir.emit(g, "poll", 0, {}, {}, {point = 1}, {{to = 2, passes = {node}}, {to = 3, passes = {node}}})
+                if address then
+                    ir.emit(g, "raw.offset", 0, {there, one[1]}, {plain(pointer)})
+                end
+                ir.emit(g, "add.wrapping", w.i64, {two[1], one[1]}, {plain(w.i64)})
+                release(g, w, node)
+                finish(g)
+                local _, lost = ir.block(g, {own(w.error), own(w.node)})
+                release(g, w, lost[2])
+                ir.emit(g, "raise", 0, {lost[1]}, {})
+                local _, dropped = ir.block(g, {own(w.node)})
+                release(g, w, dropped[1])
+                ir.emit(g, "dropped", 0, {}, {})
+            end,
+            {fails = true, suspends = true, frees = true}
+        )
+
+        return g, w, kept
+    end
+
+    local g, w, kept = keeping(false, false)
+    checker.verify(g, w.all)
+    local found = points.of(g)
+    test.eq(#found, 1)
+    test.eq(found[1].number, 1)
+    test.eq(table.concat(found[1].saved, " "), "1 " .. kept)
+    g, w, kept = keeping(false, true)
+    test.eq(table.concat(points.of(g)[1].saved, " "), "0 1 " .. kept)
+    g, w = keeping(true, false)
+    refused(g, w, "which means nothing after a wait")
 end
 
 -- An element goes to the end of a list with its claim, and a list whose own objects are
