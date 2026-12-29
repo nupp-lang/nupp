@@ -118,7 +118,7 @@ core has replaced by then.
 | 3 | Typed bytecode, handlers, generated interpreter, placement in bytecode, comptime on the interpreter, incremental queries | The conformance suite passes on the interpreter |
 | 3b | Ownership summaries, verified placement and drops, snapshot cards and regions | A Tecs frame rewinds without annotations |
 | 4 | The incremental core, the compiler built by the new core | The compiler builds itself on the new core, and fixpoint passes |
-| 5 | Native code through LLVM IR and clang, in place of Nupp's own backend | The conformance suite passes in release builds |
+| 5 | Native code from the typed IR through LLVM IR and clang, then through Nupp's own lowering, checked against LLVM's | The conformance suite passes in release builds |
 | 6 | Nontracing owners, frozen data, release queues and worker transfer | All tiers pass conformance, retention checks and fixpoint with no collector linked |
 
 Phases 0 to 2 have member specs now. Each later phase starts with a task
@@ -446,7 +446,7 @@ graph TD
   - Each core task the triage removed from `nupp-native-runtime` has its place in [Moved runtime tasks](#moved-runtime-tasks).
 - [ ] `core-native-landed` Land native code through LLVM (**PHASE**)
   - Depends on spec: `native-code`
-  - The conformance suite passes in release builds that clang compiled from Nupp's LLVM IR, the untyped core and Nupp's own backend are gone, and `nupp fixpoint --runtime core` passes.
+  - The conformance suite passes in release builds that clang compiled from Nupp's LLVM IR, the untyped core is gone, Nupp's own backend lowers the same typed IR and is checked against LLVM's, and `nupp fixpoint --runtime core` passes.
 - [x] `core-collector-plan` Write the collector and barrier spec (**PHASE**)
   - Writes spec: `specs/todo/runtime/collector-and-barrier.md`
   - The spec has `## Requirements`, `## Design` and `## Tasks`, and builds the shared barrier, untraced storage, the frozen start-up region, time-sliced collection and safepoint elision the placement contract fixes.

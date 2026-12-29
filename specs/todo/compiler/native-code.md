@@ -4,7 +4,8 @@ category: Compiler
 
 # Native code
 
-Nupp has one interpreter and one way to native code, and no JIT:
+Nupp has one interpreter, one typed IR that all native code is written from, and
+no collector and no JIT:
 
 ```text
 Nupp source
@@ -12,13 +13,15 @@ Nupp source
   type and ownership analysis
   typed Nupp IR
     LLVM IR, compiled by clang    native executables, libraries and WebAssembly
+    Nupp's own lowering, later    native code from a fast build, without clang
     typed bytecode, interpreted   dynamic code, plugins and comptime
 ```
 
-This spec designs that path: the typed IR both outputs are written from, how it
-carries ownership and suspension, and how LLVM IR is written from it. It also
-describes the native code release builds make until LLVM does, and deletes what
-is left of the untyped core.
+This spec designs that path: the typed IR every output is written from, how it
+carries ownership and suspension, how LLVM IR is written from it, and how Nupp's
+own lowering follows and is checked against LLVM's. It also describes the native
+code release builds make until LLVM does, and deletes what is left of the untyped
+core.
 
 ## Requirements
 
@@ -26,13 +29,15 @@ is left of the untyped core.
   every other piece of run-time code run in the interpreter, which stays for
   good. A stencil JIT is considered again only when a profile of real plugins
   calls for one.
-- R2. Native code comes from LLVM IR that Nupp writes and clang compiles. No
+- R2. Native code comes first from LLVM IR that Nupp writes and clang compiles. No
   Rust is involved.
 - R3. Native code works with snapshots, suspension and inferred ownership,
-  settled in Nupp's own IR before anything is lowered to LLVM.
-- R4. Nupp's own backend makes release code until LLVM is shown to do so with
-  acceptable incremental build times and with snapshots, and is deleted then.
-  It gets fixes meanwhile, and no new work.
+  settled in Nupp's own IR before anything is lowered to machine code. The IR
+  names nothing of LLVM's, so any lowering can be written from it.
+- R4. Nupp's own backend stays, as the fast way to build. It makes release code
+  until LLVM is shown to do so with snapshots, and gets fixes meanwhile and no new
+  work. Then it is given a lowering from the typed IR, which is checked against
+  LLVM's on the same functions.
 - R5. The pinned seed's image format loads until the pin moves past it.
 - R6. A development build never waits for clang. Its code runs in the
   interpreter.
@@ -41,9 +46,10 @@ is left of the untyped core.
 - R8. The same sources and the same clang give the same bytes, whatever the
   number of threads.
 
-What the compiler stops investing in is register allocation, instruction
-selection, speculation, tiers, garbage collection and Lua compatibility. This
-spec deletes nothing for the last of these.
+What the compiler stops investing in is speculation, tiers, garbage collection and
+Lua compatibility. This spec deletes nothing for the last of these. Register
+allocation and instruction selection wait for [Nupp's own
+lowering](#nupps-own-lowering).
 
 ## Design
 
@@ -56,7 +62,7 @@ closed blocks in SSA form, from which the bytecode is derived. Release code
 doesn't use it. It builds a second graph from the bytecode, after the types and
 the ownership plan have been turned into slots and opcodes.
 
-The first graph becomes the typed IR, and both outputs are written from it:
+The first graph becomes the typed IR, and every output is written from it:
 
 - **Exact types.** Each value has its Nupp type's layout: a sized integer or
   float, a vector, a boolean, a reference to a record, list or string, a
@@ -71,7 +77,7 @@ The first graph becomes the typed IR, and both outputs are written from it:
   [`vm/graphflat.nupp`](../../../src/nupp/compiler/vm/graphflat.nupp) is, held in
   the arena of the query that made it and freed with it.
 - **Verified.** One verifier checks types, that each value is defined where it
-  is read, and the ownership rules below, before either output runs.
+  is read, and the ownership rules below, before any output runs.
 
 It is never written to disk. What the build keeps is the two outputs: bytecode,
 and object code under the digest of the LLVM IR it came from.
@@ -79,7 +85,7 @@ and object code under the digest of the LLVM IR it came from.
 ### Ownership in the IR
 
 The analyses infer who owns each value. The IR says what follows from it, so
-neither output works anything out again:
+no output works anything out again:
 
 | Operation | Meaning |
 | --- | --- |
@@ -114,8 +120,8 @@ that can be replaced isn't used after a call or a release that could replace or
 free it. The code claims it first.
 
 Pairs of `claim` and `release` that nothing can observe are removed in the IR,
-once, for both outputs. Where the runtime frees an object in steps, the steps run
-at the same operations in both, so a replay sees the same thing.
+once, for every output. Where the runtime frees an object in steps, the steps run
+at the same operations in each, so a replay sees the same thing.
 
 ### Suspension
 
@@ -127,7 +133,7 @@ looks at its frame. A request that arrives while one runs waits until it
 returns.
 
 A pass over the IR makes each function that may suspend resumable, before
-either output is written:
+any output is written:
 
 1. It numbers the function's suspension points: each wait, and each call of a
    function that may suspend.
@@ -237,14 +243,37 @@ and doesn't come back.
 
 ### When LLVM is proven
 
-Nupp's own backend is deleted once all of these hold:
+Release builds go through LLVM once all of these hold:
 
 | What | Shown by |
 | --- | --- |
 | Correct | The conformance suite and the compiler's own suites pass in native code on every platform |
-| Fast enough to build | A cold release build and one after a body edit are as quick as with Nupp's own backend, on both gate machines, and a development build doesn't start clang |
+| Fast enough to build | A release build after a body edit is as quick as with Nupp's own backend, on both gate machines, the time of a cold one is recorded beside it, and a development build doesn't start clang |
 | Snapshots | Tasks saved at every suspension point of the conformance programs go on in the other output, on both processors, and give the same results |
 | Speed | No gate fixture is slower than with Nupp's own backend |
+
+### Nupp's own lowering
+
+clang's time is most of a cold native build: compiling 916 of the compiler's
+functions took it about 200 seconds of processor time, and writing their LLVM IR
+took 57. So once LLVM works, `compiler/backend` is given a second way in, from the
+typed IR, to make native code quickly and without clang.
+
+- **It aims at build time.** It selects instructions in one pass and allocates
+  registers in one more. What the typed IR has already settled, such as types,
+  claims and removed checks, isn't worked out again, and no other optimization is
+  added until a measurement asks for it.
+- **It is interchangeable with LLVM's.** Both follow the same calling convention
+  between Nupp functions and save the same frames, so a program can link functions
+  from both, and a task saved in one goes on in the other.
+- **LLVM's code is what it is checked against.** One check compiles the same
+  functions both ways and runs both on the same inputs, for random graphs, the
+  conformance programs and the compiler itself. Results, float bits, errors, claims
+  and saved frames must be the same. It also records each function's time and size
+  in both, which says where the lowering is worth improving.
+
+Release builds stay on LLVM. Whether Nupp's own lowering takes over from it is
+decided from those measurements.
 
 ### What makes native code today
 
@@ -346,8 +375,9 @@ functions that may be built into it, so the next compiles only what changed.
   optimizing tier behind them. On whole programs stencils gained about 5%, and
   both needed profiles, guards, recovery and code publication on five platforms.
   Native code made ahead of time needs none of it.
-- **Keeping Nupp's own backend.** Register allocation, instruction selection and
-  a vectorizer for each processor are work that clang has done.
+- **Nupp's own lowering first.** Matching the speed of clang's code takes an
+  optimizer that is years of work. LLVM gives that code now, and something to check
+  Nupp's own against.
 - **LLVM IR from the bytecode**, as Nupp's own backend does it. The bytecode has
   already dropped exact types and chosen slots, and a graph would be built twice.
 - **LLVM's coroutines** (`llvm.coro.*`). LLVM chooses what is in the frame and
@@ -361,7 +391,7 @@ functions that may be built into it, so the next compiles only what changed.
 - **Linking LLVM into the compiler.** It would save starting clang, and cost a
   large pinned C++ library on every platform.
 - **Compiling the typed IR to disk** to pass it between processes. The compiler
-  works in one process, and both outputs are smaller to keep.
+  works in one process, and its outputs are smaller to keep.
 
 <!-- task-graph -->
 ```mermaid
@@ -385,14 +415,19 @@ graph TD
     native_builds_development["native-builds-development Keep clang out of development builds (R6)"]
     native_builds_wasm["native-builds-wasm Build a program for WebAssembly"]
   end
-  subgraph phase_native_proven["native-proven Prove LLVM and delete Nupp's own backend"]
+  subgraph phase_native_proven["native-proven Prove LLVM and build releases with it"]
     native_proven_measured["native-proven-measured Measure what [When LLVM is proven](#when-llvm-is-proven) asks for (R4)"]
-    native_delete_backend["native-delete-backend Delete Nupp's own backend (R4)"]
+    native_proven_release["native-proven-release Make release code through LLVM (R4)"]
   end
   subgraph phase_native_old_core["native-old-core Delete what is left of the untyped core"]
     native_delete_untyped["native-delete-untyped Delete the untyped bytecode (R5)"]
     native_delete_gueststep["native-delete-gueststep Delete the gueststep handlers and what compiles them"]
     native_delete_route["native-delete-route Delete the core-form route"]
+  end
+  subgraph phase_native_own["native-own Lower the typed IR without LLVM"]
+    native_own_lowering["native-own-lowering Lower the typed IR with Nupp's own backend (R4)"]
+    native_own_checked["native-own-checked Check Nupp's lowering against LLVM's (R4)"]
+    native_own_bytecode["native-own-bytecode Delete the backend's way in from the bytecode"]
   end
   native_ir_types --> native_ir_ownership
   native_ir_ownership --> native_ir_resumable
@@ -407,10 +442,13 @@ graph TD
   native_builds_link --> native_builds_development
   native_builds_development --> native_builds_wasm
   native_builds_wasm --> native_proven_measured
-  native_proven_measured --> native_delete_backend
-  native_delete_backend --> native_delete_untyped
+  native_proven_measured --> native_proven_release
+  native_proven_release --> native_delete_untyped
   native_delete_untyped --> native_delete_gueststep
   native_delete_gueststep --> native_delete_route
+  native_delete_route --> native_own_lowering
+  native_own_lowering --> native_own_checked
+  native_own_checked --> native_own_bytecode
 ```
 <!-- /task-graph -->
 
@@ -452,11 +490,11 @@ graph TD
     - `nupp run`, `nupp test` and a build without release code finish with no clang on the machine.
   - [ ] `native-builds-wasm` Build a program for WebAssembly
     - The conformance programs that need no native library pass in a Wasm host, suspension included.
-- [ ] `native-proven` Prove LLVM and delete Nupp's own backend (**PHASE**)
+- [ ] `native-proven` Prove LLVM and build releases with it (**PHASE**)
   - [ ] `native-proven-measured` Measure what [When LLVM is proven](#when-llvm-is-proven) asks for (R4)
     - The PR records each row on both gate machines, beside Nupp's own backend at the same commit.
-  - [ ] `native-delete-backend` Delete Nupp's own backend (R4)
-    - `compiler/backend`, `core/optimize`, `core/native`, the generated builders, the runtime `NUPP_CORE_OWNED=1` builds and their C are gone, `NUPP_CORE_RELEASE=1` means LLVM, and `nupp fixpoint --runtime core` passes.
+  - [ ] `native-proven-release` Make release code through LLVM (R4)
+    - `NUPP_CORE_RELEASE=1` means LLVM, `NUPP_NATIVE=own` still builds with Nupp's own backend, and `nupp fixpoint --runtime core` passes.
 - [ ] `native-old-core` Delete what is left of the untyped core (**PHASE**)
   - [ ] `native-delete-untyped` Delete the untyped bytecode (R5)
     - Door: one-way: the runtime stops loading images in the untyped format.
@@ -465,3 +503,12 @@ graph TD
     - `runtime/core/gueststep.nupp`, the guest operations only it calls and `pe/handlers.nupp`'s derivation from `step` are gone, and `nupp fixpoint --runtime core` passes.
   - [ ] `native-delete-route` Delete the core-form route
     - `pe/evaluate.nupp`'s per-construct rules, the core form, `pe/policy.nupp` and `pe/route.nupp` are gone, and the conformance suite and `nupp fixpoint --runtime core` pass.
+- [ ] `native-own` Lower the typed IR without LLVM (**PHASE**)
+  - [ ] `native-own-lowering` Lower the typed IR with Nupp's own backend (R4)
+    - `NUPP_NATIVE=own` compiles the typed IR for x86-64 and arm64 with no clang on the machine, and the conformance suite passes with it.
+    - The PR records the processor time and peak memory of a cold build and of one after a body edit, beside clang's.
+  - [ ] `native-own-checked` Check Nupp's lowering against LLVM's (R4)
+    - A nightly check compiles the same functions both ways and compares results, float bits, errors, claims and saved frames, for random graphs, the conformance programs and the compiler. An injected fault in either lowering fails it.
+    - It records each function's time and size in both.
+  - [ ] `native-own-bytecode` Delete the backend's way in from the bytecode
+    - `core/optimize`, the generated builders and what only they use are gone, and `nupp fixpoint --runtime core` passes.
