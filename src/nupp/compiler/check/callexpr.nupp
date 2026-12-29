@@ -655,7 +655,8 @@ export function install(c: state.Checker): state.ExprHandlers
                     return T.any
                 end
             end
-            node.targetLayout, node.targetLayoutKey = measured, key
+            node.targetLayout = measured
+            node.targetLayoutKey = key
 
             return T.integer
         end
@@ -677,7 +678,8 @@ export function install(c: state.Checker): state.ExprHandlers
                 return T.any
             end
             local descriptor = reflection.describe(reflected, key)
-            node.reflectedType, node.reflectedTypeKey = descriptor, key
+            node.reflectedType = descriptor
+            node.reflectedTypeKey = key
             local reflectTypes = c.env and c.env.globalTypes and apiidentity.lookup(c.env.globalTypes, "types.reflect")
             local typeInfo = reflectTypes and reflectTypes.nestedTypes and reflectTypes.nestedTypes.Info
 
@@ -697,7 +699,6 @@ export function install(c: state.Checker): state.ExprHandlers
                 node.logIntrinsic = severity
                 local sourceIdentity = apiidentity.sourceExpression(c, callee)
                 node.logModule = sourceIdentity and sourceIdentity:match("^(.*)%.[^.]+$") or "debug.log"
-                node.logFormatIntrinsic = debugFormatPlan(literalString(format) or "")
             end
         end
         local intrinsic = ownershipIntrinsic(c, callee)
@@ -1409,24 +1410,6 @@ export function install(c: state.Checker): state.ExprHandlers
             )
             node.calleeType = calleeT
         end
-        -- None of these are members of `table` before startup: LuaJIT keeps `new` and
-        -- `clear` in builtin modules, and `clone` is Nupp's own. Each lowers to a
-        -- binding gen emits. Recognize the stable prelude path by definition, never by
-        -- spelling: a local named `table` remains an ordinary call.
-        local tableGlobal = c.env and c.env.globals and c.env.globals.table or nil
-        local tableBase = callee and F.DotIndex.is(c.view, callee) and F.DotIndex.obj(c.view, callee) or nil
-        local tableToken = tableBase and F.NameExpr.is(c.view, tableBase) and F.NameExpr.token(c.view, tableBase) or nil
-        if F.Call.is(c.view, node)
-            and callee
-            and F.DotIndex.is(c.view, callee)
-            and callee.immutablePath
-            and tableToken
-            and tableGlobal
-            and tableToken.definition == tableGlobal.definition
-            and (memberName == "new" or memberName == "clear" or memberName == "clone")
-        then
-            node.tableIntrinsic = memberName
-        end
         local knownAts = nil
         local customPairs = false
         -- Keep the inferred key and value types of an explicit __pairs
@@ -1535,7 +1518,7 @@ export function install(c: state.Checker): state.ExprHandlers
                 or named == "integermax"
             local floating = element ~= nil and (element.tag == "float32" or element.tag == "float64")
             if element and indexed then
-                (node as any).simdHorizontal = selectedExport.member
+                -- The index is the declared `integer`.
             elseif element and integerContract and floating then
                 c.diag("NUPP2006", argExprs[1], "simd.horizontal." .. named .. " requires an integer vector")
             elseif element and (integerContract or extremum or floating) then
@@ -1548,7 +1531,6 @@ export function install(c: state.Checker): state.ExprHandlers
                 if answered.tag ~= "number" then
                     c.fixedWidth.mark(node, answered)
                 end
-                (node as any).simdHorizontal = selectedExport.member
             elseif element then
                 c.diag("NUPP2006", argExprs[1], "explicit SIMD horizontal arithmetic requires a floating-point vector")
             end
@@ -2202,12 +2184,6 @@ export function install(c: state.Checker): state.ExprHandlers
             (node as any).compilerFeatureEffect = feature
             c.recordEffect(feature)
         end
-        local indexedView = indexedViews.describe(rawReceiver)
-        if indexedView and member.text == "slice" then
-            node.indexedViewOperation = {kind = "slice", descriptor = indexedView,}
-        elseif indexedView and member.text == "shared" then
-            node.indexedViewOperation = {kind = "shared", descriptor = indexedView,}
-        end
         local staticOwner = (rawReceiver.tag == "metatable" or rawReceiver.tag == "typeobject")
             and rawType(rawReceiver.of)
             or nil
@@ -2231,8 +2207,7 @@ export function install(c: state.Checker): state.ExprHandlers
             node.valuePack = pack or (rets and T.pack(rets) or T.pack({}, {kind = "unknown", type = T.any}))
             return first
         end
-        local mt, fieldDef, fieldDefs, instanceModule = c.fieldType(ot, member.text);
-        (node as any).instanceExtensionModule = instanceModule
+        local mt, fieldDef, fieldDefs = c.fieldType(ot, member.text)
         if mt and F.MethodCall.safeMethod(c.view, node) then
             mt = withoutNil(mt)
         end

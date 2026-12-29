@@ -67,14 +67,9 @@ export interface Hints
     exported: boolean?
 
     --- Checked switch metadata consumed by lowering and editor tooling.
-    switchStaticValue: any
-
-    switchStaticResult: any
-
     switchType: any
-    switchSelectorType: any
+
     switchResultType: any
-    switchRecordIdentitySafe: boolean?
     switchPlanTag: string?
     switchPlanReason: string?
 
@@ -89,7 +84,6 @@ export interface Hints
     fixedWidthCallableUntrusted: boolean?
     fixedWidthUntrustedResult: boolean?
     fixedWidthTargetTypeNode: any
-    wideIntegerLiteralTag: string?
     wideIntegerLiteralText: string?
     fixedWidthPhysicalStore: boolean?
     fixedWidthPhysicalParameters: any
@@ -135,10 +129,6 @@ export interface Hints
 
     --- A top-level `@gpu` map kernel.
     gpuKernel: boolean?
-
-    --- The `@gpu` body's signature carries a vector or a mask, so the entry is
-    --- callable from native code only.
-    aotNativeOnly: boolean?
 
     --- The prelude guard intrinsic this checked call resolved to. A local with
     --- the same name has no marker and cannot establish AOT guard facts.
@@ -249,10 +239,6 @@ export interface Hints
     --- An immediate return of a completed concatenation buffer.
     concatBufferResult: string?
 
-    --- A builtin namespace path the checker resolved to a module, which codegen emits
-    --- as a private require binding once per generated module.
-    compilerModule: string?
-
     --- A declared module selected through an unshadowed qualified namespace path.
     qualifiedModule: string?
 
@@ -276,10 +262,6 @@ export interface Hints
     --- records no runtime feature.
     typeOnlyRequire: boolean?
 
-    --- A move of an optional affine field out of a record whose own cleanup closes
-    --- it. The generated code writes nil where the field was.
-    fieldTake: boolean?
-
     --- A `types.layoutof(T)` call, carrying the declaration's name, the field-to-C-type
     --- spec, and the nested struct ctypes the spec's `$` placeholders consume.
     layoutOf: any
@@ -299,7 +281,6 @@ export interface Hints
     indexedField: any
     indexedRangeCall: any
     indexedRangeAccess: any
-    indexedViewOperation: any
     indexedViewProducer: any
     virtualIndexedView: any
 
@@ -324,9 +305,6 @@ export interface Hints
     --- argument positions whose values need their `debug` method called.
     formatIntrinsic: any
 
-    --- The same rewrite plan when the formatting belongs inside a logging guard.
-    logFormatIntrinsic: any
-
     constantBranchNone: boolean?
 
     --- A loop whose constant bounds the optimizer proved admit no first iteration.
@@ -350,9 +328,6 @@ export interface Hints
 
     --- The resolved type written directly on the declaration owning this expression.
     materializationExpected: any
-
-    --- The finalized provider envelope retained for hover and build observations.
-    materializationEnvelope: any
 
     --- Versioned provider/backend facts and the cacheable canonical products.
     materializationObservation: any
@@ -386,16 +361,10 @@ export interface Hints
     --- Canonical fixed-width scalar operation selected by resolved prelude identity.
     scalarIntrinsic: string?
 
-    --- A checker-recognized call to the stable prelude `ipairs` binding.
-    builtinIpairs: any
-
     --- The stable prelude global a call resolves to, when it names one directly.
     --- Effect analysis uses this provenance instead of trusting source text that a
     --- local binding may shadow.
     resolvedGlobal: string?
-
-    --- A call to a stable LuaJIT table builtin, lowered to a module-local binding.
-    tableIntrinsic: string?
 
     --- The optimizer's proof and selected lowering for a numeric array loop.
     numericIpairs: any
@@ -608,9 +577,6 @@ export interface Hints
     --- The runtime path of a record whose declared constructor this call runs.
     constructorCall: string?
 
-    --- The nominal a constructor body belongs to.
-    ownerNominal: any
-
     --- Set on a call that crosses into C.
     cdefCall: boolean?
 
@@ -736,9 +702,6 @@ export interface Hints
     --- Whether a repeated contextual pass already reported this capture.
     ownershipCaptureReported: boolean?
 
-    --- Whether the generator must pass the pinned pointer rather than the handle.
-    passPinnedPointer: boolean?
-
     --- Whether this declaration defines an annotation.
     isAnnotationDefinition: boolean?
 
@@ -747,12 +710,6 @@ export interface Hints
 
     --- The type an `@ref` argument named.
     annotationReferenceType: any
-
-    --- The struct an inline method belongs to.
-    structOwner: any
-
-    --- The member name a declaration entry publishes.
-    memberName: string?
 
     --- Generator-owned label a `break` leaves through.
     breakExit: any

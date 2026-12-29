@@ -3129,7 +3129,8 @@ export function check(
                     end
                 end
                 local n, entry = c.declaredNominal(decl, decl.declKind)
-                decl.hoistedType, decl.hoistedEntry = n, entry
+                decl.hoistedType = n
+                decl.hoistedEntry = entry
                 n.deriveDeclaration = decl
                 n.deriveClaimsComplete = nil
                 n.deriveClaimedContracts = nil

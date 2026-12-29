@@ -172,7 +172,6 @@ export function install(c: state.Checker): Ops
         def.aotOrigin = {filename = def.filename, name = def.name}
         if signatureIsNativeOnly(body.signatureType) then
             def.aotNativeOnly = true
-            body.aotNativeOnly = true
         end
     end
 
