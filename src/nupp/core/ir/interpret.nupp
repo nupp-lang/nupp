@@ -57,7 +57,8 @@ export function program(unit: units.Unit, host: {[string]: tasks.HostFunction}):
         shapes = {},
         variables = {},
         heap = objects.Heap(live = 0, ending = {}),
-        strings = nil
+        strings = nil,
+        identity = ""
     )
 end
 
@@ -188,18 +189,8 @@ local function push(t: tasks.Task, g: graphs.Graph, arguments: {any}, closure: o
     for index, value in ipairs(arguments) do
         values[g.defined[g.parameterStarts[1] + index - 1]] = value
     end
-    local f = tasks.Frame(
-        graph = g,
-        values = values,
-        at = g.firsts[1],
-        closure = closure,
-        drops = nil,
-        floor = 0,
-        pack = nil,
-        takes = nil,
-        handles = nil,
-        raised = nil
-    )
+    local f = tasks.newFrame(g, values, g.firsts[1])
+    f.closure = closure
     t.frames[#t.frames + 1] = f
 
     return f
@@ -687,10 +678,34 @@ end
 
 -- Suspension.
 
+-- Whether `t` is in a drop or a handler, where it can't wait.
+local function ends(t: tasks.Task): boolean
+    for _, f in ipairs(t.frames) do
+        if f.drops ~= nil or f.handles ~= nil then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Has `t` wait where it is, with `status`.
+local function wait(t: tasks.Task, f: tasks.Frame, at: integer, status: string): nil
+    if ends(t) then
+        objects.release(t.program.heap, operand(f, at, 0))
+        fail(t, languageError(t, f, errors.NO_WAIT), false)
+    else
+        t.status, t.gives = status, {operand(f, at, 0)}
+        if status == "waiting" then
+            t.waits = t.gives[1]
+        end
+    end
+end
+
 function CONTROL.poll(t, f, _)
     if t.cancelled then
         fail(t, languageError(t, f, errors.CANCELLED), false)
-    elseif t.pausing then
+    elseif t.pausing and not ends(t) then
         t.status, t.gives = "paused", {}
     else
         f.at += 1
@@ -698,11 +713,11 @@ function CONTROL.poll(t, f, _)
 end
 
 function CONTROL.yield(t, f, at)
-    t.status, t.gives = "yielded", {operand(f, at, 0)}
+    wait(t, f, at, "yielded")
 end
 
 function CONTROL.wait(t, f, at)
-    t.status, t.gives = "waiting", {operand(f, at, 0)}
+    wait(t, f, at, "waiting")
 end
 
 -- Sends the last frame, which waits, along its drop edge: the one after its failure's.
@@ -769,16 +784,28 @@ export function missing(): {string}
     return names
 end
 
+-- Set below, since each needs the other.
+local finish: function(tasks.Program): {string}
+
 --- Runs `t` until it ends or waits, and answers its status. What it gave is in
 --- `t.gives`: its results, its error, or what it yields or waits for.
 --- @raises string where the program does what the verifier refuses
 export function run(t: tasks.Task): string
     local ending = t.program.heap.ending
     while true do
-        if #ending > t.floor then
-            endNext(t)
-        elseif t.status ~= "ready" then
+        if t.status ~= "ready" then
+            if #ending > t.floor then
+                -- What it let go of last ends in calls of its own.
+                for _, each in ipairs(finish(t.program)) do
+                    t.lost[#t.lost + 1] = each
+                end
+            end
+
             return t.status
+        elseif #ending > t.floor then
+            endNext(t)
+        elseif #t.frames == 0 then
+            t.status, t.gives = "done", {}
         elseif t.budget == 0 then
             t.status, t.gives = "exhausted", {}
         else
@@ -807,20 +834,22 @@ export function run(t: tasks.Task): string
     end
 end
 
+--- Ends the objects of `p` that nothing keeps any more, which a task does as it runs. A
+--- host that let go of a value itself calls it. It answers what the ends couldn't
+--- raise.
+export function finishEnds(p: tasks.Program): {string}
+    local t = tasks.newTask(p)
+    run(t)
+
+    return t.lost
+end
+
+finish = finishEnds
+
 --- A task that calls the function `name` of `p` with `arguments`, whose claims it
 --- takes.
 export function start(p: tasks.Program, name: string, arguments: {any}): tasks.Task
-    local t = tasks.Task(
-        program = p,
-        frames = {},
-        status = "ready",
-        gives = {},
-        budget = -1,
-        cancelled = false,
-        pausing = false,
-        floor = 0,
-        lost = {}
-    )
+    local t = tasks.newTask(p)
     local g = p.functions[name]
     if g == nil then
         objects.refuse("there is no function " .. name)
@@ -830,8 +859,17 @@ export function start(p: tasks.Program, name: string, arguments: {any}): tasks.T
     return t
 end
 
+-- Ends `t`'s claim on what it waited for.
+local function waited(t: tasks.Task): nil
+    if t.waits ~= nil then
+        objects.release(t.program.heap, t.waits)
+        t.waits = nil
+    end
+end
+
 --- Goes on with a task that waits, giving what it waits for `results`.
 export function resume(t: tasks.Task, results: {any}): string
+    waited(t)
     t.status, t.pausing = "ready", false
     deliver(t, results)
 
@@ -840,6 +878,7 @@ end
 
 --- Ends a task that waits, by its drop edges.
 export function drop(t: tasks.Task): string
+    waited(t)
     t.status = "ready"
     dropFrame(t)
 

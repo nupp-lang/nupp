@@ -1,0 +1,383 @@
+--[[
+Tasks of the typed IR that are saved where they wait (nupp.core.ir.save) and go on in
+another program, made from the unit's bytes as another machine would make it. Each case is
+compared with the same task when nobody saves it.
+]]
+local loader: any = require
+local test = require("assert")
+local typedir = require("tests.helpers.typedir")
+local decode: any = loader("nupp.core.ir.decode")
+local dynamic: any = loader("nupp.core.ir.dynamic")
+local encode: any = loader("nupp.core.ir.encode")
+local interpret: any = loader("nupp.core.ir.interpret")
+local ir: any = loader("nupp.core.ir.graph")
+local objects: any = loader("nupp.core.ir.objects")
+local restore: any = loader("nupp.core.ir.restore")
+local save: any = loader("nupp.core.ir.save")
+local tasks: any = loader("nupp.core.ir.task")
+
+local M = {}
+const plain, own, passed = typedir.plain, typedir.own, typedir.passed
+const signature, declare, value, effect = typedir.signature, typedir.declare, typedir.value, typedir.effect
+
+-- `inner` yields what it is given, with a node in hand, and gives the answer back.
+-- `outer` calls it, with a node of its own and numbers that no float or 32 bits hold,
+-- and gives the answer and their sum.
+local function nested(): (any, {string}, string)
+    local w = typedir.world()
+    typedir.declareNode(w)
+    local names = typedir.declareDrop(w)
+    local suspends = {fails = true, suspends = true, frees = true}
+    local g = declare(w, "inner", {passed(w.pack, ir.OWN)}, {passed(w.pack, ir.OWN)}, suspends)
+    local _, p = ir.block(g, {own(w.pack)})
+    local node = typedir.makeNode(g, w, "inner", nil, 2)
+    g.targets[#g.targets] = 4
+    g.passedStarts[#g.targets], g.passedCounts[#g.targets] = #g.operands + 1, 1
+    g.operands[#g.operands + 1] = p[1]
+    local answer = value(g, "yield", 0, {p[1]}, own(w.pack), {point = 7}, {
+        {to = 2, passes = {node}},
+        {to = 3, passes = {node}}
+    })
+    effect(g, "release", w.node, {node})
+    effect(g, "return", 0, {answer})
+    typedir.raising(g, w, {w.node})
+    local _, dropped = ir.block(g, {own(w.node)})
+    effect(g, "release", w.node, {dropped[1]})
+    effect(g, "dropped", 0, {})
+    typedir.raising(g, w, {w.pack})
+
+    local takes = signature({passed(w.pack, ir.OWN)}, {passed(w.pack, ir.OWN)}, suspends)
+    local o = declare(
+        w,
+        "outer",
+        {passed(w.pack, ir.OWN), passed(w.i64, ir.PLAIN), passed(w.f64, ir.PLAIN)},
+        {passed(w.pack, ir.OWN), passed(w.i64, ir.PLAIN), passed(w.f64, ir.PLAIN)},
+        suspends
+    )
+    local _, q = ir.block(o, {own(w.pack), plain(w.i64), plain(w.f64)})
+    local held = typedir.makeNode(o, w, "outer", nil, 4)
+    o.passedStarts[#o.targets], o.passedCounts[#o.targets] = #o.operands + 1, 1
+    o.operands[#o.operands + 1] = q[1]
+    local two = typedir.number(o, w, 2)
+    local came = value(o, "call", 0, {q[1]}, own(w.pack), {point = 1, name = "inner", signature = takes}, {
+        {to = 2, passes = {held}},
+        {to = 3, passes = {held}}
+    })
+    effect(o, "release", w.node, {held})
+    local sum = value(o, "add.wrapping", w.i64, {q[2], two}, plain(w.i64))
+    effect(o, "return", 0, {came, sum, q[3]})
+    typedir.raising(o, w, {w.node})
+    local _, lost = ir.block(o, {own(w.node)})
+    effect(o, "release", w.node, {lost[1]})
+    effect(o, "dropped", 0, {})
+    typedir.raising(o, w, {w.pack})
+
+    return w, names, encode.encode(w.unit)
+end
+
+local function fresh(w: any, bytes: string): any
+    return interpret.program(decode.load(bytes, {}), w.host)
+end
+
+-- `outer` where `inner` yields, and what it yielded given back.
+local function waiting(w: any, bytes: string): (any, any)
+    local p = fresh(w, bytes)
+    local task = interpret.start(p, "outer", {tasks.packOf(p, {tasks.textOf(p, "sent")}), 9007199254740993, -0.1})
+    test.eq(interpret.run(task), "yielded")
+    test.eq(task.gives[1].fields[0].value, "sent")
+    objects.release(p.heap, task.gives[1])
+    interpret.finishEnds(p)
+
+    return p, task
+end
+
+local function goesOn(p: any, task: any): nil
+    test.eq(interpret.resume(task, {tasks.packOf(p, {tasks.textOf(p, "back")})}), "done")
+    test.eq(task.gives[1].fields[0].value, "back")
+    test.eq(task.gives[2], 9007199254740995)
+    test.eq(task.gives[3], -0.1)
+    objects.release(p.heap, task.gives[1])
+    interpret.finishEnds(p)
+    test.eq(p.heap.live, 0)
+end
+
+function M.aTaskGoesOnInAnotherProgram(): nil
+    local w, names, bytes = nested()
+    local p, task = waiting(w, bytes)
+    local saved = save.save(p, {task}, {})
+    local other = fresh(w, bytes)
+    local came = restore.restore(other, saved)
+    test.eq(#came.waiting, 1)
+    test.eq(other.heap.live, p.heap.live)
+    test.eq(save.save(other, came.waiting, {}), saved, "a save of what was restored")
+    goesOn(other, came.waiting[1])
+    test.eq(table.concat(names, " "), "inner outer")
+    goesOn(p, task)
+    test.eq(table.concat(names, " "), "inner outer inner outer", "the one that was saved goes on too")
+end
+
+function M.aRestoredTaskIsDropped(): nil
+    local w, names, bytes = nested()
+    local p, task = waiting(w, bytes)
+    local other = fresh(w, bytes)
+    local came = restore.restore(other, save.save(p, {task}, {}))
+    test.eq(interpret.drop(came.waiting[1]), "dropped")
+    test.eq(table.concat(names, " "), "inner outer")
+    test.eq(other.heap.live, 0)
+end
+
+function M.aTaskThatHasNotBegunIsSaved(): nil
+    local w, _, bytes = nested()
+    local p = fresh(w, bytes)
+    local task = interpret.start(p, "outer", {tasks.packOf(p, {}), 9007199254740993, -0.1})
+    local other = fresh(w, bytes)
+    local came = restore.restore(other, save.save(p, {task}, {}))
+    test.eq(interpret.run(came.waiting[1]), "yielded")
+    objects.release(other.heap, came.waiting[1].gives[1])
+    interpret.finishEnds(other)
+    goesOn(other, came.waiting[1])
+end
+
+-- Tables that hold themselves, share a value and have a metatable, floats no text is
+-- exact for, and a hole in the order.
+function M.tablesKeepTheirShape(): nil
+    local w, _, bytes = nested()
+    local p = fresh(w, bytes)
+
+    local function set(entries: any, key: any, held: any): nil
+        test.eq(dynamic.rawSet(p.heap, entries, dynamic.dynamic(p, key), held), nil)
+    end
+
+    local outer, shared, meta = dynamic.newTable(p), dynamic.newTable(p), dynamic.newTable(p)
+    local both = tasks.valueOf(p, "table", shared)
+    set(outer.entries, "one", both)
+    objects.claim(both)
+    set(outer.entries, "two", both)
+    set(outer.entries, "gone", dynamic.dynamic(p, 1))
+    set(outer.entries, "gone", objects.NIL)
+    set(outer.entries, 0.1, dynamic.dynamic(p, -0.0))
+    set(outer.entries, 3, dynamic.dynamic(p, math.mininteger))
+    set(outer.entries, "inf", dynamic.dynamic(p, -math.huge))
+    local itself = tasks.valueOf(p, "table", outer)
+    objects.claim(itself)
+    set(shared.entries, "up", itself)
+    outer.entries.metatable = meta
+    shared.entries.frozen = true
+    local saved = save.save(p, {}, {itself})
+    local other = fresh(w, bytes)
+    local came = restore.restore(other, saved).beside[1].value
+    test.eq(other.heap.live, 3)
+
+    local function get(entries: any, key: any): any
+        return dynamic.rawGet(entries, dynamic.dynamic(other, key))
+    end
+
+    test(get(came.entries, "one").value == get(came.entries, "two").value, "one table twice")
+    local inner = get(came.entries, "one").value
+    test(inner.entries.frozen, "it stays frozen")
+    test(get(inner.entries, "up").value == came, "the way back up")
+    test.eq(1 / (get(came.entries, 0.1).value as number), -math.huge)
+    test.eq(get(came.entries, 3).value, math.mininteger)
+    test.eq(get(came.entries, "inf").value, -math.huge)
+    test.eq(get(came.entries, "gone"), objects.NIL)
+    test(came.entries.metatable ~= nil, "it has its metatable")
+    test.eq(save.save(other, {}, {tasks.valueOf(other, "table", came)}), saved)
+end
+
+function M.anotherRevisionIsRefused(): nil
+    local w, _, bytes = nested()
+    local p, task = waiting(w, bytes)
+    local saved = save.save(p, {task}, {})
+    typedir.declareFibonacci(w)
+    local other = fresh(w, encode.encode(w.unit))
+    local ok, why = pcall(restore.restore, other, saved)
+    test.eq(ok, false)
+    test(tostring(why):find("another revision", 1, true) ~= nil, tostring(why))
+end
+
+-- Whatever the bytes are, they are refused with words of the format's own or are a
+-- save, and a refused one changes nothing. Each section's digest is put right after a
+-- change, so the change gets past it.
+function M.badBytesAreRefused(): nil
+    local w, _, bytes = nested()
+    local p, task = waiting(w, bytes)
+    local saved = save.save(p, {task}, {})
+    local other = fresh(w, bytes)
+    local wire: any = loader("nupp.core.ir.wire")
+
+    local function try(changed: string): nil
+        local before = other.heap.live
+        local ok, why = pcall(restore.restore, other, changed)
+        if ok then
+            return
+        end
+        test(tostring(why):find("^save: ") ~= nil, tostring(why))
+        test.eq(other.heap.live, before)
+    end
+
+    for length = 0, #saved - 1, 23 do
+        try(saved:sub(1, length))
+        test.eq(other.heap.live, 0)
+    end
+    local head = #wire.MAGIC + 12
+    local place = head + 6 * wire.ROW_BYTES + 1
+    for section = 1, 6 do
+        local row = head + (section - 1) * wire.ROW_BYTES + 1
+        local a, b = saved:byte(row + 8, row + 9)
+        local length = (a as integer) + (b as integer) * 256
+        for offset = 0, length - 1, 5 do
+            for _, by in ipairs({offset % 2 == 0 and 1 or 128}) do
+                local at = place + offset
+                local changed = saved:sub(
+                    1,
+                    at - 1
+                ) .. string.char((saved:byte(at) as integer) ~ by) .. saved:sub(at + 1)
+                local digest = wire.digest(changed:sub(place, place + length - 1))
+                try(changed:sub(1, row + 11) .. digest .. changed:sub(row + 12 + wire.DIGEST_BYTES))
+            end
+        end
+        place += length
+    end
+end
+
+-- What a task waits for is asked for once: the save has it, and it is the restored
+-- task's to end.
+function M.aWaitIsNotAskedForAgain(): nil
+    local w = typedir.world()
+    typedir.declareNode(w)
+    local names = typedir.declareDrop(w)
+    local g = declare(w, "asks", {}, {passed(w.i64, ir.PLAIN)}, {fails = true, suspends = true, frees = true})
+    ir.block(g, {})
+    local job = typedir.makeNode(g, w, "job", nil, 2)
+    effect(
+        g,
+        "wait",
+        w.node,
+        {job},
+        {
+            point = 1,
+            signature = signature({passed(w.node, ir.OWN)}, {}, {
+                fails = true,
+                suspends = true,
+                frees = true
+            })
+        },
+        {{to = 2, passes = {}}, {to = 3, passes = {}}}
+    )
+    local answer = typedir.number(g, w, 11)
+    effect(g, "return", 0, {answer})
+    typedir.raising(g, w, {})
+    ir.block(g, {})
+    effect(g, "dropped", 0, {})
+    local bytes = encode.encode(w.unit)
+    local p = fresh(w, bytes)
+    local task = interpret.start(p, "asks", {})
+    test.eq(interpret.run(task), "waiting")
+    local other = fresh(w, bytes)
+    local came = restore.restore(other, save.save(p, {task}, {})).waiting[1]
+    test.eq(came.gives[1].fields[typedir.NAME], "job")
+    test.eq(interpret.resume(came, {}), "done")
+    test.eq(came.gives[1], 11)
+    test.eq(table.concat(names, " "), "job")
+    test.eq(other.heap.live, 0)
+    test.eq(interpret.drop(task), "dropped")
+    test.eq(p.heap.live, 0)
+end
+
+-- A callee that waits with a place of its caller's writes there when it goes on.
+function M.aLentPlaceIsTheSameOne(): nil
+    local w = typedir.world()
+    local count = ir.intern(w.all, {
+        kind = "record",
+        name = "tests.Count",
+        of = {},
+        lanes = 0,
+        holds = "plain",
+        fields = {{id = 3, name = "n", type = w.i64, holds = "plain"}}
+    })
+    local lent = ir.typeOf(w.all, "place", {w.i64}, "plain")
+    local suspends = {fails = true, suspends = true, frees = true}
+    local g = declare(w, "writes", {passed(lent, ir.REF)}, {}, suspends)
+    local _, p = ir.block(g, {typedir.ref(lent, -1)})
+    local nothing = value(g, "pack.make", 0, {}, own(w.pack), {owner = "unique"})
+    local answer = value(g, "yield", 0, {nothing}, own(w.pack), {point = 1}, {
+        {to = 2, passes = {}},
+        {to = 3, passes = {}}
+    })
+    effect(g, "release", w.pack, {answer})
+    effect(g, "store", w.i64, {p[1], typedir.number(g, w, 9007199254740993)}, {path = {}})
+    effect(g, "return", 0, {})
+    typedir.raising(g, w, {})
+    ir.block(g, {})
+    effect(g, "dropped", 0, {})
+    local o = declare(w, "lends", {}, {passed(w.i64, ir.PLAIN)}, suspends)
+    ir.block(o, {})
+    local one = typedir.number(o, w, 1)
+    local made = value(o, "new", count, {}, own(count), {owner = "unique"}, {{to = 2, passes = {}}})
+    effect(o, "init", w.i64, {made, one}, {path = {3}})
+    effect(o, "seal", count, {made})
+    local place = value(o, "place", w.i64, {made}, typedir.ref(lent, made), {path = {3}})
+    ir.emit(
+        o,
+        "call",
+        0,
+        {place},
+        {},
+        {point = 1, name = "writes", signature = signature({passed(lent, ir.REF)}, {}, suspends)},
+        {{to = 3, passes = {made}}, {to = 4, passes = {made}}}
+    )
+    local came = value(o, "load", w.i64, {made}, plain(w.i64), {path = {3}})
+    effect(o, "release", count, {made})
+    effect(o, "return", 0, {came})
+    typedir.raising(o, w, {})
+    typedir.raising(o, w, {count})
+    local _, lost = ir.block(o, {own(count)})
+    effect(o, "release", count, {lost[1]})
+    effect(o, "dropped", 0, {})
+    local bytes = encode.encode(w.unit)
+    local running = fresh(w, bytes)
+    local task = interpret.start(running, "lends", {})
+    test.eq(interpret.run(task), "yielded")
+    objects.release(running.heap, task.gives[1])
+    interpret.finishEnds(running)
+    local other = fresh(w, bytes)
+    local waits = restore.restore(other, save.save(running, {task}, {})).waiting[1]
+    test.eq(interpret.resume(waits, {tasks.packOf(other, {})}), "done")
+    test.eq(waits.gives[1], 9007199254740993)
+    test.eq(other.heap.live, 0)
+end
+
+-- A record that isn't finished keeps which fields are filled.
+function M.anUnfinishedRecordStaysUnfinished(): nil
+    local w, _, bytes = nested()
+    local p = fresh(w, bytes)
+    local type = p.unit.types.known["record\0tests.Node\0" .. "0\0plain"]
+    local node = objects.make(p.heap, tasks.shapeOf(p, type), nil)
+    node.fields[typedir.NAME] = "half"
+    local saved = save.save(p, {}, {tasks.dynamicOf(p, type, node)})
+    local other = fresh(w, bytes)
+    local came = restore.restore(other, saved).beside[1].value
+    test.eq(came.whole, false)
+    test.eq(came.fields[typedir.NAME], "half")
+    test.eq(came.fields[typedir.NEXT], nil)
+    node.whole = true
+    test.eq(pcall(save.save, p, {}, {tasks.dynamicOf(p, type, node)}), false, "a finished one has every field")
+end
+
+-- Where in the source a program is from doesn't tell its revisions apart.
+function M.positionsAreNotARevision(): nil
+    local w, _, bytes = nested()
+    local p, task = waiting(w, bytes)
+    local saved = save.save(p, {task}, {})
+    for _, g in ipairs(w.unit.functions) do
+        for at in ipairs(g.positions) do
+            g.positions[at] = at
+        end
+    end
+    local moved = encode.encode(w.unit)
+    test(moved ~= bytes, "the bytes have the positions")
+    local other = fresh(w, moved)
+    goesOn(other, restore.restore(other, saved).waiting[1])
+end
+
+return M

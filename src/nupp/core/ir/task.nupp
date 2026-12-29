@@ -33,6 +33,9 @@ export record Program
 
     --- The metatable of strings, or nil.
     strings: objects.Object?
+
+    --- What nupp.core.ir.save knows it by, or "" until something asks.
+    identity: string
 end
 
 --- A call of a function.
@@ -91,6 +94,9 @@ export record Task
 
     --- The errors of drops and of cleanup that had none to be added to.
     lost: {string}
+
+    --- What it waits for, whose claim it keeps until it goes on.
+    waits: any
 end
 
 --- The first operand of operation `at` is number 0.
@@ -243,4 +249,36 @@ export function describe(program: Program, raised: objects.Raised): string
     end
 
     return text
+end
+
+--- A call of `g` that is at operation `at`.
+export function newFrame(g: graphs.Graph, values: {[integer]: any}, at: integer): Frame
+    return Frame(
+        graph = g,
+        values = values,
+        at = at,
+        closure = nil,
+        drops = nil,
+        floor = 0,
+        pack = nil,
+        takes = nil,
+        handles = nil,
+        raised = nil
+    )
+end
+
+--- A task of `program` without a call.
+export function newTask(program: Program): Task
+    return Task(
+        program = program,
+        frames = {},
+        status = "ready",
+        gives = {},
+        budget = -1,
+        cancelled = false,
+        pausing = false,
+        floor = 0,
+        lost = {},
+        waits = nil
+    )
 end

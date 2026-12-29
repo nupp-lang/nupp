@@ -5,12 +5,13 @@ What the writer and the reader of the typed IR's wire format share
 Every number has 32 bits, the lowest byte first. A unit is a header, a table of sections and
 the sections, one after another with nothing between them:
 
-    header    "NUPPIR", 0, 1 | format | sections
+    header    "NUPPIR", 0, 1 | major | minor | sections
     section   kind | flags | length | digest, 32 bytes
     ...       the sections' bytes, in the order of the table
 
 A digest is the SHA-256 of a section's bytes. A reader skips a section it doesn't know if
-`OPTIONAL` is set and refuses the unit if it isn't.
+`REQUIRED` isn't set and refuses the unit if it is. It refuses another major version, and
+reads a newer minor one, which can only have added sections that aren't required.
 
     STRINGS     count, then each one's length, then all their bytes
     TYPES       count, then each: kind, name, lanes, holds, `of`, fields
@@ -39,7 +40,8 @@ the unit first names them. So the bytes of a unit depend only on what it says.
 local hash = require("nupp.compiler.hash")
 
 export const MAGIC = "NUPPIR\0\1"
-export const FORMAT = 1
+export const MAJOR = 1
+export const MINOR = 0
 
 --- The sections.
 export const STRINGS = 1
@@ -50,7 +52,7 @@ export const MANIFEST = 4
 export const FUNCTION = 5
 
 --- A section's flag.
-export const OPTIONAL = 1
+export const REQUIRED = 1
 
 --- The bytes of a number, of a digest, and of a section's row in the table.
 export const NUMBER_BYTES = 4

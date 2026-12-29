@@ -108,10 +108,10 @@ local function sections(bytes: string): {any}
     end
 
     local out: {any} = {}
-    local total = word(#wire.MAGIC + 5)
-    local place: integer = 17 + total * ROW_BYTES
+    local total = word(#wire.MAGIC + 9)
+    local place: integer = 21 + total * ROW_BYTES
     for index = 1, total do
-        local row = 17 + (index - 1) * ROW_BYTES
+        local row = 21 + (index - 1) * ROW_BYTES
         local length = word(row + 8)
         out[index] = {row = row, at = place, length = length}
         place += length
@@ -199,17 +199,17 @@ function M.whatAReaderDoesNotKnowIsRefusedUnlessItIsOptional(): nil
     -- One more section, empty and of a kind there isn't.
     local function extended(flags: integer): string
         local total = #sections(bytes)
-        local first = 17 + total * ROW_BYTES
+        local first = 21 + total * ROW_BYTES
         local row = string.char(99, 0, 0, 0, flags, 0, 0, 0, 0, 0, 0, 0) .. wire.digest("")
 
         return bytes:sub(
             1,
-            12
-        ) .. string.char(total + 1, 0, 0, 0) .. bytes:sub(17, first - 1) .. row .. bytes:sub(first)
+            16
+        ) .. string.char(total + 1, 0, 0, 0) .. bytes:sub(21, first - 1) .. row .. bytes:sub(first)
     end
 
-    decoder.load(extended(wire.OPTIONAL), {["tests.feature"] = true})
-    ok, problem = pcall(decoder.load, extended(0), {["tests.feature"] = true})
+    decoder.load(extended(0), {["tests.feature"] = true})
+    ok, problem = pcall(decoder.load, extended(wire.REQUIRED), {["tests.feature"] = true})
     test.eq(ok, false)
     test(tostring(problem):find("of the kind 99", 1, true), tostring(problem))
 end

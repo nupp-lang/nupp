@@ -100,19 +100,16 @@ local function keyOf(value: any): any
     return held
 end
 
+--- The entries of an empty table.
+export function newEntries(): objects.Entries
+    return objects.Entries(places = {}, keys = {}, values = {}, live = 0, border = 0, metatable = nil, frozen = false)
+end
+
 --- An empty table, with one claim.
 export function newTable(p: tasks.Program): objects.Object
     local shape = tasks.shapeOf(p, tasks.typeNamed(p, "table"))
     local made = objects.make(p.heap, shape, nil)
-    made.entries = objects.Entries(
-        places = {},
-        keys = {},
-        values = {},
-        live = 0,
-        border = 0,
-        metatable = nil,
-        frozen = false
-    )
+    made.entries = newEntries()
 
     return made
 end

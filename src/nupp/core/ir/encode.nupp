@@ -16,6 +16,9 @@ local type Out = writer.Out
 -- What a unit names.
 local record Writer
     unit: units.Unit
+
+    -- Whether to say where in the source an operation is from.
+    places: boolean
     names: writer.Writer
     signatures: {string}
     signatureNumbers: {[string]: integer}
@@ -166,7 +169,7 @@ local function functionBytes(w: Writer, g: graphs.Graph): string
         put(rows, g.operandCounts[at])
         put(rows, g.resultCounts[at])
         put(rows, g.edgeCounts[at])
-        put(rows, g.positions[at])
+        put(rows, w.places and g.positions[at] or 0)
         read(g.operandStarts[at], g.operandCounts[at])
         for edge = g.edgeStarts[at], g.edgeStarts[at] + g.edgeCounts[at] - 1 do
             put(edges, g.targets[edge])
@@ -227,10 +230,14 @@ local function manifestBytes(w: Writer): string
     return table.concat(out)
 end
 
---- The bytes of `unit`.
---- @raises string when it names a value or a constant that can't be written
-export function encode(unit: units.Unit): string
-    local w = Writer(unit = unit, names = writer.new(unit.types), signatures = {}, signatureNumbers = {})
+local function bytesOf(unit: units.Unit, places: boolean): string
+    local w = Writer(
+        unit = unit,
+        places = places,
+        names = writer.new(unit.types),
+        signatures = {},
+        signatureNumbers = {}
+    )
     -- What names comes ahead of what is named, so the tables are complete when written.
     local manifest = manifestBytes(w)
     local functions: {string} = {}
@@ -247,5 +254,17 @@ export function encode(unit: units.Unit): string
         kinds[#kinds + 1], sections[#sections + 1] = wire.FUNCTION, bytes
     end
 
-    return writer.whole(wire.MAGIC, wire.FORMAT, kinds, sections)
+    return writer.whole(wire.MAGIC, wire.MAJOR, wire.MINOR, kinds, sections)
+end
+
+--- The bytes of `unit`.
+--- @raises string when it names a value or a constant that can't be written
+export function encode(unit: units.Unit): string
+    return bytesOf(unit, true)
+end
+
+--- What tells revisions of a unit apart: a digest of all it says but where in the
+--- source that is from.
+export function revision(unit: units.Unit): string
+    return wire.digest(bytesOf(unit, false))
 end

@@ -1,0 +1,385 @@
+--- Writes the tasks of a program that wait, and all they reach, as bytes that any
+--- machine with the same program can go on from. nupp.core.ir.saveformat describes
+--- them.
+
+local encode = require("nupp.core.ir.encode")
+
+local format = require("nupp.core.ir.saveformat")
+local graphs = require("nupp.core.ir.graph")
+local objects = require("nupp.core.ir.objects")
+local scalars = require("nupp.core.ir.scalars")
+local tasks = require("nupp.core.ir.task")
+local writer = require("nupp.core.ir.writer")
+
+const put, putWord, text, typeOf = writer.put, writer.putWord, writer.text, writer.typeOf
+
+local type Out = writer.Out
+
+local record Boxed
+    type: integer
+    bytes: string
+end
+
+local record Saver
+    program: tasks.Program
+    all: graphs.Types
+    names: writer.Writer
+
+    -- The objects by number, and the number of each.
+    objects: {any}
+    numbers: {[any]: integer}
+
+    -- The numbers of dynamic values and functions, which are equal by what is in them.
+    boxes: {[string]: integer}
+
+    -- The type of each place that was lent.
+    places: {[any]: integer}
+
+    -- The links that hold no object: where each is written, and its object.
+    links: {Link}
+end
+
+local record Link
+    out: Out
+    at: integer
+    object: objects.Object
+end
+
+local function refuse(why: string): never
+    error("save: " .. why, 0)
+end
+
+-- Set below, since each needs the other.
+local words: function(Saver, Out, integer, any): nil
+
+-- The number of what `value` is, which is written later.
+local function reference(s: Saver, value: any): integer
+    if value == objects.NIL then
+        return 0
+    elseif value is objects.Some then
+        return reference(s, value.value)
+    end
+    local entry, key: string? = value, nil
+    if value is objects.Code then
+        key = "function " .. value.name
+    elseif value is objects.Dynamic then
+        local bytes: Out = {}
+        words(s, bytes, value.type, value.value)
+        local boxed = Boxed(type = value.type, bytes = table.concat(bytes))
+        entry, key = boxed, ("%d "):format(value.type) .. boxed.bytes
+    end
+    local known: integer? = s.numbers[value]
+    if key ~= nil then
+        known = s.boxes[key as string]
+    end
+    if known ~= nil then
+        return known as integer
+    end
+    local number = #s.objects + 1
+    s.objects[number] = entry
+    if key ~= nil then
+        s.boxes[key as string] = number
+    else
+        s.numbers[value] = number
+    end
+
+    return number
+end
+
+-- The words of `value`, of type `number`.
+words = function(s: Saver, out: Out, number: integer, value: any): nil
+    local row = s.all.rows[number]
+    if value == nil then
+        refuse("a " .. row.kind .. " that has no value can't be saved")
+    elseif format.isReference(s.all, number) then
+        if value is objects.Place then
+            s.places[value] = number
+        end
+        putWord(out, reference(s, value))
+    elseif row.kind == "optional" then
+        if format.isReference(s.all, row.of[1]) then
+            putWord(out, reference(s, value))
+        elseif value is objects.Some then
+            putWord(out, 1)
+            words(s, out, row.of[1], value.value)
+        else
+            for _ = 1, format.width(s.all, number) do
+                putWord(out, 0)
+            end
+        end
+    elseif row.kind == "struct" then
+        for _, field in ipairs(row.fields) do
+            words(s, out, field.type, (value as objects.Struct).fields[field.id])
+        end
+    elseif row.kind == "vector" then
+        for _, lane in ipairs((value as objects.Lanes).values) do
+            words(s, out, row.of[1], lane)
+        end
+    elseif row.kind == "mask" then
+        local bits: integer = 0
+        for lane, set in ipairs((value as objects.Lanes).values) do
+            bits = bits | (set and 1 or 0) << (lane - 1)
+        end
+        putWord(out, bits)
+    elseif row.kind == "f32" or row.kind == "f64" then
+        putWord(out, scalars.bitsOf(row.kind, value))
+    elseif row.kind == "bool" then
+        putWord(out, value and 1 or 0)
+    elseif row.kind == "nil" then
+        putWord(out, 0)
+    elseif row.kind == "ptr" then
+        refuse("an address can't be saved")
+    else
+        putWord(out, value)
+    end
+end
+
+-- The words of what a place that holds its values as `holds` has.
+local function held(s: Saver, out: Out, number: integer, holds: graphs.Holding, value: any): nil
+    if holds ~= "weak" then
+        words(s, out, number, value)
+    else
+        -- It keeps nothing alive, so its object is known once all that is kept is.
+        out[#out + 1] = ""
+        if value is objects.Weak then
+            s.links[#s.links + 1] = Link(out = out, at = #out, object = value.object)
+        else
+            local none: Out = {}
+            putWord(none, 0)
+            out[#out] = table.concat(none)
+        end
+    end
+end
+
+local function tableBody(s: Saver, out: Out, entries: objects.Entries): nil
+    putWord(out, reference(s, entries.metatable == nil and objects.NIL or entries.metatable))
+    put(out, entries.frozen and 1 or 0)
+    put(out, entries.live)
+    for place, key in ipairs(entries.keys) do
+        if entries.values[place] ~= objects.NIL then
+            putWord(out, reference(s, key))
+            putWord(out, reference(s, entries.values[place]))
+        end
+    end
+end
+
+-- What an object with a type holds.
+local function objectBody(s: Saver, out: Out, object: objects.Object): nil
+    local shape = object.shape
+    local row = s.all.rows[shape.type]
+    if object.ended or object.dropped then
+        refuse("an object that is ending can't be saved")
+    end
+    putWord(out, object.region == nil and 0 or reference(s, object.region))
+    if shape.kind == "record" then
+        put(out, object.whole and 1 or 0)
+        for _, field in ipairs(row.fields) do
+            local value = object.fields[field.id]
+            if not object.whole then
+                put(out, value == nil and 0 or 1)
+            end
+            if object.whole or value ~= nil then
+                held(s, out, field.type, field.holds, value)
+            end
+        end
+    elseif shape.kind == "table" then
+        tableBody(s, out, object.entries as objects.Entries)
+    elseif shape.kind == "region" then
+        put(out, #object.members)
+        for _, member in ipairs(object.members) do
+            putWord(out, reference(s, member))
+        end
+    elseif shape.kind == "function" then
+        put(out, text(s.names, object.code))
+        put(out, object.count)
+        for index = 0, object.count - 1 do
+            put(out, typeOf(s.names, object.types[index + 1]))
+            words(s, out, object.types[index + 1], object.fields[index])
+        end
+    elseif shape.kind == "pack" then
+        put(out, object.count)
+        for index = 0, object.count - 1 do
+            putWord(out, reference(s, object.fields[index]))
+        end
+    elseif shape.kind == "list" or shape.kind == "cell" then
+        put(out, object.count)
+        for index = 0, object.count - 1 do
+            held(s, out, row.of[1], row.holds, object.fields[index])
+        end
+    else
+        refuse("a " .. shape.kind .. " can't be saved yet")
+    end
+end
+
+-- Writes object `value`: what makes it to `shells`, and what it holds to `bodies`.
+local function object(s: Saver, shells: Out, bodies: Out, value: any): nil
+    if type(value) == "string" then
+        put(shells, format.TEXT)
+        put(shells, text(s.names, value as string))
+    elseif value is Boxed then
+        put(shells, format.BOX)
+        put(shells, typeOf(s.names, value.type))
+        bodies[#bodies + 1] = value.bytes
+    elseif value is objects.Code then
+        put(shells, format.CODE)
+        put(shells, text(s.names, value.name))
+    elseif value is objects.Raised then
+        put(shells, format.ERROR)
+        put(shells, text(s.names, value.place))
+        putWord(bodies, reference(s, value.value))
+        put(bodies, value.handled and 1 or 0)
+        put(bodies, #value.notes)
+        for _, note in ipairs(value.notes) do
+            put(bodies, text(s.names, note))
+        end
+    elseif value is objects.Place then
+        if value.owner == nil then
+            refuse("a place in a struct that nothing holds can't be saved")
+        end
+        put(shells, format.PLACE)
+        put(shells, typeOf(s.names, s.places[value] as integer))
+        putWord(bodies, reference(s, value.owner))
+        put(bodies, #value.steps)
+        for _, step in ipairs(value.steps) do
+            putWord(bodies, step)
+        end
+    elseif value is objects.Object then
+        put(shells, format.OBJECT)
+        put(shells, typeOf(s.names, value.shape.type))
+        objectBody(s, bodies, value)
+    else
+        refuse("a value of another kind can't be saved")
+    end
+end
+
+local function frame(s: Saver, out: Out, f: tasks.Frame, started: boolean): nil
+    local g = f.graph
+    if f.drops ~= nil or f.handles ~= nil then
+        refuse(g.name .. " waits while an object ends or an error is handled")
+    end
+    put(out, text(s.names, g.name))
+    local values: {integer} = {}
+    if started then
+        local point = (g.immediates[f.at] or {}).point
+        if point == nil then
+            refuse(g.name .. " doesn't wait at a point of its own")
+        end
+        put(out, point as integer)
+        values = format.kept(g, f.at)
+    else
+        -- It has only what it was passed.
+        put(out, 0)
+        for index = 0, g.parameterCounts[1] - 1 do
+            values[index + 1] = g.defined[g.parameterStarts[1] + index]
+        end
+    end
+    putWord(out, f.closure == nil and 0 or reference(s, f.closure))
+    putWord(out, f.pack == nil and 0 or reference(s, f.pack))
+    put(out, text(s.names, f.takes or ""))
+    for _, value in ipairs(values) do
+        words(s, out, g.types[value], f.values[value])
+    end
+end
+
+const WAITS: {[string]: boolean} = {yielded = true, waiting = true, paused = true, ready = true}
+
+local function task(s: Saver, out: Out, t: tasks.Task): nil
+    local first = t.frames[1]
+    local started = t.status ~= "ready"
+    if not WAITS[t.status] or not started and (#t.frames ~= 1 or first.at ~= first.graph.firsts[1]) then
+        refuse("a task that is " .. t.status .. " can't be saved")
+    end
+    put(out, text(s.names, t.status))
+    putWord(out, t.budget)
+    put(out, t.cancelled and 1 or 0)
+    put(out, #t.lost)
+    for _, each in ipairs(t.lost) do
+        put(out, text(s.names, each))
+    end
+    put(out, #t.frames)
+    for _, f in ipairs(t.frames) do
+        frame(s, out, f, started)
+    end
+    if t.status == "waiting" then
+        local f = t.frames[#t.frames]
+        words(s, out, f.graph.types[f.graph.operands[f.graph.operandStarts[f.at]]], t.waits)
+    end
+end
+
+--- What says that two programs are the same one: the digest of the unit.
+export function identity(p: tasks.Program): string
+    if p.identity == "" then
+        p.identity = encode.revision(p.unit)
+    end
+
+    return p.identity
+end
+
+--- The bytes of the tasks `waiting` of `p` and the dynamic values `beside`, with the
+--- module's variables and all of them reach. What a task yielded is the one's who took
+--- it.
+--- @raises string where something can't be saved
+export function save(p: tasks.Program, waiting: {tasks.Task}, beside: {any}): string
+    local s = Saver(
+        program = p,
+        all = p.unit.types,
+        names = writer.new(p.unit.types),
+        objects = {},
+        numbers = {},
+        boxes = {},
+        places = {},
+        links = {}
+    )
+    if #p.heap.ending > 0 then
+        refuse("objects wait to end: call interpret.finishEnds first")
+    end
+    local program: Out = {}
+    put(program, text(s.names, p.unit.module))
+    put(program, text(s.names, identity(p)))
+    local state: Out = {}
+    put(state, #p.unit.variables)
+    for field, number in ipairs(p.unit.variables) do
+        local value = p.variables[field]
+        put(state, value == nil and 0 or 1)
+        if value ~= nil then
+            words(s, state, number, value)
+        end
+    end
+    put(state, #waiting)
+    for _, each in ipairs(waiting) do
+        task(s, state, each)
+    end
+    put(state, #beside)
+    for _, each in ipairs(beside) do
+        putWord(state, reference(s, each))
+    end
+    local shells: Out, bodies: Out = {}, {}
+    local done: integer = 0
+    while done < #s.objects do
+        done += 1
+        object(s, shells, bodies, s.objects[done])
+    end
+    for _, link in ipairs(s.links) do
+        local none: Out = {}
+        putWord(none, s.numbers[link.object] or 0)
+        link.out[link.at] = table.concat(none)
+    end
+    local count: Out = {}
+    put(count, #s.objects)
+    local types = writer.typeBytes(s.names)
+
+    return writer.whole(
+        format.MAGIC,
+        format.MAJOR,
+        format.MINOR,
+        {format.STRINGS, format.TYPES, format.PROGRAM, format.SHELLS, format.BODIES, format.STATE},
+        {
+            writer.stringBytes(s.names),
+            types,
+            table.concat(program),
+            table.concat(count) .. table.concat(shells),
+            table.concat(bodies),
+            table.concat(state)
+        }
+    )
+end

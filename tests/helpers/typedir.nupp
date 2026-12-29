@@ -144,3 +144,44 @@ export function declareFibonacci(w: any): nil
     effect(g, "return", 0, {r[1]})
     raising(g, w, {})
 end
+
+--- Gives nodes a drop that tells the host their names, and fails for one called "bad".
+export function declareDrop(w: any): {string}
+    local names: {string} = {}
+    w.host["tests.tell"] = function(_: any, arguments: {any}): {any}
+        names[#names + 1] = arguments[1]
+        if arguments[1] == "bad" then
+            error("no end for bad", 0)
+        end
+
+        return {}
+    end
+    local tell = signature({passed(w.string, ir.REF)}, {}, {fails = true})
+    local g = declare(w, "drop", {passed(w.node, ir.REF)}, {}, {fails = true})
+    local _, p = ir.block(g, {ref(w.node, -1)})
+    local name = value(g, "load", w.string, {p[1]}, ref(w.string, -1, true), {path = {NAME}})
+    effect(g, "call.library", 0, {name}, {name = "tests.tell", signature = tell}, {{to = 2, passes = {}}})
+    effect(g, "return", 0, {})
+    raising(g, w, {})
+    w.unit.methods[1] = {type = w.node, member = units.DROP, calls = "drop"}
+
+    return names
+end
+
+--- Calls `node` in `g` with a name and a next node, or none, and releases nothing on
+--- failure.
+export function makeNode(g: any, w: any, name: string, following: integer?, lost: integer): integer
+    local next: integer = 0
+    if following == nil then
+        next = value(g, "const.nil", w.maybe, {}, own(w.maybe))
+    else
+        next = value(g, "some", w.node, {following as integer}, own(w.maybe))
+    end
+    local makes = signature({passed(w.string, ir.OWN), passed(w.maybe, ir.OWN)}, {passed(w.node, ir.OWN)}, {
+        fails = true
+    })
+
+    return value(g, "call", 0, {text(g, w, name), next}, own(w.node), {name = "node", signature = makes}, {
+        {to = lost, passes = {}}
+    })
+end

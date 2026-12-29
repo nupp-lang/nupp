@@ -495,7 +495,10 @@ HANDLERS["new.list"] = function(t, f, at)
     return nil
 end
 
-function HANDLERS.seal(_, _, _)
+function HANDLERS.seal(_, f, at)
+    local object = operand(f, at, 0) as objects.Object
+    object.whole = true
+
     return nil
 end
 
@@ -668,6 +671,7 @@ function HANDLERS.closure(t, f, at)
     local captures = ownOperands(f, at)
     for index, value in ipairs(captures) do
         made.fields[index - 1] = value
+        made.types[index] = g.types[g.operands[g.operandStarts[at] + index - 1]]
     end
     made.count = #captures
     give(f, at, 0, made)

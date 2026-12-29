@@ -21,6 +21,11 @@ export record Reader
     typeCount: integer
 end
 
+--- A reader of all of `bytes`, which are `of`, for an error.
+export function over(bytes: string, of: string): Reader
+    return Reader(bytes = bytes, at = 1, last = #bytes, of = of, what = "the header", strings = {}, typeCount = 0)
+end
+
 --- Refuses the bytes.
 export function refuse(r: Reader, why: string): never
     error(("%s: %s %s"):format(r.of, r.what, why), 0)
@@ -190,16 +195,18 @@ export type Section = function(r: Reader, kind: integer): boolean
 
 --- Reads the sections of `bytes` in turn. `of` is what they are, for an error.
 --- @raises string that says what is wrong
-export function whole(bytes: string, of: string, magic: string, format: integer, section: Section): Reader
+export function whole(bytes: string, of: string, magic: string, major: integer, section: Section): Reader
     local r = Reader(bytes = bytes, at = 1, last = #bytes, of = of, what = "the header", strings = {}, typeCount = 0)
     if bytes:sub(1, #magic) ~= magic then
         refuse(r, "isn't one")
     end
     r.at = #magic + 1
     local found = number(r)
-    if found ~= format then
-        refuse(r, ("has format %d, and this reads %d"):format(found, format))
+    if found ~= major then
+        refuse(r, ("has version %d, and this reads %d"):format(found, major))
     end
+    -- A newer minor version says nothing this has to know.
+    number(r)
     local total = number(r)
     if total > (r.last - r.at + 1) // wire.ROW_BYTES then
         refuse(r, "is cut short")
@@ -223,7 +230,7 @@ export function whole(bytes: string, of: string, magic: string, format: integer,
             if r.at ~= r.last + 1 then
                 refuse(r, "has bytes past its end")
             end
-        elseif flags & wire.OPTIONAL == 0 then
+        elseif flags & wire.REQUIRED ~= 0 then
             refuse(r, ("is of the kind %d, which this can't read"):format(kind))
         end
     end

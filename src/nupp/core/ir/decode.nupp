@@ -268,7 +268,7 @@ export function decode(bytes: string): units.Unit
         return true
     end
 
-    local r = reader.whole(bytes, "typed IR unit", wire.MAGIC, wire.FORMAT, section)
+    local r = reader.whole(bytes, "typed IR unit", wire.MAGIC, wire.MAJOR, section)
     if reached < wire.MANIFEST then
         refuse(r, "has no manifest")
     end

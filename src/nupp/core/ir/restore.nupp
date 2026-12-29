@@ -1,0 +1,616 @@
+--[[
+Goes on from a save (nupp.core.ir.saveformat) in a program that is the same as the one that
+was saved, on any machine. The bytes can be anything: what they say is checked against the
+program before any of it is the program's, and a save that is refused leaves the program as
+it was.
+]]
+local format = require("nupp.core.ir.saveformat")
+local dynamic = require("nupp.core.ir.dynamic")
+local evaluate = require("nupp.core.ir.evaluate")
+local graphs = require("nupp.core.ir.graph")
+local objects = require("nupp.core.ir.objects")
+local reader = require("nupp.core.ir.reader")
+local save = require("nupp.core.ir.save")
+local scalars = require("nupp.core.ir.scalars")
+local tasks = require("nupp.core.ir.task")
+
+const refuse, count, among = reader.refuse, reader.count, reader.among
+const text, word = reader.text, reader.word
+
+local type Reader = reader.Reader
+
+-- A table's entry, which is put in once every key is whole.
+local record Entry
+    entries: objects.Entries
+    key: any
+    value: any
+end
+
+local record Restorer
+    program: tasks.Program
+    all: graphs.Types
+
+    -- The program's number of each type of the save.
+    types: {integer}
+
+    -- The objects by number, and what each was made as.
+    objects: {any}
+    tags: {integer}
+
+    -- The type of each place that was lent, by its number.
+    placeTypes: {[integer]: integer}
+
+    -- The values something claims.
+    claimed: {any}
+    entries: {Entry}
+    variables: {[integer]: any}
+    waiting: {tasks.Task}
+    beside: {any}
+end
+
+--- What a save had: its tasks, and the values that were saved beside them.
+export type Restored = {
+    waiting: {tasks.Task},
+    beside: {any}
+}
+
+-- Whether two types have the same fields, which their names alone don't say.
+local function sameFields(own: graphs.Type, row: graphs.Type, numbers: {integer}): boolean
+    if #own.fields ~= #row.fields then
+        return false
+    end
+    for index, field in ipairs(row.fields) do
+        local other = own.fields[index]
+        if other.id ~= field.id
+            or other.name ~= field.name
+            or other.holds ~= field.holds
+            or other.type ~= numbers[field.type]
+        then
+            return false
+        end
+    end
+
+    return true
+end
+
+-- The number of the type `row`, or nil where the program has none such. Interning adds
+-- one, so it is taken out again.
+local function find(all: graphs.Types, row: graphs.Type): integer?
+    local before = #all.rows
+    local number = graphs.intern(all, row)
+    if number <= before or row.name == "" then
+        return number
+    end
+    all.rows[number] = nil
+    for key, each in pairs(all.known) do
+        if each == number then
+            all.known[key] = nil
+            break
+        end
+    end
+
+    return nil
+end
+
+local function types(r: Reader, s: Restorer): nil
+    local saved = graphs.types()
+    reader.types(r, saved)
+    for index, row in ipairs(saved.rows) do
+        local of: {integer} = {}
+        for each, old in ipairs(row.of) do
+            of[each] = s.types[old]
+        end
+        s.types[index] = find(s.all, {
+            kind = row.kind,
+            name = row.name,
+            of = of,
+            lanes = row.lanes,
+            holds = row.holds,
+            fields = row.fields
+        }) or refuse(r, ("have %s %s, which the program doesn't"):format(row.kind, row.name))
+    end
+    for index, row in ipairs(saved.rows) do
+        if not sameFields(s.all.rows[s.types[index]], row, s.types) then
+            refuse(r, ("have other fields of %s than the program"):format(row.name))
+        end
+    end
+end
+
+local function program(r: Reader, s: Restorer): nil
+    local module = text(r)
+    if module ~= s.program.unit.module or text(r) ~= save.identity(s.program) then
+        refuse(r, ("is of another revision of %s"):format(module))
+    end
+end
+
+local function typeNumber(r: Reader, s: Restorer): integer
+    return s.types[reader.typeNumber(r)]
+end
+
+local function shells(r: Reader, s: Restorer): nil
+    for index = 1, count(r, 2) do
+        local tag = among(r, format.TEXT, format.PLACE, "tag")
+        s.tags[index] = tag
+        if tag == format.TEXT then
+            s.objects[index] = text(r)
+        elseif tag == format.CODE then
+            s.objects[index] = objects.Code(name = text(r))
+        elseif tag == format.ERROR then
+            s.objects[index] = objects.Raised(value = objects.NIL, place = text(r), notes = {}, handled = false)
+        elseif tag == format.PLACE then
+            s.placeTypes[index] = typeNumber(r, s)
+            s.objects[index] = objects.Place(fields = {}, key = 0, owner = nil, steps = {})
+        elseif tag == format.BOX then
+            s.objects[index] = objects.Dynamic(type = typeNumber(r, s), value = nil)
+        else
+            local shape = tasks.shapeOf(s.program, typeNumber(r, s))
+            s.objects[index] = objects.shell(shape)
+        end
+    end
+end
+
+-- Whether the object number `index` can be a value of type `number`.
+local function fits(s: Restorer, index: integer, number: integer): boolean
+    local kind, tag = s.all.rows[number].kind, s.tags[index]
+    if kind == "string" then
+        return tag == format.TEXT
+    elseif kind == "any" then
+        return tag == format.BOX
+    elseif kind == "error" then
+        return tag == format.ERROR
+    elseif tag == format.CODE then
+        return kind == "function"
+    elseif tag == format.PLACE then
+        return s.placeTypes[index] == number
+    elseif tag ~= format.OBJECT then
+        return false
+    end
+    local made = (s.objects[index] as objects.Object).shape
+
+    return made.type == number or kind == "interface" and made.kind == "record"
+end
+
+-- The object of type `number` the next word is, or `NIL` where `none` allows it.
+local function reference(r: Reader, s: Restorer, number: integer, none: boolean): any
+    local index = word(r)
+    if index == 0 and none then
+        return objects.NIL
+    elseif index < 1 or index > #s.objects or not fits(s, index, number) then
+        refuse(r, ("has object %d as a %s, which it isn't"):format(index, s.all.rows[number].kind))
+    end
+
+    return s.objects[index]
+end
+
+-- A value of type `number`.
+local function words(r: Reader, s: Restorer, number: integer): any
+    local row = s.all.rows[number]
+    if format.isReference(s.all, number) then
+        -- Nil is a dynamic value too.
+        return reference(r, s, number, row.kind == "any")
+    elseif row.kind == "optional" then
+        local inner = row.of[1]
+        if format.isReference(s.all, inner) then
+            local value = reference(r, s, inner, true)
+
+            return value == objects.NIL and value or objects.Some(value = value)
+        end
+        local there = word(r)
+        if there == 1 then
+            return objects.Some(value = words(r, s, inner))
+        end
+        for _ = 1, format.width(s.all, inner) do
+            there = there | word(r)
+        end
+        if there ~= 0 then
+            refuse(r, "has a value where it says there is none")
+        end
+
+        return objects.NIL
+    elseif row.kind == "struct" then
+        local shape = tasks.shapeOf(s.program, number)
+        local fields: {[integer]: any} = {}
+        for _, field in ipairs(row.fields) do
+            fields[field.id] = words(r, s, field.type)
+        end
+
+        return objects.Struct(shape = shape, fields = fields)
+    elseif row.kind == "vector" then
+        local lanes: {any} = {}
+        for lane = 1, row.lanes do
+            lanes[lane] = words(r, s, row.of[1])
+        end
+
+        return objects.Lanes(values = lanes)
+    end
+    local bits = word(r)
+    if row.kind == "mask" then
+        local lanes: {any} = {}
+        for lane = 1, row.lanes do
+            lanes[lane] = bits >> (lane - 1) & 1 == 1
+        end
+
+        return objects.Lanes(values = lanes)
+    elseif row.kind == "f32" or row.kind == "f64" then
+        return scalars.floatOf(row.kind, bits)
+    elseif row.kind == "bool" and (bits == 0 or bits == 1) then
+        return bits == 1
+    elseif row.kind == "nil" and bits == 0 then
+        return objects.NIL
+    end
+    local width = scalars.WIDTHS[row.kind]
+    if width == nil or scalars.wrap(width as scalars.Width, bits) ~= bits then
+        refuse(r, ("has %d as a %s"):format(bits, row.kind))
+    end
+
+    return bits
+end
+
+-- What a place that holds its values as `holds` has.
+local function held(r: Reader, s: Restorer, type: integer, holds: graphs.Holding): any
+    local weak = holds == "weak"
+    if weak then
+        local row = s.all.rows[type]
+        local value = reference(r, s, row.kind == "optional" and row.of[1] or type, true)
+
+        return value == objects.NIL and value or objects.Weak(object = value)
+    end
+    local value = words(r, s, type)
+    if holds == "own" then
+        s.claimed[#s.claimed + 1] = value
+    end
+
+    return value
+end
+
+local function anyOf(r: Reader, s: Restorer): any
+    return held(r, s, tasks.typeNamed(s.program, "any"), "own")
+end
+
+local function flag(r: Reader): boolean
+    return among(r, 0, 1, "flag") == 1
+end
+
+local function tableBody(r: Reader, s: Restorer, object: objects.Object): nil
+    local entries = dynamic.newEntries()
+    object.entries = entries
+    local metatable = reference(r, s, object.shape.type, true)
+    if metatable ~= objects.NIL then
+        entries.metatable = metatable as objects.Object
+        s.claimed[#s.claimed + 1] = metatable
+    end
+    entries.frozen = flag(r)
+    for _ = 1, count(r, 4) do
+        s.entries[#s.entries + 1] = Entry(entries = entries, key = anyOf(r, s), value = anyOf(r, s))
+    end
+end
+
+local function objectBody(r: Reader, s: Restorer, object: objects.Object): nil
+    local shape = object.shape
+    local row = s.all.rows[shape.type]
+    local region = reference(r, s, tasks.typeNamed(s.program, "region"), true)
+    if region ~= objects.NIL then
+        object.region = region as objects.Object
+    end
+    if shape.kind == "record" then
+        object.whole = flag(r)
+        for _, field in ipairs(row.fields) do
+            if object.whole or flag(r) then
+                object.fields[field.id] = held(r, s, field.type, field.holds)
+            end
+        end
+    elseif shape.kind == "table" then
+        tableBody(r, s, object)
+    elseif shape.kind == "region" then
+        for index = 1, count(r, 2) do
+            local member = word(r)
+            if member < 1 or member > #s.objects or s.tags[member] ~= format.OBJECT then
+                refuse(r, "has a region of what are no objects")
+            end
+            object.members[index] = s.objects[member] as objects.Object
+        end
+    elseif shape.kind == "function" then
+        object.code = text(r)
+        for index = 1, count(r, 3) do
+            local type = typeNumber(r, s)
+            object.types[index], object.fields[index - 1] = type, held(r, s, type, "own")
+            object.count = index
+        end
+    elseif shape.kind == "pack" then
+        for index = 1, count(r, 2) do
+            object.fields[index - 1], object.count = anyOf(r, s), index
+        end
+    elseif shape.kind == "list" or shape.kind == "cell" then
+        for index = 1, count(r, 2) do
+            object.fields[index - 1], object.count = held(r, s, row.of[1], row.holds), index
+        end
+        if shape.kind == "cell" and object.count ~= 1 then
+            refuse(r, "has a cell that isn't one place")
+        end
+    else
+        refuse(r, "has a " .. shape.kind .. ", which can't be saved")
+    end
+end
+
+local function bodies(r: Reader, s: Restorer): nil
+    for index, tag in ipairs(s.tags) do
+        local object = s.objects[index]
+        if tag == format.BOX then
+            local box = object as objects.Dynamic
+            box.value = words(r, s, box.type)
+            local kind = s.all.rows[box.type].kind
+            -- A dynamic value holds no nil and no other.
+            if kind == "any" or kind == "optional" or kind == "nil" then
+                refuse(r, "has a dynamic value of the type " .. kind)
+            end
+        elseif tag == format.ERROR then
+            local raised = object as objects.Raised
+            raised.value = words(r, s, tasks.typeNamed(s.program, "any"))
+            raised.handled = flag(r)
+            for note = 1, count(r, 1) do
+                raised.notes[note] = text(r)
+            end
+        elseif tag == format.PLACE then
+            local place = object as objects.Place
+            local owner = word(r)
+            if owner < 1 or owner > #s.objects or s.tags[owner] ~= format.OBJECT then
+                refuse(r, "has a place in what is no object")
+            end
+            place.owner = s.objects[owner] as objects.Object
+            for step = 1, count(r, 2) do
+                place.steps[step] = word(r)
+            end
+        elseif tag == format.OBJECT then
+            objectBody(r, s, object as objects.Object)
+        end
+    end
+end
+
+-- The operation of `g` that has point `point`.
+local function operationAt(r: Reader, g: graphs.Graph, point: integer): integer
+    for at, immediates in pairs(g.immediates) do
+        if immediates.point == point then
+            return at
+        end
+    end
+
+    return refuse(r, ("waits at point %d of %s, which there isn't"):format(point, g.name))
+end
+
+local function frame(r: Reader, s: Restorer, t: tasks.Task, started: boolean): tasks.Frame
+    local name = text(r)
+    local found = s.program.functions[name]
+    if found == nil then
+        refuse(r, "calls " .. name .. ", which there isn't")
+    end
+    local g = found as graphs.Graph
+    local at: integer, point = g.firsts[1], reader.number(r)
+    if started then
+        at = operationAt(r, g, point)
+    elseif point ~= 0 then
+        refuse(r, "is at a point before it began")
+    end
+    local f = tasks.newFrame(g, {}, at)
+    local closure = reference(r, s, tasks.typeNamed(s.program, "function"), true)
+    if closure is objects.Object then
+        f.closure = closure
+    elseif closure ~= objects.NIL then
+        refuse(r, "is a call of a closure without captures")
+    end
+    local pack = reference(r, s, tasks.typeNamed(s.program, "pack"), true)
+    if pack ~= objects.NIL then
+        f.pack = pack as objects.Object
+        s.claimed[#s.claimed + 1] = pack
+    end
+    local takes = text(r)
+    f.takes = takes ~= "" and takes or nil
+    local values: {integer} = {}
+    if started then
+        values = format.kept(g, at)
+        for _, each in ipairs(format.constants(g, at)) do
+            local made = evaluate.HANDLERS["const"] as evaluate.Handler
+            made(t, f, each)
+        end
+    else
+        for index = 0, g.parameterCounts[1] - 1 do
+            values[index + 1] = g.defined[g.parameterStarts[1] + index]
+        end
+    end
+    for _, value in ipairs(values) do
+        local came = words(r, s, g.types[value])
+        f.values[value] = came
+        if g.modes[value] == graphs.OWN then
+            s.claimed[#s.claimed + 1] = came
+            if came is objects.Raised then
+                f.raised = came
+            end
+        end
+    end
+
+    return f
+end
+
+local function task(r: Reader, s: Restorer): tasks.Task
+    local status = text(r)
+    if status ~= "yielded" and status ~= "waiting" and status ~= "paused" and status ~= "ready" then
+        refuse(r, "has a task that is " .. status)
+    end
+    local t = tasks.newTask(s.program)
+    t.status, t.budget, t.cancelled = status, word(r), flag(r)
+    for index = 1, count(r, 1) do
+        t.lost[index] = text(r)
+    end
+    local frames = count(r, 7)
+    if frames == 0 or status == "ready" and frames ~= 1 then
+        refuse(r, "has a task without a function to go on with")
+    end
+    for index = 1, frames do
+        t.frames[index] = frame(r, s, t, status ~= "ready")
+    end
+    if status == "waiting" then
+        local f = t.frames[frames]
+        t.waits = held(r, s, f.graph.types[f.graph.operands[f.graph.operandStarts[f.at]]], "own")
+        t.gives = {t.waits}
+    end
+
+    return t
+end
+
+local function state(r: Reader, s: Restorer): nil
+    if count(r, 1) ~= #s.program.unit.variables then
+        refuse(r, "has other variables than the module")
+    end
+    for field, type in ipairs(s.program.unit.variables) do
+        if flag(r) then
+            s.variables[field] = held(r, s, type, graphs.plain(s.all, type) and "plain" or "own")
+        end
+    end
+    for index = 1, count(r, 5) do
+        s.waiting[index] = task(r, s)
+    end
+    for index = 1, count(r, 2) do
+        s.beside[index] = anyOf(r, s)
+    end
+end
+
+-- Finds what `place`, of type `number`, is in now that all objects are whole.
+local function findPlace(r: Reader, s: Restorer, place: objects.Place, number: integer): nil
+    local held: any, type: integer = place.owner, (place.owner as objects.Object).shape.type
+    for at, step in ipairs(place.steps) do
+        local row, inner: integer? = s.all.rows[type], nil
+        if row.kind == "record" or row.kind == "struct" then
+            for _, field in ipairs(row.fields) do
+                if field.id == step then
+                    inner = field.type
+                end
+            end
+        elseif (row.kind == "list" or row.kind == "cell") and step >= 0 and step < (held as objects.Object).count then
+            inner = row.of[1]
+        end
+        if inner == nil then
+            refuse(r, "has a place that isn't in its object")
+        end
+        type = inner as integer
+        if held is objects.Object then
+            place.fields = held.fields
+        elseif held is objects.Struct then
+            place.fields = held.fields
+        end
+        place.key = step
+        held = place.fields[step]
+        if at < #place.steps and held == nil then
+            refuse(r, "has a place in a field that isn't filled")
+        end
+    end
+    if #place.steps == 0 or type ~= s.all.rows[number].of[1] then
+        refuse(r, "has a place of another type")
+    end
+end
+
+-- Counts who claims each object, and refuses one that nothing keeps.
+local function settle(r: Reader, s: Restorer): integer
+    for index, number in pairs(s.placeTypes) do
+        findPlace(r, s, s.objects[index] as objects.Place, number)
+    end
+    for _, object in ipairs(s.objects) do
+        if object is objects.Object and object.shape.kind == "region" then
+            for _, member in ipairs(object.members) do
+                if member.region ~= object then
+                    refuse(r, "has an object in two regions")
+                end
+            end
+        end
+    end
+    -- A region that is in itself would keep itself.
+    for _, object in ipairs(s.objects) do
+        if object is objects.Object then
+            local outer, depth = object.region, 0
+            while outer ~= nil do
+                outer, depth = (outer as objects.Object).region, depth + 1
+                if depth > #s.objects then
+                    refuse(r, "has a region in itself")
+                end
+            end
+        end
+    end
+    for _, value in ipairs(s.claimed) do
+        objects.claim(value)
+    end
+    local live: integer = 0
+    for _, object in ipairs(s.objects) do
+        if object is objects.Object then
+            live += 1
+            if object.region == nil and object.claims == 0 then
+                refuse(r, "has an object that nothing keeps")
+            end
+        end
+    end
+    for _, entry in ipairs(s.entries) do
+        local frozen = entry.entries.frozen
+        entry.entries.frozen = false
+        local problem = dynamic.rawSet(s.program.heap, entry.entries, entry.key, entry.value)
+        entry.entries.frozen = frozen
+        if problem ~= nil then
+            refuse(r, "has a table where a " .. (problem as string))
+        end
+    end
+
+    return live
+end
+
+--- The tasks of the save `bytes`, ready to go on in `p`, and what was saved beside
+--- them. The variables of `p` become the saved ones.
+--- @raises string that says why it can't, and then `p` is as it was
+export function restore(p: tasks.Program, bytes: string): Restored
+    local s = Restorer(
+        program = p,
+        all = p.unit.types,
+        types = {},
+        objects = {},
+        tags = {},
+        placeTypes = {},
+        claimed = {},
+        entries = {},
+        variables = {},
+        waiting = {},
+        beside = {}
+    )
+    local reached: integer = 0
+
+    local function section(r: Reader, kind: integer): boolean
+        if kind < format.STRINGS or kind > format.STATE then
+            return false
+        elseif kind ~= reached + 1 then
+            refuse(r, "is out of its place")
+        end
+        reached = kind
+        if kind == format.STRINGS then
+            reader.strings(r)
+        elseif kind == format.TYPES then
+            types(r, s)
+        elseif kind == format.PROGRAM then
+            program(r, s)
+        elseif kind == format.SHELLS then
+            shells(r, s)
+        elseif kind == format.BODIES then
+            bodies(r, s)
+        else
+            state(r, s)
+        end
+
+        return true
+    end
+
+    local r = reader.whole(bytes, "save", format.MAGIC, format.MAJOR, section)
+    if reached ~= format.STATE then
+        refuse(r, "has no tasks")
+    end
+    local live = settle(r, s)
+    for _, value in pairs(p.variables) do
+        objects.release(p.heap, value)
+    end
+    p.variables = s.variables
+    p.heap.live += live
+
+    return {waiting = s.waiting, beside = s.beside}
+end

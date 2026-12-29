@@ -116,13 +116,14 @@ export function new(all: graphs.Types): Writer
 end
 
 --- The whole of `sections`, each of the kind in `kinds`, with what comes ahead of them.
-export function whole(magic: string, format: integer, kinds: {integer}, sections: {string}): string
+export function whole(magic: string, major: integer, minor: integer, kinds: {integer}, sections: {string}): string
     local out: Out = {magic}
-    put(out, format)
+    put(out, major)
+    put(out, minor)
     put(out, #sections)
     for index, bytes in ipairs(sections) do
         put(out, kinds[index])
-        put(out, 0)
+        put(out, wire.REQUIRED)
         put(out, #bytes)
         out[#out + 1] = wire.digest(bytes)
     end

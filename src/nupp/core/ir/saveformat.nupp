@@ -1,0 +1,157 @@
+--[[
+What the writer and the reader of a save share (specs/design/runtime/portable-snapshots.md).
+A save holds tasks that wait and all they reach. Its frame is the one of the wire format
+(nupp.core.ir.wire), with these sections, each there once and in this order:
+
+    STRINGS   as in a unit
+    TYPES     as in a unit, those the save names
+    PROGRAM   module, digest of what the program does
+    SHELLS    count, then each object's tag and what it takes to make it empty
+    BODIES    what each object holds, in the same order
+    STATE     the module's variables, the tasks and the values saved beside them
+
+Nothing in it is of the machine it was made on. An object is its number, from 1, and 0 is
+nil. A value is its type's words of 64 bits: a number is one word, with its sign, and a float
+its bits, a boolean 0 or 1, and a reference the object's number. A struct is its fields'
+words. An optional is a word that says whether there is a value, and then the value's words
+or as many 0s, but one of a reference is only that, since no object is 0.
+
+A frame is a function, the number of the point it waits at, and the words of what it reads
+after it, by value number. A task that waits for something has that too, so what waits is
+asked for once however often it is saved. A record that isn't finished says of each field
+whether it is filled. A place that was lent is its object and the way to it from there. How often an object is claimed isn't written: the reader counts
+who claims it.
+]]
+local graphs = require("nupp.core.ir.graph")
+local operations = require("nupp.core.ir.operations")
+
+export const MAGIC = "NUPPSV\0\1"
+export const MAJOR = 1
+export const MINOR = 0
+
+--- The sections.
+export const STRINGS = 1
+
+export const TYPES = 2
+export const PROGRAM = 3
+export const SHELLS = 4
+export const BODIES = 5
+export const STATE = 6
+
+--- What an object is.
+export const TEXT = 1
+
+export const BOX = 2
+export const CODE = 3
+export const ERROR = 4
+export const OBJECT = 5
+export const PLACE = 6
+
+const NUMBERS: {
+    [string]: boolean
+} = {
+    i8 = true,
+    i16 = true,
+    i32 = true,
+    i64 = true,
+    u8 = true,
+    u16 = true,
+    u32 = true,
+    u64 = true,
+    f32 = true,
+    f64 = true,
+    bool = true,
+    ["nil"] = true
+}
+
+--- Whether a value of type `number` is the number of an object.
+export function isReference(all: graphs.Types, number: integer): boolean
+    local kind = all.rows[number].kind
+
+    return not NUMBERS[kind]
+        and kind ~= "struct"
+        and kind ~= "optional"
+        and kind ~= "vector"
+        and kind ~= "mask"
+        and kind ~= "ptr"
+end
+
+--- How many words a value of type `number` has.
+export function width(all: graphs.Types, number: integer): integer
+    local row = all.rows[number]
+    if row.kind == "struct" then
+        local sum: integer = 0
+        for _, field in ipairs(row.fields) do
+            local words: integer = width(all, field.type)
+            sum += words
+        end
+
+        return sum
+    elseif row.kind == "vector" then
+        return row.lanes
+    elseif row.kind == "optional" and not isReference(all, row.of[1]) then
+        local words: integer = width(all, row.of[1])
+
+        return words + 1
+    end
+
+    return 1
+end
+
+--- The `const`s ahead of operation `at` in its block.
+export function constants(g: graphs.Graph, at: integer): {integer}
+    local out: {integer} = {}
+    local block: integer = 1
+    while g.firsts[block] + g.counts[block] <= at do
+        block += 1
+    end
+    for each = g.firsts[block], at - 1 do
+        if operations.OPERATIONS[g.kinds[each]].name == "const" then
+            out[#out + 1] = each
+        end
+    end
+
+    return out
+end
+
+--- What is saved of a function that waits at operation `at`: the values something reads
+--- after it, in order. A value that `const` makes in the block is made again.
+export function kept(g: graphs.Graph, at: integer): {integer}
+    local read: {[integer]: boolean} = {}
+
+    local function run(start: integer, count: integer): nil
+        for index = start, start + count - 1 do
+            read[g.operands[index]] = true
+        end
+    end
+
+    local block: integer = 1
+    while g.firsts[block] + g.counts[block] <= at do
+        block += 1
+    end
+    for each = at, g.firsts[block] + g.counts[block] - 1 do
+        if each > at then
+            run(g.operandStarts[each], g.operandCounts[each])
+        end
+        for edge = g.edgeStarts[each], g.edgeStarts[each] + g.edgeCounts[each] - 1 do
+            run(g.passedStarts[edge], g.passedCounts[edge])
+        end
+    end
+    -- What is made at the point or after it isn't there yet.
+    for each = at, g.firsts[block] + g.counts[block] - 1 do
+        for index = g.resultStarts[each], g.resultStarts[each] + g.resultCounts[each] - 1 do
+            read[g.defined[index]] = nil
+        end
+    end
+    for _, each in ipairs(constants(g, at)) do
+        read[g.defined[g.resultStarts[each]]] = nil
+    end
+    local out: {integer} = {}
+    for value = 1, #g.types do
+        if read[value] then
+            out[#out + 1] = value
+        end
+    end
+
+    return out
+end
