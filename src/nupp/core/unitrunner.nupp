@@ -389,16 +389,7 @@ export function select(
             if owner ~= nil and owner.nativeABI == "leaf" then
                 local item = prepared(name)
                 if inline.mayFit(item.graph) then
-                    local result = sink.compilerGraph(
-                        item.graph,
-                        owner.name,
-                        owner,
-                        resolved,
-                        nil,
-                        place.checked,
-                        nil,
-                        nil
-                    )
+                    local result = sink.compilerGraph(item.graph, owner.name, owner, resolved, nil, place.checked)
                     known = inline.callee(result.machine) or false
                 end
             end

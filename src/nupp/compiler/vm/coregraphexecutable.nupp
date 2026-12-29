@@ -952,7 +952,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     local function settle(): nil
         for value = 1, g.nparams as integer do
             if settles(value) then
-                emit(unboxing(typedClass[value], register(value), paramSlot[value], reasons[value]), 1)
+                emit(unboxing(typedClass[value], register(value), assert(paramSlot[value]), reasons[value]), 1)
             end
         end
     end

@@ -39,7 +39,7 @@ end
 export function operand(op: string, args: {integer}, index: integer): integer?
     if op == "Lt" or op == "Le" then
         return index == 1 and COMPARED or COMPARED_WITH
-    elseif op == "LibCall" and index > 1 and coretyping.bitwise(corelibrary.split(args[1])) then
+    elseif op == "LibCall" and index > 1 and coretyping.bitwise((corelibrary.split(args[1]))) then
         return BITWISE
     end
     local from = coretyping.computesFrom(op, args)
@@ -89,8 +89,9 @@ export function of(g: any, kindsOf: function(any): {string}?): {[integer]: integ
     while changed do
         changed = false
         for _, copy in ipairs(copies) do
-            if out[copy[1]] == nil and out[copy[2]] ~= nil then
-                out[copy[1]], changed = out[copy[2]], true
+            local reason = out[copy[2]]
+            if out[copy[1]] == nil and reason ~= nil then
+                out[copy[1]], changed = reason, true
             end
         end
     end
