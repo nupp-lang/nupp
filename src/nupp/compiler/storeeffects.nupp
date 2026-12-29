@@ -1214,6 +1214,50 @@ end
 --- visible callee of a call and the function an expression is, or neither.
 export type Infer<F> = function(info: any, resolve: function(any): any, functionOf: function(any): any): F
 
+--- What a body's calls and expressions name, for a pass over a module's functions.
+---
+--- @param byDefinition the function each binding names
+--- @param known the visible callee of a call through a name
+--- @param read told each function found, or nil, and answers it
+--- @return the visible callee of a call, and the function an expression is
+export function lookups(
+    byDefinition: {[any]: any},
+    known: function(any, {[any]: any}): any,
+    read: function(any): any
+): (function(any): any, function(any): any)
+    local function resolve(call: any): any
+        if dispatches(call) then
+            return nil
+        end
+        if call.kind == "methodCall" then
+            local selected = call.methodEntry and call.methodEntry.declaration
+            return read(
+                selected and byDefinition[selected]
+                or call.name and call.name.definition and byDefinition[call.name.definition]
+            )
+        end
+
+        return read(known(call, byDefinition))
+    end
+
+    local function functionOf(node: any): any
+        while node.kind == "paren" or node.kind == "castExpr" do
+            node = node.expr
+        end
+        if node.kind == "funcExpr" or node.kind == "shortfn" then
+            return read(byDefinition[node])
+        end
+        local binding = definition(node)
+        if not binding or binding.reassigned or binding.callFactsUnstable then
+            return nil
+        end
+
+        return read(byDefinition[binding])
+    end
+
+    return resolve, functionOf
+end
+
 --- Infers one kind of fact about every function in a module, `field` of its summary,
 --- until no callee's facts change: every one starts from `least`, and what has not
 --- settled by the last round is `most`.
@@ -1258,35 +1302,7 @@ export function settle<F>(
                     return found
                 end
 
-                local function resolve(call: any): any
-                    if dispatches(call) then
-                        return nil
-                    end
-                    if call.kind == "methodCall" then
-                        local selected = call.methodEntry and call.methodEntry.declaration
-                        return read(
-                            selected and byDefinition[selected]
-                            or call.name and call.name.definition and byDefinition[call.name.definition]
-                        )
-                    end
-
-                    return read(known(call, byDefinition))
-                end
-
-                local function functionOf(node: any): any
-                    while node.kind == "paren" or node.kind == "castExpr" do
-                        node = node.expr
-                    end
-                    if node.kind == "funcExpr" or node.kind == "shortfn" then
-                        return read(byDefinition[node])
-                    end
-                    local binding = definition(node)
-                    if not binding or binding.reassigned or binding.callFactsUnstable then
-                        return nil
-                    end
-
-                    return read(byDefinition[binding])
-                end
+                local resolve, functionOf = lookups(byDefinition, known, read)
 
                 -- A cycle that has not settled by the last round widens, and so does
                 -- everything that reads it.

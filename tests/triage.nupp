@@ -343,6 +343,7 @@ operatortest                  | keep        | -                     | the type s
 orexittest                    | keep        | -                     | the checker: `or return`, `or break` and `or continue`: the contextual exit suffixes
 overloaddoctest               | keep        | -                     | the tools: every overload guide example checks as documented
 ownedcallablestest            | retire-with | optimizing-tier       | checks owned callables in the old route's graph, which optimizing-tier deletes
+ownershipcyclestest           | keep        | -                     | the compiler: which stores link existing objects in a cycle, and which of those no bounded owner fits
 ownershipeffectstest          | keep        | -                     | the compiler: which results are new, fields or arguments, and which fields a call replaces, through its callees
 ownershipflowtest             | keep        | -                     | the checker: Table-driven capability laundering matrix
 ownershipregiontest           | keep        | -                     | the checker: cached multi owner regions keep independent state and partial acquisitions; module owner errors report their body line

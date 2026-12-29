@@ -36,6 +36,9 @@ local native = require("nupp.compiler.native")
 local moduleTargets = require("nupp.compiler.standardsurface")
 local workspaceinterfaces = require("nupp.tools.build.workspaceinterfaces")
 local modulequeries = require("nupp.compiler.queries.modules")
+local analysis = require("nupp.compiler.analysis")
+local ownershipcycles = require("nupp.compiler.ownershipcycles")
+local cyclereport = require("nupp.tools.build.cyclereport")
 
 local normalize, join = fs.normalize, fs.join
 local readFile, writeFile = fs.readFile, fs.writeFile
@@ -226,72 +229,6 @@ export function resourceOutput(config: Config, resource: string | Resource, sour
     end
 
     return resourceRelative(config, source, root)
-end
-
-local function copyModuleRecord(record)
-    local dependencies = jsonArray({} as {string})
-    for _, name in ipairs(record.dependencies or {}) do
-        dependencies[#dependencies + 1] = name
-    end
-    local runtimeModules = jsonArray({} as {string})
-    for _, name in ipairs(record.runtimeModules or {}) do
-        runtimeModules[#runtimeModules + 1] = name
-    end
-    local interfaceModules = jsonArray({} as {string})
-    for _, name in ipairs(record.interfaceModules or {}) do
-        interfaceModules[#interfaceModules + 1] = name
-    end
-    local externalInputs = jsonArray({} as {any})
-    for _, input in ipairs(record.externalInputs or {}) do
-        externalInputs[#externalInputs + 1] = {path = input.path, fingerprint = input.fingerprint}
-    end
-    local effects = jsonArray({} as {string})
-    for _, effect in ipairs(record.effects or {}) do
-        effects[#effects + 1] = effect
-    end
-
-    -- A record that crossed a worker pipe has lost its array marks, and an empty list
-    -- written unmarked is a JSON object. These are lists whichever way they came.
-    local function list(items: {any}?): {any}?
-        return items ~= nil and jsonArray(items as {any}) or nil
-    end
-
-    local projectDependencies = jsonArray({} as {DependencyRecord})
-    for _, dependency in ipairs(record.projectDependencies or {}) do
-        projectDependencies[
-            #projectDependencies + 1
-        ] = {name = dependency.name, key = dependency.key, fingerprint = dependency.fingerprint,}
-    end
-
-    return {
-        sourcePath = record.sourcePath,
-        sourceHash = record.sourceHash,
-        interfaceHash = record.interfaceHash,
-        interfaceModules = interfaceModules,
-        checkInterfaces = record.checkInterfaces,
-        artifactHash = record.artifactHash,
-        dependencies = dependencies,
-        runtimeModules = runtimeModules,
-        compilerRuntime = record.compilerRuntime,
-        projectDependencies = projectDependencies,
-        externalInputs = externalInputs,
-        effects = effects,
-        output = record.output,
-        external = record.external,
-        diags = list(record.diags),
-        gpuKernels = list(record.gpuKernels),
-        aotRefusals = list(record.aotRefusals),
-        aotKey = record.aotKey,
-        aotFamilies = list(record.aotFamilies),
-        aotGraphRefusals = list(record.aotGraphRefusals),
-        aotGraphKey = record.aotGraphKey,
-        coverage = record.coverage,
-        materializations = list(record.materializations),
-        derives = list(record.derives),
-        bodies = record.bodies,
-        bodyCounts = record.bodyCounts,
-        specializationHash = record.specializationHash,
-    }
 end
 
 --- Opens the query graph a build checks through.
@@ -660,11 +597,16 @@ export function compileChecked(job: CompileJob): Compiled
         job.contentDigest,
         name
     )
+    local ownership: any = nil
+    if ownershipcycles.wanted() and result.result ~= nil and result.result.analysis ~= nil then
+        ownership = analysis.ownershipFacts(result.result)
+    end
     local record = {
         sourcePath = path,
         sourceHash = job.sourceHash,
         interfaceHash = surface.hash,
         interfaceModules = jsonArray(surface.modules),
+        ownership = ownership,
         artifactHash = artifactHash,
         dependencies = jsonArray(depNames),
         runtimeModules = runtimeModules,
@@ -1437,6 +1379,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                         specializationHashes[normalize(path)] or emptySpecializationHash
                     )
                     and previous.interfaceHash
+                    and (previous.ownership ~= nil or not ownershipcycles.wanted())
                     and type(previous.dependencies) == "table"
                     and type(previous.projectDependencies) == "table"
                     and type(previous.externalInputs) == "table"
@@ -1494,7 +1437,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                 end
                 if usable and previous and builtCode ~= nil then
                     -- Built rather than reused: a worker did this run's work.
-                    local record = copyModuleRecord(previous)
+                    local record = cache.copyRecord(previous)
                     record.output = output
                     record.external = external or nil
                     records[item.name] = record
@@ -1508,7 +1451,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                     if parallelChecked[item.name] then
                         stats.checkedModules = stats.checkedModules + 1
                     end
-                    records[item.name] = copyModuleRecord(previous)
+                    records[item.name] = cache.copyRecord(previous)
                     records[item.name].output = output
                     records[item.name].external = external or nil
                     reused[item.name] = true
@@ -1842,9 +1785,13 @@ local function buildModules(root: string, outDir: string, config: Config, target
     -- question nobody asked -- name one file, hear about thirty. Whether the project as
     -- a whole is well typed is what `nupp check` with no files means.
     local errors: {any} = {}
+    local cycles = ownershipcycles.wanted() and cyclereport.diagnostics(order, records) or {}
     for _, name in ipairs(order) do
         if not asked or asked[name] then
             for _, diag in ipairs(said[name] or {}) do
+                errors[#errors + 1] = diag
+            end
+            for _, diag in ipairs(cycles[name] or {}) do
                 errors[#errors + 1] = diag
             end
         end

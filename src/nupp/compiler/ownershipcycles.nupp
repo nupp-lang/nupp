@@ -1,0 +1,466 @@
+--[[
+Stores that could make separately owned objects own each other
+(specs/design/planning/rewrite-core/placement-and-collector.md#cycles).
+
+Objects whose types can lead back to each other form a family. A family is freed with
+one common owner, so its members may reference each other in any way. That owner is
+bounded unless the program lets go of members one at a time while it lives: then each
+would stay until the owner goes.
+
+So a store is refused when all of these hold:
+- it links two objects that both exist already, rather than moving in a new one;
+- their types lead back from the value to the holder, by references that aren't `weak`;
+- some code lets go of members of that family.
+
+What this can't see is left to the check a store makes when it runs: a value typed `any`,
+a type variable, or what a function captured.
+
+Until storage counts claims, a cycle costs nothing and a program can't declare the `weak`
+field that would end one. So a check asks only when `NUPP_OWNERSHIP_CYCLES` is 1, which
+counts what the rule refuses in a program.
+]]
+
+local cst = require("nupp.compiler.syntax.cst")
+local ownershipeffects = require("nupp.compiler.ownershipeffects")
+local storeeffects = require("nupp.compiler.storeeffects")
+local T = require("nupp.compiler.types")
+
+--- What a module does to the families it touches. It holds no types and no syntax, so
+--- that a build can keep it and compare modules checked apart.
+export type Facts = {
+    --- The stores that link two objects which exist already.
+    links: {Link},
+
+    --- The places that let go of a member, one for each family.
+    drops: {Drop},
+
+    --- How many stores only a check at run time can decide.
+    unknown: integer
+}
+
+--- Where in a module's source something is.
+export type Place = {
+    offset: integer,
+    length: integer,
+    line: integer
+}
+
+--- A store that could close a cycle.
+export type Link = {
+    at: Place,
+
+    --- What names the family of the holder, the same in every module.
+    family: string,
+    holder: string,
+    value: string,
+    field: string,
+
+    --- The references that lead from the value back to the holder, as `Type.field`.
+    back: {string}
+}
+
+--- A place that lets go of what a field, an element or a variable held.
+export type Drop = {
+    at: Place,
+    family: string,
+    held: string
+}
+
+--- A store that is refused, with a place that lets go of a member of its family.
+export type Refusal = {
+    link: Link,
+    drop: Drop,
+
+    --- Which of the modules asked about the drop is in.
+    dropIn: integer
+}
+
+const OPAQUE: {
+    [string]: boolean
+} = {any = true, unknown = true, typevar = true, func = true, table = true, thread = true, projection = true}
+
+-- The type under qualifiers that don't change what a reference leads to.
+local function plain(t: T.Type?): T.Type?
+    local raw: any = t and T.unwrapOwnership(t) or nil
+    while raw ~= nil and (raw.tag == "const" or raw.tag == "constrained") do
+        raw = T.unwrapOwnership(raw.inner or raw.base)
+    end
+
+    return raw as T.Type?
+end
+
+-- Visits each type an object of type `t` references strongly, with the field that does.
+local function eachPart(t: any, visit: function(T.Type?, string?): nil): nil
+    local tag: string = t.tag
+    if tag == "array" then
+        visit(t.elem)
+    elseif tag == "map" then
+        visit(t.key)
+        visit(t.value)
+    elseif tag == "tuple" then
+        for _, each in ipairs(t.elems) do
+            visit(each)
+        end
+    elseif tag == "union" or tag == "intersection" then
+        for _, each in ipairs(t.members) do
+            visit(each)
+        end
+    elseif tag == "shape" or tag == "nominal" then
+        local weak = t.weakFields or {}
+        for name, each in pairs(t.byname or {}) do
+            -- A method isn't stored in the object.
+            local member = plain(each)
+            local method = tag == "nominal"
+                and member ~= nil
+                and member.tag == "func"
+                and not (t.writeByname and t.writeByname[name])
+            if not weak[name] and not method then
+                visit(each, name)
+            end
+        end
+        visit(t.indexReadKey)
+        visit(t.indexReadValue)
+        visit(t.arrayOf)
+    end
+end
+
+--- What each type leads to, kept between questions.
+local record Reach
+    from: {[T.Type]: {[T.Type]: boolean}}
+    family: {[T.Type]: string}
+end
+
+local function reached(known: Reach, start: T.Type): {[T.Type]: boolean}
+    local found = known.from[start]
+    if found ~= nil then
+        return found
+    end
+    local seen: {[T.Type]: boolean} = {}
+    known.from[start] = seen
+    local pending: {T.Type} = {start}
+    while #pending > 0 do
+        local at = table.remove(pending) as T.Type
+        if not OPAQUE[at.tag] then
+            eachPart(at, function(part: T.Type?): nil
+                local each = plain(part)
+                if each ~= nil and not seen[each] and not storeeffects.isCopied(each) then
+                    seen[each] = true
+                    pending[#pending + 1] = each
+                end
+            end)
+        end
+    end
+
+    return seen
+end
+
+-- Whether what `t` leads to can't all be told from types.
+local function leadsAnywhere(known: Reach, t: T.Type): boolean
+    for each in pairs(reached(known, t)) do
+        if OPAQUE[each.tag] then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- The name of a declared type that every module gives it.
+local function declared(t: any): string
+    local origin = t.origin or t
+
+    return T.tostring(t) .. "\0" .. (origin.declarationKey or "")
+end
+
+-- What names the family of `t`: the first of the declared types that `t` leads to and
+-- that lead back to it. Every cycle has one, since a type alias can't name itself. A
+-- declared type outside every cycle is a family of its own, and the answer is empty for
+-- any other type.
+local function familyOf(known: Reach, t: T.Type): string
+    local found = known.family[t]
+    if found ~= nil then
+        return found
+    end
+    local forward = reached(known, t)
+    local backward: {[T.Type]: {T.Type}} = {}
+    for from in pairs(forward) do
+        if not OPAQUE[from.tag] then
+            eachPart(from, function(part: T.Type?): nil
+                local each = plain(part)
+                if each ~= nil and not storeeffects.isCopied(each) then
+                    local into = backward[each] or {}
+                    backward[each] = into
+                    into[#into + 1] = from
+                end
+            end)
+        end
+    end
+    local members: {[T.Type]: boolean} = {[t] = true}
+    local pending: {T.Type} = {t}
+    while #pending > 0 do
+        local at = table.remove(pending) as T.Type
+        for _, each in ipairs(backward[at] or {}) do
+            if not members[each] then
+                members[each] = true
+                pending[#pending + 1] = each
+            end
+        end
+    end
+    local name = ""
+    for each in pairs(members) do
+        if each.tag == "nominal" then
+            local own = declared(each)
+            name = (name == "" or own < name) and own or name
+        end
+    end
+    for each in pairs(members) do
+        known.family[each] = name
+    end
+
+    return name
+end
+
+local function leads(known: Reach, from: T.Type, to: T.Type): boolean
+    return from == to or reached(known, from)[to] == true
+end
+
+-- The members of a union, or the type alone, without nil and what is copied.
+local function choices(t: T.Type?): {T.Type}
+    local out: {T.Type} = {}
+    local raw: any = plain(t)
+    for _, each in ipairs(raw and raw.tag == "union" and raw.members or raw and {raw} or {}) do
+        local member = plain(each)
+        if member ~= nil and not storeeffects.isCopied(member) then
+            out[#out + 1] = member
+        end
+    end
+
+    return out
+end
+
+-- The type a field or an element of `holder` is declared with.
+local function declaredAt(holder: any, target: any): T.Type?
+    if holder.tag == "array" then
+        return holder.elem
+    elseif holder.tag == "map" then
+        return holder.value
+    end
+    local name = target.name and target.name.text
+
+    return name and (holder.byname or {})[name] or holder.indexReadValue
+end
+
+-- A type met on the way back from the value, and the reference that led to it.
+local record Step
+    held: T.Type
+    from: Step?
+    owner: T.Type
+    field: string?
+end
+
+-- The shortest way from `value` back to `holder`, one `Type.field` for each reference.
+local function wayBack(value: T.Type, holder: T.Type): {string}
+    local steps: {Step} = {}
+    local seen: {[T.Type]: boolean} = {}
+    local at: T.Type = value
+    local from: Step? = nil
+    local field: string? = nil
+    local owner: T.Type = value
+    local place: integer = 0
+    while at ~= holder do
+        if not OPAQUE[at.tag] then
+            eachPart(at, function(part: T.Type?, name: string?): nil
+                local each = plain(part)
+                if each ~= nil and not seen[each] and not storeeffects.isCopied(each) then
+                    seen[each] = true
+                    -- An array or a union on the way belongs to the field that holds
+                    -- it.
+                    local through = name or field
+                    steps[#steps + 1] = Step(held = each, from = from, owner = name and at or owner, field = through)
+                end
+            end)
+        end
+        place += 1
+        local step = steps[place]
+        if step == nil then
+            return {}
+        end
+        at, from, field, owner = step.held, step, step.field, step.owner
+    end
+    local out: {string} = {}
+    local last: string? = nil
+    while from ~= nil do
+        local step = from as Step
+        if step.field ~= nil then
+            local named = T.tostring(step.owner) .. "." .. step.field
+            if named ~= last then
+                table.insert(out, 1, named)
+                last = named
+            end
+        end
+        from = step.from
+    end
+
+    return out
+end
+
+-- Where `node` starts, or the field that it names.
+local function placeOf(node: any): Place
+    local token: any = cst.isToken(node) and node or node.name or cst.firstToken(node)
+
+    return {offset = token.offset, length = #token.text, line = token.line}
+end
+
+--- Finds what one checked and analyzed module does.
+---
+--- @param result the parse, with its analysis
+--- @param known the visible callee of a call, as the analysis finds it
+--- @param contentsOf the syntax a body runs
+export function collect(result: any, known: function(any, {[any]: any}): any, contentsOf: function(any): any): Facts
+    local facts: Facts = {links = {}, drops = {}, unknown = 0}
+    local reach = Reach(from = {}, family = {})
+    -- Whether only a check at run time can decide the store at hand.
+    local unsure = false
+
+    local function drop(at: any, t: T.Type?): nil
+        for _, each in ipairs(choices(t)) do
+            local family = OPAQUE[each.tag] and "" or familyOf(reach, each)
+            local last = facts.drops[#facts.drops]
+            local place = placeOf(at)
+            if family ~= "" and not (last and last.family == family and last.at.offset == place.offset) then
+                facts.drops[#facts.drops + 1] = {at = place, family = family, held = T.tostring(each)}
+            end
+        end
+    end
+
+    -- Adds the store when it could close a cycle, once for a family however many types
+    -- the holder and the value may have.
+    local function link(stored: ownershipeffects.Stored, holder: T.Type, value: T.Type): nil
+        local open = OPAQUE[holder.tag] or OPAQUE[value.tag]
+        local back = not open and leads(reach, value, holder)
+        local family = back and familyOf(reach, holder) or ""
+        if family ~= "" then
+            local last = facts.links[#facts.links]
+            local at = placeOf(stored.at)
+            if last == nil or last.family ~= family or last.at.offset ~= at.offset then
+                facts.links[
+                    #facts.links + 1
+                ] = {
+                    at = at,
+                    family = family,
+                    holder = T.tostring(holder),
+                    value = T.tostring(value),
+                    field = stored.at.name and stored.at.name.text or "[]",
+                    back = wayBack(value, holder)
+                }
+            end
+        elseif open or back or leadsAnywhere(reach, value) then
+            unsure = true
+        end
+    end
+
+    local function store(_: any, stored: ownershipeffects.Stored): nil
+        local value = stored.value
+        local values = choices(value and value.inferredType)
+        if stored.holder == nil then
+            -- A new value takes the place of the one a shared variable held.
+            -- A nil store lets go of whatever the variable is declared to hold.
+            if stored.fresh then
+                local binding = storeeffects.definition(stored.at)
+                drop(stored.at, #values > 0 and value.inferredType or binding and binding.type)
+            end
+
+            return
+        elseif stored.private then
+            return
+        end
+        unsure = false
+        for _, holder in ipairs(choices(stored.holder.inferredType)) do
+            local field = stored.at.name ~= nil
+            if value == nil then
+                drop(stored.at, declaredAt(holder, stored.at))
+            elseif #values == 0 or stored.fresh and field then
+                drop(stored.at, declaredAt(holder, stored.at))
+            end
+            if not stored.fresh then
+                for _, each in ipairs(values) do
+                    link(stored, holder, each)
+                end
+            end
+        end
+        if unsure then
+            facts.unknown += 1
+        end
+    end
+
+    local analysis = result.analysis
+    ownershipeffects.stores(result.root, analysis.functions, analysis.byDefinition, known, contentsOf, store)
+
+    return facts
+end
+
+--- The links among `all`, the facts of a program's modules, that no bounded owner fits:
+--- for each module, those in it.
+export function refused(all: {Facts}): {{Refusal}}
+    local drops: {[string]: Drop} = {}
+    local dropIn: {[string]: integer} = {}
+    for index, facts in ipairs(all) do
+        for _, drop in ipairs(facts.drops) do
+            if drops[drop.family] == nil then
+                drops[drop.family] = drop
+                dropIn[drop.family] = index
+            end
+        end
+    end
+    local out: {{Refusal}} = {}
+    for index, facts in ipairs(all) do
+        local found: {Refusal} = {}
+        for _, link in ipairs(facts.links) do
+            local drop = drops[link.family]
+            if drop ~= nil then
+                found[#found + 1] = {link = link, drop = drop, dropIn = assert(dropIn[link.family])}
+            end
+        end
+        out[index] = found
+    end
+
+    return out
+end
+
+--- Whether a check looks for cycles.
+export function wanted(): boolean
+    return os.getenv("NUPP_OWNERSHIP_CYCLES") == "1"
+end
+
+-- How a refusal reads.
+local type Explained = {
+    message: string,
+
+    --- What to say beside the place that lets go.
+    dropped: string,
+    help: string
+}
+
+--- Says what `refusal` found: each reference on the cycle, why no owner fits, and the
+--- ways out.
+export function explained(refusal: Refusal): Explained
+    local link = refusal.link
+    local element = link.field == "[]"
+    local cycle = {element and "an element of " .. link.holder or link.holder .. "." .. link.field}
+    for _, each in ipairs(link.back) do
+        cycle[#cycle + 1] = each
+    end
+
+    return {
+        message = (
+            "storing this %s could make objects own each other: %s"
+        ):format(link.value, table.concat(cycle, " -> ")),
+        dropped = (
+            "this lets go of one %s at a time, so one owner for all of them would keep it too long"
+        ):format(refusal.drop.held),
+        help = (
+            "declare one of these fields `weak`, so that it doesn't keep its object: %s. "
+            .. "Or make these objects in one `Region<%s>`, which frees them together"
+        ):format(table.concat(element and link.back or cycle, ", "), element and link.value or link.holder)
+    }
+end

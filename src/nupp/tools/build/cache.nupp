@@ -120,6 +120,10 @@ export type ModuleRecord = {
     --- lowered for. A record whose callers moved is lowered again.
     aotGraphKey: string?,
 
+    --- What the module does that could let objects own each other in a cycle
+    --- (nupp.compiler.ownershipcycles). Absent unless the check asked.
+    ownership: any?,
+
     --- Canonical provider blueprints and rendered backend outputs, with public build
     --- observations alongside them. Plain data only; never evaluator handles.
     materializations: {any}?,
@@ -280,6 +284,74 @@ export type State = {
 
 export function jsonArray<T>(takes items: {T}): {T} preserves items
     return json.asarray(items)
+end
+
+--- A copy of a module's record, with its lists marked as lists.
+export function copyRecord(record: any): ModuleRecord
+    local dependencies = jsonArray({} as {string})
+    for _, name in ipairs(record.dependencies or {}) do
+        dependencies[#dependencies + 1] = name
+    end
+    local runtimeModules = jsonArray({} as {string})
+    for _, name in ipairs(record.runtimeModules or {}) do
+        runtimeModules[#runtimeModules + 1] = name
+    end
+    local interfaceModules = jsonArray({} as {string})
+    for _, name in ipairs(record.interfaceModules or {}) do
+        interfaceModules[#interfaceModules + 1] = name
+    end
+    local externalInputs = jsonArray({} as {any})
+    for _, input in ipairs(record.externalInputs or {}) do
+        externalInputs[#externalInputs + 1] = {path = input.path, fingerprint = input.fingerprint}
+    end
+    local effects = jsonArray({} as {string})
+    for _, effect in ipairs(record.effects or {}) do
+        effects[#effects + 1] = effect
+    end
+
+    -- A record that crossed a worker pipe has lost its array marks, and an empty list
+    -- written unmarked is a JSON object. These are lists whichever way they came.
+    local function list(items: {any}?): {any}?
+        return items ~= nil and jsonArray(items as {any}) or nil
+    end
+
+    local projectDependencies = jsonArray({} as {any})
+    for _, dependency in ipairs(record.projectDependencies or {}) do
+        projectDependencies[
+            #projectDependencies + 1
+        ] = {name = dependency.name, key = dependency.key, fingerprint = dependency.fingerprint,}
+    end
+
+    return {
+        sourcePath = record.sourcePath,
+        sourceHash = record.sourceHash,
+        interfaceHash = record.interfaceHash,
+        interfaceModules = interfaceModules,
+        ownership = record.ownership,
+        checkInterfaces = record.checkInterfaces,
+        artifactHash = record.artifactHash,
+        dependencies = dependencies,
+        runtimeModules = runtimeModules,
+        compilerRuntime = record.compilerRuntime,
+        projectDependencies = projectDependencies,
+        externalInputs = externalInputs,
+        effects = effects,
+        output = record.output,
+        external = record.external,
+        diags = list(record.diags),
+        gpuKernels = list(record.gpuKernels),
+        aotRefusals = list(record.aotRefusals),
+        aotKey = record.aotKey,
+        aotFamilies = list(record.aotFamilies),
+        aotGraphRefusals = list(record.aotGraphRefusals),
+        aotGraphKey = record.aotGraphKey,
+        coverage = record.coverage,
+        materializations = list(record.materializations),
+        derives = list(record.derives),
+        bodies = record.bodies,
+        bodyCounts = record.bodyCounts,
+        specializationHash = record.specializationHash,
+    }
 end
 
 --- The stamp a module's checked record and built artifact are reused under: the code

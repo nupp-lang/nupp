@@ -27,6 +27,7 @@ local escapeeffects = require("nupp.compiler.escapeeffects")
 local heapfacts = require("nupp.compiler.heapfacts")
 local storeeffects = require("nupp.compiler.storeeffects")
 local ownershipeffects = require("nupp.compiler.ownershipeffects")
+local ownershipcycles = require("nupp.compiler.ownershipcycles")
 local inlinefacts = require("nupp.compiler.inlinefacts")
 local viewfacts = require("nupp.compiler.viewfacts")
 const {type Cleanup} = require("nupp.compiler.types")
@@ -1655,3 +1656,8 @@ end
 export const queries = bindQueries
 
 export const summary = emptySummary
+
+--- What an analyzed module does that could let objects own each other in a cycle.
+export function ownershipFacts(result: Target): ownershipcycles.Facts
+    return ownershipcycles.collect(result, knownCall, bodyContents)
+end

@@ -1,0 +1,265 @@
+-- Which stores could make separately owned objects own each other, and which of those
+-- no bounded owner fits (nupp.compiler.ownershipcycles).
+local loader: any = require
+local test = require("assert")
+local functionfacts: any = loader("tests.helpers.functionfacts")
+local analysis: any = loader("nupp.compiler.analysis")
+local ownershipcycles: any = loader("nupp.compiler.ownershipcycles")
+local cyclereport: any = loader("nupp.tools.build.cyclereport")
+local weakfields: any = loader("nupp.compiler.check.weakfields")
+
+local M = {}
+
+const NODE = [[
+local record Node
+    label: integer
+    parent: Node?
+    previous: Node?
+    next: Node?
+    children: {Node}
+end
+local function made(label: integer): Node
+    return Node(label = label, parent = nil, previous = nil, next = nil, children = {})
+end
+]]
+
+-- The fields that `source` links objects through, and those refused, as `links;
+-- refused`.
+local function expect(source: string, expected: string): nil
+    weakfields.allow(true)
+    local ok, module = pcall(functionfacts.checked, "cycles", source)
+    weakfields.allow(false)
+    assert(ok, module)
+    local facts: any = analysis.ownershipFacts((module as any).result)
+
+    local function fields(links: {any}): string
+        local out: {string} = {}
+        for index, link in ipairs(links) do
+            out[index] = link.field
+        end
+        table.sort(out)
+
+        return table.concat(out, " ")
+    end
+
+    local refused: {any} = {}
+    for _, each in ipairs(ownershipcycles.refused({facts})[1]) do
+        refused[#refused + 1] = each.link
+    end
+    test.eq(fields(facts.links) .. "; " .. fields(refused), expected)
+end
+
+function M.aTreeWithParentPointersNeedsNothing(): nil
+    expect(
+        NODE
+        .. [[
+local function add(parent: Node, label: integer): nil
+    local child = made(label)
+    local previous = parent.children[#parent.children]
+    child.parent = parent
+    child.previous = previous
+    if previous ~= nil then
+        previous.next = child
+    end
+    parent.children[#parent.children + 1] = child
+end
+return add
+]],
+        "[] next; "
+    )
+end
+
+function M.aNewObjectCanMoveAnywhere(): nil
+    expect(
+        NODE
+        .. [[
+local function grow(parent: Node): nil
+    parent.next = made(1)
+    parent.children[#parent.children + 1] = made(2)
+end
+return grow
+]],
+        "; "
+    )
+end
+
+function M.aConstructorFillsItsOwnObject(): nil
+    expect(
+        [[
+local record Node
+    next: Node?
+    others: {Node}
+    constructor(self, next: Node?)
+        self.next = next
+        self.others = {}
+    end
+end
+local function link(older: Node, newer: Node): nil
+    older.next = newer
+end
+return {link = link, made = Node}
+]],
+        "next; "
+    )
+end
+
+function M.lettingGoOfSingleMembersRefusesTheirLinks(): nil
+    expect(
+        NODE
+        .. [[
+local function link(older: Node, newer: Node): nil
+    older.next = newer
+    newer.previous = older
+end
+local function forget(parent: Node): nil
+    table.remove(parent.children, 1)
+end
+return {link = link, forget = forget}
+]],
+        "next previous; next previous"
+    )
+end
+
+function M.replacingASharedVariableLetsGoOfWhatItHeld(): nil
+    expect(
+        NODE
+        .. [[
+local left, right = made(1), made(2)
+local function replace(label: integer): nil
+    left = made(label)
+end
+local function join(): nil
+    left.next = right
+    right.next = left
+end
+return {replace = replace, join = join}
+]],
+        "next next; next next"
+    )
+end
+
+function M.aWeakFieldLeadsNowhere(): nil
+    expect(
+        [[
+local record Entry
+    newer: Entry?
+    weak older: Entry?
+end
+local record Holder
+    entry: Entry?
+    weak inside: Holder?
+end
+local function link(holder: Holder, inside: Holder): nil
+    holder.inside = inside
+end
+local function forget(holder: Holder): nil
+    holder.entry = nil
+end
+return {link = link, forget = forget, kept = nil as Entry?}
+]],
+        "; "
+    )
+end
+
+function M.oneValueStoredAgainInALoopIsALink(): nil
+    expect(
+        NODE
+        .. [[
+local function fill(parent: Node): nil
+    local shared = made(1)
+    for _, each in ipairs(parent.children) do
+        each.next = shared
+    end
+end
+return fill
+]],
+        "next; "
+    )
+end
+
+-- One module links, and another lets go of what it linked.
+function M.modulesAreComparedWithEachOther(): nil
+    local function facts(offset: integer, links: integer, drops: integer): any
+        local at = {offset = offset, length = 4, line = 1}
+        local out: any = {links = {}, drops = {}, unknown = 0}
+        for _ = 1, links do
+            table.insert(out.links, {
+                at = at,
+                family = "Node",
+                holder = "Node",
+                value = "Node",
+                field = "next",
+                back = {}
+            })
+        end
+        for _ = 1, drops do
+            table.insert(out.drops, {at = at, family = "Node", held = "Node"})
+        end
+
+        return out
+    end
+
+    local records = {
+        linking = {sourcePath = "linking.nupp", ownership = facts(10, 1, 0)},
+        dropping = {sourcePath = "dropping.nupp", ownership = facts(20, 0, 1)},
+        other = {sourcePath = "other.nupp"}
+    }
+    local found = cyclereport.diagnostics({"other", "linking", "dropping"}, records)
+    test.eq(found.dropping, nil)
+    local said = found.linking[1]
+    test.eq(#found.linking, 1)
+    test.eq(said.code, "NUPP2178")
+    test.eq(said.span.file .. ":" .. said.span.offset, "linking.nupp:10")
+    test.eq(said.related[1].span.file .. ":" .. said.related[1].span.offset, "dropping.nupp:20")
+end
+
+-- What the refused store of `source` through `field` says.
+local function explained(source: string, field: string): any
+    local module = functionfacts.checked("cycles", source)
+    local facts: any = analysis.ownershipFacts((module as any).result)
+    for _, each in ipairs(ownershipcycles.refused({facts})[1]) do
+        if each.link.field == field then
+            return ownershipcycles.explained(each)
+        end
+    end
+    error("no refused store through " .. field)
+end
+
+const GROUP = [[
+local record Job
+    group: Group
+end
+local record Group
+    jobs: {Job}
+    latest: Job?
+end
+local function adopt(group: Group, job: Job): nil
+    job.group = group
+    group.jobs[#group.jobs + 1] = job
+end
+local function finish(group: Group): nil
+    group.latest = nil
+end
+return {adopt = adopt, finish = finish}
+]]
+
+function M.aRefusalNamesTheCycleAndTheWaysOut(): nil
+    local said = explained(GROUP, "group")
+    test.eq(said.message, "storing this Group could make objects own each other: Job.group -> Group.jobs")
+    test.eq(said.dropped, "this lets go of one Job at a time, so one owner for all of them would keep it too long")
+    test.eq(
+        said.help,
+        "declare one of these fields `weak`, so that it doesn't keep its object: Job.group, Group.jobs. "
+        .. "Or make these objects in one `Region<Job>`, which frees them together"
+    )
+end
+
+function M.aStoreIntoAnArrayNamesTheFieldThatHoldsIt(): nil
+    local said = explained(GROUP, "[]")
+    test.eq(
+        said.message,
+        "storing this Job could make objects own each other: an element of {Job} -> Job.group -> Group.jobs"
+    )
+end
+
+return M
