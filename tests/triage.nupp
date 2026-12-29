@@ -365,10 +365,8 @@ pecleanupstest                | retire-with | native-code           | the core-f
 peclosurestest                | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: closures, captures and errors through the evaluator
 pecoreformtest                | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: what the core form is made of
 pedifferentialtest            | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: random programs folded, compiled and run answer alike
-peentertest                   | retire-with | native-code           | enters graph-stage code from the untyped bytecode's handlers, which native-code deletes
 pegraphemittest               | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: The graph stage's route to machine code (nupp.compiler.pe.graphstage): `emit` lowers a handler-ABI graph through the owned backend straight to ARM64 words, and `place` binds the calls of that code where it is put
 pegraphpassestest             | retire-with | native-code           | runs graph-stage passes over the untyped bytecode's graphs, which native-code deletes
-pegraphstagetest              | retire-with | native-code           | compiles runs of the untyped bytecode through the graph stage, which native-code deletes
 pehandlertest                 | retire-with | native-code           | derives handlers from `gueststep`, which native-code deletes
 peloopstest                   | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: numeric and generic loops through the evaluator
 pemodulestatetest             | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: module state through its cells
@@ -380,7 +378,6 @@ pepolicytest                  | retire-with | native-code           | the core-f
 perecordstest                 | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: records through the evaluator, and the ones it removes
 perfbudgettest                | keep        | -                     | lowering: Performance and capacity budgets, held by quantities that do not move with load; keeps the process starts that read a cold cache
 peroutetest                   | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: The profile a program is lowered through (`nupp.compiler.pe.route`): the partial evaluator builds every function and module initializer, each graph passes the gates before it is answered, and an owner the evaluator does not build is a compile error that names it, says why and says where
-pesafepointtest               | retire-with | native-code           | holds graph-stage safepoints to the untyped bytecode's handlers, which native-code deletes
 pescalartest                  | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: scalar functions through the evaluator answer as the program does
 pesuspensiontest              | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: coroutines through the evaluator
 pesyntaxsweeptest             | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: Every kind of operand where every construct takes one, and every kind of statement in every kind of block (`syntaxsweep.lua`): each pair the checker takes compiles, and an operand that is its class's plain value answers as a name of that value does there
@@ -388,7 +385,6 @@ pesyntaxtest                  | retire-with | native-code           | the core-f
 petaggedhookstest             | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: library functions the tagged profile lowers
 peunitstest                   | retire-with | native-code           | builds the runtime's `gueststep` service units, which native-code deletes
 pevarargstest                 | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: variadic functions through the evaluator
-pevectorizetest               | retire-with | native-code           | the core-form route under `pe/`, which native-code deletes: The graph stage's vectorizer (nupp.compiler.pe.vectorize): a loop that sums an array of integers is entered through a vector loop and answers what it answered, for every count and start, and any other loop is left as it was
 placementtest                 | keep        | -                     | the storage class each allocation site takes, one site per class against the proof that admitted it
 plaincodectest                | keep        | -                     | the project model: scalar values cross both codecs without changing their subtype; ordered frames preserve mixed keys and shared binary string maps
 pointerindexingtest           | keep        | -                     | pointers: an index reads and writes every scalar width, pointers, structs and nested fields through an address or storage, in typed and ordinary code

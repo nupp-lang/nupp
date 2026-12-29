@@ -1,8 +1,5 @@
--- The cases two suites of the tagged route read.
---
 -- `pechunktest`'s runtime `load` chunks and module instances, each with what
--- running it gives; and `pegraphstagetest`'s generated programs: the seed, how
--- many, and the option sets each is compiled under.
+-- running it gives.
 local corechunk = require("nupp.compiler.vm.corechunk")
 local program = require("nupp.compiler.vm.programgraph")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
@@ -2146,59 +2143,5 @@ end
 
 M.VERSION, M.CHUNKS, M.MODULES = VERSION, CHUNKS, MODULES
 M.ran, M.moduleRan = ran, moduleRan
-
--- `pegraphstagetest`'s generated programs: the seed, the count, and each
--- option set of its first case, by label. `programs` is which programs a
--- set compiles: "all", the first `few`, or each program again "entered" a
--- third and two thirds of the way in.
-M.GRAPH_STAGE = {
-    seed = 20261211,
-    count = 60,
-    fullCount = 300,
-    few = 20,
-    sets = {
-        {label = "promoted", programs = "all"},
-        {label = "in memory", options = {promote = false}, programs = "all"},
-        {label = "speculating", options = {speculate = true}, programs = "all"},
-        {label = "speculating on integers", options = {speculate = true, integers = true}, programs = "all"},
-        {label = "entered in the middle", options = {speculate = true}, programs = "entered"},
-        {label = "quick", options = {speculate = true, pipeline = "quick"}, programs = "few"},
-        {label = "no budget", options = {speculate = true, budget = {work = 0}}, programs = "few"},
-        {
-            label = "one round, unthreaded",
-            options = {speculate = true, budget = {rounds = 1}, disabled = {thread = true}},
-            programs = "few",
-        },
-    },
-}
-
--- The programs set `set` compiles, from the `generated` list.
-function M.programsOf(set, generated)
-    if set.programs == "few" then
-        local few = {}
-        for i = 1, math.min(M.GRAPH_STAGE.few, #generated) do
-            few[i] = generated[i]
-        end
-        return few
-    elseif set.programs == "entered" then
-        local entered = {}
-        for _, p in ipairs(generated) do
-            local count = #p.code // 16
-            for _, at in ipairs({count // 3, 2 * count // 3}) do
-                if at > 0 and at < count - 1 then
-                    local copy = {}
-                    for k, v in pairs(p) do
-                        copy[k] = v
-                    end
-                    copy.entry = at
-                    entered[#entered + 1] = copy
-                end
-            end
-        end
-        return entered
-    end
-
-    return generated
-end
 
 return M

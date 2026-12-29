@@ -200,10 +200,9 @@ check files and makes a leg of each one a change selects, so adding a
 check is adding its file.
 
 The one kept check is the formatter fuzz, `fmtfuzz`, which moved out of
-the ordinary lanes. `pegraphstagetest`
-checks the graph stage's option sets, `pedifferentialtest` the core-form
-route, `pegraphpassestest` the untyped bytecode's graphs, and `loadhostile`
-the untyped chunk format, all of which member specs delete.
+the ordinary lanes. `pedifferentialtest` checks the core-form route,
+`pegraphpassestest` the unit build's graph passes, and `loadhostile` the untyped
+chunk format, all of which member specs delete.
 
 The deleted `compiler-checks` spec's open tasks go as follows:
 

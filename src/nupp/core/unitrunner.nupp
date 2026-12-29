@@ -181,28 +181,18 @@ local function selectHandler(
     mode: string,
     decisions: any,
     place: Place,
-    frameDispatchOffset: integer?,
     withBodies: function(name: string, result: any): any
 ): any
-    local inlined = sink.compilerGraph(
-        item.graph,
-        name,
-        item.owner,
-        resolved,
-        context,
-        place.checked,
-        function(g, resolve)
-            graphstage.inlineUnit(g, resolve, decisions)
-        end,
-        frameDispatchOffset
+    local inlined = sink.compilerGraph(item.graph, name, item.owner, resolved, context, place.checked, function(
+        g,
+        resolve
     )
+        graphstage.inlineUnit(g, resolve, decisions)
+    end)
     local direct = selectCode(withBodies(name, inlined), mode, place)
     graphstage.foldUnit(item.graph)
     local folded = selectCode(
-        withBodies(
-            name,
-            sink.compilerGraph(item.graph, name, item.owner, resolved, context, place.checked, nil, frameDispatchOffset)
-        ),
+        withBodies(name, sink.compilerGraph(item.graph, name, item.owner, resolved, context, place.checked)),
         mode,
         place
     )
@@ -259,7 +249,6 @@ export function select(
     phase: function(string): nil,
     context: any?,
     dispatched: {string}?,
-    frameDispatchOffset: integer?,
     where: Place?
 ): any
     local place = where or unitPlace
@@ -333,9 +322,7 @@ export function select(
             ] = digestOf(
                 "derived\0" .. mode .. "\0" .. compiler .. "\0" .. (
                     modules[stepModule] or ""
-                ) .. "\0" .. name .. (
-                    ids[stepName] and "\0owner " .. tostring(ids[stepName]) or ""
-                ) .. (frameDispatchOffset and "\0frame dispatch " .. tostring(frameDispatchOffset) or "")
+                ) .. "\0" .. name .. (ids[stepName] and "\0owner " .. tostring(ids[stepName]) or "")
             )
             local cached = cacheDirectory and sharedcache.get(cacheDirectory, keys[name] .. ".json")
             local code = cached and decodeCode(cached) or nil
@@ -475,9 +462,7 @@ export function select(
         local handler = derived[name]
         local canFold = service.isTestGraph(item.graph) and not service.recordsLayout(item.graph)
         if handler ~= nil and canFold then
-            codes[
-                name
-            ] = selectHandler(item, handler, resolved, bound, mode, decisions, place, frameDispatchOffset, inlined)
+            codes[name] = selectHandler(item, handler, resolved, bound, mode, decisions, place, inlined)
         else
             local specialize = canFold and function(g: any, resolve: any): nil
                 graphstage.inlineUnit(g, resolve, decisions)
@@ -490,8 +475,7 @@ export function select(
                 resolved,
                 bound,
                 place.checked,
-                specialize,
-                handler and frameDispatchOffset or nil
+                specialize
             )
             codes[name] = selectCode(inlined(name, result), mode, place)
         end

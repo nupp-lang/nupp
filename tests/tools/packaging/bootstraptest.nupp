@@ -714,7 +714,6 @@ function M.aCoreCompilerIsReusedOnlyWithItsSettings(): nil
             "NUPP_CORE_RELEASE=1",
             "NUPP_FRAME_ARRAYS=0",
             "NUPP_TASK_STACKS=0",
-            "NUPP_CORE_GUEST_AOT_OWNERS=",
             "NUPP_CORE_C_FLAGS=-O1",
         }) do
             assert(not select(2, cli("a", "current", setting)), setting .. " builds another compiler")

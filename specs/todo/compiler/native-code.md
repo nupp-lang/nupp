@@ -124,8 +124,7 @@ functions that may be built into it, so the next compiles only what changed.
   `runtime/core/chunkopcodes.nupp` and `chunkadmission.nupp`, and the untyped
   image decoder;
 - `runtime/core/gueststep.nupp`, the guest operations only it calls,
-  `pe/handlers.nupp`'s derivation of handlers from it, and
-  `core/guestaot.nupp`, which compiles only the untyped bytecode;
+  and `pe/handlers.nupp`'s derivation of handlers from it;
 - the per-construct rules of `pe/evaluate.nupp`, the core form
   (`pe/coreform.nupp`, `pe/coreformtypes.nupp`), `pe/policy.nupp` and
   `pe/route.nupp`.
@@ -166,6 +165,6 @@ graph TD
     - Door: one-way: the runtime stops loading images in the untyped format.
     - The untyped shapes and the untyped image decoder are gone, loading an untyped image is refused with its format named, and `nupp fixpoint --runtime core` passes.
   - [ ] `native-delete-gueststep` Delete the `gueststep` handlers and what compiles them
-    - `runtime/core/gueststep.nupp`, the guest operations only it calls, `pe/handlers.nupp`'s derivation from `step` and `core/guestaot.nupp` are gone, and `nupp fixpoint --runtime core` passes.
+    - `runtime/core/gueststep.nupp`, the guest operations only it calls and `pe/handlers.nupp`'s derivation from `step` are gone, and `nupp fixpoint --runtime core` passes.
   - [ ] `native-delete-route` Delete the core-form route
     - `pe/evaluate.nupp`'s per-construct rules, the core form, `pe/policy.nupp` and `pe/route.nupp` are gone, and the conformance suite and `nupp fixpoint --runtime core` pass.
