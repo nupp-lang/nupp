@@ -29,6 +29,7 @@ would have had them.
 
 local builder = require("nupp.compiler.pe.builder")
 local checkedkinds = require("nupp.compiler.vm.checkedkinds")
+local checkednames = require("nupp.compiler.vm.checkednames")
 local constructionsites = require("nupp.compiler.vm.constructionsites")
 local cache = require("nupp.compiler.pe.cache")
 local cleanups = require("nupp.compiler.pe.cleanups")
@@ -150,9 +151,6 @@ local function nullableType(t: any): boolean
     return t ~= nil and (t.tag == "nil" or t.tag == "union" and t.hasNil == true)
 end
 
--- The widths only edition 2 has as values, each an integer in a 64-bit slot.
-const SMALL: {[string]: boolean} = {int8 = true, int16 = true, uint8 = true, uint16 = true}
-
 -- The kind of number checked type `t` says a value is, with a `?` after it where the
 -- value may be nil too, or nil when it says another thing or more than one. A literal's
 -- type is its base's, as `count or 9` is `integer | 9`, and a type parameter's is what
@@ -163,7 +161,7 @@ local function numberKind(t: any, bound: {[string]: string}?): string?
     elseif t.tag == "literal" then
         return type(t.constant) == "number" and numberKind(t.base, bound) or nil
     elseif t.tag ~= "union" or t.members == nil then
-        local kind = SMALL[t.tag] and "int64" or typeKind(t)
+        local kind = checkednames.SMALL[t.tag] and "int64" or typeKind(t)
         if bound ~= nil and t.tag == "typevar" then
             kind = bound[t.name]
         end
@@ -4997,45 +4995,23 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
         variablerows.record(g, builder.bindings(b), ev.noted)
     end
     chosen.finish(ev.ctx)
-    -- What the checker says each value is, for a typed derivation to class it
-    -- by (nupp.compiler.vm.checkedkinds): a number of one kind, and whether it may
-    -- be nil. Worked out only when one asks.
-    -- The types name the values the build handed out, which finishing it
-    -- forwarded, carried and renumbered; a value two of them make kinds
-    -- disagree about keeps none.
+    -- What the checker says each value is, for a typed derivation to class it by
+    -- (nupp.compiler.vm.checkedkinds): a number of one kind, and whether it may be nil;
+    -- and its exact type (nupp.compiler.vm.exacttypes). Worked out only when one asks.
+    -- The types name the values the build handed out, which finishing it forwarded,
+    -- carried and renumbered; a value two of them make kinds disagree about keeps none.
     local types = ev.types
     local unproved = ev.unproved
     local finalIds = builder.finalIds(b)
     checkedkinds.record(g, function(bound: {[string]: string}?): {[integer]: string}
-        local kinds: {[integer]: string} = {}
-        local disputed: {[integer]: boolean} = {}
-        for value, t in pairs(types) do
-            local kind = numberKind(t, bound)
-            if kind ~= nil then
-                for _, id in ipairs(finalIds(value as integer)) do
-                    local held = kinds[id]
-                    if held == nil or held == kind .. "?" then
-                        kinds[id] = kind as string
-                    elseif held ~= kind and held .. "?" ~= kind then
-                        disputed[id] = true
-                    end
-                end
-            end
-        end
-        for id in pairs(disputed) do
-            kinds[id] = nil
-        end
-        -- As an iterator's call lands them, before the loop's test. The parameters
-        -- that carry them into its body keep the checked kind.
-        for _, value in ipairs(unproved) do
-            local id = finalIds(value as integer)[1]
-            local kind = id ~= nil and kinds[id] or nil
-            if kind == "int64" or kind == "float64" then
-                kinds[id] = kind .. "?"
-            end
-        end
-
-        return kinds
+        return checkednames.settle(types, unproved, finalIds, function(t: any): string?
+            return numberKind(t, bound)
+        end)
+    end)
+    checkedkinds.recordTypes(g, function(bound: {[string]: string}?): {[integer]: string}
+        return checkednames.settle(types, unproved, finalIds, function(t: any): string?
+            return checkednames.of(t, bound)
+        end)
     end)
     local words = ev.words
     checkedkinds.recordWraps(g, function(): {[integer]: boolean}

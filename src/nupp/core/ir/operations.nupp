@@ -1,0 +1,514 @@
+--[[
+The operations of the portable typed IR (specs/design/planning/rewrite-core/typed-bytecode.md),
+each declared once: what it reads and gives, how it can end and what it does to
+ownership and memory. The wire format, the verifier, the interpreter and the native
+backend all read this table, and none of them has an operation of its own.
+
+An operation is spelled `name.T`, where T is its type argument: `add.checked.i32`. The
+number of an operation is its place in `OPERATIONS`, from 1. The wire format holds that
+number, so a row is only ever added at the end, and one that goes leaves its place empty.
+
+# Operands and results
+
+A row spells each operand and result as a mode and a type:
+
+- `T` is the operation's type argument, and `i64`, `bool`, `string`, `any` and `error`
+  are themselves. `R` is any type that is a reference, `S` the type a place holds and
+  `ptr` a foreign address.
+- No mode is a plain value: a scalar, a vector, or a struct of those. It has no owner.
+- `ref` is a borrow. As an operand it is only read, and its owner has to outlive the
+  operation. As a result it borrows from the operand named in `from`.
+- `own` is a claim. An operand's claim ends here: the operation takes it. A result's is
+  the function's to move or release, once on every path.
+- `...` after one means any number, whose types and modes the immediate `signature`
+  gives.
+
+A type that holds both plain and owned parts, such as a struct with a string in it, is
+`own` or `ref` as a whole.
+
+# Ends
+
+An operation that can `fail` names a block for its failure. It ends nothing when it
+succeeds: the next operation of the block goes on with its results. That is the success
+edge, kept in the block because most operations have one. The failure edge passes the
+error as its first argument, then values defined before the operation. That error exists
+on the edge alone. It is made from the operation and its source position, and nothing
+ahead of the edge can observe that, so one piece of code can make those of a function's
+checks. Where an operand
+is `own`, the operation has taken it on both edges, unless `keeps` is set: then the
+failure edge still owns it.
+
+One that can `suspend` names a second block, for when the task is dropped while it waits,
+and a `point`: the number of the place it goes on from, unique in the function and given
+before any optimization. What is saved there is every value still read after it, in the
+block when it succeeds or on either edge.
+
+`terminator` is the last of its block.
+]]
+
+--- An operation's row.
+export type Operation = {
+    name: string,
+
+    --- What its type argument can be, or "" for one that has none.
+    on: string,
+    takes: string,
+    gives: string,
+
+    --- The words of `EFFECTS` that hold for it.
+    effects: string,
+
+    --- What it has besides operands, by name.
+    immediates: string,
+    means: string
+}
+
+--- What an operation can do besides give its results.
+export const EFFECTS: {
+    [string]: string
+} = {
+    fails = "it can fail, and names the block for that",
+    suspends = "the task can be saved or dropped here, and it names its point and the block for a drop",
+    keeps = "when it fails, the failure edge still owns what it takes",
+    reads = "it reads memory something else can write",
+    writes = "it writes memory something else can read",
+    allocates = "it makes storage",
+    frees = "it can end the last claim of an object, which runs that object's drops. One of those that fails while an error is on its way adds its text to that error, which stays the first",
+    calls = "it runs code this function can't see, which can do any of these",
+    terminator = "it is the last of its block"
+}
+
+--- The sets of types a row's `on` names.
+export const SETS: {
+    [string]: string
+} = {
+    int = "i8 i16 i32 i64 u8 u16 u32 u64",
+    signed = "i8 i16 i32 i64",
+    float = "f32 f64",
+    number = "int float",
+    scalar = "number bool",
+    vector = "a number and how many lanes",
+    ref = "pack, string, list, map, set, bytes, table, record, function, coroutine, region, any",
+    value = "any type"
+}
+
+--- The immediates.
+export const IMMEDIATES: {
+    [string]: string
+} = {
+    path = "steps from a base to a place: a field's ID, or `at` an index operand",
+    proof = "the operation whose result shows that this can't fail, or 0",
+    owner = "where storage goes: frame, iteration, result N, region %r, unique or shared",
+    point = "a suspension point's number, unique in the function",
+    signature = "the types and modes of what is passed and given, and whether it fails or suspends",
+    ["function"] = "a function's portable identity and its type arguments",
+    member = "an interface and the ID of its method",
+    type = "a type",
+    constant = "a constant's bits, or its number in the unit",
+    order = "for a comparison: eq ne lt le",
+    lane = "a lane's number",
+    lanes = "a lane's number for each lane",
+    field = "a field's ID",
+    code = "which error the language raises"
+}
+
+local function row(
+    name: string,
+    on: string,
+    takes: string,
+    gives: string,
+    effects: string,
+    immediates: string,
+    means: string
+): Operation
+    return {
+        name = name,
+        on = on,
+        takes = takes,
+        gives = gives,
+        effects = effects,
+        immediates = immediates,
+        means = means
+    }
+end
+
+--- Every operation, by number.
+export const OPERATIONS: {Operation} = {
+    -- Constants.
+    row("const", "scalar", "", "T", "", "constant", "a number's or boolean's bits"),
+    row("const.nil", "value", "", "own T", "", "", "nil, of an optional type or any; a claim on it is free"),
+    row("const.string", "", "", "ref string", "", "constant", "a string of the unit, which outlives everything"),
+    row("const.function", "", "", "ref function", "", "function", "a function that captures nothing"),
+    row("const.frozen", "ref", "", "ref T", "", "constant", "an object of the frozen region"),
+    row("const.type", "", "", "i64", "", "type", "the identity a type has while the program runs"),
+
+    -- Integers. Overflow and a zero divisor fail. Wrapping forms never do.
+    row("add.checked", "int", "T T", "T", "fails", "proof", "a sum, or a failure when it leaves the width"),
+    row("sub.checked", "int", "T T", "T", "fails", "proof", "a difference"),
+    row("mul.checked", "int", "T T", "T", "fails", "proof", "a product"),
+    row("neg.checked", "signed", "T", "T", "fails", "proof", "zero less it"),
+    row("div.floor", "int", "T T", "T", "fails", "proof", "a quotient rounded down"),
+    row("mod.floor", "int", "T T", "T", "fails", "proof", "what div.floor leaves, with the divisor's sign"),
+    row("add.wrapping", "int", "T T", "T", "", "", "a sum's low bits"),
+    row("sub.wrapping", "int", "T T", "T", "", "", "a difference's low bits"),
+    row("mul.wrapping", "int", "T T", "T", "", "", "a product's low bits"),
+    row("add.saturating", "int", "T T", "T", "", "", "a sum, or the width's nearest end"),
+    row("sub.saturating", "int", "T T", "T", "", "", "a difference, or the width's nearest end"),
+    row("and", "int", "T T", "T", "", "", "bits set in both"),
+    row("or", "int", "T T", "T", "", "", "bits set in either"),
+    row("xor", "int", "T T", "T", "", "", "bits set in one"),
+    row("not", "int", "T", "T", "", "", "bits not set"),
+    row("shift.left", "int", "T i64", "T", "", "proof", "by a count: 0 from the width on, and below 0 the other way"),
+    row("shift.right", "int", "T i64", "T", "", "proof", "with 0s: 0 from the width on, and below 0 the other way"),
+    row(
+        "shift.arithmetic",
+        "int",
+        "T i64",
+        "T",
+        "",
+        "proof",
+        "with the sign: only it from the width on, and below 0 the other way"
+    ),
+    row("count.ones", "int", "T", "i64", "", "", "how many bits are set"),
+    row("count.leading", "int", "T", "i64", "", "", "how many 0s are above the highest 1"),
+    row("count.trailing", "int", "T", "i64", "", "", "how many 0s are below the lowest 1"),
+
+    -- Floats round to nearest even and are never contracted or reordered.
+    row("add.float", "float", "T T", "T", "", "", "a sum"),
+    row("sub.float", "float", "T T", "T", "", "", "a difference"),
+    row("mul.float", "float", "T T", "T", "", "", "a product"),
+    row("div.float", "float", "T T", "T", "", "", "a quotient"),
+    row("neg.float", "float", "T", "T", "", "", "the other sign, a NaN's too"),
+    row("fma", "float", "T T T", "T", "", "", "a product and a sum, rounded once"),
+    row("sqrt", "float", "T", "T", "", "", "a square root"),
+    row("floor", "float", "T", "T", "", "", "rounded down"),
+    row("ceil", "float", "T", "T", "", "", "rounded up"),
+    row("trunc", "float", "T", "T", "", "", "rounded toward 0"),
+
+    -- Comparisons and conversions.
+    row("compare", "scalar", "T T", "bool", "", "order", "a comparison, false for a NaN but where it is ne"),
+    row("not.bool", "", "bool", "bool", "", "", "the other one"),
+    row("select", "value", "bool T T", "T", "", "", "the first where the boolean is true; plain values only"),
+    row("extend", "int", "T", "i64", "", "", "the same number, wider"),
+    row("narrow.checked", "int", "i64", "T", "fails", "proof", "the same number, or a failure when it doesn't fit"),
+    row("narrow.wrapping", "int", "i64", "T", "", "", "its low bits"),
+    row("to.float", "float", "i64", "T", "", "", "the nearest float to a signed integer"),
+    row("to.float.unsigned", "float", "u64", "T", "", "", "the nearest float to an unsigned integer"),
+    row("to.int.checked", "int", "f64", "T", "fails", "proof", "the same number, or a failure when no integer is"),
+    row("widen.float", "", "f32", "f64", "", "", "the same number"),
+    row("narrow.float", "", "f64", "f32", "", "", "the nearest"),
+    row("bits.of", "float", "T", "u64", "", "", "a float's bits"),
+    row("bits.to", "float", "u64", "T", "", "", "the float those bits are"),
+
+    -- Optionals and dynamic values.
+    row("some", "value", "own T", "own T?", "", "", "an optional with a value in it"),
+    row("is.some", "value", "ref T?", "bool", "", "", "whether it has one"),
+    row("unwrap", "value", "own T?", "own T", "fails keeps", "proof", "the value, or a failure for nil"),
+    row("unwrap.ref", "value", "ref T?", "ref T", "fails", "proof", "a borrow of the value"),
+    row(
+        "any.of",
+        "value",
+        "own T",
+        "own any",
+        "allocates",
+        "owner",
+        "a dynamic value with its type; owner for one that needs a box"
+    ),
+    row("any.is", "value", "ref any", "bool", "", "type", "whether it holds that type"),
+    row("any.to", "value", "own any", "own T", "fails keeps", "proof", "what it holds, or a failure"),
+    row("any.ref", "value", "ref any", "ref T", "fails", "proof", "a borrow of what it holds"),
+    row("any.truthy", "", "ref any", "bool", "", "", "neither nil nor false"),
+    row("same", "ref", "ref T ref T", "bool", "", "", "whether two references are one object"),
+    row("interface.of", "ref", "own T", "own R", "", "type", "the same object as an interface its type satisfies"),
+
+    -- Structs as values.
+    row("struct.make", "value", "own ...", "own T", "", "signature", "a struct of its fields in order"),
+    row("struct.get", "value", "ref T", "ref S", "", "path", "a borrow of a part"),
+    row("struct.with", "value", "own T own S", "own T", "frees", "path", "the struct with that part replaced"),
+    row("struct.take", "value", "own T", "own ...", "", "signature", "its fields, each with its claim"),
+
+    -- Storage. An object is initialized field by field, and is complete once it is
+    -- sealed. An edge that leaves before then drops what is initialized.
+    row("new", "ref", "", "own T", "allocates fails", "owner", "an object with no field initialized"),
+    row("new.list", "value", "i64", "own list", "allocates fails", "owner", "a list with room for that many T"),
+    row("init", "value", "ref R own S", "", "writes", "path", "puts the first value in a place of an unsealed object"),
+    row("seal", "ref", "ref T", "", "", "", "says every field is initialized"),
+    row("region.open", "", "", "own region", "allocates", "", "storage freed at once"),
+    row("region.close", "", "own region", "", "frees", "", "frees it, after the drops of what it holds"),
+
+    -- Places. A base is an object, a cell, or a place that was lent. An index fails
+    -- where it is outside, unless `proof` names what shows it isn't.
+    row(
+        "load",
+        "value",
+        "ref R i64...",
+        "ref S",
+        "reads fails",
+        "path proof",
+        "a borrow of what the place holds, or a plain value"
+    ),
+    row("store", "value", "ref R i64... own S", "", "writes fails", "path proof", "writes a place that holds no claim"),
+    row(
+        "replace",
+        "value",
+        "ref R i64... own S",
+        "",
+        "reads writes frees fails",
+        "path proof",
+        "writes it, then releases what was there"
+    ),
+    row(
+        "take",
+        "value",
+        "ref R i64...",
+        "own S",
+        "reads writes fails",
+        "path proof",
+        "what it holds, and leaves nil there"
+    ),
+    row(
+        "exchange",
+        "value",
+        "ref R i64... own S",
+        "own S",
+        "reads writes fails",
+        "path proof",
+        "what it held, and leaves the other there"
+    ),
+    row(
+        "place",
+        "value",
+        "ref R i64...",
+        "ref place",
+        "fails",
+        "path proof",
+        "the place itself, to lend to a call that writes it"
+    ),
+    row(
+        "weak.load",
+        "ref",
+        "ref R i64...",
+        "own T?",
+        "reads fails",
+        "path proof",
+        "a claim on the object, or nil after its last release"
+    ),
+    row(
+        "weak.store",
+        "ref",
+        "ref R i64... ref T?",
+        "",
+        "writes fails",
+        "path proof",
+        "links the slot to it without a claim"
+    ),
+    row("length", "ref", "ref T", "i64", "reads", "", "how many elements or bytes"),
+    row(
+        "index.check",
+        "",
+        "i64 i64",
+        "",
+        "fails",
+        "proof",
+        "fails unless 0 <= the first < the second; a `proof` for the operations after it"
+    ),
+    row("mark.history", "ref", "ref T i64...", "", "writes", "path", "notes for a capture that the place is written"),
+
+    -- Claims.
+    row("claim", "ref", "ref T", "own T", "", "", "one more claim on its owner"),
+    row("move", "value", "own T", "own T", "", "", "passes the claim on; its operand can't be read again"),
+    row("release", "value", "own T", "", "frees", "", "ends the claim; the last one drops the object"),
+    row("borrow", "value", "ref T", "ref T", "", "", "a borrow whose end is this value's last use"),
+    row("forget", "value", "own T", "", "", "", "ends a claim that another owner has now, as a region its members'"),
+
+    -- Closures and module state.
+    row(
+        "closure",
+        "",
+        "own ...",
+        "own function",
+        "allocates fails",
+        "function owner signature",
+        "a function with its captures"
+    ),
+    row("capture", "value", "", "ref T", "", "field", "a capture of the running function"),
+    row("cell", "value", "own T", "own cell", "allocates fails", "owner", "a variable that closures share"),
+    row("module.load", "value", "", "ref T", "reads", "field", "a module's variable"),
+    row(
+        "module.replace",
+        "value",
+        "own T",
+        "",
+        "reads writes frees",
+        "field",
+        "writes it, then releases what was there"
+    ),
+
+    -- Calls. What the signature says of failing and suspending holds, and a call of one
+    -- that does neither names no block.
+    row("call", "", "...", "...", "calls", "function signature", "a function by its identity"),
+    row("call.interface", "", "ref R ...", "...", "calls", "member signature", "the method the object's type has"),
+    row("call.value", "", "ref function ...", "...", "calls", "signature", "a function value"),
+    row(
+        "call.dynamic",
+        "",
+        "ref any own pack",
+        "own pack",
+        "calls",
+        "signature",
+        "a dynamic value, checked at its entry"
+    ),
+    row("call.foreign", "", "...", "...", "calls", "function signature", "a C function; it never suspends"),
+    row(
+        "call.library",
+        "",
+        "...",
+        "...",
+        "calls",
+        "function signature",
+        "a runtime function whose exact effects its declaration has"
+    ),
+
+    -- Suspension.
+    row("poll", "", "", "", "suspends fails", "point", "a safe point: budgets, cancellation, captures and breakpoints"),
+    row(
+        "yield",
+        "",
+        "own pack",
+        "own pack",
+        "suspends fails",
+        "point",
+        "gives values to the resumer and takes its answer"
+    ),
+    row(
+        "wait",
+        "value",
+        "own T",
+        "own ...",
+        "suspends fails",
+        "point signature",
+        "waits on a task, a queue or a request"
+    ),
+
+    -- Vectors. A shorter tail has a mask.
+    row("vector.splat", "vector", "S", "T", "", "", "each lane the same"),
+    row("vector.insert", "vector", "T S", "T", "", "lane", "one lane replaced"),
+    row("vector.lane", "vector", "T", "S", "", "lane", "one lane"),
+    row("vector.add", "vector", "T T", "T", "", "", "by lane, wrapping for integers"),
+    row("vector.sub", "vector", "T T", "T", "", "", "by lane"),
+    row("vector.mul", "vector", "T T", "T", "", "", "by lane"),
+    row("vector.div", "vector", "T T", "T", "", "", "by lane, floats only"),
+    row("vector.neg", "vector", "T", "T", "", "", "by lane"),
+    row("vector.and", "vector", "T T", "T", "", "", "bits"),
+    row("vector.or", "vector", "T T", "T", "", "", "bits"),
+    row("vector.xor", "vector", "T T", "T", "", "", "bits"),
+    row("vector.compare", "vector", "T T", "mask", "", "order", "a mask by lane"),
+    row("vector.select", "vector", "mask T T", "T", "", "", "by lane, the first where the mask is set"),
+    row("vector.shuffle", "vector", "T T", "T", "", "lanes", "lanes of both, chosen at compile time"),
+    row("vector.reduce.add", "vector", "T", "S", "", "", "the lanes' sum, from the first on"),
+    row(
+        "vector.load",
+        "vector",
+        "ref R i64 mask",
+        "T",
+        "reads fails",
+        "path proof",
+        "lanes from an array, 0 where the mask is clear"
+    ),
+    row(
+        "vector.store",
+        "vector",
+        "ref R i64 T mask",
+        "",
+        "writes fails",
+        "path proof",
+        "lanes to an array, where the mask is set"
+    ),
+    row("mask.bits", "", "mask", "u64", "", "", "a bit for each lane"),
+    row("mask.first", "", "i64", "mask", "", "", "the first lanes set, for a tail"),
+
+    -- Foreign memory, in unsafe code only.
+    row("raw.load", "scalar", "ptr i64", "T", "reads", "", "a scalar at an address and a byte offset"),
+    row("raw.store", "scalar", "ptr i64 T", "", "writes", "", "writes one"),
+    row("raw.address", "value", "ref R", "ptr", "", "path", "a place's address, good until the owner ends"),
+    row("raw.offset", "", "ptr i64", "ptr", "", "", "an address some bytes on"),
+
+    -- The last of a block.
+    row("jump", "", "", "", "terminator", "", "goes to a block"),
+    row("branch", "", "bool", "", "terminator", "", "goes to the first of two blocks where it is true"),
+    row("switch", "scalar", "T", "", "terminator", "constant", "goes to the block of its value, or to the last"),
+    row("return", "", "...", "", "terminator", "signature", "gives the results"),
+    row("raise", "", "own error", "", "terminator", "", "fails the function"),
+    row("raise.code", "", "", "own error", "allocates", "code", "makes an error the language raises, with its place"),
+    row("unreachable", "", "", "", "terminator", "proof", "is never reached, as the proof shows"),
+
+    -- Lua's tables and operators, for edition 1. The compiler's own sources use them
+    -- until they move. Each may run a metamethod, so none is seen through.
+    row("table.new", "", "i64 i64", "own table", "allocates fails", "owner", "a table with room"),
+    row("table.get", "", "ref any ref any", "own any", "calls", "signature", "t[k]"),
+    row("table.set", "", "ref any own any own any", "", "calls", "signature", "t[k] = v"),
+    row(
+        "dynamic.binary",
+        "",
+        "ref any ref any",
+        "own any",
+        "calls",
+        "code signature",
+        "an arithmetic operator, concat or a comparison"
+    ),
+    row("dynamic.unary", "", "ref any", "own any", "calls", "code signature", "minus, length or not"),
+
+    -- Packs: a run of dynamic values whose number only the running program knows, as a
+    -- variadic function takes and gives. One is a value of its own type.
+    row("pack.make", "", "own any...", "own pack", "allocates", "owner", "a pack of these"),
+    row("pack.count", "", "ref pack", "i64", "", "", "how many values it has"),
+    row("pack.get", "", "ref pack i64", "ref any", "", "", "the value at a place from 0, or nil past its end"),
+    row(
+        "pack.join",
+        "",
+        "own pack own pack",
+        "own pack",
+        "allocates",
+        "owner",
+        "the first's values, then the second's"
+    ),
+    row("pack.rest", "", "own pack i64", "own pack", "allocates frees", "owner", "its values from a place on"),
+
+    -- An error is any value and where it was raised. Raising one doesn't change it.
+    row(
+        "error.of",
+        "",
+        "own any i64",
+        "own error",
+        "allocates",
+        "",
+        "an error with that value; the level sets its place, and 0 gives none"
+    ),
+    row("error.value", "", "own error", "own any", "", "", "the value it was made of"),
+    row(
+        "call.handled",
+        "",
+        "ref any ref any own pack",
+        "own pack",
+        "calls",
+        "signature",
+        "call.dynamic, where an error runs the second value as its handler before anything unwinds"
+    )
+}
+
+local byName: {[string]: integer} = {}
+for number, operation in ipairs(OPERATIONS) do
+    assert(byName[operation.name] == nil, operation.name)
+    byName[operation.name] = number
+end
+
+--- The number of the operation called `name`.
+--- @raises string when there is none
+export function numberOf(name: string): integer
+    local number = byName[name]
+    if number == nil then
+        error("no operation is called " .. name, 0)
+    end
+
+    return number as integer
+end

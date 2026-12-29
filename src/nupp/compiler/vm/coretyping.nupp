@@ -284,6 +284,44 @@ export const WRAPPING: {
 --- result must wrap, the operation runs untyped.
 export const TRAPPING: {[string]: boolean} = {["IDIV.I64"] = true, ["NEG.I64"] = true}
 
+--- The typed instruction operation `op` with operands `args`, whose first `immediates`
+--- are not values, runs as, or nil when it runs as today's: its name, the class of its
+--- result, whether it converts an integer operand to a float, and the classes it
+--- narrows its tagged operands to. `typed` holds the class of each typed value,
+--- `proved` and `expected` the tagged ones it may narrow (`narrowing`), and `wrapping`
+--- the results that wrap.
+export function form(
+    op: string,
+    args: {integer},
+    dst: integer?,
+    immediates: integer,
+    typed: {[integer]: string},
+    proved: {[integer]: string}?,
+    expected: {[integer]: string}?,
+    wrapping: {[integer]: boolean}
+): (string?, string?, boolean?, {[integer]: string}?)
+    local narrowed = narrowing(op, args, proved, expected)
+    local classes: {string?} = {}
+    for index = immediates + 1, #args do
+        classes[index] = typed[args[index]] or narrowed ~= nil and narrowed[args[index]] or nil
+    end
+    local name, result, converts = rule(op, args, classes)
+    if name == nil or result ~= "v" and typed[dst as integer] ~= result then
+        -- A typed destination here is a number by its checked kind, which the operation
+        -- makes tagged and an unbox after it types. An untyped one is made by an
+        -- operation that must wrap (`classes`) and whose typed form would trap.
+        return nil, nil, nil, nil
+    end
+    if dst ~= nil and wrapping[dst as integer] then
+        if TRAPPING[name as string] then
+            return nil, nil, nil, nil
+        end
+        name = WRAPPING[name as string] or name
+    end
+
+    return name, result, converts, narrowed
+end
+
 --- The integer results of `g` that wrap rather than trap: those of `words`, which are
 --- uint64 words or a Lua file's (nupp.compiler.vm.checkedkinds.wrapsOf), and an
 --- `Add` whose sum is compared with one of its own operands is a wrap check, as a
