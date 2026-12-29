@@ -483,7 +483,7 @@ local function deciding(maker: Maker, how: rules.How, name: string, at: integer)
             effects[argument] = effect("reads", b + 1 + argument, 0)
         end
         lose(effects, b + 1, maker.fn.claims.slots)
-        effects[#effects + 1] = effect("owned", a, 0)
+        effects[#effects + 1] = effect(rules.framesText(read(code, at + 4, 4)) and "plain" or "owned", a, 0)
 
         return effects, true
     else

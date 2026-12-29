@@ -1,0 +1,450 @@
+--[[
+The typed calls and returns stitched code makes, in one pass each.
+
+Stitched code has the runtime make its typed calls and returns
+(nuppstitchstep in native/corec/stitchhandlers.c). `call` and `leave` do the common
+one, from code to code, with nothing to see to on the way: each finds the code to go on
+in first, then changes the frames. Whatever else a call or a return can meet they leave
+undone and answer 0 for, and the way through nupp.runtime.core.stitching does it: a
+breakpoint, a function to stitch or to ask tier 2 code of, a budget that runs out, a
+cancel, a replaced or reloaded function, or a full stack.
+
+They write what guestops.prepareTyped, frames.publish and frames.returnTyped write, each
+word once. What those check of the running frame isn't checked again, since it runs the
+code that comes here.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const arena = require("nupp.runtime.core.arena")
+const access = require("nupp.runtime.core.frameaccess")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const context = require("nupp.runtime.core.context")
+const frames = require("nupp.runtime.core.frames")
+const guestops = require("nupp.runtime.core.guestops")
+const guestscope = require("nupp.runtime.core.guestscope")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
+const profiles = require("nupp.runtime.core.profiles")
+const reload = require("nupp.runtime.core.guestreload")
+const tiercode = require("nupp.runtime.core.tiercode")
+
+const WORD_BYTES: uint64 = 8ULL
+
+-- Where a typed call has the function it calls.
+const CALLED: int64 = 8
+
+-- Where a typed function's first instruction has the index of its typed entry.
+const ENTRY: int64 = 4
+
+-- The bit past the parameters that are values and integers in `parameterClass`.
+const FLOATS_SHIFT: uint64 = 16ULL
+
+local function field(services: voidptr, name: int64): uint64
+    return native.load64(services, name)
+end
+
+--- What the catalog `c` holds of function `id`.
+export function infoOf(c: voidptr, id: uint64): voidptr
+    return native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("infos")),
+        native.index(id * native.sizeOf<frames.FunctionInfo>())
+    )
+end
+
+--- Counts an entry of function `id`.
+export function countEntry(ctx: voidptr, id: uint64): nil
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    tiercode.attend(services)
+    local count = profiles.entered(ctx, id)
+    if tiercode.turnsHot(services, count) then
+        local info = infoOf(native.loadPointer(ctx, context.CATALOG), id)
+        local entry = catalog.typedEntry(native.loadPointer(info, native.fieldOffset<frames.FunctionInfo>("code")))
+        tiercode.heat(services, id, entry, 0ULL, count)
+    end
+end
+
+-- Whether a call `frame` makes, or a return to it, has something to see to first: a
+-- breakpoint, a function to ask tier 2 code of, or the end of a call made there for the
+-- stitcher or for tier 2.
+local function disturbed(services: voidptr, frame: voidptr): boolean
+    return field(services, native.fieldOffset<guestscope.Services>("breakpointcount"))
+        | field(services, native.fieldOffset<guestscope.Services>("hot")) ~= 0ULL
+        or field(services, native.fieldOffset<guestscope.Services>("stitchframe")) == native.address(frame)
+end
+
+-- The code function `target` is entered at by a typed call, once found, or 0 when a
+-- call has to see to something first (tiercode.entryAt keeps it).
+local function find(ctx: voidptr, services: voidptr, target: uint64): uint64
+    local held = tiercode.settled(services, target)
+    if held == 0ULL then
+        return 0ULL
+    end
+    -- A function with code is one of the catalog's.
+    local info = infoOf(native.loadPointer(ctx, context.CATALOG), target)
+    local entry = catalog.typedEntry(native.loadPointer(info, native.fieldOffset<frames.FunctionInfo>("code")))
+    if entry == 0ULL then
+        return 0ULL
+    end
+    local code = tiercode.codeFrom(held, entry)
+    native.store64(native.pointer(tiercode.entryAt(services, target)), 0, code)
+
+    return code
+end
+
+-- Copies the arguments that aren't values of the call at `pc` in `caller` to `child`:
+-- `parameters` counts each class.
+local function passWords(caller: voidptr, child: voidptr, pc: voidptr, parameters: uint64): nil
+    if (parameters >> 8ULL) & frames.BYTE ~= 0ULL then
+        frames.copyWords(
+            native.loadPointer(child, native.fieldOffset<frames.Frame>("integers")),
+            frames.slotAt(
+                native.loadPointer(caller, native.fieldOffset<frames.Frame>("integers")),
+                frames.byteAt(pc, frames.FIELD_B),
+                WORD_BYTES
+            ),
+            (parameters >> 8) & frames.BYTE
+        )
+    end
+    if parameters >> FLOATS_SHIFT ~= 0ULL then
+        frames.copyWords(
+            native.loadPointer(child, native.fieldOffset<frames.Frame>("floats")),
+            frames.slotAt(
+                native.loadPointer(caller, native.fieldOffset<frames.Frame>("floats")),
+                frames.byteAt(pc, frames.FIELD_C),
+                WORD_BYTES
+            ),
+            (parameters >> 16) & frames.BYTE
+        )
+        frames.copyWords(
+            native.loadPointer(child, native.fieldOffset<frames.Frame>("vectors")),
+            frames.slotAt(
+                native.loadPointer(caller, native.fieldOffset<frames.Frame>("vectors")),
+                frames.byteAt(pc, frames.FIELD_D),
+                frames.VECTOR_BYTES
+            ),
+            (parameters >> 24ULL) * 2ULL
+        )
+    end
+end
+
+--- Makes the typed call at `pc` in `frame`: the address of its function's code, whose
+--- frame is the active one, or 0 with nothing done for `typedCall` to do it.
+export function call(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local target = native.load64(pc, CALLED)
+    local remaining = native.load64(ctx, context.REMAINING)
+    -- The code this comes from may have been dropped.
+    if disturbed(services, frame)
+        or target >= tiercode.FUNCTIONS
+        or remaining == 0ULL
+        or native.load64(ctx, context.STATUS) | native.load64(ctx, context.CANCELLED) ~= 0ULL
+        or not tiercode.runs(services, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")))
+    then
+        return 0ULL
+    end
+    local code = native.load64(native.pointer(tiercode.entryAt(services, target)), 0)
+    if code == 0ULL or field(services, native.fieldOffset<guestscope.Services>("requests")) ~= 0ULL then
+        code = find(ctx, services, target)
+        if code == 0ULL then
+            return 0ULL
+        end
+    end
+    local c = native.loadPointer(ctx, context.CATALOG)
+    local closure = native.load64(
+        native.loadPointer(frame, native.fieldOffset<frames.Frame>("values")),
+        native.index(frames.byteAt(pc, frames.FIELD_A) * WORD_BYTES)
+    )
+    -- A version of a generic is called with the generic's closure.
+    local called = guestops.heapTarget(closure)
+    if called ~= target + 1ULL and (called == 0ULL or not catalog.versionOf(c, target, called))
+        or reload.body(c, target) ~= target
+    then
+        return 0ULL
+    end
+    local info = infoOf(c, target)
+    local plan = native.offset(
+        native.loadPointer(c, native.fieldOffset<catalog.Catalog>("plans")),
+        native.index(target * native.sizeOf<frames.WindowPlan>())
+    )
+    local state = native.loadPointer(ctx, context.STATE)
+    local depth = native.load64(state, native.fieldOffset<frames.State>("depth"))
+    local mark = native.offset(frame, native.fieldOffset<frames.Frame>("childMark"))
+    if depth >= native.load64(state, native.fieldOffset<frames.State>("limit"))
+        or arena.push(
+            native.loadPointer(state, native.fieldOffset<frames.State>("segment")),
+            native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes")),
+            mark
+        ) == 0ULL
+    then
+        return 0ULL
+    end
+    guestops.checkpoint(ctx, frame, pc)
+    -- The callee's frame, in the order of its fields.
+    local caller = frame
+    local payload = native.load64(mark, native.fieldOffset<arena.Mark>("payload"))
+    local child = native.pointer(payload)
+    local first = native.loadPointer(info, native.fieldOffset<frames.FunctionInfo>("code"))
+    local entry = native.word(native.load32(first, ENTRY))
+    local results = native.load64(info, native.fieldOffset<frames.FunctionInfo>("resultClass")) & frames.RESULT_COUNT
+    native.store64(child, native.fieldOffset<frames.Frame>("previous"), native.address(caller))
+    native.store64(child, native.fieldOffset<frames.Frame>("functionInfo"), native.address(info))
+    native.store64(child, native.fieldOffset<frames.Frame>("windowPlan"), native.address(plan))
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("functionId"),
+        native.load64(info, native.fieldOffset<frames.FunctionInfo>("id"))
+    )
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("bodyOwner"),
+        native.load64(info, native.fieldOffset<frames.FunctionInfo>("bodyOwner"))
+    )
+    native.store64(child, native.fieldOffset<frames.Frame>("code"), native.address(first))
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("instructionCount"),
+        native.load64(info, native.fieldOffset<frames.FunctionInfo>("instructionCount"))
+    )
+    native.store64(child, native.fieldOffset<frames.Frame>("resumePC"), entry)
+    native.store64(child, native.fieldOffset<frames.Frame>("closureRoot"), closure)
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("values"),
+        payload + native.load64(plan, native.fieldOffset<frames.WindowPlan>("values"))
+    )
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("valueCount"),
+        native.load64(info, native.fieldOffset<frames.FunctionInfo>("valueCount"))
+    )
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("integers"),
+        payload + native.load64(plan, native.fieldOffset<frames.WindowPlan>("integers"))
+    )
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("integerCount"),
+        native.load64(info, native.fieldOffset<frames.FunctionInfo>("integerCount"))
+    )
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("floats"),
+        payload + native.load64(plan, native.fieldOffset<frames.WindowPlan>("floats"))
+    )
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("floatCount"),
+        native.load64(info, native.fieldOffset<frames.FunctionInfo>("floatCount"))
+    )
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("vectors"),
+        payload + native.load64(plan, native.fieldOffset<frames.WindowPlan>("vectors"))
+    )
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("vectorCount"),
+        native.load64(info, native.fieldOffset<frames.FunctionInfo>("vectorCount"))
+    )
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("objects"),
+        payload + native.load64(plan, native.fieldOffset<frames.WindowPlan>("objects"))
+    )
+    native.store64(child, native.fieldOffset<frames.Frame>("objectBytes"), 0ULL)
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("spills"),
+        payload + native.load64(plan, native.fieldOffset<frames.WindowPlan>("spills"))
+    )
+    native.store64(child, native.fieldOffset<frames.Frame>("spillBytes"), 0ULL)
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("rootDescriptor"),
+        native.load64(info, native.fieldOffset<frames.FunctionInfo>("rootDescriptor"))
+    )
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("liveValues"),
+        native.load64(info, native.fieldOffset<frames.FunctionInfo>("valueCount"))
+    )
+    native.store64(child, native.fieldOffset<frames.Frame>("resultKind"), frames.TYPED_DESTINATION)
+    native.store64(child, native.fieldOffset<frames.Frame>("resultOwner"), native.address(caller))
+    native.store64(child, native.fieldOffset<frames.Frame>("resultSlot"), frames.byteAt(pc, frames.FIELD_A) + 1ULL)
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("resultCount"),
+        native.chooseWord(results == 0ULL, 1ULL, results)
+    )
+    native.store64(child, native.fieldOffset<frames.Frame>("cleanupCursor"), 0ULL)
+    native.store64(child, native.fieldOffset<frames.Frame>("frameMark"), native.address(mark))
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("dataMark"),
+        frames.callMark(state, frames.destinationAt(pc))
+    )
+    native.store64(child, native.fieldOffset<frames.Frame>("spillMark"), 0ULL)
+    native.store64(
+        child,
+        native.fieldOffset<frames.Frame>("reservationBytes"),
+        native.load64(plan, native.fieldOffset<frames.WindowPlan>("bytes"))
+    )
+    native.store64(child, native.fieldOffset<frames.Frame>("child"), 0ULL)
+    native.store64(child, native.fieldOffset<frames.Frame>("phase"), frames.ACTIVE)
+    local childMark = native.offset(child, native.fieldOffset<frames.Frame>("childMark"))
+    native.store64(childMark, native.fieldOffset<arena.Mark>("owner"), 0ULL)
+    native.store64(childMark, native.fieldOffset<arena.Mark>("serial"), 0ULL)
+    native.store64(childMark, native.fieldOffset<arena.Mark>("previous"), 0ULL)
+    native.store64(childMark, native.fieldOffset<arena.Mark>("before"), 0ULL)
+    native.store64(childMark, native.fieldOffset<arena.Mark>("finish"), 0ULL)
+    native.store64(childMark, native.fieldOffset<arena.Mark>("payload"), 0ULL)
+    native.store64(childMark, native.fieldOffset<arena.Mark>("bytes"), 0ULL)
+
+    -- Its windows: the arguments, whose classes `parameters` counts, and nil in every
+    -- other value slot.
+    local parameters = native.load64(info, native.fieldOffset<frames.FunctionInfo>("parameterClass"))
+    local slots = native.loadPointer(child, native.fieldOffset<frames.Frame>("values"))
+    local count = native.load64(info, native.fieldOffset<frames.FunctionInfo>("valueCount"))
+    local passed = parameters & frames.BYTE
+    native.store64(slots, 0, values.NIL)
+    if passed ~= 0ULL then
+        frames.copyWords(
+            native.offset(slots, 8),
+            frames.slotAt(
+                native.loadPointer(caller, native.fieldOffset<frames.Frame>("values")),
+                frames.byteAt(pc, frames.FIELD_A) + 1ULL,
+                WORD_BYTES
+            ),
+            passed
+        )
+    end
+    local at = passed + 1ULL
+    while at < count do
+        native.store64(slots, native.index(at * WORD_BYTES), values.NIL)
+        at = at + 1ULL
+    end
+    if parameters > frames.BYTE then
+        passWords(caller, child, pc, parameters)
+    end
+    native.store64(caller, native.fieldOffset<frames.Frame>("child"), payload)
+    native.store64(caller, native.fieldOffset<frames.Frame>("resumePC"), guestops.resume(ctx, caller, pc))
+    native.store64(caller, native.fieldOffset<frames.Frame>("phase"), frames.WAITING)
+    native.store64(state, native.fieldOffset<frames.State>("depth"), depth + 1ULL)
+    native.store64(state, native.fieldOffset<frames.State>("active"), payload)
+    if remaining ~= context.UNLIMITED then
+        native.store64(ctx, context.REMAINING, remaining - 1ULL)
+    end
+    access.refresh(state, child, ctx)
+    if field(services, native.fieldOffset<guestscope.Services>("requests"))
+        | field(services, native.fieldOffset<guestscope.Services>("recording")) ~= 0ULL
+    then
+        countEntry(ctx, target)
+    end
+
+    return code
+end
+
+-- Copies several results, or a vector, of `frame`, whose typed return is at `pc`, to
+-- where the typed call `caller` waits at wants them. `results` has their classes. Only
+-- `RET.N` names more than one slot.
+local function answer(caller: voidptr, frame: voidptr, pc: voidptr, results: uint64): nil
+    local at = frames.waitingAt(caller)
+    local several = native.word(native.load8(pc, 0)) == opcodes.TYPED_RET_N
+    local classes = results >> frames.RESULT_FIRST
+    local left = results & frames.RESULT_COUNT
+    -- How many of each class there were, a byte each.
+    local seen: uint64 = 0ULL
+    while left ~= 0ULL do
+        local class = classes & frames.RESULT_CLASS
+        local nth = (seen >> (class * 8ULL)) & frames.BYTE
+        local place = class + 1ULL
+        local source = nth + frames.byteAt(pc, native.chooseWord(several, place, frames.FIELD_A))
+        local target = nth + frames.byteAt(at, place) + native.chooseWord(class == 0ULL, 1ULL, 0ULL)
+        local window = native.fieldOffset<frames.Frame>("values")
+        local words: uint64 = 1ULL
+        if class == frames.INTEGER_RESULT then
+            window = native.fieldOffset<frames.Frame>("integers")
+        elseif class == frames.FLOAT_RESULT then
+            window = native.fieldOffset<frames.Frame>("floats")
+        elseif class == frames.VECTOR_RESULT then
+            window = native.fieldOffset<frames.Frame>("vectors")
+            words = 2ULL
+        end
+        frames.copyWords(
+            frames.slotAt(native.loadPointer(caller, window), target, words * WORD_BYTES),
+            frames.slotAt(native.loadPointer(frame, window), source, words * WORD_BYTES),
+            words
+        )
+        seen = seen + (1ULL << (class * 8ULL))
+        classes = classes >> frames.RESULT_BITS
+        left = left - 1ULL
+    end
+end
+
+-- Copies the results `answer` copies when there is one that is no vector.
+local function answerOne(caller: voidptr, frame: voidptr, pc: voidptr, results: uint64): nil
+    local class = results >> frames.RESULT_FIRST
+    -- The windows of values, integers and floats are as far from each other.
+    local first = native.fieldOffset<frames.Frame>("values")
+    local window = first + native.index(class) * (native.fieldOffset<frames.Frame>("integers") - first)
+    -- A typed call's value results follow its closure.
+    local target = frames.byteAt(
+        frames.waitingAt(caller),
+        class + frames.FIELD_A
+    ) + native.chooseWord(class == 0ULL, 1ULL, 0ULL)
+    local source = frames.byteAt(pc, frames.FIELD_A)
+    native.store64(
+        native.loadPointer(caller, window),
+        native.index(target * WORD_BYTES),
+        native.load64(native.loadPointer(frame, window), native.index(source * WORD_BYTES))
+    )
+end
+
+--- Makes the typed return at `pc` in `frame`, which a typed call made: the address of
+--- the code in which its caller, now the active frame, goes on, or 0 with nothing kept
+--- for the interpreter's handler to do it.
+export function leave(ctx: voidptr, frame: voidptr, pc: voidptr): uint64
+    local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    local caller = native.loadPointer(frame, native.fieldOffset<frames.Frame>("previous"))
+    if native.address(caller) == 0ULL or disturbed(services, caller) then
+        return 0ULL
+    end
+    local held = tiercode.settled(services, native.load64(caller, native.fieldOffset<frames.Frame>("functionId")))
+    -- Tier 2 code is entered at a loop's header, not at the jump back to it.
+    if held == 0ULL or tiercode.isTierTwo(held) then
+        return 0ULL
+    end
+    local code = tiercode.entryIn(held, native.load64(caller, native.fieldOffset<frames.Frame>("resumePC")))
+    if code == 0ULL then
+        return 0ULL
+    end
+    local info = native.loadPointer(frame, native.fieldOffset<frames.Frame>("functionInfo"))
+    local results = native.load64(info, native.fieldOffset<frames.FunctionInfo>("resultClass"))
+    local state = native.loadPointer(ctx, context.STATE)
+    local segment = native.loadPointer(state, native.fieldOffset<frames.State>("segment"))
+    if results & frames.RESULT_COUNT == 1ULL and results >> frames.RESULT_FIRST < frames.VECTOR_RESULT then
+        answerOne(caller, frame, pc, results)
+    elseif results ~= 0ULL then
+        answer(caller, frame, pc, results)
+    end
+    if arena.pop(segment, native.offset(caller, native.fieldOffset<frames.Frame>("childMark"))) == 0ULL then
+        return 0ULL
+    end
+    if native.load64(segment, native.fieldOffset<arena.Segment>("top")) == 0ULL then
+        frames.settle(state, segment)
+    end
+    local _ = frames.restoreData(state, native.load64(frame, native.fieldOffset<frames.Frame>("dataMark")))
+    native.store64(caller, native.fieldOffset<frames.Frame>("child"), 0ULL)
+    native.store64(caller, native.fieldOffset<frames.Frame>("phase"), frames.ACTIVE)
+    native.store64(state, native.fieldOffset<frames.State>("lastResultCount"), results & frames.RESULT_COUNT)
+    native.store64(
+        state,
+        native.fieldOffset<frames.State>("depth"),
+        native.load64(state, native.fieldOffset<frames.State>("depth")) - 1ULL
+    )
+    native.store64(state, native.fieldOffset<frames.State>("active"), native.address(caller))
+    access.refresh(state, caller, ctx)
+
+    return code
+end

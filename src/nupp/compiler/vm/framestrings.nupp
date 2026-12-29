@@ -1,0 +1,127 @@
+--[[
+Which strings a graph joins go in frame storage (nupp.runtime.core.framedtext).
+
+A string in frame storage is read as any other is, by its bytes, but nothing may keep
+it past its frame. So every use of the value that holds it, or of a block parameter
+every edge brings that value, has to be one that keeps it nowhere: joining it to
+another, comparing it, looking it up in a table, or its length. A call, a return, a
+capture, a store of it anywhere or a test of whether it is nil keeps it on the
+collected heap. The runtime checks the same of a loaded chunk
+(nupp.runtime.core.objectadmission).
+
+One made in a loop goes in a region the loop closes each pass
+(nupp.compiler.vm.loopregions). A function that lands errors has none: what a join that
+failed left in its slot isn't known.
+]]
+
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+
+--- A joined string a graph makes for itself: the block and operation that make it, and
+--- the values that hold it.
+export record Site
+    block: integer
+    at: integer
+    held: {[integer]: boolean}
+end
+
+--- The library call that joins two strings on the heap, and those that do in the frame
+--- and in the region open around it.
+export const JOIN: integer = corelibrary.id("STRING_JOIN")
+
+const FRAME: integer = corelibrary.id("STRING_JOIN_FRAME")
+const REGION: integer = corelibrary.id("STRING_JOIN_REGION")
+
+--- The library call that makes a string in the frame or, with `region`, in the region
+--- open around it.
+export function joining(region: boolean): integer
+    return region and REGION or FRAME
+end
+
+-- The operations that compare two values.
+const COMPARES: {[string]: boolean} = {Eq = true, Lt = true, Le = true}
+
+-- Whether operand `index` of operation `op` with operands `args` is read and kept
+-- nowhere when it is a string. `nils` holds the values that are always nil.
+local function reads(op: string, args: {integer}, index: integer, nils: {[integer]: boolean}): boolean
+    if op == "LibCall" then
+        return corelibrary.split(args[1]) == JOIN
+    elseif COMPARES[op] then
+        return not nils[args[1]] and not nils[args[2]]
+    end
+
+    return op == "GetIdx" and index == 2 or op == "Len"
+end
+
+-- Whether terminator `term` reads one of `held` outside its edges.
+local function ends(term: any, held: {[integer]: boolean}): boolean
+    if held[term.value or 0] or held[term.callee or 0] or held[term.spread or 0] then
+        return true
+    end
+    for _, list in ipairs({term.values or {}, term.args or {}}) do
+        for _, value in ipairs(list) do
+            if held[value] then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+--- The strings graph `g` joins that may go in frame storage, in order. `immediates`,
+--- `lands` and `aliases` are frametables.find's, and `arrays` says whether the
+--- operation at a block and index reads an array the frame keeps in slots, which takes
+--- no string.
+export function find(
+    g: any,
+    immediates: {[string]: integer},
+    lands: boolean,
+    aliases: function(any, integer): {[integer]: boolean}?,
+    arrays: function(integer, integer): boolean
+): {Site}
+    local out: {Site} = {}
+    if lands then
+        return out
+    end
+    local nils: {[integer]: boolean} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "Nil" then
+                nils[block.dst[at]] = true
+            end
+        end
+    end
+
+    -- Whether every use of `held` reads the string.
+    local function stays(held: {[integer]: boolean}): boolean
+        for _, block in ipairs(g.blocks) do
+            for at, op in ipairs(block.op) do
+                local args = block.args[at]
+                for index = (immediates[op] or 0) + 1, #args do
+                    if held[args[index]] and (not reads(op, args, index, nils) or arrays(block.id, at)) then
+                        return false
+                    end
+                end
+            end
+            if ends(block.term, held) then
+                return false
+            end
+        end
+
+        return true
+    end
+
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local made: integer? = block.dst[at]
+            if op == "LibCall" and made ~= nil and made ~= 0 and corelibrary.split(block.args[at][1]) == JOIN then
+                local held = aliases(g, made as integer)
+                if held ~= nil and stays(held) then
+                    out[#out + 1] = Site(block = block.id, at = at, held = held)
+                end
+            end
+        end
+    end
+
+    return out
+end

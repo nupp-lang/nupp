@@ -1,0 +1,78 @@
+--[[
+Tier 2 for the compiler's own process, where NUPP_CORE_TIER=2 asks for it.
+
+`nupp.tools.vm.coreroot` starts it, and whatever ends the process ends it here first and
+says what it did: `coreroot`, and the test runner, which exits by itself
+(nupp.tools.cli.testrunner).
+]]
+
+const reports = require("nupp.tools.test.tiertwo")
+const {type Report} = require("nupp.tools.test.tiertwo")
+
+local asked = false
+local finished: Report? = nil
+
+-- Which start of the service was this one, or 0 when it didn't start.
+local own: integer = 0
+
+--- Starts tier 2 if this process is to have it. NUPP_CORE_TIER_HOT says how often a
+--- function runs before it is asked for, 256 for a test of short programs.
+export function start(): nil
+    asked = os.getenv("NUPP_CORE_TIER") == "2"
+    if asked then
+        const service = require("nupp.core.optimize.service")
+        const hot = math.tointeger(tonumber(os.getenv("NUPP_CORE_TIER_HOT") or "")) or service.HOT
+        own = service.start(false, hot) and service.starts() or 0
+    end
+end
+
+-- Stops the service, notes in `report` what it did and writes that to standard error.
+-- With `ending` it waits for nothing still to be made.
+local function stop(report: Report, ending: boolean): nil
+    local counts = require("nupp.core.optimize.service").stop(ending)
+    local checks, all = require("nupp.core.optimize.phases").checking(counts.phases)
+    report.made, report.dropped, report.refused = counts.made, counts.dropped, counts.refused
+    report.compiled = counts.made > 0 and 1 or 0
+    io.stderr:write(
+        (
+            "tier 2: %d made, %d refused, %d dropped, %.2f s, %.0f%% of it checking, %.2f s reading\n"
+        ):format(
+            counts.made,
+            #counts.refused,
+            counts.dropped,
+            counts.seconds,
+            all > 0.0 and 100.0 * checks / all or 0.0,
+            counts.reading
+        )
+    )
+    for _, at in ipairs(os.getenv("NUPP_CORE_TIER_LIST") == "1" and counts.asked or {}) do
+        io.stderr:write("tier 2 asked at ", at, "\n")
+    end
+end
+
+--- Ends tier 2, and answers what it did in this process and writes it to standard
+--- error, or nil where it wasn't asked for. With `ending` the process is over, and it
+--- waits for nothing still to be made. Asked again, it only answers.
+export function finish(ending: boolean): Report?
+    if not asked or finished ~= nil then
+        return finished
+    end
+    local report = reports.new()
+    report.processes = 1
+    if own == 0 then
+        report.problems[1] = "tier 2 did not start: it needs NUPP_CORE_JIT=1 and a compiler that carries its builders"
+    elseif require("nupp.core.optimize.service").starts() ~= own then
+        report.problems[1] = "a suite started tier 2 for itself, so what this process made is not known"
+    else
+        stop(report, ending)
+    end
+    for _, problem in ipairs(report.refused) do
+        io.stderr:write("tier 2: ", problem, "\n")
+    end
+    for _, problem in ipairs(report.problems) do
+        io.stderr:write(problem, "\n")
+    end
+    finished = report
+
+    return report
+end

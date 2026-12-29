@@ -9,6 +9,27 @@ const fs = require("nupp.compiler.fs")
 const numbers = require("nupp.compiler.queries.kindnumbers")
 const {type Sources} = require("nupp.build.declarations.queries")
 
+-- A kind that lowers runs again when what its module shares moves, and not when another
+-- function does.
+local function lowersOnce(kind: integer)
+    local ran: integer = 0
+    const e = engine.new(dispatch.KINDS, function(key: string): any
+        ran = ran + 1
+
+        return "code of " .. key
+    end)
+    for _, name in ipairs({"", "f", "g"}) do
+        engine.setInput(e, numbers.PREPARED, "a\0" .. name, "1")
+    end
+    assert(engine.get(e, kind, "a\0f") == "code of a\0f")
+    engine.setInput(e, numbers.PREPARED, "a\0g", "2")
+    engine.get(e, kind, "a\0f")
+    assert(ran == 1, "another function's edit lowered it again")
+    engine.setInput(e, numbers.PREPARED, "a\0", "2")
+    engine.get(e, kind, "a\0f")
+    assert(ran == 2, "what the module shares moved and it was not lowered again")
+end
+
 -- Each kind asked for once in an engine over the compiler's own kinds. A new
 -- kind adds its case here.
 const CASES: {[string]: function()} = {
@@ -34,6 +55,23 @@ const CASES: {[string]: function()} = {
         end
         assert(engine.get(e, numbers.MODULE, "a") == "i-a")
         assert(engine.get(e, numbers.MODULE, "b") == "i-b")
+    end,
+    prepared = function()
+        const e = engine.new(dispatch.KINDS, nil)
+        engine.setInput(e, numbers.PREPARED, "a\0f", "d-f")
+        assert(engine.get(e, numbers.PREPARED, "a\0f") == "d-f")
+    end,
+    lowering = function()
+        lowersOnce(numbers.LOWERING)
+    end,
+    instantiation = function()
+        lowersOnce(numbers.INSTANTIATION)
+    end,
+    comptime = function()
+        const e = engine.new(dispatch.KINDS, function(text: string): (string?, string?)
+            return "code of " .. text, nil
+        end)
+        assert(engine.get(e, numbers.COMPTIME, "return 1").bytes == "code of return 1")
     end
 }
 

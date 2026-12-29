@@ -522,6 +522,16 @@ expressionOf = function(names: Names, of: Kind, depth: integer): Expression
         return expression("pick", of, {asked.given, one, other})
     end
     if of == "f" then
+        if draw(6) == 1 then
+            local bound = small(draw(9) - 1)
+
+            return expression(
+                "extreme",
+                "f",
+                {bound, expressionOf(names, "f", depth + 1)},
+                draw(2) == 1 and "max" or "min"
+            )
+        end
         local ops = {"+", "-", "*"}
 
         return expression(

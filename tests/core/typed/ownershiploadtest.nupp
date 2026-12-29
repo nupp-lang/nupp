@@ -8,6 +8,7 @@ local loader: any = require
 local test = require("assert")
 const conformance = require("tests.helpers.conformance")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
+local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
 local coretarget: any = loader("nupp.compiler.vm.coretarget")
 local ownership: any = loader("nupp.core.bytecode.ownership")
 local plans: any = loader("nupp.core.bytecode.ownershipplan")
@@ -126,6 +127,19 @@ function M.aFailureDropsWhatItHolds(): nil
     refused("a cleanup left out", body, {})
     refused("one too many", body, {{pc = 2, slots = {2, 3}}, {pc = 4, slots = {}}})
     refused("one it gives up", body, {held, {pc = 3, slots = {2, 3}}, {pc = 4, slots = {}}})
+end
+
+-- A string in frame storage has no claim to give up. One on the heap does.
+function M.aFramedStringIsDroppedByNothing(): nil
+    needsTypedRuntime()
+
+    local function body(call: string): {{any}}
+        return {{"Move", 5, 1}, {"Move", 6, 1}, {"LibCall", 3, corelibrary.id(call), 4, 2}, {"NOT.V", 4, 1}, {"Ret", 4}}
+    end
+
+    accepted("in the frame", body("STRING_JOIN_FRAME"), {})
+    accepted("in a region", body("STRING_JOIN_REGION"), {})
+    refused("on the heap", body("STRING_JOIN"), {})
 end
 
 -- Every bit of a function's claims changed is refused, or says the same of its code.

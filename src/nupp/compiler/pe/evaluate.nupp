@@ -4777,13 +4777,17 @@ local function nameVariables(ev: any, owner: any): nil
         end
     end
     local whole = debugsource.extent(owner.node)
-    for index, item in ipairs(owner.captures) do
+    for _, item in ipairs(owner.captures) do
+        if item.own then
+            -- Its place holds nothing: the function reads itself from its frame.
+            continue
+        end
         local definition = item.definition
         local n = ev.varOf[definition]
         local t = n ~= nil and ev.m.vars[n].type or definition.type
         local binding = ev.p.byDefinition[definition]
         noted.captures[
-            index
+            #noted.captures + 1
         ] = {
             name = tostring(definition.name),
             type = t ~= nil and types.tostring(t) or "any",

@@ -1,0 +1,28 @@
+--[[
+The compiled chunk of a comptime body. Its key is the body's rendered text, which
+is all that compiling it reads. Running it belongs to the check that asked.
+]]
+
+const {type Engine} = require("nupp.compiler.queries.engine")
+
+--- What compiling a body answered: its bytes, or why it has none.
+export type Chunk = {
+    bytes: string?,
+    problem: string?
+}
+
+--- A chunk lasts as long as the process that compiled it.
+export const UNWRITTEN: string = "it is compiled again in each process"
+
+--- The key of the body rendered as `text`.
+export function contentKey(text: string): string
+    return text
+end
+
+--- Compiles it. The engine's context is the chunk compiler.
+export function compute(e: Engine, key: string): any
+    const bytes, problem = (e.context as function(string): (string?, string?))(key)
+    const chunk: Chunk = {bytes = bytes, problem = problem}
+
+    return chunk
+end

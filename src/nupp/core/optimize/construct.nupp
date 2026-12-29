@@ -18,6 +18,7 @@ A typed call of a function that `callee` knows is built into the graph
 scope of their own, one for each call.
 ]]
 
+const expansions = require("nupp.core.optimize.expansions")
 const inline = require("nupp.core.optimize.inline")
 const staged = require("nupp.core.optimize.builder")
 const flat = require("nupp.compiler.vm.graphflat")
@@ -37,6 +38,10 @@ export const FACT_SETS = 4
 -- and runs finalizers (nupp.runtime.core.gueststep): every typed loop ends in one. A
 -- forward one only jumps.
 const LOOP_JUMP = "Jmp"
+
+-- The jumps that test a value slot, which go back where a loop ends in its test, and
+-- whether each jumps for a value that is neither false nor nil.
+const TESTED_JUMPS: {[string]: boolean} = {JmpIf = true, JmpIfNot = false}
 
 -- The fields that say whether a finalizer runs, and how many are pending and taken.
 const HEAP_FIELD = "nupp.runtime.core.guestscope.Services.heap"
@@ -62,6 +67,7 @@ const TAG_OBJECT = 0x7ffd000000000000
 const TAG_INTEGER = 0x7fff000000000000
 const PAYLOAD = 0xffffffffffff
 const NIL = 0x7ff9000000000000
+const FALSE = 0x7ffa000000000000
 const QNAN = 0x7ff8000000000000
 
 -- The stores of a number into a list, by the kind of its elements
@@ -378,6 +384,7 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         (bodies[0] as Body).targets = options.targets
     end
     inline.install(b)
+    expansions.install(b)
     local entry = staged.newBlock(b)
     b.frames[entry] = {}
     staged.begin(b, entry)
@@ -651,6 +658,27 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         goTo(target)
     end
 
+    -- Builds the jump at byte `pc` of the current scope to byte `target`, which it
+    -- makes where value slot `slot` holds what counts as `truth`.
+    local function jumpWhere(pc: integer, target: integer, slot: integer, truth: boolean): nil
+        local onward = pc + staged.INSTRUCTION_BYTES
+        local facts, misses: {integer} = b.facts, {}
+        local value = staged.readValue(b, slot)
+        misses[1] = staged.branch(b, staged.binaryKnown(b, "~=", value, NIL, false))
+        misses[2] = staged.branch(b, staged.binaryKnown(b, "~=", value, FALSE, false))
+        if truth then
+            jump(pc, target)
+        else
+            goTo(onward)
+        end
+        otherwise(misses, facts)
+        if truth then
+            goTo(onward)
+        else
+            jump(pc, target)
+        end
+    end
+
     local at: integer = 1
     while at <= #work do
         local point = work[at]
@@ -676,7 +704,7 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
         if #called > 0 then
             b.assumed = nothing
         end
-        local builder = builders[instruction[1] as string]
+        local builder, truth = builders[instruction[1] as string], TESTED_JUMPS[instruction[1] as string]
         if slots ~= nil then
             comeBack(function(): nil
                 inline.leave(b, slots)
@@ -689,6 +717,13 @@ export function build(instructions: {Instruction}, builders: Builders, options: 
             goTo(pc + staged.INSTRUCTION_BYTES)
         elseif instruction[1] == LOOP_JUMP then
             jump(pc, pc + ((instruction[2] as integer) + 1) * staged.INSTRUCTION_BYTES)
+        elseif truth ~= nil then
+            jumpWhere(
+                pc,
+                pc + ((instruction[3] as integer) + 1) * staged.INSTRUCTION_BYTES,
+                instruction[2] as integer,
+                truth
+            )
         elseif instruction[1] == LENGTH_OF then
             measure(point.index, instruction)
             interpret(point.index)

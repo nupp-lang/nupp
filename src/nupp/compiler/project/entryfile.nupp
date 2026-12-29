@@ -1,0 +1,214 @@
+--[[
+A cache file whose entries are read one at a time.
+
+An index says where each entry is, so opening the file reads the index and a
+request reads its own entry from the mapping. A file starts with `HEAD` bytes
+that say where the index is and seal it. The entries follow, one after another,
+and the index is last:
+
+```text
+NUPPIDX1 <16 hex: index offset> <16 hex: index length> <32: index seal>
+<entry> <entry> ...
+<index>
+```
+
+The index holds a slot for each compiler stamp that wrote the file, newest first.
+An entry has a seal of its own, checked when it is read, so a damaged one is a miss
+and the rest still answer. A file that does not read as this is empty.
+]]
+
+const mappedfile = require("nupp.compiler.project.mappedfile")
+
+const MAGIC = "NUPPIDX1"
+const SEAL = 32
+const HEAD = 8 + 16 + 16 + SEAL
+const ENTRY_SEAL = 16
+
+--- Turns plain data into text and back.
+export type Codec = {
+    encode: function(any): string,
+    decode: function(string): any
+}
+
+--- Hashes a text, or nil on a host that seals nothing.
+export type Digest = function(string): string
+
+-- One stamp's entries: entry `n` is `keys[n]`, `lengths[n]` bytes from `starts[n]`.
+local type Slot = {
+    stamp: string,
+    head: any,
+    keys: {string},
+    starts: {integer},
+    lengths: {integer},
+    seals: {string}
+}
+
+local type File = mappedfile.MappedFile
+
+--- An entry's text and seal, as they are in a file or go into one.
+export type Piece = {
+    text: string,
+    seal: string
+}
+
+--- What a file holds for one stamp.
+export type Entries = {
+    head: any,
+
+    --- The names of the entries, in the order they were written.
+    keys: {string},
+
+    --- An entry as it is written, seal unchecked, for a save that copies it.
+    raw: function(key: string): Piece?,
+
+    --- The text of an entry, or nil when it is missing or damaged.
+    read: function(key: string): string?
+}
+
+-- The seal of an index, as long as `HEAD` leaves room for whatever the digest's length.
+local function indexSeal(text: string, digest: Digest?): string
+    return ((digest and digest(text) or "") .. ("0"):rep(SEAL)):sub(1, SEAL)
+end
+
+local function indexOf(file: File, codec: Codec, digest: Digest?): {Slot}
+    local head = file:read(0, HEAD)
+    if head == nil or head:sub(1, #MAGIC) ~= MAGIC then
+        return {}
+    end
+    local offset = math.tointeger(tonumber(head:sub(9, 24), 16))
+    local length = math.tointeger(tonumber(head:sub(25, 40), 16))
+    if offset == nil or length == nil then
+        return {}
+    end
+    local text = file:read(offset, length)
+    if text == nil or digest ~= nil and indexSeal(text, digest) ~= head:sub(41) then
+        return {}
+    end
+    local ok, slots = pcall(codec.decode, text)
+    if not ok or type(slots) ~= "table" then
+        return {}
+    end
+    local found: {Slot} = {}
+    for _, slot in ipairs(slots as {any}) do
+        if type(slot) == "table"
+            and type(slot.stamp) == "string"
+            and type(slot.keys) == "table"
+            and type(slot.starts) == "table"
+            and type(slot.lengths) == "table"
+            and type(slot.seals) == "table"
+        then
+            found[#found + 1] = slot as Slot
+        end
+    end
+
+    return found
+end
+
+local function pieceAt(file: File, slot: Slot, at: integer): Piece?
+    local start, length, seal = slot.starts[at], slot.lengths[at], slot.seals[at]
+    if math.type(start) ~= "integer" or math.type(length) ~= "integer" or type(seal) ~= "string" then
+        return nil
+    end
+    local text = file:read(start as integer, length as integer)
+
+    return text and {text = text, seal = seal as string} or nil
+end
+
+--- What the file at `path` holds under `stamp`, or nil.
+export function open(path: string, stamp: string, codec: Codec, digest: Digest?): Entries?
+    local opened = mappedfile.open(path)
+    if opened == nil then
+        return nil
+    end
+    local file: File = opened
+    for _, slot in ipairs(indexOf(file, codec, digest)) do
+        if slot.stamp == stamp then
+            local places: {[string]: integer} = {}
+            for at, key in ipairs(slot.keys) do
+                places[key] = at as integer
+            end
+
+            local function raw(key: string): Piece?
+                local at = places[key]
+
+                return at and pieceAt(file, slot, at) or nil
+            end
+
+            return {
+                head = slot.head,
+                keys = slot.keys,
+                raw = raw,
+                read = function(key: string): string?
+                    local piece = raw(key)
+                    if piece == nil or digest ~= nil and digest(piece.text):sub(1, ENTRY_SEAL) ~= piece.seal then
+                        return nil
+                    end
+
+                    return piece.text
+                end
+            }
+        end
+    end
+
+    return nil
+end
+
+--- Seals a new entry's text.
+export function piece(text: string, digest: Digest?): Piece
+    return {text = text, seal = digest and digest(text):sub(1, ENTRY_SEAL) or ""}
+end
+
+--- The text of a file with these entries under `stamp`, and those the file at `path`
+--- has for the newest others, `slots` stamps in all.
+export function compose(
+    path: string,
+    stamp: string,
+    head: any,
+    keys: {string},
+    pieces: {[string]: Piece},
+    slots: integer,
+    codec: Codec,
+    digest: Digest?
+): string
+    local parts: {string} = {""}
+    local offset: integer = HEAD
+    local index: {Slot} = {}
+
+    local function add(slotStamp: string, slotHead: any, names: {string}, pieceOf: function(at: integer): Piece?): nil
+        local slot: Slot = {stamp = slotStamp, head = slotHead, keys = {}, starts = {}, lengths = {}, seals = {}}
+        for at, name in ipairs(names) do
+            local found = pieceOf(at as integer)
+            if found ~= nil then
+                local place = #slot.keys + 1
+                slot.keys[place] = name
+                slot.starts[place] = offset
+                slot.lengths[place] = #found.text
+                slot.seals[place] = found.seal
+                parts[#parts + 1] = found.text
+                offset = offset + #found.text
+            end
+        end
+        index[#index + 1] = slot
+    end
+
+    add(stamp, head, keys, function(at: integer): Piece?
+        return pieces[keys[at] as string]
+    end)
+    local opened = slots > 1 and mappedfile.open(path) or nil
+    if opened ~= nil then
+        local file: File = opened
+        for _, slot in ipairs(indexOf(file, codec, digest)) do
+            if #index < slots and slot.stamp ~= stamp then
+                add(slot.stamp, slot.head, slot.keys, function(at: integer): Piece?
+                    return pieceAt(file, slot, at)
+                end)
+            end
+        end
+        file:close()
+    end
+    local text = codec.encode(index)
+    parts[1] = MAGIC .. ("%016x%016x"):format(offset, #text) .. indexSeal(text, digest)
+    parts[#parts + 1] = text
+
+    return table.concat(parts)
+end

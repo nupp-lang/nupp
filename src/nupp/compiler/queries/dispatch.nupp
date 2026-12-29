@@ -9,18 +9,27 @@ files in `src/nupp/compiler/queries/kinds/`. Edit those and run
 const engine = require("nupp.compiler.queries.engine")
 const {type Dispatch, type Engine} = require("nupp.compiler.queries.engine")
 const moduleKind = require("nupp.compiler.queries.kinds.module")
+const loweringKind = require("nupp.compiler.queries.kinds.lowering")
+const instantiationKind = require("nupp.compiler.queries.kinds.instantiation")
+const comptimeKind = require("nupp.compiler.queries.kinds.comptime")
 
-const NAMES: {string} = {"source", "checkcache", "module"}
+const NAMES: {string} = {"source", "checkcache", "module", "prepared", "lowering", "instantiation", "comptime"}
 
-const DERIVED: {boolean} = {false, false, true}
+const DERIVED: {boolean} = {false, false, true, false, true, true, true}
 
-const RECURSIVE: {boolean} = {false, false, true}
+const RECURSIVE: {boolean} = {false, false, true, false, false, false, false}
 
-const WRITTEN: {boolean} = {false, false, false}
+const WRITTEN: {boolean} = {false, false, false, false, false, false, false}
 
 local function compute(number: integer, e: Engine, key: string): any
     if number == 3 then
         return moduleKind.compute(e, key)
+    elseif number == 5 then
+        return loweringKind.compute(e, key)
+    elseif number == 6 then
+        return instantiationKind.compute(e, key)
+    elseif number == 7 then
+        return comptimeKind.compute(e, key)
     end
 
     error("query kind " .. number .. " is an input", 0)

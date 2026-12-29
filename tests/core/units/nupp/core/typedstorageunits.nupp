@@ -17,6 +17,9 @@ const childwalk = require("nupp.runtime.vm.childwalk")
 const collector = require("nupp.runtime.vm.collector")
 const tables = require("nupp.runtime.core.coretables")
 const framedbacking = require("nupp.runtime.core.framedbacking")
+const context = require("nupp.runtime.core.context")
+const strings = require("nupp.runtime.core.corestrings")
+const framedtext = require("nupp.runtime.core.framedtext")
 const framedsnapshot = require("nupp.runtime.core.framedsnapshot")
 
 -- `bytes` of zeroed scratch in the arena, 64-byte aligned.
@@ -538,6 +541,126 @@ export function settled(form: uint64, count: uint64, spoil: uint64): uint64
                 end
                 answer = answer | bit(tables.set(h, second, more, added) ~= tables.OK, 128ULL)
                 answer = answer | bit(tables.get(second, more) ~= added or tables.get(first, more) == added, 256ULL)
+            end
+            datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+            datastacks.releaseDataStacks(native.load64(rebuilt, native.fieldOffset<frames.State>("data")))
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- A context whose state has empty data stacks, in the arena.
+local function contextWithStacks(borrows a: arena.Arena*): voidptr
+    local ctx = native.pointer(scratch(a, 256ULL))
+    native.store64(ctx, context.STATE, stateWithStacks(a))
+
+    return ctx
+end
+
+-- A heap string of `count` bytes, the first `first` and each the one after.
+local function lettered(h: heap.Heap*, bytes: uint64, first: uint64, count: uint64): uint64
+    local at: uint64 = 0ULL
+    while at < count do
+        native.store8(native.pointer(bytes), native.index(at), (first + at) & 255ULL)
+        at = at + 1ULL
+    end
+
+    return values.TAG_OBJ | strings.make(h, bytes, count)
+end
+
+-- Strings of `left` and `right` bytes joined on the stack and on the heap, where the
+-- result is interned when it is short: they are equal, hash alike, sort alike, and
+-- each finds in a table what the other does. With `region` 1 the string is freed when
+-- its region closes.
+export function texts(left: uint64, right: uint64, region: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(4194304ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local ctx = contextWithStacks(a)
+            local state = native.pointer(native.load64(ctx, context.STATE))
+            local bytes = scratch(a, 2048ULL)
+            local first = lettered(h, bytes, 65ULL, left)
+            local second = lettered(h, bytes, 97ULL, right)
+            local whole = strings.concat(h, first & values.PAYLOAD, second & values.PAYLOAD)
+            local last = strings.concat(h, whole, whole)
+            -- The first reservation maps the stack.
+            answer = bit(typedstorage.frameObjectIn(state, 0ULL, 1ULL) == 0ULL, 2048ULL)
+            local start = typedstorage.openRegionIn(state)
+            local before = cursor(state)
+            local made = framedtext.joined(ctx, first, second, region) & values.PAYLOAD
+            answer = answer | bit(made == 0ULL or not cardless(made), 1ULL)
+            answer = answer | bit(not strings.equal(made, whole) or not strings.equal(whole, made), 2ULL)
+            answer = answer | bit(strings.length(made) ~= left + right, 4ULL)
+            answer = answer
+                | bit(
+                    native.load64(
+                        native.pointer(made + heap.HEADER_BYTES),
+                        native.fieldOffset<heap.StringBody>("hash")
+                    ) ~= native.load64(
+                        native.pointer(whole + heap.HEADER_BYTES),
+                        native.fieldOffset<heap.StringBody>("hash")
+                    ),
+                    8ULL
+                )
+            answer = answer | bit(strings.less(made, whole, false) or not strings.less(made, whole, true), 16ULL)
+            if left + right ~= 0ULL then
+                answer = answer | bit(not strings.less(made, last, false) or strings.less(last, made, true), 32ULL)
+                answer = answer | bit(strings.equal(made, last), 64ULL)
+            end
+            local table = tables.create(h)
+            answer = answer
+                | bit(tables.set(h, table, values.TAG_OBJ | whole, values.TRUE) ~= tables.OK, 128ULL)
+                | bit(tables.get(table, values.TAG_OBJ | made) ~= values.TRUE, 256ULL)
+            answer = answer | bit(typedstorage.closeRegionIn(state, start) ~= 1ULL, 512ULL)
+            answer = answer | bit((cursor(state) == before) ~= (region == 1ULL), 1024ULL)
+            datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- A string of `count` bytes on the stack, copied as a checkpoint keeps it to another
+-- task's stack and made one there again: the same bytes and hash. With `spoil` 1 to 3
+-- its kind, its length or the bytes held are wrong, which is refused.
+export function textSettled(count: uint64, spoil: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(4194304ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local ctx = contextWithStacks(a)
+            local state = native.pointer(native.load64(ctx, context.STATE))
+            local rebuilt = native.pointer(stateWithStacks(a))
+            local bytes = scratch(a, 2048ULL)
+            local empty = lettered(h, bytes, 0ULL, 0ULL)
+            local whole = lettered(h, bytes, 48ULL, count)
+            local made = framedtext.joined(ctx, whole, empty, 0ULL) & values.PAYLOAD
+            local held = copyStack(state, rebuilt)
+            local at = cursor(rebuilt) - held
+            local header = at + heap.HEADER_BYTES
+            local kept = native.load64(native.pointer(header), 0)
+            answer = bit(kept ~= heap.KIND_STR | (count << 8ULL), 1ULL)
+            if spoil == 1ULL then
+                kept = heap.KIND_TABLE | (count << 8ULL)
+            elseif spoil == 2ULL then
+                kept = kept + (8ULL << 8ULL)
+            elseif spoil == 3ULL then
+                held = held - 16ULL
+            end
+            native.store64(native.pointer(header), 0, kept)
+            local restored = framedsnapshot.settle(rebuilt, native.pointer(0ULL), h, at, held)
+            if spoil ~= 0ULL then
+                answer = answer | bit(restored, 2ULL)
+            else
+                answer = answer | bit(not restored or not cardless(header), 4ULL)
+                answer = answer | bit(not strings.equal(header, made) or header == made, 8ULL)
+                answer = answer | bit(not strings.equal(header, whole & values.PAYLOAD), 16ULL)
             end
             datastacks.releaseDataStacks(native.load64(state, native.fieldOffset<frames.State>("data")))
             datastacks.releaseDataStacks(native.load64(rebuilt, native.fieldOffset<frames.State>("data")))

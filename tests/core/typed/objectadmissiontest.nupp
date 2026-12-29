@@ -53,6 +53,14 @@ local function refused(name: string, code: Code): nil
     test(tostring(problem):find("bad binary format", 1, true) ~= nil, name .. ": " .. tostring(problem))
 end
 
+-- Where errors land, `code` is refused, and it is accepted anywhere else.
+local function refusedWhereErrorsLand(name: string, code: Code, expected: any): nil
+    accepted(name .. " where no error lands", code, expected)
+    local ok, problem = pcall(conformance.runCode, code, nil, nil, true)
+    test(not ok, name .. " is admitted where errors land")
+    test(tostring(problem):find("bad binary format", 1, true) ~= nil, name .. ": " .. tostring(problem))
+end
+
 -- `code` with instruction `at` replaced by `instruction`.
 local function changed(code: Code, at: integer, instruction: {any}): Code
     local made: Code = {}
@@ -292,6 +300,75 @@ function M.aLibraryCallMayBorrowATable(): nil
     refused("a call that keeps it", changed(code, 6, {"LibCall", 0, corelibrary.id("SETMETATABLE"), 6, 2}))
     refused("its second argument", changed(changed(code, 4, {"Move", 8, 2}), 5, {"Nil", 7}))
     refused("the slot before its arguments", changed(code, 6, {"LibCall", 0, corelibrary.id("NEXT_PAIR"), 7, 2}))
+end
+
+-- Slot 2 holds "11" on the stack, joined from the 1 the body is given twice.
+local function joining(uses: {any}): Code
+    local code: Code = {
+        ENTER,
+        {"Move", 7, 1},
+        {"Move", 8, 1},
+        {"LibCall", 2, corelibrary.id("STRING_JOIN_FRAME"), 6, 2}
+    }
+    for _, use in ipairs(uses) do
+        code[#code + 1] = use
+    end
+
+    return code
+end
+
+function M.aStringInFrameStorageIsOnlyRead(): nil
+    needsTypedRuntime()
+    accepted("its length", joining({{"Len", 3, 2}, {"Ret", 3}}), 2)
+    accepted("a comparison", joining({{"Eq", 3, 2, 2}, {"Ret", 3}}), true)
+    accepted("an order", joining({{"Lt", 3, 2, 2}, {"Ret", 3}}), false)
+    accepted("a key", joining({{"NewTable", 3}, {"GetIdx", 3, 3, 2}, {"Ret", 3}}), nil)
+    refused("a return", joining({{"Ret", 2}}))
+    refused("a copy returned", joining({{"Move", 3, 2}, {"Ret", 3}}))
+    refused("a cell", joining({{"NewCell", 3, 2}, {"Ret", 1}}))
+    refused("a store", joining({{"NewTable", 3}, {"SetIdx", 3, 1, 2}, {"Ret", 1}}))
+    refused("a key stored under", joining({{"NewTable", 3}, {"SetIdx", 3, 2, 1}, {"Ret", 1}}))
+    refused("a read of it", joining({{"GetIdx", 3, 2, 1}, {"Ret", 1}}))
+    refused("a sum", joining({{"Add", 3, 2, 1}, {"Ret", 1}}))
+    refused("a test", joining({{"Not", 3, 2}, {"Ret", 1}}))
+    refused("a yield", joining({{"YIELD.V", 3, 2}, {"Ret", 1}}))
+end
+
+function M.onlyAJoinTakesAStringInFrameStorage(): nil
+    needsTypedRuntime()
+
+    local function passing(call: string, uses: {any}): Code
+        local made: {any} = {{"Move", 7, 2}, {"Move", 8, 1}, {"LibCall", 3, corelibrary.id(call), 6, 2}}
+        for _, use in ipairs(uses) do
+            made[#made + 1] = use
+        end
+
+        return joining(made)
+    end
+
+    accepted("a join on the heap", passing("STRING_JOIN", {{"Ret", 3}}), "111")
+    accepted("a join in the frame", passing("STRING_JOIN_FRAME", {{"Len", 3, 3}, {"Ret", 3}}), 3)
+    refused("a join in the frame returned", passing("STRING_JOIN_FRAME", {{"Ret", 3}}))
+    refused("the slot it was passed in", passing("STRING_JOIN", {{"Ret", 7}}))
+    refused("a join that may run a metamethod", passing("CONCAT2", {{"Ret", 3}}))
+    refused("a call that keeps it", passing("TOSTRING", {{"Ret", 3}}))
+    -- No region is open, so one in it is freed with the frame.
+    local region = changed(
+        joining({
+            {"Len", 3, 2},
+            {"Ret", 3}
+        }),
+        4,
+        {
+            "LibCall",
+            2,
+            corelibrary.id("STRING_JOIN_REGION"),
+            6,
+            2
+        }
+    )
+    accepted("a string in a region", region, 2)
+    refusedWhereErrorsLand("a string", joining({{"Len", 3, 2}, {"Ret", 3}}), 2)
 end
 
 function M.aTableInARegionEndsWithIt(): nil
@@ -794,14 +871,6 @@ function M.aMetamethodsSlotsHoldNoObject(): nil
         accepted(instruction[1] as string, code, 1)
         refused(instruction[1] as string, changed(code, 3, {"NEW.FRAME", last - 3, 0, 1, 0}))
     end
-end
-
--- Where errors land, `code` is refused, and it is accepted anywhere else.
-local function refusedWhereErrorsLand(name: string, code: Code, expected: any): nil
-    accepted(name .. " where no error lands", code, expected)
-    local ok, problem = pcall(conformance.runCode, code, nil, nil, true)
-    test(not ok, name .. " is admitted where errors land")
-    test(tostring(problem):find("bad binary format", 1, true) ~= nil, name .. ": " .. tostring(problem))
 end
 
 -- An error goes on after the instruction that raised it when a check for one follows,

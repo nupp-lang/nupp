@@ -31,6 +31,7 @@ const suiterun = require("nupp.tools.test.suiterun")
 const suites = require("nupp.tools.test.suites")
 const tallies = require("nupp.tools.test.tally")
 const tempnames = require("nupp.tools.test.tempnames")
+const tiertwo = require("nupp.tools.test.tiertwo")
 const timings = require("nupp.tools.test.timings")
 const workers = require("nupp.tools.test.workers")
 const {type Options} = require("nupp.tools.test.options")
@@ -63,6 +64,8 @@ local type Role = {
     traced: boolean
 }
 
+local type Ending = function(): tiertwo.Report?
+
 -- One run as it goes along.
 local type Run = {
     options: Options,
@@ -73,7 +76,10 @@ local type Run = {
     build: string,
     cacheRoot: string,
     started: number,
-    coverage: coveragefile.Counters?
+    coverage: coveragefile.Counters?,
+
+    --- Ends tier 2 and answers what it did, or nil where it wasn't asked for.
+    ending: Ending?
 }
 
 local function readRole(chosen: Options): Role
@@ -524,6 +530,12 @@ local function runSuites(run: Run, arguments: {string}, selected: {Suite}, held:
     console.endLine()
     reports.sort(tally)
     local over = judgeBudgets(run)
+    -- A process that only started others has no say: what tier 2 made of the runner is
+    -- no proof that it ran a suite.
+    local compiled = tally.ran and run.ending ~= nil and (run.ending as Ending)() or nil
+    if compiled ~= nil then
+        tally.tierTwo = tiertwo.add(tally.tierTwo, compiled as tiertwo.Report)
+    end
     write(run, {
         tally = tally,
         durationMs = durationMs,
@@ -542,9 +554,10 @@ local function runSuites(run: Run, arguments: {string}, selected: {Suite}, held:
     return tally.failed == 0 and PASSED or FAILED
 end
 
-local function start(root: string, arguments: {string}): integer
+local function start(root: string, arguments: {string}, ending: Ending?): integer
     local chosen = options.parse(arguments)
     local run = begin(root, chosen)
+    run.ending = ending
     local wanted = #chosen.shard > 0 and queue.bySuite(chosen.shard) or nil
     local selected, held = selectSuites(run, wanted)
     if chosen.listing ~= nil then
@@ -560,10 +573,12 @@ local function start(root: string, arguments: {string}): integer
     return runSuites(run, arguments, selected, held, wanted)
 end
 
---- Runs the suites under `root` as `arguments` say, and answers the exit status.
---- What a suite asks for temporary names is removed by then.
-export function run(root: string, arguments: {string}): integer
-    local ok, answer = pcall(start, root, arguments)
+--- Runs the suites under `root` as `arguments` say, and answers the exit status. What a
+--- suite asks for temporary names is removed by then. `ending` is called once the
+--- suites this process ran are over: it ends tier 2 where the process has that, and
+--- answers what it did, for the report.
+export function run(root: string, arguments: {string}, ending: (function(): tiertwo.Report?)?): integer
+    local ok, answer = pcall(start, root, arguments, ending)
     if not ok then
         local usage = type(answer) == "table" and (answer as any).usage or nil
         io.stderr:write("nupp: " .. tostring(usage or answer) .. "\n")

@@ -83,7 +83,7 @@ export function unsignedtext(ctx: any, node: any, operand: integer): integer
     local quotient = call("FLOOR_DIVIDE", {half, integer(5)})
     local tens = taggedvalues.wrapping(ctx, node, "Mul", {quotient, integer(10)})
     local remainder = taggedvalues.wrapping(ctx, node, "Sub", {ctx.readHeld(value), tens})
-    local unsigned = call("CONCAT2", {call("TOSTRING", {quotient}), call("TOSTRING", {remainder})})
+    local unsigned = call("STRING_JOIN", {call("TOSTRING", {quotient}), call("TOSTRING", {remainder})})
     local negative = ctx.emit(node, "Lt", {ctx.readHeld(value), integer(0)}, "tagged")
     ctx.release(value)
 
@@ -308,7 +308,7 @@ export function libraryCall(ctx: any, node: any, id: integer, arguments: any): i
         return nil
     end
     -- `..` writes a checked uint64 as its unsigned text.
-    if id == corelibrary.id("CONCAT2") then
+    if id == corelibrary.id("CONCAT2") or id == corelibrary.id("STRING_JOIN") then
         unsignedtexts(ctx, arguments, operands)
     end
     -- A call in method form (`s:rep(n)`) says so, so its errors count

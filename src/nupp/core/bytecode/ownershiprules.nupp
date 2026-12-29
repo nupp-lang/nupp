@@ -31,7 +31,8 @@ away because its operands need the slow way has taken nothing.
 --- spreads |
 --- | `closure` | `owned`, and takes each capture, from past the slot byte 2 names |
 --- | `framed` | the same of a closure in frame storage, which borrows the cells there |
---- | `library` | a library call: reads its arguments, and its result is owned |
+--- | `library` | a library call: reads its arguments, and its result is owned, or
+--- `plain` for a string in frame storage (`framesText`) |
 --- | `handler` | `xpcall`'s: lends its handler the error, in the slot after byte 1's,
 --- and puts the answer there |
 --- | `element` | reads the slots byte 3 starts and byte 4 counts, and gives a claim to
@@ -228,4 +229,13 @@ export function names(): {string}
     table.sort(listed)
 
     return listed
+end
+
+-- `STRING_JOIN_FRAME` and `STRING_JOIN_REGION` (nupp.compiler.vm.corelibrary).
+const FRAMED_TEXT: {[integer]: boolean} = {[293] = true, [294] = true}
+
+--- Whether library call `id` answers a string in frame storage, which ends with its
+--- frame or region and so has no claim.
+export function framesText(id: integer): boolean
+    return FRAMED_TEXT[id] == true
 end

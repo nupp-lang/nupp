@@ -41,7 +41,8 @@ on the same stack too, with its backing (nupp.runtime.core.framedbacking), and i
 table to everything that reads it. Nothing but its frame ever holds one: a value of
 it is TAG_OBJ | its header's address, which the collector skips as it does an
 object's. A closure only its maker calls, and a cell only such closures share, are there
-the same way (`framedClosure`, `framedCell`).
+the same way (`framedClosure`, `framedCell`). So is a string only its frame reads, whose
+bytes follow its header (`framedText`).
 
 Frame and region storage come from one stack, and each class frees only its
 own. A region's close pops the stack back to its start unless the frame that
@@ -76,6 +77,7 @@ const storagelayout = require("nupp.runtime.core.storagelayout")
 const framedbacking = require("nupp.runtime.core.framedbacking")
 const regionpages = require("nupp.runtime.vm.regionpages")
 const dataarrayaccess = require("nupp.runtime.core.dataarrayaccess")
+const objecthash = require("nupp.runtime.vm.objecthash")
 
 cdef function calloc(count: uint64, size: uint64): voidptr
 cdef function free(borrows block: voidptr)
@@ -227,6 +229,55 @@ export function framedClosure(ctx: voidptr, base: uint64, count: uint64, region:
     end
 
     return values.TAG_OBJ | header
+end
+
+--- The most bytes a string on a stack has: its layout word counts its words in a byte.
+export const TEXT_LIMIT: uint64 = 1024ULL
+
+--- The raw words of a string of `count` bytes on a stack: its heap header, its hash and
+--- its bytes.
+export function textWords(count: uint64): uint64
+    return FRAMED_WORDS + native.sizeOf<heap.StringBody>() // WORD_BYTES + (count + WORD_BYTES - 1ULL) // WORD_BYTES
+end
+
+--- Where the bytes of the string on a stack whose heap header is at `header` start.
+export function textBytes(header: uint64): uint64
+    return header + heap.HEADER_BYTES + native.sizeOf<heap.StringBody>()
+end
+
+--- Makes the words at `header` the heap header and hash of the string whose `count`
+--- bytes follow them. It is not interned.
+export function describeText(header: uint64, count: uint64): nil
+    @unsafe do
+        local bytes = textBytes(header)
+        describeFramed(header, bytes, heap.KIND_STR, textWords(count) - FRAMED_WORDS)
+        local o = native.pointer(header) as heap.Header*
+        o.auxLen = count
+        native.store64(
+            native.pointer(header + heap.HEADER_BYTES),
+            native.fieldOffset<heap.StringBody>("hash"),
+            objecthash.stringHash(native.pointer(bytes), count, 0ULL)
+        )
+    end
+end
+
+--- The heap header of a new string of `count` bytes, at most `TEXT_LIMIT`, freed as
+--- `framedClosure` frees a closure; 0 when the stack has no room. The caller writes its
+--- bytes, then describes it.
+export function framedText(ctx: voidptr, count: uint64, region: uint64): uint64
+    local state = stateOf(ctx)
+    local class = native.chooseWord(region ~= 0ULL, storagelayout.CLASS_REGION_FRAMED, storagelayout.CLASS_FRAMED)
+    local made = stacked(state, datamarks.markedOwn(frames.activeMark(state)), class, 0ULL, textWords(count))
+    if made == 0ULL then
+        return 0ULL
+    end
+    local header = (made & values.PAYLOAD) + heap.HEADER_BYTES
+    -- What follows the last byte is part of a checkpoint.
+    if count ~= 0ULL then
+        native.store64(native.pointer(textBytes(header)), native.index((count - 1ULL) // WORD_BYTES * WORD_BYTES), 0ULL)
+    end
+
+    return header
 end
 
 --- A cell that holds `value`, freed as `framedClosure` frees a closure.

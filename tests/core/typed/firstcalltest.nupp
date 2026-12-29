@@ -410,6 +410,186 @@ return table.concat(
     )
 end
 
+-- Functions that take and answer numbers, values and several of each, and one that
+-- opens a frame for each number to `n`.
+const CALLS = [[
+local record Calls
+    many: function(turns: integer): string
+    descend: function(n: integer): integer
+end
+
+local function swap(a: integer, x: float64, name: string, b: integer, y: float64): (float64, integer, string, integer, float64)
+    return y, b, name .. "!", a, x
+end
+
+local function quiet(list: {integer}, at: integer, value: integer): nil
+    list[at] = value
+end
+
+local function half(n: integer): float64
+    return n / 2
+end
+
+local function named(name: string, on: boolean): string
+    if on then
+        return name
+    end
+    return "off"
+end
+
+local function even(n: integer): boolean
+    return n % 2 == 0
+end
+
+local function many(turns: integer): string
+    local a: integer, b: integer = 3, 4
+    local x: float64, y: float64 = 0.5, 1.5
+    local name: string = "n"
+    local list: {integer} = {0, 0}
+    for i = 1, turns do
+        x, a, name, b, y = swap(a + 1, x + half(i), named("k", even(i)), b, y)
+        quiet(list, i % 2 + 1, a - b)
+    end
+    return ("%d %d %.2f %.2f %s %d %d"):format(a, b, x, y, name, list[1], list[2])
+end
+
+local function descend(n: integer): integer
+    if n == 0 then
+        return 0
+    end
+    return descend(n - 1) + 1
+end
+
+return Calls(many = many, descend = descend)
+]]
+
+-- Runs `work` with CALLS' functions stitched and already called.
+local function inCalls(work: function(any): nil): nil
+    allow("1")
+    if not service.start(nil, 1) then
+        allow("0")
+        test.suite.skip("this runtime runs no stitched code")
+        return
+    end
+    local ok, problem = pcall(function(): nil
+        local before = service.report().stitched as integer
+        local calls = run(CALLS)
+        calls.many(3)
+        calls.descend(3)
+        local made = (service.report().stitched as integer) - before
+        assert(made >= 7, "all are stitched: " .. table.concat(service.report().refused, "; "))
+        work(calls)
+    end)
+    service.stop()
+    allow("0")
+    if not ok then
+        error(problem, 0)
+    end
+end
+
+function M.typedCallsPassEachKindOfArgumentAndResult(): nil
+    local interpreted = run(CALLS)
+    inCalls(function(calls: any): nil
+        for turns = 0, 9 do
+            test.eq(calls.many(turns), interpreted.many(turns), ("%d turns"):format(turns))
+        end
+        -- Past the arena's first segment and back, twice.
+        for _ = 1, 2 do
+            test.eq(calls.descend(3000), 3000)
+        end
+    end)
+end
+
+-- What the runtime does in one step for stitched code is charged as the interpreter's
+-- calls are, and stops where they do.
+function M.typedCallsAreChargedAndStoppedAtTheirLimit(): nil
+    local bounded = legacy.rawget(_G, "__nupp_with_instruction_budget")
+    if bounded == nil then
+        test.suite.skip("this runtime limits no instructions")
+        return
+    end
+
+    -- The least limit 200 calls end within.
+    local function least(descend: any): integer
+        local low: integer, high: integer = 0, 8192
+        while low + 1 < high do
+            local limit = (low + high) // 2
+            local ok, answer = pcall(
+                bounded,
+                function(): integer
+                    return descend(200)
+                end,
+                limit
+            )
+            if ok then
+                test.eq(answer, 200)
+                high = limit
+            else
+                test.contains(tostring(answer), "instruction limit exceeded")
+                low = limit
+            end
+        end
+
+        return high
+    end
+
+    local interpreted = least(run(CALLS).descend)
+    assert(interpreted >= 200 and interpreted < 8192, "a call is charged: " .. tostring(interpreted))
+    inCalls(function(calls: any): nil
+        test.eq(least(calls.descend), interpreted, "stitched code charges what the interpreter does")
+        test.eq(calls.descend(200), 200, "and goes on after it was stopped")
+    end)
+end
+
+function M.aTypedCallStopsAtABreakpointInItsFunction(): nil
+    inCalls(function(calls: any): nil
+        local stops: {integer} = {}
+        local count: integer = 0
+        while service.setBreakpoint(
+            calls.descend,
+            count + 1,
+            (function(at: integer): any
+                return function(): nil
+                    stops[at] = (stops[at] or 0) + 1
+                end
+            end)(count + 1)
+        ) do
+            count = count + 1
+        end
+        assert(count > 0, "a breakpoint was set")
+        test.eq(calls.descend(20), 20)
+        for at = 1, count do
+            service.clearBreakpoint(calls.descend, at)
+        end
+        local most: integer = 0
+        for _, times in pairs(stops) do
+            most = math.max(most, times)
+        end
+        assert(most >= 20 and most <= 22, ("%d calls stopped"):format(most))
+        local before = most
+        test.eq(calls.descend(20), 20)
+        for _, times in pairs(stops) do
+            assert(times <= before, "none once they are cleared")
+        end
+        test.eq(service.report().failed, nil)
+    end)
+end
+
+function M.typedCallsAreCountedOnceTheProgramRecords(): nil
+    inCalls(function(calls: any): nil
+        local recording = service.record(true)
+        local answer = calls.descend(50)
+        service.record(false)
+        test.eq(answer, 50)
+        if not recording then
+            test.suite.skip("this runtime records no profiles")
+            return
+        end
+        local entries = service.recorded(calls.descend, 0) as integer
+        assert(entries >= 50 and entries <= 52, ("%d calls were recorded"):format(entries))
+    end)
+end
+
 -- What the stitcher raises is a function's reason to be interpreted, and the
 -- next one is stitched.
 function M.aFailureLeavesTheStitcherOn(): nil

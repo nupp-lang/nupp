@@ -60,10 +60,11 @@ Keep any growth operation within the verified lifetime plan.
 A closure can copy a stable binding without changing the identity of a
 referenced payload. A mutable captured local uses a cell when aliases need
 it. A call-only closure and its private cells use `NEWCLOSURE.FRAME` and
-`NEWCELL.FRAME`. Recursion can use the active closure root. Verify every
-use, including captures of captures and reentry through a loop. A closure
-that escapes gets a stable environment. Its lifetime includes the last
-task that can resume it. Debug views must not leak a borrowed address.
+`NEWCELL.FRAME`. A local function that calls itself reads the active closure
+root, so it needs no cell and makes no cycle. Verify every use, including
+captures of captures and reentry through a loop. A closure that escapes
+gets a stable environment. Its lifetime includes the last task that can
+resume it. Debug views must not leak a borrowed address.
 
 A built string may use a frame, its caller's storage or independent
 backing. Its lifetime proof includes slices and interning.
@@ -80,8 +81,15 @@ and `load` checks the callee against it.
 
 A string in frame storage has its own bytes and is not interned. It equals and
 hashes as an interned string with the same bytes does, so no program can tell
-where a string lives. Every comparison of two strings by address has to change
-first.
+where a string lives: two strings are the same by address only when both are
+interned, and by their bytes otherwise.
+
+`a .. b` goes there when its function only joins it again, compares it, takes its
+length or reads a table by it (`vm/framestrings.nupp`). The library calls
+`STRING_JOIN_FRAME` and `STRING_JOIN_REGION` make it, up to 1,024 bytes, and a longer
+one has its own backing. A metamethod that takes one gets a copy it may keep. What
+`tostring` and the functions of `string` build, and a string passed to a function,
+keep independent backing.
 
 ### Caller-chosen storage
 
@@ -279,7 +287,8 @@ A frame object built in a loop stays until the function returns, so a long loop
 would fill 64 MiB and panic where independent storage would have been fine. So:
 
 - An allocation that doesn't outlive its iteration goes in a region that the
-  lowering opens and closes around each iteration.
+  lowering opens and closes around each iteration. Leaving the loop closes it
+  too, unless something the last iteration built is used after the loop.
 - One that does outlive it goes on independent storage, with that as its reason,
   unless the loop's count is a small constant.
 
@@ -317,6 +326,9 @@ reading from taking an independent claim. At a join retain every possible
 escape. In recursive groups converge before publishing a proof. A body edit
 can change a summary without changing a type. Recheck users of changed
 facts. Never treat a missing summary as a borrow.
+
+What a constructor returns is new unless its body stores `self` somewhere.
+A constructor another module declares has no summary there yet.
 
 Use the existing effect paths, typed result operands and frame layout
 tables. Extend them to name the owner, drop point and exception behavior.
@@ -408,17 +420,17 @@ graph TD
     - In-process tests carry the fact through a direct call, an import, recursion and a generic call, and refuse an unknown call, an interface method and a function value.
   - [x] `nogc-library-list` Hold the standard library to its list (R6)
     - A checked-in list names every public standard library function whose report is empty, and an in-process test fails when one gains a fallback or a listed name is missing.
-  - [ ] `ownership-report` Explain inferred storage and ownership (R4, R6)
+  - [x] `ownership-report` Explain inferred storage and ownership (R4, R6)
     - Direct, imported and unknown calls report storage, owner, result destination, reason and source. No annotation or manifest switch is needed.
     - Keep old reports readable and test missed elision separately from executed allocations, including conditional boxes and forwarded results.
-- [ ] `nogc-closures-and-strings` Place closures and strings (**PHASE**)
-  - [ ] `nogc-closures` Keep a closure and its cells in frame storage (R1)
+- [x] `nogc-closures-and-strings` Place closures and strings (**PHASE**)
+  - [x] `nogc-closures` Keep a closure and its cells in frame storage (R1)
     - A call-only recursive closure and its cells allocate nothing independently. Storing, returning or passing the closure to a retaining callback preserves the captured binding in stable storage.
     - A closure that captures nothing is made once, by an in-process test.
-  - [ ] `nogc-strings` Keep a built string in frame storage (R1)
+  - [x] `nogc-strings` Keep a built string in frame storage (R1)
     - A string in frame storage equals, hashes and sorts as an interned string with the same bytes, by an in-process test.
 - [ ] `ownership-summaries` Infer ownership across calls (R5) (**PHASE**)
-  - [ ] `ownership-effects` Solve field retention and result aliases
+  - [x] `ownership-effects` Solve field retention and result aliases
     - In-process tests distinguish borrowing a container, returning one field, returning a fresh record, replacing a receiver field and retaining an argument through a callback. Cover recursion, generics, imports, interfaces and unknown keys.
     - Changing only an imported body from read to retain invalidates its callers. An unchanged summary stops propagation. Reload refuses stale assumptions.
   - [ ] `ownership-graphs` Infer graph owners and independent readers
@@ -427,6 +439,8 @@ graph TD
 - [ ] `ownership-lowering` Emit and verify destruction (R7, R8) (**PHASE**)
   - [ ] `ownership-values` Lower aggregates with reference fields
     - In-process tests cover strings, arrays, optionals, functions, generics and records in structs. Copies have independent fields, shared payloads keep identity, and nested writes and interface calls preserve the language rules. Only C declarations promise C layout.
+    - A constructor's summary crosses an import, so what it builds is new to every caller.
+    - Reload refuses an edit that breaks an ownership fact a running caller's code relied on, such as a fresh result, and accepts every other change to those facts.
   - [ ] `ownership-drops` Balance every control-flow edge
     - Verify moves, independent claims, replacement, self-assignment and initialized prefixes on early return, caught error, cancellation and unwind. A proven internal edge emits no retain, release, owner link or graph operation.
   - [ ] `ownership-image` Version the plan and verify loaded code

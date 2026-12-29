@@ -1300,12 +1300,7 @@ export function describeCheckpoint(ctx: voidptr, value: uint64): uint64
             while slot < count do
                 -- A reference into the data stacks is rebased on restore.
                 local word = native.load64(window, native.index(slot * 8ULL))
-                put(
-                    h,
-                    image,
-                    SAVED_VALUE_COUNT + 1ULL + slot,
-                    native.chooseWord(datasnapshot.inside(state, word), values.NIL, word)
-                )
+                put(h, image, SAVED_VALUE_COUNT + 1ULL + slot, datasnapshot.slotImage(state, word))
                 slot = slot + 1ULL
             end
             saveWords(h, image, SAVED_VALUE_COUNT + 1ULL + count, frame)

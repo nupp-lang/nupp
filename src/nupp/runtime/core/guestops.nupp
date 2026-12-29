@@ -3,6 +3,7 @@ const frames = require("nupp.runtime.core.frames")
 const instances = require("nupp.runtime.core.instances")
 const catalog = require("nupp.runtime.core.guestcatalog")
 const context = require("nupp.runtime.core.context")
+const opcodes = require("nupp.runtime.core.chunkopcodes")
 const values = require("nupp.runtime.vm.values")
 const heap = require("nupp.runtime.vm.heap")
 const guestscope = require("nupp.runtime.core.guestscope")
@@ -108,9 +109,18 @@ export function captureOf(closure: uint64, index: uint64): uint64
 end
 
 -- The address of capture `index` of the closure `frame` runs, or zero when it
--- runs none or one with fewer.
+-- runs none or one with fewer. OWN_CLOSURE is where the frame keeps that closure.
 export function capture(frame: voidptr, index: uint64): uint64
-    return captureOf(native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot")), index)
+    local closure = native.load64(frame, native.fieldOffset<frames.Frame>("closureRoot"))
+    if index == opcodes.OWN_CLOSURE then
+        if captureOf(closure, 0ULL) == 0ULL then
+            return 0ULL
+        end
+
+        return native.address(frame) + native.word(native.fieldOffset<frames.Frame>("closureRoot"))
+    end
+
+    return captureOf(closure, index)
 end
 
 -- The string entry `index` of the typed pool of the function `frame` runs

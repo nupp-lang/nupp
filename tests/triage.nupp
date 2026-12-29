@@ -150,6 +150,7 @@ coreinspecttest               | retire-with | stencil-tier          | holds `nup
 corelibrarycallstest          | keep        | -                     | the compiler: Checked calls into the core's grouped host libraries (`nupp.runtime.filesystemcalls`, `processcalls` and `storagecalls`) lower to their canonical library call with the operation as its selector; a changed arity, an unknown name, an untrusted module or a same-named ordinary value acquires no such authority
 coreopcodeidstest             | retire-with | stencil-tier          | holds the untyped bytecode's opcode ids as a shipped format, which stencil-tier deletes
 corepiecetest                 | retire-with | stencil-tier          | builds the current core's module pieces of untyped bytecode, which stencil-tier deletes
+coreruntimestoretest          | keep        | -                     | the tools: a kept runtime is named by what built it, a damaged one is not used, and the self-build builds a runtime only when there is none to take; keeps the process starts, because the scripts are what it tests
 coretaskownershiptest         | retire-with | optimizing-tier       | checks task-owned cleanups through the old route's graph and tagged profile, which optimizing-tier deletes
 corewarnlogtest               | retire-with | collector-and-barrier | routes the current core's `__gc` finalizer warnings, which collector-and-barrier deletes
 coveragereporttest            | keep        | -                     | the tools: What the coverage report says about a run, from the two files a run leaves
@@ -342,8 +343,10 @@ operatortest                  | keep        | -                     | the type s
 orexittest                    | keep        | -                     | the checker: `or return`, `or break` and `or continue`: the contextual exit suffixes
 overloaddoctest               | keep        | -                     | the tools: every overload guide example checks as documented
 ownedcallablestest            | retire-with | optimizing-tier       | checks owned callables in the old route's graph, which optimizing-tier deletes
+ownershipeffectstest          | keep        | -                     | the compiler: which results are new, fields or arguments, and which fields a call replaces, through its callees
 ownershipflowtest             | keep        | -                     | the checker: Table-driven capability laundering matrix
 ownershipregiontest           | keep        | -                     | the checker: cached multi owner regions keep independent state and partial acquisitions; module owner errors report their body line
+ownershipreporttest           | keep        | -                     | where a file keeps what it builds and is given, who owns it and what refused cheaper storage
 ownershiptest                 | keep        | -                     | the checker: a closeable bound destroys factory results on every exit; a callable bound retains the actual owning result; keeps the process starts its helpers make
 packagemanifesttest           | keep        | -                     | the project model: a package.nupp is data checked where each key is written; which file marks a package root
 packtest                      | keep        | -                     | the checker: protocol clauses before results keep checked coroutine packs; thread methods and bound create check

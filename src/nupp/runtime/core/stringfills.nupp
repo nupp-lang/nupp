@@ -5,3 +5,6 @@ export const STRING_BYTE_FILL: uint64 = 186ULL
 export const STRING_FIND_FILL: uint64 = 187ULL
 export const STRING_MATCH_FILL: uint64 = 188ULL
 export const STRING_SUB_EQUALS: uint64 = 279ULL
+export const STRING_JOIN: uint64 = 292ULL
+export const STRING_JOIN_FRAME: uint64 = 293ULL
+export const STRING_JOIN_REGION: uint64 = 294ULL

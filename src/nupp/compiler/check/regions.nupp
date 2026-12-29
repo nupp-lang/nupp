@@ -415,7 +415,8 @@ export function install(c: state.Checker): Ops
                 return true
             end
             local places, passed = effects(queries, value)
-            if not built and (places.top or places.elsewhere & 1 ~= 0) then
+            -- The lowering makes what a constructor fills in on the collected heap.
+            if value.constructorEntry or not built and (places.top or places.elsewhere & 1 ~= 0) then
                 return false
             end
             if passed == nil then

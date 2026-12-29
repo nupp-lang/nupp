@@ -1,0 +1,101 @@
+--[[
+What tier 2 did in the processes that ran a run's suites, so that a run made with it on
+can show that it was. Each process counts its own, and its parent adds them up.
+]]
+
+const console = require("nupp.tools.test.console")
+const json = require("nupp.tools.test.json")
+
+--- What tier 2 did in one process, or in several.
+export type Report = {
+    --- How many processes ran suites, and how many of those had code made.
+    processes: integer,
+    compiled: integer,
+
+    --- How many functions and loops it made code of, and how many were asked for and
+    --- neither made nor refused.
+    made: integer,
+    dropped: integer,
+
+    --- Each it refused, and why.
+    refused: {string},
+
+    --- Why a process says nothing of tier 2, or less than all.
+    problems: {string}
+}
+
+export function new(): Report
+    return {processes = 0, compiled = 0, made = 0, dropped = 0, refused = {}, problems = {}}
+end
+
+local function append(to: {string}, from: {string}): nil
+    for _, text in ipairs(from) do
+        to[#to + 1] = text
+    end
+end
+
+--- `into`, or a new report for nil, with what `more` has added.
+export function add(into: Report?, more: Report): Report
+    local sum: Report = into or new()
+    sum.processes += more.processes
+    sum.compiled += more.compiled
+    sum.made += more.made
+    sum.dropped += more.dropped
+    append(sum.refused, more.refused)
+    append(sum.problems, more.problems)
+
+    return sum
+end
+
+--- Whether `value`, which another process wrote, is a report.
+export function isReport(value: any): boolean
+    if type(value) ~= "table" then
+        return false
+    end
+    for _, name in ipairs({"processes", "compiled", "made", "dropped"}) do
+        local count = value[name]
+        if type(count) ~= "number" or count < 0 or count % 1 ~= 0 then
+            return false
+        end
+    end
+    for _, name in ipairs({"refused", "problems"}) do
+        if type(value[name]) ~= "table" then
+            return false
+        end
+        for _, text in ipairs(value[name] as {any}) do
+            if type(text) ~= "string" then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
+--- What the JSON report holds of `report`.
+export function document(report: Report): any
+    return {
+        processes = report.processes,
+        compiled = report.compiled,
+        made = report.made,
+        dropped = report.dropped,
+        refused = json.asArray(report.refused),
+        problems = json.asArray(report.problems)
+    }
+end
+
+--- What a person reads of `report`: a line for the counts, and one for each refusal and
+--- problem.
+export function text(report: Report): string
+    local out: {
+        string
+    } = {
+        (
+            "tier 2: %d made, %d refused, %d dropped; code was made in %d of the %d processes that ran suites"
+        ):format(report.made, #report.refused, report.dropped, report.compiled, report.processes)
+    }
+    append(out, report.refused)
+    append(out, report.problems)
+
+    return console.indentContinuation(table.concat(out, "\n"), "  ") .. "\n"
+end
