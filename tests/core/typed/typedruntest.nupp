@@ -1197,6 +1197,88 @@ function M.aRefusedNumberNamesWhatReadIt(): nil
     end
 end
 
+-- Each function's calling convention, as its first instruction gives it: whether typed
+-- calls enter it, then its parameters and result.
+local function conventions(source: string): string
+    local chunk, _, functions = typedChunk(source)
+    local out: {string} = {}
+    for index, fn in ipairs(functions) do
+        local code: integer = fn.code
+        test.eq(chunk:byte(code + 1), bytecode.typedIds()["ENTER"])
+        out[index] = (chunk:sub(code + 5, code + 8) == ("\0"):rep(4) and "none" or "typed")
+            .. " "
+            .. chunk:sub(code + 9, code + 16):gsub(".", |byte| -> ("%02x"):format(byte:byte()))
+    end
+
+    return table.concat(out, "\n")
+end
+
+-- What a function computes doesn't change how typed calls enter it, so one that
+-- replaces it while a program runs is entered as it was
+-- (nupp.runtime.core.guestreload).
+function M.aDeclarationAloneGivesAFunctionItsEntry(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    local before = [[
+local held: any = 4
+local count: integer = 1
+
+local function answer(n: integer, any1: any): integer
+%s
+end
+
+return tostring(answer(3, "x"))
+]]
+    local bodies: {
+        {string}
+    } = {
+        {"    return n + 1", "4"},
+        {"    return held as integer", "4"},
+        {"    if n > 9 then\n        return n\n    end\n    return any1 == nil and 1 or held as integer", "4"},
+        {"    while true do\n        count = count + 1\n        if count > 5 then return count end\n    end", "6"}
+    }
+    local first = conventions(before:format(bodies[1][1]))
+    for _, body in ipairs(bodies) do
+        local source = before:format(body[1])
+        test.eq(conventions(source), first, body[1])
+        same(source, body[2])
+    end
+    test.eq(
+        conventions("local function f(a: any): any\n    return a\nend\n\nreturn f(1)"),
+        conventions("local function f(a: any): any\n    local n: integer = 1\n    return n + 1\nend\n\nreturn f(1)")
+    )
+end
+
+-- A typed return checks a result its function held boxed.
+function M.aTypedReturnRefusesWhatIsNoNumber(): nil
+    if not runtimeRunsTyped() then
+        return
+    end
+    for _, typed in ipairs({true, false}) do
+        local ok, answer = run(
+            [[
+local held: any = nil
+
+local function answer(n: integer): integer
+    return held as integer
+end
+
+local function used(n: integer): integer
+    return answer(n) + 1
+end
+
+local ok, problem = pcall(used, 1)
+held = 41
+return tostring(ok) .. " " .. tostring(problem) .. " " .. tostring(used(1))
+]],
+            typed
+        )
+        test.eq(ok, true)
+        test(tostring(answer):find("bad result (number expected, got nil) 42", 1, true) ~= nil, tostring(answer))
+    end
+end
+
 function M.valuesTypedByTheirVariablesComputeUnboxed(): nil
     -- A table's element read into an integer variable, a loop-carried sum
     -- it feeds, and a value that arrives tagged into a typed loop parameter.

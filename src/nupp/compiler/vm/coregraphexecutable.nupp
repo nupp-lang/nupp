@@ -186,7 +186,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         typedPlan = bodies[1]
     end
     local takesObjects = doubled or next(typedPlan.taken) ~= nil
-    local registers = functiontyping.registers(g, typedClass)
+    local registers = functiontyping.registers(g, typedClass, entry)
     if registers == nil then
         typedClass, registers = {}, functiontyping.Registers(ints = {}, floats = {}, intCount = 0, floatCount = 0)
     end
@@ -942,6 +942,21 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
     end
 
+    -- Whether parameter `value` comes in a value slot and only the body holds it
+    -- unboxed.
+    local function settles(value: integer): boolean
+        return own ~= nil and typedClass[value] ~= nil and (own as TypedEntry).params[value] == "v"
+    end
+
+    -- Unboxes the parameters that `settles` says, past where typed calls enter.
+    local function settle(): nil
+        for value = 1, g.nparams as integer do
+            if settles(value) then
+                emit(unboxing(typedClass[value], register(value), paramSlot[value], reasons[value]), 1)
+            end
+        end
+    end
+
     -- A typed function starts with its frame's integer and float counts and
     -- unboxes its typed parameters.
     local frameAt: integer? = nil
@@ -952,7 +967,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             callReplacement()
         end
         for value = 1, ofGeneric and 0 or g.nparams as integer do
-            if typedClass[value] ~= nil then
+            if typedClass[value] ~= nil and not settles(value) then
                 -- What it raises is the function's, whose position a graph
                 -- records first.
                 emit(unboxing(typedClass[value], register(value), value, unboxreasons.argument(value)), 1)
@@ -967,23 +982,39 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 end
             end
             entryAt = #instructions
+            settle()
         end
     end
 
     -- Where each block of the first body starts.
     local firstStarts: {[integer]: integer} = starts
 
-    -- Emits the return `term` to a typed call.
+    -- The scratch register of `class`.
+    local function scratchOf(class: string): integer
+        return class == "i" and intScratch or floatScratch
+    end
+
+    -- Emits the return `term` to a typed call, whose result is of the class the
+    -- declaration gives it: a value held another way is unboxed first, which checks it.
     local function typedReturn(term: any, position: integer): nil
         local value: integer = term.value
         local class = (own as TypedEntry).result
         if term.values and #term.values == 0 then
             emit({"Nil", callBase}, position)
+            if class ~= "v" then
+                emit(unboxing(class, scratchOf(class), callBase, unboxreasons.RESULT), position)
+                emit({class == "i" and "RET.I" or "RET.F", scratchOf(class)}, position)
+                return
+            end
             emit({"RET.V", callBase}, position)
         elseif class == "v" then
             emit({"RET.V", valueIn(value, position)}, position)
         else
-            emit({class == "i" and "RET.I" or "RET.F", register(value)}, position)
+            local from = typedClass[value] == class and register(value) or scratchOf(class)
+            if typedClass[value] ~= class then
+                emit(unboxing(class, from, valueIn(value, position), unboxreasons.RESULT), position)
+            end
+            emit({class == "i" and "RET.I" or "RET.F", from}, position)
         end
     end
 
@@ -1676,6 +1707,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     firstStarts = starts
     if doubled then
         entryAt = #instructions
+        settle()
         typedPlan = bodies[2]
         emitBody(true)
     end
