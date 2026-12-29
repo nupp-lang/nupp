@@ -923,6 +923,9 @@ export record Nominal
     --- Fields visible only while checking the canonical declaring module.
     privateFields: {[string]: boolean}?
 
+    --- Fields that don't keep their object alive (nupp.compiler.check.weakfields).
+    weakFields: {[string]: boolean}?
+
     --- A struct holding a vector, a mask, or another such struct: a value that
     --- exists inside `@gpu` functions only, never in storage or in Lua.
     nativeOnly: boolean?

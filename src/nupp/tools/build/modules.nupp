@@ -36,6 +36,9 @@ local native = require("nupp.compiler.native")
 local moduleTargets = require("nupp.compiler.standardsurface")
 local workspaceinterfaces = require("nupp.tools.build.workspaceinterfaces")
 local modulequeries = require("nupp.compiler.queries.modules")
+local analysis = require("nupp.compiler.analysis")
+local ownershipcycles = require("nupp.compiler.ownershipcycles")
+local cyclereport = require("nupp.tools.build.cyclereport")
 
 local normalize, join = fs.normalize, fs.join
 local readFile, writeFile = fs.readFile, fs.writeFile
@@ -228,69 +231,40 @@ export function resourceOutput(config: Config, resource: string | Resource, sour
     return resourceRelative(config, source, root)
 end
 
-local function copyModuleRecord(record)
-    local dependencies = jsonArray({} as {string})
-    for _, name in ipairs(record.dependencies or {}) do
-        dependencies[#dependencies + 1] = name
-    end
-    local runtimeModules = jsonArray({} as {string})
-    for _, name in ipairs(record.runtimeModules or {}) do
-        runtimeModules[#runtimeModules + 1] = name
-    end
-    local interfaceModules = jsonArray({} as {string})
-    for _, name in ipairs(record.interfaceModules or {}) do
-        interfaceModules[#interfaceModules + 1] = name
-    end
-    local externalInputs = jsonArray({} as {any})
-    for _, input in ipairs(record.externalInputs or {}) do
-        externalInputs[#externalInputs + 1] = {path = input.path, fingerprint = input.fingerprint}
-    end
-    local effects = jsonArray({} as {string})
-    for _, effect in ipairs(record.effects or {}) do
-        effects[#effects + 1] = effect
+--- What a record keeps of a checked module's tree.
+local type TreeFacts = {
+    materializations: {any},
+    shaders: {any},
+    shaderProblems: {any},
+
+    --- What the module does that could let objects own each other, when the check asks.
+    ownership: any?
+}
+
+local function treeFacts(target: Target, path: string, checked: any): TreeFacts
+    local root = checked.result and checked.result.root
+    local shaders: {any}, problems: {any} = {}, {}
+    if target.aot == "require" and root then
+        for _, diag in ipairs(checked.diags or {}) do
+            if isFatal(diag) then
+                root = nil
+            end
+        end
+        if root then
+            shaders, problems = require("nupp.compiler.gpu.kernels").checked(root, path)
+        end
     end
 
-    -- A record that crossed a worker pipe has lost its array marks, and an empty list
-    -- written unmarked is a JSON object. These are lists whichever way they came.
-    local function list(items: {any}?): {any}?
-        return items ~= nil and jsonArray(items as {any}) or nil
-    end
-
-    local projectDependencies = jsonArray({} as {DependencyRecord})
-    for _, dependency in ipairs(record.projectDependencies or {}) do
-        projectDependencies[
-            #projectDependencies + 1
-        ] = {name = dependency.name, key = dependency.key, fingerprint = dependency.fingerprint,}
+    local ownership: any = nil
+    if ownershipcycles.wanted() and checked.result ~= nil and checked.result.analysis ~= nil then
+        ownership = analysis.ownershipFacts(checked.result)
     end
 
     return {
-        sourcePath = record.sourcePath,
-        sourceHash = record.sourceHash,
-        interfaceHash = record.interfaceHash,
-        interfaceModules = interfaceModules,
-        checkInterfaces = record.checkInterfaces,
-        artifactHash = record.artifactHash,
-        dependencies = dependencies,
-        runtimeModules = runtimeModules,
-        compilerRuntime = record.compilerRuntime,
-        projectDependencies = projectDependencies,
-        externalInputs = externalInputs,
-        effects = effects,
-        output = record.output,
-        external = record.external,
-        diags = list(record.diags),
-        gpuKernels = list(record.gpuKernels),
-        aotRefusals = list(record.aotRefusals),
-        aotKey = record.aotKey,
-        aotFamilies = list(record.aotFamilies),
-        aotGraphRefusals = list(record.aotGraphRefusals),
-        aotGraphKey = record.aotGraphKey,
-        coverage = record.coverage,
-        materializations = list(record.materializations),
-        derives = list(record.derives),
-        bodies = record.bodies,
-        bodyCounts = record.bodyCounts,
-        specializationHash = record.specializationHash,
+        materializations = materializeObserve.collect(checked.result and checked.result.root, path),
+        shaders = shaders,
+        shaderProblems = problems,
+        ownership = ownership,
     }
 end
 
@@ -379,6 +353,10 @@ local function openSession(root: string, outDir: string, config: Config, target:
         observe = observer,
         projectNominals = projectNominals,
         bodies = keepsBodies or nil,
+        -- Nothing lowers a module from here then, so nothing reads its tree again, or
+        -- the parse of a file that was only asked what it declares.
+        treeFacts = keepsBodies and (|path: string, checked: any| -> treeFacts(target, path, checked)) or nil,
+        headerParses = not keepsBodies,
         -- Workers may load compiler products prepared by the coordinator, but never
         -- publish to those stores. Their project semantics arrive in requests.
         cacheReadOnly = isolated or nil,
@@ -594,11 +572,10 @@ export function compileChecked(job: CompileJob): Compiled
     end
     local external = job.external
     local gpuKernels: {any}? = nil
-    if not fatal and not external and target.aot == "require" and result.result and result.result.root then
-        local kernels = require("nupp.compiler.gpu.kernels")
-        local shaders, problems = kernels.checked(result.result.root, path)
-        gpuKernels = #shaders > 0 and jsonArray(shaders) or nil
-        for _, diag in ipairs(problems) do
+    local facts: TreeFacts = result.treeFacts or treeFacts(target, path, result)
+    if not fatal and not external then
+        gpuKernels = #facts.shaders > 0 and jsonArray(facts.shaders) or nil
+        for _, diag in ipairs(facts.shaderProblems) do
             checkedDiags[#checkedDiags + 1] = diag
             fatal = true
         end
@@ -665,6 +642,7 @@ export function compileChecked(job: CompileJob): Compiled
         sourceHash = job.sourceHash,
         interfaceHash = surface.hash,
         interfaceModules = jsonArray(surface.modules),
+        ownership = facts.ownership,
         artifactHash = artifactHash,
         dependencies = jsonArray(depNames),
         runtimeModules = runtimeModules,
@@ -681,7 +659,7 @@ export function compileChecked(job: CompileJob): Compiled
         aotKey = aotKey,
         aotFamilies = families,
         coverage = coverage,
-        materializations = jsonArray(materializeObserve.collect(result.result and result.result.root, path)),
+        materializations = jsonArray(facts.materializations),
         derives = jsonArray(result.result and result.result.deriveObservations or {}),
         specializationHash = job.specializationHash,
         bodies = job.checkOnly and inc.bodies and inc.bodies.text(path) or nil,
@@ -1437,6 +1415,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                         specializationHashes[normalize(path)] or emptySpecializationHash
                     )
                     and previous.interfaceHash
+                    and (previous.ownership ~= nil or not ownershipcycles.wanted())
                     and type(previous.dependencies) == "table"
                     and type(previous.projectDependencies) == "table"
                     and type(previous.externalInputs) == "table"
@@ -1494,7 +1473,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                 end
                 if usable and previous and builtCode ~= nil then
                     -- Built rather than reused: a worker did this run's work.
-                    local record = copyModuleRecord(previous)
+                    local record = cache.copyRecord(previous)
                     record.output = output
                     record.external = external or nil
                     records[item.name] = record
@@ -1508,7 +1487,7 @@ local function buildModules(root: string, outDir: string, config: Config, target
                     if parallelChecked[item.name] then
                         stats.checkedModules = stats.checkedModules + 1
                     end
-                    records[item.name] = copyModuleRecord(previous)
+                    records[item.name] = cache.copyRecord(previous)
                     records[item.name].output = output
                     records[item.name].external = external or nil
                     reused[item.name] = true
@@ -1842,9 +1821,13 @@ local function buildModules(root: string, outDir: string, config: Config, target
     -- question nobody asked -- name one file, hear about thirty. Whether the project as
     -- a whole is well typed is what `nupp check` with no files means.
     local errors: {any} = {}
+    local cycles = ownershipcycles.wanted() and cyclereport.diagnostics(order, records) or {}
     for _, name in ipairs(order) do
         if not asked or asked[name] then
             for _, diag in ipairs(said[name] or {}) do
+                errors[#errors + 1] = diag
+            end
+            for _, diag in ipairs(cycles[name] or {}) do
                 errors[#errors + 1] = diag
             end
         end

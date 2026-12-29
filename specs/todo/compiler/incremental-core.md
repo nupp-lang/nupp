@@ -32,8 +32,8 @@ edit a private body of nupp.cli.internal.terminal
   `nupp fixpoint` are byte-identical at every worker count.
 - R4. Compiler data is flat: arrays of structs indexed by 32-bit IDs, with
   interned strings, symbols, paths, types and effect paths. Peak memory is
-  roughly the program's signatures and facts plus each worker's largest
-  function, not the program's trees.
+  roughly the program's signatures and facts plus the trees of the modules
+  being checked, not the program's trees.
 - R5. The disk cache stores the in-memory format, mapped and read lazily, and
   stays plain data that is never load-bearing: deleting it or finding it
   corrupt costs one slow command and changes no answer.
@@ -178,28 +178,31 @@ accessors, so each step leaves the repository working.
 
 ### Memory
 
-Each worker keeps scratch arrays for the function it is checking: its
-checked form and everything else only that function needs. They are
-truncated once the function's outputs are kept, so a function's working set
-is freed all at once and reused by the next one, without any allocation per
-node. Peak memory is then the signatures and facts plus each worker's scratch
-high-water mark.
+A check needs a module's syntax tree while it checks that module. After that its
+readers need the module's types, diagnostics and what its functions were found to
+do, none of which is the tree. So a session that only checks takes the few facts
+a record keeps of a tree as the module's check ends, and lets the tree go there,
+before the modules that import it are checked. That matters because checking a
+program's entry checks everything below it first: letting trees go as each record
+is made is too late. The answer still stands for everything that read it. A file
+that was parsed only for its header does not keep the parse either. Peak memory is
+then the signatures and facts plus the trees of the modules being checked. A session
+that lowers modules, and the language server, read trees after the check and keep
+them.
 
-What the checker leaves on a syntax node falls into two groups.
-`scripts/checked-fields/find.nupp` lists every read and write, and `group.py`
-sorts the fields by who reads them:
+Measured by checking the 650 files of the compiler and its tools in one process,
+with what was live after a collection at the end:
 
-- **Notes** only the checker reads, about 80 fields. They live in the scratch
-  arrays and go when the function's check ends.
-- **Facts** the lowering, the language server or another later pass reads,
-  about 160 fields. They are the function's checked form, one of its outputs,
-  and are kept until whatever asked for it has read them.
+| Kept | Live |
+| --- | --- |
+| Every tree | 2,761 MB |
+| No finished module's tree | 1,508 MB |
+| Nor the trees parsed only for a header | 634 MB |
 
-Each group has one accessor module, `check/nodenotes.nupp` and `nodefacts.nupp`, which
-`rewrite.py` writes along with every access. The accessors read the node first,
-so the move to arrays changes those two files and no caller. Lowering also builds
-nodes of its own, which no parse numbered: a fact of such a node stays on it, and
-the accessors answer for both.
+An earlier plan moved what the checker writes on a syntax node into scratch arrays
+truncated after each function. It is dropped, because the same check holds little
+there: about 7 MB in the 88 fields only the checker reads, and about 31 MB in the
+159 that later passes read.
 
 The disk cache writes the engine's tables in their in-memory layout, one file
 per kind, sealed with a digest of itself. A process maps them read-only and
@@ -231,7 +234,7 @@ the compiler runs on the new core, and no phase here waits on them.
 The engine, the queries and the flat data are compiler sources, so they use
 only what the pinned image understands, as
 [the stage-zero rules](../../../AGENTS.md#the-stage-zero-compiler) say. Arrays of structs and fixed-width integers exist in
-the language today, and the scratch arrays need no language region.
+the language today.
 
 ### Deletions
 
@@ -281,7 +284,7 @@ graph TD
     incr_bodies["incr-bodies Check bodies per function on workers (R1, R3)"]
   end
   subgraph phase_incr_memory["incr-memory Free working sets and map the cache"]
-    incr_scratch["incr-scratch Keep each function's working set in scratch arrays (R4)"]
+    incr_scratch["incr-scratch Let go of finished modules' syntax trees (R4)"]
     incr_mapped_file["incr-mapped-file Map files read-only in the runtime (R5)"]
     incr_disk_cache["incr-disk-cache Write the engine's tables in their in-memory layout (R5)"]
   end
@@ -342,8 +345,8 @@ graph TD
     - Body queries run on worker threads against immutable signatures and facts, and diagnostics are byte-identical at one and at sixteen workers.
     - After the private body edit in `bench/compiler-reuse/edits.py`, `timing.queries` shows one body query rerun and no signature or facts change, and after its layout edit only the declarations that read the reordered type's signature rerun.
 - [ ] `incr-memory` Free working sets and map the cache (**PHASE**)
-  - [ ] `incr-scratch` Keep each function's working set in scratch arrays (R4)
-    - A function's checked form lives in its worker's scratch arrays, which are truncated once its outputs are kept, and the phase PR records the self-check's peak RSS against the baseline.
+  - [ ] `incr-scratch` Let go of finished modules' syntax trees (R4)
+    - A check holds no syntax tree of a module whose record is made, in its own process or a worker's, and the phase PR records the self-check's peak memory before and after.
   - [x] `incr-mapped-file` Map files read-only in the runtime (R5)
     - One interface maps a file read-only with POSIX `mmap` and Windows `MapViewOfFile`, its contracts pass under `scripts/core-bridge --sanitize --test`, and the suites that cover it pass on macOS, Linux and Windows.
   - [ ] `incr-disk-cache` Write the engine's tables in their in-memory layout (R5)

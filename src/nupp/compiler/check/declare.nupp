@@ -13,6 +13,7 @@ C memory, which is what makes them reifiable.
 
 local nativeonly = require("nupp.compiler.check.nativeonly")
 local nogc = require("nupp.compiler.check.nogc")
+local weakfields = require("nupp.compiler.check.weakfields")
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local membersoutside = require("nupp.compiler.check.membersoutside")
@@ -2622,6 +2623,10 @@ export function install(
                     if privacy and stat.declKind == "record" then
                         n.privateFields = n.privateFields or {}
                         n.privateFields[name] = true
+                    end
+                    if weakfields.declared(c, stat, e, ft) then
+                        n.weakFields = n.weakFields or {}
+                        n.weakFields[name] = true
                     end
                     local state = localMembers[name]
                     if not state then

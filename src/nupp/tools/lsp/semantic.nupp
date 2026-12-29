@@ -343,6 +343,7 @@ export function syntaxKinds(result: Parse): {[lexer.Token]: string}
             mark(tokenAt(TfuncParam.modeTok(syntax, node)), keywordType)
             mark(tokenAt(TfuncParam.name(syntax, node)), "parameter")
         elseif kind == FieldDecl.KIND then
+            mark(tokenAt(FieldDecl.weakTok(syntax, node)), keywordType)
             mark(tokenAt(FieldDecl.name(syntax, node)), "property")
         elseif kind == TshapeField.KIND then
             mark(tokenAt(TshapeField.name(syntax, node)), "property")

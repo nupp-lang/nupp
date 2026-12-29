@@ -409,7 +409,8 @@ syntaxtree.FIELDS = {
         {name = "type", token = false, list = false},
         {name = "bitWidth", token = true, list = false},
         {name = "defaultValue", token = false, list = false},
-        {name = "annotations", token = false, list = true}
+        {name = "annotations", token = false, list = true},
+        {name = "weakTok", token = true, list = false}
     },
     {
         {name = "key", token = false, list = false},
@@ -2010,6 +2011,9 @@ FieldDecl.DEFAULT_VALUE = 5
 --- The field code of `annotations`.
 FieldDecl.ANNOTATIONS = 6
 
+--- The field code of `weakTok`.
+FieldDecl.WEAK_TOK = 7
+
 --- Appends a `fieldDecl` node whose subtree started at `mark`, spanning flat
 --- tokens `first` up to but not including `stop`.
 function FieldDecl.close(tree: postorder.Tree, mark: integer, first: integer, stop: integer): integer
@@ -2045,6 +2049,11 @@ end
 --- Annotations attached to it.
 function FieldDecl.annotations(tree: postorder.Tree, node: integer): {integer}
     return nodeList(tree, node, 37, 6, "FieldDecl.annotations")
+end
+
+--- The `weak` before the name of a field that doesn't keep its object alive.
+function FieldDecl.weakTok(tree: postorder.Tree, node: integer): integer?
+    return token(tree, node, 37, 7, "FieldDecl.weakTok")
 end
 
 syntaxtree.FieldDecl = FieldDecl

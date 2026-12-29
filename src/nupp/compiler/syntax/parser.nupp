@@ -3103,6 +3103,17 @@ export function parse(source: string, filename: string?): ParseResult
                 e.value = add(e, parseType())
             elseif cur().kind == "name" then
                 e = cst.FieldDecl(kind = "fieldDecl")
+                -- Contextual: a field named `weak` is followed by a colon. C has no
+                -- such field.
+                local following = tokens[i + 1]
+                if cur().text == "weak"
+                    and n.kind ~= "cdefStruct"
+                    and following
+                    and following.kind == "name"
+                    and following.line == cur().line
+                then
+                    e.weakTok = add(e, advance())
+                end
                 e.name = add(e, advance())
                 if cur().kind == "," then
                     -- grouped fields ("x, y: float") are deliberately not part of the

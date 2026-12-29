@@ -1,0 +1,50 @@
+--[[
+The errors for stores that could make objects own each other, once every module of a
+program is known (nupp.compiler.ownershipcycles).
+
+One module may link objects and another let go of them, so neither can be judged alone.
+Each module's record keeps what it does, and this compares them.
+]]
+
+const diagnostic = require("nupp.compiler.diagnostic")
+const ownershipcycles = require("nupp.compiler.ownershipcycles")
+const {type ModuleRecord} = require("nupp.tools.build.cache")
+
+--- The errors in each of the modules `order` names, by the module's name.
+---
+--- @param records what a check kept of each module
+export function diagnostics(order: {string}, records: {[string]: ModuleRecord}): {[string]: {diagnostic.Diagnostic}}
+    local facts: {ownershipcycles.Facts} = {}
+    local names: {string} = {}
+    local paths: {string} = {}
+    for _, name in ipairs(order) do
+        local record = records[name]
+        if record ~= nil and record.ownership ~= nil then
+            facts[#facts + 1] = record.ownership as ownershipcycles.Facts
+            names[#names + 1] = name
+            paths[#paths + 1] = record.sourcePath as string
+        end
+    end
+    local out: {[string]: {diagnostic.Diagnostic}} = {}
+    for index, refusals in ipairs(ownershipcycles.refused(facts)) do
+        local found: {diagnostic.Diagnostic} = {}
+        for place, refusal in ipairs(refusals) do
+            local said = ownershipcycles.explained(refusal)
+            local at, drop = refusal.link.at, refusal.drop.at
+            found[place] = diagnostic.at(paths[index], at.offset, at.length, "NUPP2178", said.message, {
+                help = said.help,
+                related = {
+                    {
+                        span = {file = paths[refusal.dropIn], offset = drop.offset, length = drop.length},
+                        message = said.dropped,
+                    },
+                },
+            })
+        end
+        if #found > 0 then
+            out[names[index] as string] = found
+        end
+    end
+
+    return out
+end

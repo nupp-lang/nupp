@@ -2,8 +2,9 @@
 -- a field with itself and with an alias, a chain far deeper than any stack, a bounded
 -- release, weak indexes that forget an object with its last claim, and random programs
 -- without rings. Weak tables lose an entry with the object it names, and are freed with
--- entries in them. Each answers counts run.nupp works out on its own, plus a billion
--- for every check that failed.
+-- entries in them. A weak field reads as nil after its object's last release, whichever
+-- of the two goes first. Each answers counts run.nupp works out on its own, plus a
+-- billion for every check that failed.
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
@@ -331,6 +332,86 @@ end
 local function finish(h: heap.Heap*, q: claims.Queue*): nil
     while claims.drain(h, q, 64ULL) do
     end
+end
+
+-- Random programs over nodes with a strong and a weak field under sixteen roots. A step
+-- can store any root's node in any weak field, its own included, and can follow a weak
+-- field to a root. Answers the objects at the end and the roots whose weak field still
+-- names one.
+export function weakFields(steps: uint64, budget: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local q = native.pointer(room(a, native.sizeOf<claims.Queue>())) as claims.Queue*
+            local roots = room(a, 128ULL)
+            local i: uint64 = 0ULL
+            while i < 16ULL do
+                native.store64(native.pointer(roots + i * 8ULL), 0, values.NIL)
+                i = i + 1ULL
+            end
+            local x: uint64 = 88172645463325252ULL
+            i = 0ULL
+            while i < steps do
+                x = x ~ (x << 13ULL)
+                x = x ~ (x >> 7ULL)
+                x = x ~ (x << 17ULL)
+                local op = x & 15ULL
+                local root = roots + ((x >> 8ULL) & 15ULL) * 8ULL
+                local other = native.load64(native.pointer(roots + ((x >> 16ULL) & 15ULL) * 8ULL), 0)
+                local parent = native.load64(native.pointer(root), 0)
+                if op < 4ULL then
+                    -- A new node at a root, taking another root's node.
+                    local made = node(h, 2ULL)
+                    claims.retain(q, other)
+                    claims.replace(h, q, slotAt(made, 0ULL), other)
+                    claims.replace(h, q, root, made)
+                elseif op == 4ULL then
+                    claims.replace(h, q, root, values.NIL)
+                elseif parent ~= values.NIL then
+                    if op < 12ULL then
+                        claims.replaceWeak(h, q, slotAt(parent, 1ULL), other)
+                    elseif op < 14ULL then
+                        local below = held(parent, 0ULL)
+                        claims.retain(q, below)
+                        claims.replace(h, q, root, below)
+                    else
+                        -- What waits to be freed still claims its fields.
+                        finish(h, q)
+                        claims.replace(h, q, root, claims.readWeak(q, slotAt(parent, 1ULL)))
+                    end
+                end
+                claims.drain(h, q, budget)
+                i = i + 1ULL
+            end
+            finish(h, q)
+            answer = h.liveCount * 1000ULL
+            i = 0ULL
+            while i < 16ULL do
+                local parent = native.load64(native.pointer(roots + i * 8ULL), 0)
+                if parent ~= values.NIL and held(parent, 1ULL) ~= values.NIL then
+                    answer = answer + 1ULL
+                end
+                i = i + 1ULL
+            end
+            i = 0ULL
+            while i < 16ULL do
+                claims.replace(h, q, roots + i * 8ULL, values.NIL)
+                i = i + 1ULL
+            end
+            finish(h, q)
+            local made = h.stats.allocated
+            local bad = h.liveCount + miss(q.dropped == q.taken + made and q.waiting == 0ULL)
+            local links = claims.linksOf(q)
+            bad = bad + links.count
+            weaklinks.discard(links)
+            answer = answer + bad * WRONG
+            heap.destroy(h)
+        end
+    end
+
+    return answer
 end
 
 -- Random stores into two weak tables of `mode` between eight keys and eight values,

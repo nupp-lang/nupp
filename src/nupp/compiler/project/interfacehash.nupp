@@ -665,6 +665,7 @@ local function nominalParts(
         "defaults",
         "inheritedDefaults",
         "privateFields",
+        "weakFields",
         "borrowedRootFields",
         "fieldBorrowSources",
         "overloadedMethods",

@@ -293,6 +293,10 @@
           "match": "\\bconstructor\\b(?=\\s*\\()"
         },
         {
+          "name": "storage.modifier.weak.nupp",
+          "match": "\\bweak\\b(?=[ \\t]+[A-Za-z_][A-Za-z0-9_]*[ \\t]*:)"
+        },
+        {
           "match": "\\b(metamethod)([ \\t]+)(__[A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.type.function.nupp" },

@@ -190,6 +190,30 @@ record aliases. Both declarations support methods and interfaces. Only a
 `cdef struct` promises C layout. The compiler may inline either declaration
 when it preserves the observable semantics.
 
+#### Weak fields and ownership rings
+
+A field declared `weak` names an object without keeping it alive:
+
+```nupp
+record Entry
+    newer: Entry?
+    weak older: Entry?
+end
+```
+
+Its type is an optional record or other shared reference. Reading it gives
+the object, held for as long as the result is used, or nil once the last
+owner has let go. A struct can have a weak field, and its copies are weak too.
+`weak` is a word only in this position, so it stays usable as a name.
+
+Objects can reference each other in a cycle, but separately owned objects
+can't own each other in one, as they would never be freed. The compiler infers
+which objects share an owner, so a tree with parent pointers or a doubly linked
+list needs no annotation. The checker rejects a store only when it finds no
+common owner that stays bounded. The error shows the cycle and offers a `weak`
+field or a shared region. [Cycles](placement-and-collector.md#cycles) has the
+rule.
+
 #### Methods follow their declaration
 
 A record, struct or interface declares its fields and associated types inside

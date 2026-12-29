@@ -340,6 +340,13 @@ selection, pacing controls and hooks that force a collector cycle.
 Ordinary calls keep their syntax across suspension. No source lifetime
 annotations, `async` or `await` are required.
 
+One source restriction comes with reclamation. Nupp permits cyclic object
+graphs but prohibits cyclic ownership. The compiler infers common owners, and
+rejects a store only when it can't find a bounded one. The error explains the
+cycle and offers a `weak` field or a shared region. The
+[cycle rule](../../design/planning/rewrite-core/placement-and-collector.md#cycles)
+has the details. No collector is left to free such a ring.
+
 ### Numeric operations
 
 Keep ordinary scalar math and the existing `math.f32`, `math.i32`,
