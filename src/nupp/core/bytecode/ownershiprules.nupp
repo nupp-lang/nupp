@@ -27,11 +27,29 @@ away because its operands need the slow way has taken nothing.
 --- owned |
 --- | `typed` | a call: what the callee's signature says |
 --- | `result` | a typed return: what this function's signature says of each result |
---- | `answer` | a return to a call of anything: takes every result |
+--- | `answer` | a return to a call of anything: takes every result, and the pack it
+--- spreads |
 --- | `closure` | `owned`, and takes each capture, from past the slot byte 2 names |
 --- | `library` | a library call: reads its arguments, and its result is owned |
+--- | `handler` | `xpcall`'s: lends its handler the error, in the slot after byte 1's,
+--- and puts the answer there |
+--- | `element` | reads the slots byte 3 starts and byte 4 counts, and gives a claim to
+--- one |
+--- | `popped` | reads an element of the pack byte 2 names, and takes the pack when byte
+--- 5 is 1 |
 --- | `refused` | none yet: a function that has one doesn't pass |
-export type How = "row" | "new" | "boxed" | "typed" | "result" | "answer" | "closure" | "library" | "refused"
+export type How = "row"
+    | "new"
+    | "boxed"
+    | "typed"
+    | "result"
+    | "answer"
+    | "closure"
+    | "library"
+    | "handler"
+    | "element"
+    | "popped"
+    | "refused"
 
 --- One effect, as nupp.core.bytecode.ownership has them, with the byte that names each
 --- slot for the slot.
@@ -100,11 +118,12 @@ local function decided(how: How): Rule
     return {how = how, effects = {}, frees = "nothing", away = nil}
 end
 
-each("K Nil DataNew", row("plain 1"))
+each("K Nil", row("plain 1"))
 each("KV KBOX KSTR LT.I64 LE.I64 EQ.I64 LT.F64 LE.F64 EQ.F64", row("plain 1"))
 -- A number too large for its slot is an object of its own.
 each("BOX.I BOX.F", row("owned 1"))
-each("NewTable", row("owned 1"))
+-- A pack is one claim on every value in it.
+each("NewTable DataNew", row("owned 1"))
 each("NewCell", row("takes 2, owned 1"))
 each("NewClosure", decided("closure"))
 -- A module is the program's, which may replace it.
@@ -142,17 +161,21 @@ each("AWAIT.V", row("owned 1", "anything"))
 each("PANIC", row("takes 1"))
 each("NEW.FRAME NEW.REGION NEW.GC NEW.RESULT", decided("new"))
 each("LibCall", decided("library"))
-each("CALL CALLIMPORT CALLF CALLI CALLC", decided("boxed"))
+each("CallK CallV PCall CALL CALLIMPORT CALLF CALLI CALLC", decided("boxed"))
 each("CALLT", decided("typed"))
 each("Ret", row("takes 1"))
 each("RetN RetV", decided("answer"))
 each("RET.I RET.F RET.V RET.X RET.0 RET.N", decided("result"))
--- What a pack or an array on the data stack keeps alive, which these calls may spread,
--- and what the cleanup of an affine value takes, is for the lowering that emits the
--- claims to say.
-each("CallK CallV PCall DataPut DataGet FrameGet XPHandle Destroy", decided("refused"))
+each("DataPut", row("keeps 1, takes 2", "field"))
+each("DataGet", decided("popped"))
+each("FrameGet", decided("element"))
+each("XPHandle", decided("handler"))
+-- An affine value's cleanup borrows it. What keeps the value is dropped apart.
+each("Destroy", row("reads 1, reads 2", "anything"))
+-- An object in a region the program holds lives as long as the region.
+each("NEW.HELD", row("part 1 2"))
 -- When frame storage drops what is stored in it is `ownership-drops`' to say.
-each("NEWTABLE.FRAME NEWTABLE.REGION NEWCLOSURE.FRAME NEWCELL.FRAME NEW.HELD", decided("refused"))
+each("NEWTABLE.FRAME NEWTABLE.REGION NEWCLOSURE.FRAME NEWCELL.FRAME", decided("refused"))
 each("NEW.OWNED STOREF.I64.OWNED STOREF.F64.OWNED DROP", decided("refused"))
 
 -- The opcodes that never fail, so nothing says what they would drop. A jump may, where

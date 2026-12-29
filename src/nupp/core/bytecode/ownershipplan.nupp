@@ -324,17 +324,22 @@ local function lose(effects: {Effect}, first: integer, stop: integer): nil
 end
 
 -- A call of anything, whose window starts at slot `base`: `count` arguments follow it,
--- and `wanted` results land where they were.
-local function boxedCall(maker: Maker, base: integer, count: integer, wanted: integer): {Effect}
+-- and `wanted` results land where they were, or one pack of them all when that is 0. It
+-- may spread the pack in slot `spread` after its arguments, unless that is 0.
+local function boxedCall(maker: Maker, base: integer, count: integer, wanted: integer, spread: integer): {Effect}
     local effects: {Effect} = {}
     for slot = base, base + count do
         effects[#effects + 1] = effect("reads", slot, 0)
     end
-    for slot = base + 1, base + wanted do
+    if spread ~= 0 then
+        effects[#effects + 1] = effect("reads", spread, 0)
+    end
+    local results = math.max(1, wanted)
+    for slot = base + 1, base + results do
         effects[#effects + 1] = effect("owned", slot, 0)
     end
     lose(effects, base, base)
-    lose(effects, base + wanted + 1, maker.fn.claims.slots)
+    lose(effects, base + results + 1, maker.fn.claims.slots)
 
     return effects
 end
@@ -385,7 +390,47 @@ local function deciding(maker: Maker, how: rules.How, name: string, at: integer)
     if how == "new" then
         return {effect(b == 0 and "plain" or "owned", a, 0)}, false
     elseif how == "boxed" then
-        return boxedCall(maker, a, b, c), true
+        if name:find("^CALL") then
+            return boxedCall(maker, a, b, c, 0), true
+        elseif a ~= b + 1 then
+            return nil, false
+        end
+        -- CallV's pack is always there, and PCall's slot is one more than it says.
+        local spread = code:byte(at + 5)
+
+        return boxedCall(
+            maker,
+            a,
+            c,
+            code:byte(at + 4),
+            name == "CallV" and spread + 1 or name == "PCall" and spread or 0
+        ), true
+    elseif how == "handler" then
+        -- A call that wants its results in one pack has no error there yet.
+        local effects: {Effect} = {effect("reads", a, 0), effect("reads", b + 1, 0)}
+        if c ~= 0 then
+            effects[3] = effect("takes", a + 1, 0)
+        end
+        lose(effects, math.max(1, maker.fn.claims.slots - STAGED + 1), maker.fn.claims.slots)
+        effects[#effects + 1] = effect("owned", a + 1, 0)
+
+        return effects, true
+    elseif how == "element" then
+        local effects: {Effect} = {effect("reads", b + 1, 0)}
+        -- The last read clears them.
+        local kind = code:byte(at + 5) == 0 and "reads" or "takes"
+        for slot = c + 1, c + code:byte(at + 4) do
+            effects[#effects + 1] = effect(kind, slot, 0)
+        end
+        effects[#effects + 1] = effect("owned", a, 0)
+
+        return effects, false
+    elseif how == "popped" then
+        return {
+            effect(code:byte(at + 5) == 1 and "takes" or "reads", b + 1, 0),
+            effect("reads", c + 1, 0),
+            effect("owned", a, 0)
+        }, false
     elseif how == "typed" then
         local claims = maker.context.callee(read(code, at + 8, 8))
         if claims == nil then
@@ -397,6 +442,9 @@ local function deciding(maker: Maker, how: rules.How, name: string, at: integer)
         local effects: {Effect} = {}
         for slot = a, a + b - 1 do
             effects[#effects + 1] = effect("takes", slot, 0)
+        end
+        if name == "RetV" then
+            effects[#effects + 1] = effect("takes", c + 1, 0)
         end
 
         return effects, false
