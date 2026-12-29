@@ -1951,7 +1951,7 @@ export function install(c: state.Checker): state.StatHandlers
         end
 
         local function knownInteger(t)
-            return t and (wideOf(t) ~= nil or isA(t, T.integer))
+            return t and t ~= T.any and (wideOf(t) ~= nil or isA(t, T.integer))
         end
 
         local integerLoop = knownInteger(st) and (not stepT or knownInteger(stepT))
@@ -1993,8 +1993,8 @@ export function install(c: state.Checker): state.StatHandlers
         c.pushScope()
         c.scope.completionScope = S.field(view, stat, "body")
         local counter: T.Type = wide or (integerLoop and T.integer) or T.number
-        if counter == T.number and c.edition == 2 and (st == T.any or stepT == T.any) then
-            -- Edition 2 has no `number`, and either value may count in a float.
+        if counter == T.number and (st == T.any or stepT == T.any) then
+            -- Either value may count in a float, or both in integers.
             counter = T.any
         end
         local narrow: T.Type? = nil
