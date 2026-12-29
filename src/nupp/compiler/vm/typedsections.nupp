@@ -36,6 +36,10 @@ export type Entry = {
 export type Sections = {
     pool: {Entry},
     claims: string?,
+
+    --- With claims, a bit for each capture that is a cell in frame storage, or nil for
+    --- none. The runtime works it out from the closures it loads.
+    cells: integer?,
     layout: layouts.Layout
 }
 

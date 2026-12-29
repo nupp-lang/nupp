@@ -77,7 +77,7 @@ local function holds(name: string, source: string): {[string]: integer}
                     parameters = fn.nparams,
                     claims = claims[index - 1],
                     lands = fn.lands == true,
-                    cells = nil
+                    cells = fn.typed.cells
                 },
                 {
                     describe = describe,
@@ -214,13 +214,14 @@ end
 -- ---- Random functions -------------------------------------------------------
 
 -- Slot 0 is the closure and 1 to 5 are what a function works with, its parameters
--- first. Then the spare one, a call's window, and the last four, which a metamethod's
+-- first. Then two for arguments a call reads, the spare one, a call's window, and the last four, which a metamethod's
 -- call takes.
 const LOCALS = 5
 const PARAMETERS = 2
-const SPARE = 6
-const WINDOW = 7
-const SLOTS = 12
+const HOLDS = 2
+const SPARE = 8
+const WINDOW = 9
+const SLOTS = 14
 const FUNCTIONS = 600
 const LONGEST = 14
 const SEED = 20261229
@@ -297,7 +298,11 @@ local function group(at: integer, count: integer): {{any}}
     local id = draw(#TAKES) + 1
     local made: {{any}} = {{"GETUPVAL.V", a, 1}, {"Move", WINDOW, a}}
     for argument = 1, #TAKES[id] do
-        made[#made + 1] = {"Move", WINDOW + argument, localSlot()}
+        if draw(3) == 0 then
+            made[#made + 1] = {"BOX.I", WINDOW + argument, 0}
+        else
+            made[#made + 1] = {"Move", WINDOW + argument, localSlot()}
+        end
     end
     made[#made + 1] = {"CALLT", WINDOW, 0, 0, 0, id}
     made[#made + 1] = {"Move", a, WINDOW + 1}
@@ -359,6 +364,7 @@ local function drawn(typed: boolean): any
         parameters = PARAMETERS,
         slots = SLOTS,
         spare = SPARE + 1,
+        holds = HOLDS,
         taken = typed and {draw(2) == 0, draw(2) == 0} or {},
         results = typed and {plans.CLAIM} or {},
         lands = draw(3) == 0,
@@ -386,7 +392,7 @@ function M.randomFunctionsKeepTheirClaims(): nil
     for each = 1, FUNCTIONS do
         local body = drawn(each % 2 == 0)
         local ok, lowered = pcall(drops.lower, body)
-        test(ok, ("function %d: %s\n%s"):format(each, tostring(lowered), listing(body.instructions)))
+        test(ok and lowered ~= nil, ("function %d: %s\n%s"):format(each, tostring(lowered), listing(body.instructions)))
         local entry = lowered.entry
         local problem, at = plans.check(drops.checked(body, lowered.instructions, lowered.claims, entry), {
             describe = drops.describer(),

@@ -1047,7 +1047,7 @@ export function objects(op: uint64): uint64
     elseif op == 233ULL then -- TYPED_RELEASE_V
         return 0x200000001ULL
     elseif op == 234ULL then -- TYPED_TAKE_V
-        return 0x200000001ULL
+        return 0x200000007ULL
     elseif op == DATA_GET then
         return 0x200000001ULL
     elseif op == DATA_PUT then

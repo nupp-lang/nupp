@@ -43,6 +43,9 @@ export type Body = {
     slots: integer,
     spare: integer,
 
+    --- How many slots below that one are kept for arguments a call only reads.
+    holds: integer,
+
     --- What its typed entry says of its value parameters and results.
     taken: {boolean},
     results: {integer},
@@ -70,7 +73,11 @@ export type Lowered = {
     --- the instruction itself is.
     starts: {integer},
     places: {integer},
-    claims: plans.Claims
+    claims: plans.Claims,
+
+    --- A bit for each capture that is a cell in frame storage, by the function of each
+    --- closure it makes there.
+    framed: {[integer]: integer}
 }
 
 const WORD_BITS = 64
@@ -115,10 +122,18 @@ local record Work
     -- The slots of parameters the caller lends that the function claims.
     kept: {[integer]: boolean}
 
-    -- By instruction, the slot whose value goes through the spare one, and whether it
-    -- is moved there or claimed.
+    -- By step, the slots it gives a borrow of what outlives the function: the running
+    -- closure, or a cell in frame storage that one borrows.
+    outer: {integer}
+
+    -- A bit for each capture of a closure in frame storage that is a cell there, by
+    -- the closure's function.
+    framed: {[integer]: integer}
+
+    -- By instruction, the slot it takes a claim of its own of, by the spare one, and the
+    -- slot whose new value waits in the spare one until the old is dropped.
     through: {[integer]: integer}
-    moves: {[integer]: boolean}
+    diverted: {[integer]: integer}
 
     -- The cells in frame storage each closure slot may borrow.
     over: {[integer]: {[integer]: boolean}}
@@ -155,9 +170,14 @@ local function taking(kind: string): boolean
     return kind == "takes" or kind == "drops" or kind == "captures"
 end
 
+-- Whether `effect` borrows what outlives the function.
+local function outlives(effect: ownership.Effect): boolean
+    return effect.kind == "outer" or effect.kind == "part" and effect.from == 0
+end
+
 -- Which steps read and give each slot, and who comes before them.
 local function facts(w: Work): nil
-    w.uses, w.gives = empty(w), empty(w)
+    w.uses, w.gives, w.outer = empty(w), empty(w), empty(w)
     for at = 1, #w.steps do
         w.before[at] = {}
     end
@@ -167,6 +187,9 @@ local function facts(w: Work): nil
                 set(w, w.uses, at, effect.slot)
             else
                 set(w, w.gives, at, effect.slot)
+                if outlives(effect) then
+                    set(w, w.outer, at, effect.slot)
+                end
                 if borrowing(effect.kind) and effect.from > 0 then
                     set(w, w.uses, at, effect.from)
                 end
@@ -355,22 +378,34 @@ local function extent(w: Work, at: integer, slot: integer, loaned: boolean, cell
     return last
 end
 
+-- Whether instruction `at` gives values to slots none of its operands name.
+local function fixed(w: Work, at: integer): boolean
+    local name = w.body.instructions[at][1]
+    local described = bytecode.describe(name)
+    local rule = rules.of(name, described.fields, described.flow)
+
+    return rule ~= nil and (rule.how == "boxed" or rule.how == "typed" or rule.how == "handler")
+end
+
 -- Whether the claim in `root` lasts from instruction `first` until `last` reads a
 -- borrow of it.
 local function lasts(w: Work, root: integer, first: integer, last: integer): boolean
     if root == IMMORTAL then
         return true
     end
-    for at = first, last do
-        if last > first and does(w, at, root, giving)
-            or at < last and does(w, at, root, taking) and not continues(w, at, root)
-            or at == last and last > first and does(w, at, root, taking)
-        then
+    if first == last then
+        return true
+    end
+    for at = first, last - 1 do
+        if does(w, at, root, giving) or does(w, at, root, taking) and not continues(w, at, root) then
             return false
         end
     end
 
-    return true
+    -- The last may give the root another value after, by way of the spare slot.
+    return not does(w, last, root, function(kind: string): boolean
+        return kind == "lost" or taking(kind) or giving(kind) and fixed(w, last)
+    end)
 end
 
 -- What each slot holds as instruction `at` starts a run: a claim, but for a parameter
@@ -410,7 +445,8 @@ local function spread(w: Work, first: {integer}, given: boolean): {integer}
             for word = 1, w.words do
                 local index = (at - 1) * w.words + word
                 local target = (to - 1) * w.words + word
-                local out = given and first[index] | w.gives[index] or first[index] & ~w.gives[index]
+                local out = given and first[index] | w.gives[index] & ~w.outer[index]
+                    or first[index] & ~w.gives[index] | w.outer[index]
                 local more = first[target] | out
                 if more ~= first[target] then
                     first[target], changed = more, true
@@ -448,7 +484,8 @@ local function entries(w: Work): {integer}
     return w.body.entry == 0 and {1} or {1, w.body.entry}
 end
 
--- Which slots still hold a parameter the caller lends, by step.
+-- Which slots still hold a parameter the caller lends, or another borrow of what
+-- outlives the function, by step.
 local function lending(w: Work): {integer}
     local lent = empty(w)
     for _, entry in ipairs(entries(w)) do
@@ -523,9 +560,11 @@ local function choose(w: Work): boolean
             local step = w.steps[part]
             local captured: {[integer]: boolean} = {}
             local closure: integer = 0
+            local bits: integer, capture: integer = 0, 0
             for _, effect in ipairs(step.effects) do
                 local slot, kind = effect.slot, effect.kind
                 if kind == "captures" and cells[slot] then
+                    bits = bits | (1 << capture)
                     local value = assert(held[slot])
                     local root = value.kind == "owned" and slot or value.root
                     if root ~= IMMORTAL then
@@ -533,6 +572,11 @@ local function choose(w: Work): boolean
                     end
                 elseif kind == "closure" then
                     closure = slot
+                end
+                if kind == "captures" then
+                    capture += 1
+                elseif kind == "closure" then
+                    w.framed[w.body.instructions[at][3] as integer] = bits
                 end
                 if ownership.consumes(effect) then
                     continue
@@ -571,7 +615,26 @@ local function choose(w: Work): boolean
                 local root = source.kind == "owned" and from or source.root
                 local loaned = source.loaned or kind == "loan"
                 local last = extent(w, at, slot, loaned, cells[slot] == true)
-                if last ~= nil and lasts(w, root, at, last) and not w.claimed[at] then
+                if outlives(effect) and not w.kept[slot] then
+                    given[slot] = Held(kind = "borrow", root = IMMORTAL, loaned = false, made = at)
+                    continue
+                end
+                local spent = source.kind == "owned"
+                    and kind == "copied"
+                    and from ~= slot
+                    and (pinned[from] or 0) <= at
+                    and not continues(w, at, from)
+                    and not escapes(w, at, from)
+                -- A claim nothing else reads goes along, which costs nothing either and
+                -- leaves its slot free, but not into a call that loses it.
+                local moves = spent
+                    and last ~= nil
+                    and last > at
+                    and not cells[from]
+                    and not does(w, last, slot, function(each: string): boolean
+                        return each == "lost" or giving(each) and fixed(w, last)
+                    end)
+                if last ~= nil and not moves and lasts(w, root, at, last) and not w.claimed[at] then
                     given[slot] = Held(kind = "borrow", root = root, loaned = loaned, made = at)
                     if root ~= IMMORTAL and last > at then
                         pins[#pins + 1] = {root, last}
@@ -584,12 +647,6 @@ local function choose(w: Work): boolean
                     -- One claim there does for every copy.
                     w.claimed[source.made], again = true, true
                 end
-                local spent = source.kind == "owned"
-                    and kind == "copied"
-                    and from ~= slot
-                    and (pinned[from] or 0) <= at
-                    and not continues(w, at, from)
-                    and not escapes(w, at, from)
                 w.choices[at] = spent and "move" or "retain"
                 local over = w.over[from]
                 if spent and over ~= nil then
@@ -618,16 +675,8 @@ local function choose(w: Work): boolean
     return again
 end
 
--- The slot instruction `at` leaves as it was when it fails and the function goes on, or
--- nil. What was there may be gone, so it has to be nil first. A call that fails leaves
--- nil itself.
-local function kept(w: Work, at: integer): integer?
-    local name = w.body.instructions[at][1]
-    local described = bytecode.describe(name)
-    local rule = rules.of(name, described.fields, described.flow)
-    if not w.body.lands or rules.sure(name) or rule == nil or rule.how == "boxed" or rule.how == "typed" then
-        return nil
-    end
+-- The slot instruction `at` gives a value, or nil for one that gives none.
+local function gives(w: Work, at: integer): integer?
     for _, part in ipairs(parts(w, at)) do
         for _, effect in ipairs(w.steps[part].effects) do
             if giving(effect.kind) and effect.kind ~= "lost" then
@@ -639,57 +688,58 @@ local function kept(w: Work, at: integer): integer?
     return nil
 end
 
--- Finds the instructions one of whose slots has to go through the spare one: a claim it
--- takes that is read later or by itself, or one it overwrites having read it.
---
--- The first pass, `taken`, is of what is taken: which slots owe a claim, which the
--- other is decided by, depends on it.
-local function reroute(w: Work, taken: boolean): nil
+-- Whether instruction `at` reads or takes what is in `slot`.
+local function needs(w: Work, at: integer, slot: integer): boolean
+    for _, part in ipairs(parts(w, at)) do
+        for _, effect in ipairs(w.steps[part].effects) do
+            if ownership.consumes(effect) and effect.slot == slot
+                or not ownership.consumes(effect) and effect.from == slot
+            then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+-- The slot instruction `at` leaves as it was when it fails and the function goes on, or
+-- nil. What was there may be gone, so it has to be nil first. A call that fails leaves
+-- nil itself.
+local function kept(w: Work, at: integer): integer?
+    local name = w.body.instructions[at][1]
+    local described = bytecode.describe(name)
+    local rule = rules.of(name, described.fields, described.flow)
+    if not w.body.lands or rules.sure(name) or rule == nil or rule.how == "boxed" or rule.how == "typed" then
+        return nil
+    end
+
+    return gives(w, at)
+end
+
+-- Finds the instructions that take a claim which is read later, or by themselves. They
+-- take another, by the spare slot.
+local function reroute(w: Work): nil
     local lent = lending(w)
     for at = 1, w.size do
         for _, part in ipairs(parts(w, at)) do
             local step = w.steps[part]
             for index, effect in ipairs(step.effects) do
                 local slot = effect.slot
-                local through = false
-                if taken and (effect.kind == "takes" or effect.kind == "drops") then
-                    through = has(w, lent, part, slot)
-                    for _, to in ipairs(step.next) do
-                        through = through or not has(w, w.gives, part, slot) and has(w, w.live, to, slot)
-                    end
-                    for other, each in ipairs(step.effects) do
-                        through = through
-                            or other ~= index
-                            and (
-                                ownership.consumes(each) and each.slot == slot
-                                or not ownership.consumes(each) and each.from == slot
-                            )
-                    end
-                    if not through and kept(w, at) == slot then
-                        through, w.moves[at] = true, true
-                    end
-                    w.moves[at] = w.moves[at] or false
-                elseif not taken
-                    and giving(effect.kind)
-                    and w.choices[at] ~= "move"
-                    and (has(w, w.uses, part, slot) or part ~= at and has(w, w.uses, at, slot))
-                    and has(w, w.owed, at, slot)
-                then
-                    local ended = false
-                    for _, each in ipairs(step.effects) do
-                        ended = ended or each.slot == slot and taking(each.kind)
-                    end
-                    for _, each in ipairs(w.steps[at].effects) do
-                        ended = ended or each.slot == slot and taking(each.kind)
-                    end
-                    through = not ended
-                    if through then
-                        assert(
-                            effect.kind ~= "lost",
-                            "a claim in slot " .. slot - 1 .. " that the call at " .. at - 1 .. " loses"
+                if effect.kind ~= "takes" and effect.kind ~= "drops" then
+                    continue
+                end
+                local through = has(w, lent, part, slot)
+                for _, to in ipairs(step.next) do
+                    through = through or not has(w, w.gives, part, slot) and has(w, w.live, to, slot)
+                end
+                for other, each in ipairs(step.effects) do
+                    through = through
+                        or other ~= index
+                        and (
+                            ownership.consumes(each) and each.slot == slot
+                            or not ownership.consumes(each) and each.from == slot
                         )
-                        w.moves[at] = true
-                    end
                 end
                 if through then
                     local known = w.through[at]
@@ -697,6 +747,35 @@ local function reroute(w: Work, taken: boolean): nil
                     w.through[at] = slot
                 end
             end
+        end
+    end
+end
+
+-- Finds the instructions that give a slot a value while it still has a claim they need,
+-- or a value they need and leave there when they fail. They give the spare slot theirs,
+-- and it goes on from there.
+local function divert(w: Work): nil
+    for at = 1, w.size do
+        for _, part in ipairs(parts(w, at)) do
+            for _, effect in ipairs(w.steps[part].effects) do
+                assert(
+                    effect.kind ~= "lost" or not has(w, w.owed, at, effect.slot) or does(w, at, effect.slot, taking),
+                    "a claim in slot " .. effect.slot - 1 .. " that the call at " .. at - 1 .. " loses"
+                )
+            end
+        end
+        local slot = gives(w, at)
+        if slot == nil then
+            continue
+        end
+        local owed = has(w, w.owed, at, slot) and not does(w, at, slot, taking)
+        if w.choices[at] == "move" and needs(w, at, slot) then
+            owed = false
+        end
+        if owed or kept(w, at) == slot and w.through[at] ~= slot and needs(w, at, slot) then
+            assert(not fixed(w, at), "a claim in slot " .. slot - 1 .. " where the call at " .. at - 1 .. " answers")
+            assert(kept(w, at) == nil or w.through[at] == nil, "two values of one instruction need the spare slot")
+            w.diverted[at] = slot
         end
     end
 end
@@ -735,9 +814,6 @@ local function after(w: Work, at: integer, origin: integer): {integer}
     local through = at == origin and w.through[at] or nil
     if through ~= nil then
         set(w, owed, 1, w.body.spare)
-        if w.moves[at] then
-            clear(w, owed, 1, through)
-        end
     end
     transfer(w, owed, at, origin)
 
@@ -842,36 +918,22 @@ local function takesAt(name: string, offset: integer): boolean
     return false
 end
 
--- Whether instruction `at` reads or takes what is in `slot`.
-local function needs(w: Work, at: integer, slot: integer): boolean
-    for _, part in ipairs(parts(w, at)) do
-        for _, effect in ipairs(w.steps[part].effects) do
-            if ownership.consumes(effect) and effect.slot == slot
-                or not ownership.consumes(effect) and effect.from == slot
-            then
-                return true
-            end
-        end
-    end
-
-    return false
-end
-
--- Instruction `at` as it is after `w`'s decisions, reading what was in slot `aside`
--- from the spare one.
-local function rewritten(w: Work, at: integer, aside: integer?): {any}
+-- Instruction `at` as it is after `w`'s decisions.
+local function rewritten(w: Work, at: integer): {any}
     local old = w.body.instructions[at]
     local made: {any} = {}
     for index, operand in ipairs(old) do
         made[index] = operand
     end
-    local through = aside or w.through[at]
-    if through ~= nil then
+    local through, diverted = w.through[at], w.diverted[at]
+    if through ~= nil or diverted ~= nil then
         for index, field in ipairs(bytecode.describe(old[1]).fields) do
-            if field.class == "v"
-                and field.mode == "use"
-                and made[index + 1] == through - 1
-                and (aside ~= nil or w.moves[at] or takesAt(old[1], field.offset))
+            local slot = field.class == "v" and (old[index + 1] as integer) + 1 or 0
+            if slot ~= 0
+                and (
+                    field.mode == "def" and slot == diverted
+                    or field.mode == "use" and slot == through and takesAt(old[1], field.offset)
+                )
             then
                 made[index + 1] = w.body.spare - 1
             end
@@ -912,6 +974,43 @@ local function claimed(w: Work, at: integer): integer?
     return nil
 end
 
+-- What follows instruction `at` on the way from its step `part` to `to`, before what is
+-- read no more is dropped: the claim of what it borrowed, and what waits in the spare
+-- slot put where it goes.
+local function settled(w: Work, at: integer, part: integer, to: integer): {{any}}
+    local made: {{any}} = {}
+    local gets, claims, owned = false, false, false
+    local slot = gives(w, at)
+    if slot == nil then
+        return made
+    end
+    for _, effect in ipairs(w.steps[part].effects) do
+        if effect.slot == slot and giving(effect.kind) and effect.kind ~= "lost" then
+            gets = true
+            claims = borrowing(effect.kind) and claimed(w, at) ~= nil
+            owned = effect.kind == "owned"
+                or effect.kind == "cell"
+                or effect.kind == "closure"
+                or borrowing(effect.kind) and w.choices[at] ~= nil
+        end
+    end
+    local diverted = w.diverted[at] ~= nil
+    local from = diverted and w.body.spare or slot
+    if claims then
+        made[1] = {RETAIN, from - 1, from - 1}
+    end
+    if diverted and gets then
+        if has(w, w.owed, at, slot) and not does(w, at, slot, taking) then
+            made[#made + 1] = {RELEASE, slot - 1}
+        end
+        if owned or has(w, w.live, to, slot) then
+            made[#made + 1] = {owned and TAKE or "Move", slot - 1, from - 1}
+        end
+    end
+
+    return made
+end
+
 -- Writes the instructions out with what `w` decided.
 local function write(w: Work): Lowered
     local out: Lowered = {
@@ -920,7 +1019,8 @@ local function write(w: Work): Lowered
         origins = {},
         starts = {},
         places = {},
-        claims = {slots = w.body.slots, taken = w.body.taken, results = w.body.results, frees = true, runs = {}}
+        claims = {slots = w.body.slots, taken = w.body.taken, results = w.body.results, frees = true, runs = {}},
+        framed = w.framed
     }
 
     local function emit(instruction: {any}, origin: integer): integer
@@ -930,9 +1030,9 @@ local function write(w: Work): Lowered
         return #out.instructions
     end
 
-    local function release(slots: {integer}, origin: integer): nil
-        for _, slot in ipairs(slots) do
-            emit({RELEASE, slot - 1}, origin)
+    local function each(instructions: {{any}}, origin: integer): nil
+        for _, instruction in ipairs(instructions) do
+            emit(instruction, origin)
         end
     end
 
@@ -947,7 +1047,8 @@ local function write(w: Work): Lowered
         at: integer,
         operand: integer,
         target: integer,
-        drops: {integer},
+        after: {{any}},
+        owed: {integer},
         origin: integer
     }} = {}
     local dropped = ""
@@ -985,12 +1086,13 @@ local function write(w: Work): Lowered
         end
         out.starts[at] = #out.instructions + 1
         local old = w.body.instructions[at]
-        local next: {[integer]: boolean}, away: {[integer]: boolean} = {}, {}
+        local next: {{any}}, away: {{any}}, owedAway: {integer} = {}, {}, {}
         local target: integer? = nil
         local operand = jumpOperand(old[1])
         if operand ~= nil then
             target = at + 1 + (old[operand as integer] as integer)
         end
+        local dead: {[integer]: boolean} = {}
         for _, part in ipairs(parts(w, at)) do
             local owed = after(w, part, at)
             local ways = w.steps[part].next
@@ -1004,38 +1106,54 @@ local function write(w: Work): Lowered
                     local jumped = target ~= nil
                         and to == target
                         and (to ~= at + 1 or way == 2 or part ~= at and part == w.steps[at].next[2])
-                    for _, slot in ipairs(dying(w, owed, to)) do
-                        (jumped and away or next)[slot] = true
+                    local dies = dying(w, owed, to)
+                    if jumped then
+                        away = settled(w, at, part, to)
+                        for _, slot in ipairs(dies) do
+                            away[#away + 1] = {RELEASE, slot - 1}
+                            clear(w, owed, 1, slot)
+                        end
+                        owedAway = owed
+                    else
+                        for _, slot in ipairs(dies) do
+                            dead[slot] = true
+                        end
+                        -- A way it fails by goes on as the other does.
+                        if #next == 0 then
+                            next = settled(w, at, part, to)
+                        end
                     end
                 end
             end
         end
+        for _, slot in ipairs(sorted(dead)) do
+            next[#next + 1] = {RELEASE, slot - 1}
+        end
         local through = w.through[at]
         if through ~= nil then
-            emit({w.moves[at] and TAKE or RETAIN, w.body.spare - 1, through - 1}, at)
+            emit({RETAIN, w.body.spare - 1, through - 1}, at)
         end
         local flow = bytecode.describe(old[1]).flow
         if flow == "jump" then
-            release(sorted(away), at)
+            each(away, at)
             away = {}
         end
-        local blank, aside: integer? = kept(w, at), nil
+        local blank = kept(w, at)
         if blank ~= nil then
-            if through ~= blank and needs(w, at, blank) then
-                assert(through == nil, "a claim and a value of one instruction need the spare slot")
-                aside = blank
-                emit({"Move", w.body.spare - 1, blank - 1}, at)
-            end
-            emit({"Nil", blank - 1}, at)
+            emit({"Nil", (w.diverted[at] ~= nil and w.body.spare or blank) - 1}, at)
         end
-        local place = emit(rewritten(w, at, aside), at)
+        local place = emit(rewritten(w, at), at)
         out.places[at] = place
         if operand ~= nil then
-            local drops = sorted(away)
-            if #drops > 0 then
-                detours[
-                    #detours + 1
-                ] = {at = place, operand = operand as integer, target = target as integer, drops = drops, origin = at}
+            if #away > 0 then
+                detours[#detours + 1] = {
+                    at = place,
+                    operand = operand as integer,
+                    target = target as integer,
+                    after = away,
+                    owed = owedAway,
+                    origin = at
+                }
             else
                 jumps[#jumps + 1] = {at = place, operand = operand as integer, target = target as integer}
             end
@@ -1047,9 +1165,6 @@ local function write(w: Work): Lowered
             end
             if through ~= nil then
                 set(w, owed, 1, w.body.spare)
-                if w.moves[at] then
-                    clear(w, owed, 1, through)
-                end
             end
             for _, effect in ipairs(w.steps[at].effects) do
                 if taking(effect.kind) then
@@ -1058,22 +1173,14 @@ local function write(w: Work): Lowered
             end
             say(place, owed)
         end
-        local slot = claimed(w, at)
-        if slot ~= nil then
-            emit({RETAIN, slot - 1, slot - 1}, at)
-        end
-        release(sorted(next), at)
+        each(next, at)
     end
     out.starts[w.size + 1] = #out.instructions + 1
     for _, detour in ipairs(detours) do
         out.instructions[detour.at][detour.operand] = #out.instructions - detour.at
-        release(detour.drops, detour.origin)
+        each(detour.after, detour.origin)
         local place = emit({"Jmp", 0}, detour.origin)
-        local owed = after(w, detour.origin, detour.origin)
-        for _, slot in ipairs(detour.drops) do
-            clear(w, owed, 1, slot)
-        end
-        say(place, owed)
+        say(place, detour.owed)
         jumps[#jumps + 1] = {at = place, operand = 2, target = detour.target}
     end
     for _, jump in ipairs(jumps) do
@@ -1122,8 +1229,8 @@ export function checked(body: Body, instructions: {{any}}, claims: plans.Claims,
     }
 end
 
---- `body` with its claims.
-export function lower(body: Body): Lowered
+-- What is worked out about `body`, before anything is decided.
+local function prepared(body: Body): Work
     local said: plans.Claims = {slots = body.slots, taken = body.taken, results = body.results, frees = true, runs = {}}
     local plan, wrong, at = plans.plan(checked(body, body.instructions, said, body.entry), {
         describe = describer(),
@@ -1146,8 +1253,10 @@ export function lower(body: Body): Lowered
         choices = {},
         claimed = {},
         kept = {},
+        outer = {},
+        framed = {},
         through = {},
-        moves = {},
+        diverted = {},
         over = {}
     )
     for from, step in ipairs(w.steps) do
@@ -1170,6 +1279,13 @@ export function lower(body: Body): Lowered
     if body.entry ~= 0 then
         w.joins[body.entry] = true
     end
+
+    return w
+end
+
+-- Decides what `w` does with its claims, and writes it out.
+local function decided(w: Work): Lowered
+    local body = w.body
     for at = 1, w.size do
         local slot = kept(w, at)
         if slot ~= nil then
@@ -1192,10 +1308,128 @@ export function lower(body: Body): Lowered
     end
     liveness(w)
     owing(w)
-    reroute(w, true)
+    reroute(w)
     owing(w)
-    reroute(w, false)
-    owing(w)
+    divert(w)
 
     return write(w)
+end
+
+-- An instruction that gives a call's window a claim the call only reads, and which of
+-- the slots kept for those has it instead.
+local type Argument = {slot: integer, hold: integer}
+
+-- Finds those of `w`, by instruction, and how many slots they need. The call loses its
+-- window, so a claim there would be too.
+local function arguments(w: Work): ({[integer]: Argument}, integer)
+    local found: {[integer]: Argument} = {}
+    local most: integer = 0
+    local made: {[integer]: integer} = {}
+    for at = 1, w.size do
+        if w.joins[at] then
+            made = {}
+        end
+        local count: integer = 0
+        for _, effect in ipairs(w.steps[at].effects) do
+            local from = effect.kind == "reads" and made[effect.slot] or nil
+            if from ~= nil
+                and found[from] == nil
+                and does(w, at, effect.slot, |kind| -> kind == "lost" or giving(kind) and fixed(w, at))
+                and does(w, from, effect.slot, |kind| -> kind == "owned" or kind == "loan" or kind == "part")
+            then
+                count += 1
+                found[from] = {slot = effect.slot, hold = count}
+                most = math.max(most, count) as integer
+            end
+        end
+        for _, part in ipairs(parts(w, at)) do
+            for _, effect in ipairs(w.steps[part].effects) do
+                if giving(effect.kind) then
+                    if fixed(w, at) then
+                        made[effect.slot] = nil
+                    else
+                        made[effect.slot] = at
+                    end
+                end
+            end
+        end
+    end
+
+    return found, most
+end
+
+-- `body` with each of `found` given its slot, and a copy of that put in the window.
+-- Beside it, where each instruction is, one past the last included.
+local function holding(body: Body, found: {[integer]: Argument}): (Body, {integer})
+    local instructions: {{any}}, places: {integer} = {}, {}
+    for at, old in ipairs(body.instructions) do
+        local made: {any} = {}
+        for index, operand in ipairs(old) do
+            made[index] = operand
+        end
+        instructions[#instructions + 1] = made
+        places[at] = #instructions
+        local argument = found[at]
+        if argument ~= nil then
+            local hold = body.spare - 1 - argument.hold
+            for index, field in ipairs(bytecode.describe(old[1]).fields) do
+                if field.class == "v" and field.mode == "def" and old[index + 1] == argument.slot - 1 then
+                    made[index + 1] = hold
+                end
+            end
+            instructions[#instructions + 1] = {"MOV.V", argument.slot - 1, hold}
+        end
+    end
+    places[#places + 1] = #instructions + 1
+    for at, old in ipairs(body.instructions) do
+        local operand = jumpOperand(old[1])
+        if operand ~= nil then
+            local target = at + 1 + (old[operand as integer] as integer)
+            instructions[places[at]][operand] = places[target] - places[at] - 1
+        end
+    end
+
+    return {
+        instructions = instructions,
+        entry = body.entry == 0 and 0 or places[body.entry],
+        parameters = body.parameters,
+        slots = body.slots,
+        spare = body.spare,
+        holds = body.holds,
+        taken = body.taken,
+        results = body.results,
+        lands = body.lands,
+        cells = body.cells,
+        callee = body.callee
+    }, places
+end
+
+--- `body` with its claims, or nil and how many slots it has to keep for arguments.
+export function lower(body: Body): (Lowered?, integer)
+    local w = prepared(body)
+    local found, most = arguments(w)
+    if most > body.holds then
+        return nil, most
+    elseif most == 0 then
+        return decided(w), 0
+    end
+    local held, places = holding(body, found)
+    local out = decided(prepared(held))
+    local from: {integer} = {}
+    for at = 1, #body.instructions do
+        for place = places[at], places[at + 1] - 1 do
+            from[place] = at
+        end
+    end
+    local starts: {integer}, own: {integer} = {}, {}
+    for at, place in ipairs(places) do
+        starts[at] = out.starts[place]
+        own[at] = out.places[place] or 0
+    end
+    for at, origin in ipairs(out.origins) do
+        out.origins[at] = assert(from[origin])
+    end
+    out.starts, out.places = starts, own
+
+    return out, most
 end
