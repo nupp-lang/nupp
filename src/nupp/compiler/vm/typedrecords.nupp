@@ -41,6 +41,7 @@ const constructionsites = require("nupp.compiler.vm.constructionsites")
 const loopregions = require("nupp.compiler.vm.loopregions")
 const frametables = require("nupp.compiler.vm.frametables")
 const frameclosures = require("nupp.compiler.vm.frameclosures")
+const framestrings = require("nupp.compiler.vm.framestrings")
 const placement = require("nupp.compiler.placement")
 const slotassignment = require("nupp.compiler.vm.slotassignment")
 
@@ -91,13 +92,14 @@ export record Offer
     params: {[integer]: boolean}
 end
 
---- A graph's typed objects: by block id and operation index, what each
---- operation that touches one becomes, by block id the object the call that ends it
---- answers, the calls whose callee gets and gives its objects, what each call offered,
---- the parameters that are objects, the values an object is in, and the regions loops
---- keep them in. Beside them, by block id and operation index, the tables that go in
---- frame storage (nupp.compiler.vm.frametables), the closures and cells that do
---- (nupp.compiler.vm.frameclosures), and the values each of those is in.
+--- A graph's typed objects: by block id and operation index, what each operation that
+--- touches one becomes, by block id the object the call that ends it answers, the calls
+--- whose callee gets and gives its objects, what each call offered, the parameters that
+--- are objects, the values an object is in, and the regions loops keep them in. Beside
+--- them, by block id and operation index, the tables that go in frame storage
+--- (nupp.compiler.vm.frametables), the closures and cells that do
+--- (nupp.compiler.vm.frameclosures), the library call that makes each joined string
+--- that does (nupp.compiler.vm.framestrings), and the values each of those is in.
 export record Plan
     count: integer
     at: {[integer]: {[integer]: Access}}
@@ -109,6 +111,7 @@ export record Plan
     regions: loopregions.Regions
     tables: {[integer]: {[integer]: Table}}
     closures: {[integer]: {[integer]: Closing}}
+    texts: {[integer]: {[integer]: integer}}
     tabled: {[integer]: boolean}
 end
 
@@ -138,6 +141,7 @@ export function none(): Plan
         regions = loopregions.Regions(count = 0, edges = {}),
         tables = {},
         closures = {},
+        texts = {},
         tabled = {}
     )
 end
@@ -185,6 +189,23 @@ local function close(plan: Plan, made: {frameclosures.Site}, placed: {loopregion
     end
 end
 
+-- Puts the joined strings `made`, where `placed` says each goes from index `first` on,
+-- in `plan`.
+local function join(plan: Plan, made: {framestrings.Site}, placed: {loopregions.Placing}, first: integer): nil
+    for index, site in ipairs(made) do
+        local where = placed[first + index]
+        if where ~= "kept" then
+            local byBlock = plan.texts[site.block] or {}
+            plan.texts[site.block] = byBlock
+            byBlock[site.at] = framestrings.joining(where == "inside")
+            for value in pairs(site.held) do
+                plan.tabled[value] = true
+            end
+            plan.count += 1
+        end
+    end
+end
+
 -- The opcode that builds an object where its function's caller asked for it.
 const RESULT_OPCODE = "NEW.RESULT"
 
@@ -193,8 +214,8 @@ local function move(object: Object, class: string): nil
     object.class, object.opcode = class, class == "result" and RESULT_OPCODE or assert(placement.OPCODES[class])
 end
 
---- Puts the region objects and tables of `plan` on the collected heap, and every
---- closure and cell, for a function with no register left for its loops' regions.
+--- Puts the region objects, tables and strings of `plan` on the collected heap, and
+--- every closure and cell, for a function with no register left for its loops' regions.
 export function collect(plan: Plan): nil
     for _, object in pairs(plan.calls) do
         if object.class == "region" then
@@ -211,6 +232,13 @@ export function collect(plan: Plan): nil
     for _, byBlock in pairs(plan.tables) do
         for at, table in pairs(byBlock) do
             if table.opcode == REGION_TABLE then
+                byBlock[at] = nil
+            end
+        end
+    end
+    for _, byBlock in pairs(plan.texts) do
+        for at, call in pairs(byBlock) do
+            if call == framestrings.joining(true) then
                 byBlock[at] = nil
             end
         end
@@ -975,21 +1003,23 @@ end
 --- objects the callee of each call that may be typed gives and takes. With `own`, the
 --- plan of the body a typed call runs, whose signature it is. `tables` are the graph's
 --- tables that may go in frame storage; one a construction builds typed does not.
---- `closures` are its closures and cells that do.
+--- `closures` are its closures and cells that do, and `texts` the strings it joins that
+--- may.
 export function plan(
     read: Reader,
     constructions: {[integer]: constructionsites.Construction},
     callees: {[integer]: Signature},
     own: Signature?,
     tables: {frametables.Candidate}?,
-    closures: {frameclosures.Site}?
+    closures: {frameclosures.Site}?,
+    texts: {framestrings.Site}?
 ): Plan
     local out = none()
     local made: {frametables.Candidate} = {}
     if next(constructions) == nil
         and next(callees) == nil
         and own == nil
-        and #(tables or {}) + #(closures or {}) == 0
+        and #(tables or {}) + #(closures or {}) + #(texts or {}) == 0
     then
         return out
     end
@@ -1046,6 +1076,9 @@ export function plan(
     for _, site in ipairs(closures or {}) do
         placing[#placing + 1] = {block = site.block, held = site.held}
     end
+    for _, site in ipairs(texts or {}) do
+        placing[#placing + 1] = {block = site.block, held = site.held}
+    end
     local placed, regions = loopregions.plan(read.g, placing)
     for index, object in ipairs(framed) do
         if placed[index] ~= "outside" then
@@ -1054,6 +1087,7 @@ export function plan(
     end
     place(out, made, placed, #framed)
     close(out, closures or {}, placed, #framed + #made)
+    join(out, texts or {}, placed, #framed + #made + #(closures or {}))
     out.regions = regions
 
     return out

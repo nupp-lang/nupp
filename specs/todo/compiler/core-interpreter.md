@@ -598,6 +598,10 @@ closure that ends no later. Every closure of a function has to give the same fra
 cells, so `load` keeps them by function, checks a function after its maker, and
 reads its captures by them.
 
+A string `STRING_JOIN_FRAME` or `STRING_JOIN_REGION` makes may be copied, joined again,
+and be an operand of an instruction whose row names that operand in `texts`: a
+comparison, a length or the key of a read. Nothing else takes one.
+
 A function that owns affine values goes on after an instruction that raised, to
 destroy them (`runtime/core/guestlanding.nupp`). That instruction left its slots as they
 were, so there:

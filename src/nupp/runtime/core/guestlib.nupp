@@ -386,8 +386,10 @@ export function call(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint
         return gueststrings.gmatchvalues(ctx, a)
     elseif id == librarycalls.STRING_GMATCH_NEXT then
         return gueststrings.gmatchNext(ctx, a)
-    elseif id == librarycalls.CONCAT2 then
+    elseif id == librarycalls.CONCAT2 or id == stringfills.STRING_JOIN then
         return gueststrings.concat2(ctx, a, b)
+    elseif id == stringfills.STRING_JOIN_FRAME or id == stringfills.STRING_JOIN_REGION then
+        return gueststrings.join(ctx, a, b, id - stringfills.STRING_JOIN_FRAME)
     elseif id == librarycalls.DIVIDE then
         return guestnumbers.divide(ctx, a, b)
     elseif id == librarycalls.FLOOR_DIVIDE then

@@ -2106,7 +2106,7 @@ export function hooks(keepRecords: boolean?): any
             local joined = landed(
                 ctx,
                 node,
-                ctx.emit(node, "LibCall", {corelibrary.id("CONCAT2"), ctx.readHeld(held), value}, "tagged")
+                ctx.emit(node, "LibCall", {corelibrary.id("STRING_JOIN"), ctx.readHeld(held), value}, "tagged")
             )
             ctx.release(held)
             held = ctx.hold(joined)
@@ -2809,7 +2809,7 @@ export function hooks(keepRecords: boolean?): any
                     byte = landed(
                         ctx,
                         node,
-                        ctx.emit(node, "LibCall", {corelibrary.id("CONCAT2"), ctx.readHeld(before), byte}, "tagged")
+                        ctx.emit(node, "LibCall", {corelibrary.id("STRING_JOIN"), ctx.readHeld(before), byte}, "tagged")
                     )
                     ctx.release(before)
                     text = nil

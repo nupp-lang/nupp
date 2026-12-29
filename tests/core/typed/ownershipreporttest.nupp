@@ -163,6 +163,23 @@ function M.missedStorageIsNotAnAllocation(): nil
     )
 end
 
+-- A library call builds a string in the storage it names.
+function M.aJoinedStringSaysWhereItIs(): nil
+    local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
+
+    local function joined(name: string): string
+        return reported(SOURCE, {text = {{34, {"LibCall", 0, corelibrary.id(name), 0, 2}}}}, {}).text ?? ""
+    end
+
+    test.eq(joined("STRING_JOIN_FRAME"), "34 a string in frame of this function, never, it stays in its body")
+    test.eq(joined("STRING_JOIN_REGION"), "34 a string in region of the region around it, never, it stays in its body")
+    test.eq(
+        joined("STRING_JOIN"),
+        "34 a string in independent of whatever holds it, always, missed, "
+        .. "it stays in its body, so frame storage would do"
+    )
+end
+
 function M.anUnknownCallSaysSo(): nil
     local found = reported(SOURCE, {}, {})
     test.eq(

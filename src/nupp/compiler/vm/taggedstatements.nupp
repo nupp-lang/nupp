@@ -571,6 +571,10 @@ local function ordinaryBinary(ctx: any, node: any, expected: string?): integer?
         [">>"] = corelibrary.id("SHR"),
         ["~>>"] = corelibrary.id("SAR"),
     })[operation]
+    -- Strings and numbers run no metamethod.
+    if operation == ".." and node.plainConcat == true then
+        library = corelibrary.id("STRING_JOIN")
+    end
     if library then
         return libraryCall(ctx, node, library, {node.lhs, node.rhs})
     end

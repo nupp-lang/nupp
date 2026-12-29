@@ -16,8 +16,10 @@ cheaper storage than the bytecode gives it.
 
 const allocationsites = require("nupp.compiler.allocationsites")
 const analysis = require("nupp.compiler.analysis")
+const corelibrary = require("nupp.compiler.vm.corelibrary")
 const cst = require("nupp.compiler.syntax.cst")
 const fallbackreport = require("nupp.compiler.vm.fallbackreport")
+const framestrings = require("nupp.compiler.vm.framestrings")
 const ownershipeffects = require("nupp.compiler.ownershipeffects")
 const placement = require("nupp.compiler.placement")
 const storeeffects = require("nupp.compiler.storeeffects")
@@ -71,6 +73,15 @@ const PLACED: {[string]: {
     ["NEWTABLE.REGION"] = {kinds = {"array", "map", "set", "table"}, storage = "region"},
     ["NEWCLOSURE.FRAME"] = {kinds = {"closure"}, storage = "frame"},
     ["NEWCELL.FRAME"] = {kinds = {"cell"}, storage = "frame"}
+}
+
+-- The same of the library calls that do, by the call.
+const CALLS: {[integer]: {
+    kinds: {string},
+    storage: Storage
+}} = {
+    [framestrings.joining(false)] = {kinds = {"string"}, storage = "frame"},
+    [framestrings.joining(true)] = {kinds = {"string"}, storage = "region"}
 }
 
 -- The operand that says a frame instruction builds in a region, past its name.
@@ -206,7 +217,7 @@ export function of(code: any, catalog: any): {Entry}
 
     local function allocation(instruction: any, line: integer): Entry?
         local op = instruction[1] as string
-        local placed = PLACED[op]
+        local placed = PLACED[op] or op == "LibCall" and CALLS[corelibrary.split(instruction[3] as integer)] or nil
         local kinds = placed ~= nil and placed.kinds or fallbackreport.builtBy(reading, instruction, line)
         local storage: Storage = placed ~= nil and placed.storage or "independent"
         local region = IN_REGION[op]
