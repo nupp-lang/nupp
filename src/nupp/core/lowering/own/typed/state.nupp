@@ -18,7 +18,7 @@ export const FAILURE = "nupp.runtime.core.failure.made"
 --- Why a check failed, which is the low bits of what `FAILURE` is given.
 export const REASONS: {[string]: integer} = {overflow = 1, zero = 2, index = 3, integer = 4}
 
-export const REASON_BITS = 4
+const REASON_BITS = 4
 
 export const WORD_BITS = 64
 export const BYTE_BITS = 8
@@ -48,7 +48,7 @@ export const FLOAT_BELOW = ir.condition("lt")
 
 --- A failure edge with a block of its own: what that is called, the edge, and what
 --- `FAILURE` is given.
-export type Stub = {
+type Stub = {
     label: integer,
     edge: integer,
     placed: integer
@@ -134,7 +134,7 @@ export function kindOf(l: Lowering, type_: integer): string
 end
 
 --- Adds the machine kinds of the parts of a value of type `number` to `into`.
-export function addParts(l: Lowering, number: integer, into: {integer}): nil
+local function addParts(l: Lowering, number: integer, into: {integer}): nil
     local row = l.types.rows[number]
     local kind = row.kind
     if kind == "f64" or kind == "f32" then
