@@ -75,18 +75,14 @@ is the same either way, and an ordinary program runs the code it runs today:
 - **A store of a raw word** has no barrier and no test. While marking is on, the
   interpreter's dispatch table sends those opcodes to a handler that marks the
   object and then runs the ordinary one. No opcode is added.
-- **Stencils and optimized code** take the mark as an option of compiling a
-  function. The stitcher puts a stencil that marks before each such store.
-- **Code compiled ahead of time** takes the option from the build. A program
-  built without it drops its native code when it turns marking on, and its
-  tiers compile the marking form.
+- **Native code** has no marks. A program drops its native code when it turns
+  marking on, and goes on in the interpreter.
 - **A runtime function that stores**, such as one that fills a table, reads
   the flag once for each call. It is outside the program's compiled code.
 
 Turning marking on in a running program happens at a safepoint. It maps the
-card tables, changes the dispatch table and retires the functions compiled
-without marks, as [invalidation](../compiler/optimizing-tier.md#tasks) retires
-code whose assumptions changed. A frame still inside such a function leaves it
+card tables, changes the dispatch table and retires the program's native
+code. A frame still inside such a function leaves it
 at its next poll, call or return and never re-enters it. The frame that turns
 marking on is the only one that can be inside such code then, so a program does
 it from a function of its own, and marks are complete once that returns. The
@@ -129,7 +125,7 @@ code that writes a buffer directly marks its page the same way, inline.
   branch on the same path.
 - **The card of the field.** An object wider than a card would have marks on cards
   that hold none of its header, and a capture would search back for the object.
-- **Marking forms of the opcodes.** They need numbers, stencils and verifier rules
+- **Marking forms of the opcodes.** They need numbers and verifier rules
   of their own, for what one handler in the dispatch table does.
 - **Write-protecting a large buffer's pages.** It needs a fault handler on each
   platform that works beside a debugger's and the program's own, the system

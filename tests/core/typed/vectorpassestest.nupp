@@ -1,4 +1,4 @@
--- Tier 2's vector passes on graphs small enough to read: superwords
+-- The release backend's vector passes on graphs small enough to read: superwords
 -- (nupp.core.optimize.superwords), summing loops
 -- (nupp.core.optimize.loopvectors) and the joining of blocks ahead of them
 -- (nupp.core.optimize.joining), with the checker that proves a vector access

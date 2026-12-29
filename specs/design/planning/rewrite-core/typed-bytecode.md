@@ -6,7 +6,7 @@ category: Compiler
 # Typed bytecode
 
 Typed bytecode is the one executable form of a Nupp function. The checker's
-types survive into it, so every tier, from the interpreter to tier 2, starts
+types survive into it, so the interpreter and native code both start
 from facts it does not have to rediscover.
 
 ## Design
@@ -58,9 +58,7 @@ the rest: saturating forms, narrow widths, conversions, vector and atomic
 operations. The `WIDE` prefix gives the next instruction 16-bit slot
 operands, for functions with more than 256 slots.
 
-Fixed words let the interpreter decode by masking. They also put every
-stencil hole at a field boundary, which the
-[stencil tier](handlers-and-staging.md#stencils) patches without decoding.
+Fixed words let the interpreter decode by masking. 
 
 ### Slots and kinds
 
@@ -158,10 +156,8 @@ The lowering decides where each allocation site's object lives, from
 types, effects and ownership, and the bytecode records the decision in
 its opcode. Every tier honors it, including the interpreter running
 code loaded at run time. Unboxed values have no opcode, because the
-lowering scalar-replaced them. Tier 2 can place more objects than the
-bytecode does, by
-[partial escape analysis](handlers-and-staging.md#tier-2), but never
-fewer.
+lowering scalar-replaced them. Native code can place more objects than the
+bytecode does, by escape analysis, but never fewer.
 
 A function that returns a fresh value takes a result destination, the storage
 its caller chose, and the allocations that reach only the result go there.
@@ -214,10 +210,9 @@ position would not. A module whose build records no interface digest, a
 chunk Lua's `load` compiles or a stub, has the empty digest until every
 module gets one.
 
-Code compiled by tiers 1 and 2 may hold frames in other forms while it
-runs. It writes the canonical form at suspension or when a snapshot asks,
-as [handlers and staging](handlers-and-staging.md#deopt-and-recovery)
-says.
+Native code may hold frames in other forms while it runs. It writes the
+canonical form before each call and at each poll that has something to do, as
+[handlers and staging](handlers-and-staging.md#ahead-of-time-code) says.
 
 ### Constants and source positions
 
@@ -239,7 +234,7 @@ An image has a header and sections:
 | Interfaces | Exports, signatures with effect bounds and `noYield`, layouts, type ids, dependency digests |
 | Debug | Optional: source spans, symbol names and the [debug rows](../../../todo/runtime/debugger.md#debug-rows) that say where each variable lives |
 | Frozen region | The start-up heap: comptime results, assets and state frozen at build time, written in the snapshot's typed encoding |
-| Native code | Optional, per target: tier 2 output compiled ahead of time, keyed by function identity and backend version |
+| Native code | Optional, per target: code compiled ahead of time, keyed by function identity and backend version |
 
 Each section names its kind and its length and says whether it is optional. A
 reader skips an optional section it doesn't know, and refuses an image with
@@ -288,7 +283,7 @@ trust system's capability configuration.
 ### Rejected alternatives
 
 - **Stack-based bytecode,** as in the JVM and Wasm. Register operands map
-  directly to stencil holes and to the static slot indices that let tier 2
+  directly to the static slot indices that let native code
   turn frames into SSA variables. Register bytecode also executes fewer
   instructions per operation ([Shi et al.](#sources)).
 - **Generic opcodes with a type table per register.** A handler would have
@@ -297,10 +292,10 @@ trust system's capability configuration.
 - **NaN boxing as the default representation.** It keeps a tag check on
   every value operation. Typed slots carry raw bits, and only `any` boxes.
 - **Register windows per class,** as runtime contracts 3.2 has them. One
-  slot array with fixed kinds gives one canonical frame form for deopt,
+  slot array with fixed kinds gives one canonical frame form for native code,
   snapshots and lifetime maps.
 - **Variable-length byte recipes,** as today. Fixed words keep decoding a
-  mask and stencil holes at field boundaries.
+  mask.
 
 ### Sources
 

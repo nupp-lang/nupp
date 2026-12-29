@@ -149,17 +149,6 @@ function M.aCollectionFindsWhatAnObjectNotMadeHolds(): nil
     )
 end
 
-function M.aFailedGuessFindsTheObjectMade(): nil
-    local checked = check({
-        {"KINT", 1, 6},
-        {"NEW.GC", 1, 2, 2, 0},
-        {"STOREF.I64.GC", 1, 1, 2},
-        {"KV", 0, 1},
-        {"LOADF.I64", 2, 1, 2}
-    })
-    test.eq(checked.after, 1)
-end
-
 -- A closure in frame storage reads its captures from slots its operands only count.
 function M.aFramedClosureReadsItsCaptures(): nil
     local living = liveness.of({{"NEWCLOSURE.FRAME", 0, 1, 2, 0, 7}, {"RET.V", 0}})

@@ -1,6 +1,6 @@
 --[[
-The code a release build puts in its image (specs/todo/compiler/optimizing-tier.md,
-"Ahead-of-time code"): every typed function of the program that tier 2 compiles. One it
+The code a release build puts in its image (specs/todo/compiler/native-code.md,
+"Ahead-of-time code"): every typed function of the program that the release backend compiles. One it
 refuses stays bytecode, and the build says how many and why.
 
 A build that is asked for it by NUPP_CORE_RELEASE=1 (`requested`) keeps the code of
@@ -10,11 +10,9 @@ each function by its bytecode, so the next compiles only what changed.
 const called = require("nupp.core.optimize.called")
 const compile = require("nupp.core.native.compile")
 const optimize = require("nupp.core.optimize.compile")
-const guesses = require("nupp.core.optimize.guesses")
 const opcodes = require("nupp.core.bytecode.opcodes")
-const profiles = require("nupp.core.native.profiles")
 const phases = require("nupp.core.optimize.phases")
-const program = require("nupp.core.stitch.program")
+const encoding = require("nupp.core.optimize.encoding")
 const publish = require("nupp.core.optimize.publish")
 const releaselane = require("nupp.core.native.releaselane")
 const section = require("nupp.core.native.section")
@@ -23,7 +21,6 @@ local fingerprint = require("nupp.compiler.project.fingerprint")
 local lanes = require("nupp.runtime.workerlanes")
 const {type Compiled} = require("nupp.core.native.compile")
 const {type Task} = require("nupp.core.native.releaselane")
-const {type Name, type Profile} = require("nupp.core.native.profiles")
 const {type Piece} = require("nupp.core.native.section")
 const {type Phases} = require("nupp.core.optimize.phases")
 const {type Called, type Kit} = require("nupp.core.optimize.publish")
@@ -69,7 +66,7 @@ export type Report = {
 }
 
 --- The code kept from one build to the next, by the digest of a function's bytecode, of
---- the functions that may be built into it and of what is guessed of it: what was
+--- the functions that may be built into it: what was
 --- compiled, or why nothing was.
 export type Kept = {[string]: Compiled | optimize.Refused}
 
@@ -82,36 +79,18 @@ export type Options = {
     runtime: integer,
     kept: Kept?,
 
-    --- What an earlier run recorded, to guess from.
-    profile: {Profile}?,
     chosen: (function(integer, Function): boolean)?,
 
     --- How many threads compile, for a test: as many as pay where it is left out.
     lanes: integer?
 }
 
--- What this process's builds guess from (useProfile).
-local recorded: {Profile}? = nil
-
---- Builds releases from now on that guess from the profile whose text is `text`, as
---- `nupp build --profile` asks.
---- @raises string when it is no profile
-export function useProfile(text: string): nil
-    recorded = profiles.decode(text)
-end
-
---- What `useProfile` was given, or nil.
-export function profile(): {Profile}?
-    return recorded
-end
-
---- Whether this process builds releases: NUPP_CORE_RELEASE=1 in the environment, or a
---- profile to guess from.
+--- Whether this process builds releases: NUPP_CORE_RELEASE=1 in the environment.
 export function requested(): boolean
-    return recorded ~= nil or os.getenv("NUPP_CORE_RELEASE") == "1"
+    return os.getenv("NUPP_CORE_RELEASE") == "1"
 end
 
-const INSTRUCTION_BYTES: integer = program.INSTRUCTION_BYTES
+const INSTRUCTION_BYTES: integer = encoding.INSTRUCTION_BYTES
 
 -- The most threads a build compiles with unless it is told how many, and the
 -- instructions that make one more worth starting.
@@ -141,27 +120,8 @@ end
 
 local contentDigest = fingerprint.contentDigest(true)
 
--- The words of the profile each of `functions` is compiled with, by id from 1: what
--- `recording` expects it to call. One that it says nothing of has none here.
-local function recordedOf(functions: {Function}, recording: {Profile}?): {[integer]: {integer}}
-    local out: {[integer]: {integer}} = {}
-    if recording == nil then
-        return out
-    end
-    local names: {Name} = {}
-    for id, fn in ipairs(functions) do
-        names[id] = {digest = profiles.digest(fn.code), symbol = fn.symbol or ""}
-    end
-    for id, expected in pairs(profiles.guessed(recording, names)) do
-        out[id] = guesses.profileOf(expected)
-    end
-
-    return out
-end
-
--- The functions a build may build into others, by id from zero, each read once, with
--- `saw` as the profile of each by id from 1.
-local function describing(functions: {Function}, saw: {[integer]: {integer}}): function(integer): Called?
+-- The functions a build may build into others, by id from zero, each read once.
+local function describing(functions: {Function}): function(integer): Called?
     local known: {[integer]: Called} = {}
 
     return function(target: integer): Called?
@@ -177,8 +137,7 @@ local function describing(functions: {Function}, saw: {[integer]: {integer}}): f
                     values = fn.valueCount,
                     typed = entered,
                     spare = entered and 0 or (fn.integerCount or 0) + (fn.floatCount or 0),
-                    accepts = takes or publish.VARIADIC,
-                    recorded = saw[target + 1] or {}
+                    accepts = takes or publish.VARIADIC
                 })
                 known[target] = held as Called
             end
@@ -188,10 +147,9 @@ local function describing(functions: {Function}, saw: {[integer]: {integer}}): f
     end
 end
 
--- What function `code` is kept by when `inside` may be built into it and it is compiled
--- with the profile `saw`.
-local function keyOf(code: string, functions: {Function}, inside: {[integer]: Called}, saw: {integer}): string
-    local parts: {string} = {code, table.concat(saw, " ")}
+-- What function `code` is kept by when `inside` may be built into it.
+local function keyOf(code: string, functions: {Function}, inside: {[integer]: Called}): string
+    local parts: {string} = {code}
     local targets: {integer} = {}
     for target in pairs(inside) do
         targets[#targets + 1] = target
@@ -199,9 +157,7 @@ local function keyOf(code: string, functions: {Function}, inside: {[integer]: Ca
     table.sort(targets)
     for _, target in ipairs(targets) do
         local found = inside[target] as Called
-        parts[
-            #parts + 1
-        ] = ("%d %d %d %s"):format(target, found.accepts, found.bytes, table.concat(found.recorded, " "))
+        parts[#parts + 1] = ("%d %d %d"):format(target, found.accepts, found.bytes)
         parts[#parts + 1] = (functions[target + 1] as Function).code
     end
 
@@ -325,24 +281,22 @@ export function build(functions: {Function}, options: Options): (Piece?, Report,
     end
     local began = phases.now()
     local known: Kept = options.kept or {}
-    local saw = recordedOf(functions, options.profile)
-    local describe = describing(functions, saw)
+    local describe = describing(functions)
     local keys: {[integer]: string} = {}
     local tasks: {Task} = {}
     local waiting: {[string]: boolean} = {}
     for id, fn in ipairs(functions) do
         if typed(fn.code) and (options.chosen == nil or options.chosen(id, fn)) then
             local words = compile.wordsOf(fn.code)
-            local own = saw[id] or {}
-            local inside = called.gather(words, own, describe)
-            local key = keyOf(fn.code, functions, inside, own)
+            local inside = called.gather(words, describe)
+            local key = keyOf(fn.code, functions, inside)
             keys[id] = key
             local held = known[key]
             if held ~= nil then
                 keeping[key] = held
             elseif not waiting[key] then
                 waiting[key] = true
-                tasks[#tasks + 1] = {id = id, name = named(id, fn), words = words, inside = inside, recorded = own}
+                tasks[#tasks + 1] = {id = id, name = named(id, fn), words = words, inside = inside}
             end
         end
     end

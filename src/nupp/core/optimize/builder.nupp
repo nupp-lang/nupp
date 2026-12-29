@@ -49,9 +49,6 @@ export type Operands = {
     w: {integer}
 }
 
---- What is assumed of the variables where the walk stands: a fact by variable.
-export type Facts = {[integer]: string}
-
 --- A function whose code the graph has: the one compiled, or one built into it at a
 --- call.
 export type Scope = {
@@ -134,9 +131,6 @@ export type Builder = {
     --- The name of the instruction ahead of it, which says what it is likely given.
     previous: string,
 
-    --- What is assumed here, never changed in place.
-    facts: Facts,
-
     --- Continues at the instruction at byte `pc` (nupp.core.optimize.construct).
     goTo: function(integer): nil,
 
@@ -158,24 +152,6 @@ export type Builder = {
     temporaryCount: integer,
 
     flushes: {Flush},
-
-    -- The guards, whose frame states `finish` completes.
-    guards: {Flush},
-
-    --- What the profile of the instruction being built answers, or nil where
-    --- nothing is to be assumed (nupp.core.optimize.construct).
-    assumed: function(integer): integer?,
-
-    --- Whether the instruction being built may leave tier 2 for what it seldom does;
-    --- the block it starts in, and the blocks of it that do anything that running it
-    --- again would do twice.
-    leaves: function(integer): boolean,
-    first: integer,
-    acted: {[integer]: boolean},
-
-    --- Whether a call being built in is one of several functions its site runs, with
-    --- another to try where it isn't this one.
-    tries: boolean,
 
     -- Per block: the slots written since the last flush for them, and the scopes it
     -- has one for.
@@ -238,7 +214,6 @@ export const NIL_BITS = 9221401712017801216
 -- The kind of each slot class's variables, and the ABI argument its window
 -- starts at.
 const SLOT_KINDS: {[integer]: string} = {[VALUE_SLOT] = "value", [INTEGER_SLOT] = "int64", [FLOAT_SLOT] = "float64"}
-const SLOT_BASES: {[integer]: integer} = {[VALUE_SLOT] = REGS, [INTEGER_SLOT] = INTS, [FLOAT_SLOT] = FLOATS}
 
 --- The variable of value slot `slot`.
 export function valueSlot(slot: integer): integer
@@ -317,16 +292,9 @@ export function new(operands: Operands, goTo: function(integer): nil): Builder
         expand = function(_: Runtime, _: {integer}): integer?
             return nil
         end,
-        leaves = function(_: integer): boolean
-            return false
-        end,
-        first = 0,
-        acted = {},
-        tries = false,
         current = 0,
         position = 0,
         previous = "",
-        facts = {},
         goTo = goTo,
         definitions = {},
         entries = {},
@@ -338,10 +306,6 @@ export function new(operands: Operands, goTo: function(integer): nil): Builder
         temporaries = {},
         temporaryCount = 0,
         flushes = {},
-        guards = {},
-        assumed = function(_: integer): integer?
-            return nil
-        end,
         written = {},
         flushed = {},
         frames = {},
@@ -564,45 +528,13 @@ export function read(b: Builder, variable: integer): integer
     return exitValue(b, b.current, variable)
 end
 
--- `facts` without what `lost` says is no longer known.
-local function without(facts: Facts, lost: function(integer): boolean): Facts
-    local kept: Facts = {}
-    local dropped = false
-    for variable, fact in pairs(facts) do
-        if lost(variable) then
-            dropped = true
-        else
-            kept[variable] = fact
-        end
-    end
-
-    return dropped and kept or facts
-end
-
---- Sets variable `variable` to `id`, and forgets what was assumed of it.
+--- Sets variable `variable` to `id`.
 export function write(b: Builder, variable: integer, id: integer): nil
     local held = use(b, id)
     b.definitions[b.current][variable] = held
     if isSlot(variable) then
-        b.acted[b.current] = true
         b.written[b.current][variable] = held
-        if b.facts[variable] ~= nil then
-            b.facts = without(b.facts, function(known: integer): boolean
-                return known == variable
-            end)
-        end
     end
-end
-
---- Assumes `fact` of variable `variable` from here on, until it is written.
-export function assume(b: Builder, variable: integer, fact: string): nil
-    local held: Facts = {[variable] = fact}
-    for known, assumed in pairs(b.facts) do
-        if known ~= variable then
-            held[known] = assumed
-        end
-    end
-    b.facts = held
 end
 
 --- A new variable of `kind` that nothing has set.
@@ -1018,7 +950,6 @@ end
 
 --- Stores `id` in the `width` bytes at `distance` from `base`.
 export function store(b: Builder, width: integer, base: integer, distance: integer, id: integer): nil
-    b.acted[b.current] = true
     flat.append(b.graph, b.current, "NativeStore", nil, b.position, use(b, base), use(b, distance), use(b, id), width)
 end
 
@@ -1153,9 +1084,6 @@ export function invoke(b: Builder, callee: Runtime, values: {integer}): integer
             end
         end
     end
-    if callee.effect ~= "pure" and callee.effect ~= "read" then
-        b.acted[b.current] = true
-    end
     local list: {any} = {callee}
     for index, id in ipairs(values) do
         list[index + 1] = use(b, id)
@@ -1184,9 +1112,6 @@ export function invoke(b: Builder, callee: Runtime, values: {integer}): integer
             write(b, scope.closure, convert(b, "ValueBits", "uint64", read(b, scope.calledFrom)))
             scope = callerOf(b, scope)
         end
-        b.facts = without(b.facts, function(known: integer): boolean
-            return known % CLASSES == VALUE_SLOT
-        end)
     end
 
     return g.results[id]
@@ -1229,73 +1154,6 @@ export function fail(b: Builder): nil
     terminate(b, "fail", {}, {})
 end
 
--- Goes on where `condition` holds, and elsewhere has the interpreter run this
--- instruction from its start.
-local function guard(b: Builder, condition: integer, seldom: boolean): nil
-    if stopped(b) then
-        return
-    end
-    local state: flat.FrameState = {pc = (b.position - 1) * INSTRUCTION_BYTES, slots = {}, bases = {}, seldom = seldom}
-    local operands: {any} = {condition, state, regs(b), ints(b), floats(b), ctx(b), frame(b)}
-    local id = flat.appendList(b.graph, b.current, "Guard", nil, b.position, operands)
-    local at = b.current
-    local written: {[integer]: integer} = {}
-    for slot, held in pairs(b.written[at]) do
-        if scopeOf(slot) == b.scope.index then
-            written[slot] = held
-        end
-    end
-    b.guards[
-        #b.guards + 1
-    ] = {block = at, before = id, written = written, scopes = scopesTo(b, b.scope), earlier = b.flushed[at]}
-end
-
---- A handler's `ops.assume` of what `make` builds. Where a profile answers for
---- this instruction, guards that it is that, and answers it as a constant.
---- Elsewhere answers it as it is, or builds nothing for one that is not `wanted`.
----
---- A handler assumes before it does anything else, so nothing is repeated when
---- the interpreter runs the instruction again.
-export function guess(b: Builder, make: function(): integer, wanted: boolean): integer
-    local answer = b.scope.depth == 0 and b.assumed(b.position) or nil
-    if answer == nil then
-        return wanted and make() or 0
-    end
-    guard(b, binaryKnown(b, "==", make(), answer, false), false)
-
-    return constant(b, "uint64", answer)
-end
-
---- Whether the interpreter may do this instruction over in place of what comes next.
-export function mayLeave(b: Builder): boolean
-    if b.scope.depth > 0 or stopped(b) or not b.leaves(b.position) then
-        return false
-    end
-    -- Nothing may have been done on any way here from where the instruction starts.
-    local seen: {[integer]: boolean} = {[b.current] = true}
-    local work: {integer} = {b.current}
-    while #work > 0 do
-        local at = table.remove(work) as integer
-        if b.acted[at] then
-            return false
-        end
-        for _, from in ipairs(at ~= b.first and b.sources[at] or {}) do
-            if not seen[from] then
-                seen[from] = true
-                work[#work + 1] = from
-            end
-        end
-    end
-
-    return true
-end
-
---- Has the interpreter do this instruction over, and goes on in no block.
-export function turnBack(b: Builder): nil
-    guard(b, constant(b, "boolean", false), true)
-    terminate(b, "fail", {}, {})
-end
-
 --- Leaves compiled code by a dispatch with the six arguments `values`, and
 --- goes on at each instruction of `resumes` a dispatch may come back to. A function
 --- built into its caller's graph has a frame of its own by then, which goes on in the
@@ -1327,7 +1185,6 @@ export function leave(b: Builder, values: {integer}, resumes: {integer}): nil
         begin(b, blocks[index])
     end
     terminate(b, "leave", passed, blocks)
-    b.facts = {}
     for index, pc in ipairs(resumes) do
         b.closed[blocks[index]] = true
         b.resumes[blocks[index]] = pc
@@ -1425,18 +1282,6 @@ end
 --- point it must be current at.
 export function finish(b: Builder): Graph
     local pending = pendingOnEntry(b)
-    -- Each guard's state first: a write to the frame changes none of what it
-    -- names.
-    for _, point in ipairs(b.guards) do
-        local state = flat.argument(b.graph, point.before, 2) as flat.FrameState
-        local held: {any} = {}
-        for index, slot in ipairs(unwritten(point, pending)) do
-            state.slots[index] = slot // CLASSES
-            state.bases[index] = SLOT_BASES[slot % CLASSES] as integer
-            held[index] = heldAt(b, point, slot)
-        end
-        flat.addArguments(b.graph, point.before, held)
-    end
     for _, point in ipairs(b.flushes) do
         for _, slot in ipairs(unwritten(point, pending)) do
             writeBack(b, point, slot, heldAt(b, point, slot))

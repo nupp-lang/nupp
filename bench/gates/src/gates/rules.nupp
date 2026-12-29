@@ -115,11 +115,6 @@ export const GATES: {
         description = "Are We Fast Yet against the faster managed runtime per benchmark, geometric mean at or below 1.0"
     ),
     Gate(
-        name = "stencil-speedup",
-        fixtures = {"awfy"},
-        description = "Are We Fast Yet interpreted against stitched code, geometric mean at or above 2.0"
-    ),
-    Gate(
         name = "native-throughput",
         fixtures = {"benchmarks-game"},
         description = "Benchmarks Game subset against the native reference, geometric mean at or below 1.2"
@@ -303,37 +298,6 @@ local function throughput(gate: Gate, result: any, references: {string}, bar: nu
     ): Verdict
         return decided(gate, {measure("geometric mean", mean, bar)}, benchmarks)
     end)
-end
-
---- The interpreter's time over stitched code's, which is to be `bar` or more.
-local function speedup(gate: Gate, result: any, bar: number): Verdict
-    return compared(
-        gate,
-        result,
-        "nupp-interpreted",
-        {
-            "nupp-stitched"
-        },
-        function(mean: bootstrap.Estimate, benchmarks: {Benchmark}): Verdict
-            local passed = atOrBelow(bar, mean.point)
-            local found = Measure(
-                name = "geometric mean",
-                point = mean.point,
-                low = mean.low,
-                upper = mean.upper,
-                bar = bar,
-                passed = passed
-            )
-
-            return verdict(
-                gate,
-                passed and "passed" or "failed",
-                passed and "" or "geometric mean is below its bar",
-                {found},
-                benchmarks
-            )
-        end
-    )
 end
 
 --- One run's histogram from its `[value, count]` rows.
@@ -558,7 +522,6 @@ export function evaluate(gate: Gate, results: {[string]: any}, budgets: any): Ve
 
     local concluded = switch gate.name do
         case "throughput-checkpoint" -> throughput(gate, results.awfy, {"hotspot-c1"}, 1.0)
-        case "stencil-speedup" -> speedup(gate, results.awfy, 2.0)
         case "throughput" -> throughput(gate, results.awfy, {"hotspot", "graalvm"}, 1.0)
         case "native-throughput" -> throughput(gate, results["benchmarks-game"], {"rust"}, 1.2)
         case "tail-latency" -> latency(gate, results, 1.1)

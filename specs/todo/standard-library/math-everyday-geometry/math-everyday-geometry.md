@@ -249,11 +249,10 @@ for all of it comes from the one route in the
 [partial-evaluation compiler](../../../done/compiler/partial-evaluation-compiler.md#tasks),
 and GPU kernels are built by `gpu-map-kernels` in
 [gpu-kernels](../../../done/compiler/gpu-kernels.md#tasks).
-In [vectorization](../../compiler/vectorization.md#tasks), `graph-vectorize` brings the first integer vector operations,
-the optimizing tier's `opt-slp` float lanes, and `simd-native-route` compiles explicit
-`nupp.simd` values to them. The batch forms are written with explicit `nupp.simd` values
+[Native code](../../compiler/native-code.md#design) through LLVM compiles explicit
+`nupp.simd` values to vector instructions. The batch forms are written with explicit `nupp.simd` values
 (`geometry-simd-batches`) and run on the scalar lane runtime until
-`simd-native-route` lands; `geometry-simd-native` then checks their native
+that lands; `geometry-simd-native` then checks their native
 vector code. No task here adds a kernel or GPU emitter. General
 collision and physics algorithms, arbitrary matrix dimensions, operator syntax
 redesign and universal CPU/GPU bit identity are outside this spec.
@@ -300,7 +299,7 @@ graph TD
     geometry_browser_start["geometry-browser-start Confirm a browser runtime has landed"]
     geometry_browser_routes["geometry-browser-routes Exercise the scalar library on the browser and portable routes"]
   end
-  spec_vectorization[["spec vectorization"]]
+  spec_native_code[["spec native-code"]]
   spec_gpu_kernels[["spec gpu-kernels"]]
   geometry_api_layouts --> geometry_conventions
   geometry_controls --> geometry_vectors
@@ -343,7 +342,7 @@ graph TD
   geometry_tecs_comparison --> geometry_docs
   geometry_docs --> geometry_browser_start
   geometry_browser_start --> geometry_browser_routes
-  spec_vectorization --> geometry_simd_native
+  spec_native_code --> geometry_simd_native
   spec_gpu_kernels --> geometry_gpu_prototype
 ```
 <!-- /task-graph -->
@@ -410,8 +409,7 @@ report the measurements.
     - [ ] `geometry-destination-effects` Verify the destination/batch forms under existing effect checks
       - Destination and batch forms pass the existing effect checks, and no form claims `noalloc` that only an optimized build satisfies.
     - [ ] `geometry-simd-native` Run the geometry batches as native vector code
-      - Depends on spec: `vectorization`
-      - `simd-native-route` is ticked in the [vectorization](../../compiler/vectorization.md#tasks) task list on `core-dev`, or in its copy under `specs/done/`.
+      - Depends on spec: `native-code`
       - A test runs each batch form as compiled code on ARM64 and x86-64 and shows it makes no call into the scalar lane runtime (`src/nupp/compiler/vm/scalarlanes.nupp`) for an operation and width the target selects.
       - Compiled and interpreted runs of each batch form agree bit for bit on the `geometry-batch-edge-cases` inputs, and a benchmark reports each batch form against the scalar operation applied to each element.
   - [x] `geometry-scalar-routes` Exercise the supported scalar library on the current native routes

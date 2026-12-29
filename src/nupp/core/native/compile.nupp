@@ -1,7 +1,6 @@
 --[[
-One function's code, made ahead of time (specs/todo/compiler/optimizing-tier.md,
-"Ahead-of-time code"). Tier 2 compiles it with its types as the only facts, so it
-guesses nothing and has no guard, unless a profile says what to expect. It holds no
+One function's code, made ahead of time (specs/todo/compiler/native-code.md,
+"Ahead-of-time code"). Its types are the only facts, so it guesses nothing. It holds no
 address: the same bytes run wherever they are put (nupp.core.native.section).
 ]]
 
@@ -9,7 +8,7 @@ const compile = require("nupp.core.optimize.compile")
 const entries = require("nupp.core.optimize.entries")
 const flatverify = require("nupp.compiler.vm.graphflatverify")
 const lower = require("nupp.core.optimize.lower")
-const program = require("nupp.core.stitch.program")
+const encoding = require("nupp.core.optimize.encoding")
 const phases = require("nupp.core.optimize.phases")
 const publish = require("nupp.core.optimize.publish")
 const source = require("nupp.core.optimize.source")
@@ -39,17 +38,12 @@ export type Compiled = {
     prologue: string,
     body: any,
     bytes: integer,
-    calls: {Call},
-
-    --- Whether it guesses. The interpreter goes on where a guess is wrong.
-    guarded: boolean
+    calls: {Call}
 }
 
-const WORD_BYTES: integer = program.WORD_BYTES
-const INSTRUCTION_BYTES: integer = program.INSTRUCTION_BYTES
+const WORD_BYTES: integer = encoding.WORD_BYTES
+const INSTRUCTION_BYTES: integer = encoding.INSTRUCTION_BYTES
 const BYTE_BITS: integer = 8
-
--- The words of an instruction.
 
 --- The words of an instruction.
 export const WORDS: integer = INSTRUCTION_BYTES // WORD_BYTES
@@ -101,16 +95,14 @@ end
 
 --- A function another may have built into it: its id from zero, the words of its
 --- bytecode, and how many value slots its frame has. `spare` is how many other slots
---- one without a typed entry has. `accepts` and `recorded` are as in publish's
---- `Called`.
+--- one without a typed entry has. `accepts` is as in publish's `Called`.
 export type Callee = {
     id: integer,
     words: {integer},
     values: integer,
     typed: boolean,
     spare: integer,
-    accepts: integer,
-    recorded: {integer}
+    accepts: integer
 }
 
 --- `callee` for one that calls it.
@@ -126,20 +118,18 @@ export function calledOf(callee: Callee): Called
 
     return {
         body = callee.id,
-        code = NOWHERE,
         words = callee.words,
         parameters = classes & CLASSES,
         results = classes >> CLASS_BITS & CLASSES,
         bytes = FRAME_BYTES + (
             callee.values + callee.spare + slots(INTEGER_SLOTS) + slots(FLOAT_SLOTS)
         ) * WORD_BYTES + slots(VECTOR_SLOTS) * VECTOR_BYTES,
-        accepts = callee.accepts,
-        recorded = callee.recorded
+        accepts = callee.accepts
     }
 end
 
 -- The code of the graph `built`, whose function's opcodes are `opcodes`.
-local function emit(kit: Kit, opcodes: {integer}, built: Result, guarded: boolean, spent: Phases): Compiled
+local function emit(kit: Kit, opcodes: {integer}, built: Result, spent: Phases): Compiled
     local where: lower.Place = {
         opcodes = opcodes,
         dispatch = context.DISPATCH_TABLE,
@@ -185,22 +175,20 @@ local function emit(kit: Kit, opcodes: {integer}, built: Result, guarded: boolea
         prologue = way.bytes,
         body = {machine = emitted.machine, bytes = bytes, calls = emitted.calls, frameBytes = emitted.frameBytes},
         bytes = #bytes,
-        calls = calls,
-        guarded = guarded
+        calls = calls
     }
 end
 
 --- The code of function `id`, called `name`, whose bytecode is `words`: nil where
 --- `refusals` then says why there is none. `called` has what its calls run, to build
---- into it, and `recorded` the words of the profile it guesses from, or none.
+--- into it.
 export function run(
     refusals: Refusals,
     kit: Kit,
     id: integer,
     name: string,
     words: {integer},
-    called: {[integer]: Called},
-    recorded: {integer}
+    called: {[integer]: Called}
 ): Compiled?
     local ok, instructions, opcodes = pcall(source.read, #words // WORDS, function(index: integer): integer
         return words[index + 1]
@@ -210,32 +198,21 @@ export function run(
         return nil
     end
 
-    local guarded = false
-
-    local guess = publish.guessedIn(recorded)
     local made: Compiled? = nil
     publish.fitting(refusals, id, next(called) ~= nil, function(into: Refusals, inlines: boolean): nil
-        guarded = false
         made = compile.run(into, {
             id = id,
             name = name,
             instructions = instructions,
             builders = kit.builders,
             flowOf = source.flowOf,
-            assumed = function(position: integer): integer?
-                local expected = guess(position)
-                guarded = guarded or expected ~= nil
-
-                return expected
-            end,
-            targets = publish.targetsIn(recorded),
             callee = inlines and function(target: integer): Inlined?
                 local found = called[target]
 
                 return found ~= nil and publish.inlinedOf(found) or nil
             end or nil,
             emit = function(built: Result, _: any): any
-                return emit(kit, opcodes, built, guarded, into.phases)
+                return emit(kit, opcodes, built, into.phases)
             end
         }) as Compiled?
     end)

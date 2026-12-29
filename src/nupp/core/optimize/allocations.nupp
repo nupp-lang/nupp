@@ -225,7 +225,7 @@ export function clearDead(g: Graph, flow: Flow, sites: {Site}, living: Living): 
     local function clear(id: integer, place: integer, window: integer, slot: integer): nil
         local value = flat.argument(g, id, place) as integer
         local position = g.positions[id]
-        local entering = g.operations[id] == "Guard" or isEarlier(g, flow, value, position)
+        local entering = isEarlier(g, flow, value, position)
         if found[value] and windows[window] and not living(position, slot, entering) then
             local bits = g.results[flat.insert(g, id, "NativeConstant", "uint64", g.positions[id], NIL_BITS)]
             if g.kinds[value] == "value" then
@@ -240,18 +240,6 @@ export function clearDead(g: Graph, flow: Flow, sites: {Site}, living: Living): 
         while id ~= 0 do
             if g.operations[id] == "SlotStore" then
                 clear(id, 2, flat.argument(g, id, 1) as integer, flat.argument(g, id, 3) as integer)
-            elseif g.operations[id] == "Guard" then
-                local held = flat.argument(g, id, 2) as flat.FrameState
-                for index, slot in ipairs(held.slots) do
-                    if held.bases[index] == REGS then
-                        clear(
-                            id,
-                            flat.GUARD_OPERANDS + index,
-                            flat.argument(g, id, held.bases[index] + 1) as integer,
-                            slot
-                        )
-                    end
-                end
             end
             id = g.nexts[id]
         end

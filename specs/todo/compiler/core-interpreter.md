@@ -136,8 +136,7 @@ is a transparent alias of `T`, so today's checker accepts it, and the
 generator checks it: it refuses a dynamic value flowing into a `Static<T>`
 position and holds each handler to the
 [handler rules](../../design/planning/rewrite-core/handlers-and-staging.md#handler-rules).
-The stencil tier is the first output that reads binding times, and it uses the
-same check. A language-level `static` parameter is a later edition's syntax for
+The builder functions read binding times, and use the same check. A language-level `static` parameter is a later edition's syntax for
 the same mechanism.
 
 The families are those of [typed opcodes](../../design/planning/rewrite-core/typed-bytecode.md#typed-opcodes),
@@ -615,11 +614,6 @@ were, so there:
 Only the size is checked at a call, not the record, so two parameters of different
 records may still be one object.
 
-An opcode that reads value slots its operands don't name, as `RET.*` and
-`NEW.RESULT` do, must be declared allocating or be added to `reachesFrame` in
-`core/stencils/variants.nupp`. The first compiled tier otherwise keeps those slots in
-registers across it.
-
 A close frees every region object made since its region opened, so the check
 numbers the open regions from the outermost. It keeps, for each value slot, how
 many regions its object is in, and for each integer slot, which region's start
@@ -683,10 +677,9 @@ several values, computes on `uint64` words or uses `pairs` is left to the progra
 
 ### Specialized opcodes
 
-What a `CALLI` or `ANYCAST` site sees is recorded beside the bytecode, in the
-records [tier 2 profiles](optimizing-tier.md) keep, never by rewriting the
-instruction: the runtime reads the instruction a waiting frame stopped at, and
-stitched code was made from it. A site that keeps seeing one receiver type runs
+What a `CALLI` or `ANYCAST` site sees is recorded beside the bytecode, never by
+rewriting the instruction: the runtime reads the instruction a waiting frame
+stopped at. A site that keeps seeing one receiver type runs
 the specialized form with its guard inside, and a miss goes back to the generic
 one, as
 [specialized opcodes](../../design/planning/rewrite-core/handlers-and-staging.md#specialized-opcodes)
@@ -696,7 +689,7 @@ says.
 
 `bench/gates/fixtures/awfy/run` builds the Nupp side for the new core, or with
 `NUPP_CORE_TYPED=0` for the old one. The ratio of the new interpreter to today's guest
-interpreter, with `NUPP_CORE_JIT` unset on both, is recorded by
+interpreter is recorded by
 [performance tuning](../performance/performance-tuning.md#tasks)'s
 `interp-measured`. No task here waits on it.
 
@@ -867,7 +860,7 @@ graph TD
   - [ ] `interp-typed-references` Give an `any` and an interface value typed objects
     - An `any` or an interface value may hold a typed object with its type id, and `ANYCAST.REF` narrows one to a record type, refusing another type, each in an in-process test.
     - An interface method called on a typed object is found through the type's method table, by the number `CALLI` names, and a table still answers through its metatable.
-    - `ANYCAST` is emitted only where the language already refuses the value, or after a test that proved its type, so no program changes what it does. The `ANYCAST.I64` and `ANYCAST.F64` part is done: a number a type test has proved is narrowed where arithmetic uses it, and the two pending conformance cases pass. The record part waits for tier 2, and for a measurement that shows it is worth it.
+    - `ANYCAST` is emitted only where the language already refuses the value, or after a test that proved its type, so no program changes what it does. The `ANYCAST.I64` and `ANYCAST.F64` part is done: a number a type test has proved is narrowed where arithmetic uses it, and the two pending conformance cases pass. The record part waits for a measurement that shows it is worth it.
   - [ ] `interp-specialized` Rewrite monomorphic sites to specialized opcodes
     - This waits for `interp-typed-references`: until then an interface's value is a table, whose method lookup is already cached, and there is no `ANYCAST.REF`.
-    - A `CALLI` and an `ANYCAST` site that see one receiver type run their specialized form, chosen from the profile records tier 2 reads and never by changing the bytecode, and a miss runs the generic one, each in an in-process test.
+    - A `CALLI` and an `ANYCAST` site that see one receiver type run their specialized form, chosen from records beside the bytecode and never by changing the bytecode, and a miss runs the generic one, each in an in-process test.

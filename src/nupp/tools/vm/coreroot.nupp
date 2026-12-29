@@ -5,25 +5,16 @@
 -- bundle of this program (`nupp.tools.vm.corecompiler`), which scripts/core-cli
 -- runs as `runtime compiler.bundle /dev/null /dev/null ARGUMENT...`.
 const root = require("nupp.tools.vm.root")
-const tiertwo = require("nupp.tools.vm.tiertwo")
 
 -- A project's nupp.lua is a text chunk, which the core compiles with the
--- compiler the program carries. Tier 2's graph and passes are carried ahead of
--- the compile that will run them, for the checks on random graphs and against
--- the interpreter (tests/compiler/checks/passes.nupp and tiers.nupp).
--- `nupp task stencils` and stencilstest run the stencil generator, and a
+-- compiler the program carries. The release backend's graph and passes are
+-- carried for the checks on random graphs (tests/compiler/checks/passes.nupp). A
 -- program that loads a module this one does not carry checks it again every
 -- time.
 @allow("unused-binding")
 const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.compiler.vm.corechunk
 @requires-dynamically nupp.compiler.vm.unit
-@requires-dynamically nupp.core.stencils
-@requires-dynamically nupp.core.stitch
-@requires-dynamically nupp.core.stitch.perf
-@requires-dynamically nupp.core.stitch.program
-@requires-dynamically nupp.core.stitch.service
-@requires-dynamically nupp.core.stitch.source
 @requires-dynamically nupp.runtime.provider.corehttp
 @requires-dynamically nupp.build.declarations
 @requires-dynamically nupp.compiler.vm.graphflatverify
@@ -31,14 +22,10 @@ const _DYNAMIC_REQUIRES = [[
 @requires-dynamically nupp.core.optimize.builders
 @requires-dynamically nupp.core.optimize.compile
 @requires-dynamically nupp.core.optimize.construct
-@requires-dynamically nupp.core.optimize.guards
-@requires-dynamically nupp.core.optimize.guesses
 @requires-dynamically nupp.core.optimize.handlercalls
 @requires-dynamically nupp.core.optimize.lower
 @requires-dynamically nupp.core.optimize.passes
-@requires-dynamically nupp.core.optimize.service
 @requires-dynamically nupp.core.optimize.source
-@requires-dynamically nupp.core.optimize.worker
 ]]
 
 local arguments: any = rawget(_G, "arg")
@@ -49,19 +36,7 @@ while arguments ~= nil and arguments[index] ~= nil do
     index += 1
 end
 
--- With NUPP_CORE_JIT=1 the compiler's own typed functions run on stitched
--- code. A worker starts its own stitcher (nupp.runtime.workerentry).
-if os.getenv("NUPP_CORE_JIT") == "1" then
-    require("nupp.core.stitch.service").start()
-end
-
--- With NUPP_CORE_TIER=2 as well, its hot ones run on tier 2's code, and what was made
--- of them is reported at the end, which waits for none still to be made. With
--- NUPP_CORE_TIER_LIST=1 too, so is each one asked for, and when.
-tiertwo.start()
-
 local status = root.main(argv)
-tiertwo.finish(true)
 io.stdout:flush()
 io.stderr:flush()
 if status ~= 0 then

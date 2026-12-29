@@ -4,7 +4,7 @@
  */
 #include "nativecode.h"
 #include "nativelinked.h"
-#include "stencilcalls.h"
+#include "releasecalls.h"
 
 #include <string.h>
 
@@ -86,7 +86,7 @@ static uint64_t called (const unsigned char *section, uint64_t index) {
     return 0;
   }
 
-  return nuppstencilcall((const char *)section + at, (size_t)length);
+  return nuppruntimecall((const char *)section + at, (size_t)length);
 }
 
 size_t nuppnativebytes (const void *image) {

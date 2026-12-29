@@ -4,7 +4,7 @@ the blocks no branch reaches, the operations and the block parameters nothing re
 and the edges no instruction names.
 
 Every later step walks a function's columns, so what is left in them is allocated and
-checked like the rest. The checks tier 2 writes leave about as much behind as they
+checked like the rest. The checks the release backend writes leave about as much behind as they
 keep: one failing path each, which merging then makes one of.
 ]]
 

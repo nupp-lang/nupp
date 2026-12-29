@@ -60,7 +60,7 @@ provide the corresponding static disjoint-borrow contract.
 - Jobs run native entries compiled ahead of time. Effectful
   borrowed helper calls are outside this plan.
 - `partition-worker-lane-jobs` waits on the
-  [optimizing tier](../compiler/optimizing-tier.md#ahead-of-time-code),
+  [native code](../compiler/native-code.md#ahead-of-time-code),
   which compiles those entries ahead of time on the new core.
 - [Allocator policy](../../done/standard-library/allocator.md#design) remains independent. Existing owners and
   preallocated scratch suffice for the first workloads. A borrowed job never
@@ -338,7 +338,7 @@ graph TD
     partition_load_imbalance["partition-load-imbalance Measure load imbalance, false sharing, nested work, and small-job crossover"]
     partition_contract_docs["partition-contract-docs Document the partitioned execution contract"]
   end
-  spec_optimizing_tier[["spec optimizing-tier"]]
+  spec_native_code[["spec native-code"]]
   partition_operation_surface --> partition_dynamic_borrows
   partition_dynamic_borrows --> partition_overlap_refusal
   partition_overlap_refusal --> partition_disjoint_admission
@@ -358,7 +358,7 @@ graph TD
   partition_batch_execution --> partition_execution_comparison
   partition_batch_execution --> partition_load_imbalance
   partition_batch_execution --> partition_contract_docs
-  spec_optimizing_tier --> partition_worker_lane_jobs
+  spec_native_code --> partition_worker_lane_jobs
 ```
 <!-- /task-graph -->
 
@@ -385,7 +385,7 @@ graph TD
         - The checker accepts the actual Tecs-shaped borrowing pattern.
 - [ ] `partition-runtime-foundations` Prepare the shared scheduler and descriptor checks (**PHASE**)
   - [ ] `partition-worker-lane-jobs` Run VM-free jobs on the core's worker lane thread pool
-    - Depends on spec: `optimizing-tier`
+    - Depends on spec: `native-code`
     - A job runs as a native entry on a worker lane thread and counts against the same `NUPP_WORKER_THREADS` budget as instance workers. No second pool is added.
   - [ ] `partition-descriptor-validation` Validate job descriptors and retain what jobs use
     - [ ] `partition-descriptor-checks` Validate job descriptors and join-time memory visibility

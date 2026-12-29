@@ -26,40 +26,4 @@ function M.theRunnerReadsItsArgumentsBehindTheProgram(): nil
     test.eq(#arguments, 2)
 end
 
--- What tier 2 did in each process that ran suites is added up as reports are, and one
--- that didn't run it is not taken for one that did.
-function M.whatTier2DidInEachWorkerIsAddedUp(): nil
-    local tallies: any = loader("nupp.tools.test.tally")
-    local reports: any = loader("nupp.tools.test.report")
-    local tally = tallies.new()
-    local worked = {processes = 1, compiled = 1, made = 4, dropped = 1, refused = {"f: calls: g"}, problems = {}}
-    local idle = {processes = 1, compiled = 0, made = 0, dropped = 0, refused = {}, problems = {"it did not start"}}
-    for _, counts in ipairs({worked, idle} as {any}) do
-        tallies.addReport(tally, {tests = {}, suites = {}, tierTwo = counts})
-    end
-    tallies.addReport(tally, {tests = {}, suites = {}})
-    local finished = {tally = tally, durationMs = 1, predictions = {}, overBudget = {}, undeclared = {}, timingRows = 0}
-    local said = reports.text(finished)
-    test.matches(said, "tier 2: 4 made, 1 refused, 1 dropped; code was made in 1 of the 2 processes")
-    test.matches(said, "f: calls: g")
-    test.matches(said, "it did not start")
-    local written = loader("nupp.tools.test.json").decode(reports.document(finished))
-    test.eq(written.tierTwo.made, 4)
-    test.eq(written.tierTwo.compiled, 1)
-    test(loader("nupp.tools.test.tiertwo").isReport(written.tierTwo), "a parent takes what a worker writes")
-    test(not loader("nupp.tools.test.tiertwo").isReport({processes = 1}), "and nothing less")
-    test.eq(
-        reports.text({
-            tally = tallies.new(),
-            durationMs = 1,
-            predictions = {},
-            overBudget = {},
-            undeclared = {},
-            timingRows = 0
-        }):find("tier 2", 1, true),
-        nil,
-        "a run without it says nothing"
-    )
-end
-
 return M

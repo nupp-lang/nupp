@@ -7,8 +7,8 @@ fields are used: each field is the value last stored in it. Where something need
 object itself, it is made, with what its fields hold there, and only on the way that
 needs it. What needs one is a call that takes it, a store of it into an object that is
 not virtual, a block that is reached with different objects, and whatever reads the
-frame while a slot that may be read again holds it: a call that may do anything, a
-guard and an exit. A slot of a virtual object holds nil until then.
+frame while a slot that may be read again holds it: a call that may do anything, an
+exit. A slot of a virtual object holds nil until then.
 
 A collection reads the frame alone. Across a call that may only collect, an object
 stays virtual, and the slots that would hold it hold the references in its fields.

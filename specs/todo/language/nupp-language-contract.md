@@ -457,7 +457,7 @@ graph TD
     - A successful unit carries warnings and notes in `unit.diagnostics`. A failure returns `nil, err` with errors, warnings and notes in `err.diagnostics`, and `assert` on that pair raises the rendered report with every diagnostic still readable from the caught error. A raise inside `unit:run` stays a raised error.
   - [ ] `language-instances` Bind imports and execute independent instances
     - Run a cached unit twice with isolated state. Cover cycles, failed initialization, cancellation, suspension, retained closures, stale imports and snapshot restoration. Compare results with the same checked build-time module.
-    - Exercise the runtime tiering and reload rules when enabled. Keep execution correct without a JIT.
+    - Exercise the reload rules when enabled.
 - [ ] `language-bindings` Publish stable namespaces and imports (**PHASE**)
   - [ ] `language-loader` Move consumers to explicit imports and host services
     - Door: one-way: retiring the public `bit` and `ffi` namespaces changes native and bitwise callers.
