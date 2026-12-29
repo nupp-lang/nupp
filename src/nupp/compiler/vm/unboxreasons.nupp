@@ -13,10 +13,10 @@ local corelibrary = require("nupp.compiler.vm.corelibrary")
 --- Arithmetic on the value.
 export const ARITHMETIC = 0
 
---- A comparison whose first operand it is, and one whose second operand it is.
-export const COMPARED = 1
+-- A comparison whose first operand it is, and one whose second operand it is.
+const COMPARED = 1
 
-export const COMPARED_WITH = 2
+const COMPARED_WITH = 2
 
 --- A bitwise operation on it.
 export const BITWISE = 3
