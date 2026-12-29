@@ -512,6 +512,62 @@ function M.aChangedBodyReachesItsCallers(): nil
     assert(ok, problem)
 end
 
+-- What a result is, and which fields change, does not depend on the kind of value that
+-- holds them. A string is no object of a program's, so a result that is one says
+-- nothing.
+function M.everyKindOfValueHasFacts(): nil
+    expect(
+        [[
+local record Held
+    name: string
+    act: (function(): Cell)?
+    items: {Cell}
+end
+local record Box<T>
+    item: T
+end
+local function text(held: Held): string
+    return held.name
+end
+local function list(cell: Cell): {Cell}
+    return {cell}
+end
+local function push(held: Held, cell: Cell): nil
+    held.items[#held.items + 1] = cell
+end
+local function orNew(cell: Cell?): Cell
+    return cell or Cell(n = 1)
+end
+local function item<T>(box: Box<T>): T
+    return box.item
+end
+local function itemOf(box: Box<Cell>): Cell
+    return item(box)
+end
+local function set<T>(box: Box<T>, value: T): nil
+    box.item = value
+end
+local function setOf(box: Box<Cell>, cell: Cell): nil
+    set(box, cell)
+end
+local function looked(all: {[string]: Cell}, key: string): Cell?
+    return all[key]
+end
+]],
+        {
+            text = "",
+            list = "new 1",
+            push = "writes 1.* puts 2>1.*",
+            orNew = "new 1 same 1=1",
+            item = "part 1=1.item",
+            itemOf = "part 1=1.item",
+            set = "writes 1.item puts 2>1.item",
+            setOf = "writes 1.item puts 2>1.item",
+            looked = "part 1=1.*",
+        }
+    )
+end
+
 -- What a record's constructor does with its arguments and with the record it fills is
 -- known to a module that builds one, and is asked again when only the body changes.
 function M.aConstructorsFactsCrossAnImport(): nil
