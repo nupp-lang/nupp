@@ -72,9 +72,9 @@ export function wordsIn(head: {integer}): integer
     return HEAD_WORDS + head[2] * LOOP_WORDS + head[3] * SITE_WORDS + STRAYS_WORDS
 end
 
---- How often code left at the instructions of a function, the first of which is 1, and
---- at all those there was no room to count.
-export type Strays = {
+-- How often code left at the instructions of a function, the first of which is 1, and
+-- at all those there was no room to count.
+local type Strays = {
     counts: {[integer]: integer},
     others: integer
 }
