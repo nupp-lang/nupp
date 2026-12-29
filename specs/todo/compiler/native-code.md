@@ -111,6 +111,28 @@ on their original code or migrate explicitly. A restricted host can use
 a prebuilt interpreter. WebAssembly support requires its own compliant
 target or interpreter host.
 
+### Patched replay
+
+Build candidate code outside the debugged process. Resolve the original
+semantic revision on the destination and check the local artifact's
+integrity, target, ABI and required features independently. Another
+target can supply different machine bytes for the same revision.
+
+The incremental dependency graph identifies inliners, specializations
+and consumers of changed ownership, suspension and effect summaries.
+Prepare all replacements and verify the entry table, live captures,
+resume schemas and pending cleanup together. Stop affected tasks at a
+safe point before publishing. If the active code would bypass an edit
+or rely on stale facts, select an earlier point or refuse the candidate.
+
+Use native entries to restore and replay the original prefix and
+activate the prebuilt edit in a copy. Compare the result against the
+edited IR at shared logical boundaries. A debugger with verified IR can
+run in a separate process or on another machine. The native application
+needs neither that component nor a compiler. See
+[patched replay](../../design/runtime/patched-replay.md#native-verification)
+for the comparison rules.
+
 ### Incremental builds
 
 Key the portable graph by semantic inputs. Separately key native objects
@@ -188,6 +210,8 @@ graph TD
     - Compare warm and fresh artifact bytes after body, ownership, static argument and ABI changes. Verify single and parallel builds. Measure changed functions and total elapsed time to runnable output.
   - [ ] `native-reload` Install externally built replacements
     - Reject a stale inliner or missing continuation before publication. Verify old and new readers across a successful replacement.
+    - Prepare a body edit with an inlined copy, a specialized caller and changed ownership and suspension summaries. Omit each dependent in turn. Every partial set fails without changing a binding. A complete set switches future calls together.
+    - Restore a compatible original on another target. Activate a prebuilt patch before the selected call with no interpreter or compiler linked. A suspended incompatible caller requires earlier activation or refusal. Check cancellation and one drop per claim in both copies.
 - [ ] `native-parity` Verify native applications (R5, R7) (**PHASE**)
   - [ ] `native-portable-resume` Exchange saves between hosts
     - Run the [acceptance matrix](../../design/runtime/portable-snapshots.md#acceptance-matrix) including native-only hosts and both directions with interpreted IR. Transfer actual files and compare replay state and resource actions.

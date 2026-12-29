@@ -35,7 +35,6 @@ local image = assert(nupp.snapshot.capture(game, {drain = 2.0}))
   identities.
 - Keep durable saves proportional to the reachable state that changed, and
   say where every byte went.
-
 - Require durable saves to cross processor, operating system, build profile
   and execution mode given compatible definitions and resource policies.
 
@@ -45,6 +44,12 @@ The [portable snapshot contract](../../design/runtime/portable-snapshots.md)
 governs durable saves, including saves exported from local rewind history.
 Keep page layouts and card numbers private. No restore requires a JIT or
 the executor that produced the save.
+
+A debugger branch preserves logical identities for comparison and uses
+private resource stand-ins. It has no live credentials or authority.
+A live game fork has separate identity and resource rules. See
+[patched replay](../../design/runtime/portable-snapshots.md#patched-replay)
+for the boundary between restoring a save and editing a copy.
 
 `snapshot-dirty-tracking` and `snapshot-delta-capture` build on
 [snapshot cards](snapshot-cards.md), which marks what each store changes.
@@ -231,4 +236,5 @@ graph TD
     - Restore a keyframe and deltas on another architecture after page reuse and release of the original live owners. Reject a mismatched base. Compare each state and subsequent event with a full save.
   - [ ] `snapshot-portable-matrix` Verify cross-host resumption
     - Depends on spec: `native-code`
-    - Run the [matrix](../../design/runtime/portable-snapshots.md#acceptance-matrix) on real ARM64 and x86-64 hosts across operating systems. Include native-only packages, both directions with the interpreter, different build profiles, changed revisions with migration and a missing plugin. Verify cancellation, identical ordered replay and no repeated I/O.
+    - Run the [matrix](../../design/runtime/portable-snapshots.md#acceptance-matrix) on real ARM64 and x86-64 hosts across operating systems. Include native-only packages, both directions with the interpreter, different build profiles, changed revisions with migration and a missing plugin. Verify cancellation and no repeated I/O. Check exact replay on the original semantic revision only. A migrated save starts its own history.
+    - A new artifact with matching logical definitions can resume the original. Refuse a changed continuation without migration. An attempted patch cannot bypass that refusal. Transfer a save without events and verify that it makes no claim about later inputs.

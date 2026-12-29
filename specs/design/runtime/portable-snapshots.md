@@ -110,11 +110,25 @@ even after the live program moves on. A portable delta names its base
 and logical changes by stable ID. Validate the base and retirements,
 including reuse of storage. No destination needs the original page map.
 
-Portability covers state and continuation. Deterministic replay also
-requires the same semantic revision, deterministic operations and the
-same ordered inputs, including host observations. Record nondeterministic
-inputs or declare replay unavailable. Compare canonical state hashes and
-observable output after each tick.
+Exact replay also requires the recorded semantic revisions, deterministic
+operations and the same ordered inputs, including host observations.
+Record nondeterministic inputs or declare replay unavailable. Compare
+canonical state hashes and observable output after each tick. Exclude
+addresses, physical layout and artifact keys from the comparison.
+Include logical aliasing, task order and pending work.
+
+### Patched replay
+
+A debugger can restore the original program in an isolated copy and
+verify its execution to a safe point. Then install compatible replacements
+for future calls. From that point the copy has its own revision, state
+and observation log. A mismatch with original state after activation is
+evidence for comparison. A missing required input still stops the branch.
+
+Never edit the original manifest, substitute a new function for a saved
+continuation or weaken ordinary restore checks. A migrated save starts a
+new history. A portable snapshot alone supplies no later inputs. See
+[patched replay](patched-replay.md) for activation and comparison.
 
 ## Acceptance matrix
 
