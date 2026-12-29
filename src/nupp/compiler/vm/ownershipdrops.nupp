@@ -130,8 +130,8 @@ local record Work
     -- the closure's function.
     framed: {[integer]: integer}
 
-    -- By instruction, the slot it takes a claim of its own of, by the spare one, and the
-    -- slot whose new value waits in the spare one until the old is dropped.
+    -- By instruction, the slot it takes a claim of its own of, by the spare one, and
+    -- the slot whose new value waits in the spare one until the old is dropped.
     through: {[integer]: integer}
     diverted: {[integer]: integer}
 
@@ -403,6 +403,7 @@ local function lasts(w: Work, root: integer, first: integer, last: integer): boo
     end
 
     -- The last may give the root another value after, by way of the spare slot.
+
     return not does(w, last, root, function(kind: string): boolean
         return kind == "lost" or taking(kind) or giving(kind) and fixed(w, last)
     end)
@@ -627,13 +628,14 @@ local function choose(w: Work): boolean
                     and not escapes(w, at, from)
                 -- A claim nothing else reads goes along, which costs nothing either and
                 -- leaves its slot free, but not into a call that loses it.
-                local moves = spent
-                    and last ~= nil
-                    and last > at
-                    and not cells[from]
-                    and not does(w, last, slot, function(each: string): boolean
+                local moves = spent and last ~= nil and last > at and not cells[from] and not does(
+                    w,
+                    last,
+                    slot,
+                    function(each: string): boolean
                         return each == "lost" or giving(each) and fixed(w, last)
-                    end)
+                    end
+                )
                 if last ~= nil and not moves and lasts(w, root, at, last) and not w.claimed[at] then
                     given[slot] = Held(kind = "borrow", root = root, loaned = loaned, made = at)
                     if root ~= IMMORTAL and last > at then
@@ -1098,7 +1100,10 @@ local function write(w: Work): Lowered
             local ways = w.steps[part].next
             if #ways == 0 and w.steps[part].drops == nil then
                 for word = 1, w.words do
-                    assert(owed[word] == 0, "a claim is left where a function returns")
+                    assert(
+                        owed[word] == 0,
+                        "claims " .. tostring(owed[word]) .. " are left where the call at " .. at - 1 .. " returns"
+                    )
                 end
             end
             for way, to in ipairs(ways) do
@@ -1146,7 +1151,9 @@ local function write(w: Work): Lowered
         out.places[at] = place
         if operand ~= nil then
             if #away > 0 then
-                detours[#detours + 1] = {
+                detours[
+                    #detours + 1
+                ] = {
                     at = place,
                     operand = operand as integer,
                     target = target as integer,
@@ -1317,7 +1324,10 @@ end
 
 -- An instruction that gives a call's window a claim the call only reads, and which of
 -- the slots kept for those has it instead.
-local type Argument = {slot: integer, hold: integer}
+local type Argument = {
+    slot: integer,
+    hold: integer
+}
 
 -- Finds those of `w`, by instruction, and how many slots they need. The call loses its
 -- window, so a claim there would be too.

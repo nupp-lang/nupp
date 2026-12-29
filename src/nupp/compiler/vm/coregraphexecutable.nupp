@@ -1507,6 +1507,14 @@ local function derived(g: any, catalog: any, target: coretarget.Snapshot?, typin
                         if own ~= nil and not doubled then
                             -- To a typed call; any other goes on to today's return.
                             typedReturn(term, position)
+                            local class = (own as TypedEntry).result
+                            if claiming and class ~= "v" and typedClass[term.value] ~= class then
+                                -- The value's claim is dropped once it is unboxed,
+                                -- since a typed call's return takes none.
+                                emit({class == "i" and "BOX.I" or "BOX.F", callBase, scratchOf(class)}, position)
+                                emit({"Ret", callBase}, position)
+                                yield nil
+                            end
                         end
                         emit({"Ret", valueIn(term.value, position)}, position)
                     end

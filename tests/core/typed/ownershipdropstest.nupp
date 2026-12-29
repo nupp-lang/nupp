@@ -214,8 +214,8 @@ end
 -- ---- Random functions -------------------------------------------------------
 
 -- Slot 0 is the closure and 1 to 5 are what a function works with, its parameters
--- first. Then two for arguments a call reads, the spare one, a call's window, and the last four, which a metamethod's
--- call takes.
+-- first. Then two for arguments a call reads, the spare one, a call's window, and the
+-- last four, which a metamethod's call takes.
 const LOCALS = 5
 const PARAMETERS = 2
 const HOLDS = 2
