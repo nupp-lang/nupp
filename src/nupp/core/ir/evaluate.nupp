@@ -64,6 +64,16 @@ HANDLERS["const.string"] = function(_, f, at)
     return nil
 end
 
+HANDLERS["string.concat"] = function(_, f, at)
+    local parts: {string} = {}
+    for index = 1, f.graph.operandCounts[at] do
+        parts[index] = operand(f, at, index - 1) as string
+    end
+    give(f, at, 0, table.concat(parts))
+
+    return nil
+end
+
 HANDLERS["const.function"] = function(_, f, at)
     give(f, at, 0, objects.Code(name = immediatesOf(f, at).name as string))
 
@@ -656,6 +666,16 @@ end
 
 HANDLERS.release = release
 HANDLERS["region.close"] = release
+
+function HANDLERS.discard(t, f, at)
+    local object = operand(f, at, 0) as objects.Object
+    -- Its own drop is for a finished one.
+    object.claims, object.dropped = 0, true
+    local ending = t.program.heap.ending
+    ending[#ending + 1] = object
+
+    return nil
+end
 
 function HANDLERS.forget(_, _, _)
     return nil

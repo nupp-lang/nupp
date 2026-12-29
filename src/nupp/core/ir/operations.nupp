@@ -247,8 +247,10 @@ export const OPERATIONS: {Operation} = {
     row("struct.with", "value", "own T own S", "own T", "frees", "path", "the struct with that part replaced"),
     row("struct.take", "value", "own T", "own ...", "", "signature", "its fields, each with its claim"),
 
-    -- Storage. An object is initialized field by field, and is complete once it is
-    -- sealed. An edge that leaves before then drops what is initialized.
+    -- Storage. An object is unfinished until it is sealed: it is filled field by field,
+    -- and only `init`, `seal`, `discard` and an edge can have it. A block it is passed
+    -- to says which fields are filled, so a function can fail or wait with some of a
+    -- result made.
     row("new", "ref", "", "own T", "allocates fails", "owner", "an object with no field initialized"),
     row("new.list", "value", "i64", "own list", "allocates fails", "owner", "a list with room for that many T"),
     row("init", "value", "ref R own S", "", "writes", "path", "puts the first value in a place of an unsealed object"),
@@ -584,6 +586,16 @@ export const OPERATIONS: {Operation} = {
         "allocates frees",
         "",
         "the first, with the second's text after its own"
+    ),
+    row("string.concat", "", "ref string...", "own string", "allocates fails", "owner", "one string of them all"),
+    row(
+        "discard",
+        "ref",
+        "own T",
+        "",
+        "frees",
+        "",
+        "ends an unfinished object: releases the fields that are filled, the last one first, and runs no drop of T"
     )
 }
 

@@ -12,6 +12,8 @@ those values, but gives them again at the point.
 - What a `const` of the block made isn't saved, as it is made again.
 - `CLOSURE` is first, for the function value that runs, where the function reads any
   capture. It is a borrow, which the caller lends.
+- An object the function has only begun to make is saved with which of its fields are
+  filled (`Point.filled`). What fills them says so, never the saved program.
 - What the call was lent is still read after it, by the `release` at the latest, so its
   owner is always in this frame or in one further out. That is why the pack of a
   `call.dynamic` is lent and not moved.
@@ -28,7 +30,7 @@ that would wait fails. So a frame never has to say that it is one of those.
 ]]
 
 const operations = require("nupp.core.ir.operations")
-const {type Graph} = require("nupp.core.ir.graph")
+const {type Graph, type Immediates} = require("nupp.core.ir.graph")
 
 --- Stands in `Point.saved` for the function value that runs.
 export const CLOSURE = 0
@@ -37,11 +39,17 @@ export const CLOSURE = 0
 export type Point = {
     number: integer,
     at: integer,
-    saved: {integer}
+    saved: {integer},
+
+    --- The fields each unfinished object of `saved` has, by ID from the least.
+    filled: {[integer]: {integer}}
 }
 
 const CONST = operations.numberOf("const")
 const CAPTURE = operations.numberOf("capture")
+const NEW = operations.numberOf("new")
+const INIT = operations.numberOf("init")
+const SEAL = operations.numberOf("seal")
 
 local function readsCaptures(g: Graph): boolean
     for _, kind in ipairs(g.kinds) do
@@ -53,10 +61,48 @@ local function readsCaptures(g: Graph): boolean
     return false
 end
 
--- Adds the points of `block` to `out`, the last one first.
+-- Says for `points`, the points of `block` with the last one first, which fields their
+-- unfinished objects have.
+local function fill(g: Graph, block: integer, points: {Point}): nil
+    local filled: {[integer]: {integer}} = {}
+    for place = g.parameterStarts[block], g.parameterStarts[block] + g.parameterCounts[block] - 1 do
+        local listed = g.filled[g.defined[place]]
+        if listed ~= nil then
+            filled[g.defined[place]] = listed as {integer}
+        end
+    end
+    local next: integer = #points
+    for at = g.firsts[block], g.firsts[block] + g.counts[block] - 1 do
+        local kind = g.kinds[at]
+        if next > 0 and points[next].at == at then
+            for _, value in ipairs(points[next].saved) do
+                local has = filled[value]
+                if has ~= nil then
+                    points[next].filled[value] = has as {integer}
+                end
+            end
+            next -= 1
+        elseif kind == NEW then
+            filled[g.defined[g.resultStarts[at]]] = {}
+        elseif kind == INIT then
+            local object = g.operands[g.operandStarts[at]]
+            local more: {integer} = {((g.immediates[at] as Immediates).path as {integer})[1]}
+            for _, id in ipairs(filled[object] or {}) do
+                more[#more + 1] = id
+            end
+            table.sort(more)
+            filled[object] = more
+        elseif kind == SEAL then
+            filled[g.operands[g.operandStarts[at]]] = nil
+        end
+    end
+end
+
+-- Adds the points of `block` to `out`.
 local function gather(g: Graph, block: integer, closes: boolean, out: {Point}): nil
     local first = g.firsts[block]
     local last: integer = first + g.counts[block] - 1
+    local found: {Point} = {}
     local again: {[integer]: boolean}, live: {[integer]: boolean} = {}, {}
     for at = first, last do
         if g.kinds[at] == CONST then
@@ -87,9 +133,15 @@ local function gather(g: Graph, block: integer, closes: boolean, out: {Point}): 
                 saved[#saved + 1] = value
             end
             table.sort(saved)
-            out[#out + 1] = {number = number, at = at, saved = saved}
+            found[#found + 1] = {number = number, at = at, saved = saved, filled = {}}
         end
         read(g.operandStarts[at], g.operandCounts[at])
+    end
+    if #found > 0 then
+        fill(g, block, found)
+        for _, point in ipairs(found) do
+            out[#out + 1] = point
+        end
     end
 end
 
