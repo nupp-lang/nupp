@@ -24,10 +24,7 @@ const childwalk = require("nupp.runtime.vm.childwalk")
 const weak = require("nupp.runtime.vm.gcweak")
 const weakindex = require("nupp.runtime.vm.weakindex")
 const weaklinks = require("nupp.runtime.vm.weaklinks")
-
---- The count of an object nobody frees: a constant of the image, or one that more
---- claims were taken on than the header can count.
-const IMMORTAL: uint64 = 0xffffffffULL
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 
 --- What `release` and `drain` keep between calls. Zeroed storage is a fresh one.
 export struct Queue
@@ -46,6 +43,9 @@ export struct Queue
     dropped: uint64
 
     cursor: childwalk.Cursor
+
+    --- What native code's types hold (nupp.runtime.vm.nativeobjects), or zero.
+    layouts: uint64
 
     --- The weak table entries and fields that name each object.
     links: weaklinks.Links
@@ -74,7 +74,7 @@ end
 --- Makes an object live as long as the heap.
 export function keep(o: heap.Header*): nil
     @unsafe do
-        o.epoch = IMMORTAL
+        o.epoch = nativeobjects.IMMORTAL
     end
 end
 
@@ -84,12 +84,15 @@ export function retain(q: Queue*, value: uint64): nil
         return
     end
     @unsafe do
-        local o = heap.objectHeader(value)
+        local o = nativeobjects.counted(heap.objectHeader(value))
         local claims = o.epoch as uint64
         if claims == 0ULL then
             error("claims: a claim on an object that is already dead")
         end
-        if claims ~= IMMORTAL then
+        if claims + 1ULL == nativeobjects.ELSEWHERE then
+            -- More than the header can count, so it stays for good.
+            o.epoch = nativeobjects.IMMORTAL
+        elseif claims ~= nativeobjects.IMMORTAL then
             o.epoch = claims + 1ULL
             q.taken = q.taken + 1ULL
         end
@@ -99,7 +102,7 @@ end
 --- Takes a claim on an object a weak reference names, unless its last one is gone.
 export function upgrade(q: Queue*, value: uint64): boolean
     @unsafe do
-        if heap.objectHeader(value).epoch as uint64 == 0ULL then
+        if nativeobjects.counted(heap.objectHeader(value)).epoch as uint64 == 0ULL then
             return false
         end
     end
@@ -115,12 +118,12 @@ export function release(h: heap.Heap*, q: Queue*, value: uint64): nil
         return
     end
     @unsafe do
-        local o = heap.objectHeader(value)
+        local o = nativeobjects.counted(heap.objectHeader(value))
         local claims = o.epoch as uint64
         if claims == 0ULL then
             error("claims: an object released more often than it was claimed")
         end
-        if claims == IMMORTAL then
+        if claims == nativeobjects.IMMORTAL then
             return
         end
         o.epoch = claims - 1ULL
@@ -156,6 +159,32 @@ export function readWeak(q: Queue*, slot: uint64): uint64
     retain(q, value)
 
     return value
+end
+
+--- Takes another claim on the object at a bare address, or nothing for 0.
+export function retainAddress(q: Queue*, address: uint64): nil
+    if address ~= 0ULL then
+        @unsafe retain(q, heap.objectValue(native.pointer(address) as heap.Header*))
+    end
+end
+
+--- Drops one claim on the object at a bare address, or nothing for 0.
+export function releaseAddress(h: heap.Heap*, q: Queue*, address: uint64): nil
+    if address ~= 0ULL then
+        @unsafe release(h, q, heap.objectValue(native.pointer(address) as heap.Header*))
+    end
+end
+
+--- `replace` for a field that holds a bare address.
+export function replaceAddress(h: heap.Heap*, q: Queue*, slot: uint64, address: uint64): nil
+    local old = native.load64(native.pointer(slot), 0)
+    native.store64(native.pointer(slot), 0, address)
+    releaseAddress(h, q, old)
+end
+
+--- `replaceWeak` for a field that holds a bare address.
+export function replaceWeakAddress(h: heap.Heap*, q: Queue*, slot: uint64, address: uint64): nil
+    weaklinks.setAddress(h, linksOf(q), slot, address)
 end
 
 --- Whether the field the cursor just answered is a weak one, which claimed nothing.
@@ -222,6 +251,40 @@ local function nextWaiting(h: heap.Heap*, q: Queue*, cursor: childwalk.Cursor*):
     end
 end
 
+--- Lets go of the next field of an object that native code laid out, and answers
+--- whether there was one.
+local function forgetField(h: heap.Heap*, q: Queue*, o: heap.Header*, cursor: childwalk.Cursor*): boolean
+    local field = @unsafe nativeobjects.next(nativeobjects.layoutOf(q.layouts, o.aux as uint64), o, cursor)
+    if field == 0ULL then
+        return false
+    end
+    local slot = field & ~nativeobjects.FORM_MASK
+    local form = field & nativeobjects.FORM_MASK
+    if form == nativeobjects.WEAK then
+        weaklinks.leaveAddress(linksOf(q), slot)
+    elseif form == nativeobjects.VALUE then
+        release(h, q, native.load64(native.pointer(slot), 0))
+    else
+        releaseAddress(h, q, native.load64(native.pointer(slot), 0))
+    end
+
+    return true
+end
+
+--- Gives back the storage of the object `drain` has at hand, whose fields are done.
+local function finish(h: heap.Heap*, q: Queue*, o: heap.Header*): nil
+    @unsafe do
+        q.current = 0ULL
+        q.waiting = q.waiting - 1ULL
+        q.waitingBytes = q.waitingBytes - (o.size as uint64)
+        if o.kind as uint64 == heap.KIND_NATIVE then
+            -- A list's elements. A record has nothing there.
+            nativeobjects.giveBack(h, o.auxPtr)
+        end
+        weak.release(h, o)
+    end
+end
+
 --- Frees waiting objects for at most `steps` steps, each one field, one weak entry or
 --- one object, and answers whether any are left. No program code runs.
 export function drain(h: heap.Heap*, q: Queue*, steps: uint64): boolean
@@ -234,11 +297,12 @@ export function drain(h: heap.Heap*, q: Queue*, steps: uint64): boolean
             end
             if q.current ~= 0ULL then
                 local o = native.pointer(q.current) as heap.Header*
-                if childwalk.childNext(o, cursor) == 0ULL then
-                    q.current = 0ULL
-                    q.waiting = q.waiting - 1ULL
-                    q.waitingBytes = q.waitingBytes - (o.size as uint64)
-                    weak.release(h, o)
+                if o.kind as uint64 == heap.KIND_NATIVE then
+                    if not forgetField(h, q, o, cursor) then
+                        finish(h, q, o)
+                    end
+                elseif childwalk.childNext(o, cursor) == 0ULL then
+                    finish(h, q, o)
                 elseif o.kind as uint64 == heap.KIND_TABLE and (o.aux as uint64) & 3ULL ~= 0ULL then
                     forgetEntry(h, q, o, cursor)
                 elseif not weakField(q, o, cursor) then

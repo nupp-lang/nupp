@@ -3,8 +3,10 @@
 -- release, weak indexes that forget an object with its last claim, and random programs
 -- without rings. Weak tables lose an entry with the object it names, and are freed with
 -- entries in them. A weak field reads as nil after its object's last release, whichever
--- of the two goes first. Each answers counts run.nupp works out on its own, plus a
--- billion for every check that failed.
+-- of the two goes first. The same holds for objects laid out by native code, whose
+-- references are bare addresses, and one whose owner is counted dies with it. Each
+-- answers counts run.nupp works out on its own, plus a billion for every check that
+-- failed.
 const native = require("nupp.runtime.vm.intrinsics")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
@@ -12,6 +14,11 @@ const values = require("nupp.runtime.vm.values")
 const claims = require("nupp.runtime.vm.claims")
 const hashes = require("nupp.runtime.vm.objecttable")
 const weaklinks = require("nupp.runtime.vm.weaklinks")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const context = require("nupp.runtime.core.context")
+const guestscope = require("nupp.runtime.core.guestscope")
+const nativeclaims = require("nupp.runtime.core.claims")
+const objects = require("nupp.runtime.core.objects")
 
 const WRONG: uint64 = 1000000000ULL
 
@@ -571,6 +578,272 @@ export function weakArray(): uint64
             finish(h, q)
             answer = answer + h.liveCount * WRONG
             weaklinks.discard(claims.linksOf(q))
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- The types of the native objects here. The first is a list whose elements have 32
+-- bytes, each a number, a reference, a weak reference and a value word. A pair is one
+-- of two elements, with its strong reference in the second and its weak one in the
+-- first. The second type is a record with the same fields as an element.
+const PAIR: uint64 = 1ULL
+const SINGLE: uint64 = 2ULL
+const ELEMENT_BYTES: uint64 = 32ULL
+const STRONG: uint64 = 40ULL
+const WEAKLY: uint64 = 16ULL
+const VALUED: uint64 = 56ULL
+const LARGEST: uint64 = 64ULL
+
+local function describe(layout: uint64, size: uint64, stride: uint64, from: uint64): nil
+    local words = native.pointer(layout)
+    native.store64(words, 0, size)
+    native.store64(words, 8, stride)
+    native.store64(words, 16, 3ULL)
+    native.store64(words, 24, from + 8ULL | nativeobjects.REFERENCE << 32ULL)
+    native.store64(words, 32, from + 16ULL | nativeobjects.WEAK << 32ULL)
+    native.store64(words, 40, from + 24ULL | nativeobjects.VALUE << 32ULL)
+end
+
+-- The address of a task's context over heap `h`, ready for objects of those types.
+local function contextOf(borrows a: arena.Arena*, borrows h: heap.Heap*): uint64
+    local layouts = room(a, 120ULL)
+    native.store64(native.pointer(layouts), 0, 2ULL)
+    native.store64(native.pointer(layouts), 8, 24ULL)
+    native.store64(native.pointer(layouts), 16, 72ULL)
+    describe(layouts + 24ULL, nativeobjects.LIST_BYTES, ELEMENT_BYTES, 0ULL)
+    describe(layouts + 72ULL, heap.HEADER_BYTES + ELEMENT_BYTES, 0ULL, heap.HEADER_BYTES)
+    local services = room(a, native.sizeOf<guestscope.Services>())
+    @unsafe do
+        native.store64(
+            native.pointer(services),
+            native.fieldOffset<guestscope.Services>("heap"),
+            native.address(h as voidptr)
+        )
+        native.store64(
+            native.pointer(services),
+            native.fieldOffset<guestscope.Services>("arena"),
+            native.address(a as voidptr)
+        )
+    end
+    local at = room(a, 136ULL)
+    local ctx = native.pointer(at)
+    native.store64(ctx, context.SERVICE_SCOPE, services)
+    objects.start(ctx, layouts)
+
+    return at
+end
+
+-- A pair with a number, in its first element, that would be an address if it were read
+-- as a reference.
+local function pair(ctx: voidptr): uint64
+    @unsafe do
+        local made = objects.makeList(ctx, PAIR, 1ULL)
+        if objects.grow(ctx, made) ~= 2ULL then
+            error("claim units: no room for a pair")
+        end
+        local o = native.pointer(made) as heap.Header*
+        o.auxLen = 2ULL
+        native.store64(native.pointer(o.auxPtr), 0, 1ULL)
+
+        return made
+    end
+end
+
+local function fieldAt(object: uint64, offset: uint64): uint64
+    return native.load64(native.pointer(object), 16) + offset
+end
+
+local function word(at: uint64): uint64
+    return native.load64(native.pointer(at), 0)
+end
+
+--- The program of `weakFields` for objects that native code lays out.
+export function natives(steps: uint64, budget: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local ctx = native.pointer(contextOf(a, h))
+            local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+            local roots = room(a, 128ULL)
+            local x: uint64 = 88172645463325252ULL
+            local i: uint64 = 0ULL
+            while i < steps do
+                x = x ~ (x << 13ULL)
+                x = x ~ (x >> 7ULL)
+                x = x ~ (x << 17ULL)
+                local op = x & 15ULL
+                local root = roots + ((x >> 8ULL) & 15ULL) * 8ULL
+                local other = word(roots + ((x >> 16ULL) & 15ULL) * 8ULL)
+                local parent = word(root)
+                if op < 4ULL then
+                    local made = pair(ctx)
+                    claims.retainAddress(q, other)
+                    claims.replaceAddress(h, q, fieldAt(made, STRONG), other)
+                    claims.replaceAddress(h, q, root, made)
+                elseif op == 4ULL then
+                    claims.replaceAddress(h, q, root, 0ULL)
+                elseif parent ~= 0ULL then
+                    if op < 12ULL then
+                        nativeclaims.weaken(ctx, fieldAt(parent, WEAKLY), other)
+                        if op == 11ULL and word(parent + nativeobjects.ROOM) < LARGEST then
+                            -- Its elements move, and its weak reference with them.
+                            objects.grow(ctx, parent)
+                        end
+                    elseif op < 14ULL then
+                        local below = word(fieldAt(parent, STRONG))
+                        claims.retainAddress(q, below)
+                        claims.replaceAddress(h, q, root, below)
+                    else
+                        -- What waits to be freed still claims its fields.
+                        finish(h, q)
+                        local named = word(fieldAt(parent, WEAKLY))
+                        claims.retainAddress(q, named)
+                        claims.replaceAddress(h, q, root, named)
+                    end
+                end
+                claims.drain(h, q, budget)
+                i = i + 1ULL
+            end
+            finish(h, q)
+            -- A pair is two objects, itself and its elements.
+            answer = h.liveCount // 2ULL * 1000ULL
+            i = 0ULL
+            while i < 16ULL do
+                local parent = word(roots + i * 8ULL)
+                if parent ~= 0ULL and word(fieldAt(parent, WEAKLY)) ~= 0ULL then
+                    answer = answer + 1ULL
+                end
+                i = i + 1ULL
+            end
+            i = 0ULL
+            while i < 16ULL do
+                claims.replaceAddress(h, q, roots + i * 8ULL, 0ULL)
+                i = i + 1ULL
+            end
+            finish(h, q)
+            local bad = h.liveCount + miss(q.waiting == 0ULL and q.waitingBytes == 0ULL)
+            local links = claims.linksOf(q)
+            bad = bad + links.count
+            weaklinks.discard(links)
+            answer = answer + bad * WRONG
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+--- An object whose owner is counted, a value word that claims, and a count that fills
+--- its header. Answers how many checks failed.
+export function owned(): uint64
+    local bad: uint64 = 0ULL
+    do
+        local a = arena.open(1048576ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local ctx = native.pointer(contextOf(a, h))
+            local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+            local owner = pair(ctx)
+            -- A member that stands behind its owner's address.
+            local member = room(a, 8ULL + heap.HEADER_BYTES + ELEMENT_BYTES) + 8ULL
+            native.store64(native.pointer(member - 8ULL), 0, owner)
+            local o = native.pointer(member) as heap.Header*
+            o.kind = heap.KIND_NATIVE
+            o.aux = SINGLE
+            o.epoch = nativeobjects.ELSEWHERE
+            local ownerHeader = native.pointer(owner) as heap.Header*
+            local watcher = pair(ctx)
+            claims.replaceWeakAddress(h, q, fieldAt(watcher, WEAKLY), member)
+            claims.retainAddress(q, member)
+            bad = bad + miss(claims.count(ownerHeader) == 2ULL and claims.count(o) == nativeobjects.ELSEWHERE)
+            claims.releaseAddress(h, q, owner)
+            finish(h, q)
+            bad = bad + miss(word(fieldAt(watcher, WEAKLY)) == member and h.liveCount == 4ULL)
+            claims.releaseAddress(h, q, member)
+            bad = bad + miss(word(fieldAt(watcher, WEAKLY)) == 0ULL)
+            finish(h, q)
+            bad = bad + miss(h.liveCount == 2ULL)
+            -- A value word claims an object, and a plain value nothing.
+            native.store64(
+                native.pointer(fieldAt(watcher, VALUED)),
+                0,
+                heap.objectValue(native.pointer(pair(ctx)) as heap.Header*)
+            )
+            native.store64(native.pointer(fieldAt(watcher, VALUED - ELEMENT_BYTES)), 0, values.NIL)
+            claims.releaseAddress(h, q, watcher)
+            finish(h, q)
+            bad = bad + miss(h.liveCount == 0ULL)
+            -- A freed holder leaves no link behind for its target to clear.
+            local target = pair(ctx)
+            local holder = pair(ctx)
+            claims.replaceWeakAddress(h, q, fieldAt(holder, WEAKLY), target)
+            bad = bad + miss(claims.linksOf(q).count == 1ULL)
+            -- Its elements move, and the link moves with them.
+            objects.grow(ctx, holder)
+            bad = bad + miss(claims.linksOf(q).count == 1ULL and word(fieldAt(holder, WEAKLY)) == target)
+            claims.releaseAddress(h, q, holder)
+            finish(h, q)
+            bad = bad + miss(claims.linksOf(q).count == 0ULL and h.liveCount == 2ULL)
+            claims.releaseAddress(h, q, target)
+            finish(h, q)
+            -- The last count below the reserved ones makes the object stay.
+            local full = pair(ctx)
+            local fullHeader = native.pointer(full) as heap.Header*
+            fullHeader.epoch = nativeobjects.ELSEWHERE - 1ULL
+            claims.retainAddress(q, full)
+            claims.releaseAddress(h, q, full)
+            bad = bad + miss(claims.count(fullHeader) == nativeobjects.IMMORTAL)
+            bad = bad + claims.linksOf(q).count
+            weaklinks.discard(claims.linksOf(q))
+            heap.destroy(h)
+        end
+    end
+
+    return bad
+end
+
+-- A chain of `count` records, each holding the one made before it.
+local function chainOf(ctx: voidptr, count: uint64): uint64
+    local last: uint64 = 0ULL
+    local i: uint64 = 0ULL
+    while i < count do
+        local made = objects.make(ctx, SINGLE)
+        native.store64(native.pointer(made + heap.HEADER_BYTES), 8, last)
+        last = made
+        i = i + 1ULL
+    end
+
+    return last
+end
+
+--- Drops a chain of `count` records and makes half as many, which frees it with nothing
+--- else asking. Answers the objects left, and how many checks failed.
+export function paced(count: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local ctx = native.pointer(contextOf(a, h))
+            local first = chainOf(ctx, count)
+            nativeclaims.claim(ctx, first)
+            nativeclaims.release(ctx, first)
+            local bad = miss(h.liveCount == count)
+            nativeclaims.release(ctx, first)
+            -- A last claim frees a little at once, and no more.
+            bad = bad + miss(h.liveCount < count and h.liveCount + 3ULL > count)
+            local kept = chainOf(ctx, count // 2ULL)
+            answer = h.liveCount
+            nativeclaims.releaseAny(ctx, heap.objectValue(native.pointer(kept) as heap.Header*))
+            nativeclaims.releaseAny(ctx, values.NIL)
+            finish(h, native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*)
+            answer = answer + (bad + h.liveCount) * WRONG
+            objects.stop(ctx)
             heap.destroy(h)
         end
     end

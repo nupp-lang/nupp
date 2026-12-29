@@ -10,8 +10,8 @@ holds lets go of a fixed number for each object, so that doesn't count. Nor does
 a place whose value moved to another (`nupp.compiler.movedvalues`).
 
 So a store is refused when all of these hold:
-- it links two objects that both exist already, rather than moving in a new one or one
-  that leads nowhere yet (`nupp.compiler.newvalues`);
+- the value may lead back to the holder already. A new object that nothing held before
+  leads only to what its body put in it;
 - their types lead back from the value to the holder, by references that aren't `weak`;
 - some code lets go of members of that family.
 
@@ -30,7 +30,6 @@ counts what the rule refuses in a program.
 local cst = require("nupp.compiler.syntax.cst")
 local lastingobjects = require("nupp.compiler.lastingobjects")
 local movedvalues = require("nupp.compiler.movedvalues")
-local newvalues = require("nupp.compiler.newvalues")
 local ownershipeffects = require("nupp.compiler.ownershipeffects")
 local storeeffects = require("nupp.compiler.storeeffects")
 local T = require("nupp.compiler.types")
@@ -363,7 +362,6 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
     local facts: Facts = {links = {}, drops = {}, leads = {}, made = {}, unknown = 0}
     local reach = Reach(from = {}, near = {}, names = {}, first = {}, holders = {})
     local moves = movedvalues.of(result.root)
-    local built = newvalues.of(result.root)
     -- Whether only a check at run time can decide the store at hand.
     local unsure = false
 
@@ -405,19 +403,27 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
         end
     end
 
-    -- Adds the store when it could close a cycle.
-    local function link(stored: ownershipeffects.Stored, holder: T.Type, value: T.Type): nil
-        local open = OPAQUE[holder.tag] or OPAQUE[value.tag]
-        local back = not open and leads(reach, value, holder)
-        if back and newvalues.untouched(built, stored.value, function(held: any): boolean
+    -- Whether nothing of `contents` can lead to `holder`.
+    local function staysApart(contents: {any}, holder: T.Type): boolean
+        for _, held in ipairs(contents) do
+            if not held then
+                return false
+            end
             for _, each in ipairs(choices(held)) do
                 if OPAQUE[each.tag] or leadsAnywhere(reach, each) or leads(reach, each, holder) then
                     return false
                 end
             end
+        end
 
-            return held ~= nil
-        end) then
+        return true
+    end
+
+    -- Adds the store when it could close a cycle.
+    local function link(stored: ownershipeffects.Stored, holder: T.Type, value: T.Type): nil
+        local open = OPAQUE[holder.tag] or OPAQUE[value.tag]
+        local back = not open and leads(reach, value, holder)
+        if back and stored.contents ~= nil and staysApart(stored.contents, holder) then
             return
         end
         local from = back and firstNames(reach, value) or {}
@@ -469,10 +475,8 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
             if loses and not stored.bounded then
                 drop(stored.at, declaredAt(holder, stored.at))
             end
-            if not stored.fresh then
-                for _, each in ipairs(values) do
-                    link(stored, holder, each)
-                end
+            for _, each in ipairs(values) do
+                link(stored, holder, each)
             end
         end
         if unsure then

@@ -1472,8 +1472,19 @@ end
 -- random programs, all without a collection.
 UNITS[#UNITS + 1] = {
     name = "claimunits",
-    modules = {"claimunits", "unitentry", "nupp.runtime.vm.claims", "nupp.runtime.vm.weaklinks"},
+    modules = {
+        "claimunits",
+        "unitentry",
+        "nupp.runtime.vm.claims",
+        "nupp.runtime.vm.weaklinks",
+        "nupp.runtime.vm.nativeobjects",
+        "nupp.runtime.core.claims",
+        "nupp.runtime.core.objects"
+    },
     paths = {
+        ["nupp.runtime.core.claims"] = ROOT .. "/src/nupp/runtime/core/claims.nupp",
+        ["nupp.runtime.core.objects"] = ROOT .. "/src/nupp/runtime/core/objects.nupp",
+        ["nupp.runtime.vm.nativeobjects"] = ROOT .. "/src/nupp/runtime/vm/nativeobjects.nupp",
         ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
         ["nupp.runtime.vm.weaklinks"] = ROOT .. "/src/nupp/runtime/vm/weaklinks.nupp"
     },
@@ -1484,7 +1495,10 @@ UNITS[#UNITS + 1] = {
         {"claimunits", "weakly", 3},
         {"claimunits", "weakChain", 2},
         {"claimunits", "weakArray", 0},
-        {"claimunits", "weakFields", 2}
+        {"claimunits", "weakFields", 2},
+        {"claimunits", "natives", 2},
+        {"claimunits", "owned", 0},
+        {"claimunits", "paced", 1}
     },
     cases = function(): ...any
         local cases: any = {{"replaced", {}, 0}}
@@ -1509,10 +1523,14 @@ UNITS[#UNITS + 1] = {
         cases[#cases + 1] = {"weakChain", {1, 1}, 1}
         cases[#cases + 1] = {"weakChain", {20000, 3}, 1}
         cases[#cases + 1] = {"weakArray", {}, 310}
+        cases[#cases + 1] = {"owned", {}, 0}
+        cases[#cases + 1] = {"paced", {10}, 5}
+        cases[#cases + 1] = {"paced", {20000}, 10000}
         for _, steps in ipairs({100, 3000, 20000}) do
             local left: any = weakFieldSurvivors(steps)
             for _, budget in ipairs({0, 1, 1000}) do
                 cases[#cases + 1] = {"weakFields", {steps, budget}, left}
+                cases[#cases + 1] = {"natives", {steps, budget}, left}
             end
         end
 

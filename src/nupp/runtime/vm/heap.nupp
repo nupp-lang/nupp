@@ -52,7 +52,11 @@ export const KIND_INTEGER: uint64 = 12
 export const KIND_CORE_STORAGE: uint64 = 13
 export const KIND_CORE_VIEW: uint64 = 14
 
-export const OBJECT_KIND_COUNT: uint64 = 15ULL
+--- An object native code lays out itself (nupp.runtime.vm.nativeobjects). Only a heap
+--- that counts claims holds one.
+export const KIND_NATIVE: uint64 = 15
+
+export const OBJECT_KIND_COUNT: uint64 = 16ULL
 
 -- A bit for each kind that holds no reference: strings, bytes, storage and boxed
 -- integers.

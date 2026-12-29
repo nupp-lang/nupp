@@ -319,6 +319,50 @@ return {holding = holding, named = named, again = again, forget = forget}
     )
 end
 
+const RING = [[
+local function ring(parent: Node): nil
+]]
+
+-- What `ring` with `body` links.
+local function expectRing(body: string, expected: string): nil
+    expect(NODE .. FORGETTING .. RING .. body .. "end\nreturn {ring = ring, forget = forget}\n", expected)
+end
+
+function M.aNewObjectBuiltAroundItsHolderIsALink(): nil
+    expectRing("    parent.next = Node(label = 1, previous = parent, children = {})\n", "next; next")
+    expectRing([[
+    local node = Node(label = 1, children = {parent})
+    parent.next = node
+]], "next; next")
+    expectRing([[
+    local node = made(1)
+    node.previous = parent
+    parent.next = node
+]], "next; next")
+    expectRing([[
+    local node = made(1)
+    parent.next = node
+    node.previous = parent
+]], "previous; previous")
+end
+
+function M.aCallThatPutsTheHolderInTheNewObjectMakesALink(): nil
+    expect(
+        NODE
+        .. FORGETTING
+        .. [[
+local function after(older: Node): Node
+    return Node(label = 1, previous = older, children = {})
+end
+local function ring(parent: Node): nil
+    parent.next = after(parent)
+end
+return {ring = ring, forget = forget}
+]],
+        "next; next"
+    )
+end
+
 function M.aMovedValueIsNotLetGoOf(): nil
     expect(
         NODE

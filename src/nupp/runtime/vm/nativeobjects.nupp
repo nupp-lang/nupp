@@ -1,0 +1,184 @@
+--[[
+Objects that native code lays out itself
+(specs/design/planning/rewrite-core/placement-and-collector.md#storage-classes).
+
+A record is a `heap.Header` and then its fields, each at its own width. A list's elements
+are in storage of their own, as it may outgrow it: `auxPtr` leads to the first and
+`auxLen` counts them, and the word after its header says how many there is room for. A
+reference is the bare address of a header, 0 for nil.
+
+Compiled code knows every offset, but what frees an object doesn't know its type. So
+`aux` is the type's number, from 1, in constant data that says where the references are:
+
+    word 0      how many types there are
+    then        one word a type: where its layout starts, in bytes from word 0
+
+and a layout:
+
+    word 0      the bytes of a record, with its header, or of a list without its elements
+    word 1      the bytes from one element of a list to the next, 0 for a record
+    word 2      how many places it names
+    then        one word a place: its offset from the record's header, or from the start
+                of an element, and its form above bit 32
+
+A struct inside an object has its places named as the object's own.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const childwalk = require("nupp.runtime.vm.childwalk")
+
+--- The count of an object nobody frees: a constant of the image, or one that more
+--- claims were taken on than a header can count.
+export const IMMORTAL: uint64 = 0xffffffffULL
+
+--- The count of an object whose owner is counted instead, such as one in a region. The
+--- owner's address is in the word before its header. Compiled code counts by itself
+--- below this, and asks nupp.runtime.vm.claims from here up.
+export const ELSEWHERE: uint64 = 0xfffffffeULL
+
+--- Where a list says how many elements it has room for, from its header.
+export const ROOM: uint64 = 32ULL
+
+--- The bytes of a list, without its elements.
+export const LIST_BYTES: uint64 = 40ULL
+
+--- The forms a layout names: a reference that claims, one that doesn't, and a value
+--- word that may be either a reference or a plain value.
+export const REFERENCE: uint64 = 0ULL
+
+export const WEAK: uint64 = 1ULL
+export const VALUE: uint64 = 2ULL
+
+--- The bits of what `next` answers that give the form. Fields that may hold a reference
+--- are whole words, so the address has none of them.
+export const FORM_MASK: uint64 = 7ULL
+
+const WORD: uint64 = 8ULL
+const LAYOUT_STRIDE: int64 = 8
+const LAYOUT_COUNT: int64 = 16
+const LAYOUT_PLACES: uint64 = 24ULL
+const LOW_MASK: uint64 = 0xffffffffULL
+
+--- The object whose count keeps `o`.
+export function counted(o: heap.Header*): heap.Header*
+    @unsafe do
+        local address = native.address(o as voidptr)
+        while (native.pointer(address) as heap.Header*).epoch as uint64 == ELSEWHERE do
+            address = native.load64(native.pointer(address - WORD), 0)
+        end
+
+        return native.pointer(address) as heap.Header*
+    end
+end
+
+--- Where the layout of type `number` is, in the layouts at `layouts`.
+export function layoutOf(layouts: uint64, number: uint64): uint64
+    if number == 0ULL or number > native.load64(native.pointer(layouts), 0) then
+        error("native objects: a type without a layout")
+    end
+
+    return layouts + native.load64(native.pointer(layouts + number * WORD), 0)
+end
+
+--- The bytes from one element of a list to the next, or 0 for a record.
+export function strideOf(layout: uint64): uint64
+    return native.load64(native.pointer(layout), LAYOUT_STRIDE)
+end
+
+--- How many places a layout names.
+export function placesOf(layout: uint64): uint64
+    return native.load64(native.pointer(layout), LAYOUT_COUNT)
+end
+
+--- Place `index` of a layout, from 0: its offset, and its form above bit 32.
+export function placeOf(layout: uint64, index: uint64): uint64
+    return native.load64(native.pointer(layout + LAYOUT_PLACES + index * WORD), 0)
+end
+
+-- The address of an object of `bytes` past its header, all zero, with one claim.
+local function zeroed(h: heap.Heap*, bytes: uint64): uint64
+    @unsafe do
+        local whole = (bytes + WORD - 1ULL) & ~(WORD - 1ULL)
+        local o = heap.allocRaw(h, heap.KIND_NATIVE, whole)
+        local body = native.address(o as voidptr) + heap.HEADER_BYTES
+        local at: uint64 = 0ULL
+        while at < whole do
+            native.store64(native.pointer(body + at), 0, 0ULL)
+            at = at + WORD
+        end
+        o.color = heap.COLOR_WHITE
+        o.epoch = 1ULL
+
+        return native.address(o as voidptr)
+    end
+end
+
+--- Makes a record or an empty list of type `number`. Every field is zero, so it can be
+--- released before they are filled. Answers its address, whose one claim the maker has.
+export function make(h: heap.Heap*, layouts: uint64, number: uint64): uint64
+    @unsafe do
+        local size = native.load64(native.pointer(layoutOf(layouts, number)), 0)
+        local address = zeroed(h, size - heap.HEADER_BYTES)
+        local o = native.pointer(address) as heap.Header*
+        o.aux = number
+        o.auxPtr = 0ULL
+
+        return address
+    end
+end
+
+--- Gives back the storage of a list's elements, or nothing for 0.
+export function giveBack(h: heap.Heap*, elements: uint64): nil
+    if elements ~= 0ULL then
+        @unsafe heap.reclaim(h, native.pointer(elements - heap.HEADER_BYTES) as heap.Header*)
+    end
+end
+
+--- Moves list `o` to storage for `room` elements of `stride` bytes, zero past the last,
+--- and answers where they were, for the caller to give back.
+export function rehouse(h: heap.Heap*, o: heap.Header*, stride: uint64, room: uint64): uint64
+    @unsafe do
+        if room > LOW_MASK // stride then
+            error("native objects: a list is too long")
+        end
+        local before = o.auxPtr
+        local after = zeroed(h, room * stride) + heap.HEADER_BYTES
+        local bytes = o.auxLen * stride
+        local at: uint64 = 0ULL
+        while at < bytes do
+            native.store64(native.pointer(after + at), 0, native.load64(native.pointer(before + at), 0))
+            at = at + WORD
+        end
+        o.auxPtr = after
+        native.store64(native.pointer(native.address(o as voidptr) + ROOM), 0, room)
+
+        return before
+    end
+end
+
+--- The address of the next place of `o` that `layout` names, with its form in the low
+--- bits, or 0 at the end. A zeroed cursor starts at the first.
+export function next(layout: uint64, o: heap.Header*, cursor: childwalk.Cursor*): uint64
+    @unsafe do
+        local stride = strideOf(layout)
+        local places = placesOf(layout)
+        if cursor.index == places then
+            cursor.index = 0ULL
+            cursor.phase = cursor.phase + 1ULL
+        end
+        local start = native.address(o as voidptr)
+        local elements: uint64 = 1ULL
+        if stride ~= 0ULL then
+            start = o.auxPtr
+            elements = o.auxLen
+        end
+        if places == 0ULL or cursor.phase >= elements then
+            return 0ULL
+        end
+        local place = placeOf(layout, cursor.index)
+        cursor.index = cursor.index + 1ULL
+
+        return start + cursor.phase * stride + (place & LOW_MASK) | place >> 32ULL
+    end
+end

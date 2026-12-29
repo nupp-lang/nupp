@@ -1,0 +1,142 @@
+--[[
+The records and lists that native code makes (nupp.core.lowering.own.typed.objects).
+
+Making pays for freeing: each object made frees as much as it can hold itself, twice over.
+So what waits to be freed can't pile up, no pause is longer than what was asked for, and
+the same program frees the same objects at the same places every time.
+
+What can't be made is 0, and the caller makes the error. Today the heap ends the program
+first when the system has no more memory.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const claims = require("nupp.runtime.vm.claims")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const weaklinks = require("nupp.runtime.vm.weaklinks")
+const context = require("nupp.runtime.core.context")
+const guestscope = require("nupp.runtime.core.guestscope")
+const nativeclaims = require("nupp.runtime.core.claims")
+
+const WORD_BYTES: uint64 = 8ULL
+const FIRST_ROOM: uint64 = 4ULL
+
+--- Readies a heap for the objects of native code whose types have the layouts at
+--- `layouts` (nupp.runtime.vm.nativeobjects). Nothing else here works before.
+export function start(ctx: voidptr, layouts: uint64): nil
+    @unsafe do
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local a = native.pointer(
+            native.load64(services, native.fieldOffset<guestscope.Services>("arena"))
+        ) as arena.Arena*
+        local bytes: uint64 = native.sizeOf<claims.Queue>()
+        local room = arena.alloc(a, bytes, WORD_BYTES)
+        if room == nil then
+            error("objects: no room to count claims")
+        end
+        local base = native.address(room)
+        local at: uint64 = 0ULL
+        while at < bytes do
+            native.store64(native.pointer(base + at), 0, 0ULL)
+            at = at + WORD_BYTES
+        end
+        local q = native.pointer(base) as claims.Queue*
+        q.layouts = layouts
+        native.store64(services, native.fieldOffset<guestscope.Services>("claims"), base)
+    end
+end
+
+--- Lets go of what `start` made, once no native code runs any more.
+export function stop(ctx: voidptr): nil
+    @unsafe do
+        weaklinks.discard(claims.linksOf(native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*))
+        native.store64(
+            native.loadPointer(ctx, context.SERVICE_SCOPE),
+            native.fieldOffset<guestscope.Services>("claims"),
+            0ULL
+        )
+    end
+end
+
+-- Frees for having made something with `places` places.
+local function pay(h: heap.Heap*, q: claims.Queue*, places: uint64): nil
+    claims.drain(h, q, 2ULL * (places + 1ULL))
+end
+
+-- Gives list `o` room for `room` elements. Its weak places move, and what they name has
+-- to know.
+local function house(h: heap.Heap*, q: claims.Queue*, o: heap.Header*, room: uint64): nil
+    @unsafe do
+        local layout = nativeobjects.layoutOf(q.layouts, o.aux as uint64)
+        local stride = nativeobjects.strideOf(layout)
+        local places = nativeobjects.placesOf(layout)
+        local before = nativeobjects.rehouse(h, o, stride, room)
+        local links = claims.linksOf(q)
+        local index: uint64 = 0ULL
+        while index < places do
+            local place = nativeobjects.placeOf(layout, index)
+            if place >> 32ULL == nativeobjects.WEAK then
+                local at = place & 0xffffffffULL
+                local last = o.auxLen * stride
+                while at < last do
+                    local named = native.load64(native.pointer(before + at), 0)
+                    weaklinks.leaveAddress(links, before + at)
+                    native.store64(native.pointer(o.auxPtr + at), 0, 0ULL)
+                    weaklinks.setAddress(h, links, o.auxPtr + at, named)
+                    at = at + stride
+                end
+            end
+            index = index + 1ULL
+        end
+        nativeobjects.giveBack(h, before)
+        pay(h, q, places * room)
+    end
+end
+
+--- Makes a record of type `number`, all zero, and gives its address, with one claim
+--- that is the caller's, and 0, or an error.
+export function make(ctx: voidptr, number: uint64): uint64
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local object = nativeobjects.make(h, q.layouts, number)
+        pay(h, q, nativeobjects.placesOf(nativeobjects.layoutOf(q.layouts, number)))
+
+        return object
+    end
+end
+
+--- Makes an empty list of type `number` with room for `room` elements, and gives its
+--- address, with one claim that is the caller's.
+export function makeList(ctx: voidptr, number: uint64, room: uint64): uint64
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local list = nativeobjects.make(h, q.layouts, number)
+        if room ~= 0ULL then
+            house(h, q, native.pointer(list) as heap.Header*, room)
+        end
+
+        return list
+    end
+end
+
+--- Makes room for another element at the end of `list`, and gives how much it has.
+export function grow(ctx: voidptr, list: uint64): uint64
+    @unsafe do
+        local room = native.load64(native.pointer(list + nativeobjects.ROOM), 0)
+        local more = room * 2ULL
+        if room == 0ULL then
+            more = FIRST_ROOM
+        end
+        house(
+            native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
+            native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*,
+            native.pointer(list) as heap.Header*,
+            more
+        )
+
+        return more
+    end
+end
