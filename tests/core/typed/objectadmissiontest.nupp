@@ -178,6 +178,26 @@ function M.aCopyIsTheSameObject(): nil
     end
 end
 
+-- One that moves to another slot is not in the one it left, whether or not the function
+-- says what it does with its claims.
+function M.anObjectThatMovesLeavesItsSlot(): nil
+    needsTypedRuntime()
+    local code: Code = {
+        ENTER,
+        {"NEW.FRAME", 2, 0, 1, 0},
+        {"KINT", 0, 7},
+        {"STOREF.I64.FRAME", 2, 0, 0},
+        {"TAKE.V", 3, 2},
+        {"LOADF.I64", 1, 3, 0},
+        {"BOX.I", 1, 1},
+        {"Ret", 1}
+    }
+    accepted("a load where it moved to", code, 7)
+    refused("a load where it was", changed(code, 6, {"LOADF.I64", 1, 2, 0}))
+    refused("a store where it was", changed(code, 6, {"STOREF.I64.FRAME", 2, 0, 0}))
+    refused("one it has no more dropped", changed(code, 5, {"RELEASE.V", 2}))
+end
+
 -- Two paths that meet agree on what a slot holds, or nothing reads it.
 function M.pathsThatMeetAgree(): nil
     needsTypedRuntime()

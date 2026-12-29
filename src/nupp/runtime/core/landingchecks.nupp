@@ -8,8 +8,9 @@ const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const librarycalls = require("nupp.runtime.core.librarycalls")
 const opcodes = require("nupp.runtime.core.chunkopcodes")
 
--- Whether opcode `op` only copies a slot or register to another, boxed or not, or names
--- nil, false or true, which runs after an error lands as it would have without one.
+-- Whether opcode `op` only copies a slot or register to another, boxed or not, names
+-- nil, false or true, or claims or drops a value, which runs after an error lands as it
+-- would have without one.
 export function copies(op: uint64): boolean
     return op == opcodes.MOVE
         or op == opcodes.NIL
@@ -21,6 +22,9 @@ export function copies(op: uint64): boolean
         or op == opcodes.TYPED_UNBOX_I
         or op == opcodes.TYPED_UNBOX_F
         or op == opcodes.TYPED_KV
+        or op == opcodes.TYPED_RETAIN_V
+        or op == opcodes.TYPED_RELEASE_V
+        or op == opcodes.TYPED_TAKE_V
 end
 
 -- Whether an error instruction `index` of the `count` at `code` raises lands at a

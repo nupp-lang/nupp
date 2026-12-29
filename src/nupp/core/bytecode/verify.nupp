@@ -803,7 +803,7 @@ local function regionStep(fn: Function, item: Decoded, values: integer, followin
         return step
     end
     local from: integer? = nil
-    if name == "NEW.HELD" or name == "MOV.V" or name == "LOADF.V" then
+    if name == "NEW.HELD" or name == "MOV.V" or name == "TAKE.V" or name == "LOADF.V" then
         from = operand(item, find(item, "v", "use", 0))
         -- What a handle or an object in a region refers to is in that region, unless it
         -- is the handle of one the region owns.
@@ -916,7 +916,7 @@ local function instruction(pass: Pass, item: Decoded, windows: Windows, image: I
         store(fn, item)
     elseif PLACES[opcode.name] ~= nil then
         allocation(fn, item)
-    elseif opcode.name == "MOV.V" then
+    elseif opcode.name == "MOV.V" or opcode.name == "TAKE.V" then
         copy(fn, item)
     elseif opcode.name == "KV" then
         local choice = operand(item, 2)

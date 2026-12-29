@@ -71,7 +71,7 @@ export const RETAIN = declare.family({
 export const RELEASE = declare.family({
     name = "RELEASE",
     types = {"V"},
-    operands = {a = "out v"},
+    operands = {a = "v"},
     allocates = false,
     suspends = false
 })

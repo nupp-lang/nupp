@@ -113,6 +113,9 @@ export const TYPED_RET_N: uint64 = 192ULL
 export const TYPED_GETUPVAL_V: uint64 = 196ULL
 export const TYPED_KV: uint64 = 197ULL
 export const TYPED_NEWCLOSURE_FRAME: uint64 = 211ULL
+export const TYPED_RETAIN_V: uint64 = 232ULL
+export const TYPED_RELEASE_V: uint64 = 233ULL
+export const TYPED_TAKE_V: uint64 = 234ULL
 export const DATA_GET: uint64 = 244ULL
 export const DATA_PUT: uint64 = 245ULL
 export const DATA_NEW: uint64 = 246ULL
@@ -566,11 +569,11 @@ export function shape(op: uint64): uint64
         return 0xC7802ULL
     elseif op == 231ULL then -- TYPED_STOREE_F64
         return 0x8047802ULL
-    elseif op == 232ULL then -- TYPED_RETAIN_V
+    elseif op == TYPED_RETAIN_V then
         return 0x7006ULL
-    elseif op == 233ULL then -- TYPED_RELEASE_V
+    elseif op == TYPED_RELEASE_V then
         return 0x7002ULL
-    elseif op == 234ULL then -- TYPED_TAKE_V
+    elseif op == TYPED_TAKE_V then
         return 0x7006ULL
     elseif op == DATA_GET then
         return 0x300EULL
@@ -1042,11 +1045,11 @@ export function objects(op: uint64): uint64
         return 0x102ULL
     elseif op == 231ULL then -- TYPED_STOREE_F64
         return 0x102ULL
-    elseif op == 232ULL then -- TYPED_RETAIN_V
+    elseif op == TYPED_RETAIN_V then
         return 0x200000001ULL
-    elseif op == 233ULL then -- TYPED_RELEASE_V
-        return 0x200000001ULL
-    elseif op == 234ULL then -- TYPED_TAKE_V
+    elseif op == TYPED_RELEASE_V then
+        return 0x1ULL
+    elseif op == TYPED_TAKE_V then
         return 0x200000007ULL
     elseif op == DATA_GET then
         return 0x200000001ULL

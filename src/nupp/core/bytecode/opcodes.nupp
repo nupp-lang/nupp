@@ -3351,7 +3351,7 @@ export const LIST: {
         number = 233,
         extended = false,
         flow = "next",
-        fields = {{class = "v", mode = "def", offset = 1, bytes = 1}},
+        fields = {{class = "v", mode = "use", offset = 1, bytes = 1}},
         allocates = false,
         suspends = false,
         role = "plain",

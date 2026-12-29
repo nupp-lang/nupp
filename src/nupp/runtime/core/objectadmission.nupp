@@ -989,7 +989,11 @@ local function follows(w: voidptr, d: voidptr, at: uint64, op: uint64): boolean
     local c = byteAt(d, at, BYTE_C)
     if kind == opcodes.RULE_COPY then
         local held = heldIn(w, b)
-        hold(w, a, held, cellAt(w, insideCells(w) + b))
+        local inside = cellAt(w, insideCells(w) + b)
+        if op == opcodes.TYPED_TAKE_V then
+            hold(w, b, PLAIN, 0ULL)
+        end
+        hold(w, a, held, inside)
 
         return held ~= MIXED
     elseif kind == opcodes.RULE_START then
