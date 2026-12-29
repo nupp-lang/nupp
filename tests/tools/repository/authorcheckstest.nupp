@@ -1367,6 +1367,21 @@ function M.aNewExportNothingOutsideItsModuleNamesFails(): nil
     test.eq(uses.exports(fixture({}, {["docs/x.md"] = "x\n"}), context()).problems, nil)
 end
 
+-- The build reads each function a family file of typed handlers exports.
+function M.aTypedHandlerNeedsNoUse(): nil
+    local family = "export const ADD = 1\nexport function addV(): nil end\n"
+    local added = uses.newExports(
+        fixture({}, {
+            ["src/nupp/runtime/typed/handlers/w.nupp"] = family,
+            ["src/nupp/runtime/typed/w.nupp"] = family
+        })
+    )
+    test.eq(#added, 3)
+    for _, entry in ipairs(added) do
+        test(entry.name ~= "addV" or entry.file == "src/nupp/runtime/typed/w.nupp", entry.file)
+    end
+end
+
 function M.aDeletedFileOrSuiteStillNamedInScriptsFails(): nil
     local c = fixture(
         {

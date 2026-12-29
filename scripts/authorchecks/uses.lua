@@ -3,7 +3,8 @@
 --   * Unused exports: a name a change newly exports from a module under
 --     `src/nupp/` is named somewhere outside that module. A test counts:
 --     exporting a function so a test can call it directly is the in-process
---     test AGENTS.md asks for.
+--     test AGENTS.md asks for. So does a handler of typed code: the build reads
+--     each function its family file exports, so nothing names one.
 --   * Deleted names: a file the change deletes, or a suite no file of the
 --     head still holds, is not still named in `scripts/` or `.github/`.
 --   * Deleted cases: a test case the change deletes is named in the PR body,
@@ -16,6 +17,10 @@
 
 local change = dofile("scripts/authorchecks/change.lua")
 local M = {}
+
+-- Where the build reads handlers by their export
+-- (`src/nupp/build/declarations/families.nupp`).
+local HANDLERS = "^src/nupp/runtime/typed/handlers/"
 
 local function suiteOf(path)
     return path:match("^tests/.-([%w_]+test)%.lua$") or path:match("^tests/.-([%w_]+test)%.nupp$")
@@ -41,7 +46,7 @@ end
 
 --- The names a change newly exports from modules under `src/nupp/`, as
 --- `{file, line, name}`: on an export line the change added, and not
---- exported by the file at the base.
+--- exported by the file at the base. The handlers of typed code are left out.
 function M.newExports(c)
     local out = {}
     for _, file in ipairs(c.files) do
@@ -56,7 +61,8 @@ function M.newExports(c)
             end
             for _, entry in ipairs(change.own(file)) do
                 local name = change.exportName(entry.text)
-                if name and not before[name] then
+                local handler = path:find(HANDLERS) and entry.text:find("^export function ")
+                if name and not before[name] and not handler then
                     out[#out + 1] = {file = path, line = entry.line, name = name}
                 end
             end
