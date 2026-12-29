@@ -1,8 +1,9 @@
--- The placement and collector contract
+-- The storage and reclamation contract
 -- (specs/design/planning/rewrite-core/placement-and-collector.md), a case or
 -- more for each of its sections, read from the programs the core runs, the
--- opcodes its lowering writes and the collector sources it adds.
+-- opcodes its lowering writes and the state a snapshot restores.
 local test = require("assert")
+local snapshot = require("nupp.snapshot")
 local conformance = require("tests.helpers.conformance")
 
 local COLLECTOR = {pending = "collector-and-barrier"}
@@ -27,13 +28,14 @@ local function notInAFrame(source: string): nil
     test.eq(counts["NEW.REGION"], nil)
 end
 
-conformance.case("placement-and-collector#storage-classes", "a value that does not escape is never collected", function(): nil
+conformance.case("placement-and-collector#storage-classes", "a local pair needs no independent allocation", function(): nil
     local counts = conformance.opcodes(NO_ESCAPE, true)
     test(counts["ADD.I64"] ~= nil, "the sum is typed")
-    test(counts["NEW.GC"] == nil, "the pair takes a class above the collected heap")
+    test.eq(counts["NEW.GC"], nil)
+    test.eq(counts["NEW.SHARED"], nil)
 end)
 
-conformance.case("placement-and-collector#placement-in-bytecode", "a value that escapes is collected", function(): nil
+conformance.case("placement-and-collector#placement-in-bytecode", "a stored value outlives its builder", function(): nil
     local source = [[
 local record Pair
     left: int64
@@ -45,7 +47,6 @@ end
 for i = 1, 100 do
     keep(i)
 end
-collectgarbage("collect")
 local total: int64 = 0
 for _, pair in ipairs(kept) do
     total = total + pair.left
@@ -56,7 +57,7 @@ return total
     test.eq(conformance.run(source, true), 5150)
 end)
 
-conformance.case("placement-and-collector#regions", "a collected record cannot keep a region's value", function(): nil
+conformance.case("placement-and-collector#regions", "a longer lived record cannot keep a region borrow", function(): nil
     local program = [[
 local region = require("region")
 local record Level
@@ -76,11 +77,8 @@ return kept
     conformance.refuses(program:format("build(\"two\")"), program:format("level.root"))
 end)
 
-conformance.case(
-    "placement-and-collector#pointer-direction",
-    "a frame value stored into a collected object is collected",
-    function(): nil
-        local source = [[
+conformance.case("placement-and-collector#pointer-direction", "a linked child survives its builder", function(): nil
+    local source = [[
 local record Node
     label: int64
     next: Node?
@@ -91,35 +89,38 @@ local function link(label: int64): nil
     root.next = child
 end
 link(4)
-collectgarbage("collect")
 local child = root.next
 return child ~= nil and child.label or 0
 ]]
-        notInAFrame(source)
-        test.eq(conformance.run(source, true), 5)
-    end
-)
+    notInAFrame(source)
+    test.eq(conformance.run(source, true), 5)
+end)
 
-conformance.case(
-    "placement-and-collector#write-barrier",
-    "one barrier marks the card of a stored field",
-    function(): nil
-        conformance.present("src/nupp/runtime/core/cards.nupp")
-    end,
-    COLLECTOR
-)
+conformance.case("placement-and-collector#write-barrier", "replacing an aliased field keeps its value live", function(): nil
+    local source = [[
+local record Box
+    n: int64
+end
+local record Pair
+    left: Box
+    right: Box
+end
+local pair = Pair(left = Box(n = 1), right = Box(n = 2))
+pair.left = pair.right
+pair.right = pair.left
+pair.right.n = 7
+return pair.left.n
+]]
+    test.eq(conformance.run(source, true), 7)
+end)
 
-conformance.case(
-    "placement-and-collector#barrier-elision",
-    "a scalar store into a new object runs no barrier",
-    function(): nil
-        local counts = conformance.opcodes(NO_ESCAPE, true)
-        test(counts["ADD.I64"] ~= nil, "the sum is typed")
-        conformance.present("src/nupp/runtime/core/cards.nupp")
-        test(counts["BARRIER"] == nil, "no store here can need a barrier")
-    end,
-    COLLECTOR
-)
+conformance.case("placement-and-collector#barrier-elision", "a scalar store into a new object runs no barrier", function(): nil
+    local counts = conformance.opcodes(NO_ESCAPE, true)
+    test(counts["ADD.I64"] ~= nil, "the sum is typed")
+    test.eq(counts["RETAIN"], nil)
+    test.eq(counts["RELEASE"], nil)
+    test(counts["BARRIER"] == nil, "no store here can need a barrier")
+end)
 
 conformance.case("placement-and-collector#untraced-space", "an array of scalars is never traced", function(): nil
     -- `untracedunits` runs the collections, over strings, raw storage and arrays of
@@ -132,8 +133,11 @@ conformance.case("placement-and-collector#dirty-tracking", "the snapshot card ta
     conformance.holds("src/nupp/runtime/vm/snapshotcards.nupp", "trackStores")
 end)
 
-conformance.case("placement-and-collector#collector", "garbage is reclaimed without moving live objects", function(): nil
-    local source = [[
+conformance.case(
+    "placement-and-collector#what-counts-as-a-collector",
+    "a live object survives temporary allocation",
+    function(): nil
+        local source = [[
 local record Box
     value: string
 end
@@ -143,17 +147,68 @@ for i = 1, 20000 do
 end
 return live.value
 ]]
-    test.eq(conformance.run(source), "kept")
+        test.eq(conformance.run(source), "kept")
+    end
+)
+
+conformance.case("placement-and-collector#cycles", "a back edge preserves identity after detachment", function(): nil
+    local source = [[
+local record Node
+    label: int64
+    next: Node?
+end
+local first = Node(label = 1, next = nil)
+local second = Node(label = 2, next = first)
+first.next = second
+local saved = second.next
+second.next = nil
+if saved ~= nil then
+    saved.label = 9
+end
+return first.label
+]]
+    test.eq(conformance.run(source, true), 9)
 end)
 
 conformance.case(
-    "placement-and-collector#old-generation-marking",
-    "full collections mark in time slices",
+    "placement-and-collector#values-and-identity",
+    "a copied field leaves the shared record intact",
     function(): nil
-        conformance.present("src/nupp/runtime/core/marking.nupp")
+        local source = [[
+local struct Point
+    x: i64
+end
+local record Cursor
+    at: Point
+end
+local cursor = Cursor(at = Point(x = 3))
+local alias = cursor
+local copy = alias.at
+copy.x = 8
+alias.at.x = alias.at.x + 1
+return cursor.at.x
+]]
+        test.eq(conformance.run(source), 4)
     end,
-    COLLECTOR
+    {edition = 2}
 )
+
+conformance.case("placement-and-collector#execution-tiers", "plain and typed calls preserve a returned alias", function(): nil
+    local source = [[
+local record Box
+    n: int64
+end
+local function same(box: Box): Box
+    return box
+end
+local original = Box(n = 1)
+local alias = same(original)
+alias.n = 5
+return original.n
+]]
+    test.eq(conformance.run(source), 5)
+    test.eq(conformance.run(source, true), 5)
+end)
 
 conformance.case("placement-and-collector#safepoints", "a counted loop that does not allocate has no poll", function(): nil
     local counts = conformance.opcodes(
@@ -218,7 +273,7 @@ conformance.case(
 )
 
 conformance.case(
-    "placement-and-collector#unobservable-collection",
+    "placement-and-collector#what-counts-as-a-collector",
     "gc metamethods are retired",
     function(): nil
         conformance.refuses(
@@ -238,14 +293,17 @@ conformance.case(
     COLLECTOR
 )
 
-conformance.case(
-    "placement-and-collector#snapshots-and-collection",
-    "a restore starts the collector fresh",
-    function(): nil
-        conformance.holds("src/nupp/runtime/core/marking.nupp", "restore")
-    end,
-    COLLECTOR
-)
+conformance.case("placement-and-collector#snapshots-and-rewind", "each restore has its own shared child", function(): nil
+    local child = {value = 3}
+    local bytes = snapshot.save({left = child, right = child})
+    child.value = 4
+    local a = snapshot.load(bytes)
+    local b = snapshot.load(bytes)
+    a.left.value = 5
+    test.eq(a.right.value, 5)
+    test.eq(b.right.value, 3)
+    test.eq(child.value, 4)
+end)
 
 -- Meters a function keeps to itself, gets from another, passes to one and keeps in
 -- another record. `%s` is what follows the types.

@@ -614,37 +614,21 @@ conformance.case("language-core#effects", "nosuspend refuses a block that may su
     conformance.refuses(accepted, "@nosuspend do\n    coroutine.yield()\nend\nreturn 1\n")
 end)
 
-conformance.case(
-    "language-core#effects",
-    "nogc refuses an allocation on the collected heap",
-    function(): nil
-        local accepted = [[
+conformance.case("language-core#effects", "noalloc still restricts an ordinary escaping allocation", function(): nil
+    local program = [[
 local record Box
     value: string
 end
 local keep: {Box} = {}
-@nogc
-local function count(): int64
-    return #keep
-end
-return count()
-]]
-        local refused = [[
-local record Box
-    value: string
-end
-local keep: {Box} = {}
-@nogc
-local function grow(): nil
+%s
     keep[#keep + 1] = Box(value = "escapes")
 end
-grow()
 return #keep
 ]]
-        conformance.refuses(accepted, refused)
-    end,
-    {pending = "nogc"}
-)
+    local accepted = program:format("do")
+    conformance.refuses(accepted, program:format("@noalloc do"))
+    test.eq(conformance.run(accepted), 1)
+end)
 
 conformance.case(
     "language-core#predicate-refinements",
