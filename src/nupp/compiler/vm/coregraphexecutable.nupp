@@ -1757,7 +1757,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         end
         instructions, positions = lowered.instructions, moved
         if own ~= nil then
-            instructions[places[frameAt as integer]][5] = starts[entryAt + 1] - 1
+            instructions[places[frameAt as integer]][5] = lowered.entry - 1
         end
         for _, call in ipairs(calls) do
             call.pc = places[call.pc + 1] - 1

@@ -211,4 +211,196 @@ function M.everyFunctionKeepsItsClaims(): nil
     end
 end
 
+-- ---- Random functions -------------------------------------------------------
+
+-- Slot 0 is the closure and 1 to 5 are what a function works with, its parameters
+-- first. Then the spare one, a call's window, and the last four, which a metamethod's
+-- call takes.
+const LOCALS = 5
+const PARAMETERS = 2
+const SPARE = 6
+const WINDOW = 7
+const SLOTS = 12
+const FUNCTIONS = 600
+const LONGEST = 14
+const SEED = 20261229
+
+-- What each function it may call takes, by id. All give one value.
+const TAKES: {{boolean}} = {{false}, {false, true}, {true, true}, {}}
+
+local state: integer = SEED
+
+local function draw(count: integer): integer
+    state = (state * 1103515245 + 12345) & 0x7fffffff
+
+    return (state >> 8) % count
+end
+
+local function localSlot(): integer
+    return draw(LOCALS) + 1
+end
+
+-- One group of instructions, which jumps enter at its start alone. A jump's operand is
+-- how many groups on it goes, which `settled` makes instructions.
+local function group(at: integer, count: integer): {{any}}
+    local a, b, c = localSlot(), localSlot(), localSlot()
+
+    -- Mostly forward, so that most functions have ways that meet.
+    local function away(): integer
+        if at > 0 and draw(4) == 0 then
+            return draw(at)
+        end
+
+        return at + draw(count - at + 1)
+    end
+
+    local which = draw(26)
+    if which < 5 then
+        return {{draw(2) == 0 and "MOV.V" or "Move", a, b}}
+    elseif which == 5 then
+        return {{"KV", a, draw(3)}}
+    elseif which == 6 then
+        return {{"NOT.V", a, b}}
+    elseif which == 7 then
+        return {{"GETUPVAL.V", a, 0}}
+    elseif which == 8 then
+        return {{"GetCell", a, b}}
+    elseif which == 9 then
+        return {{"SetCell", a, b}}
+    elseif which == 10 then
+        return {{"NewCell", a, b}}
+    elseif which == 11 then
+        return {{"GETIDX.V", a, b, c}}
+    elseif which == 12 then
+        return {{"SETIDX.V", a, b, c}}
+    elseif which == 13 then
+        return {{"Add", a, b, c}}
+    elseif which == 14 then
+        return {{"PANIC", a}}
+    elseif which == 20 then
+        return {{"LISTGET.V", a, b, 0, away(), 0}}
+    elseif which == 21 then
+        return {{"LISTSET.V", a, 0, b, away(), 0}}
+    elseif which == 22 then
+        return {{"LOADF.V", a, b, 0}}
+    elseif which == 23 then
+        return {{"STOREF.V.GC", a, b, 0}}
+    elseif which == 24 then
+        return {{"YIELD.V", a, b}}
+    elseif which == 25 then
+        return {{"Move", WINDOW + 1, b}, {"Move", WINDOW + 2, c}, {"NewClosure", a, 0, WINDOW, 2}}
+    elseif which < 17 and which > 14 then
+        return {{draw(2) == 0 and "JT.V" or "JmpIfNot", a, away()}}
+    elseif which == 17 then
+        return {{"Jmp", away()}}
+    end
+    local id = draw(#TAKES) + 1
+    local made: {{any}} = {{"GETUPVAL.V", a, 1}, {"Move", WINDOW, a}}
+    for argument = 1, #TAKES[id] do
+        made[#made + 1] = {"Move", WINDOW + argument, localSlot()}
+    end
+    made[#made + 1] = {"CALLT", WINDOW, 0, 0, 0, id}
+    made[#made + 1] = {"Move", a, WINDOW + 1}
+
+    return made
+end
+
+-- A function of random groups, which typed calls enter where `typed` is set.
+local function drawn(typed: boolean): any
+    local instructions: {{any}} = {}
+    local entry: integer = 0
+    if typed then
+        instructions[1] = {"KV", WINDOW, 0}
+        instructions[2] = {"Ret", WINDOW}
+        entry = 3
+    end
+    for slot = PARAMETERS + 1, LOCALS do
+        instructions[#instructions + 1] = {"KV", slot, 0}
+    end
+    local count = draw(LONGEST) + 1
+    local starts: {integer} = {}
+    local jumps: {{any}} = {}
+    for at = 0, count - 1 do
+        starts[at] = #instructions + 1
+        for _, instruction in ipairs(group(at, count)) do
+            instructions[#instructions + 1] = instruction
+            if instruction[1] == "Jmp"
+                or instruction[1] == "LISTGET.V"
+                or instruction[1] == "LISTSET.V"
+                or instruction[1] == "JT.V"
+                or instruction[1] == "JmpIfNot"
+            then
+                jumps[#jumps + 1] = {#instructions, instruction}
+            end
+        end
+    end
+    starts[count] = #instructions + 1
+    if typed then
+        instructions[#instructions + 1] = {"RET.V", localSlot()}
+        instructions[#instructions + 1] = {"Nil", WINDOW}
+        instructions[#instructions + 1] = {"Ret", WINDOW}
+    else
+        instructions[#instructions + 1] = {"Ret", localSlot()}
+    end
+    for _, jump in ipairs(jumps) do
+        local at, instruction = jump[1] as integer, jump[2]
+        local operand = instruction[1]:find("^LIST") and 5 or #instruction
+        local target = starts[instruction[operand]]
+        -- A typed test jumps forward alone.
+        if instruction[1] == "JT.V" and target <= at then
+            instruction[1] = "JmpIf"
+        end
+        instruction[operand] = target - at - 1
+    end
+
+    return {
+        instructions = instructions,
+        entry = entry,
+        parameters = PARAMETERS,
+        slots = SLOTS,
+        spare = SPARE + 1,
+        taken = typed and {draw(2) == 0, draw(2) == 0} or {},
+        results = typed and {plans.CLAIM} or {},
+        lands = draw(3) == 0,
+        cells = nil,
+        callee = function(id: integer): any
+            return {slots = 0, taken = TAKES[id], results = {plans.CLAIM}, frees = true, runs = {}}
+        end
+    }
+end
+
+local function listing(instructions: {{any}}): string
+    local lines: {string} = {}
+    for at, instruction in ipairs(instructions) do
+        local parts: {string} = {}
+        for index, operand in ipairs(instruction) do
+            parts[index] = tostring(operand)
+        end
+        lines[at] = ("%3d  %s"):format(at - 1, table.concat(parts, " "))
+    end
+
+    return table.concat(lines, "\n")
+end
+
+function M.randomFunctionsKeepTheirClaims(): nil
+    for each = 1, FUNCTIONS do
+        local body = drawn(each % 2 == 0)
+        local ok, lowered = pcall(drops.lower, body)
+        test(ok, ("function %d: %s\n%s"):format(each, tostring(lowered), listing(body.instructions)))
+        local entry = lowered.entry
+        local problem, at = plans.check(drops.checked(body, lowered.instructions, lowered.claims, entry), {
+            describe = drops.describer(),
+            callee = body.callee
+        })
+        if problem ~= nil then
+            error(
+                (
+                    "function %d %s at %s\n%s\nfrom\n%s"
+                ):format(each, problem, tostring(at), listing(lowered.instructions), listing(body.instructions)),
+                0
+            )
+        end
+    end
+end
+
 return M

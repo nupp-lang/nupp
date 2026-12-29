@@ -547,6 +547,11 @@ export function plan(fn: Function, context: Context): (ownership.Plan?, string?,
             made.frees = rule.frees
             if rule.away ~= nil then
                 local plain, away = made.effects, named(fn, at, rule.away)
+                if rule.frees ~= "nothing" and not fn.claims.frees then
+                    return nil, "may free something, and says it doesn't", pc
+                end
+                -- Only the way on does.
+                made.frees = "nothing"
                 made.effects = {}
                 made.next = {
                     add(maker, {
