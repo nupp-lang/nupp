@@ -254,6 +254,57 @@ return fill
     )
 end
 
+const MOVING = [[
+local function link(older: Node, newer: Node): nil
+    older.next = newer
+end
+]]
+
+function M.aMovedValueIsNotLetGoOf(): nil
+    expect(
+        NODE
+        .. MOVING
+        .. [[
+local record Frame
+    waiting: Node?
+    stack: {Node}
+end
+local function settle(frame: Frame, holder: Node): nil
+    local node = assert(frame.waiting, "nothing waits")
+    holder.children[#holder.children + 1] = node
+    frame.waiting = nil
+end
+local function unwind(frame: Frame, holder: Node): nil
+    local node = table.remove(frame.stack) as Node
+    if holder.label == 0 then
+        holder.label = 1
+    end
+    holder.children[#holder.children + 1] = node
+end
+return {link = link, settle = settle, unwind = unwind}
+]],
+        "[] [] next; "
+    )
+end
+
+function M.aValueThatMayNotMoveIsLetGoOf(): nil
+    expect(
+        NODE
+        .. MOVING
+        .. [[
+local function settle(frame: Node, holder: Node, wanted: boolean): nil
+    local node = frame.next
+    if wanted then
+        holder.previous = node
+    end
+    frame.next = nil
+end
+return {link = link, settle = settle}
+]],
+        "next previous; next previous"
+    )
+end
+
 const INTERNED = [[
 local record Name
     next: Name?
@@ -288,7 +339,7 @@ local function make(deep: boolean): Name
 end
 return {make = make, link = link, forget = forget, count = || -> #every}
 ]],
-        "next; "
+        "[] next; "
     )
 end
 

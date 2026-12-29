@@ -6,7 +6,8 @@ Objects whose types can lead back to each other form a family. A family is freed
 one common owner, so its members may reference each other in any way. That owner is
 bounded unless the program lets go of members one at a time while it lives: then each
 would stay until the owner goes. A body that replaces what a field of an object it made
-holds lets go of a fixed number for each object, so that doesn't count.
+holds lets go of a fixed number for each object, so that doesn't count. Nor does emptying
+a place whose value moved to another (`nupp.compiler.movedvalues`).
 
 So a store is refused when all of these hold:
 - it links two objects that both exist already, rather than moving in a new one;
@@ -27,6 +28,7 @@ counts what the rule refuses in a program.
 
 local cst = require("nupp.compiler.syntax.cst")
 local lastingobjects = require("nupp.compiler.lastingobjects")
+local movedvalues = require("nupp.compiler.movedvalues")
 local ownershipeffects = require("nupp.compiler.ownershipeffects")
 local storeeffects = require("nupp.compiler.storeeffects")
 local T = require("nupp.compiler.types")
@@ -358,6 +360,7 @@ end
 export function collect(result: any, known: function(any, {[any]: any}): any, contentsOf: function(any): any): Facts
     local facts: Facts = {links = {}, drops = {}, leads = {}, made = {}, unknown = 0}
     local reach = Reach(from = {}, near = {}, names = {}, first = {}, holders = {})
+    local moves = movedvalues.of(result.root)
     -- Whether only a check at run time can decide the store at hand.
     local unsure = false
 
@@ -442,7 +445,11 @@ export function collect(result: any, known: function(any, {[any]: any}): any, co
                 continue
             end
 
-            if not stored.bounded and (value == nil or #values == 0 or stored.fresh and field) then
+            local loses = stored.fresh and field
+            if value == nil or #values == 0 then
+                loses = not movedvalues.moved(moves, stored.at)
+            end
+            if loses and not stored.bounded then
                 drop(stored.at, declaredAt(holder, stored.at))
             end
             if not stored.fresh then
