@@ -907,7 +907,8 @@ local function takesAt(name: string, offset: integer): boolean
     local rule = assert(rules.of(name, described.fields, described.flow))
     if rule.how == "popped" then
         return offset == 2
-    elseif rule.how == "result" then
+    end
+    if rule.how == "result" then
         return offset == 1
     end
     assert(rule.how == "row", "a claim " .. name .. " takes has no operand of its own")
