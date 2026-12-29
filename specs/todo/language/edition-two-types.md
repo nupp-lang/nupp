@@ -38,6 +38,7 @@ print(names[2])                   -- nil
 - R6. Edition 1 programs mean what they mean today, since the pinned seed
   and the repository stay in edition 1 until
   [the flip](editions-and-migration.md#seed-and-pins).
+- R7. Only a `cdef struct` promises C's layout in edition 2.
 
 ## Design
 
@@ -93,6 +94,25 @@ captured by value.
 A program that relied on the reference changes meaning without an error, so
 `nupp migrate --edition 2` flags each binding, argument or store after which
 either side is written.
+
+#### C layout
+
+A `cdef struct` has C's field order, sizes and alignment, and holds only what C
+can. An ordinary struct promises none of that, so the compiler may order its
+fields as it likes and may change the order from one release to the next. It
+needs that freedom once
+[structs hold references](struct-reference-fields.md).
+
+A `cdef struct` is a value like any other struct: it is built, copied and
+compared the same way, and has methods. These need one, and refuse an ordinary
+struct with a fix that writes `cdef`:
+
+- a parameter or result of a `cdef function`, by pointer or by value;
+- `nupp export-c`, and a layout or an offset the program asks for;
+- a view of a struct's bytes, a file or a GPU buffer included.
+
+`nupp migrate --edition 2` writes `cdef` on each struct that is used in one of
+these ways, and on each struct such a one holds.
 
 ### Arrays
 
@@ -184,6 +204,7 @@ graph TD
     values_bare_literals["values-bare-literals Give a literal with no expected type a type (R4, R5)"]
     values_old_types_refused["values-old-types-refused Refuse {T} and {[K]: V} as types (R5, R6)"]
     values_types_migrated["values-types-migrated Rewrite the types and their uses (R5)"]
+    values_struct_c_layout["values-struct-c-layout Promise C layout for cdef struct alone (R5, R7)"]
   end
   values_cases --> values_number_locals
   values_number_locals --> values_number_conversions
@@ -204,6 +225,7 @@ graph TD
   values_map_sorted --> values_bare_literals
   values_bare_literals --> values_old_types_refused
   values_old_types_refused --> values_types_migrated
+  values_types_migrated --> values_struct_c_layout
 ```
 <!-- /task-graph -->
 
@@ -274,3 +296,8 @@ graph TD
   - [ ] `values-types-migrated` Rewrite the types and their uses (R5)
     - `nupp migrate --edition 2` rewrites both types, an append to `push`, and the literals that build them, and flags a table used as both a list and a map and a list that holds `nil`, each with an in-process test.
     - `bench/edition-migration/dry-run.md` records the repository's rewritten and flagged sites with these rules.
+  - [ ] `values-struct-c-layout` Promise C layout for `cdef struct` alone (R5, R7)
+    - Door: one-way: edition 2 programs that hand an ordinary struct to C stop compiling.
+    - Each use [C layout](#c-layout) lists is refused for an ordinary edition 2 struct, and accepted once its fix is applied, with an `explain` entry. Edition 1 is unchanged.
+    - A `cdef struct` is copied, compared, built from named fields and given methods as an ordinary one is, plain and typed.
+    - `nupp migrate --edition 2` writes `cdef` on a struct passed to C, on one it holds and on one `export-c` names, and leaves another alone, each with an in-process test.
