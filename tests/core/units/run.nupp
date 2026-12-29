@@ -1419,6 +1419,55 @@ local function claimSurvivors(steps: any): ...any
     return count
 end
 
+-- What claimunits.weakFields leaves: the same changes, followed here. A weak field reads
+-- as nil when nothing strong leads to its object from a root.
+local function weakFieldSurvivors(steps: any): ...any
+    local roots: any, x: any = {}, 88172645463325252
+
+    local function reached(): (any, any)
+        local seen: any, count: any = {}, 0
+        for r = 0, 15 do
+            local at: any = roots[r]
+            while at and not seen[at] do
+                seen[at], count = true, count + 1
+                at = at.strong
+            end
+        end
+
+        return seen, count
+    end
+
+    for _ = 1, steps do
+        x = x ~ (x << 13)
+        x = x ~ (x >> 7)
+        x = x ~ (x << 17)
+        local op: any, r: any, other: any = x & 15, (x >> 8) & 15, roots[(x >> 16) & 15]
+        if op < 4 then
+            roots[r] = {strong = other}
+        elseif op == 4 then
+            roots[r] = nil
+        elseif roots[r] then
+            if op < 12 then
+                roots[r].weak = other
+            elseif op < 14 then
+                roots[r] = roots[r].strong
+            else
+                local weak: any = roots[r].weak
+                roots[r] = weak and reached()[weak] and weak or nil
+            end
+        end
+    end
+    local seen: any, count: any = reached()
+    local named: any = 0
+    for r = 0, 15 do
+        if roots[r] and roots[r].weak and seen[roots[r].weak] then
+            named = named + 1
+        end
+    end
+
+    return count * 1000 + named
+end
+
 -- Claims (nupp.runtime.vm.claims): replacing a field, long chains, bounded release and
 -- random programs, all without a collection.
 UNITS[#UNITS + 1] = {
@@ -1434,7 +1483,8 @@ UNITS[#UNITS + 1] = {
         {"claimunits", "churn", 2},
         {"claimunits", "weakly", 3},
         {"claimunits", "weakChain", 2},
-        {"claimunits", "weakArray", 0}
+        {"claimunits", "weakArray", 0},
+        {"claimunits", "weakFields", 2}
     },
     cases = function(): ...any
         local cases: any = {{"replaced", {}, 0}}
@@ -1459,6 +1509,12 @@ UNITS[#UNITS + 1] = {
         cases[#cases + 1] = {"weakChain", {1, 1}, 1}
         cases[#cases + 1] = {"weakChain", {20000, 3}, 1}
         cases[#cases + 1] = {"weakArray", {}, 310}
+        for _, steps in ipairs({100, 3000, 20000}) do
+            local left: any = weakFieldSurvivors(steps)
+            for _, budget in ipairs({0, 1, 1000}) do
+                cases[#cases + 1] = {"weakFields", {steps, budget}, left}
+            end
+        end
 
         return cases
     end

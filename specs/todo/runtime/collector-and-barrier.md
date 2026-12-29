@@ -66,6 +66,11 @@ so an object held only by a dead one stays visible in a weak table until a
 drain reaches it. Drains must therefore run at fixed points with a fixed
 number of steps, or a replay sees other entries.
 
+A `weak` field leaves the same kind of link, by the address of its slot, so
+the last release empties the field before it returns. Nothing in the object
+marks the slot as weak. Freeing an object asks for the link only when a field
+names something that has links. A slot that moves has to be linked again.
+
 An entry whose value leads back to its weak key never goes, as each keeps
 the other. A collection freed those. Move such a value into the key itself
 before the switch.
