@@ -186,29 +186,42 @@ Check before committing the mutation. An incompatible loaded unit or
 foreign operation fails admission before it can expose a dangling edge.
 Unknown calls must conservatively allow retention until verified.
 
-**Decided.** Nupp refuses a store that could make independently owned objects
-own each other in a ring. It neither leaks such a ring nor searches for one.
+**Decided.** Nupp permits cyclic object graphs but prohibits cyclic
+ownership. The compiler infers ownership groups automatically. When it cannot
+establish safe, bounded ownership, it rejects the operation with a diagnostic
+explaining the cycle and how to resolve it. Nothing runs to discover or
+reclaim cycles.
 
-1. A new object can always move into a container. Nothing can lead back from
-   it yet.
-2. Objects with one owner can point at each other freely, at no cost. The
-   compiler infers that owner, or the program puts them in one `Region<T>`.
-3. Where the field types allow a ring and neither case is proved, the checker
-   refuses the store. Its message shows the path back. It offers both fixes,
-   a [weak field](language-core.md#weak-fields-and-ownership-rings) and a
-   region.
-4. The same rule covers a stored closure, through what it captures.
-5. A store through `any` is checked when it runs. The check compares the two
+1. Objects with one inferred owner, or in one region, can reference each other
+   arbitrarily, at no cost. Trees with parent pointers, doubly linked lists
+   and recursive graphs need no annotation for each link.
+2. Strong references between independently owned groups must form an acyclic
+   graph. A new object can always move into a container, as nothing leads
+   back from it yet.
+3. Weak references cross those boundaries freely. A program declares one with
+   a [weak field](language-core.md#weak-fields-and-ownership-rings).
+4. Where a store could make two groups own each other, the compiler first
+   tries to infer a common owner for them. That owner must be bounded: its
+   members must not pile up while it lives because the program let go of them
+   one at a time.
+5. Only when no such owner is found does the checker reject the store. The
+   diagnostic shows each reference on the way round and why no common owner
+   fits. It offers a `weak` field and a shared region as fixes.
+6. The same rule covers a stored closure, through what it captures.
+7. A store through `any` is checked when it runs. The check compares the two
    owners' order, reads no other object, and raises before anything changes.
 
-A static count found 357 candidate stores among the compiler's 26,714, and
-25 among 3,108 in Tecs. Many store a call's new result, which the first case
-settles once the callee's summary says so. Another 5,919 of the compiler's
-stores go through `any`. How many of those would raise is unknown until the
-check runs in a test build.
+Some programs that were legal become compile errors. That is accepted, and
+how often it happens in Nupp's own compiler and language server is measured.
+A count by type alone found 357 stores that could close a cycle among the
+compiler's 26,714, and 25 among 3,108 in Tecs. It bounds the stores the
+checker must decide, not the ones it rejects. Another 5,919 of the compiler's
+stores go through `any`, and how many of those would raise is unknown until
+the check runs in a test build.
 
-Joining possible rings into one group was rejected. A bounded cache would
-keep every entry it evicts for as long as any one entry lives.
+Joining groups when the program runs, each time a store could close a cycle,
+was rejected. A bounded cache would keep every entry it evicts for as long as
+any one entry lives.
 
 ### Regions
 

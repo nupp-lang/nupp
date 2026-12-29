@@ -73,7 +73,8 @@ before the switch.
 A region can own cyclic data. Track only external obligations on its
 boundary. Do not collapse a whole workspace into a region. Between owners
 require a proof of acyclicity or a verified order at a dynamic boundary.
-A store with neither is refused, by the
+A store with neither first looks for a bounded common owner, and is refused
+when there is none, by the
 [cycle rule](../../design/planning/rewrite-core/placement-and-collector.md#cycles).
 The compatibility tasks below build that rule, and deletion waits for them.
 
@@ -126,7 +127,7 @@ graph TD
   end
   subgraph phase_ownership_compatibility["ownership-compatibility Preserve graph semantics (R1, R6)"]
     ownership_weak_fields["ownership-weak-fields Add weak fields"]
-    ownership_mutable_cycles["ownership-mutable-cycles Refuse stores that could close a ring"]
+    ownership_mutable_cycles["ownership-mutable-cycles Refuse cyclic ownership"]
     ownership_revisions["ownership-revisions Bound compiler and server retention"]
     collector_verification_modes["collector-verification-modes Verify ownership in stress builds"]
   end
@@ -210,9 +211,11 @@ graph TD
     - Door: one-way: `weak` before a field's name becomes part of the language.
     - Parse, format and check a [weak field](../../design/planning/rewrite-core/language-core.md#weak-fields-and-ownership-rings). A field whose type isn't an optional shared reference is refused with a fix. A field, local or method named `weak` still compiles.
     - A read after the last release gives nil on every tier, also when the object's storage was reused. A read keeps the object alive until the result's last use. Copies, snapshots and replay preserve the field.
-  - [ ] `ownership-mutable-cycles` Refuse stores that could close a ring
+  - [ ] `ownership-mutable-cycles` Refuse cyclic ownership
     - Test a self-cycle, mutual references, cyclic closures, a callback linking two older owners, weak cache back edges and a detached cycle per edit. Preserve strong identity and show bounded retained bytes without runtime graph discovery.
-    - A refusal names the path back and offers a `weak` field and a region as fixes. Stores of new objects and stores within one owner pass without either.
+    - Infer a common bounded owner before refusing a store. A tree with parent pointers, a doubly linked list and a recursive graph compile without `weak` or a region.
+    - A refusal names each reference on the cycle, says why no common owner fits, and offers a `weak` field and a region as fixes. Stores of new objects pass without either.
+    - Report how many stores it refuses in the compiler and in the language server, before any source is changed to satisfy it.
     - A store through `any` that breaks the owner order raises before it changes anything. Count how many do so in the compiler's own test run.
     - Fix every store this refuses in the compiler, its libraries and Tecs before cutover. Move values that lead back to a weak table's key into the key.
   - [ ] `ownership-revisions` Bound compiler and server retention
