@@ -2,328 +2,94 @@
 category: Runtime
 ---
 
-# Collector and barrier
+# Storage and destruction without a collector
 
-Every store into a collected object runs one barrier, an unconditional card
-byte, and the collector and snapshot deltas both read it. Objects with no
-references sit in space the collector never scans, start-up data is frozen
-into the image and shared by every worker, full collections mark in slices
-the host schedules, and loops that cannot need a poll have none. This spec
-builds that collector on today's non-moving heap, for what placement and
-[regions](regions.md) leave on it, and deletes the paths it
-keeps only for tables, metatables and `__gc`. It is phase 6 of the
-[core rewrite](../planning/rewrite-core.md#phases), and it builds what
-[placement and collector](../../design/planning/rewrite-core/placement-and-collector.md)
-fixes for the runtime. The [snapshot cards spec](snapshot-cards.md) first builds
-the layout descriptions and the snapshot card table, and the
-[`nogc` spec](../compiler/nogc.md) the fallback report.
+The runtime executes verified ownership operations on every tier. No
+shipping build depends on tracing, cycle detection or a batch pass that
+reconstructs who owns each object.
 
 ```text
-store into a collected object
-  collector card     old objects that may hold young references
-  snapshot card      objects changed since the last accepted capture
-  insertion grey     while a marking cycle runs
-collection
-  minor              roots and dirty collector cards, sticky marks
-  full               fixed-length slices the host schedules
+replace a shared field   acquire incoming, commit store, release old
+replace an internal edge commit store
+drop a graph owner       drop external claims, return its pages
 ```
+
+Both stores also mark history when enabled. See the
+[storage contract](../../design/planning/rewrite-core/placement-and-collector.md)
+for the decision and [compiler plan](../compiler/nogc.md) for inference.
+The spec identifier remains stable for existing dependencies. Completed
+layout work below describes the earlier implementation. Retire the open
+work on collector cards, insertion marking, generations, slices and pacing.
 
 ## Requirements
 
-- R1. The collector is precise, non-moving and generational with sticky mark
-  bits, one heap per worker, and no object moves for its whole life.
-- R2. Each type has one layout description, and tracing, worker transfer and
-  snapshot walks read only it, in every storage class.
-- R3. An object with no references inside is allocated in untraced space,
-  which the collector never scans and still frees.
-- R4. Every store into a collected object runs one barrier: an unconditional
-  one-byte mark into each of two card tables its chunk maps, and the
-  insertion grey of runtime contracts 4.2 while marking runs. No mark lives in
-  the object header.
-- R5. The lowering emits only the barrier each store needs, as
-  [barrier elision](../../design/planning/rewrite-core/placement-and-collector.md#barrier-elision)
-  gives it, and the verifier refuses a store whose form is weaker than its
-  destination needs or that points a collected object into frame, region or
-  owned storage.
-- R6. Full collections mark in slices of fixed length the host schedules, and
-  pacing counts collected-heap bytes only.
-- R7. A poll stays only where
-  [safepoints](../../design/planning/rewrite-core/placement-and-collector.md#safepoints)
-  keeps one, and a counted loop that neither allocates on the collected heap
-  nor suspends has none.
-- R8. Comptime results, assets and start-up state sit in a frozen region of the
-  image that every worker maps read-only, that the collector never traces, and
-  that saves refer to by identity.
-- R9. `freeze` copies a deeply immutable graph into a shared arena freed with
-  its last handle, and a value crossing workers is copied if collected, moved
-  if owned and shared if frozen.
-- R10. A program cannot tell when the collector ran: no finalizer runs program
-  code, a weak reference clears only at a deterministic point, and no hash,
-  order or iteration depends on an address.
-- R11. Snapshot deltas keep what [snapshot cards](snapshot-cards.md#requirements)
-  give them: this collector's sweep reports freed identities while history is
-  on, and it starts fresh after a restore.
-- R12. Every tier runs the same barrier and safepoints. The
-  [budgets](../../design/planning/rewrite-core/placement-and-collector.md#budgets)
-  are eventual targets, and no task here waits on one.
-- R13. The collector paths for tables, metatables and `__gc` finalizers, the
-  remembered list and the table card bits are deleted, and runtime contracts
-  section 4 says what this collector does.
-- R14. Everything this spec adds to `src/` uses only what the pinned seed
-  understands, as [AGENTS.md](../../../AGENTS.md#the-stage-zero-compiler)
-  requires. `freeze`, `Frozen<T>` and `Weak<T>` reach the compiler's
-  own sources only a release after they land.
+- R1. Implement verified ownership plans in the runtime. Unknown code
+  cannot opt back into collection.
+- R2. Keep byte payloads and reference-free elements free of edge work.
+- R3. Reuse layout descriptions for destruction, copies and snapshots.
+- R4. Preserve identity, safe replacement and exactly-once cleanup.
+- R5. Eliminate all ownership traffic on proven internal edges.
+- R6. Bound queued storage work and retained bytes over repeated requests.
+- R7. Keep the polls needed for suspension, debugging, reload and history.
+- R8. Share immutable image data for the life of its mapping.
+- R9. Preserve identity within graphs sent between workers.
+- R10. Support weak references without resurrection or finalizers.
+- R11. Reconstruct independent owners when restoring a snapshot.
+- R12. Execute the same ownership semantics with and without the JIT.
+- R13. Delete the collector after compatibility and bootstrap checks.
 
 ## Design
 
-### Baseline
+### Storage and release
 
-Today's collector
-([`runtime/vm/collector.nupp`](../../../src/nupp/runtime/vm/collector.nupp))
-is precise, incremental, non-moving tri-colour mark-sweep, one heap per worker,
-paced by allocation debt that each safepoint pays with marking or sweeping
-work, with the stress, interleaved, quarantine and oracle modes of runtime
-contracts 4.11. Its generations follow Lua 5.4's generational mode without
-moving: a minor collection traces young objects from the roots, a list of old
-objects that took a young reference (`Heap.remembered`, set by `F_TOUCHED`),
-and the dirty card bits large old tables carry over 64 slots each.
+Use the existing allocator, page storage, layout tables and caller result
+convention. Give a separately shared owner a strong count. Moves transfer
+claims without incrementing. Borrowed and internal edges carry none. The
+last release invalidates weak handles and runs the plan for initialized
+payloads. Drops must survive deep chains without recursive stack overflow.
+Track outstanding release work in bytes as well as items. Enforce a bound
+under a producer faster than the consumer. Shutdown drains all queues.
 
-The heap ([`runtime/vm/heap.nupp`](../../../src/nupp/runtime/vm/heap.nupp))
-already has the shape this spec keeps: 256 KiB chunks aligned to themselves,
-a 64-byte chunk header, size classes, a large-object list, a 32-byte object
-header with colour and flag bytes, and the per-slot reuse counts of 4.15's
-snapshot identity. The barrier is `collector.barrier`: it checks
-`h.marking`, greys a white child stored into a black parent
-([`runtime/vm/marking.nupp`](../../../src/nupp/runtime/vm/marking.nupp)), and
-remembers an old parent taking a young child. Children are found per object
-kind, `TABLE`, `RECORD`, `CLOSURE` and the rest, by `childwalk.nupp` and
-`objectwalk.nupp`.
+A region can own cyclic data. Track only external obligations on its
+boundary. Do not collapse a whole workspace into a region. Between owners
+require a proof of acyclicity or a verified order at a dynamic boundary.
+For the unresolved case of mutation after publication, see
+[cycles](../../design/planning/rewrite-core/placement-and-collector.md#cycles).
+The compatibility task below blocks deletion until that case is resolved.
 
-Finalizers run program code (`vm/gcfinal.nupp`,
-`runtime/core/guestfinalizers.nupp`), weak tables follow `__mode`
-(`vm/gcweak.nupp`, `weakentries.nupp`, `weakindex.nupp`), and
-`runtime/core/guestgc.nupp` gives `collectgarbage` Lua 5.5's options and
-parameters. The interpreter polls every 256th back edge and compiled code
-every back edge (4.4). Runtime records with managed fields live in arenas and
-register root ranges (4.14, `runtime/core/arena.nupp`, `frameroots.nupp`),
-which is how frame and region storage are rooted here too.
+### Stores and history
 
-| File | Lines |
-| --- | ---: |
-| `src/nupp/runtime/vm/heap.nupp` | 1,883 |
-| `src/nupp/runtime/vm/collector.nupp` | 1,544 |
-| `src/nupp/runtime/vm/` weak and finalizer modules | 974 |
-| `src/nupp/runtime/core/` `guestgc`, `guestfinalizers`, `gcstats` | 1,048 |
+Generate acquire, move, replace and drop from the same typed operations
+that drive code generation. Destroy only the initialized prefix on failed
+construction. Test bulk writes, aliasing and exceptional exits before
+removing the old path. The snapshot card describes a write, independent
+of whether any claim changes. Share the implementation with
+[snapshot cards](snapshot-cards.md). Keep no collector card table.
 
-### What it builds on and what it replaces
+### Migration
 
-The heap's chunks, size classes, large objects, header and identity counts
-stay, and so do the verification modes, root ranges, handle scopes and the
-weak-table read barrier of 4.12 for runtime-internal tables. `heap.nupp` is
-split along its seams, chunks and size classes apart from large objects, as
-it gains card tables, since it is already past a thousand lines.
+The first end-to-end milestone is a compiler-built parse, query and edit
+that runs with collection unavailable. Start with private syntax storage,
+caller results and closure captures. Keep a prior revision across an edit,
+cancel a request, restore a snapshot, then close the document. Compare
+diagnostics, aliases, outstanding claims and bytes after each step. Expand
+that path to the full cold check and the self-hosting build. Do not mix
+incompatible ownership rules in one process.
 
-Replaced: the remembered list, `F_TOUCHED` and the table card bits, by the
-collector card table; the debt-paid marking step at every safepoint, by
-host-scheduled slices; the per-kind child walks, by layout descriptions; the
-256th-back-edge poll, by polls the lowering places. Deleted: finalizers,
-`__mode` weak tables and the table and metatable tracing paths.
-
-### Where it lives
-
-| Path | Holds |
-| --- | --- |
-| `src/nupp/runtime/vm/heap.nupp`, `chunks.nupp` | Chunks, size classes, untraced chunks and the card table pointers in the chunk header |
-| `src/nupp/runtime/vm/cards.nupp` | The collector card table, beside the snapshot table snapshot cards keep there |
-| `src/nupp/runtime/vm/collector.nupp` | Minor and full collections, slices and pacing |
-| `src/nupp/runtime/vm/sharedarena.nupp` | `freeze`'s shared arenas and their handles |
-| `src/nupp/runtime/vm/weak.nupp` | The one weak-reference primitive |
-| `src/nupp/runtime/typed/frozenregion.nupp` | Mapping the image's frozen region and resolving references into it |
-| `src/nupp/runtime/typed/handlers/field.nupp`, `element.nupp`, `control.nupp` | The store forms each barrier row needs and the polling jump |
-| `src/nupp/core/lower/` | Choosing each store's form, placing polls and writing layout descriptions |
-
-### Untraced space
-
-Every walk of an object reads its type's
-[layout description](snapshot-cards.md#layout-descriptions).
-
-A type whose description lists no reference is allocated in untraced chunks:
-strings, plain-data structs, and `Array`, `Map` and `Set` of scalars or
-plain-data structs. The collector marks such an object without reading it and
-frees it when unreachable, and its bytes count toward the heap's. `Array<f32>`
-costs nothing to trace, and `Array<Entity>` traces its reference fields and
-nothing else.
-
-### The barrier
-
-Each chunk gains a collector card table beside its slots and its
-[snapshot cards](snapshot-cards.md#snapshot-cards), one byte per card, cards
-starting at 512 bytes. A store into a collected object writes the byte of the
-card its field lies in, with no load or test first.
-
-- The **collector table** records old objects that may hold young references.
-  A minor collection reads and clears it.
-- The **snapshot table** records objects changed since the last accepted
-  capture. A capture takes and clears it. Only
-  [code compiled for recording or rewind](snapshot-cards.md#when-stores-mark)
-  writes it.
-
-While a marking cycle runs, the store also greys a white child stored into a
-black parent, as 4.2 and 4.3a require. The collector owns this "barrier
-needed" state, which 4.8a anticipated.
-
-The lowering picks each store's form from its destination's storage class,
-its field type and whether the object was allocated since the last safepoint:
-
-| Store | Form | Collector card | Snapshot card |
-| --- | --- | --- | --- |
-| Reference into an old collected object | `STOREF.REF.GC` | Yes | Yes |
-| Reference into an object allocated since the last safepoint | `STOREF.REF.NEW` | No | Yes |
-| Scalar or vector into a collected object | `STOREF.I32`, `STOREF.V128` and the rest, collected forms | No | Yes |
-| Any store into a region | `.REGION` forms | No | Yes |
-| Any store into frame or owned storage | `.FRAME`, `.OWNED` forms | No | No |
-| Any store into untraced space | `.UNTRACED` forms | No | No: see [captures](snapshot-cards.md#captures) |
-
-"Yes" in the snapshot column holds in code compiled for recording or rewind.
-Other code leaves that mark out. The verifier tracks which slots hold an object allocated since the last
-safepoint, refuses `STOREF.REF.NEW` on any other, and refuses a store of a
-`ref.frame`, `ref.region` or `ref.owned` slot into a collected object.
-
-### Generations
-
-An object's age is its header's old bit, which a minor collection sets on the
-young objects it marks: sticky marks. A minor collection marks from the roots
-and the objects on dirty collector cards, and a young object it leaves
-unmarked returns to its size class. Full collections mark and sweep the old
-generation. No minor collection runs while a full cycle is marking. Minor
-collections are rare, because placement keeps the short-lived objects a
-nursery exists for off the collected heap.
-
-### Slices and pacing
-
-A full collection marks in slices of a fixed length, as Metronome schedules
-its collector by time. `collectgarbage("slice")` runs one slice at the point
-the host calls it, such as once per frame, and the slice length is a worker
-setting with a measured default. A host that never calls it gets slices at
-collected-heap allocations whenever debt is due, so a server or a tool needs
-no change. A slice never pays more than its length, and the debt it leaves
-waits for the next.
-
-Pacing counts collected-heap bytes only. Frame, region and owned storage are
-outside it. A cycle starts when allocation since the last one passes twice the
-live bytes at the end of the previous cycle, with a floor, as 4.10 does today.
-
-### Safepoints
-
-The lowering places a poll only at the sites
-[safepoints](../../design/planning/rewrite-core/placement-and-collector.md#safepoints)
-keeps: a collected-heap allocation, the back edge of a loop that allocates on
-the collected heap or may suspend, the back edge of a loop with no static trip
-bound, and `CHECKPOINT`, `PARK`, `RESUME` and a host-service return. A back
-edge that polls is `JMP.POLL`, and the frame layout table gives a live-ref
-bitset there. A capture or cancellation request sets each worker's poll flag,
-so every worker stops within one iteration of an unbounded loop, and a counted
-loop with no poll finishes first.
-
-### Frozen data
-
-The image's frozen region, in the snapshot's typed encoding that
-`interp-frozen-encoding` writes for comptime results, also holds assets and
-the module state the build evaluates ahead of time. Every worker maps it
-read-only and shares it, no store form can name it, and the collector treats a
-reference into it as a leaf. A save refers to its objects by their offset in
-the region, which makes it the start-up base
-[`snapshot-startup-base`](snapshot-policies.md#tasks) saves against.
-
-`freeze(takes value)` returns a `Frozen<T>`, as
-[sharing between workers](../../design/planning/rewrite-core/language-core.md#sharing-between-workers)
-defines. The checker refuses a graph with a mutable field or a reference to
-mutable storage. The runtime copies the graph once into a shared arena, and
-only handles carry counts, adjusted atomically when one is copied, sent or
-dropped. The arena is freed with its last handle. A handle held by a
-collected object is released when the sweep finds that object dead, with no
-program code running. Today's shallow `table.freeze` is unrelated and keeps
-its meaning until the library inventory retires it.
-
-A collected value crossing to another worker is copied by its layout
-description, and the receiver rebuilds its identity and sharing. An owned
-value moves with no copy. Frozen graphs and the start-up region are shared.
-
-### Unobservable collection
-
-- No finalizer runs program code. Native resources are released by internal
-  release functions that cannot reenter the program or resurrect an object.
-- `Weak<T>` is the one weak-reference primitive, and weak collections are
-  library types over it. A weak reference clears only at a capture, a
-  keyframe or an explicit `collectgarbage()`. With history off nothing is
-  replayed, so it also clears at the end of a full cycle, which keeps the
-  compiler's weak caches bounded. Ephemerons wait for a weak map that needs
-  them. Runtime-internal weak tables keep 4.12's read barrier and epoch rule.
-- No hash, order or iteration depends on an address. An identity hash comes
-  from a per-heap counter taken at allocation, not from the slot address.
-- `collectgarbage("count")` and the statistics in `gcstats` are diagnostics.
-
-### Snapshot support
-
-[Snapshot cards](snapshot-cards.md) give [snapshot policies](snapshot-policies.md#tasks)
-its cards, dirty ranges and freed identities, and this collector keeps them
-working: its sweep reports the identities it frees while history is on, and a
-restore starts it fresh, with every restored object old, no cycle running and
-both card tables clear.
-
-### Measurement
-
-`bench/collector/run` measures barrier cost with history off and on, minor
-collection latency and promotion, slice overrun, and resident memory, on the
-parser and checker workloads, the 60 Hz game fixture and the snapshot
-baseline fixture, on both machines. Card size and slice length keep their
-defaults unless a measured value makes no workload worse on pause, throughput
-or resident memory. [Performance tuning](../performance/performance-tuning.md#tasks)
-takes these measurements, with the tail-latency and collector-fallbacks
-[gates](../performance/performance-gates.md#gate-harness), and nothing here waits
-on them.
-
-This spec takes over the collector tasks the core rewrite's triage removed
-from the native runtime plan: `memory-stress` as
-`collector-verification-modes`, `generational-gc` and `gc-tuning` as
-performance tuning's `collector-budgets-measured`, and `allocation-fast-path` as
-`collector-allocation-fast-path`. The budgets are measured once
-[regions](regions.md) land, so the collector is sized for what is left on its
-heap.
+During development run old and new images separately against the same
+oracles. Convert libraries, compiler caches, the language server, native
+handles, tasks and loaded chunks before removing the old route. The pinned
+seed must remain readable and able to build the next compiler throughout.
+No new manifest key or lifetime syntax is required.
 
 ### Deleted
 
-The last phase deletes:
-
-- `vm/gcfinal.nupp`, `runtime/core/guestfinalizers.nupp` and every path that
-  queues or runs a finalizer;
-- `__mode` handling in `vm/gcweak.nupp` and the weak-table modules that serve
-  only it;
-- `Heap.remembered`, `F_TOUCHED`, the table card bits and the per-kind child
-  walks for tables and metatables;
-- the 256th-back-edge poll counter.
-
-This phase waits on [regions](regions.md#tasks), which delete
-`bytes.allocator`. Its arenas still free their pages from a finalizer.
-
-### Rejected alternatives
-
-- **A copying nursery.** It breaks the slot-address identity of 4.15 and the
-  raw addresses foreign borrows hold, and placement already removes the
-  short-lived objects it would collect cheaply.
-- **A mark bit in the object header.** The header's flag byte has no free bit,
-  and a side byte needs no load before the store.
-- **A conditional snapshot mark.** A test of the history flag on every store
-  costs every program a load and a branch for what only rewind uses.
-- **A concurrent marker on a helper thread.** Consoles and Wasm may have no
-  helper thread, and slices fit the frame on every target. It is a later
-  decision with its own measurements.
-- **Clearing weak references at every collection with history on.** Replay
-  from inputs would diverge, because collection timing differs between runs
-  and tiers.
-- **Polling every back edge in compiled code.** A counted loop that neither
-  allocates nor suspends gives a poll nothing to do but delay a request one
-  iteration sooner.
+Remove tracing entry points, root discovery for reclamation, marking,
+sweeping, generations, promotion, collector polls, remembered sets,
+collector barriers, pacing controls, `__gc` and `__mode` runtime paths.
+Remove the prototype's batch graph construction and cycle search from
+any candidate that uses them. Preserve task recovery maps, layouts, weak
+handles, explicit resource cleanup, history marks and worker polls.
 
 <!-- task-graph -->
 ```mermaid
@@ -331,17 +97,15 @@ graph TD
   subgraph phase_collector_layouts["collector-layouts Split out untraced space"]
     collector_untraced_space["collector-untraced-space Allocate reference-free objects in untraced chunks (R2, R3)"]
   end
-  subgraph phase_collector_barrier["collector-barrier Find old-to-young references by card"]
-    collector_card_tables["collector-card-tables Map a collector card table beside the snapshot one (R4)"]
-    collector_card_minor["collector-card-minor Find old-to-young references through the collector cards (R1, R4)"]
-    collector_insertion_grey["collector-insertion-grey Grey stored children while a cycle marks (R4)"]
+  subgraph phase_collector_barrier["collector-barrier Lower stores and releases (R1, R4)"]
+    ownership_runtime["ownership-runtime Execute unique and shared plans"]
     collector_barrier_elision["collector-barrier-elision Choose each store's form in the lowering (R5)"]
+    ownership_queue["ownership-queue Bound deferred storage work (R6)"]
   end
-  subgraph phase_collector_generations["collector-generations Collect by generation and in host-scheduled slices"]
-    collector_sticky_minor["collector-sticky-minor Collect minor generations with sticky marks (R1)"]
-    collector_slices["collector-slices Mark full collections in fixed-length slices (R6)"]
-    collector_pacing["collector-pacing Pace cycles by collected-heap bytes (R6)"]
-    collector_verification_modes["collector-verification-modes Keep stress, interleaved, quarantine and oracle on the new collector (R1)"]
+  subgraph phase_ownership_compatibility["ownership-compatibility Preserve graph semantics (R1, R6)"]
+    ownership_mutable_cycles["ownership-mutable-cycles Resolve cycles after publication"]
+    ownership_revisions["ownership-revisions Bound compiler and server retention"]
+    collector_verification_modes["collector-verification-modes Verify ownership in stress builds"]
   end
   subgraph phase_collector_safepoints["collector-safepoints Poll only where a request can need it"]
     collector_safepoint_elision["collector-safepoint-elision Place polls in the lowering (R7)"]
@@ -352,47 +116,53 @@ graph TD
     collector_freeze["collector-freeze Freeze graphs into shared arenas (R9)"]
     collector_worker_transfer["collector-worker-transfer Copy, move and share values between worker heaps (R9)"]
   end
-  subgraph phase_collector_unobservable["collector-unobservable Make collection unobservable"]
+  subgraph phase_collector_unobservable["collector-unobservable Preserve weak and resource semantics"]
     collector_weak_primitive["collector-weak-primitive Offer one weak-reference primitive (R10)"]
-    collector_no_finalizers["collector-no-finalizers Release native resources without running program code (R10)"]
+    ownership_resource_release["ownership-resource-release Separate cleanup from storage release (R10)"]
     collector_address_free_order["collector-address-free-order Keep hashing and iteration free of addresses (R10)"]
   end
-  subgraph phase_collector_snapshot_support["collector-snapshot-support Keep snapshots working on the new collector"]
-    collector_restore_fresh["collector-restore-fresh Start the collector fresh after a restore (R11)"]
+  subgraph phase_collector_snapshot_support["collector-snapshot-support Preserve owners through rewind (R11)"]
+    collector_restore_fresh["collector-restore-fresh Rebuild claims from saved identities"]
   end
-  subgraph phase_collector_tiers["collector-tiers Hold every tier to the barrier"]
-    collector_barrier_every_tier["collector-barrier-every-tier Run the same barrier and polls on every tier (R12)"]
-    collector_allocation_fast_path["collector-allocation-fast-path Inline the collected-heap allocation fast path (R12)"]
+  subgraph phase_collector_tiers["collector-tiers Hold every tier to the store plan"]
+    collector_barrier_every_tier["collector-barrier-every-tier Run the same ownership operations and polls on every tier (R12)"]
+    collector_allocation_fast_path["collector-allocation-fast-path Inline allocation and release (R12)"]
   end
-  subgraph phase_collector_deletions["collector-deletions Delete the table, metatable and finalizer collector paths"]
+  subgraph phase_collector_deletions["collector-deletions Remove the collecting runtime (R13)"]
+    ownership_bootstrap["ownership-bootstrap Validate the noncollecting compiler"]
     collector_delete_legacy["collector-delete-legacy Delete finalizers, __mode and the remembered list (R13)"]
   end
   spec_snapshot_cards[["spec snapshot-cards"]]
+  spec_nogc[["spec nogc"]]
   spec_regions[["spec regions"]]
-  collector_untraced_space --> collector_card_tables
-  collector_card_tables --> collector_card_minor
-  collector_card_minor --> collector_insertion_grey
-  collector_insertion_grey --> collector_barrier_elision
-  collector_barrier_elision --> collector_sticky_minor
-  collector_sticky_minor --> collector_slices
-  collector_slices --> collector_pacing
-  collector_pacing --> collector_verification_modes
+  spec_optimizing_tier[["spec optimizing-tier"]]
+  spec_owned_backend_arm64[["spec owned-backend-arm64"]]
+  collector_untraced_space --> ownership_runtime
+  ownership_runtime --> collector_barrier_elision
+  collector_barrier_elision --> ownership_queue
+  ownership_queue --> ownership_mutable_cycles
+  ownership_mutable_cycles --> ownership_revisions
+  ownership_revisions --> collector_verification_modes
   collector_verification_modes --> collector_safepoint_elision
   collector_safepoint_elision --> collector_coordinated_request
   collector_coordinated_request --> collector_startup_region
   collector_startup_region --> collector_freeze
   collector_freeze --> collector_worker_transfer
   collector_worker_transfer --> collector_weak_primitive
-  collector_worker_transfer --> collector_no_finalizers
+  collector_worker_transfer --> ownership_resource_release
   collector_worker_transfer --> collector_address_free_order
   collector_weak_primitive --> collector_restore_fresh
-  collector_no_finalizers --> collector_restore_fresh
+  ownership_resource_release --> collector_restore_fresh
   collector_address_free_order --> collector_restore_fresh
   collector_restore_fresh --> collector_barrier_every_tier
   collector_barrier_every_tier --> collector_allocation_fast_path
-  collector_allocation_fast_path --> collector_delete_legacy
+  collector_allocation_fast_path --> ownership_bootstrap
+  ownership_bootstrap --> collector_delete_legacy
   spec_snapshot_cards --> collector_untraced_space
-  spec_regions --> collector_delete_legacy
+  spec_nogc --> ownership_runtime
+  spec_regions --> ownership_bootstrap
+  spec_optimizing_tier --> ownership_bootstrap
+  spec_owned_backend_arm64 --> ownership_bootstrap
 ```
 <!-- /task-graph -->
 
@@ -402,69 +172,68 @@ graph TD
   - [x] `collector-untraced-space` Allocate reference-free objects in untraced chunks (R2, R3)
     - Depends on spec: `snapshot-cards`
     - Strings, boxed integers and raw storage land in untraced chunks, and an in-process test shows a full collection over them reads almost none of their headers and none of their bytes, counted by `gcstats`, and frees them once unreachable. `values-array-collected` and `values-map-hash` of [edition 2 types](../language/edition-two-types.md) put arrays, maps and sets there.
-- [ ] `collector-barrier` Find old-to-young references by card (**PHASE**)
-  - [ ] `collector-card-tables` Map a collector card table beside the snapshot one (R4)
-    - Each chunk maps the collector table at one byte per 512-byte card, and an in-process test reads the expected card bytes of both tables after a store of each collected form.
-    - With marking off, no chunk maps a snapshot table and no store writes one, and an in-process test turning marking on maps real tables without losing a collector mark.
-    - A minor collection clears only the collector table and a capture only the snapshot table, and an interleaved in-process test of both loses no mark of either.
-  - [ ] `collector-card-minor` Find old-to-young references through the collector cards (R1, R4)
-    - Minor collections read dirty collector cards in place of `Heap.remembered` and the table card bits, and the corpus passes under the stress and interleaved modes with the remembered list unused.
-  - [ ] `collector-insertion-grey` Grey stored children while a cycle marks (R4)
-    - The barrier greys a white child stored into a black parent during marking, including initial references (4.3a), and the interleaved mode's oracle passes on the corpus with the card barrier.
+- [ ] `collector-barrier` Lower stores and releases (R1, R4) (**PHASE**)
+  - [ ] `ownership-runtime` Execute unique and shared plans
+    - Depends on spec: `nogc`
+    - Test replacement with the same value, two aliases, a failing copy, a growing array and a partially initialized result. Every obligation transfers or ends exactly once.
+    - Releasing a long chain uses bounded stack. Releasing a cyclic region frees its external claims once. No search for incoming edges runs.
   - [ ] `collector-barrier-elision` Choose each store's form in the lowering (R5)
-    - The lowering emits the form [the barrier](#the-barrier)'s table gives each store, and an in-process test checks one store per row against the cards it marks.
-    - The verifier refuses `STOREF.REF.NEW` on a slot not allocated since the last safepoint and a store of a `ref.frame`, `ref.region` or `ref.owned` slot into a collected object, each by an in-process test.
-- [ ] `collector-generations` Collect by generation and in host-scheduled slices (**PHASE**)
-  - [ ] `collector-sticky-minor` Collect minor generations with sticky marks (R1)
-    - A minor collection marks from the roots and dirty collector cards and returns each unmarked young object to its size class, and an in-process test shows every surviving object at its original address with its 4.15 identity unchanged.
-    - No minor collection starts while a full cycle marks, shown by an in-process test that allocates through a whole cycle.
-  - [ ] `collector-slices` Mark full collections in fixed-length slices (R6)
-    - Door: one-way: `collectgarbage("slice")` and the worker's slice length become public.
-    - `collectgarbage("slice")` runs one slice and returns nothing, and an in-process test completes a cycle across many slices, each stopping at its work budget.
-    - A host that never calls it gets slices at collected-heap allocations as debt comes due, and the corpus passes with no host call.
-  - [ ] `collector-pacing` Pace cycles by collected-heap bytes (R6)
-    - Frame, region and owned allocations add no debt, and a cycle starts at twice the previous live bytes with a floor, each shown by an in-process test.
-  - [ ] `collector-verification-modes` Keep stress, interleaved, quarantine and oracle on the new collector (R1)
-    - Each mode runs minor and full collections over cards and slices, and collect-at-every-allocation tests with explicit roots and fixed workload bounds pass in every mode.
+    - Count zero RC changes, hints, ownership writes and discovery work per proven internal edge. Check scalar, indexed, captured, bulk and native stores with history on and off.
+  - [ ] `ownership-queue` Bound deferred storage work (R6)
+    - Exercise overload, cancellation and shutdown. Verify backpressure at a documented byte limit, immediate weak invalidation and no deferred application cleanup.
+- [ ] `ownership-compatibility` Preserve graph semantics (R1, R6) (**PHASE**)
+  - [ ] `ownership-mutable-cycles` Resolve cycles after publication
+    - Test a self-cycle, mutual references, cyclic closures, a callback linking two older owners, weak cache back edges and a detached cycle per edit. Preserve strong identity and show bounded retained bytes without runtime graph discovery.
+    - A failure to handle an existing legal program blocks cutover. Record any required source change in the language contract for approval before implementing it.
+  - [ ] `ownership-revisions` Bound compiler and server retention
+    - Hold old results, syntax trees, tokens and sessions across edits, replacement, cancellation and close. Compare released and retained samples to the same control, with a fixed cache, reader count and history depth.
+    - Test the compiler and server without source ownership annotations. Include fresh diagnostics, semantic tokens, formatting and the stdio protocol.
+  - [ ] `collector-verification-modes` Verify ownership in stress builds
+    - Force each error edge, quarantine released pages and compare output and identity with the existing runtime. A missing owner, duplicate release or stale read fails at its source.
 - [ ] `collector-safepoints` Poll only where a request can need it (**PHASE**)
   - [ ] `collector-safepoint-elision` Place polls in the lowering (R7)
-    - A counted loop that neither allocates on the collected heap nor suspends lowers with no `JMP.POLL`, and a loop that allocates, may suspend or has no static trip bound lowers with one, each in an in-process test.
+    - A counted loop that neither allocates nor suspends lowers with no `JMP.POLL`, and a loop that allocates, may suspend or has no static trip bound lowers with one, each in an in-process test.
     - The verifier refuses a `JMP.POLL` without a live-ref bitset, and the interpreter's 256th-back-edge counter is gone.
   - [ ] `collector-coordinated-request` Stop every worker at one safe point
     - A capture request stops a worker spinning in an unbounded loop within one iteration and one in a counted loop at its end, each in an in-process test with two workers.
 - [ ] `collector-shared` Share frozen data between workers (**PHASE**)
   - [ ] `collector-startup-region` Map the frozen start-up region read-only (R8)
     - Door: one-way: a save refers to a start-up object by its offset in the image's frozen region, so the offset is persisted data.
-    - Assets and module state the build evaluates ahead of time join comptime results in the frozen region, every worker maps it read-only, and an in-process test shows a full collection reads none of its bytes.
+    - Assets and module state the build evaluates ahead of time join comptime results in the frozen region, every worker maps it read-only, and an in-process test shows loading another worker copies none of its bytes.
     - The verifier refuses a store into it, and a reference into it is a leaf to every walk.
   - [ ] `collector-freeze` Freeze graphs into shared arenas (R9)
     - Door: one-way: `freeze(takes value)` and `Frozen<T>` become public.
     - The checker refuses a graph with a mutable field or a reference to mutable storage, with a diagnostic and its `nupp explain` entry.
-    - In-process tests show two workers reading one frozen graph at the same addresses, a cycle inside it freed with its last handle, and a handle held by a dead collected object released with no program code running.
+    - In-process tests show two workers reading one frozen graph at the same addresses, a cycle inside it freed with its last handle, and a handle held by a dropped owner released with no program code running.
   - [ ] `collector-worker-transfer` Copy, move and share values between worker heaps (R9)
-    - An in-process test sends a collected graph with sharing and a cycle, which arrives copied with both kept, an owned value, which arrives at its original address, and a frozen graph, which arrives shared.
-- [ ] `collector-unobservable` Make collection unobservable (**PHASE**) (**PARALLEL**)
+    - An in-process test sends a mutable graph with sharing and a cycle, which arrives copied with both kept, an owned value, which arrives at its original address, and a frozen graph, which arrives shared.
+- [ ] `collector-unobservable` Preserve weak and resource semantics (**PHASE**) (**PARALLEL**)
   - [ ] `collector-weak-primitive` Offer one weak-reference primitive (R10)
-    - Door: one-way: `Weak<T>` and the weak collection types over it become public.
-    - With history on, a weak reference clears only at a capture, a keyframe or an explicit `collectgarbage()`, and with history off also at a full cycle's end, each shown by an in-process test.
-    - The intern table keeps 4.12's read barrier and epoch rule, and its tests pass.
-  - [ ] `collector-no-finalizers` Release native resources without running program code (R10)
-    - Native resources release through internal release functions, and an in-process test that collects files, processes and native allocations counts no program frame entered during the sweep.
+    - Test upgrade before and after last release, slot reuse, concurrent upgrade, cache eviction and a key reachable only from its own value. The same operations give identical results with history off and on.
+    - Move interning and compiler caches to checked weak handles or scoped entries. A cache entry cannot accidentally retain a dead key.
+    - An intern lookup racing last release either keeps the original live or installs a fresh entry. Test reuse of the same slot.
+  - [ ] `ownership-resource-release` Separate cleanup from storage release (R10)
+    - On success, error, abandonment, cancellation and shutdown, files, processes and native allocations release exactly once. An in-process test counts entries to program code during storage release and finds none.
   - [ ] `collector-address-free-order` Keep hashing and iteration free of addresses (R10)
     - An identity hash comes from a per-heap counter, and an in-process test shows a map keyed by records iterating in the same order from two heaps whose chunks sit at different addresses.
-- [ ] `collector-snapshot-support` Keep snapshots working on the new collector (**PHASE**)
-  - [ ] `collector-restore-fresh` Start the collector fresh after a restore (R11)
-    - While history is on, the new collector's minor and full sweeps report each identity they free, by an in-process test.
-    - After a restore every object is old, no cycle runs and both card tables are clear, and a minor collection right after it frees no restored object, by an in-process test.
-- [ ] `collector-tiers` Hold every tier to the barrier (**PHASE**)
-  - [ ] `collector-barrier-every-tier` Run the same barrier and polls on every tier (R12)
+- [ ] `collector-snapshot-support` Preserve owners through rewind (R11) (**PHASE**)
+  - [ ] `collector-restore-fresh` Rebuild claims from saved identities
+    - Save aliases, cycles, a suspended caller result, a pending cleanup and a dropped region in history. Restore twice. Verify identity within each restore, isolation between restores and one drop per claim.
+    - Exercise a nested record with a restore policy in each supported placement. Verify policy dispatch, weak observations and cleanup across a forced JIT exit.
+    - Reject invalid owner order and offsets before publication. A failed restore releases partial claims. Reuse an address after a delta and verify that the old identity stays retired.
+- [ ] `collector-tiers` Hold every tier to the store plan (**PHASE**)
+  - [ ] `collector-barrier-every-tier` Run the same ownership operations and polls on every tier (R12)
     - A randomized in-process test shows typed, vector, native-borrow and reference writes reaching the snapshot cards and page ranges on the interpreter, stencil code and optimized code alike.
     - Stencil and optimized code poll at the same sites the lowering placed, shown by the same safepoint tests run on each tier.
-  - [ ] `collector-allocation-fast-path` Inline the collected-heap allocation fast path (R12)
-    - Stencil and optimized code allocate from the size class's free list inline, and the collection accounting, safepoint and slow-path tests pass with the fast path on.
-- [ ] `collector-deletions` Delete the table, metatable and finalizer collector paths (**PHASE**)
-  - [ ] `collector-delete-legacy` Delete finalizers, `__mode` and the remembered list (R13)
+  - [ ] `collector-allocation-fast-path` Inline allocation and release (R12)
+    - Force slow allocation, unwind, reload and a guard failure during materialization. Preserve one object per identity and exactly one release per claim across interpreter, stencil, optimizing and AOT code.
+- [ ] `collector-deletions` Remove the collecting runtime (R13) (**PHASE**)
+  - [ ] `ownership-bootstrap` Validate the noncollecting compiler
     - Depends on spec: `regions`
-    - Every path in [Deleted](#deleted) is gone, and the corpus passes under the stress and interleaved modes.
-    - Runtime contracts 4.4, 4.8a, 4.9 and 4.10 and the snapshot design's dirty tracking item 1 say what [changes to existing records](../../design/planning/rewrite-core/placement-and-collector.md#changes-to-existing-records) gives them.
-    - `nupp fixpoint --runtime core` passes.
+    - Depends on spec: `optimizing-tier`
+    - Depends on spec: `owned-backend-arm64`
+    - Run conformance, the full cold compiler and language server check, fixed and automatic edits, snapshot replay and JIT-disabled builds with tracing and graph discovery unavailable. Verify the pinned seed, old image decoder and `nupp fixpoint --runtime core`.
+    - Report final and peak guest bytes, queued and committed bytes, RSS, reference visits, RC, ownership writes and tail latency. Show no unexplained retention increase or unbounded growth. See the [baseline](../../design/planning/ownership-evidence.md).
+  - [ ] `collector-delete-legacy` Delete finalizers, `__mode` and the remembered list (R13)
+    - Remove every path in [Deleted](#deleted) and verify ordinary, loaded and packaged code cannot link or call a collector. Keep decoders for all supported images. Update runtime contracts, migration guidance and diagnostics together.
+    - Repeat conformance, the cold check, server replay and fixpoint on the final tree. A target manifest without memory settings is sufficient.

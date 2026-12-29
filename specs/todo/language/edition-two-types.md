@@ -97,15 +97,14 @@ either side is written.
 ### Arrays
 
 An `Array<T>` is a library record that holds a list and its count. The
-runtime's lists already keep numbers and booleans unboxed in one block that
-the collector never reads, and snapshots, recordings, workers and the
+runtime's lists already keep numbers and booleans unboxed in a block
+that needs no per-element release. Snapshots, recordings, workers and the
 compiled tiers already handle them, so the array adds only its bounds, its
 0-based index and its count of elements that may be `nil`. A literal makes the
 list with its elements' type and hands it over. The typed code reads and
 writes the list with `LISTGET` and `LISTSET` once `Array`'s index methods are
-written in place. An array of structs keeps their bytes side by side in the
-storage a C array has, traced through their reference fields alone, and that
-storage's own calls read and write them. Nothing emitted `SPANLEN`, `SPANGET`
+written in place. An array of structs stores values inline. Its layout
+describes how to copy, save and drop each field. Nothing emitted `SPANLEN`, `SPANGET`
 and `SPANSET`, so they are deleted.
 
 A loop over an array counts the indexes it has when the loop starts.
@@ -168,7 +167,7 @@ graph TD
     values_array_type["values-array-type Name, build and bound arrays (R3)"]
     values_array_library["values-array-library Grow and search arrays in library code (R3)"]
     values_array_opcodes["values-array-opcodes Read and write elements in typed code (R3)"]
-    values_array_collected["values-array-collected Trace, save and send arrays by their layout (R3)"]
+    values_array_collected["values-array-collected Drop, save and send arrays by their layout (R3)"]
     values_array_inline["values-array-inline Store structs inline and lend spans (R2, R3)"]
     values_array_columns["values-array-columns Move columnar storage to Columns<T> (R3, R5)"]
   end
@@ -241,8 +240,8 @@ graph TD
       - The typed code of a loop that sums an `Array<i64>` or an `Array<f64>` makes no call for an element and holds `LISTGET` of that type, and one that fills it holds `LISTSET`.
       - The task's pull request gives the loop's time beside the same loop over a list in edition 1, interpreted and compiled.
       - "a proved index needs no bounds check" is written with `Array<i64>`, asks that the array's own check is gone, and passes without its pending mark.
-    - [ ] `values-array-collected` Trace, save and send arrays by their layout (R3)
-      - A full collection over 100,000 arrays of numbers reads none of their elements, counted by `gcstats`, and "an array of scalars is never traced" names the files that do it.
+    - [ ] `values-array-collected` Drop, save and send arrays by their layout (R3)
+      - Dropping 100,000 arrays of scalars touches no elements. Copying and replacing reference-bearing elements balances independent claims and revisits no internal edge.
       - A snapshot, a recording and a worker transfer each round trip arrays of numbers, structs and records.
     - [x] `values-array-inline` Store structs inline and lend spans (R2, R3)
       - An `Array<Point>` keeps its structs' bytes in one block, traced through their reference fields alone, and a store copies the bytes.
@@ -255,7 +254,7 @@ graph TD
   - [ ] `values-map-hash` Build hashed maps and sets (R4)
     - Door: one-way: `Map`, `Set`, `HashMap` and `HashSet` become root names of edition 2.
     - `HashMap` and `HashSet` are Nupp code over the method protocol, keep insertion order across removal and growth, give `nil` for a missing key, refuse `NaN`, and iterate in the same order after a snapshot is restored.
-    - Their storage is arrays, so a full collection never reads a map or set of scalars, counted by `gcstats`.
+    - Maps and sets of scalars require no per-element release. Replacement, removal and growth transfer or drop independently held payloads exactly once.
     - The case "a literal takes the type its context expects" passes without its pending mark, and today's set operator tests pass on `HashSet`.
   - [ ] `values-map-sorted` Build sorted maps and sets (R4)
     - Door: one-way: `SortedMap` and `SortedSet` become root names of edition 2.

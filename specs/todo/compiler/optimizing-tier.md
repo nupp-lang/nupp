@@ -172,17 +172,15 @@ allocation of its operation, so resuming repeats nothing. These are the
 Each guard counts its failures. At the third, the function is recompiled
 without that assumption and the site is marked so it is not assumed again.
 
-The collector does not move objects and reads the frame, never a register or a
-spill slot. The builders write the slots changed since the last safepoint ahead of
-the next, so today every live reference is in a slot of the frame's value window.
-A pass may keep a value longer than its slot does, so
-`core/optimize/safepoints.nupp` finds the slot of each live reference again from
-the finished graph, and refuses a graph that has one in none. An object that is
-not made leaves references in its fields that no slot has held. The pass writes
-them ahead of a safepoint in the slots the bytecode keeps the object in, which
-hold nil otherwise, and the collector reads those as it reads any slot. When the
-fields hold more references than there are such slots, the object is made there
-instead. Scalars stay where the allocator put them, and an exit reads them there.
+At each safepoint the final graph identifies every live claim and the
+owner behind every borrow. A virtual object's references may live beyond
+their original slots. Preserve them in recovery slots or materialize the
+object before the exit. Verify that every pending drop has exactly one
+owner, including across inlined calls. A guard failure transfers the plan
+once to the interpreter. Execution on a host without a JIT follows the
+same plan from the start.
+
+Scalars stay where the allocator put them, and an exit reads them there.
 
 ### Leaving compiled code
 
@@ -214,7 +212,7 @@ compiled code hands over. Code leaves at these places and no others:
 - **Dead slots.** A slot no path reads again needs no value, so a guard and a poll
   do not keep one alive once liveness over the bytecode is known. Its
   memory may hold an old value, so liveness, which is the same in every tier, says
-  what a capture or the collector reads there, and a debugger says that such a
+  what a capture or recovery reads there, and a debugger says that such a
   variable is gone.
 - **Budgets.** Every tier charges where the bytecode does, at calls and polls, and
   an inlined call still charges, so a budget runs out at the same instruction
@@ -263,18 +261,18 @@ recorded profile (`opt-profile-guided`).
 | Loop vectorization | `pe/vectorize.nupp`'s rewrite of a counted reduction loop, by `loopvectors.nupp` | The shapes it recognizes |
 | Superword vectorization | Packs isomorphic, independent operations on adjacent memory into the graph's vector operations (Larsen and Amarasinghe), by `superwords.nupp` | The vector operations the backend selects, and 12 vectors for each pair of stores |
 
-Partial escape analysis places more objects than the bytecode's static
-placement does, and the fallback report says which sites it moved off the
-collected heap. A materialized object takes the class placement gave its site.
+Partial escape analysis can eliminate more objects and ownership
+operations. The static placement report remains stable. List extra
+eliminations separately. Materialization restores the specified identity
+and obligations.
 
 The pass (`core/optimize/escape.nupp`) makes an object, with those it leads to,
 where something else may see it: a call that is given it or may read the frame, a
 store of it into an object that is made, a guard whose frame state lists a slot
 that would hold it, and an exit. Where two ways meet with different objects in
 one value, or with one of them made, each is made on the way in. A slot that is
-not read again keeps no object. An object is made without collecting, since the
-frame may not be current there, and the collection its allocation would have paid
-for runs where the bytecode allocates it.
+not read again keeps no object. Materialization must protect each
+incoming claim before performing an allocation that can fail.
 
 Vectorization never reassociates or contracts a float operation unless a
 named relaxation contract permits it, and no pass fuses a multiply and an add
@@ -292,7 +290,7 @@ may refuse correct code, and it never accepts a fact it cannot re-derive.
 | Checks | Starts from | Adds |
 | --- | --- | --- |
 | Register allocation | `backend/allocationcheck.nupp`, which replays an allocation and proves that each use and edge reads the value it names | Save slots: each holds the value a use after a call reads from it. An exit writes its slots in a block of its own, so each value a frame state names is a use the replay proves |
-| Safepoints | `core/optimize/safepoints.nupp`, which follows each value slot through the final graph | Every reference live across a call that may collect is in a slot of the frame there |
+| Safepoints | `core/optimize/safepoints.nupp`, which follows each value slot through the final graph | Every reference live across a recoverable call is in a slot of the frame there |
 | Removed bounds checks | The bytecode verifier's re-derivation of fact citations, [runtime contracts 3.4](../../design/runtime/nupp-native-runtime/nupp-runtime-contracts.md#3-bytecode-and-the-verifier) | The facts range-check elimination uses, checked on the final graph |
 
 An access with no bounds check cites the fact that proves it: the bytecode's
@@ -591,7 +589,7 @@ graph TD
     - A position reached with a fifth fact set takes the generic path, and a loop over dynamic data is never unrolled, each shown by an in-process test.
   - [ ] `opt-graph-differential` Run tier 2 graphs against the interpreter (R1, R4)
     - Every conformance case compiled through tier 2 with no passes gives the interpreter's result.
-    - The collected-heap fallback report (`nupp bc --fallbacks`) is the same with tier 2 on and off, by an in-process test.
+    - The static placement report (`nupp bc --fallbacks`) is the same with tier 2 on and off, by an in-process test.
 - [ ] `opt-speculation` Speculate with guards and recover at exits (**PHASE**)
   - [ ] `opt-profiles` Record profiles at every `assume` site (R2)
     - Tiers 0 and 1 record what each `assume` site observed and count function entries and loop headers, and an in-process test reads the profile a run left through the frame layout table.
@@ -604,7 +602,7 @@ graph TD
     - An in-process test makes every check of the conformance functions raise in turn, and each run repeats no store or call, runs each cleanup once and gives the interpreter's error.
     - The conformance functions' spills, code size and run time are recorded with and without guards, and with dead slots kept and dropped.
   - [ ] `opt-safepoint-maps` Root tier 2's live references at safepoints
-    - Every reference live across a tier 2 safepoint is found in a value slot of the frame from the final graph, a graph with one in none is refused, and a test that collects at every allocation during tier 2 code holding frame, region, owned and collected references gives the interpreter's result.
+    - Reject an exit missing a live reference or owner. Force deoptimization, cancellation and unwind while references live only in virtual fields. Check identity, initialized prefixes and release counts against the interpreter.
   - [ ] `opt-allocation-check` Check every allocation before publishing it (R12)
     - The allocation checker covers save slots and the values an exit writes, runs on every tier 2 compile in one pass over the function, and accepts every conformance function on both backends.
     - In-process tests alter one location, save slot and edge move of a valid allocation in turn, and the checker refuses each. A refused function runs in tier 1 or the interpreter to the interpreter's result, is not requested again, and is counted with its name and rule.
@@ -618,7 +616,7 @@ graph TD
   - [ ] `opt-hot-reload` Extend safe-point hot reload to tier 2 (R3)
     - After a function is replaced no tier 2 body that inlined it runs its copy, a layout change is refused or migrated as safe-point replacement does today, and a pending task and a schema keep their behavior across the replacement, each in an in-process test.
   - [ ] `opt-result-destinations` Write returned records into the caller's destination
-    - The bytecode names a storage class for the result, not an address: a `CALLT` says whether the caller keeps it collected, in its own frame, in its region or wherever its own result goes, as [caller-chosen storage](nogc.md#caller-chosen-storage) defines. `NEW.RESULT` is an allocation, a call and a safepoint, and its result aliases nothing.
+    - The bytecode names a storage class for the result, not an address: a `CALLT` says whether the caller keeps it independently owned, in its own frame, in its region or wherever its own result goes, as [caller-chosen storage](nogc.md#caller-chosen-storage) defines. `NEW.RESULT` is an allocation, a call and a safepoint, and its result aliases nothing.
     - A function that returns a record it built has two bodies in one code array, one per calling convention, and a graph is built from its typed entry alone.
     - A call that returns a record builds it in the storage the caller chose, and in-process tests cover rooting the destination, a destination that aliases an argument and a panic partway through construction, which leaves no partial result visible.
 - [ ] `opt-tier-up` Tier up at run time (**PHASE**)
@@ -649,8 +647,8 @@ graph TD
 - [ ] `opt-escape-and-vectors` Remove allocations and vectorize (**PHASE**) (**PARALLEL**)
   - [ ] `opt-escape` Analyze escape partially and replace scalars (R4)
     - Each reference in the fields of an object that is not made is in a frame slot at every safepoint, and the safepoint check refuses a graph that has one in none.
-    - An object that escapes on one path is allocated only on that path, one that never escapes has no allocation in the graph, after a deopt two aliases of a materialized object compare equal by identity, and a test that collects at every allocation while references live only in scalar-replaced objects gives the interpreter's result, each in an in-process test.
-    - The fallback report for the Are We Fast Yet fixture lists fewer collected-heap sites with tier 2 than with the bytecode's placement alone.
+    - An object that escapes on one path is allocated only on that path, one that never escapes has no allocation in the graph, after a deopt two aliases of a materialized object compare equal by identity, and a test that forces recovery at every allocation while references live only in scalar-replaced objects gives the interpreter's result, each in an in-process test.
+    - Report eliminated allocations and owner operations for Are We Fast Yet separately from the static plan.
   - [x] `opt-slp` Vectorize straight-line code by superwords (R4)
     - Isomorphic independent operations on adjacent memory become the graph's vector operations where the backend selects them, and the scalar corpus and generated programs give bit-identical results with the pass on and off, with NaN and signed zero among the cases.
   - [x] `opt-loop-vectorize` Run the loop vectorizer on tier 2 graphs (R4)

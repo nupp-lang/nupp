@@ -71,12 +71,12 @@ What owning the backend buys:
 What Nupp's design already removes from the usual cost of a backend:
 
 - **Unwind tables.** Raises never unwind native frames (contracts 6.4a), and
-  the collector finds roots in logical arena frames. Unwind data matters only
+  logical frames carry cleanup obligations. Unwind data matters only
   to debuggers and profilers, so it is optional and comes late.
 - **Legalization.** The operation set is chosen to be legal on both
   architectures. Narrow integers exist only as load and store widths.
 - **A native stack frame.** Frame stacks live in bump arenas over mapped pages,
-  so the active frame is contiguous, hot and outside the collected heap, and a
+  so the active frame is contiguous, hot and local to the task, and a
   spill there is a plain store with no barrier. The frame is every guest
   value's home, and by default the allocator adds spill slots for temporaries
   at the end of each compiled frame (see the call-cost risk below). Compiled

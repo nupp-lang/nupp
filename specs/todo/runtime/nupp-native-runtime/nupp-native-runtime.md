@@ -8,7 +8,7 @@ projected: true
 ## Design
 
 The [core rewrite](../../planning/rewrite-core.md#phases) owns the runtime's
-value model, records, numbers, images, collector, tiers, hot reload and
+value model, records, numbers, images, reclamation, tiers, hot reload and
 target parity, and [moved runtime tasks](../../planning/rewrite-core.md#moved-runtime-tasks)
 says where each task this plan held for them went. This plan holds the runtime work the rewrite keeps as it is:
 TLS, tasks, the reactor, processes and files, shared resources, snapshots,
@@ -119,7 +119,7 @@ graph TD
     io_extensions["io-extensions Close remaining stream and reader contracts"]
   end
   subgraph phase_runtime_contracts_records["runtime-contracts-records Close the process retention gap"]
-    process_gc_retention_flake["process-gc-retention-flake Recheck process stream lifetime under collection"]
+    process_gc_retention_flake["process-gc-retention-flake Recheck process stream lifetime on release"]
   end
   subgraph phase_runtime_snapshot_gaps["runtime-snapshot-gaps Advance snapshots and resource lifetime"]
     graph_snapshots["graph-snapshots Extend transactional snapshot coverage"]
@@ -233,8 +233,8 @@ graph TD
   - [ ] `io-extensions` Close remaining stream and reader contracts
     - Test EOF, partial I/O, process status, closed handles and buffer ownership against the public Nupp `io` and `os` contracts on each supported host. Check failure results and cleanup without requiring Lua message text or stack numbering.
 - [ ] `runtime-contracts-records` Close the process retention gap (**PARALLEL**) (**PHASE**)
-  - [ ] `process-gc-retention-flake` Recheck process stream lifetime under collection
-    - Use the existing native process fixtures to reproduce any remaining stream retention failure. Keep the sentinel for a stream that drops its child early.
+  - [ ] `process-gc-retention-flake` Recheck process stream lifetime on release
+    - Use the existing native process fixtures to reproduce any remaining stream retention failure. Keep the sentinel for a stream that drops its child early. Check pending reads, cancellation and shutdown without relying on a collector cycle.
 ### Snapshots, replacement and resource lifetime
 - [ ] `runtime-snapshot-gaps` Advance snapshots and resource lifetime (**PARALLEL**) (**PHASE**)
   - [ ] `graph-snapshots` Extend transactional snapshot coverage
