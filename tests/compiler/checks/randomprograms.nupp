@@ -23,10 +23,6 @@
 --
 -- Set NUPP_RANDOM_SEED to start at a seed alone, and NUPP_RANDOM_PROGRAMS to
 -- explore for longer. A failure is shrunk and printed as a corpus file.
---
--- With NUPP_CORE_JIT=1 each program runs on stitched code from its first call. The
--- compiler, which runs in the same process, is not stitched, so a failure is in the
--- stitched code of a program that the interpreter alone may answer.
 local loader: any = require
 local budget = require("tests.compiler.checks.budget")
 local numbers = require("tests.compiler.checks.random.numbers")
@@ -50,9 +46,6 @@ const CORPUS = "tests/compiler/checks/random/corpus"
 -- Constructs the typed interpreter refuses yet: the name
 -- `programs.constructs` gives one, and what its refusal says.
 const REFUSED: {[string]: string} = {}
-
-local STITCHED = TYPED and os.getenv("NUPP_CORE_JIT") == "1"
-local stitcher: any = STITCHED and loader("nupp.core.stitch.service") or nil
 
 -- A runtime an older compiler built sends typed opcodes to its invalid
 -- handler, and the lowering leaves them out: the check would run today's
@@ -78,13 +71,7 @@ local function answer(source: string, display: string): (string?, string?, strin
     elseif bytes == nil then
         return nil, "the compiler refused it", tostring(problem)
     end
-    if STITCHED then
-        assert(stitcher.start(nil, 1), "this runtime runs no stitched code")
-    end
     local ran, value, failure = pcall(load as any, bytes, "@" .. display, "b")
-    if STITCHED then
-        stitcher.stop()
-    end
     if not ran or failure ~= nil then
         return nil, "it raised", tostring(ran and failure or value)
     end
@@ -315,10 +302,6 @@ local function headCommit(): string?
 end
 
 requireTypedRuntime()
-if STITCHED then
-    -- The compiler starts its own stitcher, which would work through the compiler.
-    stitcher.stop()
-end
 
 local check = budget.open()
 local chosen = tonumber(os.getenv("NUPP_RANDOM_SEED") or "")
@@ -394,11 +377,6 @@ print(
         "random programs: %d ran, %d calls in Lua files (%d wrap), %d refused, %d waiting on a known bug, %d failed"
     ):format(check.completed, luaCalls, luaWrapped, refusals, waiting, #failures)
 )
-if STITCHED then
-    local counts = stitcher.report()
-    print(("random programs: %d functions stitched, %d refused"):format(counts.stitched, #counts.refused))
-    assert(counts.stitched > 0, "no program ran on stitched code")
-end
 if #failures > 0 then
     error(table.concat(failures, "\n\n"), 0)
 end

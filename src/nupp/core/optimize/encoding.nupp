@@ -1,0 +1,44 @@
+--[[
+What the graph builder and the release backend take from the encoding of bytecode and of
+the words around compiled code.
+]]
+
+--- The bytes of an instruction, and of each of the two words it is.
+export const INSTRUCTION_BYTES: integer = 16
+
+export const WORD_BYTES: integer = 8
+
+const HALF_BYTES: integer = 4
+
+-- The bytes of the small values asked for so far, most of them slot offsets.
+const QUARTERS: {[integer]: string} = {}
+const QUARTERS_BELOW: integer = 4096
+
+-- The four bytes of `value`, the lowest first.
+local function quarter(value: integer): string
+    local known = QUARTERS[value]
+    if known ~= nil then
+        return known as string
+    end
+    local made = string.char(value & 0xff, value >> 8 & 0xff, value >> 16 & 0xff, value >> 24 & 0xff)
+    if value >= 0 and value < QUARTERS_BELOW then
+        QUARTERS[value] = made
+    end
+
+    return made
+end
+
+--- The low `count` bytes of `value`, the lowest first.
+export function bytes(value: integer, count: integer): string
+    if count == HALF_BYTES then
+        return quarter(value)
+    elseif count == WORD_BYTES then
+        return quarter(value) .. quarter(value >> 32)
+    end
+    local out: {string} = {}
+    for at = 0, count - 1 do
+        out[#out + 1] = string.char(value >> at * 8 & 0xff)
+    end
+
+    return table.concat(out)
+end

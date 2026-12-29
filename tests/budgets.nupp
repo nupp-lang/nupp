@@ -188,10 +188,6 @@ M.DECLARED = {
         seconds = 51,
         reason = "31.5 s at most over three hosted Linux arm64 runs on 24 December 2026, loading included"
     },
-    stencilstest = {
-        seconds = 60,
-        reason = "84 s on a hosted Linux arm64 runner on 26 December 2026, loading excluded, before its setup stopped parsing every source file, which took two fifths of it: it checks the typed step function and derives every handler from it"
-    },
     streamadapterstest = {
         seconds = 60,
         reason = "38.0 s at most over four hosted Linux arm64 runs on 24 December 2026, loading included"

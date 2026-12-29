@@ -22,7 +22,7 @@ const {type Graph} = require("nupp.compiler.vm.graphflat")
 const COMMUTATIVE: {[string]: boolean} = {IAdd = true, NativeIMul = true, IAnd = true, IOr = true, IXor = true}
 
 --- What instruction `id` does to memory and its operands: `pure`, `trap`,
---- `read`, `write`, `call` or `guard`, as nupp.compiler.vm.graphflat says. A runtime
+--- `read`, `write` or `call`, as nupp.compiler.vm.graphflat says. A runtime
 --- call has the effect its declaration gives it, and is a `call` when that is
 --- to collect or anything more.
 export function effectOf(g: Graph, id: integer): string

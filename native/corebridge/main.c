@@ -51,7 +51,16 @@
 #include "hostposix.h"
 #endif
 
-#include "codechannel.h"
+#ifdef NUPP_CORE_CATALOG_RUNTIME
+#include "../corec/releasecalls.h"
+
+/* Code an image carries calls the runtime a C compiler built. */
+#ifndef NUPP_CORE_OWNED_RUNTIME
+#define NUPP_CORE_RUNS_IMAGE_CODE
+#include "../corec/nativecode.h"
+#endif
+
+#endif
 
 #ifdef NUPP_CORE_HTTP
 #include "../httpcurl/transport.h"
@@ -841,12 +850,14 @@ static int pagesize (size_t *page) {
   return 0;
 }
 
-/** Makes written code executable, and so no longer writable. */
-static int protectcode (unsigned char *code, size_t bytes) {
+/** Makes loaded code executable, and so no longer writable, and has the
+ * instruction cache see it. */
+static int sealcode (unsigned char *code, size_t bytes) {
 #ifdef _WIN32
   DWORD prior;
 
-  if (!VirtualProtect(code, bytes, PAGE_EXECUTE_READ, &prior)) {
+  if (!VirtualProtect(code, bytes, PAGE_EXECUTE_READ, &prior) ||
+      !FlushInstructionCache(GetCurrentProcess(), code, bytes)) {
     return error("seal failed");
   }
 
@@ -856,114 +867,26 @@ static int protectcode (unsigned char *code, size_t bytes) {
     return error("seal failed");
   }
 
-#endif
-
-  return 0;
-}
-
-/** Makes the instruction cache see code written through the data cache. */
-static int flushcode (unsigned char *code, size_t bytes) {
-#ifdef _WIN32
-
-  if (!FlushInstructionCache(GetCurrentProcess(), code, bytes)) {
-    return error("seal failed");
-  }
-
-#elif defined(__APPLE__)
+#ifdef __APPLE__
   sys_icache_invalidate(code, bytes);
 #else
   __builtin___clear_cache((char *)code, (char *)code + bytes);
 #endif
 
-  return 0;
-}
-
-/** Makes loaded code executable, and so no longer writable. */
-static int sealcode (unsigned char *code, size_t bytes) {
-  if (protectcode(code, bytes)) {
-    return 1;
-  }
-
-  return flushcode(code, bytes);
-}
-
-/** Makes sealed code writable, and so no longer executable. */
-static int unprotectcode (unsigned char *code, size_t bytes) {
-#ifdef _WIN32
-  DWORD prior;
-
-  if (!VirtualProtect(code, bytes, PAGE_READWRITE, &prior)) {
-    return error("unseal failed");
-  }
-
-#else
-
-  if (mprotect(code, bytes, PROT_READ | PROT_WRITE)) {
-    return error("unseal failed");
-  }
-
 #endif
 
   return 0;
 }
 
-/* Copies the `count` bytes at `from` to `to`, in sealed pages of `page`
- * bytes, which are writable only meanwhile. */
-static uint64_t copycode (unsigned char *to, const unsigned char *from,
-                          size_t count, size_t page) {
-  size_t before = (uintptr_t)to & (page - 1);
-  size_t extent = (before + count + page - 1) & ~(page - 1);
+/* What nupp_core_code does. */
+enum codeoperation { CODE_IMAGE, CODE_FREE, CODE_HANDLER };
 
-  if (unprotectcode(to - before, extent)) {
-    return 0;
-  }
+#ifdef NUPP_CORE_RUNS_IMAGE_CODE
 
-  memcpy(to, from, count);
-
-  return !protectcode(to - before, extent) && !flushcode(to, count);
-}
-
-/* CODE_ADD: the `bytes` at `source` are the address to copy to and then
- * what to copy. */
-static uint64_t addcode (const unsigned char *source, uint64_t bytes) {
-  uint64_t target;
-  size_t page;
-  uint64_t added = 0;
-
-  if (!source || bytes <= sizeof(target) || bytes > REGION || pagesize(&page)) {
-    return 0;
-  }
-
-  size_t count = (size_t)bytes - sizeof(target);
-
-  memcpy(&target, source, sizeof(target));
-  lockcodepages();
-
-  if (keptspan((uintptr_t)target, count, 1)) {
-    added = copycode((unsigned char *)(uintptr_t)target,
-                     source + sizeof(target), count, page);
-  }
-
-  unlockcodepages();
-
-  return added;
-}
-
-/* Code is published only in a process started with NUPP_CORE_JIT=1: the
- * no-JIT gate, under which nothing past the bundle becomes executable, is
- * the default. */
-static int jitallowed (void) {
-  const char *setting = getenv("NUPP_CORE_JIT");
-
-  return setting && !strcmp(setting, "1");
-}
-
-#ifdef NUPP_CORE_STITCHES
-
-/* Whether NUPP_CORE_JIT=deny asks that no page be mapped executable, not even
- * for the image's own code, as systems that allow none would have it. */
+/* Whether NUPP_CORE_MAP_CODE=deny asks that no page be mapped executable for
+ * the image's own code, as systems that allow none would have it. */
 static int mappingdenied (void) {
-  const char *setting = getenv("NUPP_CORE_JIT");
+  const char *setting = getenv("NUPP_CORE_MAP_CODE");
 
   return setting && !strcmp(setting, "deny");
 }
@@ -1046,16 +969,7 @@ static uint64_t imagecode (const void *section) {
 
   nuppnativecopy(section, pages);
 
-  if (keepcodepages(pages, mapped)) {
-    unmap_region(pages, mapped);
-
-    return 0;
-  }
-
-  sealcodepages(pages, mapped);
-
   if (sealcode(pages, mapped)) {
-    dropcodepages(pages, mapped);
     unmap_region(pages, mapped);
 
     return 0;
@@ -1066,128 +980,56 @@ static uint64_t imagecode (const void *section) {
   return (uint64_t)(uintptr_t)pages;
 }
 
-#endif
+/* CODE_FREE: unmaps a copy that no other thread shares. */
+static uint64_t freecode (void *code, uint64_t bytes) {
+  size_t page;
 
-/* Whether `operation` at `site` is done without the JIT: running the code the
- * program's image carries, which is no more compiled at run time than the
- * bundle's own, unmapping it, and finding a handler for a program that
- * compiles nothing (codechannel.h). */
-static int aheadoftime (uint64_t operation, uint64_t site) {
-  return operation == CODE_IMAGE || operation == CODE_FREE ||
-         (operation == CODE_HANDLER &&
-          (site == SITE_STORE || site >= SITE_INTERPRETER));
+  if (staysmapped(code)) {
+    return 1;
+  }
+
+  if (!code || !bytes || bytes > REGION || pagesize(&page) ||
+      ((uintptr_t)code & (page - 1))) {
+    return 0;
+  }
+
+  unmap_region(code, ((size_t)bytes + page - 1) & ~(page - 1));
+
+  return 1;
 }
 
-/** Publishes code compiled at run time (partial-evaluation compiler,
- * Decision 12): CODE_MAP maps `bytes` of zeroed writable pages and answers
- * their address; CODE_PROTECT makes the pages at `code` executable and no
- * longer writable, CODE_FLUSH synchronizes the instruction cache over them
- * and CODE_FREE unmaps them, each answering 1. Every operation answers 0
- * when refused: under the no-JIT gate, for no bytes or more than a region,
- * or for code that is not at a page boundary. The extent is rounded up to
- * whole pages the same way for every operation on one mapping. Nupp owns
- * what goes in the pages and who holds them (nupp.runtime.core.compiledcode).
- *
- * The rest are the channel between a running program and the compiler it
- * carries, refused under the no-JIT gate like the others, but for what
- * `aheadoftime` names. CODE_REQUEST queues the request record of `bytes` (at
- * most CODE_RECORD_BYTES) at `code` for this thread and answers 1, or 0 when
- * the queue is full; CODE_TAKE answers the oldest queued record, or 0 for
- * none; CODE_FORGET drops every queued or taken record in the `bytes` at
- * `code`, which are about to be unmapped. CODE_LOAD answers the word at
- * `code`, and CODE_STORE32 and CODE_STORE64 store `bytes` there as a word of
- * that width and answer 1: how a compiler, which is guest code, reads a
- * request and the bytecode it names, fills the pages it mapped and answers the
- * request. A load checks only that `code` is not null. A store is refused,
- * answering 0, unless its word lies wholly in pages CODE_MAP answered and
- * neither CODE_PROTECT nor CODE_FREE has reached since, in one of the
- * newest CODE_REQUESTS records this thread's CODE_TAKE answered, or in a word
- * CODE_SHARE lets every thread store in: the one at `code`, for its 8
- * `bytes`, until it is given 0 for them. CODE_CALL
- * answers the address stitched code reaches what its stencils name by the
- * `bytes` at `code` (native/corec/stencilcalls.h), and CODE_HANDLER that of
- * the interpreter's handler that goes into it at site `bytes`. Both answer 0
- * when this runtime runs none. CODE_COUNT answers what `nuppstitchcount` does
- * for `bytes`.
- *
- * CODE_ADD puts more code in pages already sealed, so that many functions
- * share them. The first word at `code`, which can be any memory, is where to
- * copy the rest of the `bytes` to, which must lie wholly in one mapping
- * CODE_PROTECT sealed. The pages it lands in are writable and not executable
- * until this answers 1, so only the thread that runs their code may add to
- * them.
+#endif
+
+/** The code a program's image carries, and the handlers that go into it. No
+ * operation makes a page executable that holds anything else, so a program
+ * can't run code it made. Nupp owns who holds the pages
+ * (nupp.runtime.core.compiledcode). Every operation answers 0 when refused.
  *
  * CODE_IMAGE maps the code of the native code section at `code`
  * (native/corec/nativecode.h) and answers its address, or 0 when this runtime
- * cannot run it. It and CODE_FREE are done without the JIT too, and so is
- * CODE_HANDLER at the sites codechannel.h names. */
+ * cannot run it. CODE_FREE unmaps the `bytes` at `code` that CODE_IMAGE mapped,
+ * unless they are to stay for other threads, and answers 1. CODE_HANDLER
+ * answers the address of the interpreter's handler for the site `bytes`
+ * (native/corec/releasecalls.h), or 0 when this runtime has none. */
 #ifdef _WIN32
 __declspec(dllexport)
 #endif
 uint64_t nupp_core_code (uint64_t operation, void *code, uint64_t bytes) {
-  size_t page;
-
-  if (!aheadoftime(operation, bytes) && !jitallowed()) {
-    return 0;
-  }
-
-#ifdef NUPP_CORE_STITCHES
-
-  if (operation == CODE_IMAGE) {
-    return imagecode(code);
-  }
-
-  if (operation == CODE_FREE && staysmapped(code)) {
-    return 1;
-  }
-
-#endif
-
-  if (operation == CODE_ADD) {
-    return addcode(code, bytes);
-  }
-
-  if (operation >= CODE_REQUEST) {
-    return codechannel(operation, code, bytes);
-  }
-
-  if (!bytes || bytes > REGION || pagesize(&page)) {
-    return 0;
-  }
-
-  size_t mapped = ((size_t)bytes + page - 1) & ~(page - 1);
-
-  if (operation == CODE_MAP) {
-    void *region = mapregion(mapped);
-
-    if (region && keepcodepages(region, mapped)) {
-      unmap_region(region, mapped);
-
-      return 0;
-    }
-
-    return (uint64_t)(uintptr_t)region;
-  }
-
-  unsigned char *pages = code;
-
-  if (!pages || ((uintptr_t)pages & (page - 1))) {
-    return 0;
-  }
-
   switch (operation) {
-    case CODE_PROTECT:
-      sealcodepages(pages, mapped);
-
-      return !protectcode(pages, mapped);
-    case CODE_FLUSH:
-      return !flushcode(pages, mapped);
+#ifdef NUPP_CORE_RUNS_IMAGE_CODE
+    case CODE_IMAGE:
+      return imagecode(code);
     case CODE_FREE:
-      dropcodepages(pages, mapped);
-      unmap_region(pages, mapped);
-
-      return 1;
+      return freecode(code, bytes);
+#endif
+#ifdef NUPP_CORE_CATALOG_RUNTIME
+    case CODE_HANDLER:
+      return nuppsitehandler(bytes);
+#endif
     default:
+      (void)code;
+      (void)bytes;
+
       return 0;
   }
 }

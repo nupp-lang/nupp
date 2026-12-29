@@ -49,9 +49,9 @@ function, with `backend` set to `"core"`.
 
 ## Native execution
 
-The VM can use just-in-time (JIT) compilation for hot functions. The
-bytecode listing shows what the VM starts with. Use a benchmark to measure
-the cost of executing it, including any warm-up.
+`nupp run` interprets the bytecode the listing shows. Nothing is compiled to
+machine code while a program runs, so a program needs no warm-up. Use a
+benchmark to measure what it costs.
 
 Use ordinary functions for CPU code, including [SIMD loops](ahead-of-time/simd-programming.md).
 To compile a [GPU kernel](ahead-of-time/gpu.md), mark the function with `@gpu`

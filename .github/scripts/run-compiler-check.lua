@@ -124,7 +124,7 @@ local function slurp(path)
 end
 
 --- The longest a check may take to load before its clock starts, in seconds: a
---- hosted ARM64 runner took 357 to compile what `tiers` requires.
+--- hosted ARM64 runner took 357 to compile what the widest one then required.
 runner.PREPARE = 900
 
 -- Milliseconds on the clock the command's budget reads.

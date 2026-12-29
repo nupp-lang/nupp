@@ -1,6 +1,6 @@
 --[[
 Where a collection finds what compiled code holds
-(specs/todo/compiler/optimizing-tier.md, "Checking compiled code").
+(specs/todo/compiler/native-code.md, "Checking compiled code").
 
 A runtime call that may collect reads the frame, never a register or a spill
 slot, and moves nothing. So every reference that is live across one must also be

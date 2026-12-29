@@ -827,7 +827,7 @@ others:
 | [owned-backend-x86-64](owned-backend-x86-64.md#tasks) | `clang-comparison`, `owned-x86-64` |
 | owned-runtime | `owned-runtime-arm64`, `owned-runtime-x86-64`, `owned-runtime-accept`, `owned-runtime-seed`, `delete-cemit` |
 | [gpu-kernels](gpu-kernels.md#tasks) | `gpu-map-kernels` |
-| [vectorization](../../todo/compiler/vectorization.md#tasks) | `graph-vectorize`, `vector-x86-64`, `vector-loop-shapes`, `simd-native-route` |
+| vectorization, since deleted | `graph-vectorize`, `vector-x86-64`, `vector-loop-shapes`, `simd-native-route` |
 
 ### Evaluator foundation
 

@@ -1,17 +1,16 @@
 --[[
-One function's way through tier 2: its graph, the passes, the checks and its code
-(specs/todo/compiler/optimizing-tier.md, "Checking compiled code").
+One function's way through the release backend: its graph, the passes, the checks and its code
+(specs/todo/compiler/native-code.md, "Checking compiled code").
 
 A step that raises refuses the function, whichever it is: a check that finds
-something it can't prove, or a fault in the compiler. A refused function goes on in
-the tier it is in, and is not compiled again until its code changes. `Refusals`
+something it can't prove, or a fault in the compiler. A refused function is
+interpreted. `Refusals`
 counts them and holds which rule each broke, so that one refused is not taken for
 one that is slow.
 ]]
 
 const boundscheck = require("nupp.core.optimize.boundscheck")
 const construct = require("nupp.core.optimize.construct")
-const guards = require("nupp.core.optimize.guards")
 const liveness = require("nupp.core.optimize.liveness")
 const passes = require("nupp.core.optimize.passes")
 const phases = require("nupp.core.optimize.phases")
@@ -20,7 +19,7 @@ const {type Phases} = require("nupp.core.optimize.phases")
 const {type Maps} = require("nupp.core.optimize.safepoints")
 const {type Builders, type Flow, type Inlined, type Instruction, type Result} = require("nupp.core.optimize.construct")
 
---- A function that has no code of tier 2: its name, the step that refused it and
+--- A function that has no code: its name, the step that refused it and
 --- what that step raised.
 export type Refused = {
     name: string,
@@ -44,30 +43,9 @@ export type Request = {
     builders: Builders,
     flowOf: function(string): Flow?,
 
-    --- The byte of the loop header to start at, for a frame that is in the loop.
-    start: integer?,
-
-    --- What to guess at an instruction (nupp.core.optimize.guesses).
-    assumed: (function(integer): integer?)?,
-
-    --- Whether an instruction may leave for what it seldom does
-    --- (nupp.core.optimize.construct).
-    leaves: (function(integer): boolean)?,
-
-    --- The functions the call of a value usually runs.
-    targets: (function(integer): {integer})?,
-
     --- What a typed call of a function runs, to build into the graph
     --- (nupp.core.optimize.construct).
     callee: (function(integer): Inlined?)?,
-
-    --- Whether its stores of raw words mark snapshot cards.
-    marks: boolean?,
-
-    --- The most operations its graph may have as built, or nil for any number. One with
-    --- more is refused, with `TOO_LARGE` in the problem, before any pass takes time on
-    --- it.
-    most: integer?,
 
     --- Leaves out the passes, for a test.
     plain: boolean?,
@@ -83,16 +61,8 @@ export type Request = {
     emit: function(Result, Maps): any
 }
 
---- What the problem says of a function refused for its size.
-export const TOO_LARGE = "too many to compile while others wait"
-
 export function none(): Refusals
     return {functions = {}, rules = {}, phases = {}}
-end
-
---- Has function `id` compiled again when it is next asked for: its code changed.
-export function forget(refusals: Refusals, id: integer): nil
-    refusals.functions[id] = nil
 end
 
 --- Notes that function `id`, called `name`, has no code because of `problem` in step
@@ -113,27 +83,10 @@ export function run(refusals: Refusals, request: Request): any
     local ok, answer = pcall(function(): any
         local built = construct.build(request.instructions, request.builders, {
             flowOf = request.flowOf,
-            start = request.start,
-            assumed = request.assumed,
-            leaves = request.leaves,
-            targets = request.targets,
             callee = request.callee,
-            marks = request.marks,
             phases = spent
         })
-        if request.most ~= nil and #built.graph.operations > request.most then
-            rule = "size"
-            error(
-                (
-                    "%d instructions make %d operations, %s"
-                ):format(#request.instructions, #built.graph.operations, TOO_LARGE),
-                0
-            )
-        end
-        rule = "guards"
         local started = phases.now()
-        guards.check(built)
-        started = phases.lap(spent, rule, started)
         if request.plain ~= true then
             rule = "passes"
             passes.run(built.graph, request.scalar, liveness.of(request.instructions), spent)

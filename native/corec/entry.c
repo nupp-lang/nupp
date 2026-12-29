@@ -25,7 +25,7 @@
 #include "guestscope.h"
 #include "guestuncaught.h"
 #include "instances.h"
-#include "stitching.h"
+#include "releasecode.h"
 
 extern const nupp_handler nupp_dispatch[256];
 
@@ -271,7 +271,7 @@ static uint64_t runentry (const uint64_t *packet, uint64_t *output) {
 #ifndef NUPP_CORE_OWNED_RUNTIME
 
   if (!tracing) {
-    (void)stitching_attach(ctx, services);
+    (void)releasecode_attach(ctx, services);
   }
 
 #endif

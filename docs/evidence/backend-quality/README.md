@@ -2,8 +2,7 @@
 
 `pegraphstagetest` compiles the same native handler graphs through the owned
 backend and Clang 23.1.1 at `-O2`. The test renders those graphs to C with
-[`render.nupp`](../../../src/nupp/core/stencils/render.nupp), which the
-stencils are rendered with too. The renderer uses
+[`graphc.nupp`](../../../tests/helpers/graphc.nupp). The renderer uses
 [`nuppcore.h`](../../../native/corec/nuppcore.h) for the handler ABI and
 runtime operations.
 

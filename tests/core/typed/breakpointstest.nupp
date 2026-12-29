@@ -1,0 +1,340 @@
+-- What a program asks to happen before an instruction runs
+-- (nupp.runtime.core.breakpoints): a stop at a breakpoint and the marking of a snapshot
+-- card. Neither needs code compiled at run time, and a loaded chunk's compiled code is
+-- checked and never run.
+local loader: any = require
+local test = require("assert")
+local writer: any = loader("nupp.compiler.vm.coreartifact")
+local native: any = loader("nupp.core.native.section")
+local calls: any = loader("nupp.runtime.codecalls")
+local system: any = loader("nupp.runtime.system")
+local transport: any = loader("nupp.core.transportbundle")
+local typedchunks = require("tests.helpers.typedchunks")
+local writes: any = loader("tests.helpers.snapshotwrites")
+
+const INSTRUCTION_BYTES = 16
+
+local M = {}
+
+-- Runs `source` as a typed program and answers what it returns.
+local function run(source: string): any
+    local ok, value = typedchunks.run(source, true)
+    if not ok then
+        error(value, 0)
+    end
+
+    return value
+end
+
+-- What to call at each breakpoint, by its instruction's address, and what the last of
+-- them to fail raised.
+local stops: {[integer]: function(): nil} = {}
+local failed: string? = nil
+
+-- What the runtime calls before it runs an instruction with a breakpoint.
+local function stop(): any
+    local chosen = stops[calls.stopped() as integer]
+    if chosen ~= nil then
+        local ok, problem = pcall(chosen)
+        if not ok then
+            failed = tostring(problem)
+        end
+    end
+
+    return nil
+end
+
+-- Has `chosen` called before each instruction of `fn` runs, with its number from 1.
+-- Answers how many it has.
+local function stopAtEach(fn: any, chosen: function(integer): nil): integer
+    failed = nil
+    assert(calls.stopper(stop), "this runtime stops nowhere")
+    local count: integer = 0
+    while true do
+        local address = calls.breakpoint(fn, count, true)
+        if address == nil then
+            break
+        end
+        count = count + 1
+        local at = count
+        stops[address as integer] = function(): nil
+            chosen(at)
+        end
+    end
+    assert(count > 0, "a breakpoint was set")
+
+    return count
+end
+
+-- Undoes `stopAtEach` of the `count` instructions of `fn`.
+local function goOn(fn: any, count: integer): nil
+    for index = 0, count - 1 do
+        local address = calls.breakpoint(fn, index, false)
+        if address ~= nil then
+            stops[address as integer] = nil
+        end
+    end
+    calls.stopper(nil)
+    test.eq(failed, nil)
+end
+
+-- A function without branches, so it runs its instructions in order.
+local STRAIGHT = [[
+local function straight(a: integer, b: integer): integer
+    local c: integer = a - 4
+    local d: integer = c - b
+    c = d - c
+    return c - a
+end
+
+return straight
+]]
+
+function M.aBreakpointStopsBeforeEachInstructionInOrder(): nil
+    local fn = run(STRAIGHT)
+    for _ = 1, 2 do
+        local seen: {integer} = {}
+        local count = stopAtEach(fn, function(at: integer): nil
+            seen[#seen + 1] = at
+        end)
+        local answer = fn(5, 3)
+        goOn(fn, count)
+        test.eq(answer, -8)
+        test.eq(#seen, count, "a stop at each instruction")
+        for at, index in ipairs(seen) do
+            test.eq(index, at)
+        end
+        test.eq(fn(5, 3), -8, "with no breakpoint left")
+    end
+end
+
+const LOOP = [[
+return function(turns: integer, at: integer, begin: function(): nil): integer
+    local total: integer = 0
+    for i = 1, turns do
+        if i == at then
+            begin()
+        end
+        total = total + 1
+    end
+    return total
+end
+]]
+
+function M.aLoopStopsAtABreakpointSetInIt(): nil
+    local loop = run(LOOP)
+    local times: {integer} = {}
+    local count: integer = 0
+    local answer = loop(100, 40, function(): nil
+        count = stopAtEach(loop, function(at: integer): nil
+            times[at] = (times[at] or 0) + 1
+        end)
+    end)
+    goOn(loop, count)
+    test.eq(answer, 100)
+    local most: integer = 0
+    for _, stopped in pairs(times) do
+        most = math.max(most, stopped)
+    end
+    assert(most >= 59 and most <= 61, ("%d turns stopped"):format(most))
+end
+
+const NODES = 2000
+const WRITING = [[
+local record Node
+    value: integer
+    share: float64
+    next: Node?
+end
+
+local function build(count: integer): Node
+    local head = Node(value = 0, share = 0.0)
+    for i = 1, count do
+        head = Node(value = i, share = 0.5, next = head)
+    end
+    return head
+end
+
+local function write(head: Node): integer
+    local total: integer = 0
+    local at: Node? = head
+    while at ~= nil do
+        at.value = at.value + 1
+        at.share = at.share * 2.0
+        total = total + at.value
+        at = at.next
+    end
+    return total
+end
+
+local function read(head: Node): integer
+    local total: integer = 0
+    local at: Node? = head
+    while at ~= nil do
+        total = total + at.value
+        at = at.next
+    end
+    return total
+end
+
+local list = build(2000)
+
+return function(step: integer): integer
+    if step == 1 then
+        return write(list)
+    end
+    return read(list)
+end
+]]
+
+-- How many objects are on the cards written while `work(step)` ran, new ones too.
+local function written(work: any, step: integer): integer
+    writes.take()
+    work(step)
+
+    return #writes.objects(writes.take()) // 2
+end
+
+-- Checks that `work`'s stores of numbers mark their records, before and after marking
+-- is turned off and on again.
+local function marks(work: any, how: string): nil
+    writes.mark(true)
+    assert(writes.full(writes.take()), how .. ": the first capture is full")
+    -- What the first calls allocate is on cards.
+    for step = 0, 1 do
+        written(work, step)
+    end
+    assert(written(work, 1) >= NODES, how .. ": each record written is taken")
+    assert(written(work, 0) < NODES, how .. ": a record only read is not")
+    assert(written(work, 1) >= NODES, how .. ": and is taken when it is written again")
+    writes.mark(false)
+    work(1)
+    writes.mark(true)
+    assert(writes.full(writes.take()), how .. ": what no store marked makes the next one full")
+    writes.mark(false)
+end
+
+function M.storesOfNumbersMarkSnapshotCards(): nil
+    local ok, problem = pcall(writes.mark, true)
+    if not ok then
+        test.suite.skip(tostring(problem))
+        return
+    end
+    writes.mark(false)
+    marks(run(WRITING), "the interpreter")
+end
+
+-- A program that writes byte 5,000 of a buffer of 100,000, or its last ten, or only
+-- reads it.
+const BUFFER = [[
+return function(bytes: uint8[?], step: integer): integer
+    @unsafe do
+        if step == 1 then
+            bytes[5000] = 1
+        elseif step == 2 then
+            for at = 99990, 99999 do
+                bytes[at] = 2
+            end
+        end
+        return bytes[5000] + bytes[99999]
+    end
+end
+]]
+
+function M.aCaptureNamesTheChangedPagesOfALargeBuffer(): nil
+    local ok, problem = pcall(writes.mark, true)
+    if not ok then
+        test.suite.skip(tostring(problem))
+        return
+    end
+    local done, failure = pcall(function(): nil
+        local work = run(BUFFER)
+        local bytes = loader("nupp.runtime.storage").allocateBytes(100000)
+
+        -- The offsets and byte counts of the ranges `work(step)` changed.
+        local function changed(step: integer): string
+            writes.take()
+            work(bytes, step)
+            local ranges = writes.ranges(writes.take())
+            local out: {string} = {}
+            for at = 1, #ranges, 4 do
+                out[#out + 1] = tostring(ranges[at + 2]) .. "+" .. tostring(ranges[at + 3])
+            end
+
+            return table.concat(out, " ")
+        end
+
+        local first = writes.ranges(writes.take())
+        test.eq(first[3], 0)
+        test.eq(first[4], 100000)
+        test.eq(changed(1), "4096+4096")
+        test.eq(changed(2), "98304+1696")
+        test.eq(changed(0), "")
+    end)
+    writes.mark(false)
+    if not done then
+        error(failure, 0)
+    end
+end
+
+local function little(text: string, offset: integer, count: integer): integer
+    local value: integer = 0
+    for at = count, 1, -1 do
+        value = value << 8 | (text:byte(offset + at) as integer)
+    end
+
+    return value
+end
+
+-- `chunk`, of `code`, with `section` in its artifact, which a chunk is never written
+-- with. The section moves the instructions its relocations name.
+local function withSection(code: any, chunk: string, section: string): string
+    local dispatch: {integer} = {}
+    for index = 1, 256 do
+        dispatch[index] = 0
+    end
+    local plain = writer.encode(code, dispatch, INSTRUCTION_BYTES)
+    local held = writer.encode(code, dispatch, INSTRUCTION_BYTES, nil, section)
+    local moved = (held.codeOffsets[1] as integer) - (plain.codeOffsets[1] as integer)
+    local words: {integer} = {little(chunk, 0, 8), #(held.bytes as string), little(chunk, 16, 8)}
+    local relocations: integer = typedchunks.HEADER + #(plain.bytes as string)
+    for at = relocations, #chunk - 1, 8 do
+        words[#words + 1] = little(chunk, at, 8) + moved
+    end
+    local bytes: {string} = {}
+    for index, word in ipairs(words) do
+        bytes[index] = transport.wordBytes({word & 0xffffffff, word >> 32})
+    end
+
+    return table.concat(bytes, "", 1, 3) .. held.bytes .. table.concat(bytes, "", 4)
+end
+
+-- What `source` answers once its chunk carries `section`, or why `load`
+-- refuses it.
+local function carrying(source: string, section: string): (any, string?)
+    local chunk = writer.chunk
+    writer.chunk = function(code: any, compileTime: boolean?): string
+        return withSection(code, chunk(code, compileTime), section)
+    end
+    local ok, answer = pcall(run, source)
+    writer.chunk = chunk
+    if not ok then
+        return nil, tostring(answer)
+    end
+
+    return answer, nil
+end
+
+function M.aLoadedChunksNativeCodeIsCheckedAndNeverRun(): nil
+    const SOURCE = "local function one(): integer return 1 end\nreturn one()"
+    local section = native.encode(native.assemble({machine = system.architecture, runtime = 1}, {}, 0))
+    local before = calls.compiled()
+    local answer, problem = carrying(SOURCE, section)
+    test.eq(problem, nil)
+    test.eq(answer, 1)
+    test.eq(calls.compiled(), before)
+    _, problem = carrying(SOURCE, "\0" .. section:sub(2))
+    assert(problem ~= nil, "a section must start with its magic")
+end
+
+return M

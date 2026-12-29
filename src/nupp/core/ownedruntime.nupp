@@ -46,8 +46,6 @@ const COFF: Spelling = {prefix = "", addresses = ".section .rdata,\"dr\"\n", foo
 const SYMBOL_PREFIX = "nupp_owned_"
 const DISPATCH_SYMBOL = "nupp_owned_dispatch"
 const CORE_MODULES = "nupp.runtime.core."
-const VM_MODULES = "nupp.runtime.vm."
-const STITCHING_MODULE = CORE_MODULES .. "stitching"
 
 -- What the bridge's C reads of the context, by its name there.
 const CONTEXT_FIELDS: {
@@ -67,50 +65,22 @@ const CONTEXT_FIELDS: {
     "ROOT_CONTROL"
 }
 
--- The answers and sites the handlers that enter stitched code tell apart.
-const STITCHING_CONSTANTS: {
-    string
-} = {
-    "INTERPRET",
-    "STARTED",
-    "FAILED",
-    "STEP",
-    "FIRST_INSTRUCTION",
-    "JUMP",
-    "ANY",
-    "CALL",
-    "STORE",
-    "RETURN",
-    "INTERPRETER"
-}
-
--- What else the C that enters stitched code reads: a module, what its constants'
+-- What else the C that enters release code reads: a module, what its constants'
 -- names there begin with, and the constants.
 const CONSTANTS: {
     {string}
 } = {
+    {CORE_MODULES .. "releasecode", "RELEASECODE", "INTERPRET", "STARTED", "FAILED", "STEP"},
     {
-        CORE_MODULES .. "chunkopcodes",
-        "CHUNKOPCODES",
-        "JMP",
-        "JMP_IF",
-        "JMP_IF_NOT",
-        "TYPED_CALLT",
-        "TYPED_RET_I",
-        "TYPED_RET_N"
-    },
-    {CORE_MODULES .. "stitchindex", "STITCHINDEX", "DONE", "FAILED", "CALLED", "STEP"},
-    {
-        VM_MODULES .. "heap",
-        "HEAP",
-        "KIND_CELL",
-        "KIND_STR",
-        "CLASS_LARGE",
-        "CLASS_STACKED",
-        "LARGE_PREFIX",
-        "LARGE_CARD",
-        "CHUNK_MASK",
-        "SNAPSHOT_CARD_SHIFT"
+        CORE_MODULES .. "compiledcode",
+        "COMPILEDCODE",
+        "FIRST_INSTRUCTION",
+        "JUMP",
+        "ANY",
+        "CALL",
+        "STORE",
+        "RETURN",
+        "INTERPRETER"
     }
 }
 
@@ -119,7 +89,7 @@ const CONSTANTS: {
 const RECORDS: {
     {string}
 } = {
-    {"frames", "Frame", "previous", "functionId", "code", "values", "integers", "floats"},
+    {"frames", "Frame", "previous", "code", "values", "integers", "floats"},
     {"frames", "State", "active"},
     {"frames", "RootControl", "value"},
     {"guestcatalog", "Descriptor", "version", "records", "ownerCount", "moduleCount", "frameDepth", "instanceBound"},
@@ -142,23 +112,7 @@ const RECORDS: {
         "helper",
         "helperBytes"
     },
-    {
-        "guestscope",
-        "Services",
-        "heap",
-        "storage",
-        "pool",
-        "poolbytes",
-        "allocationSites",
-        "finalframe",
-        "stitched",
-        "breakpointcount",
-        "profiling"
-    },
-    {"heap", "Header", "sizeClass", "auxLen"},
-    {"heap", "Heap", "pending", "pendinghead"},
-    {"heap", "Words", "count"},
-    {"heap", "ChunkHeader", "cards"},
+    {"guestscope", "Services", "heap", "storage", "pool", "poolbytes", "allocationSites"},
     {"servicescope", "ServiceScope", "error"},
     {"instances", "World"}
 }
@@ -208,10 +162,6 @@ local function layoutHeader(session: any, target: string, spillBytes: integer): 
     for _, name in ipairs(CONTEXT_FIELDS) do
         lines[#lines + 1] = ("#define CONTEXT_%s 0x%x"):format(name, assert((context as any)[name]))
     end
-    local stitching = session.checkedSource(STITCHING_MODULE)
-    for _, name in ipairs(STITCHING_CONSTANTS) do
-        lines[#lines + 1] = "#define STITCHING_" .. name .. " " .. constantIn(stitching, name)
-    end
     for _, request in ipairs(CONSTANTS) do
         local source = session.checkedSource(request[1])
         for index = 3, #request do
@@ -221,7 +171,7 @@ local function layoutHeader(session: any, target: string, spillBytes: integer): 
     end
     for _, request in ipairs(RECORDS) do
         local name = request[1] .. "_" .. request[2]
-        local scope = session.module((request[1] == "heap" and VM_MODULES or CORE_MODULES) .. request[1])
+        local scope = session.module(CORE_MODULES .. request[1])
         local layout = assert(targetlayout.of(assert(scope.checkedExports.types[request[2]], name), target))
         lines[#lines + 1] = "#define SIZE_" .. name .. " " .. layout.size
         local words: {[string]: boolean} = {}

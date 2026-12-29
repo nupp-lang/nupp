@@ -3,8 +3,7 @@ A function's bytecode as nupp.core.optimize.construct takes it, from the 16-byte
 instructions the runtime has: what each instruction is and its operands.
 ]]
 
-const guesses = require("nupp.core.optimize.guesses")
-const program = require("nupp.core.stitch.program")
+const encoding = require("nupp.core.optimize.encoding")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 const {type Flow, type Instruction} = require("nupp.core.optimize.construct")
 
@@ -57,14 +56,14 @@ end
 --- @raises string when one is no instruction
 export function read(count: integer, word: function(integer): integer): ({Instruction}, {integer})
     local instructions: {Instruction}, opcodes: {integer} = {}, {}
-    local words = program.INSTRUCTION_BYTES // WORD
+    local words = encoding.INSTRUCTION_BYTES // WORD
     for index = 1, count do
         local at = (index - 1) * words
         local low, high = word(at), word(at + 1)
         local opcode = low & OPCODE
         local known = byId[opcode]
         if known == nil then
-            error("tier 2: no opcode " .. opcode, 0)
+            error("native code: no opcode " .. opcode, 0)
         end
         local instruction: Instruction = {known.name}
         for place, field in ipairs(known.fields) do
@@ -85,31 +84,16 @@ export function read(count: integer, word: function(integer): integer): ({Instru
 end
 
 --- The functions the calls in `words`, two for each instruction, run, in the order they
---- are first called: those the typed calls name, and those `recorded`, the words of the
---- function's profile, says the calls of values usually run.
-export function calledBy(words: {integer}, recorded: {integer}): {integer}
+--- are first called: those the typed calls name.
+export function calledBy(words: {integer}): {integer}
     local found: {integer} = {}
     local seen: {[integer]: boolean} = {}
-    local sites = guesses.sitesOf(function(index: integer): integer?
-        return recorded[index + 1]
-    end)
-
-    local function note(target: integer): nil
-        if not seen[target] then
+    for at = 1, #words, encoding.INSTRUCTION_BYTES // WORD do
+        local known = byId[words[at] & OPCODE]
+        local target = words[at + 1]
+        if known ~= nil and known.name == "CALLT" and not seen[target] then
             seen[target] = true
             found[#found + 1] = target
-        end
-    end
-
-    for at = 1, #words, program.INSTRUCTION_BYTES // WORD do
-        local known = byId[words[at] & OPCODE]
-        local name = known ~= nil and known.name or ""
-        if name == "CALLT" then
-            note(words[at + 1])
-        elseif name == "CALLF" or name == "CALLI" then
-            for _, target in ipairs(guesses.targetsAt(sites[at // (program.INSTRUCTION_BYTES // WORD) + 1])) do
-                note(target)
-            end
         end
     end
 

@@ -5,6 +5,7 @@
 -- instance calls through these where its environment stands in for none.
 
 const clockcalls = require("nupp.runtime.clockcalls")
+const codecalls = require("nupp.runtime.codecalls")
 const debugcalls = require("nupp.runtime.debugcalls")
 const filecalls = require("nupp.runtime.filecalls")
 const filesystemcalls = require("nupp.runtime.filesystemcalls")
@@ -16,7 +17,6 @@ const pollcalls = require("nupp.runtime.pollcalls")
 const poolcalls = require("nupp.runtime.poolcalls")
 const processcalls = require("nupp.runtime.processcalls")
 const reportcalls = require("nupp.runtime.reportcalls")
-const stitchcalls = require("nupp.runtime.stitchcalls")
 const taskcalls = require("nupp.runtime.taskcalls")
 const timecalls = require("nupp.runtime.timecalls")
 const uricalls = require("nupp.runtime.uricalls")
@@ -25,6 +25,20 @@ export const modules: {[string]: {[string]: any}} = {
     ["nupp.runtime.clockcalls"] = {
         walltime = function(): any
             return clockcalls.walltime()
+        end
+    },
+    ["nupp.runtime.codecalls"] = {
+        stopper = function(a1: any): any
+            return codecalls.stopper(a1)
+        end,
+        breakpoint = function(a1: any, a2: any, a3: any): any
+            return codecalls.breakpoint(a1, a2, a3)
+        end,
+        compiled = function(): any
+            return codecalls.compiled()
+        end,
+        stopped = function(): any
+            return codecalls.stopped()
         end
     },
     ["nupp.runtime.debugcalls"] = {
@@ -278,32 +292,6 @@ export const modules: {[string]: {[string]: any}} = {
     ["nupp.runtime.reportcalls"] = {
         start = function(a1: any, a2: any): any
             return reportcalls.start(a1, a2)
-        end
-    },
-    ["nupp.runtime.stitchcalls"] = {
-        install = function(a1: any): any
-            return stitchcalls.install(a1)
-        end,
-        request = function(a1: any): any
-            return stitchcalls.request(a1)
-        end,
-        stopper = function(a1: any): any
-            return stitchcalls.stopper(a1)
-        end,
-        breakpoint = function(a1: any, a2: any, a3: any): any
-            return stitchcalls.breakpoint(a1, a2, a3)
-        end,
-        profile = function(a1: any): any
-            return stitchcalls.profile(a1)
-        end,
-        profiled = function(a1: any, a2: any): any
-            return stitchcalls.profiled(a1, a2)
-        end,
-        requester = function(a1: any): any
-            return stitchcalls.requester(a1)
-        end,
-        described = function(a1: any, a2: any): any
-            return stitchcalls.described(a1, a2)
         end
     },
     ["nupp.runtime.taskcalls"] = {

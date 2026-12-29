@@ -1,4 +1,4 @@
---- The passes tier 2 runs, in order. The check on random graphs
+--- The passes the release backend runs, in order. The check on random graphs
 --- (`tests/compiler/checks/passes.nupp`) runs each one in this list alone, so
 --- a pass joins the check by joining the list.
 const arithmetic = require("nupp.core.optimize.arithmetic")

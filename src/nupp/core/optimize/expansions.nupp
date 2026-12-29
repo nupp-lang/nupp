@@ -124,22 +124,8 @@ local function isKind(b: Builder, header: integer, kind: integer): integer
     return staged.binaryKnown(b, "==", staged.load(b, "int64", 1, header, staged.layout(b, "int64", KIND)), kind, false)
 end
 
--- Answers `quick` here, and what `slow` does in the blocks of `misses`. Where the
--- interpreter may do the instruction over, it does in place of `slow`: what it changes
--- is then nothing the rest has to read again.
+-- Answers `quick` here, and what `slow` does in the blocks of `misses`.
 local function joined(b: Builder, quick: integer, misses: {integer}, slow: function(): integer): integer
-    if staged.mayLeave(b) then
-        local here, over = b.current, staged.newBlock(b)
-        for _, miss in ipairs(misses) do
-            staged.enter(b, miss)
-            staged.reach(b, over)
-        end
-        staged.settle(b, over)
-        staged.turnBack(b)
-        staged.enter(b, here)
-
-        return quick
-    end
     local result, after = staged.variable(b, quick), staged.newBlock(b)
     staged.reach(b, after)
     local rest = staged.newBlock(b)
@@ -158,16 +144,14 @@ end
 -- Whether a call of closure `callee` runs function `target`, whose body no reload has
 -- replaced, with nothing for the runtime to do first and room for `count` more frames
 -- of `bytes` in all, as nupp.runtime.core.guestops's `inlines` says. It goes on where
--- that is so and adds to `misses` the blocks for where it has to be asked, and to
--- `elsewhere` the one for where the closure is another function's.
+-- that is so and adds to `misses` the blocks for where it has to be asked.
 local function goesInto(
     b: Builder,
     callee: integer,
     target: integer,
     count: integer,
     bytes: integer,
-    misses: {integer},
-    elsewhere: {integer}
+    misses: {integer}
 ): nil
     local services = inContext(b, context.SERVICE_SCOPE as integer, "voidptr")
     local limited = staged.binaryKnown(
@@ -196,7 +180,7 @@ local function goesInto(
         fieldOf(b, header, SLOTS, "voidptr"),
         staged.constant(b, "int64", 0)
     )
-    expect(b, staged.binaryKnown(b, "==", first, TAG_INTEGER | target, false), elsewhere)
+    expect(b, staged.binaryKnown(b, "==", first, TAG_INTEGER | target, false), misses)
     local catalog = inContext(b, context.CATALOG as integer, "voidptr")
     local kept = staged.binaryKnown(b, "<=", fieldOf(b, catalog, RELOADED, "uint64"), target, false)
     local state = inContext(b, context.STATE as integer, "voidptr")
@@ -261,31 +245,10 @@ local function inlines(b: Builder, values: {integer}, ask: function(): integer):
     if target == nil or target ~= body or count == nil or bytes == nil then
         return nil
     end
-    local misses: {integer}, elsewhere: {integer} = {}, {}
-    goesInto(
-        b,
-        values[2],
-        target as integer,
-        count as integer,
-        bytes as integer,
-        misses,
-        b.tries and elsewhere or misses
-    )
-    local goes = joined(b, staged.constant(b, "uint64", 1), misses, ask)
-    if #elsewhere == 0 then
-        return goes
-    end
-    -- The next function is tried.
-    local result, after = staged.variable(b, goes), staged.newBlock(b)
-    staged.reach(b, after)
-    for _, from in ipairs(elsewhere) do
-        staged.enter(b, from)
-        staged.write(b, result, staged.constant(b, "uint64", 0))
-        staged.reach(b, after)
-    end
-    staged.settle(b, after)
+    local misses: {integer} = {}
+    goesInto(b, values[2], target as integer, count as integer, bytes as integer, misses)
 
-    return staged.read(b, result)
+    return joined(b, staged.constant(b, "uint64", 1), misses, ask)
 end
 
 local function wordAt(b: Builder, address: integer, distance: integer): integer

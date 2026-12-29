@@ -175,7 +175,7 @@ function suiteProject(t, backend = false) {
         f.write(path, readFileSync(join(scripts, '../..', path)));
     }
     f.write('tests/a/readertest.lua', 'require("a.leaftest")');
-    if (backend) f.write('tests/compiler/pe/pepublishtest.lua', "require('a.leaftest')");
+    if (backend) f.write('tests/compiler/pe/pesafepointtest.lua', "require('a.leaftest')");
     f.write('tests/b/roottest.lua', 'dofile("a/readertest.lua")');
     const base = f.commit('tests/a/leaftest.nupp', 'tests/tools/repository/cichangeclassifiertest.nupp',
                           'tests/tools/test/testcachetest.nupp');
@@ -224,18 +224,16 @@ test('deleted suites, mixed inputs and separately scheduled groups keep the full
         const p = plan(head);
         for (const legs of [p.linux, p.windows]) assert.ok(legs.some(l => l.select.includes('--lane=shared')));
     }
-    full(commit('tests/compiler/pe/petieruptest.lua'));
-    git('rm', '-q', 'tests/compiler/pe/petieruptest.lua', 'tests/a/leaftest.nupp');
+    full(commit('tests/tools/bench/process/benchrunnertest.lua'));
+    git('rm', '-q', 'tests/tools/bench/process/benchrunnertest.lua', 'tests/a/leaftest.nupp');
     full(commit());
     write('tests/a/leaftest.nupp', 'local updated = true');
     full(commit('tests/a/helper.lua'));
 });
 
-test('tier changes reach both native gates', t => {
+test('backend changes reach both native gates', t => {
     const {plan, commit} = project(t);
-    const p = plan(commit('tests/compiler/pe/petieruptest.lua'));
-    assert.ok(['measurement', 'tier-up'].includes(p.tierGroup));
-    assert.ok(p.jobs.surfaces.includes(p.tierGroup));
+    const p = plan(commit('src/nupp/compiler/backend/allocate.nupp'));
     for (const legs of [p.linux, p.windows]) assert.ok(legs.some(leg => leg.kind === 'gates'));
     assert.ok(['x86_64-pc-windows-msvc', 'aarch64-pc-windows-gnullvm'].includes(p.windowsTarget));
     assert.ok(p.windows.every(leg => leg.target.split('-')[0] === p.windowsTarget.split('-')[0]));
@@ -335,13 +333,12 @@ esac`);
     }
 }
 
-test('Windows worker runs both Win64 cases on the selected bridge', t => {
+test('Windows worker runs its lanes on the tested bridge', t => {
     const p = host(t);
     mockWindows(p);
-    const {install, env, file, read, commit, run, base, plan} = p;
+    const {install, env, read, commit, run, base, plan} = p;
     install('.github/scripts/run-suite-shard.sh', 'echo "$*" >> .git/shards');
-    const head = commit('tests/compiler/pe/petieruptest.lua');
-    env.NUPP_LOCAL_WIN64_SETUP = file('scripts/setup-win64');
+    const head = commit('src/nupp/compiler/backend/allocate.nupp');
     env.NUPP_LOCAL_TEST_JOBS = '3';
     run(validator, [base, head]);
     const expected = plan(head).windows.filter(leg =>
@@ -351,51 +348,8 @@ test('Windows worker runs both Win64 cases on the selected bridge', t => {
     assert.deepEqual(read('.git/shards').trim().split('\n'), expected.map(leg =>
         ['all', leg.shards, leg.batch, leg.jobs || 3, leg.select].join(' ').trim()));
     const calls = read('.git/calls');
-    const arm = plan(head).windowsTarget.startsWith('aarch64');
-    assert.equal(calls.match(/--case=petieruptest\//g).length, 2);
-    assert.equal(calls.includes('--win64-contracts'), arm);
     assert.equal(calls.match(/^bridge --test/gm).length, 1);
-    assert.equal(calls.match(/^bridge /gm).length, arm ? 2 : 1);
-    assert.match(calls, /--case=petieruptest\/.*bridge=\/bridge\/nupp-core.exe/);
-});
-
-test('a separate Windows x64 host runs only the two tier cases and must report success', t => {
-    const p = host(t);
-    mockWindows(p);
-    const {install, read, commit, run, plan} = p;
-    install('scripts/host-machine', 'if [ "$MODE" = emulated ]; then echo MSYS_NT:aarch64; else echo MINGW64_NT:x86_64; fi');
-    install('scripts/nupp-validation-host-win64', `test "$1" = x86_64-pc-windows-msvc
-echo dispatch >> "$CALLS"
-if [ "$MODE" = missing ]; then cat >/dev/null; exit 0; fi
-export MOCK_TARGET="$1"
-bash`);
-    install('bin/nupp', `echo "$MOCK_TARGET $*" >> "$CALLS"
-case "$*" in
-    *--case=petieruptest/*)
-        test "$NUPP_TEST_WIN64_LIBFFI" = /ffi/lib/libnuppffi.dll
-        test "$NUPP_CORE_BRIDGE" = /bridge/nupp-core.exe
-        if [ "$MODE" = fail ]; then exit 19; fi
-        if [ "$MODE" = skip ]; then echo "2 tests, 1 passed, 1 skipped, 0 failed (10ms)"; exit 0; fi
-        echo "2 tests, 2 passed, 0 skipped, 0 failed (10ms)" ;;
-esac`);
-    const fixtures = commit();
-    const docs = commit('specs/todo/compiler/no-host.md');
-    run(validator, [fixtures, docs]);
-    const head = commit('tests/compiler/pe/petieruptest.lua');
-    if (!plan(head).windowsTarget.startsWith('aarch64')) return;
-    run(validator, [docs, head], 0, {MODE: 'pass'});
-    const calls = read('.git/calls');
-    assert.equal(calls.match(/^dispatch$/gm).length, 1);
-    assert.equal(calls.match(/^bridge --test$/gm).length, 1);
-    assert.equal(calls.match(/^bridge --win64-contracts$/gm).length, 1);
-    assert.match(calls, /^aarch64-pc-windows-gnullvm check$/m);
-    assert.equal(calls.match(/--case=petieruptest\//g).length, 2);
-    assert.match(calls, /^x86_64-pc-windows-msvc test --jobs=1 --fresh --case=petieruptest\//m);
-    assert.doesNotMatch(calls, /^x86_64-pc-windows-msvc (check|.*--group=)/m);
-    run(validator, [docs, head], 1, {MODE: 'fail'});
-    run(validator, [docs, head], 2, {MODE: 'missing'});
-    run(validator, [docs, head], 2, {MODE: 'skip'});
-    run(validator, [docs, head], 2, {MODE: 'emulated'});
+    assert.equal(calls.match(/^bridge /gm).length, 1);
 });
 
 const waitForBoth = `: > "$CALLS.$lane"
@@ -536,7 +490,7 @@ esac`);
     assert.equal(read('.git/calls'), '0 --version\n0 test\n');
 });
 
-test('Linux x64 runs both tier-up fixtures together and checks their result', t => {
+test('Linux x64 runs the backend suites and checks their result', t => {
     const {install, read, commit, run, base} = host(t);
     install('scripts/nupp-validation-host', `case "$1" in
     x86_64-unknown-linux-gnu) bash ;;
@@ -546,24 +500,15 @@ esac`);
     install('scripts/core-cli', 'test "$NUPP_CORE_SECOND_STAGE" = 0');
     install('bin/nupp', `echo "$*" >> "$CALLS"
 case "$*" in
-    *anX64TierUpRequest*) exit "\${PUBLISH_STATUS:-0}" ;;
-    *anX64GuestRuns*) exit "\${GUEST_STATUS:-0}" ;;
-    *hotLoopsTierUp*) exit "$HOT_STATUS" ;;
+    *pegraphemittest*) exit "\${EMIT_STATUS:-0}" ;;
+    *pesafepointtest*) exit "\${GRAPH_STATUS:-0}" ;;
 esac`);
-    const head = commit('tests/compiler/pe/petieruptest.lua');
-    run(validator, [base, head], 0, {HOT_STATUS: '0'});
+    const head = commit('src/nupp/compiler/backend/allocate.nupp');
+    run(validator, [base, head]);
     const calls = read('.git/calls').trim().split('\n');
-    assert.deepEqual(calls.filter(line => line.includes('--case=petieruptest/')), [
-        'test --jobs=1 --fresh --case=petieruptest/aCheckedFunctionCanResumeInTheInterpreter ' +
-        '--case=petieruptest/hotLoopsTierUpAndAgreeWithTheInterpreter'
-    ]);
-    assert.deepEqual(calls.filter(line => line.includes('--case=pepublishtest/')), [
-        'test --jobs=1 --fresh --case=pepublishtest/anX64TierUpRequestPublishesItsCode',
-        'test --jobs=1 --fresh --case=pepublishtest/anX64GuestRunsACheckedProgram'
-    ]);
-    for (const name of ['PUBLISH_STATUS', 'GUEST_STATUS', 'HOT_STATUS']) {
-        run(validator, [base, head], 1, {HOT_STATUS: '0', [name]: '1'});
-    }
+    assert.equal(calls.filter(line => line === 'test pegraphemittest --fresh').length, 1);
+    assert.equal(calls.filter(line => line.includes('--case=pesafepointtest/')).length, 1);
+    for (const name of ['EMIT_STATUS', 'GRAPH_STATUS']) run(validator, [base, head], 1, {[name]: '1'});
 });
 
 

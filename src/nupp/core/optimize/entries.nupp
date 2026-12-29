@@ -1,10 +1,9 @@
 --[[
-The way into tier 2's published code, and back out (specs/todo/compiler/optimizing-tier.md,
-"Compiling while the program runs").
+The way into release code, and back out (specs/todo/compiler/native-code.md,
+"Ahead-of-time code").
 
-The runtime enters it as it enters stitched code: `nuppstitchedenter`
-(native/corec/stencilcalls.c) puts the frame, its value window and the context in the
-registers of the stencils' convention, and the address of the caller's `stitchedexit`
+`nuppcodeenter` (native/corec/releasecalls.c) puts the frame, its value window and the
+context in registers of its own choice, and the address of the caller's `struct codeexit`
 on the stack. The owned backends take a handler's arguments in the registers of an
 ordinary call and spill to an arena they are given, so ahead of the code go a few
 instructions that turn one into the other, with a short piece for each instruction
@@ -14,7 +13,6 @@ a function entered again below itself, never share one.
 
 const arm = require("nupp.compiler.backend.arm64.encode")
 const code = require("nupp.compiler.backend.x64.code")
-const patch = require("nupp.core.stitch.patch")
 const transport = require("nupp.core.transportbundle")
 const x64 = require("nupp.compiler.backend.x64.encode")
 
@@ -48,7 +46,7 @@ const PAGE = 4096
 const ARM64 = "aarch64"
 
 -- x86-64's registers, in the order an ordinary call passes arguments, and those the
--- stencils' convention keeps the frame, the value window and the context in.
+-- entry's convention keeps the frame, the value window and the context in.
 const RAX = 0
 const RCX = 1
 const RDX = 2
@@ -63,7 +61,7 @@ const X64_VALUES = 13
 const X64_CONTEXT = 14
 const X64_ARENA = 15
 
--- Where nuppstitchedenter leaves the exit record's address, above what it called.
+-- Where nuppcodeenter leaves the exit record's address, above what it called.
 const X64_LEFT = 8
 
 const X64_JUMP = "\xe9"
@@ -137,7 +135,7 @@ local function x64Entries(address: integer, entries: {integer}, frameBytes: inte
     return {bytes = code.finish(b).bytes, offsets = offsets}
 end
 
---- Writes a call of a C function, for the code of tier 2, with the arguments that go
+--- Writes a call of a C function, for compiled code, with the arguments that go
 --- on the stack where C reads them. `call` answers the instruction, given how far into
 --- `b` it goes.
 export function x64Call(b: code.Buffer, call: function(integer): string): nil
@@ -149,24 +147,6 @@ export function x64Call(b: code.Buffer, call: function(integer): string): nil
     end
     code.write(b, call(b.size))
     code.write(b, x64.memory(64, "\x8d", RSP, RSP, STACK))
-end
-
---- x86-64 code that calls the C function at `target` for the code of tier 2, which
---- jumps to it with its return address in the first word of the arena. A boolean
---- comes back in one byte.
-export function callThrough(target: integer, boolean_: boolean): string
-    local b = code.new()
-    code.write(b, x64.moveImmediate(RAX, target))
-    x64Call(b, function(_: integer): string
-        return x64.registers(32, "\xff", 2, RAX)
-    end)
-    if boolean_ then
-        code.write(b, "\x0f\xb6\xc0")
-    end
-    code.write(b, x64.memory(64, "\x8b", R10, X64_ARENA, 0))
-    code.write(b, x64.registers(32, "\xff", 4, R10))
-
-    return code.finish(b).bytes
 end
 
 -- How many instructions an entry of arm64's is, and what they share.
@@ -216,7 +196,7 @@ local function arm64Entries(address: integer, entries: {integer}, frameBytes: in
     emit(arm.add_imm(64, SP, SP, pages, 1))
     emit(arm.add_imm(64, SP, SP, room % PAGE, 0))
     emit(arm.ret(LINK))
-    assert(#words <= body, "tier 2: the entries run into the code")
+    assert(#words <= body, "native code: the entries run into the code")
     while #words < body do
         emit(arm.brk(0))
     end
@@ -236,57 +216,8 @@ export function of(
     windows: Windows
 ): Entries
     if frameBytes > FRAME_LIMIT - 2 * ALIGNMENT then
-        error(("tier 2: the code takes %d %s"):format(frameBytes, STACK_REFUSED), 0)
+        error(("native code: the code takes %d %s"):format(frameBytes, STACK_REFUSED), 0)
     end
 
     return (machine == ARM64 and arm64Entries or x64Entries)(address, entries, frameBytes, windows)
-end
-
--- The words the pages begin with (compiledcode.StitchedRegion), those of the header
--- after them ahead of its instructions' offsets (compiledcode.Stitched), and the bytes
--- of an offset.
-const REGION_WORDS = 2
-
-const HEADER_WORDS = 2
-const OFFSET_BYTES = 4
-
---- How far into the pages the header is, whose address is the code's.
-export const HEADER_AT = REGION_WORDS * WORD
-
---- How many bytes come ahead of the entries in the pages of a function of
---- `instructions` instructions: the header, what is ahead of it and the offsets.
-export function startOf(instructions: integer): integer
-    local bytes = HEADER_AT + HEADER_WORDS * WORD + instructions * OFFSET_BYTES
-
-    return bytes + -bytes % ALIGNMENT
-end
-
---- The pages of a function of `instructions` instructions, each `instructionBytes`
---- long, as the runtime reads them (nupp.runtime.core.tiercode): `mapped` bytes, which
---- start with this and hold `body` after it. It goes on in older code where this
---- has no entry, and replaces what tier 2 made before unless it is for one `loop`.
-export function published(
-    entries: Entries,
-    body: string,
-    instructions: integer,
-    instructionBytes: integer,
-    mapped: integer,
-    loop: boolean
-): string
-    local start = startOf(instructions)
-    local offsets: {string} = {}
-    for index = 1, instructions do
-        local at = entries.offsets[(index - 1) * instructionBytes]
-        offsets[index] = patch.bytes(at ~= nil and start - HEADER_AT + at or 0, OFFSET_BYTES)
-    end
-    -- The runtime fills in the second word, and puts the code below in the third.
-    local header = patch.bytes(
-        mapped,
-        WORD
-    ) .. patch.bytes(
-        0,
-        WORD
-    ) .. patch.bytes(loop and 1 or 3, WORD) .. patch.bytes(instructions, WORD) .. table.concat(offsets)
-
-    return header .. ("\0"):rep(start - #header) .. entries.bytes .. body
 end

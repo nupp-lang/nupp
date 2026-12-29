@@ -727,7 +727,7 @@ local RESOURCES = {
     {source = "src/nupp/runtime/poolcalls.nupp", output = "nupp/compiler/nupp/runtime/poolcalls.nupp"},
     {source = "src/nupp/runtime/processcalls.nupp", output = "nupp/compiler/nupp/runtime/processcalls.nupp"},
     {source = "src/nupp/runtime/scalarcalls.nupp", output = "nupp/compiler/nupp/runtime/scalarcalls.nupp"},
-    {source = "src/nupp/runtime/stitchcalls.nupp", output = "nupp/compiler/nupp/runtime/stitchcalls.nupp"},
+    {source = "src/nupp/runtime/codecalls.nupp", output = "nupp/compiler/nupp/runtime/codecalls.nupp"},
     {source = "src/nupp/runtime/reportcalls.nupp", output = "nupp/compiler/nupp/runtime/reportcalls.nupp"},
     {source = "src/nupp/runtime/storagecalls.nupp", output = "nupp/compiler/nupp/runtime/storagecalls.nupp"},
     {source = "src/nupp/runtime/taskcalls.nupp", output = "nupp/compiler/nupp/runtime/taskcalls.nupp"},
@@ -954,7 +954,7 @@ return {
                 outDir = "build/docs",
                 title = "Nupp API",
                 name = "Nupp",
-                description = "A statically typed language with refinement types, JIT and AOT compilation, SIMD and GPU compute.",
+                description = "A statically typed language with refinement types, native compilation, SIMD and GPU compute.",
                 github = "https://github.com/nupp-lang/nupp",
                 logo = "images/nupp.svg",
                 favicon = "images/nupp-icon-32.png",
@@ -1008,10 +1008,6 @@ return {
         proofs = {
             description = "Run all CBMC proofs or the named proofs",
             argv = {"sh", "bin/nupp", "run", "native/proofs/proofs.nupp"},
-        },
-        stencils = {
-            description = "Compile the typed handlers into the stencil tables with the pinned clang",
-            argv = {"sh", "bin/nupp", "run", "src/nupp/core/stencils/main.nupp"},
         },
         [
             "syntax-tree"

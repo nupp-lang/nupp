@@ -6,8 +6,6 @@
 --
 --   cd tests/core/s0 && NUPP_COMPILER_ROOT=$PWD/../../.. ../../../bin/nupp run run.nupp [CASE...]
 --
--- The tier-up suite runs this on arm64 (tests/compiler/pe/petieruptest.lua).
---
 -- `nupp run` resolves nupp.compiler.backend to the compiler running it, so the
 -- backend's sources are staged under build/s0cases as `nupp.s0lab` first.
 -- NUPP_S0_DISASSEMBLE=1 prints each case's code (clang and llvm-objdump).

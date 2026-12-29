@@ -20,8 +20,6 @@ export const TYPED: uint64 = 16384ULL
 export const INTEGER_REGISTERS: uint64 = 16ULL
 export const FLOAT_REGISTERS: uint64 = 24ULL
 export const VECTOR_REGISTERS: uint64 = 32ULL
--- A typed opcode with a profile site (nupp.runtime.core.profiles).
-export const PROFILED: uint64 = 32768ULL
 -- The kind of typed pool entry a typed opcode's signed word names, by its
 -- code from this bit; 0 for none.
 export const POOL_SHIFT: uint64 = 40ULL
@@ -257,9 +255,9 @@ export function shape(op: uint64): uint64
     elseif op == TYPED_CALLIMPORT then
         return 0x7102ULL
     elseif op == TYPED_CALLF then
-        return 0xF002ULL
+        return 0x7002ULL
     elseif op == TYPED_CALLI then
-        return 0xF002ULL
+        return 0x7002ULL
     elseif op == TYPED_CALLC then
         return 0x60000007002ULL
     elseif op == TYPED_PANIC then
@@ -1094,7 +1092,7 @@ export function borrows(id: uint64): boolean
 end
 
 -- Whether opcode `op` stores a raw word into an object that may be collected, whose
--- value slot is its first byte (nupp.core.stencils.variants).
+-- value slot is its first byte.
 export function storesRaw(op: uint64): boolean
     return op == 72ULL or op == 73ULL
 end

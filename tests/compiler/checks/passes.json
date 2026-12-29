@@ -1,5 +1,5 @@
 {
-  "about": "Tier 2's passes and the owned backends on random graphs: a graph's answer and memory survive each pass alone, every pass in order, and lowering to machine IR, to registers and to this machine's code",
+  "about": "The release backend's passes and the owned backends on random graphs: a graph's answer and memory survive each pass alone, every pass in order, and lowering to machine IR, to registers and to this machine's code",
   "command": ["sh", "bin/nupp", "run", "tests/compiler/checks/passes.nupp"],
   "floor": 300,
   "limit": 90,
