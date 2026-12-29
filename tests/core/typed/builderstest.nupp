@@ -8,6 +8,8 @@ local test = require("assert")
 -- The compiler's own modules are internal to the `nupp` namespace, so the
 -- suite reaches them by name when it runs.
 local loader: any = require
+local addresses: any = loader("nupp.core.optimize.addresses")
+local arithmetic: any = loader("nupp.core.optimize.arithmetic")
 local boundscheck: any = loader("nupp.core.optimize.boundscheck")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 local construct: any = loader("nupp.core.optimize.construct")
@@ -22,6 +24,7 @@ local opcodes: any = loader("nupp.core.bytecode.opcodes")
 local passes: any = loader("nupp.core.optimize.passes")
 local safepoints: any = loader("nupp.core.optimize.safepoints")
 local staged: any = loader("nupp.core.optimize.builder")
+local words: any = loader("nupp.core.optimize.words")
 
 local M = {}
 
@@ -594,6 +597,58 @@ function M.aPassInsertsRemovesAndMovesInPlace(): nil
     test.eq(operationsOf(g, first), "NativeConstant INot")
     test.eq(operationsOf(g, second), "INot NativeConstant")
     test.eq(problemWith(g), "")
+end
+
+-- What `(value inner first) outer second` adds to `value` once it is one sum, and what
+-- the passes that reason about indexes take it to be apart from `value`, or nil for a
+-- difference, which they don't look through.
+local function added(inner: string, first: integer, outer: string, second: integer): (integer, integer?)
+    local g = flat.new({"int64"}, "int64")
+    local block = flat.block(g)
+    local one = flat.append(g, block, "NativeConstant", "int64", 0, first)
+    local sum = flat.append(g, block, inner, "int64", 0, 1, g.results[one])
+    local two = flat.append(g, block, "NativeConstant", "int64", 0, second)
+    local total = flat.append(g, block, outer, "int64", 0, g.results[sum], g.results[two])
+    flat.terminate(g, block, "return", {g.results[total]}, {}, 0)
+    local from, apart = words.shifted(g, g.results[total])
+    test.eq(arithmetic.run(g), true)
+    test.eq(problemWith(g), "")
+    test.eq(g.operations[total], "IAdd")
+    test.eq(flat.argument(g, total, 1), 1)
+
+    return words.known(g, flat.argument(g, total, 2)), from == 1 and apart or nil
+end
+
+function M.constantsOfOneSumWrap(): nil
+    local sum, apart = added("IAdd", math.maxinteger, "IAdd", 1)
+    test.eq(sum, math.mininteger)
+    test.eq(apart, math.mininteger)
+    test.eq((added("IAdd", 5, "ISub", math.mininteger)), math.mininteger + 5)
+    test.eq((added("ISub", math.mininteger, "ISub", math.mininteger)), 0)
+end
+
+-- Words at `(index + more) * 8` past one base. 2^60 words are 2^63 bytes, and as far
+-- the other way is the same place.
+function M.anAddressWrapsAsTheMachinesDoes(): nil
+    const FAR = 1 << 60
+    local g = flat.new({"voidptr", "int64"}, "int64")
+    local block = flat.block(g)
+
+    local function access(name: string, more: integer): any
+        local by = flat.append(g, block, "NativeConstant", "int64", 0, more)
+        local index = flat.append(g, block, name, "int64", 0, 2, g.results[by])
+        local size = flat.append(g, block, "NativeConstant", "int64", 0, 8)
+        local offset = flat.append(g, block, "NativeIMul", "int64", 0, g.results[index], g.results[size])
+
+        return addresses.of(g, flat.append(g, block, "NativeLoad", "int64", 0, 1, g.results[offset], 8))
+    end
+
+    local far, back = access("IAdd", FAR), access("ISub", FAR)
+    test.eq(far.distance, math.mininteger)
+    test.eq(addresses.meet(far, back), true)
+    test.eq(addresses.meet(far, access("IAdd", 0)), false)
+    test.eq(addresses.follows(far, access("IAdd", FAR + 1)), true)
+    test.eq(addresses.follows(access("IAdd", FAR - 1), back), true)
 end
 
 function M.parametersGrowAndDropWithTheirArguments(): nil

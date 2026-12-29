@@ -23,6 +23,7 @@ const numbering = require("nupp.core.optimize.numbering")
 const ranges = require("nupp.core.optimize.ranges")
 const scope = require("nupp.core.optimize.scope")
 const signatures = require("nupp.compiler.vm.graphsignatures")
+const literal = require("nupp.compiler.backend.literal")
 const words = require("nupp.core.optimize.words")
 const {type Access} = require("nupp.core.optimize.addresses")
 const {type Graph} = require("nupp.compiler.vm.graphflat")
@@ -196,7 +197,7 @@ local function provable(g: Graph, low: integer, high: integer): boolean
     local from, more = words.shifted(g, first)
     local to, further = words.shifted(g, second)
 
-    return from == to and further == more + 1 and flat.argument(g, low, 1) == flat.argument(g, high, 1)
+    return from == to and further == literal.add(more, 1) and flat.argument(g, low, 1) == flat.argument(g, high, 1)
 end
 
 -- Whether `low` and `high`, instructions of the block, read or write the two

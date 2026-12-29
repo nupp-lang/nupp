@@ -10,6 +10,7 @@ are found as Warren's Hacker's Delight finds them.
 ]]
 
 const ir = require("nupp.compiler.backend.ir")
+const literal = require("nupp.compiler.backend.literal")
 
 const WORD_BITS = 64
 const HALF: uint64 = 0x8000000000000000ULL
@@ -28,6 +29,15 @@ local type Multiplier = {
     shift: integer,
     wide: boolean
 }
+
+-- `value` without its sign, as a machine word: the smallest integer stays as it is.
+local function sizeOf(value: integer): integer
+    return value < 0 and literal.subtract(0, value) or value
+end
+
+local function powerOfTwo(size: integer): boolean
+    return size & literal.subtract(size, 1) == 0
+end
 
 -- The multiplier for an unsigned division by `divisor`, no power of two.
 local function unsignedMultiplier(divisor: integer): Multiplier
@@ -60,7 +70,7 @@ end
 
 -- The multiplier for a signed division by `divisor`, whose size is no power of two.
 local function signedMultiplier(divisor: integer): Multiplier
-    local d = (divisor < 0 and -divisor or divisor) as uint64
+    local d = sizeOf(divisor) as uint64
     local top = divisor < 0 and HALF + 1ULL or HALF
     local limit = top - 1ULL - top % d
     local q1, q2 = HALF // limit, HALF // d
@@ -81,7 +91,7 @@ local function signedMultiplier(divisor: integer): Multiplier
     until not again
     local factor = (q2 + 1ULL) as integer
 
-    return {factor = divisor < 0 and -factor or factor, shift = power - WORD_BITS, wide = false}
+    return {factor = divisor < 0 and literal.subtract(0, factor) or factor, shift = power - WORD_BITS, wide = false}
 end
 
 -- How far 1 is shifted to be `size`, a power of two that may be the top bit.
@@ -95,9 +105,9 @@ local function log2(size: integer): integer
 end
 
 local function unsigned(sink: Sink, value: integer, divisor: integer, remainder: boolean): integer
-    if divisor & divisor - 1 == 0 then
+    if powerOfTwo(divisor) then
         if remainder then
-            return sink.emit(ir.OP_BAND, value, sink.constant(divisor - 1), true)
+            return sink.emit(ir.OP_BAND, value, sink.constant(literal.subtract(divisor, 1)), true)
         end
 
         return sink.emit(ir.OP_USHR, value, sink.constant(log2(divisor)), true)
@@ -122,14 +132,14 @@ local function unsigned(sink: Sink, value: integer, divisor: integer, remainder:
 end
 
 local function signed(sink: Sink, value: integer, divisor: integer, remainder: boolean): integer
-    local size = divisor < 0 and -divisor or divisor
-    if size & size - 1 == 0 then
+    local size = sizeOf(divisor)
+    if powerOfTwo(size) then
         local shift = log2(size)
         local sign = sink.emit(ir.OP_SSHR, value, sink.constant(WORD_BITS - 1), false)
         local missed = sink.emit(ir.OP_USHR, sign, sink.constant(WORD_BITS - shift), false)
         local raised = sink.emit(ir.OP_IADD, value, missed, false)
         if remainder then
-            local whole = sink.emit(ir.OP_BAND, raised, sink.constant(-size), false)
+            local whole = sink.emit(ir.OP_BAND, raised, sink.constant(literal.subtract(0, size)), false)
 
             return sink.emit(ir.OP_ISUB, value, whole, true)
         end

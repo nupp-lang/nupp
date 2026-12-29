@@ -2,6 +2,7 @@
 --- sums the passes that reason about indexes and addresses look through.
 const flat = require("nupp.compiler.vm.graphflat")
 
+const literal = require("nupp.compiler.backend.literal")
 const {type Graph} = require("nupp.compiler.vm.graphflat")
 
 --- The instruction that gives value `id`, where it is operation `name`, or 0.
@@ -67,8 +68,8 @@ export function bitsOf(g: Graph, id: integer): integer
     return id
 end
 
---- The value `id` is a constant more than, and that constant, 0 where there is
---- none.
+--- The value `id` is a constant more than, and that constant as a machine word, 0
+--- where there is none.
 export function shifted(g: Graph, id: integer): (integer, integer)
     local more: integer = 0
     id = bare(g, id)
@@ -82,7 +83,7 @@ export function shifted(g: Graph, id: integer): (integer, integer)
         if constant == nil then
             return id, more
         end
-        id, more = bare(g, left), more + (constant as integer)
+        id, more = bare(g, left), literal.add(more, constant as integer)
         sum = made(g, id, "IAdd")
     end
 

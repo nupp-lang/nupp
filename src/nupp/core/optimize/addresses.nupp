@@ -8,6 +8,7 @@ Distances are taken as addresses are added, wrapping at 64 bits.
 ]]
 
 const flat = require("nupp.compiler.vm.graphflat")
+const literal = require("nupp.compiler.backend.literal")
 const words = require("nupp.core.optimize.words")
 const {type Graph} = require("nupp.compiler.vm.graphflat")
 
@@ -41,7 +42,7 @@ local add: function(Graph, Terms, integer, integer, integer): nil
 -- times `sign` too.
 local function addBoth(g: Graph, terms: Terms, sum: integer, times: integer, sign: integer, depth: integer): nil
     add(g, terms, flat.argument(g, sum, 1) as integer, times, depth - 1)
-    add(g, terms, flat.argument(g, sum, 2) as integer, times * sign, depth - 1)
+    add(g, terms, flat.argument(g, sum, 2) as integer, literal.multiply(times, sign), depth - 1)
 end
 
 -- Adds the product instruction `product` gives to `terms`, where one of its
@@ -55,7 +56,7 @@ local function addProduct(g: Graph, terms: Terms, product: integer, times: integ
     if by == nil then
         return false
     end
-    add(g, terms, left, times * (by as integer), depth - 1)
+    add(g, terms, left, literal.multiply(times, by as integer), depth - 1)
 
     return true
 end
@@ -64,7 +65,7 @@ add = function(g: Graph, terms: Terms, id: integer, times: integer, depth: integ
     id = words.bare(g, id)
     local constant = words.known(g, id)
     if constant ~= nil then
-        terms.distance += times * (constant as integer)
+        terms.distance = literal.add(terms.distance, literal.multiply(times, constant as integer))
         return
     end
     local definition = depth > 0 and g.definitions[id] or 0
@@ -94,7 +95,7 @@ add = function(g: Graph, terms: Terms, id: integer, times: integer, depth: integ
             terms.multipliers[id] = 0
             terms.values[#terms.values + 1] = id
         end
-        terms.multipliers[id] = (terms.multipliers[id] as integer) + times
+        terms.multipliers[id] = literal.add(terms.multipliers[id] as integer, times)
     end
 end
 
@@ -136,12 +137,12 @@ end
 
 --- Whether `a` and `b` may have a byte in common.
 export function meet(a: Access, b: Access): boolean
-    local apart = b.distance - a.distance
+    local apart = literal.subtract(b.distance, a.distance)
 
     return a.sum ~= b.sum or apart < a.bytes and apart > -b.bytes
 end
 
 --- Whether `b` starts where `a` ends.
 export function follows(a: Access, b: Access): boolean
-    return a.sum == b.sum and b.distance == a.distance + a.bytes
+    return a.sum == b.sum and b.distance == literal.add(a.distance, a.bytes)
 end

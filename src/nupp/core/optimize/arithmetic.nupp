@@ -13,6 +13,7 @@ A constant added to a sum with another is one sum.
 ]]
 
 const flat = require("nupp.compiler.vm.graphflat")
+const literal = require("nupp.compiler.backend.literal")
 const words = require("nupp.core.optimize.words")
 const {type Graph} = require("nupp.compiler.vm.graphflat")
 
@@ -140,7 +141,8 @@ local function divide(g: Graph, id: integer): boolean
     return true
 end
 
--- What instruction `id` adds to its first operand, or nil when that is no constant.
+-- What instruction `id` adds to its first operand as a machine word, or nil when that
+-- is no constant.
 local function addedBy(g: Graph, id: integer): integer?
     if g.operations[id] ~= "IAdd" and g.operations[id] ~= "ISub" then
         return nil
@@ -150,7 +152,7 @@ local function addedBy(g: Graph, id: integer): integer?
         return nil
     end
 
-    return g.operations[id] == "IAdd" and known or -(known as integer)
+    return g.operations[id] == "IAdd" and known or literal.subtract(0, known as integer)
 end
 
 -- Makes one sum of `id` where it adds a constant to a sum with another. Answers whether
@@ -163,7 +165,7 @@ local function addOnce(g: Graph, id: integer): boolean
         return false
     end
     local kind = g.kinds[g.results[id]]
-    local total = (more as integer) + (first as integer)
+    local total = literal.add(more as integer, first as integer)
     local constant = flat.insert(g, id, "NativeConstant", kind, g.positions[id], total)
     become(g, id, "IAdd", operand(g, inner, 1), g.results[constant])
 

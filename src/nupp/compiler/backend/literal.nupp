@@ -9,6 +9,11 @@ export function subtract(a: integer, b: integer): integer
     return ((a as uint64) - (b as uint64)) as integer
 end
 
+--- `a * b` as a machine word, which wraps as `add` does.
+export function multiply(a: integer, b: integer): integer
+    return ((a as uint64) * (b as uint64)) as integer
+end
+
 --- Whether the bits set in `value` are a run from the lowest one up, as in a
 --- mask of low bits. No bits set is such a run too.
 export function lowBits(value: integer): boolean
