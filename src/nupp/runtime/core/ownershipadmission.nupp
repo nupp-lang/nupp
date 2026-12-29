@@ -35,6 +35,8 @@ const BYTE_C: uint64 = 3ULL
 const BYTE_D: uint64 = 4ULL
 const BYTE_E: uint64 = 5ULL
 const STAGED_SLOTS: uint64 = 4ULL
+-- The capture that is the closure its frame runs, which nothing replaces.
+const OWN_CLOSURE: uint64 = 65535ULL
 
 --- The version of the claims this checks.
 export const VERSION: uint64 = 1ULL
@@ -431,10 +433,15 @@ local function addNamed(f: voidptr, d: voidptr, at: uint64, packed: uint64): nil
         local slot = byteAt(d, at, (left >> words.SLOT_SHIFT) & words.BYTE_MASK)
         local field = (left >> words.FROM_SHIFT) & words.BYTE_MASK
         local from = FROM_CLOSURE >> FROM_SHIFT
+        local kind = left & words.KIND_MASK
         if field ~= 0ULL then
             from = byteAt(d, at, field)
+        elseif kind == words.LOAN
+            and native.word(native.load32(d, native.index(at + BYTE_D))) & LOW_MASK == OWN_CLOSURE
+        then
+            kind = words.PART
         end
-        add(f, left & words.KIND_MASK, slot, from)
+        add(f, kind, slot, from)
         left = left >> words.EFFECT_BITS
     end
 end
@@ -516,7 +523,7 @@ local function given(f: voidptr, effect: uint64): uint64
         return OWNED
     end
     if effect & FROM_CLOSURE ~= 0ULL then
-        return LOANED | OUTSIDE
+        return (kind == words.LOAN and LOANED or BORROWED) | OUTSIDE
     end
     local from = (effect >> FROM_SHIFT) & BYTE_MASK
     local state, root = stateOf(f, from), rootOf(f, from)

@@ -305,12 +305,20 @@ local function dropsAt(claims: Claims, pc: integer): {integer}
     return slots
 end
 
+-- The capture that is the closure its frame runs. Nothing replaces that one while the
+-- frame lives, so reading it is a borrow, where another capture is on loan.
+const OWN_CLOSURE = 65535
+
 -- The effects a row gives, on the slots the instruction at `at` names.
 local function named(code: string, at: integer, row: {rules.Effect}): {Effect}
     local listed: {Effect} = {}
     for index, each in ipairs(row) do
         local from = each.from == 0 and 0 or code:byte(at + each.from) + 1
-        listed[index] = effect(each.kind, code:byte(at + each.slot) + 1, from)
+        local kind = each.kind
+        if kind == "loan" and from == 0 and read(code, at + 4, 4) == OWN_CLOSURE then
+            kind = "part"
+        end
+        listed[index] = effect(kind, code:byte(at + each.slot) + 1, from)
     end
 
     return listed

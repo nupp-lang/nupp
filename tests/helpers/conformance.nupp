@@ -386,6 +386,55 @@ local function repeats(chunk: string, at: integer, count: integer): integer
     return found
 end
 
+-- How many bytes a claimable carrier keeps for its function's claims.
+const CLAIM_BYTES = 2048
+
+-- `carrier`, whose `body` comes with claims of `CLAIM_BYTES` zeros, which no function
+-- may have, for `loads` to write over.
+local function claimable(main: string, carrying: Carrying): string
+    local program = assert(CARRIERS[carrying]) .. main
+    local key = "claims\0" .. program
+    if carriers[key] ~= nil then
+        return assert(carriers[key])
+    end
+    local executable = carried("nupp.compiler.vm.coregraphexecutable")
+    local path = display()
+    local module = "nupp.conformance." .. (path:gsub("%.nupp$", ""))
+    executable.useTyped(true)
+    local ok, chunk = pcall(function(): any
+        local catalog, refused = carried(
+            "nupp.compiler.vm.corechunk"
+        ).describeModule(program, path, "@" .. path, module, nil, nil, nil, true, 1)
+        if catalog == nil then
+            error("the carrier does not compile: " .. tostring(refused), 0)
+        end
+        catalog.runtimeTarget = carried("nupp.compiler.vm.coretarget").capture()
+        catalog.replaceable = false
+        local graphs = carried(
+            "nupp.compiler.vm.programgraph"
+        ).compile(catalog, carried("nupp.compiler.pe.route").profile({replaceable = false}))
+        local code = executable.fromChecked(graphs, 8, true)
+        local body: any, most: integer = nil, 0
+        for _, fn in ipairs(code.functions as {any}) do
+            local same = repeats(fn.code as string, 0, fn.instructionCount as integer)
+            if same > most then
+                body, most = fn, same
+            end
+        end
+        body.typed.claims = ("\0"):rep(CLAIM_BYTES)
+        local linked = executable.fromLinked(code.semantic, code.functions, code.diagnostics, code.callOrigins)
+
+        return carried("nupp.compiler.vm.coreartifact").chunk(linked)
+    end)
+    executable.useTyped(nil)
+    if not ok then
+        error(chunk, 0)
+    end
+    carriers[key] = chunk as string
+
+    return chunk as string
+end
+
 --- The function `runCode` writes its code over: where its instructions start
 --- in the chunk, how many instructions, value slots, constants and typed
 --- pool entries it has, and where its record starts.
@@ -395,12 +444,15 @@ export type Body = {
     values: integer,
     constants: integer,
     pool: integer,
-    record: integer
+    record: integer,
+
+    --- Its place among the chunk's functions.
+    id: integer
 }
 
--- How many entries function `id`'s typed pool has in `chunk`: none in one
--- whose descriptor, which the records follow, ends before the typed block's word.
-local function poolCount(chunk: string, id: integer): integer
+-- Where function `id`'s typed row is in `chunk`: 0 in one whose descriptor, which the
+-- records follow, ends before the typed block's word.
+local function typedRow(chunk: string, id: integer): integer
     if wordAt(chunk, CHUNK_HEADER + DESCRIPTOR.records * WORD) <= DESCRIPTOR.typed * WORD then
         return 0
     end
@@ -408,7 +460,14 @@ local function poolCount(chunk: string, id: integer): integer
     local signatures, kinds = wordAt(chunk, block + WORD), wordAt(chunk, block + 2 * WORD)
     local rows = TYPED.header + signatures * TYPED.signature + kinds * TYPED.kind
 
-    return wordAt(chunk, block + (rows + id * TYPED.row + TYPED.count) * WORD)
+    return block + (rows + id * TYPED.row) * WORD
+end
+
+-- How many entries function `id`'s typed pool has in `chunk`.
+local function poolCount(chunk: string, id: integer): integer
+    local row = typedRow(chunk, id)
+
+    return row == 0 and 0 or wordAt(chunk, row + TYPED.count * WORD)
 end
 
 local function bodyOf(chunk: string): Body
@@ -439,7 +498,8 @@ local function bodyOf(chunk: string): Body
         values = wordAt(chunk, record + RECORD.values * WORD),
         constants = wordAt(chunk, record + RECORD.constants * WORD),
         pool = poolCount(chunk, found),
-        record = record
+        record = record,
+        id = found
     }
 end
 
@@ -516,6 +576,50 @@ export function runCode(code: {{any}}, main: string?, carrying: Carrying?, lands
     end
 
     return loaded
+end
+
+-- `chunk` with `bytes` at byte `at`, from zero.
+local function written(chunk: string, at: integer, bytes: string): string
+    return chunk:sub(1, at) .. bytes .. chunk:sub(at + #bytes + 1)
+end
+
+--- Whether `load` admits `code`, instructions already encoded, as the body of the
+--- typed function `runCode` writes over, whose claims are `claims`
+--- (nupp.core.bytecode.ownershipplan), or which has none. The rest of the function
+--- repeats its last instruction. Nothing is run.
+---
+--- @raises string when the code does not fit the carrier
+export function loads(code: string, claims: string?, lands: boolean?): boolean
+    if recorded ~= nil then
+        error("recorded without running", 0)
+    end
+    local chunk = claims ~= nil and claimable(CALL_BODY, "objects") or carrier(CALL_BODY, "objects")
+    local shape = bodyOf(chunk)
+    local size = shape.instructions * INSTRUCTION
+    if #code > size then
+        error(("%d bytes of code do not fit the carrier's %d"):format(#code, size), 0)
+    end
+    local filled = code .. code:sub(-INSTRUCTION):rep((size - #code) // INSTRUCTION)
+    chunk = written(chunk, shape.start, filled)
+    if lands then
+        chunk = written(chunk, shape.record + RECORD.lands * WORD, "\1")
+    end
+    if claims ~= nil then
+        assert(#claims <= CLAIM_BYTES, "the claims do not fit the carrier's")
+        local row = typedRow(chunk, shape.id)
+        local last = CHUNK_HEADER + wordAt(chunk, row) + (shape.pool - 1) * 2 * WORD
+        local at = CHUNK_HEADER + wordAt(chunk, last + WORD)
+        assert(wordAt(chunk, at) == CLAIM_BYTES, "the carrier's claims are where its pool ends")
+        chunk = written(chunk, at, string.char(#claims & 255, #claims >> 8) .. ("\0"):rep(WORD - 2) .. claims)
+    end
+    local loaded, failure = load(chunk, "@" .. display(), "b")
+    if loaded ~= nil then
+        return true
+    elseif tostring(failure):find("bad binary format", 1, true) == nil then
+        error(failure, 0)
+    end
+
+    return false
 end
 
 --- Raises unless `accepted` compiles and `refused`, the same program with the

@@ -217,6 +217,18 @@ function M.callsKeepTheirSignature(): nil
     )
 end
 
+-- Another capture can be replaced while the function runs, the closure itself can't.
+function M.theRunningClosureIsBorrowed(): nil
+    local function body(capture: integer): {string}
+        return {code("GETUPVAL.V", 1, 0, 0, capture), code("CALL", 3, 0, 1), code("NOT.V", 2, 1), code("PANIC", 2)}
+    end
+
+    local said = claims({runs = {{pc = 3, slots = {4}}}})
+    passes("read after a call", body(65535), said)
+    fails("another one", "may be freed", body(0), said)
+    fails("returned as a claim", "doesn't have", {code("GETUPVAL.V", 1, 0, 0, 65535), code("PANIC", 1)}, claims({}))
+end
+
 function M.parametersAreAsTheEntrySays(): nil
     local body = {
         code("JMP", 0, 0, 0, 1),

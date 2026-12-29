@@ -8,7 +8,8 @@ The pool is a count word, then three words for each entry: its kind's code and
 its value's low and high halves.
 ]]
 
---- The kinds an entry may have, by their code.
+--- The kinds an entry may have, by their code. An artifact's own pools also have 7, a
+--- function's claims (nupp.compiler.vm.typedsections).
 export const KINDS: {string} = {"i64", "f64", "string", "type", "function", "csig"}
 
 --- One entry: its kind and its 64 bits.

@@ -149,7 +149,6 @@ const REGIONS: uint64 = 255ULL
 const STATES_LIMIT: uint64 = 67108864ULL
 const WALKS: uint64 = 256ULL
 -- An artifact's words on each function's claims.
-const PLAN_WORDS: uint64 = 2ULL
 
 -- One function's check, at the start of its scratch memory.
 local struct Work
@@ -181,10 +180,8 @@ local struct Work
     lands: uint64
     -- A word per function of the artifact on the closures made of it.
     captures: uint64
-    -- The function's claims being followed, or 0, and two words per function of the
-    -- artifact on where its claims are and their bytes.
+    -- What follows the function's claims, or 0.
     claims: uint64
-    plans: uint64
 end
 
 local function byteAt(d: voidptr, at: uint64, field: uint64): uint64
@@ -1103,11 +1100,11 @@ local function followsFailing(w: voidptr, d: voidptr, at: uint64, op: uint64, ru
     return op ~= opcodes.TYPED_CALLT or forgetResults(w, d, at)
 end
 
--- Where the claims of function `owner` of the artifact are, or 0 when it has none.
-local function planOf(w: voidptr, owner: uint64): uint64
-    local plans = native.pointer(native.load64(w, native.fieldOffset<Work>("plans")))
+-- Where the claims of function `owner` of artifact `d` are, or 0 when it has none.
+local function planOf(d: voidptr, owner: uint64): uint64
+    local claims = catalog.descriptorClaims(d, owner)
 
-    return native.load64(plans, native.index(owner * PLAN_WORDS * WORD))
+    return claims == 0ULL and 0ULL or claims + WORD
 end
 
 -- Whether the instruction at `at`, number `pc`, does with the claims being followed
@@ -1133,7 +1130,7 @@ local function branches(w: voidptr, d: voidptr, at: uint64, pc: uint64, op: uint
     end
     local callee: uint64 = 0ULL
     if op == opcodes.TYPED_CALLT then
-        callee = planOf(w, calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first"))))
+        callee = planOf(d, calleeOf(d, at, native.load64(w, native.fieldOffset<Work>("first"))))
     end
     local lands = native.load64(w, native.fieldOffset<Work>("lands")) ~= 0ULL
     if not ownershipadmission.follow(f, d, at, pc, op, callee, lands) then
@@ -1328,9 +1325,8 @@ local function mark(d: voidptr, code: uint64, size: uint64, entry: uint64, targe
 end
 
 -- Whether function `owner` of artifact `d`, whose functions join the catalog from
--- `first`, keeps the rules. `captures` has a word per function, and `plans` is where
--- there are two on the claims of each, or 0 for an artifact without claims.
-local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidptr, plans: uint64): boolean
+-- `first`, keeps the rules. `captures` has a word per function.
+local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidptr): boolean
     local fn = catalog.functionRecord(d, owner)
     local code = native.load64(fn, native.fieldOffset<catalog.Function>("code"))
     local size = native.load64(fn, native.fieldOffset<catalog.Function>("instructionCount"))
@@ -1340,20 +1336,18 @@ local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidpt
         signature = signatureOf(d, owner)
     end
     local framed = native.load64(captures, native.index(owner * WORD)) & FRAMED_CLOSURE ~= 0ULL
-    local plan: uint64 = 0ULL
-    if plans ~= 0ULL then
-        local row = native.pointer(plans + owner * PLAN_WORDS * WORD)
-        plan = native.load64(row, 0)
-        if not ownershipadmission.fits(
+    local plan = planOf(d, owner)
+    if plan ~= 0ULL
+        and not ownershipadmission.fits(
             plan,
-            native.load64(row, native.index(WORD)),
+            native.load64(native.pointer(plan - WORD), 0),
             size,
             slots,
             signature & BYTE_MASK,
             valueResults(signature)
-        ) then
-            return false
-        end
+        )
+    then
+        return false
     end
     if plan == 0ULL and objectCount(signature) == 0ULL and not framed and not handles(d, code, size, first) then
         return true
@@ -1404,7 +1398,6 @@ local function admits(d: voidptr, owner: uint64, first: uint64, captures: voidpt
             native.store64(w, native.fieldOffset<Work>("states"), native.address(states as voidptr))
             native.store64(w, native.fieldOffset<Work>("layouts"), targets + size * WORD)
             native.store64(w, native.fieldOffset<Work>("current"), targets + (size + LAYOUTS) * WORD + following)
-            native.store64(w, native.fieldOffset<Work>("plans"), plans)
             if plan ~= 0ULL then
                 local claims = targets + (size + LAYOUTS) * WORD
                 ownershipadmission.open(native.pointer(claims), plan)
@@ -1422,13 +1415,14 @@ end
 -- Whether every function of the admitted chunk artifact `d`, whose functions join
 -- the catalog from `first`, uses typed objects only as
 -- nupp.core.bytecode.objectrules allows. `captures` has a word per function, as
--- chunkadmission left it. `plans` is where there are two words for each function, the
--- address of its claims and their bytes, or 0 for an artifact that has none.
-export function admitsObjects(d: voidptr, first: uint64, captures: voidptr, plans: uint64): boolean
+-- chunkadmission left it. A function that comes with claims is held to them, and makes
+-- typed calls only of others that do. One without is checked as before, since the
+-- collector still frees what it holds.
+export function admitsObjects(d: voidptr, first: uint64, captures: voidptr): boolean
     local owners = native.load64(d, native.fieldOffset<catalog.Descriptor>("ownerCount"))
     local owner: uint64 = 0ULL
     while owner < owners do
-        if not admits(d, owner, first, captures, plans) then
+        if not admits(d, owner, first, captures) then
             return false
         end
         owner = owner + 1ULL
