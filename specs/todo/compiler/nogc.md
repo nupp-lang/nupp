@@ -217,7 +217,7 @@ version of the task format (`datasnapshot.nupp`). A restore refuses a mark whose
 depth is past the stack it names, or whose frame would share its own stack with
 its result.
 
-#### In tier 2
+#### In native code
 
 - **An inlined callee still switches stacks.** Its temporaries go on the stack
   its result isn't on, and are popped where the callee would have returned. On
@@ -278,8 +278,7 @@ the initialized result only on success.
   release each failed result before the next attempt.
 
 Forwarding avoids an independent allocation on each helper return.
-Tier 2's [result destinations](optimizing-tier.md#tasks) use the same
-storage.
+[Native code](native-code.md#design) uses the same storage.
 
 ### Allocation in a loop
 
@@ -333,7 +332,7 @@ A constructor another module declares has no summary there yet.
 Use the existing effect paths, typed result operands and frame layout
 tables. Extend them to name the owner, drop point and exception behavior.
 A live borrowed slot requires a live backing owner through its last use.
-One typed plan drives the interpreter, stencil tier, optimizer and AOT.
+One typed plan drives the interpreter and native code.
 Reject an invalid plan before running a loaded unit. For cross-owner
 cycles follow the
 [cycle contract](../../design/planning/rewrite-core/placement-and-collector.md#cycles).

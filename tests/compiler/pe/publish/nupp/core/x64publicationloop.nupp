@@ -1,9 +1,0 @@
-local function checkedLoop(value: boolean): boolean
-    repeat
-        value = not value
-    until value
-
-    return value
-end
-
-return checkedLoop(os.getenv("NUPP_X64_LOOP") == "1")

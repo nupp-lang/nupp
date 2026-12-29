@@ -172,8 +172,7 @@ local function releaseCode(source: any, keeping: Keeping?): string?
     local piece, report, found = release.build(releaseFunctions(source), {
         machine = system.architecture,
         runtime = source.code or 0,
-        kept = kept,
-        profile = release.profile()
+        kept = kept
     })
     if piece == nil then
         io.stderr:write("nupp: no release code: this compiler has none for the runtime it builds for\n")

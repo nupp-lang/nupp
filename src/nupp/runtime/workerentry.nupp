@@ -19,23 +19,9 @@ local lanes = require("nupp.runtime.workerlanes")
 local channels = require("nupp.runtime.provider.corechannels")
 local scheduler = require("nupp.runtime.scheduler")
 
--- With NUPP_CORE_JIT=1, has this instance's typed functions run on stitched code
--- where the program carries the stitcher, as the compiler does. It is not named
--- as something this module requires, or every program with workers would carry it.
-local function stitch(): nil
-    if os.getenv("NUPP_CORE_JIT") ~= "1" then
-        return
-    end
-    pcall(function(): nil
-        local name = "nupp.core.stitch.service"
-        _G.require(name).start()
-    end)
-end
-
 local request = lanes.requested()
 if request ~= nil and rawget(_G, "__nuppWorkerEntered") == nil then
     rawset(_G, "__nuppWorkerEntered", true)
-    stitch()
     local reply: string
     if lanes.isolated() then
         local ok, result = pcall(function(): string

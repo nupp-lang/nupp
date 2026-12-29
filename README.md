@@ -3,8 +3,8 @@
 # Nupp
 
 Nupp is a statically typed programming language with refinement types,
-[ownership](docs/learn/runtime/ownership/index.md) and a virtual machine
-that can compile hot functions as they run. Nupp also supports
+[ownership](docs/learn/runtime/ownership/index.md) and an interpreter
+that runs programs and plugins at once. Nupp also supports
 [ahead-of-time compilation](docs/learn/performance/ahead-of-time/index.md),
 [SIMD](docs/learn/performance/ahead-of-time/simd-programming.md) and
 [GPU compute](docs/learn/performance/ahead-of-time/gpu.md).
@@ -23,14 +23,13 @@ such as rewind, regions and windowing, is still being built.
 3. **Control over memory without lifetimes.** Garbage collection is the
    default. `@nogc` guarantees that a hot path never uses the collector, and
    regions free memory in bulk. You never write a lifetime.
-4. **One language at every speed.** The same source runs at once as a script,
-   speeds up through the JIT, or compiles ahead of time to match C, with SIMD
+4. **One language at every speed.** The same source runs at once as a script
+   or compiles ahead of time to match C, with SIMD
    and GPU code included.
 5. **Graphics, windowing and input built in.** Open a window, draw with the
    GPU and read the keyboard, pointer, touch and gamepads from the standard
    library, with one API on macOS, Windows, Linux and the browser.
-6. **Open while it runs.** Load plugins and reload code in a live program,
-   and the JIT adapts to the new code.
+6. **Open while it runs.** Load plugins and reload code in a live program.
 7. **Instant feedback.** After an edit, see the first error in 0.1 seconds
    and run the program in 0.5, even in a large project.
 

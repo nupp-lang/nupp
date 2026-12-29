@@ -179,28 +179,6 @@
           "guarantees": [
             "the x86-64 encoder matches its golden bytes and native graph execution, exits and safepoints match the shipped interpreter on Linux x64"
           ]
-        },
-        {
-          "name": "Run the x86-64 checked guest",
-          "guarantees": ["the x86-64 guest runtime admits, runs and retires a checked program"]
-        },
-        {
-          "name": "Run x86-64 interpreter recovery",
-          "guarantees": [
-            "a checked x86-64 function forced out at each instruction boundary resumes with the interpreted result"
-          ]
-        },
-        {
-          "name": "Run x86-64 code publication",
-          "guarantees": [
-            "a checked loop enters x86-64 code published by the bridge and resumes from the interpreter state recovered on a budget exit"
-          ]
-        },
-        {
-          "name": "Run x86-64 checked hot loops",
-          "guarantees": [
-            "a checked guest publishes hot x86-64 loops and matches its interpreted result"
-          ]
         }
       ]
     },
@@ -279,22 +257,6 @@
           ]
         },
         {
-          "name": "Run the compiler suite",
-          "platforms": ["linux"],
-          "groups": ["tier-up"],
-          "guarantees": [
-            "checked guests publish hot loops and recover interpreter state at their exit boundaries"
-          ]
-        },
-        {
-          "name": "Run the Windows x64 checked guest tier",
-          "platforms": ["windows"],
-          "guarantees": [
-            "Windows x64 guests publish hot loops and agree with the interpreter",
-            "Windows x64 guests resume with the interpreted result after each forced exit"
-          ]
-        },
-        {
           "name": "Run the tl.lua oracle and import-c fixtures",
           "groups": ["external-corpus"],
           "guarantees": ["the external parser oracle and the C importer"]
@@ -311,7 +273,7 @@
           "name": "Run the compiler suite",
           "lanes": ["shared", "isolated", "shell"],
           "excludes": {
-            "groups": ["external-corpus", "windows-preflight", "measurement", "tier-up", "native-runtime", "awaits-core", "tree-format"]
+            "groups": ["external-corpus", "windows-preflight", "measurement", "native-runtime", "awaits-core", "tree-format"]
           },
           "guarantees": [
             "every suite no group-named step of this job runs, each lane dealt across shards that partition it"

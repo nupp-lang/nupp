@@ -1,8 +1,6 @@
--- Tier 2's graph builders, generated from the interpreter's handlers
+-- The release backend's graph builders, generated from the interpreter's handlers
 -- (nupp.build.declarations.builders), and the walk that calls them
--- (nupp.core.optimize.construct): one builder call for each instruction under
--- each set of facts. The tier 2 check holds every function the conformance
--- suite runs to the same (tests/compiler/checks/tiers.nupp).
+-- (nupp.core.optimize.construct): one builder call for each instruction.
 local test = require("assert")
 
 -- The compiler's own modules are internal to the `nupp` namespace, so the
@@ -12,18 +10,14 @@ local addresses: any = loader("nupp.core.optimize.addresses")
 local arithmetic: any = loader("nupp.core.optimize.arithmetic")
 local boundscheck: any = loader("nupp.core.optimize.boundscheck")
 local bytecode: any = loader("nupp.compiler.vm.corebytecode")
-local compiling: any = loader("nupp.core.optimize.compile")
 local construct: any = loader("nupp.core.optimize.construct")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local declarations: any = loader("nupp.build.declarations")
 local fs: any = loader("nupp.compiler.fs")
-local guards: any = loader("nupp.core.optimize.guards")
-local guesses: any = loader("nupp.core.optimize.guesses")
 local flat: any = loader("nupp.compiler.vm.graphflat")
 local flatverify: any = loader("nupp.compiler.vm.graphflatverify")
 local opcodes: any = loader("nupp.core.bytecode.opcodes")
 local passes: any = loader("nupp.core.optimize.passes")
-local publish: any = loader("nupp.core.optimize.publish")
 local safepoints: any = loader("nupp.core.optimize.safepoints")
 local staged: any = loader("nupp.core.optimize.builder")
 local words: any = loader("nupp.core.optimize.words")
@@ -87,12 +81,12 @@ local function flowOf(name: string): any
     return {flow = described.flow}
 end
 
-local function build(code: any, observe: any?): any
-    return construct.build(code, built(), {flowOf = flowOf, observe = observe})
+local function build(code: any): any
+    return construct.build(code, built(), {flowOf = flowOf})
 end
 
 -- Holds the walk over `code` to one builder call for each instruction it
--- reaches, since nothing here assumes a fact.
+-- reaches.
 local function requireOneCallEach(code: any): any
     local result = build(code)
     local calls = 0
@@ -272,95 +266,6 @@ function M.aGraphStartsAtTheTypedEntry(): nil
     test.eq(#result.blocks[2], 0)
 end
 
--- `ways` tests that each go to the last instruction, under a fact of its own.
-local function merging(ways: integer): (any, any)
-    local code: {any} = {{"ENTER", 2, 0, 0, 0, 0}, {"KINT", 0, 1}, {"KINT", 1, 2}}
-    local first = #code + 1
-    for way = 1, ways do
-        code[#code + 1] = {"JLE.I64", 0, 1, ways - way + 1}
-    end
-    code[#code + 1] = {"PANIC", 0}
-    code[#code + 1] = {"BOX.I", 0, 0}
-    code[#code + 1] = {"PANIC", 0}
-
-    local function observe(b: any, index: integer): nil
-        if index >= first and index < first + ways then
-            staged.assume(b, staged.valueSlot(0), "kind " .. index)
-        end
-    end
-
-    return code, observe
-end
-
-function M.aFifthSetOfFactsTakesTheGenericPath(): nil
-    for ways = 2, 7 do
-        local code, observe = merging(ways)
-        local result = build(code, observe)
-        local merged = #code - 1
-        local blocks = #result.blocks[merged]
-        test.eq(blocks, math.min(ways, construct.FACT_SETS + 1), ways .. " sets of facts")
-        local calls = 0
-        for _, at in ipairs(result.blocks) do
-            calls += #at
-        end
-        test.eq(result.built, calls)
-    end
-end
-
--- A call of the function in value slot 1, with integer slot 0 and value slots 2 and
--- 3 written since the last allocation, so its frame holds none of the three yet.
-const CALLS: {
-    {any}
-} = {
-    {"ENTER", 3, 0, 0, 0, 0},
-    {"KINT", 0, 7},
-    {"BOX.I", 3, 0},
-    {"MOV.V", 2, 1},
-    {"KINT", 0, 8},
-    {"CALLF", 2, 1, 1},
-    {"PANIC", 0}
-}
-
--- `CALLS` with a guess of 5 at its call, and which instructions asked for one.
-local function guessed(): (any, {integer})
-    local asked: {integer} = {}
-    local result = construct.build(CALLS, built(), {
-        flowOf = flowOf,
-        assumed = function(position: integer): integer
-            asked[#asked + 1] = position
-            return 5
-        end
-    })
-
-    return result, asked
-end
-
--- The one guard of `g`.
-local function guardOf(g: any): integer
-    for id, name in ipairs(g.operations) do
-        if name == "Guard" then
-            return id
-        end
-    end
-    error("the graph has no guard", 0)
-end
-
-function M.aGuessBecomesAGuardThatHoldsItsFrame(): nil
-    test.eq(guards.check(build(CALLS)), 0, "nothing is assumed without a profile")
-    local result, asked = guessed()
-    test.eq(table.concat(asked, " "), "6")
-    test.eq(guards.check(result), 1)
-    local g = result.graph
-    local guard = guardOf(g)
-    local state = flat.argument(g, guard, 2)
-    test.eq(state.pc, 5 * 16)
-    test.eq(#state.slots, 3)
-    test.eq(g.argumentCounts[guard], flat.GUARD_OPERANDS + 3)
-    passes.run(g)
-    flatverify.verify(g)
-    test.eq(g.operations[guard], "Guard", "no pass removes a guard")
-end
-
 -- A typed call reads its callee once and has it again where it is refused, past the
 -- call that makes the frame, which may collect.
 function M.aTypedCallKeepsItsCalleeInItsSlot(): nil
@@ -379,28 +284,25 @@ end
 -- What the inliner calls of the runtime is passed as many arguments as its C takes, but
 -- for the scope, which the backend adds.
 function M.aBuiltInCallPassesWhatTheRuntimeTakes(): nil
-    local text = (assert(fs.readFile("native/corec/stencilcalls.c")) as string):gsub("[\\\r\n]", " ")
+    local text = (assert(fs.readFile("native/corec/releasecalls.c")) as string):gsub("[\\\r\n]", " ")
     local takes: {[string]: integer} = {}
     for name, parameters in text:gmatch("CALL%([^\"()]*\"(nupp%.[%w_.]+)\",%s*(%b())") do
         local _, commas = parameters:gsub(",", "")
         takes[name] = commas + (parameters:find("void *scope)", 1, true) == nil and 1 or 0)
     end
-    local caller = {{"ENTER", 3, 1, 0, 0, 0}, {"MOV.V", 1, 0}, {"CALLF", 1, 1, 1}, {"PANIC", 1}}
+    local caller = {{"ENTER", 3, 1, 0, 0, 0}, {"MOV.V", 1, 0}, {"CALLT", 1, 0, 0, 0, 7}, {"PANIC", 1}}
     -- It allocates, so it needs its frame.
-    local called = {{"ENTER", 2, 1, 0, 0, 0}, {"KINT", 0, 1}, {"BOX.I", 1, 0}, {"CALLF", 1, 0, 1}, {"Ret", 1}}
+    local called = {{"ENTER", 2, 1, 0, 1, 0}, {"KINT", 0, 1}, {"BOX.I", 1, 0}, {"CALLF", 1, 0, 1}, {"RET.0"}}
     local result = construct.build(caller, built(), {
         flowOf = flowOf,
-        targets = function(_: integer): {integer}
-            return {7}
-        end,
         callee = function(_: integer): any
             return {
                 callee = {
                     body = 7,
                     operands = construct.columns(called),
-                    entry = 0,
-                    accepts = 1,
-                    parameters = {1, 0, 0},
+                    entry = 1,
+                    accepts = 0,
+                    parameters = {0, 0, 0},
                     results = {},
                     bytes = 512
                 },
@@ -425,73 +327,28 @@ function M.aBuiltInCallPassesWhatTheRuntimeTakes(): nil
     test(seen["nupp.runtime.core.guestops.inlines"] and seen["nupp.runtime.core.guestops.callValue"], "both are called")
 end
 
--- A call that runs several functions tries each before anything goes back to the
--- interpreter.
-function M.aCallOfSeveralFunctionsTriesEach(): nil
-    local caller = {{"ENTER", 3, 1, 0, 0, 0}, {"MOV.V", 1, 0}, {"CALLF", 1, 1, 1}, {"PANIC", 1}}
-    local called = {{"ENTER", 2, 0, 0, 0, 0}, {"MOV.V", 1, 0}, {"Ret", 1}}
-
-    local function inlined(targets: {integer}): integer
-        local result = construct.build(caller, built(), {
-            flowOf = flowOf,
-            leaves = function(_: integer): boolean
-                return true
-            end,
-            targets = function(_: integer): {integer}
-                return targets
-            end,
-            callee = function(target: integer): any
-                return {
-                    callee = {
-                        body = target,
-                        operands = construct.columns(called),
-                        entry = 0,
-                        accepts = 1,
-                        parameters = {1, 0, 0},
-                        results = {},
-                        bytes = 512
-                    },
-                    instructions = called
-                }
-            end
-        })
-        guards.check(result)
-        passes.run(result.graph)
-        flatverify.verify(result.graph)
-
-        return result.inlined
-    end
-
-    test.eq(inlined({7}), 1)
-    test.eq(inlined({7, 8}), 2)
-    test.eq(inlined({7, 8, 9}), 3)
-end
-
 -- A graph that has grown large has no more calls built in.
 function M.aLargeGraphHasNoMoreCallsBuiltIn(): nil
-    local called = {{"ENTER", 2, 0, 0, 0, 0}, {"EQ.V", 1, 0, 0}, {"Ret", 1}}
+    local called = {{"ENTER", 1, 1, 0, 1, 0}, {"KINT", 0, 1}, {"BOX.I", 0, 0}, {"RET.0"}}
 
     local function inlined(calls: integer): integer
         local caller: {any} = {{"ENTER", 3, 1, 0, 0, 0}}
         for _ = 1, calls do
             caller[#caller + 1] = {"MOV.V", 1, 0}
-            caller[#caller + 1] = {"CALLF", 1, 1, 1}
+            caller[#caller + 1] = {"CALLT", 1, 0, 0, 0, 7}
         end
         caller[#caller + 1] = {"PANIC", 1}
 
         return construct.build(caller, built(), {
             flowOf = flowOf,
-            targets = function(_: integer): {integer}
-                return {7}
-            end,
             callee = function(_: integer): any
                 return {
                     callee = {
                         body = 7,
                         operands = construct.columns(called),
-                        entry = 0,
-                        accepts = 1,
-                        parameters = {1, 0, 0},
+                        entry = 1,
+                        accepts = 0,
+                        parameters = {0, 0, 0},
                         results = {},
                         bytes = 512
                     },
@@ -520,148 +377,6 @@ function M.aForeignCallNamesItsSlots(): nil
         end
     end
     test.eq(table.concat(passed, " "), "9 2 1")
-end
-
--- Each store of a raw word marks the card of what it writes, ahead of the store, while
--- the program asks for that; one of a reference does so through its barrier.
-function M.aRawStoreMarksItsCardFirst(): nil
-    local code = {
-        {"ENTER", 2, 1, 1, 0, 0},
-        {"STOREF.I64.GC", 0, 0, 1},
-        {"STOREF.F64.GC", 1, 0, 2},
-        {"STOREF.V.GC", 0, 1, 0},
-        {"PANIC", 0}
-    }
-
-    local function marked(on: boolean): string
-        local g = construct.build(code, built(), {flowOf = flowOf, marks = on}).graph
-        local order: {string} = {}
-        for id, name in ipairs(g.operations) do
-            if name == "NativeStore" then
-                order[#order + 1] = "store"
-            elseif name == "RuntimeCall" and flat.argument(g, id, 1).name == "markStored" then
-                order[#order + 1] = "mark"
-            end
-        end
-        passes.run(g)
-        flatverify.verify(g)
-
-        return table.concat(order, " ")
-    end
-
-    test.eq(marked(true):find("mark store mark store", 1, true), 1)
-    test.eq(marked(false):find("mark", 1, true), nil)
-end
-
--- What an instruction does before its guard would be done twice.
-function M.aGuardAfterAStoreIsRefused(): nil
-    local late = guessed()
-    local guard = guardOf(late.graph)
-    local base = flat.argument(late.graph, guard, 3)
-    flat.insert(late.graph, guard, "NativeStore", nil, 6, base, base, base, 8)
-    local ok, problem = pcall(guards.check, late)
-    test(not ok and tostring(problem):find("guard comes after its NativeStore", 1, true) ~= nil, tostring(problem))
-end
-
--- A profile's words: `loops` loops, then a site at instruction 3 that holds the rest.
-local function profileOf(
-    loops: integer,
-    seen: integer,
-    repeats: integer,
-    changes: integer,
-    failures: integer,
-    saw: {integer}?
-): any
-    local words: {integer} = {9, loops, 1}
-    for index = 1, loops * 2 do
-        words[#words + 1] = index
-    end
-    for _, word in ipairs({3, seen, repeats, changes, failures}) do
-        words[#words + 1] = word
-    end
-    for index = 1, 9 do
-        words[#words + 1] = saw ~= nil and saw[index] or 0
-    end
-
-    return guesses.sitesOf(function(index: integer): integer?
-        return words[index + 1]
-    end)
-end
-
--- Only a site that keeps seeing one thing is guessed at, and none that was guessed
--- wrong three times, however long it has seen one thing since.
-function M.aSiteIsGuessedAtFromItsProfile(): nil
-    local site = profileOf(2, 7, 5, 1, 0)[4]
-    test.eq(guesses.guessAt(site), 7)
-    test.eq(site.counted, (3 + 2 * 2 + 4) * 8)
-    test.eq(guesses.guessAt(profileOf(0, 7, 5, 1, 2)[4]), 7)
-    test.eq(guesses.guessAt(profileOf(0, 7, 1, 1, 0)[4]), nil, "it saw it once")
-    test.eq(guesses.guessAt(profileOf(0, 7, 5, 4, 0)[4]), nil, "it keeps changing")
-    test.eq(guesses.guessAt(profileOf(0, 0, 5, 1, 0)[4]), nil, "it saw nothing to assume")
-    test.eq(guesses.guessAt(profileOf(0, 7, 1000000, 3, 3)[4]), nil, "it was guessed wrong three times")
-    test.eq(guesses.guessAt(nil), nil, "nothing was recorded")
-    test.eq(guesses.outworn(profileOf(0, 7, 5, 1, 2), {[4] = true}), false)
-    test.eq(guesses.outworn(profileOf(0, 7, 5, 1, 3), {[4] = true}), true)
-    test.eq(guesses.outworn(profileOf(0, 7, 5, 1, 3), {}), false, "code that guesses at nothing stays")
-end
-
--- An instruction may leave until it has left 64 times, and any may until those with no
--- room of their own have.
-function M.codeStopsLeavingWhereItLeavesOften(): nil
-    const START = 3 + 2 * 2 + 14
-    local head: {integer} = {9, 2, 1}
-
-    local function straysOf(saw: {integer}): any
-        return guesses.straysOf(function(index: integer): integer?
-            return head[index + 1] or index < START and 0 or saw[index - START + 1]
-        end)
-    end
-
-    test.eq(guesses.wordsIn(head), START + 9)
-    local strays = straysOf({5, 63, 8, 64, 0, 0, 0, 0, 63})
-    test.eq(guesses.mayLeave(strays, 5), true)
-    test.eq(guesses.mayLeave(strays, 8), false, "it left 64 times")
-    test.eq(guesses.mayLeave(strays, 6), true, "it never left")
-    test.eq(guesses.mayLeave(straysOf({5, 1, 0, 0, 0, 0, 0, 0, 64}), 5), false, "too many had no room")
-    test.eq(guesses.mayLeave(straysOf({}), 5), false, "nothing counts them")
-end
-
--- A function that its calls make too large is made without them, and refused when it is
--- too large by itself.
-function M.aLargeFunctionKeepsItsCalls(): nil
-    local function attempts(calls: boolean, size: integer, called: integer): (string, string)
-        local refusals: any = compiling.none()
-        local ways: {string} = {}
-        publish.fitting(refusals, 7, calls, function(into: any, inlines: boolean): nil
-            ways[#ways + 1] = inlines and "built in" or "kept"
-            if size + (inlines and called or 0) > 10 then
-                compiling.refuse(into, 7, "seven", "size", "it has " .. compiling.TOO_LARGE)
-            end
-        end)
-
-        return table.concat(ways, ", "), refusals.functions[7] ~= nil and "refused" or "made"
-    end
-
-    local ways, outcome = attempts(true, 8, 1)
-    test.eq(ways .. ": " .. outcome, "built in: made")
-    ways, outcome = attempts(true, 8, 5)
-    test.eq(ways .. ": " .. outcome, "built in, kept: made")
-    ways, outcome = attempts(true, 12, 5)
-    test.eq(ways .. ": " .. outcome, "built in, kept: refused")
-    ways, outcome = attempts(false, 12, 0)
-    test.eq(ways .. ": " .. outcome, "built in: refused")
-end
-
--- A call goes into each function its site saw at least once in sixteen times.
-function M.aCallsTargetsAreWhatItUsuallyRuns(): nil
-    local function targets(saw: {integer}): string
-        return table.concat(guesses.targetsAt(profileOf(1, 7, 1, 50, 0, saw)[4]) as {integer}, " ")
-    end
-
-    test.eq(targets({0, 7, 10, 5, 30, 9, 1}), "4 6", "the most usual first, without what it saw once")
-    test.eq(targets({0, 7, 10, 5, 10, 9, 10, 2, 10}), "1 4 6 8")
-    test.eq(targets({200, 7, 10, 5, 10}), "", "others are more usual")
-    test.eq(targets({}), "")
 end
 
 -- What `verify` says of `g`, "" when it holds.

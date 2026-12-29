@@ -5,7 +5,6 @@ than fewer tests.
 ]]
 
 const json = require("nupp.tools.test.json")
-const tiertwo = require("nupp.tools.test.tiertwo")
 const {REPORT_SCHEMA_VERSION} = require("nupp.tools.test.options")
 
 -- A shell answers a command that a signal ended with the signal above this.
@@ -119,10 +118,6 @@ local function problemWith(report: any): string?
         if type(suite) ~= "table" or type(suite.suite) ~= "string" then
             return "invalid worker suite row"
         end
-    end
-
-    if report.tierTwo ~= nil and not tiertwo.isReport(report.tierTwo) then
-        return "invalid worker tier 2 counts"
     end
 
     return claimProblem(report.claimed)

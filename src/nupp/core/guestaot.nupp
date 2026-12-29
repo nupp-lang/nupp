@@ -103,7 +103,7 @@ export function compile(source: any, requested: {integer}): ({any}, {Refusal})
 
     local select = runtimegraphs.open(assert(source.aotUnits))
     local runtime = select(OPCODES)
-    local options = {effects = runtime.effects, reread = true, context = {[runtime.context.TEMPLATES.value] = 0}}
+    local options = {effects = runtime.effects, reread = true}
     local target = {
         machine = graphstage.MACHINE,
         dispatch = runtime.context.DISPATCH_TABLE.value,

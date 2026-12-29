@@ -17,7 +17,7 @@ edit a private body of nupp.cli.internal.terminal
   body(render)                  reruns
   facts(render)                 reruns, equal ownership summary: cutoff
   lowering(render)              reruns
-  code(render, stencil)         reruns, patched into the dev image
+  native code(render)           reruns, in a release build
   every other query             reused
 ```
 
@@ -57,7 +57,7 @@ value each had.
 | Body | Function | Its checked body |
 | Lowering | Function | Its [typed bytecode](typed-bytecode.md) |
 | Instantiation | Generic declaration and type arguments | The specialized signature and lowering |
-| Code | Function and tier | Its stencil code or optimized code |
+| Native code | Function, in a release build | Its machine code |
 | Comptime | Block or call and its static arguments | Its frozen result |
 
 The edges are the edge-keyed cache's kinds at a finer key: own text, compiler
@@ -113,12 +113,10 @@ whatever the thread count.
 
 ### Compilation units
 
-The function is the unit of compilation and caching. A dev build re-stitches
-the stencils of the functions whose code query reran and patches their entries
-into the image in place, so a body edit relinks nothing.
-Stencil tier builds the patching.
+The function is the unit of compilation and caching. A dev build runs in
+the interpreter, so a body edit relinks nothing.
 
-Optimized code inlines across functions, so an optimized function's code query
+Native code inlines across functions, so a function's native code query
 records every callee it inlined as an input. Editing an inlined callee reruns
 its inliners and nothing else. Release builds link the whole image.
 

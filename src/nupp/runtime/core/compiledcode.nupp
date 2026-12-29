@@ -1,376 +1,60 @@
 --[[
-Code compiled at run time, published through the bridge's one
-code-publication export, `nupp_core_code` in native/corebridge/main.c
-(partial-evaluation compiler, Decision 12). Installing maps writable pages,
-copies the code in, write-protects them and flushes the instruction cache;
-freeing unmaps them. The bridge refuses all of it unless the process was
-started with `NUPP_CORE_JIT=1`, so the no-JIT gate stays the default and a
-refused install is an ordinary answer: the program goes on interpreted.
-
-Each piece of code has an owner the collector traces (contracts 4.14): its
-record lives in an arena, never in the collected heap, and the table of
-records is registered with the heap as a root range from `open` to `close`.
-A record's owner is the managed value the code was compiled for, kept live
-for as long as the code can run, and nil once the code is freed.
-
-Tier-up asks for code before it has any: `hold` keeps the owner traced in a
-record with no pages while the compiler the program carries works, `adopt`
-gives that record the pages the compiler filled and publishes them, and
-`release` gives the record up when the compiler refused. `request` queues
-the request on the bridge's channel for that compiler to take, and `forget`
-drops the queued requests of a mapping about to go.
+Code compiled ahead of time, as the runtime finds it in a program's image
+(nupp.core.native.section), and the bridge's export that maps it, `nupp_core_code` in
+native/corebridge/main.c. Nothing here is compiled while the program runs.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const heap = require("nupp.runtime.vm.heap")
-const collector = require("nupp.runtime.vm.collector")
-const values = require("nupp.runtime.vm.values")
 
 cdef function nupp_core_code(operation: uint64, borrows code: voidptr, bytes: uint64): uint64
-cdef function memcpy(borrows target: voidptr, borrows source: voidptr, count: uint64): voidptr
 
 -- nupp_core_code's operations (`enum codeoperation` in main.c).
-const MAP: uint64 = 0ULL
-const PROTECT: uint64 = 1ULL
-const FLUSH: uint64 = 2ULL
-const FREE: uint64 = 3ULL
-const REQUEST: uint64 = 4ULL
-const FORGET: uint64 = 6ULL
-const HANDLER: uint64 = 11ULL
-const IMAGE: uint64 = 14ULL
+const IMAGE: uint64 = 0ULL
+const FREE: uint64 = 1ULL
+const HANDLER: uint64 = 2ULL
 
--- A held record's `bytes`: it has an owner and no pages yet.
-const HELD: uint64 = 1ULL
+--- The sites `handler` answers for: a typed function's first instruction, a jump, any
+--- instruction while there are breakpoints, a typed call, a store of a raw word while
+--- stores mark snapshot cards, and a return. From INTERPRETER on, it answers the
+--- interpreter's own handler of each opcode.
+export const FIRST_INSTRUCTION: uint64 = 0ULL
 
---- The most records one table holds.
-export const MAX_CODES: uint64 = 65536ULL
+export const JUMP: uint64 = 1ULL
+export const ANY: uint64 = 2ULL
+export const CALL: uint64 = 3ULL
+export const STORE: uint64 = 4ULL
+export const RETURN: uint64 = 5ULL
+export const INTERPRETER: uint64 = 256ULL
 
---- One piece of published code: the value it was compiled for, which the
---- collector traces while the code is live, and its pages. A free record
---- has base 0 and no bytes; a held one has base 0 and its owner.
-export struct Code
-    owner: uint64
-    base: uint64
-    bytes: uint64
-end
-
---- The code a heap's program has published: `capacity` records after the
---- table in its arena.
-export struct Table
-    records: uint64
-    capacity: uint64
-end
-
-local function record(table: uint64, index: uint64): voidptr
-    local records = native.load64(native.pointer(table), native.fieldOffset<Table>("records"))
-
-    return native.pointer(records + index * native.sizeOf<Code>())
-end
-
-local function capacityOf(table: uint64): uint64
-    return native.load64(native.pointer(table), native.fieldOffset<Table>("capacity"))
-end
-
---- A table for `capacity` pieces of code in `a`, its records registered with
---- `h` as roots until `close`: registrations nest (collector.register).
---- Answers the table's address, or 0 when `a` has no room.
-export function open(h: heap.Heap*, borrows a: arena.Arena*, capacity: uint64): uint64
-    if capacity == 0ULL or capacity > MAX_CODES then
-        return 0ULL
-    end
-    local recordBytes = native.sizeOf<Code>()
-    local table: uint64 = 0ULL
-    @unsafe do
-        local raw = arena.alloc(a, native.sizeOf<Table>() + capacity * recordBytes, 8ULL)
-        if raw == nil then
-            return 0ULL
-        end
-        table = native.address(raw)
-    end
-    local records = table + native.sizeOf<Table>()
-    native.store64(native.pointer(table), native.fieldOffset<Table>("records"), records)
-    native.store64(native.pointer(table), native.fieldOffset<Table>("capacity"), capacity)
-    local i: uint64 = 0ULL
-    while i < capacity do
-        local code = record(table, i)
-        native.store64(code, native.fieldOffset<Code>("owner"), values.NIL)
-        native.store64(code, native.fieldOffset<Code>("base"), 0ULL)
-        native.store64(code, native.fieldOffset<Code>("bytes"), 0ULL)
-        i = i + 1ULL
-    end
-    collector.register(h, records, capacity * recordBytes // 8ULL)
-
-    return table
-end
-
---- Whether the bridge publishes code at all: false under the no-JIT gate.
-export function allowed(): boolean
-    local base = nupp_core_code(MAP, native.pointer(0ULL), 1ULL)
-    if base == 0ULL then
-        return false
-    end
-    local _ = nupp_core_code(FREE, native.pointer(base), 1ULL)
-
-    return true
-end
-
---- Maps `bytes` of writable pages for `owner`'s code, which `entry` then
---- names, for the caller to fill and `publish`: answers its number, from 1,
---- or 0 when the table is full or the bridge refused (the no-JIT gate).
-export function reserve(table: uint64, owner: uint64, bytes: uint64): uint64
-    local capacity = capacityOf(table)
-    local i: uint64 = 0ULL
-    while i < capacity do
-        local code = record(table, i)
-        if native.load64(code, native.fieldOffset<Code>("base")) == 0ULL
-            and native.load64(code, native.fieldOffset<Code>("bytes")) == 0ULL
-        then
-            local base = nupp_core_code(MAP, native.pointer(0ULL), bytes)
-            if base == 0ULL then
-                return 0ULL
-            end
-            native.store64(code, native.fieldOffset<Code>("owner"), owner)
-            native.store64(code, native.fieldOffset<Code>("base"), base)
-            native.store64(code, native.fieldOffset<Code>("bytes"), bytes)
-
-            return i + 1ULL
-        end
-        i = i + 1ULL
-    end
-
-    return 0ULL
-end
-
---- The address code `number` starts at, or 0 for none.
-export function entry(table: uint64, number: uint64): uint64
-    if number == 0ULL or number > capacityOf(table) then
-        return 0ULL
-    end
-
-    return native.load64(record(table, number - 1ULL), native.fieldOffset<Code>("base"))
-end
-
---- Unmaps code `number` and lets its owner go: 1, or 0 for no such code.
-export function free(table: uint64, number: uint64): uint64
-    local base = entry(table, number)
-    if base == 0ULL then
-        return 0ULL
-    end
-    local code = record(table, number - 1ULL)
-    local bytes = native.load64(code, native.fieldOffset<Code>("bytes"))
-    if nupp_core_code(FREE, native.pointer(base), bytes) ~= 1ULL then
-        return 0ULL
-    end
-    native.store64(code, native.fieldOffset<Code>("owner"), values.NIL)
-    native.store64(code, native.fieldOffset<Code>("base"), 0ULL)
-    native.store64(code, native.fieldOffset<Code>("bytes"), 0ULL)
-
-    return 1ULL
-end
-
---- Makes reserved code `number` executable and no longer writable: 1, or 0
---- when the bridge refused, which frees it.
-export function publish(table: uint64, number: uint64): uint64
-    local base = entry(table, number)
-    if base == 0ULL then
-        return 0ULL
-    end
-    local pages = native.pointer(base)
-    local bytes = native.load64(record(table, number - 1ULL), native.fieldOffset<Code>("bytes"))
-    if nupp_core_code(PROTECT, pages, bytes) ~= 1ULL or nupp_core_code(FLUSH, pages, bytes) ~= 1ULL then
-        local _ = free(table, number)
-        return 0ULL
-    end
-
-    return 1ULL
-end
-
---- Keeps `owner` traced in a record that has no code yet, for `adopt` or
---- `release`: answers the record's number, from 1, or 0 when the table is
---- full.
-export function hold(table: uint64, owner: uint64): uint64
-    local capacity = capacityOf(table)
-    local i: uint64 = 0ULL
-    while i < capacity do
-        local code = record(table, i)
-        if native.load64(code, native.fieldOffset<Code>("base")) == 0ULL
-            and native.load64(code, native.fieldOffset<Code>("bytes")) == 0ULL
-        then
-            native.store64(code, native.fieldOffset<Code>("owner"), owner)
-            native.store64(code, native.fieldOffset<Code>("bytes"), HELD)
-
-            return i + 1ULL
-        end
-        i = i + 1ULL
-    end
-
-    return 0ULL
-end
-
--- Whether record `number` is held: it has an owner and no pages.
-local function held(table: uint64, number: uint64): boolean
-    if number == 0ULL or number > capacityOf(table) then
-        return false
-    end
-    local code = record(table, number - 1ULL)
-
-    return native.load64(code, native.fieldOffset<Code>("base")) == 0ULL
-        and native.load64(code, native.fieldOffset<Code>("bytes")) == HELD
-end
-
---- Gives up held record `number` and lets its owner go: 1, or 0 when the
---- record is not held.
-export function release(table: uint64, number: uint64): uint64
-    if not held(table, number) then
-        return 0ULL
-    end
-    local code = record(table, number - 1ULL)
-    native.store64(code, native.fieldOffset<Code>("owner"), values.NIL)
-    native.store64(code, native.fieldOffset<Code>("bytes"), 0ULL)
-
-    return 1ULL
-end
-
---- Gives held record `number` the `bytes` of writable pages at `base`,
---- which `nupp_core_code` mapped and a compiler filled, and publishes them:
---- 1 once they are executable and no longer writable, or 0 when the record
---- is not held or the bridge refused, which frees the pages and gives the
---- record up.
-export function adopt(table: uint64, number: uint64, base: uint64, bytes: uint64): uint64
-    if not held(table, number) then
-        return 0ULL
-    end
-    if base == 0ULL or bytes <= HELD then
-        local _ = release(table, number)
-        return 0ULL
-    end
-    local code = record(table, number - 1ULL)
-    native.store64(code, native.fieldOffset<Code>("base"), base)
-    native.store64(code, native.fieldOffset<Code>("bytes"), bytes)
-    if publish(table, number) ~= 1ULL then
-        -- `publish` freed the pages where the bridge would; the record is
-        -- free either way.
-        native.store64(code, native.fieldOffset<Code>("owner"), values.NIL)
-        native.store64(code, native.fieldOffset<Code>("base"), 0ULL)
-        native.store64(code, native.fieldOffset<Code>("bytes"), 0ULL)
-        return 0ULL
-    end
-
-    return 1ULL
-end
-
---- Queues the request record of `bytes` at `at` for the compiler this
---- thread's program carries, which may store into the record once it has
---- taken it: 1, or 0 when the bridge's queue is full or it refused (the
---- no-JIT gate).
-export function request(at: uint64, bytes: uint64): uint64
-    return nupp_core_code(REQUEST, native.pointer(at), bytes)
-end
-
---- Drops the queued requests whose records are in the `bytes` at `base`,
---- which are about to be unmapped.
-export function forget(base: uint64, bytes: uint64): nil
-    local _ = nupp_core_code(FORGET, native.pointer(base), bytes)
-end
-
---- Publishes the `bytes` of code at `image` for `owner`: answers its number,
---- from 1, or 0 when the table is full or the bridge refused (the no-JIT
---- gate). The code is executable and no longer writable once this answers.
-export function install(table: uint64, owner: uint64, image: voidptr, bytes: uint64): uint64
-    local number = reserve(table, owner, bytes)
-    if number == 0ULL then
-        return 0ULL
-    end
-    local _ = memcpy(native.pointer(entry(table, number)), image, bytes)
-
-    return native.chooseWord(publish(table, number) == 1ULL, number, 0ULL)
-end
-
---- Frees every piece of code still published and gives up every held
---- record.
-export function freeAll(table: uint64): nil
-    local capacity = capacityOf(table)
-    local i: uint64 = 1ULL
-    while i <= capacity do
-        if free(table, i) ~= 1ULL then
-            local _ = release(table, i)
-        end
-        i = i + 1ULL
-    end
-end
-
---- Frees every piece of code still published and ends the table's root
---- registration, which must be the last one `h` made.
-export function close(h: heap.Heap*, table: uint64): nil
-    freeAll(table)
-    @unsafe do
-        heap.wordsPop(h.ranges)
-        heap.wordsPop(h.ranges)
-    end
-end
-
---- What a function's word in the first tier's table holds (`stitching`): how
---- often it has run below STITCH_REFUSED, STITCH_REFUSED when it stays
---- interpreted, or the address of its stitched code, which no system maps below
---- this.
-export const STITCH_REFUSED: uint64 = 32768ULL
-
---- Stitched code: this header, an offset from the header for each of the
---- function's instructions, 32 bits each, 0 where the code cannot be entered,
---- then the code. It is in the pages at `region` with other functions' code. Tier 2's
---- is alone in pages that start right ahead of the header, and has something else in
---- `region`, which is odd: the code that runs the instructions it has no entry for,
---- plus one (`tiercode`).
-export struct Stitched
-    region: uint64
+--- The code of a function: this header, an offset from the header for each of the
+--- function's instructions, 32 bits each, 0 where the code cannot be entered, then the
+--- code. `spare` is 0.
+export struct Compiled
+    spare: uint64
     instructions: uint64
 end
 
---- What pages of stitched code begin with: how many bytes were mapped, and
---- the pages the program filled before these, or 0.
-export struct StitchedRegion
+--- What the pages of an image's code begin with: how many bytes were mapped, and a word
+--- that keeps what follows aligned.
+export struct CodeRegion
     bytes: uint64
-    previous: uint64
+    spare: uint64
 end
 
---- The interpreter's handler that looks for stitched code, by where it stands: 0 at a
---- typed function's first instruction, 1 at a jump, 2 at any instruction while there
---- are breakpoints, 3 at a typed call, 4 at a store of a raw word while stores mark
---- snapshot cards, and from 256 on the interpreter's own handler of each opcode. From
---- 512 on, the same for a program that compiles nothing, which needs no JIT. 0 when
---- this runtime runs none.
-export function stitchingHandler(site: uint64): uint64
+--- The address of the handler of a site (native/corec/releasesites.c), or 0 where this
+--- runtime has none.
+export function handler(site: uint64): uint64
     return nupp_core_code(HANDLER, native.pointer(0ULL), site)
 end
 
---- Runs the code of the native code section at `section`: the address of its pages,
---- which begin as any of compiled code, or 0 when it is for another runtime. It
---- needs no JIT, since the program's image carries it.
+--- Runs the code of the native code section at `section`: the address of its pages, or
+--- 0 when it is for another runtime.
 export function runImage(section: uint64): uint64
     return nupp_core_code(IMAGE, native.pointer(section), 0ULL)
 end
 
---- Makes the pages of code at `at` executable and no longer writable: 1, or 0 when
---- the bridge refused, which unmaps them.
-export function publishRegion(at: uint64): uint64
+--- Unmaps the pages at `at`, unless another entry of the program may run them.
+export function free(at: uint64): nil
     local pages = native.pointer(at)
-    local bytes = native.load64(pages, native.fieldOffset<StitchedRegion>("bytes"))
-    if nupp_core_code(PROTECT, pages, bytes) == 1ULL and nupp_core_code(FLUSH, pages, bytes) == 1ULL then
-        return 1ULL
-    end
-    local _ = nupp_core_code(FREE, pages, bytes)
-
-    return 0ULL
-end
-
---- Unmaps the pages of stitched code at `newest` and all that were filled
---- before them.
-export function freeStitched(newest: uint64): nil
-    while newest ~= 0ULL do
-        local pages = native.pointer(newest)
-        local previous = native.load64(pages, native.fieldOffset<StitchedRegion>("previous"))
-        local _ = nupp_core_code(FREE, pages, native.load64(pages, native.fieldOffset<StitchedRegion>("bytes")))
-        newest = previous
-    end
+    local _ = nupp_core_code(FREE, pages, native.load64(pages, native.fieldOffset<CodeRegion>("bytes")))
 end

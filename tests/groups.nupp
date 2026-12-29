@@ -126,7 +126,6 @@ local groups = {
     -- every change, so what this gates is the cost of starting processes rather than
     -- the cover for anything a compiler change can reach.
     ["measurement"] = {"benchrunnertest"},
-    ["tier-up"] = {"petieruptest"},
 
     -- The Nupp-authored interpreter core: the lowering, the glue and the object
     -- it links. Both build Rust; the second runs the runtime crate's tests.
@@ -196,7 +195,7 @@ stringbuffernamespacetest reflectionnamestest storetest warntest bytecodelisting
 docheadingstest doclinkstest overloaddoctest duplicatestest searchtest movemethodstest compilercheckstest
 randomprogramstest fmttest fmtwidthtest packagemanifesttest moduleexportstest cemitconstantstest spinavigationtest
 cichangeclassifiertest authorcheckstest
-toollayeringtest testrunnertest declarationstest builderstest safepointstest scalarpassestest vectorpassestest escapepasstest stencilstest stitchtest nativesectiontest firstcalltest tieruptest typedruntest pointerindexingtest bytecodeformattest bytecodeverifytest
+toollayeringtest testrunnertest declarationstest builderstest safepointstest scalarpassestest vectorpassestest escapepasstest nativesectiontest breakpointstest typedruntest pointerindexingtest bytecodeformattest bytecodeverifytest
 framerootstest frozenregiontest objectadmissiontest ownershipplantest ownershipclaimstest ownershiploadtest allocationsitestest fallbackreporttest ownershipreporttest placementtest typedargumentstest typedownerstest typedrecordstest provednumberstest typedforeigntest typedsectionstest unwindtest debugrowstest debugreporttest debugchangestest debugrunstest debugservertest genericversionstest flattokenstest syntaxtreetest
 ]]
 ):gmatch("%S+") do
@@ -986,8 +985,6 @@ local processes = {
         hotreloadtest = "exit codes",
         importtest = "stdout and stderr",
         nativesectiontest = "stdout and stderr",
-        pepublishtest = "exit codes",
-        petieruptest = "exit codes",
         projectclinktest = "exit codes",
         projectctest = "exit codes",
         projectfixpointtest = "exit codes",

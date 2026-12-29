@@ -433,7 +433,6 @@ end
 
 --- Runs a suite, or the slices of it this process was given, and adds its rows.
 export function run(session: Session, suite: Suite, slices: {Slice}?): nil
-    session.tally.ran = true
     local first = #session.tally.tests + 1
     casetrace.setup(suite.name)
     local loaded, loadMs = loadOrRecord(session, suite)

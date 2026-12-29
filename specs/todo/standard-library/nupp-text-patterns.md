@@ -52,9 +52,9 @@ end
    `string.match`, `string.gmatch` and `string.gsub` are refused with a fix,
    and the Lua pattern matcher is deleted with edition 1.
 7. **Specialization comes later.** A compiled `Regex` may be specialized
-   ahead of time for a static pattern and at run time for a hot dynamic one,
+   ahead of time for a static pattern,
    with results identical to the unspecialized search. That work waits for
-   the core rewrite's optimizing tier.
+   native code through LLVM.
 
 ## Design
 
@@ -179,11 +179,10 @@ edition 1 is.
 A compiled `Regex` is a program the DFA, Pike VM and backtracker interpret.
 Specializing that interpretation on a known program is the staging the
 [handlers contract](../../design/planning/rewrite-core/handlers-and-staging.md#static-and-dynamic-values)
-defines, so it waits for the
-[optimizing tier](../compiler/optimizing-tier.md#static-arguments), which
-specializes a search on a constant pattern first: a static pattern specialized
-ahead of time, a hot dynamic pattern specialized at run time where a JIT is
-allowed, and both held to the unspecialized results.
+defines, so it waits for
+[native code](../compiler/native-code.md#design). A static pattern is
+specialized ahead of time and held to the unspecialized results. A dynamic
+pattern is always interpreted.
 
 ### Rejected alternatives
 
@@ -224,7 +223,7 @@ graph TD
     text_regex_specialized["text-regex-specialized Specialize compiled regexes"]
   end
   spec_editions_and_migration[["spec editions-and-migration"]]
-  spec_optimizing_tier[["spec optimizing-tier"]]
+  spec_native_code[["spec native-code"]]
   text_regex_module --> text_string_helpers
   text_string_helpers --> text_callers_moved
   text_callers_moved --> text_regex_timing
@@ -236,7 +235,7 @@ graph TD
   text_regex_bytes --> text_lua_patterns_removed
   text_lua_patterns_removed --> text_regex_specialized
   spec_editions_and_migration --> text_lua_patterns_removed
-  spec_optimizing_tier --> text_regex_specialized
+  spec_native_code --> text_regex_specialized
 ```
 <!-- /task-graph -->
 
@@ -268,6 +267,6 @@ graph TD
   - Depends on spec: `editions-and-migration`
   - `src/nupp/runtime/core/corepattern.nupp` and the pattern forms of `string.find`, `string.match`, `string.gmatch` and `string.gsub` are gone, and the library inventory lists them as retired.
 - [ ] `text-regex-specialized` Specialize compiled regexes (**PHASE**)
-  - Depends on spec: `optimizing-tier`
-  - A static pattern compiles ahead of time to a specialized search, and a hot dynamic pattern is specialized at run time where a JIT is allowed.
+  - Depends on spec: `native-code`
+  - A static pattern compiles ahead of time to a specialized search.
   - Specialized and unspecialized searches give the same matches, captures, errors and offsets over the corpus and a randomized differential test.

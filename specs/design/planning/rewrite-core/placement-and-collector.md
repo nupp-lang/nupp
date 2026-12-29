@@ -315,11 +315,9 @@ across suspension.
 
 ### Execution tiers
 
-**Keep the JIT.** The interpreter is complete on its own. On platforms that
-permit executable memory, tier 1 can stitch stencils and tier 2 can compile
-hot functions. Ahead-of-time builds and targets that deny executable memory
-use the same lifetime contract. See
-[handlers and staging](handlers-and-staging.md#deopt-and-recovery).
+The interpreter is complete on its own and runs all code loaded at run time.
+There is no JIT. Ahead-of-time code uses the same lifetime contract. See
+[handlers and staging](handlers-and-staging.md#ahead-of-time-code).
 
 Inlining can turn a shared result into a local. A guard must exit before an
 observable action or resume after it with that action recorded. Recovery
@@ -384,7 +382,7 @@ Eliminating avoidable shared allocations on hot paths is a performance goal.
 | --- | --- | --- |
 | Front end and tools | Parser, binding, type checking, queries and language server protocol | Check field copies and writable places. Invalidate clients of changed ownership facts |
 | Compiler | Existing call effects, typed lowering and result destinations | Infer owners, prove internal edges, schedule drops and verify the plan |
-| Execution | Interpreter, stencil JIT, optimizing tier and AOT | Implement one set of transfer and release operations, including recovery |
+| Execution | Interpreter and ahead-of-time code | Implement one set of transfer and release operations, including recovery |
 | Runtime | Allocators, task stacks, history cards and snapshot policies | Replace collection with region release, unique drops, shared claims and weak handles |
 | Bootstrap | Pinned seed and supported image decoders | Validate or reconstruct plans before running old images, then prove self-hosting |
 

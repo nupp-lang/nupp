@@ -50,13 +50,12 @@ compiler emits one, is unavailable, and an unavailable gate is not a pass.
 | --- | --- | --- |
 | `throughput-checkpoint` | Are We Fast Yet, with HotSpot limited to its C1 baseline compiler | Geometric mean of Nupp's time over the reference's at or below 1.0 |
 | `throughput` | Are We Fast Yet, with the managed-runtime references | Geometric mean at or below 1.0 against the faster reference on each benchmark |
-| `stencil-speedup` | Are We Fast Yet, interpreted and in [stitched code](../compiler/stencil-tier.md#the-speedup-gate) | Geometric mean of the interpreter's time over stitched code's at or above 2.0 |
 | `native-throughput` | Benchmarks Game subset, with the native reference | Geometric mean at or below 1.2 |
 | `tail-latency` | Frame and server fixtures, with the native reference | p99 and p999 each at or below 1.1 times the reference's |
 | `collector-fallbacks` | Fallback report of the idiomatic fixtures | No fallback on a hot path |
 | `rebuild` | Compile fixtures | The rebuild budgets in [Targets](#targets) |
 
-Every ratio but `stencil-speedup`'s is Nupp over the reference, so lower is
+Every ratio is Nupp over the reference, so lower is
 better, and the report gives each ratio's 95% confidence interval beside the
 point estimate. A report's `passed` or `failed` says whether the target is met,
 and nothing else reads it.
@@ -138,7 +137,7 @@ Linux and arm64 Linux:
 | Toolchain | Reference role | Pin |
 | --- | --- | --- |
 | HotSpot | Managed runtime | The newest JDK LTS release (JDK 25 at the time of writing), run with C2 and default flags apart from a fixed heap size |
-| HotSpot C1 | Baseline compiler | The same JDK with `-XX:TieredStopAtLevel=1`, so only its C1 tier compiles: a fast compiler for statically typed bytecode, and the checkpoint before the optimizing tier |
+| HotSpot C1 | Baseline compiler | The same JDK with `-XX:TieredStopAtLevel=1`, so only its C1 tier compiles: a fast compiler for statically typed bytecode, and the checkpoint before native code through LLVM |
 | GraalVM | Managed runtime | GraalVM Community for the same JDK, its JIT on the JVM |
 | Rust | Native | The newest stable `rustc`, built with `-O` (`--release`) and no target-specific flags |
 | Load generator | Harness | wrk2, an open-loop HTTP generator that records HdrHistogram output with coordinated-omission correction, built from source against the repository's pinned LuaJIT, OpenSSL and zlib |
@@ -272,8 +271,7 @@ Warmup Blows Hot and Cold" (OOPSLA 2017) does.
 ### Machine control
 
 A run records the host's model, core count, operating system, toolchain
-versions and load. On Linux it reads `/proc/loadavg`, as `bench/compare`
-does, and refuses to start above 0.5 per core; on macOS it reads
+versions and load. On Linux it reads `/proc/loadavg` and refuses to start above 0.5 per core; on macOS it reads
 `vm.loadavg` the same way. Each machine's last accepted run is kept under
 `bench/gates/results/` with its raw numbers.
 
@@ -286,7 +284,6 @@ compare with a report from the Mac mini. The reports under
 
 | Measure | Before the gates | Source |
 | --- | --- | --- |
-| JIT on six loop workloads, relative to LuaJIT | 5.3x to 39.3x the time | `bench/compare/results.md`, Graviton3, 16 December 2026 |
 | Cold self-build | 238 s wall, 609 s CPU | `bench/compiler-reuse/baseline.md`, M5 Pro, 12 December 2026 |
 | Self-build after a private body edit | 67.6 s wall, 1 of 663 modules redone | Same |
 | Self-build after an exported layout edit | 95.5 s wall, 70 of 663 modules redone | Same |

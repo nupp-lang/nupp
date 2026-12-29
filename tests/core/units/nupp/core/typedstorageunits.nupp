@@ -551,10 +551,10 @@ export function settled(form: uint64, count: uint64, spoil: uint64): uint64
     return answer
 end
 
--- A context whose state has empty data stacks, in the arena.
-local function contextWithStacks(borrows a: arena.Arena*): voidptr
-    local ctx = native.pointer(scratch(a, 256ULL))
-    native.store64(ctx, context.STATE, stateWithStacks(a))
+-- The address of a context whose state has empty data stacks, in the arena.
+local function contextWithStacks(borrows a: arena.Arena*): uint64
+    local ctx = scratch(a, 256ULL)
+    native.store64(native.pointer(ctx), context.STATE, stateWithStacks(a))
 
     return ctx
 end
@@ -580,7 +580,7 @@ export function texts(left: uint64, right: uint64, region: uint64): uint64
         local a = arena.open(4194304ULL)
         @unsafe do
             local h = heap.create(a)
-            local ctx = contextWithStacks(a)
+            local ctx = native.pointer(contextWithStacks(a))
             local state = native.pointer(native.load64(ctx, context.STATE))
             local bytes = scratch(a, 2048ULL)
             local first = lettered(h, bytes, 65ULL, left)
@@ -634,7 +634,7 @@ export function textSettled(count: uint64, spoil: uint64): uint64
         local a = arena.open(4194304ULL)
         @unsafe do
             local h = heap.create(a)
-            local ctx = contextWithStacks(a)
+            local ctx = native.pointer(contextWithStacks(a))
             local state = native.pointer(native.load64(ctx, context.STATE))
             local rebuilt = native.pointer(stateWithStacks(a))
             local bytes = scratch(a, 2048ULL)
