@@ -14,7 +14,7 @@ export function rare(f: ir.Function): {[integer]: boolean}
 end
 
 -- The blocks of the allocation's order that a branch reaches from the entry:
--- a jump threaded past a block (allocate.simplify) may leave none that does.
+-- a jump threaded past a block (tidy.simplify) may leave none that does.
 -- Those that seldom run come last.
 export function emittedBlocks(f: ir.Function, a: allocate.Allocation): ({integer}, {[integer]: boolean})
     local reached: {boolean} = {true}
