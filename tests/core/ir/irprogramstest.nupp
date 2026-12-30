@@ -6,6 +6,7 @@ programs run as native code in tests/core/units/typed.nupp.
 local loader: any = require
 local test = require("assert")
 local typedir = require("tests.helpers.typedir")
+local typedcross = require("tests.helpers.typedcross")
 local typedruns = require("tests.helpers.typedruns")
 local adapters: any = loader("nupp.core.lowering.own.typed.adapters")
 local checker: any = loader("nupp.core.ir.verify")
@@ -59,7 +60,7 @@ end
 -- Holds every program to its cases. `unwinds` is as `typedruns.programs` has it.
 local function hold(unwinds: boolean): nil
     local unit = units.new("tests.runs")
-    unit.functions, unit.methods = typedruns.programs(unit.types, unwinds)
+    unit.functions, unit.methods = typedcross.programs(typedruns, unit.types, unwinds and "unwinds." or "runs.")
     adapters.add(unit)
     for _, g in ipairs(unit.functions) do
         checker.graph(g, unit.types)

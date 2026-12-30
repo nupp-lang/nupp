@@ -158,14 +158,12 @@ local function failure(f: tasks.Frame): integer
     return edge
 end
 
--- Whether block `block` does nothing with its parameter number `index` but raise it.
-local function passesOn(g: view.View, block: integer, index: integer, seen: {[integer]: boolean}): boolean
+-- Whether block `block` does nothing with `value`, which it has, but raise it.
+local function passesOn(g: view.View, block: integer, value: integer, seen: {[integer]: boolean}): boolean
     if seen[block] then
         return false
     end
     seen[block] = true
-    local start = view.parametersOf(g, block)
-    local value = start + index
     local _, last = view.operationsOf(g, block)
     local name = operations.OPERATIONS[view.kindOf(g, last)].name
     if name == "raise" then
@@ -174,13 +172,17 @@ local function passesOn(g: view.View, block: integer, index: integer, seen: {[in
         return false
     end
     local edge = view.edgesOf(g, last)
+    local target = view.targetOf(g, edge)
+    local parameter = view.parametersOf(g, target)
     for place = 0, view.passedCount(g, edge) - 1 do
         if view.passedBy(g, edge, place) == value then
-            return passesOn(g, view.targetOf(g, edge), place, seen)
+            return passesOn(g, target, parameter + place, seen)
         end
     end
 
-    return false
+    -- What isn't passed is still there.
+
+    return passesOn(g, target, value, seen)
 end
 
 -- Whether an error of operation `at` leaves the function by its edge `edge`, as it is.
@@ -189,7 +191,9 @@ local function raisesOn(g: view.View, at: integer, edge: integer): boolean
         return owed.at(g, at).failed.error < 0 and not g.dropped[view.blockOf(g, at)]
     end
 
-    return passesOn(g, view.targetOf(g, edge), 0, {})
+    local target = view.targetOf(g, edge)
+
+    return passesOn(g, target, view.parametersOf(g, target), {})
 end
 
 -- The handler that an error of the last frame reaches, or nil. `leaves` says the error

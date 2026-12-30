@@ -110,7 +110,8 @@ export function resume(p: Place, carried: Carried, failed: boolean, mode: string
         building = {},
         making = {},
         landed = false,
-        stopped = false
+        stopped = false,
+        regions = {}
     )
     for index, value in ipairs(carried.passes) do
         sameTruth(p.of, value, values[before + index])
@@ -178,7 +179,8 @@ local function blockFor(sc: Scope, id: integer, mode: string, passes: {integer})
                 building = {},
                 making = {},
                 landed = false,
-                stopped = false
+                stopped = false,
+                regions = {}
             )
             for index, truth in pairs(truths) do
                 sc.truths[made[index]] = truth

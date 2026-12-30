@@ -25,6 +25,7 @@ libraries, so the provider cannot find it there.
 ]]
 
 local cst = require("nupp.compiler.syntax.cst")
+local lexer = require("nupp.compiler.syntax.lexer")
 
 --- The module outlines register with and closures are bound through.
 export const MODULE = "nupp.runtime.workerlanes"
@@ -195,10 +196,11 @@ local function outline(item: Found, source: boolean?): nil
             filename = capture.definition.filename,
             sendableCapture = true
         }
-        declared.token = nameToken(at, capture.name, declared)
-        declared.token.inferredType = capture.type
+        local name = nameToken(at, capture.name, declared)
+        name.inferredType = capture.type
+        declared.token = lexer.placeOf(name)
         rebound[capture.definition] = declared
-        parameters[index] = {kind = "param", name = declared.token}
+        parameters[index] = {kind = "param", name = name}
     end
     rebind(literal, rebound)
     local body = literal.kind == "shortfn" and literal or literal.body

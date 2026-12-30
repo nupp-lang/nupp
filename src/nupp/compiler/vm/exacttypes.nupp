@@ -433,6 +433,7 @@ export function of(
                         local held = types[params[results + index]]
                         local whole = narrow ~= nil and held ~= nil and settledJoin(held as string, narrow as string)
                             or narrow
+                            or held
                         -- What it is after this is converted only to a number.
                         if whole == nil
                             or whole == FALSE

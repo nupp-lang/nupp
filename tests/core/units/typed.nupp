@@ -40,6 +40,7 @@ local trialheap: any = loader("nupp.core.lowering.own.typed.trialheap")
 local memories: any = loader("nupp.core.ir.memory")
 local modules: any = loader("nupp.core.ir.module")
 local seal: any = loader("nupp.core.ir.seal")
+local typedcross: any = loader("typedcross")
 local typedruns: any = loader("typedruns")
 local BUILD: any = ROOT .. "/build/core-units"
 local UNIT = "nupp.core.typedunits"
@@ -661,15 +662,19 @@ do
 end
 
 -- Those of tests/helpers/typedruns.nupp, which the interpreter runs too.
-local shared: any, methods: any = typedruns.programs(all, false)
-for _, g in ipairs((typedruns.programs(all, true))) do
-    shared[#shared + 1] = g
+local shared: any, methods: any = typedcross.programs(typedruns, all, "runs.")
+for _, prefix in ipairs({"unwinds.", "crosses."}) do
+    for _, g in ipairs((typedcross.programs(typedruns, all, prefix))) do
+        shared[#shared + 1] = g
+    end
 end
 do
     local runs: any = {}
     for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
         for _, case in ipairs(cases) do
-            runs["runs." .. case.name], runs["unwinds." .. case.name] = true, true
+            for _, prefix in ipairs({"runs.", "unwinds.", "crosses."}) do
+                runs[prefix .. case.name] = true
+            end
         end
     end
     for _, g in ipairs(shared) do
@@ -836,7 +841,7 @@ const ANY_REASON = "any"
 for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
     for _, case in ipairs(cases) do
         local reason: any = case.gives == nil and ANY_REASON or nil
-        for _, prefix in ipairs({"runs.", "unwinds."}) do
+        for _, prefix in ipairs({"runs.", "unwinds.", "crosses."}) do
             CASES[#CASES + 1] = {prefix .. case.name, case.a, case.b, case.polls, case.gives or 0, reason}
         end
     end
@@ -940,7 +945,8 @@ local function linked(mode: any): (any, any)
             modules = fixtures,
             roots = {{UNIT, "run"}, {WAITS, "poll"}},
             code = around(),
-            entries = {UNIT .. ".run"}
+            entries = {UNIT .. ".run"},
+            refuses = true
         },
         target,
         mode,

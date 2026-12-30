@@ -84,16 +84,52 @@ end
 
 --- Claims what a dynamic value refers to, if anything.
 export function claimAny(ctx: voidptr, value: uint64): nil
-    @unsafe claims.retain(native.pointer(queueOf(ctx)) as claims.Queue*, value)
+    if not heap.isObject(value) then
+        return
+    end
+    @unsafe do
+        local o = heap.objectHeader(value)
+        local count = o.epoch as uint64
+        if count ~= 0ULL and count + 1ULL < nativeobjects.ELSEWHERE then
+            o.epoch = count + 1ULL
+        else
+            claims.retain(native.pointer(queueOf(ctx)) as claims.Queue*, value)
+        end
+    end
 end
 
 --- Drops a claim on what a dynamic value refers to, if anything.
 export function releaseAny(ctx: voidptr, value: uint64): nil
+    if not heap.isObject(value) then
+        return
+    end
     @unsafe do
+        local o = heap.objectHeader(value)
+        local count = o.epoch as uint64
+        if count > 1ULL and count < nativeobjects.ELSEWHERE then
+            o.epoch = count - 1ULL
+            return
+        end
         local h = native.pointer(heapOf(ctx)) as heap.Heap*
         local q = native.pointer(queueOf(ctx)) as claims.Queue*
         claims.release(h, q, value)
         settle(h, q, RELEASE_STEPS)
+    end
+end
+
+--- Sets the claims right around a store in the object at `holder`, a region's member.
+--- What one region has is held there without a claim, so the claim `value` was brought
+--- with ends, and `before`, which leaves that place, gets the one its next holder
+--- counts on. Either may be nil, or an object at 0.
+export function within(ctx: voidptr, holder: uint64, before: uint64, value: uint64): nil
+    @unsafe do
+        local q = native.pointer(queueOf(ctx)) as claims.Queue*
+        if before & values.PAYLOAD ~= 0ULL and claims.together(holder, before) then
+            claims.retain(q, before)
+        end
+        if value & values.PAYLOAD ~= 0ULL and claims.together(holder, value) then
+            claims.release(native.pointer(heapOf(ctx)) as heap.Heap*, q, value)
+        end
     end
 end
 

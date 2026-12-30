@@ -12,6 +12,7 @@ export const STACK_OVERFLOW = "stack overflow"
 export const CANCELLED = "cancelled"
 export const NO_WAIT = "no wait"
 export const NOT_CALLABLE = "not callable"
+export const OWNER_CYCLE = "owner cycle"
 
 --- What each says.
 export const TEXTS: {
@@ -26,5 +27,10 @@ export const TEXTS: {
     ["stack overflow"] = "stack overflow",
     ["cancelled"] = "task was cancelled",
     ["no wait"] = "a drop or an error handler can't wait",
-    ["not callable"] = "attempt to call a value that isn't a function"
+    ["not callable"] = "attempt to call a value that isn't a function",
+    [
+        "owner cycle"
+    ] = "the value may already own the object it is stored in, and nothing would free two objects that own each other: "
+    .. "make one of the two references weak, make both objects in one region, "
+    .. "or keep both in an object that owns them"
 }

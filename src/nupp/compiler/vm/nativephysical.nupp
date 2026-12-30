@@ -1,4 +1,5 @@
 local fixed = require("nupp.compiler.types.fixedwidth")
+local cst = require("nupp.compiler.syntax.cst")
 local targetLayout = require("nupp.compiler.targetlayout")
 local construction = require("nupp.compiler.vm.construction")
 local metatable = require("nupp.internal.metatable")
@@ -247,7 +248,7 @@ local function signatureShape(owner: any, context: any, serviceSignature: any?):
     need(
         token
         and token.definition
-        and token.definition.token == token
+        and cst.declaredBy(token.definition, token)
         and not token.definition.reassigned
         and (owner.definition == nil or owner.definition == token.definition),
         "checked pointer definition differs"

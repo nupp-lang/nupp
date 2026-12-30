@@ -35,6 +35,10 @@ export const WEAKEN = "nupp.runtime.core.claims.weaken"
 --- program, so a ring of claims through it is no leak.
 export const LAST = "nupp.runtime.core.claims.last"
 
+--- Sets the claims right around a store in a region's member, whose region may own what
+--- is stored too. It takes that member, then what was there and what is stored.
+export const WITHIN = "nupp.runtime.core.claims.within"
+
 const LAST_ANY = "nupp.runtime.core.claims.lastAny"
 
 --- Ends the claims on `SEVERAL` dynamic values, in their order.
@@ -44,16 +48,20 @@ const SEVERAL = 6
 
 --- Asks whether an object may take a claim on another, or on what a dynamic value
 --- refers to. Each takes the holder first.
-const ASK = "nupp.runtime.core.ownershipcheck.checkAddress"
+export const ASK = "nupp.runtime.core.ownershipcheck.checkAddress"
 
 const ASK_ANY = "nupp.runtime.core.ownershipcheck.check"
+
+--- The answer that refuses the claim (nupp.runtime.vm.ownershipcheck).
+export const REFUSED = 5
+
 export const MAKE = "nupp.runtime.core.objects.make"
 export const MAKE_LIST = "nupp.runtime.core.objects.makeList"
 export const GROW = "nupp.runtime.core.objects.grow"
 
 --- `MAKE` and `MAKE_LIST` in a region, which they take last. `OPEN` gives a region, and
 --- `CLOSE` ends one with all that is in it.
-const MAKE_WITHIN = "nupp.runtime.core.objects.makeWithin"
+export const MAKE_WITHIN = "nupp.runtime.core.objects.makeWithin"
 
 const MAKE_LIST_WITHIN = "nupp.runtime.core.objects.makeListWithin"
 
@@ -64,12 +72,15 @@ export const DISCARD = "nupp.runtime.core.objects.discard"
 export const OPEN = "nupp.runtime.core.objects.openRegion"
 export const CLOSE = "nupp.runtime.core.objects.closeRegion"
 
--- Whether a store asks before it takes a claim. It is only counted now, for a program
--- that says how often the answer is no (native/program/entry.c).
+-- Whether every store asks before it takes a claim, for a program that says how often
+-- the answer is no (native/program/entry.c). `owner.check` asks without this.
 const ASKS = os.getenv("NUPP_OWNERSHIP_ASK") == "1"
 
+--- The count of a region's member.
+export const ELSEWHERE = 0xfffffffe
+
 --- The first count that is none.
-export const RESERVED = 0xfffffffe
+export const RESERVED = ELSEWHERE
 
 const COUNT_BITS = 32
 
@@ -80,7 +91,11 @@ export type Place = {
     offset: integer,
     type: integer,
     holds: Holding,
-    holder: integer?
+
+    --- The object it is in, where that is known, and its type.
+    holder: integer?,
+
+    holderType: integer?
 }
 
 -- Adds a load of `width` bits, zero extended, `offset` bytes past `base`.
@@ -286,7 +301,7 @@ local function placeOf(l: Lowering, at: integer): Place
     local base = state.operandId(l, at, 1)
     local row = l.types.rows[reading.typeOf(l.g, base)]
     local place: Place = {base = state.valueOf(l, base), offset = 0, type = reading.typeOf(l.g, base), holds = "own"}
-    place.holder = place.base
+    place.holder, place.holderType = place.base, place.type
     -- Whether `place` is an object by its address, and not where that address is held.
     local object = true
     if row.kind == "cell" or row.kind == "place" then
@@ -300,7 +315,14 @@ local function placeOf(l: Lowering, at: integer): Place
         local kind = state.kindOf(l, place.type)
         if not object and kind ~= "struct" then
             local held = load(l, state.POINTER, place.base, place.offset, state.WORD_BITS, false)
-            place = {base = held, offset = 0, type = place.type, holds = place.holds, holder = held}
+            place = {
+                base = held,
+                offset = 0,
+                type = place.type,
+                holds = place.holds,
+                holder = held,
+                holderType = place.type
+            }
         end
         if step == graph.AT then
             taken += 1
@@ -316,7 +338,8 @@ local function placeOf(l: Lowering, at: integer): Place
                 offset = 0,
                 type = type_,
                 holds = list.holds,
-                holder = place.base
+                holder = place.base,
+                holderType = place.type
             }
         else
             local offset, type_, holds = shapes.fieldOf(l.types, place.type, step)
@@ -325,7 +348,8 @@ local function placeOf(l: Lowering, at: integer): Place
                 offset = place.offset + offset,
                 type = type_,
                 holds = holds,
-                holder = place.holder
+                holder = place.holder,
+                holderType = place.holderType
             }
         end
         object = false
@@ -353,10 +377,51 @@ export function keepLasting(l: Lowering, place: Place, parts: {integer}): nil
     end
 end
 
+-- Calls `WITHIN` for what `before` and `parts`, or nothing for either, have at `place`.
+-- `sure` is whether its holder is known to be a region's member. Another isn't asked
+-- about by the runtime.
+local function besideOthers(l: Lowering, place: Place, before: {integer}?, parts: {integer}?, sure: boolean): nil
+    local holder = place.holder
+    local claimed = shapes.claimedBy(l.types, place.type, place.holds)
+    if holder == nil or #claimed == 0 then
+        return
+    end
+    local claims: integer = 0
+    if not sure then
+        claims = load(l, ir.I64, holder, shapes.CLAIMS, COUNT_BITS, false)
+    end
+
+    local function wordOf(given: {integer}?, each: Claimed): integer
+        if given == nil then
+            return state.word(l, values.NIL as integer)
+        end
+        local value = given[each.part]
+
+        return each.dynamic and value or state.binary(l, ir.OP_BOR, value, state.word(l, values.TAG_OBJ as integer))
+    end
+
+    for _, each in ipairs(claimed) do
+        local takes = {holder, wordOf(before, each), wordOf(parts, each)}
+        if sure then
+            calls.run(l, WITHIN, takes, false)
+        else
+            local back = state.named(l)
+            apart(l, state.compare(l, state.EQUAL, claims, state.word(l, ELSEWHERE)), WITHIN, takes, back)
+            join(l, back, l.words)
+        end
+    end
+end
+
 --- `write` for parts whose claims the object with `place` takes over.
 export function put(l: Lowering, place: Place, parts: {integer}): nil
     asking(l, place, parts)
     write(l, place, parts)
+end
+
+--- `put` for a new member of a region.
+export function putWithin(l: Lowering, place: Place, parts: {integer}): nil
+    besideOthers(l, place, nil, parts, true)
+    put(l, place, parts)
 end
 
 -- The type of the first thing operation `at` gives.
@@ -377,6 +442,62 @@ local function weaken(l: Lowering, place: Place, object: integer): nil
     calls.run(l, WEAKEN, {addressOf(l, place), object}, false)
 end
 
+-- Whether a reference of type `held` can be to the object with `place` itself.
+local function maybeItself(l: Lowering, place: Place, held: integer): boolean
+    local kind = l.types.rows[held].kind
+
+    return held == place.holderType or kind == "any" or kind == "interface"
+end
+
+-- Calls `WITHIN` where part `each` of `parts` is the object at `holder`, whose word
+-- there is `own`. `leaves` is whether `parts` were in that object, and not put there.
+local function itself(
+    l: Lowering,
+    holder: integer,
+    own: integer,
+    parts: {integer}?,
+    each: Claimed,
+    leaves: boolean
+): nil
+    if parts == nil then
+        return
+    end
+    local none = state.word(l, values.NIL as integer)
+    local word = state.word(l, values.TAG_OBJ as integer)
+    local object = each.dynamic and own or state.binary(l, ir.OP_BOR, holder, word)
+    local back = state.named(l)
+    local takes = {holder, leaves and object or none, leaves and none or object}
+    apart(l, state.compare(l, state.EQUAL, parts[each.part], own), WITHIN, takes, back)
+    join(l, back, l.words)
+end
+
+-- Sets the claims right around a store of operation `at`, for what has one owner with
+-- the object with `place`. `before` leaves the place and `parts` go there; either can
+-- be nothing.
+--
+-- Whether a region has a variable that closures share, its type doesn't say. Any other
+-- object can be stored in itself, which it has no claim on.
+local function shared(l: Lowering, at: integer, place: Place, before: {integer}?, parts: {integer}?): nil
+    local variable = state.operandId(l, at, 1)
+    local holder = place.holder
+    if holder == nil then
+        return
+    elseif state.kindOf(l, reading.typeOf(l.g, variable)) == "cell" and holder == state.valueOf(l, variable) then
+        besideOthers(l, place, before, parts, false)
+        return
+    end
+    for _, each in ipairs(shapes.claimedBy(l.types, place.type, place.holds)) do
+        if maybeItself(l, place, each.type) then
+            local own = holder as integer
+            if each.dynamic then
+                own = state.binary(l, ir.OP_BOR, own, state.word(l, values.TAG_OBJ as integer))
+            end
+            itself(l, holder as integer, own, before, each, true)
+            itself(l, holder as integer, own, parts, each, false)
+        end
+    end
+end
+
 --- Lowers an operation on a place, and answers whether `at` is one.
 export function placing(l: Lowering, at: integer, name: string): boolean
     return switch name do
@@ -386,6 +507,7 @@ export function placing(l: Lowering, at: integer, name: string): boolean
         end
         case "store" -> do
             local place, value = placeOf(l, at), lastOf(l, at)
+            shared(l, at, place, nil, value)
             put(l, place, value)
             yield true
         end
@@ -403,20 +525,25 @@ export function placing(l: Lowering, at: integer, name: string): boolean
         case "replace" -> do
             local place = placeOf(l, at)
             local before, value = read(l, place), lastOf(l, at)
+            shared(l, at, place, before, value)
             put(l, place, value)
             countAll(l, place.type, "own", before, false)
             yield true
         end
         case "take" -> do
             local place = placeOf(l, at)
-            state.giveAll(l, at, read(l, place))
+            local before = read(l, place)
+            shared(l, at, place, before, nil)
+            state.giveAll(l, at, before)
             write(l, place, nothing(l, place.type))
             yield true
         end
         case "exchange" -> do
-            local place = placeOf(l, at)
-            state.giveAll(l, at, read(l, place))
-            put(l, place, lastOf(l, at))
+            local place, value = placeOf(l, at), lastOf(l, at)
+            local before = read(l, place)
+            shared(l, at, place, before, value)
+            state.giveAll(l, at, before)
+            put(l, place, value)
             yield true
         end
         case "place" -> do
@@ -440,18 +567,19 @@ export function placing(l: Lowering, at: integer, name: string): boolean
     end
 end
 
--- Makes an object for operation `at`, given what the runtime takes: it calls `name`, or
--- for one that is a region's, `within` with the region as well.
-local function construct(l: Lowering, at: integer, name: string, within: string, takes: {integer}): nil
+--- Makes an object for operation `at`, given what the runtime takes: it calls `name`,
+--- or for one that is a region's, `within` with the region as well.
+export function construct(l: Lowering, at: integer, name: string, within: string, takes: {integer}): integer
     local owner = state.immediatesOf(l, at).owner
     if owner == "region" then
         takes[#takes + 1] = state.operand(l, at, reading.operandCount(l.g, at))
-        state.give(l, at, make(l, at, within, takes))
+
+        return make(l, at, within, takes)
     elseif owner == "unique" or owner == "shared" then
-        state.give(l, at, make(l, at, name, takes))
-    else
-        state.unsupported("an object whose owner is " .. tostring(owner))
+        return make(l, at, name, takes)
     end
+
+    return state.unsupported("an object whose owner is " .. tostring(owner))
 end
 
 -- Puts a value at the end of the list, which grows apart where it is full.
@@ -470,8 +598,10 @@ local function push(l: Lowering, at: integer): nil
         offset = 0,
         type = type_,
         holds = "own",
-        holder = list
+        holder = list,
+        holderType = reading.typeOf(l.g, state.operandId(l, at, 1))
     }
+    shared(l, at, place, nil, lastOf(l, at))
     put(l, place, lastOf(l, at))
     store(l, state.binary(l, ir.OP_IADD, length, state.word(l, 1)), list, shapes.COUNT, state.WORD_BITS)
 end
@@ -485,7 +615,16 @@ local function pop(l: Lowering, at: integer): nil
     local back = state.named(l)
     state.leave(l, state.compare(l, state.EQUAL, length, state.word(l, 0)), back, none)
     local index = state.binary(l, ir.OP_ISUB, length, state.word(l, 1))
-    local value = read(l, {base = element(l, list, index, type_), offset = 0, type = type_, holds = "own"})
+    local place: Place = {
+        base = element(l, list, index, type_),
+        offset = 0,
+        type = type_,
+        holds = "own",
+        holder = list,
+        holderType = reading.typeOf(l.g, state.operandId(l, at, 1))
+    }
+    local value = read(l, place)
+    shared(l, at, place, value, nil)
     store(l, index, list, shapes.COUNT, state.WORD_BITS)
     if #value < #none then
         table.insert(value, 1, state.literal(l, ir.I8, 1))
@@ -533,12 +672,12 @@ export function owning(l: Lowering, at: integer, name: string): boolean
 
     return switch name do
         case "new" -> do
-            construct(l, at, MAKE, MAKE_WITHIN, {state.typeWord(l, type_)})
+            state.give(l, at, construct(l, at, MAKE, MAKE_WITHIN, {state.typeWord(l, type_)}))
             yield true
         end
         case "new.list" -> do
             local number = state.typeWord(l, givenType(l, at))
-            construct(l, at, MAKE_LIST, MAKE_LIST_WITHIN, {number, state.operand(l, at, 1)})
+            state.give(l, at, construct(l, at, MAKE_LIST, MAKE_LIST_WITHIN, {number, state.operand(l, at, 1)}))
             yield true
         end
         case "discard" -> do
@@ -576,6 +715,14 @@ export function owning(l: Lowering, at: integer, name: string): boolean
         end
         case "list.pop" -> do
             pop(l, at)
+            yield true
+        end
+        case "owner.check" -> do
+            local holder, parts = state.operand(l, at, 1), partsAt(l, at, 2)
+            for _, each in ipairs(shapes.claimedBy(l.types, type_, "own")) do
+                local answer = calls.run(l, each.dynamic and ASK_ANY or ASK, {holder, parts[each.part]}, true)
+                failing(l, at, state.compare(l, state.EQUAL, answer, state.word(l, REFUSED)), "cycle")
+            end
             yield true
         end
         case "length" -> do

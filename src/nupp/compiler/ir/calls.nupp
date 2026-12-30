@@ -270,19 +270,23 @@ export function raising(p: Place, args: {integer}): nil
     local k = p.of.k
     local value, level = own(p, args[2], k.any), borrow(p, args[3], k.i64)
     local raised = one(p, "error.of", 0, {value, level}, {value}, defined(p, k.error, OWN))
-    operate(p, "jump", 0, {}, {raised}, {}, nil, {
-        fails = function(s: Open): Edge
-            local edge = (p.of.ways(p).fails as function(Open): Edge)(s)
-            -- The block it goes to is still to be made from the edge's own list.
-            local passes: {integer} = {raised}
-            for _, value in ipairs(edge.passes) do
-                passes[#passes + 1] = value
-            end
-
-            return {to = edge.to, passes = passes}
-        end,
-        drops = nil
-    })
+    ownedblocks.gone(p.s, raised)
+    local edge = (p.of.ways(p).fails as function(Open): Edge)(p.s)
+    if edge.to == graphs.UNWIND then
+        -- Nothing waits for it, and a jump goes to a block.
+        ownedblocks.raise(p.of.w, p.s, raised, p.s.pending)
+    else
+        local passes: {integer} = {raised}
+        for _, each in ipairs(edge.passes) do
+            passes[#passes + 1] = each
+        end
+        operate(p, "jump", 0, {}, {}, {}, nil, {
+            fails = function(_: Open): Edge
+                return {to = edge.to, passes = passes}
+            end,
+            drops = nil
+        })
+    end
     p.stopped = true
 end
 
