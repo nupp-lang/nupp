@@ -641,8 +641,9 @@ local function runpath(filename: string?): ...any
     return chunk()
 end
 
--- What the core says of a module its image does not hold.
-const NOT_IN_IMAGE = "no module of that name in the image"
+-- What the core says of a module its image does not hold, up to where native code names
+-- a program instead.
+const NOT_IN_IMAGE = "no module of that name in the "
 -- The SIMD library, which the scalar capabilities stand in for where a
 -- program's image does not carry it.
 const SIMD = "simd"
