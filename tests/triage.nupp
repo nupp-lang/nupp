@@ -73,6 +73,7 @@ bitsettest                    | keep        | -                     | the standa
 bodyrecordstest               | keep        | -                     | the project model: an edit checks again only the functions it can change; every answer is the one a fresh check gives
 bootstraptest                 | keep        | -                     | the tools: The repository must remain runnable when the ignored build tree is absent; keeps the process starts that test exit codes
 boundedcachetest              | keep        | -                     | the standard library: promotion and replacement preserve the eviction order; independent caches do not share keys or evictions
+brokendocumenttest            | keep        | -                     | the editor still completes after repeated edits to a broken document
 bufferapitest                 | keep        | -                     | the standard library: lua consumers see unread length and text; buffer readers consume without taking the buffer
 breakpointstest               | keep        | -                     | a stop at each breakpoint in order, stores that mark snapshot cards, and a loaded chunk's compiled code checked and never run
 builderstest                  | keep        | -                     | the release backend's graph builders and flat graph: one builder call for each instruction, and what each graph holds
@@ -218,6 +219,7 @@ explaintest                   | keep        | -                     | the tools:
 fallbackreporttest            | keep        | -                     | the allocations a file leaves on the collected heap, each with its reason and line
 ffitest                       | keep        | -                     | integration: new returns the type it was given; a fieldless cdef struct is never allocated
 fieldcodecmaterializetest     | keep        | -                     | comptime and derive: materializes a keyed record codec from reflection; passes reflection through a typed comptime helper
+firstedittest                 | keep        | -                     | the replacement compiler checks, shares and reuses integer declarations and emits portable IR
 filecomponenttest             | keep        | -                     | the standard library: builds files and line readers in a cold project
 filestest                     | keep        | -                     | the standard library: directories are created with their parents; stat rejects non boolean link flags
 fileviewstest                 | keep        | -                     | the standard library: native handles keep lua methods and one cursor across views; span and buffer reads share the native cursor and preserve other bytes
@@ -455,6 +457,7 @@ regexparsertest               | port        | -                     | the standa
 regexunicodetest              | port        | -                     | the standard library: the regex engine's Unicode tables, held to their counts and hashes, and case folding
 regiontest                    | keep        | -                     | the checker: a value in a `Region<T>` can't outlive it, and a store that stays in one region passes
 reifiablerecordtest           | keep        | -                     | the checker: its cases
+releasedanswerstest           | keep        | -                     | editing, retaining and canceling checks keeps the answers in use and releases the rest
 rendertest                    | keep        | -                     | comptime and derive: a body rendered to run while a program is compiled keeps every kind and part of what it says, or is refused
 resultliststest               | keep        | -                     | integration: A call last in a list gives every result it has, whichever call it is: a table constructor, an argument list, a return, an assignment and a generic for take all of pcall's, xpcall's and select's as they take a function's
 runnertest                    | keep        | -                     | the tools: The runner is itself a command-line program; keeps the process starts that test exit codes

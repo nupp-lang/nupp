@@ -1,0 +1,195 @@
+-- NUPPIR v1 for the plain integer subset. The two plain types and the
+-- one- and two-parameter signatures have the same IDs in every module.
+import compiler.edit.binary
+import compiler.edit.ir
+
+const word = binary.word
+const words = binary.words
+const digest = binary.digest
+
+local type Index = {
+    names: {string},
+    ids: {[string]: integer}
+}
+
+local function intern(index: Index, name: string): integer
+    local id = index.ids[name]
+    if id ~= nil then
+        return id
+    end
+    local nextId = #index.names
+    index.names[nextId + 1] = name
+    index.ids[name] = nextId
+
+    return nextId
+end
+
+local function body(b: ir.Body, index: Index): string
+    local values: {string}, blocks: {string}, edges: {string} = {}, {}, {}
+    for i, kind in ipairs(b.types) do
+        values[i] = words({kind, 0, 0})
+    end
+    for i, block in ipairs(b.blocks) do
+        blocks[i] = words({0, i == 1 and b.arity or 0, block.first, block.count})
+    end
+    for i, target in ipairs(b.edges) do
+        edges[i] = words({target, 0, 0})
+    end
+    local ops: {string}, column: {integer}, details: {string}, side: {integer}, pool: {integer} = {}, {}, {}, {}, {}
+    for i, op in ipairs(b.operations) do
+        local kind, first = op.kind, #side
+        local x: integer, y: integer, flags: integer = op.x, op.y, 0
+        local edge: integer, count: integer, results: integer = 0, 0, 0
+        if kind == ir.CONSTANT then
+            flags = 0x140000
+            local n = b.numbers[i]
+            side[first + 1], side[first + 2] = 64, 2
+            side[first + 3], side[first + 4] = n & 0xffffffff, n >> 32
+        elseif kind == ir.COMPARE then
+            flags = 0x140000
+            side[first + 1], side[first + 2] = 128, intern(index, b.names[i])
+        elseif kind == ir.BRANCH then
+            flags, edge, count, y, first = 0x80000, y, 2, 0, 0
+        elseif kind == ir.CALL then
+            flags, results, x = 0x130000, 1, #pool
+            side[first + 1], side[first + 2], side[first + 3] = 24, y - 1, intern(index, b.names[i])
+            for p = 1, y do
+                pool[#pool + 1] = p - 1
+            end
+        else
+            flags, x, y = 0x110000, #pool, 1
+            side[first + 1], side[first + 2] = 8, b.arity - 1
+            pool[#pool + 1] = op.x
+        end
+        ops[i] = words({kind | flags, op.result, x, y})
+        column[i] = i - 1
+        details[i] = words({0, edge, count, first, results})
+    end
+
+    return words({
+        #values,
+        #blocks,
+        #ops,
+        #edges,
+        #pool,
+        #details,
+        #side
+    }) .. table.concat(
+        values
+    ) .. table.concat(
+        blocks
+    ) .. table.concat(
+        ops
+    ) .. words(column) .. table.concat(details) .. table.concat(edges) .. words(pool) .. words(side)
+end
+
+const STRIDES: {integer} = {8, 1, 32, 4, 16, 20, 12, 92, 4, 8, 12, 12, 4, 4, 12, 4}
+
+local function assemble(sections: {string}): string
+    local offset: integer = 56 * (1 + #sections)
+    local directory: {string} = {}
+    for i, section in ipairs(sections) do
+        local stride = STRIDES[i]
+        local hash = i == 16 and binary.pad("", 32) or digest(section)
+        directory[i] = words({i - 1, 1, offset, #section, #section // stride, stride}) .. hash
+        sections[i] = binary.pad(section, (#section + 7) // 8 * 8)
+        offset += #sections[i]
+    end
+    local rows = table.concat(directory)
+
+    return "NUPPIR\0\1" .. words({1, 0, #sections, offset}) .. digest(rows) .. rows .. table.concat(sections)
+end
+
+export function write(program: {[string]: ir.Body}): string
+    local order: {string} = {}
+    local signatures: ir.Signatures = {}
+    for name, b in pairs(program) do
+        signatures[name] = b.arity
+        order[#order + 1] = name
+    end
+    table.sort(order)
+    local index: Index = {names = {}, ids = {}}
+    local empty = intern(index, "")
+    local ids: {[string]: integer} = {}
+    for i, name in ipairs(order) do
+        ids[name] = i - 1
+        intern(index, name)
+    end
+    local functions: {string}, bodies: {string}, names: {integer}, needs: {string} = {}, {}, {}, {}
+    local offset: integer = 0
+    for i, name in ipairs(order) do
+        local b = assert(program[name])
+        local start = #needs
+        local used: {[string]: boolean} = {}
+        ir.verify(b, signatures)
+        for at, op in ipairs(b.operations) do
+            local callee = b.names[at]
+            if op.kind == ir.CALL and not used[callee] then
+                needs[#needs + 1] = words({0, assert(ids[callee])})
+                used[callee] = true
+            end
+        end
+        local count = #needs - start
+        local data = body(b, index)
+        local revision: {string} = {name, word(b.arity), data}
+        for at, op in ipairs(b.operations) do
+            if op.kind == ir.CALL or op.kind == ir.COMPARE then
+                revision[#revision + 1] = b.names[at]
+            end
+        end
+        functions[i] = words({
+            intern(index, name),
+            b.arity - 1,
+            #b.operations,
+            offset,
+            #data,
+            count > 0 and start or 0,
+            count
+        }) .. digest(data) .. digest(table.concat(revision, "\0"))
+        names[i], bodies[i] = i - 1, data
+        offset += #data
+    end
+    local strings: {string} = {}
+    local moduleId = intern(index, "terminal")
+    offset = 0
+    for i, name in ipairs(index.names) do
+        strings[i] = words({offset, #name})
+        offset += #name
+    end
+
+    return assemble({
+        table.concat(strings),
+        table.concat(index.names),
+        words({
+            3,
+            empty,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            empty,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+        }),
+        "",
+        "",
+        words({0, 0, 1, 1, 1, 0, 2, 2, 4, 1}),
+        binary.pad("", 60),
+        table.concat(functions),
+        words(names),
+        table.concat(needs),
+        "",
+        "",
+        "",
+        "",
+        words({moduleId, 0, 0}),
+        table.concat(bodies)
+    })
+end

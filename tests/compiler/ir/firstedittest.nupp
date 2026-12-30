@@ -1,0 +1,153 @@
+-- The existing reader is an independent wire oracle only. No production
+-- compiler.edit module loads it or asks it to compile a rejected program.
+import compiler.edit.binary
+import compiler.edit.decisions
+import compiler.edit.image
+import compiler.edit.ir
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.store
+
+local M = {}
+const PROGRAM = [[local function sign(x: integer): integer
+    if x < 0 then
+        if 0 > x then return -7 else return 99 end
+    end
+    if x == 0 then return 0 end
+    return x
+end
+export function run(x: integer): integer return sign(x) end
+export function same(x: integer, y: integer): integer
+    if y == x then return 5 end
+    if x >= 0 then return 5 end
+    return y
+end]]
+
+local function checked(text: string): {[string]: ir.Body}
+    local known: ir.Signatures, program: {[string]: ir.Body} = {}, {}
+    for _, d in ipairs(source.parse(text)) do
+        local b = ir.check(text, d, known)
+        ir.verify(b, known)
+        program[d.name], known[d.name] = b, b.arity
+    end
+
+    return program
+end
+
+function M.portableImageAndSignedBoundaries(): nil
+    local program = checked(PROGRAM)
+    local data = image.write(program)
+    local shuffled: {[string]: ir.Body} = {}
+    for _, key in ipairs({"sign", "same", "run"}) do
+        shuffled[key] = assert(program[key])
+    end
+    assert(image.write(shuffled) == data)
+    local loader: any = require
+    local modules: any = loader("nupp.core.ir.module")
+    local memory: any = loader("nupp.core.ir.memory")
+    local admit: any = loader("nupp.core.ir.admit")
+    local interpret: any = loader("nupp.core.ir.interpret")
+    local m = modules.open(memory.ofString(data), {})
+    admit.all(admit.new(m))
+    local oracle = interpret.program(m, {})
+    for _, x in ipairs({math.mininteger, -1, 0, 1, math.maxinteger}) do
+        local got = ir.evaluate(program, "run", x, 0)
+        assert(got == (x < 0 and -7 or x))
+        local task = interpret.start(oracle, "run", {x})
+        assert(interpret.run(task) == "done" and task.gives[1] == got)
+        assert(ir.evaluate(program, "same", x, x) == 5)
+    end
+    local extremes = checked(
+        [[local function f(x: integer): integer
+        if x <= -1 then return -9223372036854775808 else return 9223372036854775807 end end]]
+    )
+    assert(ir.evaluate(extremes, "f", -1, 0) == math.mininteger)
+    assert(ir.evaluate(extremes, "f", 0, 0) == math.maxinteger)
+end
+
+local function compare(target: native.Target, b: ir.Body, tests: integer, nodes: integer): nil
+    local function emit(share: boolean, collide: boolean, budget: integer): native.Fragment
+        return native.encode(target, decisions.reduce(b, share, collide, budget), 0, {})
+    end
+
+    local raw, shared = emit(false, false, 0), emit(true, false, 8192)
+    assert(shared.tests == tests and shared.nodes == nodes and #shared.code < #raw.code)
+    assert(shared.code == emit(true, true, 8192).code)
+    local fallback = emit(true, true, 0)
+    assert(fallback.exhausted and fallback.code == raw.code)
+end
+
+function M.canonicalTestsAndSharedTails(): nil
+    local program = checked(PROGRAM)
+    local same = assert(program.same)
+    local sign = assert(program.sign)
+    compare("arm64", sign, 2, 5)
+    compare("x86_64", sign, 2, 5)
+    compare("arm64", same, 2, 4)
+    compare("x86_64", same, 2, 4)
+    local folded = checked(
+        [[local function f(x: integer): integer
+        if x < 0 then return 8 else return 8 end end]]
+    )
+    compare("arm64", assert(folded.f), 0, 1)
+    local other = checked(
+        [[local function f(x: integer, y: integer): integer
+        if 0 > x then
+            if x ~= y then return y else return 5 end
+        end
+        return 5 end]]
+    )
+
+    local function canonical(b: ir.Body): string
+        return native.encode("arm64", decisions.reduce(b, true, true, 8192), 0, {}).code
+    end
+
+    assert(canonical(same) == canonical(assert(other.f)))
+end
+
+function M.rejectsUnsupportedTextAndBadGraphs(): nil
+    for _, fragment in ipairs({"missing", "12 + 3", "9223372036854775808", "-9223372036854775809", "false"}) do
+        local ok, reason = pcall(checked, "local function f(x: integer): integer\n  return " .. fragment .. "\nend")
+        assert(not ok and tostring(reason):match("^2:%d+:"))
+    end
+    local b = assert(checked(PROGRAM).sign)
+    b.edges[1] = 0
+    assert(not pcall(ir.verify, b, {}))
+    b = assert(checked(PROGRAM).sign)
+    b.operations[2].x = #b.types
+    assert(not pcall(ir.verify, b, {}))
+    b = assert(checked(PROGRAM).sign)
+    b.types[1] = ir.BOOL
+    assert(not pcall(ir.verify, b, {}))
+end
+
+function M.declarationKeysAndCorruption(): nil
+    local c = store.new()
+    local cold = session.compile(PROGRAM, "arm64", c, nil, true)
+    local edited = PROGRAM:gsub("return %-7", "return -18")
+    local edit = session.compile(edited, "arm64", c, cold, true)
+    assert(#cold.checked == 3 and table.concat(edit.checked) == "sign")
+    assert(#edit.changed == 1 and edit.changed[1] == 1 and edit.entries[2].code == cold.entries[2].code)
+    local again = session.compile(edited, "arm64", c, edit, true)
+    assert(#again.checked == 0 and #again.selected == 0 and #again.changed == 0)
+    local undo = session.compile(PROGRAM, "arm64", c, again, true)
+    assert(#undo.checked == 0 and undo.entries[1].code == cold.entries[1].code)
+    local wrong = PROGRAM:gsub("sign%(x: integer%)", "sign(x: integer, y: integer)")
+    assert(not pcall(session.compile, wrong, "arm64", c, undo, true))
+    local saved = store.snapshot(c)
+    local restored = store.restore(saved)
+    assert(#session.compile(edited, "arm64", restored, nil, true).selected == 0)
+    assert(#session.compile(edited, "x86_64", restored, nil, true).selected == 3)
+    for _, bad in ipairs({
+        saved:sub(1, -2),
+        saved:sub(1, -2) .. string.char(saved:byte(-1) ~ 1),
+        saved:sub(1, 12) .. binary.word(0xffffffff) .. saved:sub(17),
+        saved:sub(1, 8) .. binary.word(1) .. saved:sub(13)
+    }) do
+        local clean = store.restore(bad)
+        assert(#session.compile(PROGRAM, "arm64", clean, nil, true).checked == 3)
+    end
+end
+
+return M

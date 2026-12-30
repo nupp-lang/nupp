@@ -1,0 +1,198 @@
+-- Syntax for the first executable subset. All locations are byte offsets
+-- into the revision, including the minus sign on a signed literal.
+export type Token = {
+    text: string,
+    at: integer
+}
+export type Statement = {
+    left: Token,
+    op: string,
+    right: Token,
+    yes: integer,
+    no: integer,
+    arguments: {Token}
+}
+export type Declaration = {
+    name: string,
+    public: boolean,
+    parameters: {string},
+    body: {Statement},
+    text: string,
+    first: integer
+}
+
+local type Cursor = {
+    source: string,
+    next: integer,
+    token: Token
+}
+
+export function reject(source: string, at: integer, message: string): never
+    local line, first = 1, 1
+    for index = 1, at - 1 do
+        if source:byte(index) == 10 then
+            line, first = line + 1, index + 1
+        end
+    end
+    error(("%d:%d: %s"):format(line, at - first + 1, message), 0)
+end
+
+local function advance(c: Cursor): Token
+    local old = c.token
+    local text = c.source
+    local at = c.next
+    while at <= #text and text:sub(at, at):match("%s") do
+        at += 1
+    end
+    local word = text:match("^[%a_][%w_]*", at)
+        or text:match("^%d+", at)
+        or text:match("^[<>=~]=", at)
+        or text:sub(at, at)
+    c.token = {text = word as string, at = at}
+    c.next = at + #c.token.text
+
+    return old
+end
+
+local function take(c: Cursor, text: string): boolean
+    if c.token.text ~= text then
+        return false
+    end
+    advance(c)
+
+    return true
+end
+
+local function expect(c: Cursor, text: string): nil
+    if not take(c, text) then
+        reject(c.source, c.token.at, "expected '" .. text .. "', got '" .. c.token.text .. "'")
+    end
+end
+
+const RESERVED = " and break do else elseif end false for function goto if in local nil not or repeat return then true until while export const global continue "
+
+local function name(c: Cursor): Token
+    local t = c.token
+    if not t.text:match("^[%a_]") or RESERVED:find(" " .. t.text .. " ", 1, true) then
+        reject(c.source, t.at, "expected an identifier")
+    end
+
+    return advance(c)
+end
+
+local function operand(c: Cursor): Token
+    local t = c.token
+    if take(c, "-") then
+        if not c.token.text:match("^%d") then
+            reject(c.source, c.token.at, "expected a decimal integer")
+        end
+        return {text = "-" .. advance(c).text, at = t.at}
+    end
+    if t.text:match("^%d") then
+        return advance(c)
+    end
+
+    return name(c)
+end
+
+const ORDERS: {
+    [string]: boolean
+} = {["=="] = true, ["~="] = true, ["<"] = true, [">"] = true, ["<="] = true, [">="] = true}
+
+local function statement(c: Cursor, body: {Statement}, depth: integer): integer
+    if depth > 64 then
+        reject(c.source, c.token.at, "branch nesting exceeds 64")
+    end
+    local id = #body + 1
+    local branch = take(c, "if")
+    if not branch then
+        expect(c, "return")
+    end
+    local value = operand(c)
+    local item: Statement = {left = value, op = "return", right = value, yes = 0, no = 0, arguments = {}}
+    body[id] = item
+    if branch then
+        if not ORDERS[c.token.text] then
+            reject(c.source, c.token.at, "expected a signed comparison")
+        end
+        item.op = advance(c).text
+        item.right = operand(c)
+        expect(c, "then")
+        item.yes = statement(c, body, depth + 1)
+        if take(c, "else") then
+            item.no = statement(c, body, depth + 1)
+            expect(c, "end")
+        else
+            expect(c, "end")
+            item.no = statement(c, body, depth + 1)
+        end
+    elseif take(c, "(") then
+        item.op = "call"
+        if not take(c, ")") then
+            repeat
+                item.arguments[#item.arguments + 1] = name(c)
+            until not take(c, ",")
+            expect(c, ")")
+        end
+    end
+
+    return id
+end
+
+local function integerType(c: Cursor): nil
+    expect(c, ":")
+    if not take(c, "integer") then
+        expect(c, "int64")
+    end
+end
+
+export function parse(text: string): {Declaration}
+    local c: Cursor = {source = text, next = 1, token = {text = "", at = 1}}
+    local known: {[string]: boolean} = {}
+    local result: {Declaration} = {}
+    advance(c)
+    while c.token.text ~= "" do
+        local first = c.token.at
+        local public = take(c, "export")
+        if not public then
+            expect(c, "local")
+        end
+        expect(c, "function")
+        local fn = name(c)
+        if known[fn.text] then
+            reject(text, fn.at, "duplicate function " .. fn.text)
+        end
+        known[fn.text] = true
+        expect(c, "(")
+        local params: {string} = {}
+        repeat
+            local param = name(c)
+            if #params == 2 or params[1] == param.text then
+                reject(text, param.at, "expected at most two distinct parameters")
+            end
+            params[#params + 1] = param.text
+            integerType(c)
+        until not take(c, ",")
+        expect(c, ")")
+        integerType(c)
+        local body: {Statement} = {}
+        statement(c, body, 1)
+        local last = c.token.at + 2
+        expect(c, "end")
+        result[
+            #result + 1
+        ] = {
+            name = fn.text,
+            public = public,
+            parameters = params,
+            body = body,
+            text = text:sub(first, last),
+            first = first
+        }
+    end
+    if #result == 0 then
+        reject(text, 1, "expected a function declaration")
+    end
+
+    return result
+end

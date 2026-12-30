@@ -1,0 +1,153 @@
+-- The only callable summary in this slice is a total, non-suspending
+-- plain-i64 function. No claims, inlining, or compile-time body reads.
+-- Only the callee signature and the relative slot enter a caller's key.
+import compiler.edit.binary
+import compiler.edit.selection
+import compiler.edit.ir
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.source
+import compiler.edit.store
+
+export type Entry = {
+    key: string,
+    name: string,
+    code: string
+}
+export type Revision = {
+    parent: {Entry}?,
+    target: native.Target,
+    entries: {Entry},
+    changed: {integer},
+    checked: {string},
+    selected: {string},
+    layoutChanged: boolean,
+    optimizeMs: number,
+    encodeMs: number
+}
+
+local function identity(
+    d: source.Declaration,
+    known: ir.Signatures,
+    slots: native.Slots,
+    base: integer,
+    target: native.Target,
+    share: boolean
+): string
+    local parts: {string} = {"i64-plain-v1", target, tostring(share), d.text}
+    for _, s in ipairs(d.body) do
+        if s.op == "call" then
+            local name = s.left.text
+            parts[#parts + 1] = name
+            parts[#parts + 1] = tostring(known[name])
+            parts[#parts + 1] = tostring((slots[name] or 0) - base)
+        end
+    end
+
+    return binary.digest(table.concat(parts, "\0"))
+end
+
+local type Work = {
+    index: integer,
+    job: selection.Job
+}
+
+local function accept(r: Revision, cache: store.Cache, index: integer, result: selection.Result): nil
+    local entry = r.entries[index]
+    assert(#result.fragment.code <= macho.SLOT, "native fragment exceeds development slot")
+    entry.code = result.fragment.code
+    r.optimizeMs += result.optimizeMs
+    r.encodeMs += result.encodeMs
+    store.remember(cache, entry.key, entry.code)
+end
+
+-- Task handles borrow their scope. Hold them on the call stack, at most
+-- three deep, while the calling thread selects the last body.
+local function dispatch(work: {Work}, results: {selection.Result}, i: integer, last: integer): nil
+    if i == last then
+        results[i] = selection.selectBody(work[i].job)
+        return
+    end
+    local scope = coroutine.scope()
+    local task = scope:work(work[i].job, selection.selectBody)
+    dispatch(work, results, i + 1, last)
+    results[i] = task:await()
+end
+
+local function selectAll(r: Revision, cache: store.Cache, work: {Work}, workers: integer): nil
+    local results: {selection.Result} = {}
+    for i = 1, #work, workers do
+        dispatch(work, results, i, math.min(#work, i + workers - 1))
+    end
+    for i, item in ipairs(work) do
+        accept(r, cache, item.index, results[i])
+    end
+end
+
+export function compile(
+    text: string,
+    target: native.Target,
+    cache: store.Cache,
+    previous: Revision?,
+    share: boolean,
+    workers: integer?
+): Revision
+    local limit = workers or 1
+    assert(limit >= 1 and limit <= 4)
+    local declarations = source.parse(text)
+    local known: ir.Signatures, slots: native.Slots, work: {Work} = {}, {}, {}
+    local revision: Revision = {
+        parent = previous and previous.entries,
+        target = target,
+        changed = {},
+        entries = {},
+        checked = {},
+        selected = {},
+        optimizeMs = 0,
+        encodeMs = 0,
+        layoutChanged = previous == nil or previous.target ~= target or #previous.entries ~= #declarations
+    }
+    for i, d in ipairs(declarations) do
+        local base = i * macho.SLOT
+        local key = identity(d, known, slots, base, target, share)
+        local code = cache.entries[key] or cache.lookup(key)
+        if code == nil then
+            local body = ir.check(text, d, known)
+            ir.verify(body, known)
+            revision.checked[#revision.checked + 1] = d.name
+            local calls: native.Slots = {}
+            for _, s in ipairs(d.body) do
+                if s.op == "call" then
+                    calls[s.left.text] = assert(slots[s.left.text])
+                end
+            end
+            work[
+                #work + 1
+            ] = {index = i, job = {body = body, target = target, base = base, slots = calls, share = share}}
+            revision.selected[#revision.selected + 1] = d.name
+        else
+            store.remember(cache, key, code)
+        end
+        local old = previous and previous.entries[i]
+        if old == nil or old.name ~= d.name then
+            revision.layoutChanged = true
+        end
+        if old == nil or old.key ~= key then
+            revision.changed[#revision.changed + 1] = i
+        end
+        revision.entries[i] = {name = d.name, key = key, code = code or ""}
+        known[d.name], slots[d.name] = #d.parameters, base
+    end
+    selectAll(revision, cache, work, limit)
+    if previous ~= nil and not revision.layoutChanged then
+        local patch: {integer} = {}
+        for _, i in ipairs(revision.changed) do
+            if revision.entries[i].code ~= previous.entries[i].code then
+                patch[#patch + 1] = i
+            end
+        end
+        revision.changed = patch
+    end
+
+    return revision
+end
