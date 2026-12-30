@@ -1,11 +1,12 @@
 -- Writes a program of the portable typed IR as native code, for the linker:
 --
---   nupp run tests/compiler/checks/nativebuild.nupp FILE.ir DIRECTORY TARGET
+--   nupp run tests/compiler/checks/nativebuild.nupp CASE|FILE.ir DIRECTORY TARGET
 --   sh scripts/core-bridge --program=DIRECTORY
 --
--- FILE.ir is a sealed module whose requires are calls and which has the function that
--- starts it, as tests/compiler/checks/native.nupp keeps one (`NUPP_NATIVE_KEEP`).
--- Beside it FILE.ir.adapters names the adapter of each function, one a line.
+-- CASE is a program of nupp.core.guestbuild. FILE.ir is a sealed module whose requires
+-- are calls and which has the function that starts it, as
+-- tests/compiler/checks/native.nupp keeps one (`NUPP_NATIVE_KEEP`). Beside it
+-- FILE.ir.adapters names the adapter of each function, one a line.
 local loader: any = require
 local files: any = loader("io")
 local memories: any = loader("nupp.core.ir.memory")
@@ -43,13 +44,19 @@ local function adapters(path: any): any
 end
 
 local path: any, directory: any, target: any = arg[1], arg[2], arg[3]
-assert(target ~= nil, "usage: nativebuild.nupp FILE.ir DIRECTORY TARGET")
+assert(target ~= nil, "usage: nativebuild.nupp CASE|FILE.ir DIRECTORY TARGET")
+local program: any
+if path:sub(-3) == ".ir" then
+    program = {bytes = read(path), adapters = adapters(path .. ".adapters"), start = START}
+else
+    program = loader("nupp.core.typedbuild").native(path)
+end
 local file: any = assert(files.open(directory .. "/runtime.s", "wb"))
 nativeprogram.emit(
     {
-        module = modules.open(memories.ofString(read(path)), {}),
-        adapters = adapters(path .. ".adapters"),
-        start = START,
+        module = modules.open(memories.ofString(program.bytes), {}),
+        adapters = program.adapters,
+        start = program.start,
         modules = {},
         roots = {},
         code = {},
