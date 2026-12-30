@@ -49,6 +49,14 @@ export type Inc = session.Inc
 
 export type Observer = session.Observer
 
+-- A module whose types are worked out: what finishes its check, and what lets go of all
+-- the walk had. One that is asked to end while it finishes ends right after.
+local record Walked
+    finish: function(): CheckResult
+
+    ended: function(): nil
+end
+
 --- Builds a query graph rooted at `rootDir`.
 ---
 --- @param rootDir the project root
@@ -284,7 +292,8 @@ export function new(rootDir: string, opts: table?): Inc
             -- Depending on the parse only on a miss is the point: on a hit the header
             -- depends on the text alone, which is all it was ever computed from.
             local parsed: parser.ParseResult?
-            if headerParses then
+            if headerParses or letting and openPaths[path] then
+                -- An open document is checked next, which wants the same parse.
                 parsed = self:get("parse", path)
             else
                 parsed = parser.parse(self:get("fileText", path), path)
@@ -550,6 +559,7 @@ export function new(rootDir: string, opts: table?): Inc
     -- Answers what finishes the check: the walk that types the module is done here, and
     -- what its functions do, which reads facts about functions elsewhere, is worked out
     -- by the answer, as often as those facts change.
+    -- Once nobody asks for that any more, `ended` lets go of what the walk had.
     --
     -- A function whose record holds is restored rather than walked. One restored that
     -- should have been walked is only found out at the end, and the walk is made again.
@@ -559,7 +569,7 @@ export function new(rootDir: string, opts: table?): Inc
         result: any,
         overrides: any,
         forced: {[string]: boolean}?
-    ): function(): CheckResult
+    ): Walked
         local seeded = {types = {}, typeDefs = {}, values = {}, valueDefs = {}, comptimeFunctions = {}}
         for _, entry in ipairs(self:get("projectPathEntries", path) or {}) do
             if entry.visibility == "module" and entry.type then
@@ -754,7 +764,7 @@ export function new(rootDir: string, opts: table?): Inc
         if overrides and overrides.strict ~= nil then
             fileStrict = overrides.strict
         end
-        local finish: any = nil
+        local finish: any, apart: any = nil, nil
         local moduleName = overrides and overrides.moduleName or envMod.moduleNameForPath(env, path)
         if kept then
             run = kept.open(path, {moduleName, fileStrict, self:get("generatedSource", path)}, forced or {}, readModule)
@@ -768,8 +778,8 @@ export function new(rootDir: string, opts: table?): Inc
             functionInspection = functionInspection,
             generatedSource = self:get("generatedSource", path),
             initialExports = seeded,
-            walked = function(rest: any): nil
-                finish = rest
+            walked = function(rest: any, takeApart: any): nil
+                finish, apart = rest, takeApart
             end,
         })
 
@@ -780,11 +790,11 @@ export function new(rootDir: string, opts: table?): Inc
             error(problem, 0)
         end
         local walkedReads = tracked.reads
-        local again: any = nil
+        local again: Walked? = nil
 
-        return function(): CheckResult
+        local function finishing(): CheckResult
             if again then
-                return again()
+                return (again as Walked).finish()
             end
             frame.parent = innermostCheck
             activeModules[path] = frame
@@ -815,9 +825,11 @@ export function new(rootDir: string, opts: table?): Inc
                     for name in pairs(forced or {}) do
                         stale[name] = true
                     end
-                    again = walkParsedModule(self, path, result, overrides, stale)
+                    apart()
+                    local walked = walkParsedModule(self, path, result, overrides, stale)
+                    again = walked
 
-                    return again()
+                    return walked.finish()
                 end
                 run.keep(frame.partial == nil)
             end
@@ -847,14 +859,46 @@ export function new(rootDir: string, opts: table?): Inc
                 reads = views.union(walkedReads, tracked.reads),
             }
         end
+
+        local running, over = false, false
+
+        local function ended(): nil
+            if running then
+                over = true
+            elseif again then
+                (again as Walked).ended()
+            else
+                apart()
+            end
+        end
+
+        return Walked(ended = ended, finish = function(): CheckResult
+            running = true
+            local ok, answer = pcall(finishing)
+            running = false
+            if over then
+                ended()
+            end
+            if not ok then
+                error(answer, 0)
+            end
+
+            return answer as CheckResult
+        end)
     end
 
     -- A module's types, which only what it reads of other modules' declarations can
     -- change. `checkModule` finishes it, so a function elsewhere that starts to
     -- allocate types none of its callers again.
-    q:defineKept("typedModule", function(self: any, path: any): function(): CheckResult
-        return walkParsedModule(self, path, self:get("parse", path), nil)
-    end)
+    q:defineKept(
+        "typedModule",
+        function(self: any, path: any): Walked
+            return walkParsedModule(self, path, self:get("parse", path), nil)
+        end,
+        function(walked: any): nil
+            walked.ended()
+        end
+    )
 
     local function checkModule(self: any, path: any): CheckResult
         checkpoint()
@@ -866,7 +910,7 @@ export function new(rootDir: string, opts: table?): Inc
             return {diags = result.errors, moduleType = nil, syntax = true, result = result}
         end
 
-        local checked = self:get("typedModule", path)()
+        local checked = self:get("typedModule", path).finish()
         if letting then
             local entries = self:unrecorded("projectPathEntries", path) or {}
             letting.checked(path, envMod.moduleNameForPath(env, path), checked, entries)
@@ -1734,7 +1778,11 @@ export function new(rootDir: string, opts: table?): Inc
 
     local function apiCheckParsed(path: string, parsed: any, overrides: any): (CheckResult, {any})
         local deps, result = q:observe(function(): any
-            return walkParsedModule(q, path, parsed, overrides)()
+            local walked = walkParsedModule(q, path, parsed, overrides)
+            local checked = walked.finish()
+            walked.ended()
+
+            return checked
         end)
 
         return result, deps

@@ -28,12 +28,8 @@ local function nextRegistered(_: any, after: integer): (integer?, string?)
     return nil, nil
 end
 
---- A typed identity for a value in a [](types.Store).
+--- A typed identity for a value in a [](Store).
 ---
---- `id` and `name` are all a key holds at runtime. `_valueType` is never
---- present: it mentions `T` in both positions so that keys are invariant, which
---- is what makes a wrong write through one a checker error rather than a
---- silent widening.
 --- @export
 export record Key<T>
     constructor(self, name: string?)
@@ -107,6 +103,7 @@ end
 --- @export
 local createStore: function(): Store
 
+--- An independent typed bag indexed by keys.
 export interface Store
     --- Creates an empty typed store.
     function create(): Store

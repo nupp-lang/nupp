@@ -25,7 +25,10 @@ export type Relocation = {
 
 export type Code = {
     bytes: string,
-    calls: {Relocation}
+    calls: {Relocation},
+
+    --- The bytes each of the buffer's causes was marked for.
+    sizes: {[integer]: integer}?
 }
 
 export type Buffer = {
@@ -42,7 +45,11 @@ export type Buffer = {
     --- The parts that name a callee, and what of the caller they keep.
     linked: {integer},
     names: {string},
-    held: {[integer]: boolean}
+    held: {[integer]: boolean},
+
+    --- Where what each cause is given for ends: after this many parts.
+    marks: {integer},
+    causes: {integer}
 }
 
 export function new(): Buffer
@@ -54,7 +61,9 @@ export function new(): Buffer
         branchTargets = {},
         linked = {},
         names = {},
-        held = {}
+        held = {},
+        marks = {},
+        causes = {}
     }
 end
 
@@ -66,6 +75,12 @@ end
 export function label(b: Buffer, label: integer): nil
     assert(b.labels[label] == nil, "x64: label defined twice")
     b.labels[label] = #b.parts
+end
+
+--- Says that what was written since the last mark is there for `cause`.
+export function mark(b: Buffer, cause: integer): nil
+    local at = #b.marks + 1
+    b.marks[at], b.causes[at] = #b.parts, cause
 end
 
 export function branch(b: Buffer, opcode: string, target: integer): nil
@@ -146,7 +161,14 @@ export function finish(b: Buffer, short: boolean?): Code
         calls[i] = {offset = ends[piece] - RELATIVE_BYTES, name = b.names[i], held = b.held[i]}
     end
 
-    return {bytes = table.concat(b.parts), calls = calls}
+    local sizes: {[integer]: integer}, before: integer = {}, 0
+    for at, cause in ipairs(b.causes) do
+        local size: integer = ends[b.marks[at]]
+        sizes[cause] = (sizes[cause] or 0) + size - before
+        before = size
+    end
+
+    return {bytes = table.concat(b.parts), calls = calls, sizes = sizes}
 end
 
 -- Reserve enough for a far veneer per relocation. `place` shares veneers

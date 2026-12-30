@@ -403,7 +403,7 @@ export function importmodule(p: any, b: any): string?
                 and declaration.patternSource == node
                 and (imported.pattern.alias or imported.pattern.sourceName) == b.token
             )
-            and b.token == b.definition.token
+            and cst.declaredBy(b.definition, b.token)
             and p.byDefinition[b.definition] == b
             and imported.owner == b.owner
             and site
@@ -772,14 +772,15 @@ local function assignForwardLocals(parsed: any, replaced: {[any]: any}): nil
         parsed.root,
         function(token: any): nil
             local definition = token.definition
-            if definition and definition.token == token and definition.lexical and definition.scopeFrom then
+            if definition and definition.lexical and definition.scopeFrom and cst.declaredBy(definition, token) then
                 declared[#declared + 1] = definition
             end
         end,
         function(node: any): nil
             local base = node.kind == "funcStmt" and node.name and node.name.base
             if base and #node.name == 1 then
-                statements[base] = true
+                -- A symbol names the place of its token.
+                statements[base.ownPlace or base] = true
             end
         end
     )
@@ -1211,7 +1212,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
 
     local function binding(token: any, owner: any): nil
         local definition = token.definition
-        if definition and definition.lexical and definition.token == token then
+        if definition and definition.lexical and cst.declaredBy(definition, token) then
             need(p.byDefinition[definition] == nil, "duplicate checked declaration")
             local b: any = {
                 id = #p.bindings,
@@ -1403,7 +1404,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             p.foreignValues[node.name.definition] = true
         end
         local base = node.kind == "funcStmt" and node.name and node.name.base
-        if base and base.definition and base.definition.token ~= base then
+        if base and base.definition and not cst.declaredBy(base.definition, base) then
             p.assignedFunctions[base.definition] = true
         end
         for _, target in ipairs(node.kind == "assignStmt" and node.targets or {node.target}) do
@@ -1607,12 +1608,30 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
     -- The checker names an exported function a call reaches before its
     -- statement by the definition it hoisted, which the statement then
     -- replaces. Such a call names the function the statement declares.
+    -- What each declaring token declares by now, by what a declaration holds of it.
+    local declares: {[any]: any} = {}
+    local declaring: function(any): nil
+    declaring = function(node: any): nil
+        if cst.isToken(node) then
+            if node.ownPlace ~= nil then
+                declares[node.ownPlace] = node.definition
+            end
+            return
+        end
+        for _, child in ipairs(node) do
+            declaring(child)
+        end
+    end
     local hoistedReferences: function(any): nil
     hoistedReferences = function(node: any): nil
         if cst.isToken(node) then
             local definition = node.definition
-            local declared = definition and definition.token and definition.token.definition
-            if declared ~= definition and p.hoistedFunctions[declared] and p.byDefinition[definition] == nil then
+            local declared = definition and definition.token and declares[definition.token]
+            if declared ~= nil
+                and declared ~= definition
+                and p.hoistedFunctions[declared]
+                and p.byDefinition[definition] == nil
+            then
                 node.definition = declared
             end
             return
@@ -1622,6 +1641,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         end
     end
     if next(p.hoistedFunctions) ~= nil then
+        for _, module in ipairs(p.modules) do
+            declaring(module.parsed.root)
+        end
         for _, module in ipairs(p.modules) do
             hoistedReferences(module.parsed.root)
         end
@@ -1776,7 +1798,9 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
         ) .. " at " .. owner.scope.path .. ":" .. tostring(token and token.line)
         -- A chunk reads a name nothing declares, or what the prelude declares
         -- (`io`, `require`), as the running program's global of that name.
-        if p.chunk and (definition == nil or definition.token ~= token and p.byDefinition[definition] == nil) then
+        if p.chunk
+            and (definition == nil or not cst.declaredBy(definition, token) and p.byDefinition[definition] == nil)
+        then
             p.globals[token] = environmentRead(token, owner)
             return
         end
@@ -1786,7 +1810,7 @@ export function describe(modules: {any}, entryModule: string, options: any?): an
             p.unresolved[#p.unresolved + 1] = {owner = owner.id, token = token, location = location}
             return
         end
-        if definition.token == token then
+        if cst.declaredBy(definition, token) then
             return
         end
         local b = p.byDefinition[definition]
@@ -3630,7 +3654,7 @@ export function verify(p: any): boolean
         need(
             b.pack and b.definition == b.token and b.definition.vararg and p.byDefinition[b.definition] == b
             or b.definition == b.token.definition
-            and b.definition.token == b.token
+            and cst.declaredBy(b.definition, b.token)
             and p.byDefinition[b.definition] == b,
             "binding identity mismatch"
         )

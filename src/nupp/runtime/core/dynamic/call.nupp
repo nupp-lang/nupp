@@ -174,10 +174,10 @@ export function metamethod(ctx: voidptr, callee: uint64, count: uint64, a: uint6
     return passing(ctx, callee, count, a, b, c, continuation.FIRST)
 end
 
---- Calls `callee` with the two values, whose claims it takes, for whether its first
---- result is true.
-export function truth(ctx: voidptr, callee: uint64, a: uint64, b: uint64): uint64
-    return passing(ctx, callee, 2ULL, a, b, values.NIL, continuation.TRUTH)
+--- Calls `callee` with `count` of the values, whose claims it takes, for whether its
+--- first result is true.
+export function truth(ctx: voidptr, callee: uint64, count: uint64, a: uint64, b: uint64, c: uint64): uint64
+    return passing(ctx, callee, count, a, b, c, continuation.TRUTH)
 end
 
 --- Calls `callee` with `count` of the values, whose claims it takes, for its first

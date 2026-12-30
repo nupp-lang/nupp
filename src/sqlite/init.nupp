@@ -27,26 +27,16 @@ library is provided on the native core; a target without one cannot build a
 program that reaches it.
 ]]
 
+import sqlite.internal.contracts.{Column, Error, StorageClass}
+
+export sqlite.internal.contracts.{Column, Error, StorageClass}
+
 const contracts = require("sqlite.internal.contracts")
 const serde = require("serde")
 const document = require("serde.document")
 local target = require("nupp.runtime.target")
 
 const _PROVIDER_REQUIRES = "@requires-dynamically nupp.runtime.provider.nativesqlite"
-
---- A failed SQLite call: [](Error.code) is the extended result code,
---- [](Error.primary) the primary one to compare with [](BUSY),
---- [](CONSTRAINT) and the rest, [](Error.name) its symbolic name, and
---- [](Error.offset) the byte offset of a syntax error in [](Error.sql).
-export type Error = contracts.Error
-
-export const Error = contracts.Error
-
---- A storage class: `integer`, `float`, `text`, `blob` or `null`.
-export type StorageClass = contracts.StorageClass
-
---- What a column holds: nil for NULL.
-export type Column = contracts.Column
 
 --- A row: its columns by name. A NULL column is absent.
 export type Row = {[string]: Column}

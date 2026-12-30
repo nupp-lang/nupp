@@ -72,8 +72,8 @@ export function explain(recipe: any, bytes: string, original: unknown): errors.E
         valid, problem = pcall(cursor.finish, cursor)
     end
     if not valid then
-        return errors.wrap(problem, cursor:path(), cursor:offset())
+        return errors.wraperror(problem, cursor:path(), cursor:offset())
     end
 
-    return errors.wrap(original, "$", nil)
+    return errors.wraperror(original, "$", nil)
 end

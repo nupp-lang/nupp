@@ -40,6 +40,7 @@ local trialheap: any = loader("nupp.core.lowering.own.typed.trialheap")
 local memories: any = loader("nupp.core.ir.memory")
 local modules: any = loader("nupp.core.ir.module")
 local seal: any = loader("nupp.core.ir.seal")
+local typedcases: any = loader("typedcases")
 local typedcross: any = loader("typedcross")
 local typedruns: any = loader("typedruns")
 local BUILD: any = ROOT .. "/build/core-units"
@@ -670,7 +671,7 @@ for _, prefix in ipairs({"unwinds.", "crosses."}) do
 end
 do
     local runs: any = {}
-    for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
+    for _, cases in ipairs({typedcases.CASES, typedcases.NATIVE_CASES}) do
         for _, case in ipairs(cases) do
             for _, prefix in ipairs({"runs.", "unwinds.", "crosses."}) do
                 runs[prefix .. case.name] = true
@@ -838,7 +839,7 @@ local CASES: any = {
 -- A reason that isn't one of a failed check, which only has to be there.
 const ANY_REASON = "any"
 
-for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
+for _, cases in ipairs({typedcases.CASES, typedcases.NATIVE_CASES}) do
     for _, case in ipairs(cases) do
         local reason: any = case.gives == nil and ANY_REASON or nil
         for _, prefix in ipairs({"runs.", "unwinds.", "crosses."}) do

@@ -4,6 +4,14 @@ Shared-byte regions retain immutable engine-owned storage.
 They require the Nupp engine host supplied by a stamped binary.
 
 ```nupp
+--- Immutable bytes shared across workers without copying.
+---
+--- Slices retain the same allocation. Positions are zero-based byte offsets; `view` and
+--- `viewas` borrow storage, while `tostring` copies it into a string. `copy`
+--- creates bytes from a string and `readfile` reads directly into storage.
+--- `Buffer:freeze()` consumes a buffer and copies its unread bytes into a region.
+--- These operations require the engine host supplied by a stamped binary.
+--- `SharedBytes` becomes `string` when workers can share long-string storage.
 const SharedBytes = bytes.SharedBytes
 
 const region = SharedBytes.copy("hello, region")

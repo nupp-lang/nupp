@@ -178,21 +178,35 @@ local function selectInstruction(s: state.State, at: integer): nil
 end
 
 --- Selects `f`, whose C calls follow System V or Win64, under `allocation` or
---- one made here.
-export function run(f: ir.Function, systemV: boolean, allocation: allocate.Allocation?): Result
-    local s = state.new(f, systemV, allocation)
+--- one made here. `entersByCall` is as `state.State` says.
+export function run(f: ir.Function, systemV: boolean, allocation: allocate.Allocation?, entersByCall: boolean?): Result
+    local s = state.new(f, systemV, allocation, entersByCall)
     entry(s)
-    local order = s.emitted
+    -- Only what was lowered from the typed IR says what its code is for.
+    local measured = f.cause ~= 0
+    if measured then
+        code.mark(s.b, 0)
+    end
+    local order, causes = s.emitted, f.causes
     for at, block in ipairs(order) do
         code.label(s.b, block)
         enterBlock(s, block)
         compare.prepare(s, block, order[at + 1] or 0)
+        local seldom = f.cold ~= nil and (f.cold as {[integer]: boolean})[block] and 1 or 0
         for instruction = f.blockStart[block], f.blockEnd[block] do
             selectInstruction(s, instruction)
+            if measured then
+                code.mark(s.b, 2 * causes[instruction] + seldom)
+            end
         end
         saves.leave(s.saves, block)
     end
     local finished = code.finish(s.b, true)
 
-    return {bytes = finished.bytes, calls = finished.calls, frameBytes = s.frame}
+    return {
+        bytes = finished.bytes,
+        calls = finished.calls,
+        frameBytes = s.frame,
+        sizes = measured and finished.sizes or nil
+    }
 end

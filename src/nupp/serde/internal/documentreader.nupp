@@ -153,7 +153,7 @@ export record Reader is core.DocumentReader, own.Closeable
         local child = Reader(value = value, source = value:context() or self.source, used = false, expired = false)
         local result = adapter:readcontents(child)
         if not child.used then
-            error(publication.failure(adapter, result, "document adapter did not consume its contents"), 0)
+            error(publication.discardfailed(adapter, result, "document adapter did not consume its contents"), 0)
         end
 
         return result
@@ -268,13 +268,16 @@ export record Reader is core.DocumentReader, own.Closeable
     end
 end
 
+--- Reads a document through the [](serde.DocumentReader) contract, as a
+--- codec's own reader would.
 export function reader(value: documents.Document): Reader
     return Reader(value = value, source = value:context(), used = false, expired = false)
 end
 
+--- Copies a document into one that owns all of its values.
 export function snapshot(value: documents.Document): documents.Document
     local input = reader(value)
-    local result = documents.documentAdapter():readcontents(input)
+    local result = documents.adapter():readcontents(input)
     input:finish()
     return result
 end

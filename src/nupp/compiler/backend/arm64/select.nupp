@@ -188,6 +188,18 @@ local function selectInstruction(s: state.State, i: state.Instruction): nil
     state.finish(s, (i.fused or i.selected or i.omitted) and 0 or i.result, i.rd, s.extended)
 end
 
+const WORD_BYTES = 4
+
+-- Says that the words after the first `before` are there for what instruction `at` of
+-- `block` is for.
+local function measure(s: state.State, at: integer, block: integer, before: integer): nil
+    local sizes, cold = s.code.sizes, s.f.cold
+    if sizes ~= nil then
+        local key = 2 * s.f.causes[at] + (cold ~= nil and cold[block] and 1 or 0)
+        sizes[key] = (sizes[key] or 0) + (#s.code.words - before) * WORD_BYTES
+    end
+end
+
 -- Selects the block at place `order` of the order selected.
 local function selectBlock(s: state.State, order: integer): nil
     local f, code = s.f, s.code
@@ -202,6 +214,7 @@ local function selectBlock(s: state.State, order: integer): nil
         local op = f.op[at]
         code.opCounts[op] = code.opCounts[op] + 1
         code.opWords[op] = code.opWords[op] + #code.words - before
+        measure(s, at, block, before)
     end
     saves.leave(s.saves, block)
     s.lrSavedExits[block], s.lrStaleExits[block] = s.lrSaved, s.lrStale
@@ -226,7 +239,9 @@ local function selectLater(s: state.State, reach: integer): nil
         local distance: integer = #code.words + 1 - word
         s.pairFloor = #code.words + 1
         code.words[word] = branch(s.laterCondition[later], distance * 4)
+        local before = #code.words
         state.edge(s, s.laterEdge[later], 0)
+        measure(s, s.f.edgeFrom[s.laterEdge[later]], 0, before)
     end
 end
 

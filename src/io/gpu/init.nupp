@@ -38,6 +38,8 @@ applied with `buffer:view(layout)` without allocating device storage.
 Transfers remain dense; layout-aware kernels consume the explicit metadata.
 ]]
 
+export nupp.gpu.layout.{Layout}
+
 local {
     type Buffer as ApiBuffer,
     type Shared as ApiShared,
@@ -46,14 +48,11 @@ local {
 } = require("nupp.gpu.api")
 local limits = require("nupp.gpu.limits")
 local {type Provider} = require("nupp.gpu.contracts")
-local tensorlayout = require("nupp.gpu.layout")
 
 local function provider(): Provider
     return require("nupp.runtime.bindings.gpu")
 end
 
-export type Layout = tensorlayout.Layout
-export const Layout = tensorlayout.Layout
 export type Buffer<T> = ApiBuffer<T>
 export type Shared<T> = ApiShared<T>
 export type Phases = ApiPhases

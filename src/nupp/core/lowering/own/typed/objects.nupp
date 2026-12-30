@@ -9,6 +9,7 @@ one that belongs to a region has the one below, as its owner is counted for it.
 ]]
 
 const calls = require("nupp.core.lowering.own.typed.calls")
+const codesizes = require("nupp.core.codesizes")
 const ir = require("nupp.compiler.backend.ir")
 const reading = require("nupp.core.lowering.own.typed.reading")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
@@ -849,6 +850,7 @@ export function addDetours(l: Lowering): nil
     local done: integer = 0
     while done < #l.detours do
         done += 1
+        ir.because(l.f, codesizes.DETOUR)
         addDetour(l, l.detours[done])
     end
     for block = first, #l.f.blockStart do

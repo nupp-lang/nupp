@@ -203,7 +203,15 @@ local function judges(ctx: voidptr, callee: uint64, a: uint64, b: uint64): uint6
     nativeclaims.claimAny(ctx, a)
     nativeclaims.claimAny(ctx, b)
 
-    return call.truth(ctx, callee, a, b)
+    return call.truth(ctx, callee, 2ULL, a, b, values.NIL)
+end
+
+-- Compares two Sets as `set` says, by what one's metatable has for it.
+local function routed(ctx: voidptr, route: uint64, set: uint64, a: uint64, b: uint64): uint64
+    nativeclaims.claimAny(ctx, a)
+    nativeclaims.claimAny(ctx, b)
+
+    return call.truth(ctx, route, 3ULL, values.TAG_INTEGER | set, a, b)
 end
 
 local function order(ctx: voidptr, orEqual: boolean, left: uint64, right: uint64): uint64
@@ -222,8 +230,11 @@ local function order(ctx: voidptr, orEqual: boolean, left: uint64, right: uint64
     if orEqual then
         meta, set = guestmeta.META_LE, setoperations.SUBSET
     end
-    if guestsetops.route(ctx, set, a, b) == values.TRUE then
+    local route = guestsetops.route(ctx, set, a, b)
+    if route == values.TRUE then
         return tells(ctx, guestsetops.operate(ctx, set, a, b) == values.TRUE)
+    elseif route ~= values.NIL then
+        return routed(ctx, route, set, a, b)
     end
     local callee = guestmeta.binaryMeta(ctx, meta, a, b)
     if callee ~= 0ULL then
@@ -250,11 +261,23 @@ export function eq(ctx: voidptr, left: uint64, right: uint64): uint64
     local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
     if guestarith.equal(a, b) == 1ULL then
         return tells(ctx, true)
-    elseif guestmeta.tableof(a) ~= 0ULL and guestmeta.tableof(b) ~= 0ULL then
-        local callee = guestmeta.binaryMeta(ctx, guestmeta.META_EQ, a, b)
-        if callee ~= 0ULL then
-            return judges(ctx, callee, a, b)
+    end
+    local callee: uint64 = 0ULL
+    if guestmeta.tableof(a) ~= 0ULL and guestmeta.tableof(b) ~= 0ULL then
+        -- Two Sets are equal when they hold the same members.
+        local route = guestsetops.route(ctx, setoperations.EQUAL, a, b)
+        if route == values.TRUE then
+            return tells(ctx, guestsetops.operate(ctx, setoperations.EQUAL, a, b) == values.TRUE)
+        elseif route ~= values.NIL then
+            return routed(ctx, route, setoperations.EQUAL, a, b)
         end
+        callee = guestmeta.binaryMeta(ctx, guestmeta.META_EQ, a, b)
+    else
+        -- Two structs of one type are when their declaration says so.
+        callee = guestmeta.structequality(ctx, a, b)
+    end
+    if callee ~= 0ULL then
+        return judges(ctx, callee, a, b)
     end
 
     return tells(ctx, false)

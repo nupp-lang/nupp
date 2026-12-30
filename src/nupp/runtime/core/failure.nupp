@@ -52,11 +52,12 @@ export const CYCLE: uint64 = 12ULL
 -- An error made of a text that gets its line from the operation it leaves (`caught`).
 const UNPLACED: uint64 = 15ULL
 
--- A line's words in `State.sources`, their bytes, and where they start.
-const LINE_BYTES: uint64 = 24ULL
+-- A line's bytes in `State.sources`, and where the first is. The name of its file
+-- starts with how long that is.
+const LINE_BYTES: uint64 = 8ULL
 const LINES: uint64 = 8ULL
-const NAME_LENGTH: int64 = 8
-const LINE: int64 = 16
+const NAME: uint64 = 8ULL
+const LINE_MASK: uint64 = 0xffffffffULL
 
 -- What a message has after its file and after its line.
 const COLON: uint64 = 0x3aULL
@@ -73,13 +74,14 @@ local function located(ctx: voidptr, value: uint64, position: uint64): uint64
         if lines == 0ULL or text == 0ULL or position == 0ULL or position > native.load64(native.pointer(lines), 0) then
             return value
         end
-        local line = native.pointer(lines + LINES + (position - 1ULL) * LINE_BYTES)
+        local line = native.load64(native.pointer(lines + LINES + (position - 1ULL) * LINE_BYTES), 0)
+        local name = lines + (line >> nativestate.LINE_BITS)
         local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
         local guard = corestrings.open(h, state as corestrings.Builder*)
         local builder = state as corestrings.Builder*
-        local refused = corestrings.append(h, builder, native.load64(line, 0), native.load64(line, NAME_LENGTH))
+        local refused = corestrings.append(h, builder, name + NAME, native.load64(native.pointer(name), 0))
             | corestrings.appendWord(h, builder, COLON, 1ULL)
-            | corestrings.appendInteger(h, builder, native.index(native.load64(line, LINE)))
+            | corestrings.appendInteger(h, builder, native.index(line & LINE_MASK))
             | corestrings.appendWord(h, builder, COLON_SPACE, 2ULL)
             | corestrings.appendString(h, builder, text)
         if refused ~= 0ULL then

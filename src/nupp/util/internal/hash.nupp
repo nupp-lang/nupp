@@ -30,7 +30,7 @@ local function hashString(borrows bytes: string | Span<uint8>): string
     return string.format("%08x%08x", hi, lo)
 end
 
---- Hashes bytes with FNV-1a over 64 bits.
+--- Hashes bytes with FNV-1a over 64 bits, as sixteen lowercase hexadecimal digits.
 ---
 --- @param value the bytes to hash
 --- @return the hash, as sixteen lowercase hexadecimal digits

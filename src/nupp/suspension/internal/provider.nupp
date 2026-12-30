@@ -706,7 +706,7 @@ local function attempted(firstError: any, fn: any, argument: any): any
     return firstError
 end
 
-local function closeInstallation(self: any): nil
+local function closeExtent(self: any): nil
     if self._released then
         return
     end
@@ -795,35 +795,35 @@ local function installHandler(handler: Handler, transparent: boolean, schedules:
     else
         previous = installed[co]
     end
-    -- The close runs the handler's shutdown and the pumps, which the checker cannot
-    -- prove non-suspending; the contract promises it, as it does for any provider.
-    -- The coroutine's slot keeps the record as well as the caller, who holds the one
-    -- obligation to close it.
-    --
-    -- What is stored is the installation, not the handler: a park belongs to the extent
-    -- that accepted it, and one handler may be installed by two of them. Released as it
-    -- is made: an obligation held in a local here would cost every installation the
-    -- closure its scoped cleanup is built from, and one is made per task scope.
-    local installation: any = @unsafe own.release(
-        contract.Installed(
-            close = closeInstallation as any,
-            handler = handler,
-            transparent = transparent,
-            _co = co,
-            _previous = previous,
-            _schedules = schedules,
-            _restored = false,
-            _released = false,
-            _parks = {}
-        )
-    )
+    -- The coroutine's slot holds the extent, and the caller the installation, which is
+    -- the obligation to close it. What is stored isn't the handler: a park belongs to
+    -- the extent that accepted it, and one handler may be installed by two of them. The
+    -- extent's state is a table of this file's own, because nobody outside has any
+    -- business reading it.
+    local extent: any = {
+        handler = handler,
+        _co = co,
+        _previous = previous,
+        transparent = transparent,
+        _schedules = schedules,
+        _restored = false,
+        _released = false,
+        _parks = {}
+    }
     if co == nil then
-        providerState.mainInstalled = installation
+        providerState.mainInstalled = extent
     else
-        setInstalled(co, installation)
+        setInstalled(co, extent)
     end
 
-    return installation as contract.Installed
+    return contract.Installed(
+        -- The close runs the handler's shutdown and the pumps, which the checker cannot
+        -- prove non-suspending; the contract promises it, as it does for any provider.
+        close = function(_: any): nil
+            closeExtent(extent)
+        end as any,
+        handler = handler
+    )
 end
 
 --- Installs `handler` for suspensions performed on this coroutine.

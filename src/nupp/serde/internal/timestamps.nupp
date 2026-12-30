@@ -11,7 +11,12 @@ end
 
 local months: {integer} = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
 
-export function parseDateTime(text: string): core.Timestamp
+--- Parses an RFC 3339 date-time.
+---
+--- @param text the date-time, such as `2026-10-10T12:00:00.5Z`
+--- @return the timestamp
+--- @raises string when the text is not a valid date-time
+export function parsedatetime(text: string): core.Timestamp
     local y, m, d, h, minute, second, fraction = text:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)(.*)Z$")
     if y == nil then
         error("expected a UTC date-time", 2)
@@ -44,7 +49,11 @@ export function parseDateTime(text: string): core.Timestamp
     return core.Timestamp(seconds = tostring(days * 86400 + hour * 3600 + min * 60 + sec), nanos = nanos)
 end
 
-export function dateTime(borrows value: core.Timestamp): string
+--- Formats a timestamp as an RFC 3339 date-time in UTC.
+---
+--- @param value the timestamp
+--- @return the date-time, with fractional seconds only when there are any
+export function formatdatetime(borrows value: core.Timestamp): string
     local seconds = math.tointeger(tonumber(value.seconds))
     if seconds == nil or seconds % 1 ~= 0 or value.nanos < 0 or value.nanos >= 1000000000 then
         error("invalid timestamp", 2)
@@ -116,7 +125,11 @@ local function seconds(text: string): nil
     end
 end
 
-export function epoch(borrows value: core.Timestamp): string
+--- Formats a timestamp as epoch seconds.
+---
+--- @param value the timestamp
+--- @return the seconds, with a fraction only when there is one
+export function formatepoch(borrows value: core.Timestamp): string
     seconds(value.seconds)
     if value.nanos < 0 or value.nanos >= 1000000000 then
         error("invalid nanoseconds", 2)
@@ -134,7 +147,12 @@ export function epoch(borrows value: core.Timestamp): string
     return whole .. "." .. ("%09d"):format(nanos):gsub("0+$", "")
 end
 
-export function parseEpoch(text: string): core.Timestamp
+--- Parses epoch seconds, with an optional fraction.
+---
+--- @param text the seconds, such as `1700000000.25`
+--- @return the timestamp
+--- @raises string when the text is not a number of seconds
+export function parseepoch(text: string): core.Timestamp
     local whole, fraction = text:match("^(%-?%d+)%.(%d+)$")
     if whole == nil then
         seconds(text)

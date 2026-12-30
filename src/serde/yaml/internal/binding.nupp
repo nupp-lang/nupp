@@ -48,7 +48,7 @@ end
 -- A failure inside a child, placed at the child: one that already knows
 -- where it happened keeps its own place.
 local function placed(source: Source, value: documents.Document, path: string, problem: unknown): never
-    local wrapped = errors.wrap(problem, path, nil)
+    local wrapped = errors.wraperror(problem, path, nil)
     if wrapped.line ~= nil then
         error(wrapped, 0)
     end
@@ -92,7 +92,7 @@ local record Unknown is core.UnknownReader, own.Closeable
         local result = adapter:readcontents(contents)
         local complete, problem = pcall(contents.finish, contents)
         if not complete then
-            error(publication.failure(adapter, result, problem), 0)
+            error(publication.discardfailed(adapter, result, problem), 0)
         end
 
         return result
@@ -197,7 +197,7 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
         end
 
         return self:checked(function(): number
-            return numbers.floating(value, width, true)
+            return numbers.float(value, width, true)
         end)
     end
 
@@ -254,7 +254,7 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
         self:consume("string")
         local text = self.value:string()
         return self:checked(function(): core.Timestamp
-            return timestamps.parseDateTime(text)
+            return timestamps.parsedatetime(text)
         end)
     end
 
@@ -269,7 +269,7 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
         local result = adapter:readcontents(contents)
         local complete, problem = pcall(contents.finish, contents)
         if not complete then
-            error(publication.failure(adapter, result, problem), 0)
+            error(publication.discardfailed(adapter, result, problem), 0)
         end
 
         return result
@@ -400,7 +400,7 @@ local record Reconstruction<T, M is core.Member> is Decoder<T>
             placed(source, value, "$", result)
         end
         if not input.used then
-            error(publication.failure(self.discard, result, "binding did not consume its value"), 0)
+            error(publication.discardfailed(self.discard, result, "binding did not consume its value"), 0)
         end
 
         return result as T

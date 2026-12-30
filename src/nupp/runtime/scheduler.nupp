@@ -380,11 +380,11 @@ local function drive(box: any, operation: string): nil
             step()
         elseif taskqueue.ready() == 0 then
             hostPark(operation, box)
-        elseif suspensionHost.turnAvailable() then
-            suspensionHost.consumeTurn()
+        elseif suspensionHost.turnavailable() then
+            suspensionHost.consumeturn()
             runReady()
         else
-            suspensionHost.deferTurn()
+            suspensionHost.deferturn()
         end
     end
 end
@@ -688,7 +688,7 @@ end
 
 -- A task's body, entered under the driver and leaving it however it ends.
 local function entered(body: any): any
-    local canpark = suspensionHost.delegatedCanPark()
+    local canpark = suspensionHost.delegatedcanpark()
 
     return function(...: any): ...any
         local handling = readiness.installscheduler(frameDriver(rawFrame(), suspendpark, canpark))
@@ -1366,13 +1366,13 @@ local function run(...: any): ...any
     end
     local scope = open(limit, timeoutms)
     -- The body's raw coroutines wait with it, and are cancelled when it leaves.
-    local parkOutward = suspensionHost.delegatedPark()
+    local parkOutward = suspensionHost.delegatedpark()
 
     local function outward(_: suspensionHost.Handler, waiting: suspensionHost.Waiting, cancel: function(): nil): nil
         parkOutward(waiting, cancel)
     end
 
-    local handling = readiness.installscheduler(frameDriver(rawFrame(), outward, suspensionHost.delegatedCanPark()))
+    local handling = readiness.installscheduler(frameDriver(rawFrame(), outward, suspensionHost.delegatedcanpark()))
     local installation: any = @unsafe own.release(handling)
     local answer = packed(pcall(body, scope))
     local released, releaseProblem = pcall(installation.close, installation)

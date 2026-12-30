@@ -270,8 +270,9 @@ local function elementOf(c: state.Checker, at: any, receiver: any, key: any): an
 end
 
 -- Whether anything but its declaration assigns the variable `definition` declares.
-local function reassigned(definition: any): boolean
-    for _, write in ipairs(definition.token.writes or {}) do
+local function reassigned(c: state.Checker, definition: any): boolean
+    local token = c.declaringTokens[definition.token] or definition.token
+    for _, write in ipairs(token.writes or {}) do
         if not write.path:find("[%.%*%[]") then
             return true
         end
@@ -325,7 +326,7 @@ export function holdLists(c: state.Checker, stat: any): boolean
         then
             c.facts.summaries()
             local held = itemsName(definition)
-            if not reassigned(definition) and c.lookupEntry(held) == nil then
+            if not reassigned(c, definition) and c.lookupEntry(held) == nil then
                 local at = firstToken(c.view, stat)
                 stats[#stats + 1] = localStatement(at, held, editioncollections.list(at, nameNode(at, name)))
             end

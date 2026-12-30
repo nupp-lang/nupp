@@ -15,6 +15,8 @@ const metatables = require("nupp.internal.metatable")
 const corelibrary = require("nupp.compiler.vm.corelibrary")
 const coresystem = require("nupp.runtime.provider.coresystem")
 const foreigncalls = require("nupp.runtime.foreigncalls")
+const hostedstorage = require("nupp.core.ir.hostedstorage")
+const luaload = require("nupp.runtime.luaload")
 const errors = require("nupp.core.ir.errors")
 const graphs = require("nupp.core.ir.graph")
 const layouts = require("nupp.core.ir.layout")
@@ -215,6 +217,29 @@ local function handled(called: any, handler: any, given: Values): Values
     return table.pack(xpcall(called, handler, table.unpack(given as {any}, 1, given.n))) as Values
 end
 
+-- The modules the running program turned out not to have.
+local absent: {[string]: boolean} = {}
+
+-- What `require` gives code that is loaded as it runs. A module the running program has
+-- is that one, so its state is there once. Another is loaded from its source, as
+-- `require` as a value does, and is kept in `package.loaded`.
+local function required(name: string): any
+    local loader: function(string): any = require
+    if not absent[name] then
+        local found, value = pcall(loader, name)
+        if found then
+            return value
+        end
+        local lacks = "module '" .. name .. "' not found:\n\t" .. luaload.NOT_IN_IMAGE
+        if type(value) ~= "string" or not (value as string):find(lacks, 1, true) then
+            error(value, 0)
+        end
+        absent[name] = true
+    end
+
+    return (luaload.functions.require(name))
+end
+
 -- The library's calls by the name the IR has for each. One is passed its operands, a
 -- pack as so many, and gives its results in a row.
 const LIBRARY: {[string]: any} = {
@@ -310,7 +335,7 @@ const LIBRARY: {[string]: any} = {
 
     -- What the program carries is there under its names already, and a module that
     -- starts answers its own exports.
-    MODULE_REQUIRE = require,
+    MODULE_REQUIRE = required,
     MODULE_PUBLISH = function(exports: any): any
         return exports
     end,
@@ -1020,7 +1045,9 @@ local function step(p: Program, f: Frame): Values?
             if does == nil and coresystem.native then
                 invoke(p, f, apply, nativeCall(called), givenTo(p, f, called))
                 return nil
-            elseif does == nil then
+            end
+            does = does or hostedstorage.CALLS[called]
+            if does == nil then
                 refuse(f, "calls the library's " .. called .. ", which code that is loaded as it runs has not")
             end
             invoke(p, f, apply, does, TAKES_PACK[called] and givenTo(p, f, called) or passedTo(p, f, called))

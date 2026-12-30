@@ -47,7 +47,7 @@ local record Project<T, V is own.Copyable> is Entry<T>
     function write(self, borrows value: T, exclusive sink: json.Writer, budget: lowering.Budget?): nil
         local ok, problem = pcall(self.writeTo, self, value, sink, budget)
         if not ok then
-            error(errors.wrap(problem, self.path, nil), 0)
+            error(errors.wraperror(problem, self.path, nil), 0)
         end
     end
 
@@ -87,7 +87,7 @@ local record Field<T, S is own.Closeable, M is core.Member> is structures.FieldC
         if child == nil then
             return false
         end
-        local path = self.path .. "[" .. json.encode(member.name) .. "]"
+        local path = self.path .. "[" .. json.encodevalue(member.name) .. "]"
         local encoding = self.resolver:resolve(adapter, child, path)
         if encoding == nil then
             return false
@@ -136,7 +136,7 @@ local record Structure<T> is lowering.Encoding<T>
         out:put("}")
     end
 end
-local record SelectStructure<T, M is core.Member> is structures.Consumer<T, M, lowering.Encoding<T>?>
+local record SelectStructure<T, M is core.Member> is structures.StructureConsumer<T, M, lowering.Encoding<T>?>
     @readonly resolver: lowering.EncodeResolver<M>
     @readonly plan: plans.Plan<M>
     @readonly path: string
@@ -181,7 +181,7 @@ local record Primitive<T> is lowering.Encoding<T>
         elseif self.kind == "boolean" then
             sink:write(value == true)
         else
-            sink:write(numbers.floating((value as unknown as number) * 1, 64))
+            sink:write(numbers.float((value as unknown as number) * 1, 64))
         end
     end
 
@@ -194,7 +194,7 @@ local record Primitive<T> is lowering.Encoding<T>
         elseif self.kind == "boolean" then
             out:put(value == true and "true" or "false")
         else
-            out:put(json.number(numbers.floating((value as unknown as number) * 1, 64)))
+            out:put(json.number(numbers.float((value as unknown as number) * 1, 64)))
         end
     end
 end

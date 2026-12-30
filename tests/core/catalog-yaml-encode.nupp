@@ -2,6 +2,7 @@
 -- same value under YAML 1.2 and 1.1, sorted keys, refusals with paths, and a
 -- seeded round trip through decodevalue.
 local serde = require("serde")
+local json = require("serde.json")
 local yaml = require("serde.yaml")
 
 local score = 0
@@ -55,7 +56,7 @@ local ambiguous = {
 local quoted = 0
 for _, text in ipairs(ambiguous) do
     local encoded = yaml.encodevalue(text)
-    local decoded = yaml.decodevalue(encoded, yaml.NULL)
+    local decoded = yaml.decodevalue(encoded, json.NULL)
     if encoded:sub(1, 1) == "\"" and decoded == text then
         quoted = quoted + 1
     end
@@ -66,7 +67,7 @@ end
 
 -- Keys sort by type, then value, so equal values write equal text.
 local mixed = yaml.encodevalue({b = 1, a = {2, 3}, [10] = "ten", [2] = "two", [true] = "t", [false] = "f"})
-local empties = yaml.encodevalue({list = yaml.asarray({}), map = {}})
+local empties = yaml.encodevalue({list = json.asarray({}), map = {}})
 if mixed == "false: f\ntrue: t\n2: two\n10: ten\na:\n- 2\n- 3\nb: 1\n" and empties == "list: []\nmap: {}\n" then
     score = score + 4
 end
@@ -172,7 +173,7 @@ generate = function(depth: integer): any
         for index = 1, random(4) do
             list[index] = generate(depth + 1)
         end
-        return yaml.asarray(list)
+        return json.asarray(list)
     end
     local map: {[any]: any} = {}
     for _ = 1, random(4) do
@@ -181,7 +182,7 @@ generate = function(depth: integer): any
         map[key] = generate(depth + 1)
     end
 
-    return yaml.asobject(map)
+    return json.asobject(map)
 end
 
 local same: function(any, any): boolean

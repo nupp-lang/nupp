@@ -1824,6 +1824,41 @@ function M.anEditInACycleComesBackToTheEditedModule(): nil
     testAssert.eq(said[1].message, fresh[1].message)
 end
 
+-- What a query computed is taken apart as soon as nothing reads it again: once
+-- released, once computed anew, once evicted and at the end of the session, and each
+-- only once.
+function M.anAnswerThatEndsIsTakenApart(): nil
+    local q = query.new()
+    local ended: {any} = {}
+    local made: integer = 0
+    q:setInput("text", "a", 1)
+    q:defineKept(
+        "walk",
+        function(self: any, key: any): any
+            made += 1
+
+            return {number = made, text = self:get("text", key)}
+        end,
+        function(value: any): nil
+            ended[#ended + 1] = value.number
+        end
+    )
+    testAssert.eq(q:get("walk", "a").number, 1)
+    testAssert.eq(#ended, 0, "a kept answer stands")
+    q:release("walk", "a")
+    q:release("walk", "a")
+    testAssert.eq(table.concat(ended, " "), "1", "a released one is taken apart, once")
+    testAssert.eq(q:get("walk", "a").number, 2)
+    q:setInput("text", "a", 2)
+    testAssert.eq(q:get("walk", "a").number, 3)
+    testAssert.eq(table.concat(ended, " "), "1 2", "so is one that was replaced")
+    q:evict("walk", "a")
+    testAssert.eq(table.concat(ended, " "), "1 2 3")
+    q:get("walk", "a")
+    q:close()
+    testAssert.eq(table.concat(ended, " "), "1 2 3 4")
+end
+
 -- Validating every member of a cycle along every path round it would not end.
 function M.aDenseCycleIsValidatedOnce(): nil
     local q = query.new()
@@ -1958,6 +1993,39 @@ function M.oldAnswersGoWhenNothingNeedsThem(): nil
     q:evict("leaf", "a")
     q:finish()
     testAssert.eq(q.claims.standing, 0)
+end
+
+-- An answer worked out again after `release` names types of its own, which stand as
+-- long as it does. One that read the earlier answer keeps what that named.
+function M.aReleasedAnswerStandsWholeOnceWorkedOutAgain(): nil
+    local q, side = letting()
+    q:define("leaf", function(self: any, key: any): any
+        return {text = self:get("text", key), made = side.current}
+    end)
+    q:define("tree", function(self: any, key: any): any
+        return {made = side.current, parts = {self:get("leaf", key)}}
+    end)
+    q:define("top", function(self: any, key: any): any
+        return {made = side.current, parts = {self:get("tree", key)}}
+    end)
+    q:setInput("text", "a", 0)
+    q:get("top", "a")
+    q:finish()
+    testAssert.eq(q.claims.standing, 3)
+    for _ = 1, 20 do
+        q:release("tree", "a")
+        q:finish()
+        wholeMemo(q, side)
+        testAssert.eq(#q:get("tree", "a").parts, 1)
+        q:finish()
+        wholeMemo(q, side)
+        testAssert.eq(q.claims.standing, 4, "the tree that the top read and the one that stands")
+    end
+    q:setInput("text", "a", 1)
+    q:get("top", "a")
+    q:finish()
+    wholeMemo(q, side)
+    testAssert.eq(q.claims.standing, 3)
 end
 
 function M.aComputationThatRaisesLeavesNothing(): nil

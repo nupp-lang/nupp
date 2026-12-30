@@ -30,7 +30,22 @@ const START = cursors.START
 const END = cursors.END
 const TEXT = cursors.TEXT
 
---- XML mapping for one field, beside serde's renames and representations.
+--- XML mapping for one field: attributes, flattened lists, list member and
+--- map entry names, the namespace to write, and timestamp and base64
+--- representations.
+---
+--- ```nupp
+--- local xml = serde.xml
+--- local record Item
+---     id: string
+---     tags: {string} = {}
+--- end
+--- local items = xml.codec(Item, {fields = {
+---     id = xml.FieldOptions(attribute = true),
+---     tags = xml.FieldOptions(flattened = true, name = "tag"),
+--- }})
+--- assert(items:encode(Item(id = "7", tags = {"a", "b"})) == [[<Item id="7"><tag>a</tag><tag>b</tag></Item>]])
+--- ```
 export record FieldOptions
     --- The element or attribute name, overriding the naming policy.
     @readonly name: string?
