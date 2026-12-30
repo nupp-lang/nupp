@@ -2,6 +2,8 @@ local coretexts = require("nupp.compiler.vm.coretexts")
 
 -- The widest line the formatter keeps whole.
 local WIDTH = 120
+-- The widest a comment's line gets.
+const COMMENT_WIDTH = 88
 -- A builder word holds this many bytes.
 local WORD_BYTES = 8
 
@@ -30,6 +32,19 @@ local function words(text: string, match: boolean?): {string}
     return calls
 end
 
+-- Adds the comment that quotes `text`, on as many lines as it needs.
+local function comment(lines: {string}, text: string): nil
+    local line = "        --"
+    for word in ("\"" .. text .. "\""):gmatch("%S+") do
+        if #line + 1 + #word > COMMENT_WIDTH then
+            lines[#lines + 1] = line
+            line = "        --"
+        end
+        line ..= " " .. word
+    end
+    lines[#lines + 1] = line
+end
+
 -- The runtime's text ids and the code appending each text, from the one
 -- table (nupp.compiler.vm.coretexts). A leaf has no data, so each text is
 -- kept as code.
@@ -56,7 +71,7 @@ export function source(): string
         -- Canonical ids avoid capturing every exported constant again when
         -- the VM initializer constructs append's closure.
         lines[#lines + 1] = (index == 1 and "    if" or "    elseif") .. " id == " .. tostring(entry.id) .. "ULL then"
-        lines[#lines + 1] = "        -- \"" .. entry.text .. "\""
+        comment(lines, entry.text)
         local calls = words(entry.text)
         local whole = "        return " .. table.concat(calls, " | ")
         if #whole <= WIDTH then

@@ -909,7 +909,9 @@ export function append(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): 
             | strings.appendWord(h, b, 0x7079742074616874ULL, 8ULL)
             | strings.appendWord(h, b, 0x65ULL, 1ULL)
     elseif id == 186ULL then
-        -- "the value may already own the object it is stored in, and nothing would free two objects that own each other: make one of the two references weak, make both objects in one region, or keep both in an object that owns them"
+        -- "the value may already own the object it is stored in, and nothing would free
+        -- two objects that own each other: make one of the two references weak, make
+        -- both objects in one region, or keep both in an object that owns them"
         return strings.appendWord(h, b, 0x756c617620656874ULL, 8ULL)
             | strings.appendWord(h, b, 0x6c612079616d2065ULL, 8ULL)
             | strings.appendWord(h, b, 0x776f207964616572ULL, 8ULL)
