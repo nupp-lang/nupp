@@ -209,6 +209,11 @@ export function le(ctx: voidptr, a: uint64, b: uint64): uint64
     return order(ctx, true, a, b)
 end
 
+--- Whether `left` and `right` are equal without asking a metamethod, as a word.
+export function same(ctx: voidptr, left: uint64, right: uint64): uint64
+    return guestarith.equal(dynamicvalues.plain(left), dynamicvalues.plain(right))
+end
+
 export function eq(ctx: voidptr, left: uint64, right: uint64): uint64
     local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
     if guestarith.equal(a, b) == 1ULL then

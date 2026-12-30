@@ -130,14 +130,15 @@ local function bytes(text: string): string
     return table.concat(lines)
 end
 
--- The function that goes on with a frame: into the code the table at place `at` of the
--- constants has for the frame's function.
+-- The function that goes on with a frame: into the frame's function, which the table at
+-- place `at` of the constants has, and which looks for what it goes on with where this
+-- leaves that. Its own parameters mean nothing then.
 local function entering(at: integer): machine.Function
     return reader.read(
         (
             [[
 function %%%s(i64, i64, i64, i64, i64, i64, i64) -> i64 tail {
-sig0 = (i64, i64, i64, i64, i64) -> (i64, i64) tail
+sig0 = (i64) -> (i64, i64) tail
 block0(v0: i64, v1: i64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64):
 v7 = load.i64 v0+%d
 v8 = load.i64 v7+%d
@@ -145,12 +146,25 @@ v9 = iconst.i64 3
 v10 = ishl v1, v9
 v11 = iadd v8, v10
 v12 = load.i64 v11
-v13, v14 = call_indirect sig0, v12(v0, v2, v3, v4, v5)
+store.i64 v2, v0+%d
+store.i64 v3, v0+%d
+store.i64 v4, v0+%d
+store.i64 v5, v0+%d
+v13, v14 = call_indirect sig0, v12(v0)
 store.i64 v14, v0+%d
 return v13
 }
 ]]
-        ):format(ENTER, nativestate.CONSTANTS as integer, at * WORD_BYTES, nativestate.STATUS as integer)
+        ):format(
+            ENTER,
+            nativestate.CONSTANTS as integer,
+            at * WORD_BYTES,
+            nativestate.RESUMING as integer,
+            nativestate.RESUMING as integer + WORD_BYTES,
+            nativestate.RESUMING as integer + 2 * WORD_BYTES,
+            nativestate.RESUMING as integer + 3 * WORD_BYTES,
+            nativestate.STATUS as integer
+        )
     )[1]
 end
 
@@ -219,12 +233,12 @@ local function starting(name: string): machine.Function
             (
                 [[
 function %%%s(i64) -> i64 tail {
-sig0 = (i64) -> i64 tail
+sig0 = (i64) -> (i64, i64) tail
 fn1 = %%%s sig0
 block0(v0: i64):
-v1 = call fn1(v0)
-store.i64 v1, v0+%d
-return v1
+v1, v2 = call fn1(v0)
+store.i64 v2, v0+%d
+return v2
 }
 ]]
             ):format(START_MAIN, name, nativestate.STATUS as integer)
@@ -471,6 +485,7 @@ export function emit(
         nativestate.RESULTS as integer,
         context.SERVICE_SCOPE as integer,
         nativestate.CONSTANTS as integer,
+        nativestate.RESUMING as integer,
         layoutOf
     )
     local whole = begun.lowered
@@ -488,16 +503,14 @@ export function emit(
     -- A frame has its function's number, from 1.
     local resumes: {integer | string} = {0}
     for id in ipairs(begun.views) do
-        lowering.add(begun, id)
-        local f = whole.functions[id] as machine.Function
-        local resumed: machine.Function? = whole.resumed[id]
-        whole.functions[id], whole.resumed[id] = nil, nil
-        add(f)
-        resumes[id + 1] = 0
-        if resumed ~= nil then
-            add(resumed as machine.Function)
-            resumes[id + 1] = programtext.symbolOf(resumed.name, target)
+        local fine, problem = pcall(lowering.add, begun, id)
+        if not fine then
+            error(begun.views[id].name .. ": " .. tostring(problem), 0)
         end
+        local f = whole.functions[id] as machine.Function
+        whole.functions[id] = nil
+        add(f)
+        resumes[id + 1] = whole.goesOn[id] and programtext.symbolOf(f.name, target) or 0
     end
     local tables, numbers = laidOut(whole, m, source.adapters)
     local d = Data(

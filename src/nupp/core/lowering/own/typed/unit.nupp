@@ -19,13 +19,13 @@ export type Constant = {
 }
 
 --- What the functions of a unit are and need. A function's number is its place in the
---- unit. `resumed` has the code that goes on from its suspension points, where it has
---- any. `variables` is where each module variable is in the module's storage and
+--- unit. `goesOn` says which can suspend, so that they are called again to go on.
+--- `variables` is where each module variable is in the module's storage and
 --- `storage` what that storage has to let go of. `captures` is that of a function's
 --- object, by name.
 export type Lowered = {
     functions: {ir.Function},
-    resumed: {[integer]: ir.Function},
+    goesOn: {boolean},
     constants: {Constant},
     variables: {integer},
     storage: Table,
@@ -61,14 +61,15 @@ export type Begun = {
     lowered: Lowered
 }
 
---- Readies the functions of the module `m`, once each is verified. `results`, `scope`
---- and `constants` are the places in a context that `Layout` has by those names, and
---- `typeAt` what the runtime knows a type of the module as.
+--- Readies the functions of the module `m`, once each is verified. `results`, `scope`,
+--- `constants` and `resuming` are the places in a context that `Layout` has by those
+--- names, and `typeAt` what the runtime knows a type of the module as.
 export function begin(
     m: modules.Module,
     results: integer,
     scope: integer,
     constants: integer,
+    resuming: integer,
     typeAt: function(type_: integer): integer
 ): Begun
     local admitted = admit.new(m)
@@ -84,7 +85,7 @@ export function begin(
     local storage = shapes.closureTable(m.types, variables)
     local made: Lowered = {
         functions = {},
-        resumed = {},
+        goesOn = {},
         constants = {},
         variables = {},
         storage = storage,
@@ -101,6 +102,7 @@ export function begin(
         results = results,
         scope = scope,
         constants = constants,
+        resuming = resuming,
         constantAt = function(kind: string, key: string): integer
             local name = kind .. " " .. key
             local place = known[name]
@@ -128,10 +130,7 @@ end
 export function add(begun: Begun, id: integer): nil
     local g = begun.views[id]
     begun.lowered.functions[id] = lowering.lower(g, begun.layout, id)
-    local after = lowering.resume(g, begun.layout, id)
-    if after ~= nil then
-        begun.lowered.resumed[id] = after as ir.Function
-    end
+    begun.lowered.goesOn[id] = lowering.goesOn(g)
 end
 
 --- Lowers all functions of the module `m`, as `begin` has it.
@@ -141,9 +140,10 @@ export function lower(
     results: integer,
     scope: integer,
     constants: integer,
+    resuming: integer,
     typeAt: function(type_: integer): integer
 ): Lowered
-    local begun = begin(m, results, scope, constants, typeAt)
+    local begun = begin(m, results, scope, constants, resuming, typeAt)
     for id in ipairs(begun.views) do
         add(begun, id)
     end

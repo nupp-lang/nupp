@@ -50,6 +50,7 @@ const taken: {[string]: {integer}} = {}
 
 export const LAYOUT: state.Layout = {
     results = 512,
+    resuming = 512 - 32,
     scope = 640 - 16,
     constants = 640 - 8,
     constantAt = function(kind: string, key: string): integer
@@ -97,6 +98,10 @@ export type Kinds = {
 export function world(): Kinds
     local all = graph.types()
     local of: {[string]: integer} = {}
+    -- What another world's functions capture has types of that world.
+    for name in pairs(captured) do
+        captured[name] = nil
+    end
     for _, kind in ipairs({
         "i8",
         "i16",
@@ -169,6 +174,26 @@ export function zeros(size: integer): oracle.Memory
     return oracle.Memory(bytes = bytes, stackBase = size)
 end
 
+--- Leaves `words` where a function looks for the frame it goes on with
+--- (`Layout.resuming`).
+export function resuming(memory: oracle.Memory, words: {integer}): nil
+    for index, word in ipairs(words) do
+        for at = 0, 7 do
+            memory.bytes[CONTEXT + LAYOUT.resuming + (index - 1) * 8 + at + 1] = word >> at * 8 & 255
+        end
+    end
+end
+
+--- What `f` is called with to go on, which reads the context alone.
+export function unread(f: machine.Function): {integer}
+    local arguments: {integer} = {CONTEXT}
+    for index = 2, #f.signature.params do
+        arguments[index] = 0
+    end
+
+    return arguments
+end
+
 --- Runs `f` on `arguments`.
 export function answer(
     f: machine.Function,
@@ -212,7 +237,7 @@ export function answer(
         count += #shapes.partsOf(types, result.type)
     end
     if g.signature.fails then
-        local failure = count > 0 and made.word2 or made.word
+        local failure = made.word2
         if failure ~= 0 then
             return {values = {}, failed = failure}
         end

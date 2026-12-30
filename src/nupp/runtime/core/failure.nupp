@@ -216,11 +216,11 @@ export function raising(ctx: voidptr): boolean
     return true
 end
 
---- Ends a call that answered `status`, at `position`, or `raised`, which is made an
+--- Ends a call that answered `status`, at `position`, or `failed`, which is made an
 --- error here. Answers the status, whose error has a place.
-export function ended(ctx: voidptr, status: uint64, raised: boolean, position: uint64): uint64
+export function ended(ctx: voidptr, status: uint64, failed: boolean, position: uint64): uint64
     @unsafe do
-        if raised then
+        if failed then
             local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
             local held = native.load64(services, native.fieldOffset<guestscope.Services>("raised"))
             local level = native.load64(services, native.fieldOffset<guestscope.Services>("raisedLevel"))
