@@ -581,6 +581,55 @@ do
     raising(kinds, g, {anything, anything, anything})
 end
 
+-- Ten words and nine floats, more than registers hold, by name and through a value.
+-- Each is `a` plus its place, and counts as often as its place says.
+do
+    const WORDS, FLOATS = 10, 9
+    local ends: any = {{to = 2, passes = {}}}
+    local parameters: any = {}
+    for index = 1, WORDS + FLOATS do
+        parameters[index] = takes(index > WORDS and f64 or i64, graph.PLAIN)
+    end
+    local many: any, given: any = begin("typed.summed", parameters, {takes(i64, graph.PLAIN)}, true)
+    local sum: any = constant(many, 0)
+    for index = 1, WORDS + FLOATS do
+        local word: any = given[index]
+        if index > WORDS then
+            word = emit(many, "to.int.checked", i64, {word}, {plain(i64)}, nil, ends)
+        end
+        local often: any = emit(many, "mul.wrapping", i64, {word, constant(many, index)}, {plain(i64)})
+        sum = emit(many, "add.wrapping", i64, {sum, often}, {plain(i64)})
+    end
+    emit(many, "return", 0, {sum}, {})
+    raising(kinds, many)
+    helpers[#helpers + 1] = many
+
+    local g: any, p: any = program("many")
+    local passes: any = {}
+    for index = 1, WORDS + FLOATS do
+        local word: any = emit(g, "add.wrapping", i64, {p[1], constant(g, index)}, {plain(i64)})
+        passes[index] = index > WORDS and emit(g, "to.float", f64, {word}, {plain(f64)}) or word
+    end
+    local signature: any = many.signature
+    local first: any = emit(g, "call", 0, passes, {plain(i64)}, {name = "typed.summed", signature = signature}, ends)
+    local value: any = emit(g, "const.function", 0, {}, {trialheap.ref(callable, 0)}, {
+        name = "typed.summed",
+        signature = signature
+    })
+    local second: any = emit(
+        g,
+        "call.value",
+        0,
+        {value, table.unpack(passes)},
+        {plain(i64)},
+        {signature = signature},
+        ends
+    )
+    local both: any = emit(g, "add.wrapping", i64, {first, second}, {plain(i64)})
+    emit(g, "return", 0, {emit(g, "sub.wrapping", i64, {both, p[2]}, {plain(i64)})}, {})
+    raising(kinds, g)
+end
+
 -- `a` calls that each wait for the next one.
 do
     local g: any, p: any = program("deep")
@@ -606,6 +655,10 @@ do
     end
     for _, g in ipairs(shared) do
         local list: any = runs[g.name] and programs or helpers
+        if runs[g.name] then
+            -- What starts a program takes a status from each.
+            g.signature.fails = true
+        end
         list[#list + 1] = g
     end
 end
@@ -714,17 +767,14 @@ local function around(): any
     end
     local start: any, poll: any = UNIT .. ".program", "nupp.runtime.core.nativetasks.poll"
 
-    return {
-        [start] = {machine = dispatching(start, 4, "v1", {"v0", "v2", "v3"}, starts), depth = 1},
-        [poll] = {machine = forwarding(poll, 2, WAITS .. ".poll"), depth = 1}
-    }
+    return {dispatching(start, 4, "v1", {"v0", "v2", "v3"}, starts), forwarding(poll, 2, WAITS .. ".poll")}
 end
 
 -- An error is the reason with this added (nupp.core.typedunits).
 const FAILED = 4096
 
 -- What runs: a program, its arguments, how often its polls wait, its result, and the
--- reason it fails for, where it does.
+-- reason it fails for, where it does, or `some` for any.
 local CASES: any = {
     {"sum", 100, 3, 0, 15150},
     {"sum", 3, 1 << 62, 0, 0, "overflow"},
@@ -757,6 +807,7 @@ local CASES: any = {
     {"packed", 21, 7, 0, 1028},
     {"fields", 5, 7, 0, 7005},
     {"deep", 500000, 1, 0, 125000250001},
+    {"many", 100, 7, 0, 42933},
     {"deep", 1 << 40, 1, 0, 0, "arena"}
 }
 
@@ -770,7 +821,7 @@ for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
     end
 end
 
--- How native/corec/nativearena.h ends a program whose calls fill the arena.
+-- How native/program/nativearena.h ends a program whose calls fill the arena.
 const ARENA_OVERFLOW_STATUS = 70
 
 local function quote(value: any): any
@@ -892,14 +943,14 @@ local function linked(mode: any): (any, any)
     return (runs and runs ~= "" and quote(runs) .. " " or "") .. quote(built), bundle
 end
 
-local numbers: any = {}
-for id, g in ipairs(programs) do
-    numbers[g.name:gsub("^typed%.", "")] = id
-end
 local passed, failures = 0, 0
 local asked: any = arg[1] or "all"
 for _, mode in ipairs(asked == "all" and {"normal", "spill"} or {asked}) do
     local tool: any, bundle: any = linked(mode)
+    local numbers: any = {}
+    for id, g in ipairs(programs) do
+        numbers[g.name:gsub("^typed%.", "")] = id
+    end
     for _, case in ipairs(CASES) do
         local reason: any = case[6]
         local code: any = state.REASONS[reason or ""] or 0

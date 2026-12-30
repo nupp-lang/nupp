@@ -25,34 +25,61 @@ export function program(ctx: voidptr, which: uint64, a: uint64, b: uint64): uint
     return failure.made(ctx, which + a + b)
 end
 
---- Runs program `which` in the context `ctx`, whose polls wait `polls` times. Answers
---- its result for `what` 0, its status for 1 and how many objects it left for 2.
-export function run(ctx: voidptr, which: uint64, a: uint64, b: uint64, polls: uint64, what: uint64): uint64
+-- Runs program `which` to its end, leaves its status in the context and answers its
+-- result.
+local function finished(ctx: voidptr, which: uint64, a: uint64, b: uint64, polls: uint64): uint64
+    native.store64(ctx, waits.POLLS, polls)
+    local answer = program(ctx, which, a, b)
+    while nativestate.statusOf(ctx) == nativestate.SUSPENDED do
+        answer = nativetasks.resume(ctx, continuation.take(ctx), 0ULL, 0ULL)
+    end
+
+    return answer
+end
+
+-- The status of the program that just ended, whose error it lets go.
+local function ended(ctx: voidptr): uint64
     @unsafe do
-        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-        local before = h.liveCount
-        native.store64(ctx, waits.POLLS, polls)
-        local answer = program(ctx, which, a, b)
-        while nativestate.statusOf(ctx) == nativestate.SUSPENDED do
-            answer = nativetasks.resume(ctx, continuation.take(ctx), 0ULL, 0ULL)
-        end
         local status = nativestate.statusOf(ctx)
         if status > nativestate.DROPPED then
             local code = native.load64(native.pointer(status), failure.PLACE) & CODE_MASK
             nativeclaims.release(ctx, status)
             status = FAILED + code
         end
-        if what == STATUS then
-            return status
-        elseif what == LEFT then
-            nativetasks.unwind(ctx)
-            local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
-            while claims.drain(h, q, DRAINED) do
-            end
 
-            return h.liveCount - before
+        return status
+    end
+end
+
+-- How many objects there are once every released one is gone.
+local function living(ctx: voidptr): uint64
+    @unsafe do
+        nativetasks.unwind(ctx)
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        while claims.drain(h, q, DRAINED) do
         end
 
-        return answer
+        return h.liveCount
     end
+end
+
+--- Runs program `which` in the context `ctx`, whose polls wait `polls` times. Answers
+--- its result for `what` 0, its status for 1 and how many objects it left for 2. The
+--- library makes some objects once and keeps them, so that counts what a second run
+--- leaves.
+export function run(ctx: voidptr, which: uint64, a: uint64, b: uint64, polls: uint64, what: uint64): uint64
+    local answer = finished(ctx, which, a, b, polls)
+    local status = ended(ctx)
+    if what == STATUS then
+        return status
+    elseif what == LEFT then
+        local before = living(ctx)
+        finished(ctx, which, a, b, polls)
+        ended(ctx)
+
+        return living(ctx) - before
+    end
+
+    return answer
 end

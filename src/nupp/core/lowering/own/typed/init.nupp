@@ -275,26 +275,61 @@ local function reached(l: Lowering, from: {integer}): {boolean}
     return seen
 end
 
+-- Takes the function's parameters where block `number` starts.
+local function entered(l: Lowering, number: integer): nil
+    local g = l.g
+    l.context = state.parameter(l, number, state.POINTER)
+    local kinds: {integer} = {state.POINTER}
+    local first = reading.parametersFrom(g, 1)
+    local last = first + reading.parameterCount(g, 1) - 1
+    for place = first, last do
+        for _, kind in ipairs(state.partsOf(l, reading.typeOf(g, reading.definedAt(g, place)))) do
+            kinds[#kinds + 1] = kind
+        end
+    end
+    if state.closes(l) then
+        kinds[#kinds + 1] = state.POINTER
+    end
+    local places = calls.inContext(kinds)
+    local given: {integer} = {}
+    for index = 2, #kinds do
+        given[index] = places[index] == 0 and state.parameter(l, number, kinds[index]) or 0
+    end
+    for index = 2, #kinds do
+        if places[index] > 0 then
+            given[index] = calls.parameterAt(l, places[index], kinds[index])
+        end
+    end
+    local at: integer = 2
+    for place = first, last do
+        local id = reading.definedAt(g, place)
+        local count = #state.partsOf(l, reading.typeOf(g, id))
+        state.hold(l, id, table.move(given, at, at + count - 1, 1, {}))
+        at += count
+    end
+    if state.closes(l) then
+        l.closure = given[at]
+    end
+end
+
 -- Lowers block `block` of the graph.
 local function lowerBlock(l: Lowering, block: integer): nil
     local g = l.g
     local number = state.place(l, state.towards(block))
     if block == 1 and not l.resuming then
-        l.context = state.parameter(l, number, state.POINTER)
-    end
-    for place = reading.parametersFrom(
-        g,
-        block
-    ), reading.parametersFrom(g, block) + reading.parameterCount(g, block) - 1 do
-        local id = reading.definedAt(g, place)
-        local parts: {integer} = {}
-        for index, kind in ipairs(state.partsOf(l, reading.typeOf(g, id))) do
-            parts[index] = state.parameter(l, number, kind)
+        entered(l, number)
+    else
+        for place = reading.parametersFrom(
+            g,
+            block
+        ), reading.parametersFrom(g, block) + reading.parameterCount(g, block) - 1 do
+            local id = reading.definedAt(g, place)
+            local parts: {integer} = {}
+            for index, kind in ipairs(state.partsOf(l, reading.typeOf(g, id))) do
+                parts[index] = state.parameter(l, number, kind)
+            end
+            state.hold(l, id, parts)
         end
-        state.hold(l, id, parts)
-    end
-    if block == 1 and not l.resuming and state.closes(l) then
-        l.closure = state.parameter(l, number, state.POINTER)
     end
     local last = reading.firstOf(g, block) + reading.lengthOf(g, block) - 1
     for at = reading.firstOf(g, block), last do
