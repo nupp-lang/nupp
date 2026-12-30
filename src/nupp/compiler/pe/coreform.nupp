@@ -2005,7 +2005,7 @@ local function statement(st: any, out: {any}, stat: any): nil
         if definition == nil then
             refuse(stat, "function the checker did not resolve")
         end
-        local declares = definition.token == token
+        local declares = cst.declaredBy(definition, token)
         local n = st.byDefinition[definition] or declare(st, token)
         if declares then
             st.vars[n].owner = st.owner

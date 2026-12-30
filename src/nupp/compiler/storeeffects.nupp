@@ -644,7 +644,7 @@ local function solve(
             if binding and implicitSelf and node.text == "self" and masks[binding] == nil then
                 masks[binding], positions[binding], implicitSelf = 1, 1, false
             end
-            if binding and binding.token == node then
+            if binding and cst.declaredBy(binding, node) then
                 bound[binding] = true
             end
             if inner and binding then

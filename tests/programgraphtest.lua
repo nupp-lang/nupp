@@ -1,4 +1,5 @@
 local test = require("assert")
+local cst = require("nupp.compiler.syntax.cst")
 local lexer = require("nupp.compiler.syntax.lexer")
 local parser = require("nupp.compiler.syntax.parser")
 local checker = require("nupp.compiler.check")
@@ -1028,7 +1029,7 @@ function M.forwardFunctionStatementAssignsItsLocalAfterARecheck()
         end
         program.describe({input}, input.name)
         local token = assert(statementName(input.parsed.root), "function statement")
-        assert(token.definition.token ~= token, "round " .. round .. " assigns the declared local")
+        assert(not cst.declaredBy(token.definition, token), "round " .. round .. " assigns the declared local")
     end
 end
 
