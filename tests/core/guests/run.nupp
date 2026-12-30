@@ -20,6 +20,7 @@ local json: any = loader("serde.json")
 local sharedcache: any = loader("nupp.core.sharedcache")
 local selectioncache: any = loader("nupp.core.selectioncache")
 local coretarget: any = loader("nupp.compiler.vm.coretarget")
+local bytecode: any = loader("nupp.compiler.vm.corebytecode")
 -- The producer and the guest build carry the compiler, and a checkout that has
 -- not lowered them yet spends a minute doing so as they load. A run whose every
 -- selection is kept in the shared store (`nupp.core.selectioncache`) never needs
@@ -167,7 +168,7 @@ local CASES: any = {
     {"workloadRecords", 0x7FFF0000000C3500},
     {"workloadStrings", 0x7FFF000000509842},
     {"stringsBasic", 0x7FFF0000000004B1},
-    {"integersWide", 0x7FFF00064B7743CB},
+    {"integersWide", 0x7FFF003F17600FCB},
     {"numbersText", 0x7FFF000004A6983A},
     {"environmentRead", 0x7FFF000011E63D2B},
     {"numbersFloat", 0x7FFF0001C768D923},
@@ -1409,7 +1410,7 @@ local function allocationProfile(printed: any, label: any): ...any
             )
             rows[#rows + 1] = numbers .. " " .. encoded
             total = total + objects
-            if opcode == mul and line == 6 and kind == 12 then
+            if opcode == mul and line == 4 and kind == 12 then
                 local source: any = encoded ~= "-" and fromHex(encoded) or ""
                 check(
                     owner == body and source:match("catalogintegerswide%.nupp$") ~= nil,
@@ -1998,10 +1999,90 @@ local function main(): ...any
         end)
     end
 
+    -- What a typed rawadmission program says of its functions' typed entries,
+    -- each altered as `raw.refused` alters it. An instruction's bytes after its
+    -- opcode are its registers and counts, then a signed word at 4 and a
+    -- function at 8. ENTER's are its integer, float and vector slots, where its
+    -- typed entry starts and a signature: a byte for how many parameters are
+    -- values, integers, floats and vectors, then the results.
+    local function typedAdmission(label: any, selected: any, data: any, raw: any): nil
+        local refused: any, callAt: any = raw.refused, raw.callAt
+        local offsets: any = selected.catalogOffsets.code
+        local entered: any, from: any = offsets[raw.callee + 1], offsets[raw.caller + 1]
+        local untyped: any = offsets[raw.returner + 1]
+
+        local function opcode(name: any): ...any
+            return string.char(bytecode.describe(name).id)
+        end
+
+        local function byte(at: any): ...any
+            return data:byte(at + 1)
+        end
+
+        local function returns(owner: any, name: any): ...any
+            for pc, instruction in ipairs(selected.programs[owner + 1].instructions) do
+                if instruction[1] == name then
+                    return offsets[owner + 1] + (pc - 1) * 16
+                end
+            end
+        end
+
+        local answerAt: any = returns(raw.callee, "RET.I")
+        local other: any, otherPc: any, otherAt: any = raw.find(function(instruction: any): ...any
+            return (instruction[1] == "CALL" or instruction[1] == "CALLIMPORT") and instruction[3] > 0
+        end)
+        local otherSite: any = other and raw.siteOf(other, otherPc)
+        local shapes: any = answerAt and otherSite and data:sub(untyped + 5, untyped + 8) == string.char(0, 0, 0, 0)
+        if not check(shapes, label .. " typed admission shapes") then
+            return
+        end
+        -- A typed call: its integers staged past the frame's, storage named for a
+        -- result that is no object, a kind of storage there is none of, and a
+        -- function with no typed entry, which its call site agrees it calls.
+        refused("typed-call-integers", callAt + 2, string.char(byte(from + 1)))
+        refused("typed-call-storage", callAt + 5, string.char(1))
+        refused("typed-call-storage-kind", callAt + 5, string.char(255))
+        refused(
+            "typed-call-untyped",
+            callAt + 8,
+            u64(raw.returner),
+            raw.siteAt + 4 * 8,
+            u64(raw.returner),
+            raw.siteAt + 5 * 8,
+            u64(raw.signature),
+            raw.siteAt + 6 * 8,
+            u64(1)
+        )
+        -- An entry: past its code, none for a signature, more integers than the
+        -- frame has, results it cannot name, too few slots for its registers, no
+        -- ENTER before typed instructions, and a second ENTER.
+        refused("entry-code", entered + 4, string.char(255, 255, 255, 127))
+        refused("entry-none", entered + 4, string.char(0, 0, 0, 0))
+        refused("entry-parameters", entered + 9, string.char(255))
+        refused("entry-results", entered + 12, string.char(15))
+        refused("entry-integers", entered + 1, string.char(0))
+        refused("entry-missing", entered, opcode("Nil"))
+        refused("entry-twice", callAt, opcode("ENTER"))
+        -- A typed return: from past the integers, of another class, and of
+        -- nothing.
+        refused("typed-return-register", answerAt + 1, string.char(byte(entered + 1)))
+        refused("typed-return-float", answerAt, opcode("RET.F"))
+        refused("typed-return-value", answerAt + 1, string.char(0), answerAt, opcode("RET.V"))
+        refused("typed-return-nothing", answerAt, opcode("RET.0"))
+        -- A call of a known function at its boxed entry: staged past its frame,
+        -- with too many arguments, of too many results, and past the catalog.
+        local room: any = get64(data, get64(data, 4 * 8) + (other * 15 + 7) * 8)
+        refused("boxed-call-base", otherAt + 1, string.char(room - 1))
+        refused("boxed-call-arguments", otherAt + 2, string.char(64))
+        refused("boxed-call-results", otherAt + 3, string.char(17))
+        refused("boxed-call-past", otherAt + 8, u64(raw.owners), otherSite + 4 * 8, u64(raw.owners))
+    end
+
     -- Raw admission: the rawadmission program's catalog altered past what
     -- the core admits, each refused before entry (status 1) and publishing
     -- nothing. Its register windows, the functions its calls and closure
-    -- name, and the signatures its records and call site name.
+    -- name, and the signatures its records and call site name; and in a typed
+    -- program, what its functions' typed entries, calls and returns say.
     local function rawAdmission(
         label: any,
         selected: any,
@@ -2031,25 +2112,41 @@ local function main(): ...any
             end
         end
 
+        -- A typed program calls add3 at its typed entry, and an untyped one as
+        -- any function.
         local caller: any, callPc: any, callAt: any = find(function(instruction: any): ...any
             return instruction[1] == "CallK" and instruction[2] ~= 0xffffffff and instruction[5] == 3
         end)
+        local typed: any = caller == nil
+        if typed then
+            caller, callPc, callAt = find(function(instruction: any): ...any
+                -- Its entry takes three integers.
+                return instruction[1] == "CALLT"
+                    and data:byte(selected.catalogOffsets.code[instruction[6] + 1] + 10) == 3
+            end)
+        end
         local returner: any, _: any, returnAt: any = find(function(instruction: any): ...any
             return instruction[1] == "RetN" and instruction[3] == 2
         end)
         local closer: any, _: any, closureAt: any = find(function(instruction: any): ...any
             return instruction[1] == "NewClosure" and instruction[5] == 1
+                or instruction[1] == "NEWCLOSURE.FRAME" and instruction[4] == 1
         end)
         if not check(caller and returner and closer, label .. " raw admission shapes") then
             return
         end
-        local siteAt: any
-        for index = 0, sites - 1 do
-            local at: any = contracts + index * site * word
-            if get64(data, at + word) == caller and get64(data, at + 2 * word) == callPc then
-                siteAt = at
+
+        -- The call-site row of the call at `pc` of function `owner`.
+        local function siteOf(owner: any, pc: any): ...any
+            for index = 0, sites - 1 do
+                local at: any = contracts + index * site * word
+                if get64(data, at + word) == owner and get64(data, at + 2 * word) == pc then
+                    return at
+                end
             end
         end
+
+        local siteAt: any = siteOf(caller, callPc)
         if not check(siteAt ~= nil, label .. " raw admission call site") then
             return
         end
@@ -2071,16 +2168,27 @@ local function main(): ...any
         -- Register windows: a call staged past its frame, with too many
         -- arguments, or its site's window past the frame; results returned
         -- from past it; and a frame too small for its registers.
-        refused("call-base", callAt + 1, string.char(callerValues - 1, callerValues - 1))
-        refused("call-arguments", callAt + 3, string.char(64))
+        if typed then
+            refused("call-base", callAt + 1, string.char(callerValues - 1))
+        else
+            refused("call-base", callAt + 1, string.char(callerValues - 1, callerValues - 1))
+            refused("call-arguments", callAt + 3, string.char(64))
+        end
         refused("site-arguments", siteAt + 6 * word, u64(callerValues))
         refused("return-window", returnAt + 1, string.char(get64(data, recordAt(returner, 7)) - 1))
         refused("return-count", returnAt + 2, string.char(17))
-        -- Ids an earlier format gave to a jump table, a window of results, a
-        -- return of nothing, a protected call and a vector store.
-        for _, id in ipairs({12, 35, 57, 90, 164}) do
-            refused("retired-" .. id, returnAt, string.char(id))
+        -- Ids no opcode has.
+        local names: any, unnamed: any = bytecode.dispatchNames(), 0
+        for name, id in pairs(bytecode.typedIds()) do
+            names[id] = name
         end
+        for id = 0, 255 do
+            if names[id] == nil and unnamed < 5 then
+                unnamed = unnamed + 1
+                refused("unnamed-" .. id, returnAt, string.char(id))
+            end
+        end
+        check(unnamed == 5, label .. " raw admission unnamed opcodes")
         refused("frame-values", recordAt(caller, 7), u64(1))
         -- Functions: a call past the catalog or to an initializer, a closure
         -- of a function not nested in its maker, a parent past the catalog,
@@ -2098,6 +2206,29 @@ local function main(): ...any
         refused("record-signature", recordAt(callee, 3), u64(signatures))
         refused("site-signature-past", siteAt + 5 * word, u64(signatures))
         refused("site-signature", siteAt + 5 * word, u64(signature == 0 and 1 or 0))
+
+        -- An upvalue past any a closure holds.
+        local reader: any, _: any, readAt: any = find(function(instruction: any): ...any
+            return instruction[1] == "GetUpval" or instruction[1] == "GETUPVAL.V"
+        end)
+        if check(reader, label .. " raw admission upvalue") then
+            refused("upvalue-negative", readAt + 4, string.char(255, 255, 255, 255))
+        end
+        if typed then
+            typedAdmission(label, selected, data, {
+                refused = refused,
+                find = find,
+                siteOf = siteOf,
+                caller = caller,
+                callAt = callAt,
+                siteAt = siteAt,
+                callee = callee,
+                returner = returner,
+                owners = owners,
+                values = callerValues,
+                signature = get64(data, recordAt(returner, 3))
+            })
+        end
     end
 
     -- Queue each lifecycle audit with its primary case before publishing its result.
@@ -2380,13 +2511,20 @@ local function main(): ...any
                                 or instruction[1] == "Jmp" and instruction[2] < 0
                                 or instruction[1] == "JmpIf" and instruction[3] < 0
                         end
-                        loop = loop or seen.Le and seen.Add and seen.JmpIf and backward
+                        -- Typed code adds and compares in its own instructions.
+                        local typed: any = (seen["ADD.I64"] or seen["ADD.F64"])
+                            and (seen["JLE.I64"] or seen["JLT.I64"] or seen["JLE.F64"] or seen["JLT.F64"])
+                        loop = loop or (seen.Le and seen.Add and seen.JmpIf or typed) and backward
                     end
                     check(loop, label .. " numeric loop shape")
                 end
                 if name == "callarguments" or name == "threadsclose" then
                     local wordBytes: any, diagnosticBytes: any = 8, 24
                     local v4Bytes: any, formatWord: any, rowsWord: any, countWord: any = 160, 16, 17, 18
+                    -- A typed program's descriptor has a word more: its typed rows.
+                    if selected.programs[1].instructions[1][1] == "ENTER" then
+                        v4Bytes = v4Bytes + wordBytes
+                    end
                     local diagnosticFormat: any, legacyFormat: any, methodFlag: any, tailFlag: any = 4, 3, 1, 2
                     -- Every flag a row's method word may carry (guestcatalog's
                     -- CALL_FLAGS): the call's kind and the name kind beside it.

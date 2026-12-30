@@ -46,7 +46,7 @@ export record Output<M is core.Member> is aggregates.Writer<M>
     function put(exclusive self, member: M, value: documents.Document): nil
         self:live()
         if self.source ~= nil and value:context() == nil then
-            value = documents.withContext(value, self.source)
+            value = documents.withcontext(value, self.source)
         end
         local frame = self.frames[#self.frames]
         if frame == nil then
@@ -76,7 +76,7 @@ export record Output<M is core.Member> is aggregates.Writer<M>
     end
 
     function writebool(exclusive self, member: M, value: boolean): nil
-        self:put(member, documents.boolean(value))
+        self:put(member, documents.bool(value))
     end
 
     function writeinteger(exclusive self, member: M, borrows value: core.Integer): nil
@@ -84,11 +84,11 @@ export record Output<M is core.Member> is aggregates.Writer<M>
     end
 
     function writefloat(exclusive self, member: M, value: number, width: 32 | 64): nil
-        self:put(member, documents.float(core.Float(value = numbers.floating(value, width, true), width = width)))
+        self:put(member, documents.float(core.Float(value = numbers.float(value, width, true), width = width)))
     end
 
     function writebiginteger(exclusive self, member: M, value: string): nil
-        self:put(member, documents.bigInteger(value))
+        self:put(member, documents.biginteger(value))
     end
 
     function writedecimal(exclusive self, member: M, borrows value: core.Decimal): nil
@@ -96,7 +96,7 @@ export record Output<M is core.Member> is aggregates.Writer<M>
     end
 
     function writenumbertoken(exclusive self, member: M, value: string): nil
-        self:put(member, documents.numberToken(value))
+        self:put(member, documents.numbertoken(value))
     end
 
     function writestring(exclusive self, member: M, value: string): nil
@@ -116,7 +116,7 @@ export record Output<M is core.Member> is aggregates.Writer<M>
     end
 
     function writedocument<D>(exclusive self, member: M, borrows value: D, adapter: core.DocumentAdapter<D>): nil
-        self:put(member, documents.document(fromContents(adapter, value, self.depth + #self.frames + 1)))
+        self:put(member, documents.boundary(fromContents(adapter, value, self.depth + #self.frames + 1)))
     end
 
     function aggregate<S>(
@@ -214,6 +214,12 @@ fromContents = function<D>(adapter: core.DocumentAdapter<D>, borrows value: D, d
     return adapter:contents():accept(Capture<D>(context = adapter:context(value), depth = depth), value)
 end
 
-export function fromBinding<T>(binding: core.Binding<T>, borrows value: T, context: core.Context?): documents.Document
+--- Converts a bound value to its document.
+---
+--- @param binding the value's binding
+--- @param value the value
+--- @param context the context to attach, or nil
+--- @return the document
+export function from<T>(binding: core.Binding<T>, borrows value: T, context: core.Context?): documents.Document
     return binding:accept(Capture<T>(context = context), value)
 end

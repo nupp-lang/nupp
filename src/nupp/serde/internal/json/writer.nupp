@@ -67,7 +67,7 @@ export record Output<M is core.Member> is core.Writer<M>
         if not ok then
             self.closed = true
             self.sink:abort()
-            error(errors.wrap(problem, self:path(), nil), 0)
+            error(errors.wraperror(problem, self:path(), nil), 0)
         end
     end
 
@@ -75,7 +75,7 @@ export record Output<M is core.Member> is core.Writer<M>
         local parts: {string} = {"$"}
         for _, frame in ipairs(self.frames) do
             if frame.currentName ~= nil then
-                parts[#parts + 1] = "[" .. json.encode(frame.currentName) .. "]"
+                parts[#parts + 1] = "[" .. json.encodevalue(frame.currentName) .. "]"
             elseif frame.currentIndex ~= nil then
                 parts[#parts + 1] = "[" .. tostring(frame.currentIndex) .. "]"
             end
@@ -123,7 +123,7 @@ export record Output<M is core.Member> is core.Writer<M>
                 local name = frame.plan:wireName(member)
                 if key == nil and frame.plan.description.kind == "dynamic" then
                     name = self.policy:name(member)
-                    key = json.encodedString(name)
+                    key = json.encodedstring(name)
                 end
                 if key == nil then
                     error("member was not selected for JSON: " .. member.name, 2)
@@ -206,7 +206,7 @@ export record Output<M is core.Member> is core.Writer<M>
         self:live()
         self:select(member)
         numbers.integer(value.decimal, value.width, value.signed)
-        local encoded = json.numberToken(value.decimal)
+        local encoded = json.numbertoken(value.decimal)
         if self.keyMode then
             self:key(value.decimal)
         else
@@ -218,7 +218,7 @@ export record Output<M is core.Member> is core.Writer<M>
     function writefloat(exclusive self, member: M, value: number, width: 32 | 64): nil
         self:live()
         self:select(member)
-        value = numbers.floating(value, width)
+        value = numbers.float(value, width)
         self:position(member)
         self.sink:write(value)
     end
@@ -230,7 +230,7 @@ export record Output<M is core.Member> is core.Writer<M>
             error("expected big integer", 2)
         end
         self:position(member)
-        self.sink:write(json.numberToken(value))
+        self.sink:write(json.numbertoken(value))
     end
 
     function writedecimal(exclusive self, member: M, borrows value: core.Decimal): nil
@@ -243,14 +243,14 @@ export record Output<M is core.Member> is core.Writer<M>
             error("decimal exponent is out of range", 2)
         end
         self:position(member)
-        self.sink:write(json.numberToken(value.coefficient .. "e" .. tostring(value.exponent)))
+        self.sink:write(json.numbertoken(value.coefficient .. "e" .. tostring(value.exponent)))
     end
 
     function writenumbertoken(exclusive self, member: M, value: string): nil
         self:live()
         self:select(member)
         self:position(member)
-        self.sink:write(json.numberToken(value))
+        self.sink:write(json.numbertoken(value))
     end
 
     function writestring(exclusive self, member: M, value: string): nil
@@ -303,7 +303,7 @@ export record Output<M is core.Member> is core.Writer<M>
         self.budget.depth = depth - 1
         if not ok then
             self.closed = true
-            error(errors.prefix(problem, self:path()), 0)
+            error(errors.prefixerror(problem, self:path()), 0)
         end
     end
 
@@ -410,7 +410,7 @@ export record Output<M is core.Member> is core.Writer<M>
         if frame == nil or frame.kind ~= "object" or self.keyMode then
             error("unknown field outside object", 2)
         end
-        local name = identities.name(field)
+        local name = identities.fieldname(field)
         frame.currentName = name
         if frame.plan:member(name) ~= nil or frame.plan:omitsName(name) then
             error("unknown field collides with a known member", 2)
@@ -428,7 +428,7 @@ export record Output<M is core.Member> is core.Writer<M>
         self.budget.depth = depth - 1
         if not ok then
             self.closed = true
-            error(errors.prefix(problem, self:path()), 0)
+            error(errors.prefixerror(problem, self:path()), 0)
         end
     end
 

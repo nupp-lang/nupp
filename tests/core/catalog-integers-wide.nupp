@@ -3,8 +3,8 @@
 local factor = tonumber("100000000") as integer
 local x = factor * factor
 local y = x * 3 + 7
-local wrapped = x * x
-local z = (y + wrapped % 1000) % 1000003
+local wrapped = (x as uint64) * (x as uint64)
+local z = (y + ((wrapped % 1000ULL) as integer)) % 1000003
 local cmp = 0
 if x > 5 then
     cmp = cmp + 1
@@ -18,7 +18,14 @@ end
 if x - x == 0 then
     cmp = cmp + 1000
 end
+-- The same product as an integer does not fit, so it raises.
+local fits, problem = pcall(function(): integer
+    return x * x
+end)
+if not fits and string.find(tostring(problem), "integer overflow", 1, true) ~= nil then
+    cmp = cmp + 10000
+end
 local t: {[integer]: integer} = {}
 t[x] = 5
 local again = 100000000 * 100000000
-export const result = z * 100000 + cmp * 10 + (t[again] or 0)
+export const result = z * 1000000 + cmp * 10 + (t[again] or 0)

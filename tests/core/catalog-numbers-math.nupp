@@ -20,7 +20,15 @@ end
 if math.sqrt(16) == 4.0 and math.huge > 1e308 and math.pi > 3.14159 and math.pi < 3.1416 then
     score = score + 100000
 end
-if math.maxinteger + 1 == math.mininteger and math.mininteger < 0 then
+-- One past the largest integer raises, and wraps as uint64.
+local past, problem = pcall(function(): integer
+    return math.maxinteger + 1
+end)
+if not past
+    and string.find(tostring(problem), "integer overflow", 1, true) ~= nil
+    and (math.maxinteger as uint64) + 1ULL == (math.mininteger as uint64)
+    and math.mininteger < 0
+then
     score = score + 1000000
 end
 export const result = score + math.abs(math.min(-3, 5))

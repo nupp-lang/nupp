@@ -117,6 +117,30 @@ string-only form accepted by both `key` and `write`; these handles are interned,
 so repeated schema keys share their encoded representation.
 ]==]
 
+export nupp.serde.internal.document.{membernamepolicy}
+export nupp.serde.internal.json.defaults.{defaultpolicy}
+export nupp.serde.internal.json.document.{FieldName, fieldname}
+export nupp.serde.internal.json.plan.{Policy, PolicyFactory, Selection}
+export serde.json.internal.contracts.{EncodedString, EncodedValue}
+export nupp.serde.internal.json.values.{
+    EMPTY_ARRAY,
+    EMPTY_OBJECT,
+    JSONEncodable,
+    NULL,
+    arrayof,
+    asarray,
+    asobject,
+    decodevalue,
+    encoded,
+    encodedstring,
+    encodevalue,
+    isarray,
+    numbertoken,
+    pull,
+    verified,
+    verifiedstring,
+}
+
 local byteapi = require("nupp.io.internal.bytes")
 
 local core = require("nupp.serde.internal.value")
@@ -183,7 +207,7 @@ local record Write<T, M is core.Member> is WriteOperation<T>
             )
             if not ok then
                 sink:abort()
-                error(errors.wrap(problem, "$", nil), 0)
+                error(errors.wraperror(problem, "$", nil), 0)
             end
             return
         end
@@ -250,16 +274,16 @@ local record Read<T, M is core.Member> is ReadOperation<T>
             end
         end
         local cursor = syntax.reader(bytes:sub(1))
-        local source = contexts.builder(identity, self.factory as table, context):freeze()
+        local source = contexts.contextbuilder(identity, self.factory as table, context):freeze()
         local reader = readers.input(cursor, operation.policy, operation.plan, source)
         local ok, result = pcall(self.adapter.read, self.adapter, reader)
         reader:expire()
         if not ok then
-            error(errors.wrap(result, cursor:path(), cursor:offset()), 0)
+            error(errors.wraperror(result, cursor:path(), cursor:offset()), 0)
         end
         local complete, problem = pcall(cursor.finish, cursor)
         if not complete then
-            error(publication.failure(self.binding, result as T, problem), 0)
+            error(publication.discardfailed(self.binding, result as T, problem), 0)
         end
 
         return result as T
@@ -289,16 +313,16 @@ local function decodeContents<D>(
     context: core.Context?
 ): D
     local cursor = syntax.reader(bytes)
-    local source = contexts.builder(identity, factory as table, context):freeze()
+    local source = contexts.contextbuilder(identity, factory as table, context):freeze()
     local reader = documents.contents(cursor, source)
     local ok, result = pcall(adapter.readcontents, adapter, reader)
     reader:expire()
     if not ok then
-        error(errors.wrap(result, cursor:path(), cursor:offset()), 0)
+        error(errors.wraperror(result, cursor:path(), cursor:offset()), 0)
     end
     local complete, problem = pcall(cursor.finish, cursor)
     if not complete then
-        error(publication.failure(adapter, result as D, problem), 0)
+        error(publication.discardfailed(adapter, result as D, problem), 0)
     end
 
     return result as D
@@ -429,47 +453,6 @@ local record Cached is Codec
     end
 end
 
---- Chooses each member's JSON name, whether it is written, and how its
---- timestamps are represented.
----
---- A model library implements one to interpret the traits on its own members,
---- such as a Smithy `jsonName` or `timestampFormat`.
-export type Policy<M is core.Member> = plans.Policy<M>
-
---- Returns the [](Policy) for a binding's member type.
-export type PolicyFactory = plans.PolicyFactory
-
---- Whether a policy writes a member, leaves it out, or writes it redacted.
-export type Selection = plans.Selection
-
---- The policy for declaration bindings and documents, which the module-level
---- functions use. A model's own factory can delegate to it for members it does
---- not own.
-export const defaultpolicy: plans.PolicyFactory = defaults.factory
-
---- The policy that writes every member under its own `name`, traverses every
---- member, and writes timestamps as RFC 3339 strings.
----
---- [](defaultpolicy) refuses a model's own members rather than guess at the
---- traits they carry, so a model library has to say how its members are named.
---- Use it for a model whose names are already the wire names.
----
---- ```nupp
---- local adapters = serde.adapters
---- local json = serde.json
---- local record Member is serde.Member
----     @readonly name: string
----     @readonly index: integer?
---- end
---- local title: serde.Binding<string> = serde.Bound<string, Member>(
----     adapter = adapters.text(Member(name = "title"))
---- )
---- assert(not pcall(json.encode, title, "Dune"))
---- local plain = json.codec(json.membernamepolicy)
---- assert(plain:encode(title, "Dune") == [["Dune"]])
---- ```
-export const membernamepolicy: plans.PolicyFactory = documentValues.memberNames
-
 --- Returns the policy JSON applies inside a document-valued member, or nil when
 --- the member is not one of a document's own.
 ---
@@ -482,18 +465,6 @@ export const membernamepolicy: plans.PolicyFactory = documentValues.memberNames
 export function documentpolicy<M is core.Member>(member: M, epochtimestamps: boolean): plans.Policy<M>?
     return documentValues.policy(member, epochtimestamps)
 end
-
---- The wire field a JSON decoder reports for a member the model does not
---- declare.
-export type FieldName = documents.Name
-
-export const FieldName = documents.Name
-
---- Returns the JSON member name of a wire field.
----
---- @param field a wire field from a JSON decoder
---- @return the name
-export const fieldname = documents.name
 
 --- Makes a [](Codec).
 ---
@@ -513,7 +484,7 @@ export const fieldname = documents.name
 --- @param capacity the most bindings to retain selections for; nil is 256
 --- @return the codec
 export function codec(policy: plans.PolicyFactory?, capacity: integer?): Codec
-    local selected = policy or defaults.factory
+    local selected = policy or defaults.defaultpolicy
     return Cached(factory = selected, cache = extensions.scope(selected, capacity))
 end
 
@@ -632,38 +603,6 @@ export function decodedocument<D>(adapter: core.DocumentAdapter<D>, bytes: strin
     return shared:decodedocument(adapter, bytes, context)
 end
 
---- A complete JSON value whose immutable bytes have already been encoded or
---- validated.
----
---- Values come from `encoded` or `verified`; the private token prevents checked
---- callers from manufacturing an unverified fast-path value.
---- @export
-export type EncodedValue = json.EncodedValue
-
---- A JSON string whose immutable encoded bytes have already been produced or
---- validated.
----
---- `Writer:key` accepts this type without validating UTF-8 or escaping it again.
---- Values produced by `encodedstring` and `verifiedstring` are interned.
---- @export
-export type EncodedString = json.EncodedString
-
---- Values that can write a complete JSON value through a checked writer.
----
---- A handwritten record satisfies it with a `writejson` member:
----
---- ```nupp
---- local record Money is serde.json.JSONEncodable
----     cents: integer
----
----     function writejson(self, exclusive out: serde.json.Writer): nil
----         out:startobject():key("cents"):write(self.cents):endobject()
----     end
---- end
---- ```
---- @export
-export type JSONEncodable = json.JSONEncodable
-
 --- A checked incremental JSON writer, created by `Writer.of`.
 ---
 --- ```nupp
@@ -691,184 +630,3 @@ export interface Writer is json.Writer
         return json.newBufferWriter(out, nullvalue)
     end
 end
-
---- Decodes a complete JSON document.
----
---- Null members are dropped unless a replacement value is supplied. Text that is
---- not one JSON document is an ordinary answer: the result is nil and the second
---- one says why. The reason, not the value, is what tells failure apart, since
---- the document `null` decodes to nil when nulls are dropped.
----
---- ```nupp
---- local value, reason = serde.json.decodevalue([[{"id":41}]])
---- assert(reason == nil and value.id == 41)
---- local broken, why = serde.json.decodevalue([[{"id":]])
---- assert(broken == nil and why ~= nil)
---- ```
---- @param text the complete JSON document
---- @param nullValue the value used for JSON null, or nil to drop nulls
---- @return the decoded value, or nil when the text is not one document
---- @return why the text is not one JSON document, when it is not
---- @export
-export const decodevalue = json.decode
-
---- Materializes only the fields selected by an On-Demand pull shape.
----
---- The whole document is still validated. Text that is not one JSON document,
---- or a value the shape cannot select from, returns nil and a reason, as
---- `decodevalue` does.
----
---- ```nupp
---- local value = assert(serde.json.pull(
----     [[{"id":41,"profile":{"name":"Ada","admin":true}}]],
----     {id = true, profile = {name = true}}
---- ))
---- assert(value.id == 41 and value.profile.name == "Ada")
---- assert(value.profile.admin == nil)
---- ```
---- @param text the complete JSON document
---- @param shape the fields and array members to materialize
---- @param nullValue the value used for JSON null, or nil to drop nulls
---- @return the selected value, or nil when the text cannot be pulled
---- @return why the text cannot be pulled, when it cannot
---- @export
-export const pull = json.pull
-
---- Applies a pull shape to every member of an array.
----
---- ```nupp
---- const json = serde.json
---- local users = assert(json.pull(
----     [[{"users":[{"id":1,"name":"Ada"},{"id":2,"name":"Lin"}]}]],
----     {users = json.arrayof({id = true})}
---- ))
---- assert(users.users[1].id == 1 and users.users[1].name == nil)
---- assert(users.users[2].id == 2)
---- ```
---- @param shape the selection applied to each member, or every value when omitted
---- @return an array pull shape
---- @export
-export const arrayof = json.arrayOf
-
---- Marks a table as a JSON array, including while it is empty.
----
---- ```nupp
---- local values = serde.json.asarray({})
---- assert(serde.json.encodevalue(values) == "[]")
---- ```
---- @param value the table to mark
---- @return the same table
---- @export
-export const asarray = json.asArray
-
---- Marks a table as a JSON object.
----
---- ```nupp
---- const json = serde.json
---- local object = json.asobject(json.asarray({}))
---- assert(json.encodevalue(object) == "{}")
---- ```
---- @param value the table to mark
---- @return the same table
---- @export
-export const asobject = json.asObject
-
---- Returns whether a value has JSON array shape.
----
---- Decoding retains container shape even when an array is empty. This predicate
---- reads that shape without exposing the private marker used by the codec.
----
---- ```nupp
---- const json = serde.json
---- local array = assert(json.decodevalue("[]"))
---- local object = assert(json.decodevalue("{}"))
---- assert(json.isarray(array))
---- assert(not json.isarray(object))
---- assert(json.isarray({1, 2}))
---- ```
---- @param value the value whose JSON container shape to inspect
---- @return true for a JSON array and false for an object or scalar
---- @raises string if a table mixes object and array keys or contains array holes
---- @export
-export const isarray = json.isArray
-
---- Serializes one value as JSON.
----
---- ```nupp
---- local text = serde.json.encodevalue({answer = 42})
---- assert(text == [[{"answer":42}]])
---- ```
---- @param value the value to serialize
---- @param nullValue an additional value treated as JSON null
---- @return the JSON document
---- @export
-export const encodevalue = json.encode
-
---- Encodes a value once for trusted raw insertion by a `Writer`.
----
---- The returned handle retains immutable encoded bytes. Each later write copies
---- those bytes directly to its destination without walking or validating the value.
----
---- ```nupp
---- local cached = serde.json.encoded({1, 2, 3})
---- ```
---- @param value the value to encode
---- @param nullValue an additional value treated as JSON null
---- @return the reusable encoded value
---- @export
-export const encoded = json.encoded
-
---- Validates and retains one exact JSON number token.
----
---- ```nupp
---- local json = serde.json
---- assert(json.encodevalue(json.numbertoken("12345678901234567890")) == "12345678901234567890")
---- ```
---- @param text the exact numeric lexeme
---- @return a validated fragment for a JSON writer or encoder
---- @raises string when text is not one JSON number token
---- @export
-export const numbertoken = json.numberToken
-
---- Encodes and interns a string for trusted use as either a key or value.
----
---- ```nupp
---- local key = serde.json.encodedstring("user_id")
---- ```
---- @param value the unencoded string
---- @return its reusable encoded representation
---- @export
-export const encodedstring = json.encodedString
-
---- Validates existing JSON bytes once without decoding or re-encoding them.
----
---- ```nupp
---- local cached = serde.json.verified([[{"id":41}]])
---- ```
---- @param text a complete JSON value
---- @return a handle retaining the original immutable string
---- @export
-export const verified = json.verified
-
---- Validates and interns existing bytes containing a complete JSON string.
----
---- ```nupp
---- local key = serde.json.verifiedstring([["user_id"]])
---- ```
---- @param text an encoded JSON string, including its quotes
---- @return a handle retaining the original immutable string
---- @export
-export const verifiedstring = json.verifiedString
-
---- Creates a schema-driven JSON codec with an immutable wire profile.
---- Sentinel that decodes from and encodes as JSON null.
---- @export
-export const NULL = json.NULL
-
---- An explicit empty JSON array.
---- @export
-export const EMPTY_ARRAY = json.EMPTY_ARRAY
-
---- An explicit empty JSON object.
---- @export
-export const EMPTY_OBJECT = json.EMPTY_OBJECT

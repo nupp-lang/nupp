@@ -11,6 +11,7 @@ export record Member is core.Member
     @readonly index: integer?
 end
 
+--- A named structure member, as [](object) takes and `Document:field` returns.
 export record Entry
     --- The member's name.
     @readonly name: string
@@ -26,6 +27,7 @@ export record Name is core.WireField
     end
 end
 
+--- A map entry, whose key is itself a document.
 export record MapEntry
     --- The entry's key.
     @readonly key: Document
@@ -34,6 +36,12 @@ export record MapEntry
     @readonly value: Document
 end
 
+--- An immutable value tree.
+---
+--- `kind` says which accessor applies: `string()` for a string, `at(i)` and
+--- `size()` for a list or tuple, `get(name)` and `field(i)` for a structure,
+--- `entry(i)` for a map, `document()` for a boundary. `get` returns nil on any
+--- other kind; a scalar accessor raises on a document of another kind.
 export record Document
     --- The kind of value the document holds, which decides the accessor that
     --- applies.
@@ -214,7 +222,7 @@ local root = Member(name = "$document")
 local element = Member(name = "$element")
 local write: function(borrows value: Document, member: Member, exclusive writer: core.Writer<Member>): nil
 local read: function(exclusive reader: core.DocumentReader): Document
-local adapter: core.DocumentAdapter<Document>
+local shared: core.DocumentAdapter<Document>
 
 local record Fields is core.Members<Member, Document>
     function apply(self, borrows value: Document, exclusive writer: core.Writer<Member>): nil
@@ -270,7 +278,7 @@ write = function(borrows value: Document, member: Member, exclusive writer: core
     elseif value.kind == "atom" then
         writer:writeatom(member, value.atomValue as core.Atom)
     elseif value.kind == "document" then
-        writer:writedocument(member, value:document(), adapter)
+        writer:writedocument(member, value:document(), shared)
     elseif value.kind == "map" then
         writer:writemap(member, value:size(), value, entries)
     elseif value.kind == "tuple" then
@@ -345,7 +353,7 @@ read = function(exclusive reader: core.DocumentReader): Document
     elseif kind == "atom" then
         atomValue = reader:readatom()
     elseif kind == "document" then
-        items[1] = reader:readdocument(adapter)
+        items[1] = reader:readdocument(shared)
     elseif kind == "map" then
         reader:readmap(mapEntries, addEntry)
     elseif kind == "tuple" then
@@ -419,29 +427,41 @@ local record Adapter is core.DocumentAdapter<Document>
         return read(reader)
     end
 end
-adapter = Adapter(binding = core.Bound<Document, Member>(adapter = Contents()))
+shared = Adapter(binding = core.Bound<Document, Member>(adapter = Contents()))
 
-export function documentAdapter(): core.DocumentAdapter<Document>
-    return adapter
+--- Returns the adapter that reads and writes a [](Document) as its contents.
+---
+--- Pass it to a codec's `encodedocument` and `decodedocument`, or to
+--- [](serde.adapters.document) for a document-valued member.
+---
+--- @return the shared adapter
+export function adapter(): core.DocumentAdapter<Document>
+    return shared
 end
 
+--- A string.
 export function string(value: string): Document
     return Document(kind = "string", text = value, elements = {}, fields = {})
 end
 
-export function numberToken(value: string): Document
-    json.numberToken(value)
+--- A number kept as the lexeme it was written as, such as a JSON number too
+--- large for any integer width.
+export function numbertoken(value: string): Document
+    json.numbertoken(value)
     return Document(kind = "numbertoken", text = value, elements = {}, fields = {})
 end
 
-export function document(value: Document): Document
+--- A document boundary around contents, for a document-valued member.
+export function boundary(value: Document): Document
     return Document(kind = "document", elements = {value}, fields = {})
 end
 
+--- A null.
 export function null(): Document
     return Document(kind = "null", elements = {}, fields = {})
 end
 
+--- A list.
 export function list(values: {Document}): Document
     local copy: {Document} = {}
     for index, value in ipairs(values) do
@@ -451,6 +471,19 @@ export function list(values: {Document}): Document
     return Document(kind = "list", elements = copy, fields = {})
 end
 
+--- A structure, from its members in order.
+---
+--- ```nupp
+--- local document = serde.document
+--- local json = serde.json
+--- local value = document.object({
+---     document.Entry(name = "ok", value = document.bool(true)),
+---     document.Entry(name = "note", value = document.null())
+--- })
+--- assert(json.encodedocument(document.adapter(), value) == [[{"ok":true,"note":null}]])
+--- ```
+---
+--- @raises string when two members share a name
 export function object(values: {Entry}): Document
     local copy: {Entry} = {}
     local seen: {[string]: boolean} = {}
@@ -465,23 +498,29 @@ export function object(values: {Entry}): Document
     return Document(kind = "structure", elements = {}, fields = copy)
 end
 
-export function boolean(value: boolean): Document
+--- A boolean.
+export function bool(value: boolean): Document
     return Document(kind = "bool", flag = value, elements = {}, fields = {})
 end
 
+--- A fixed-width integer.
 export function integer(value: core.Integer): Document
     return Document(kind = "integer", integerValue = value, elements = {}, fields = {})
 end
 
+--- An exact decimal.
 export function decimal(value: core.Decimal): Document
     return Document(kind = "decimal", decimalValue = value, elements = {}, fields = {})
 end
 
+--- A float with its width.
 export function float(value: core.Float): Document
     return Document(kind = "float", floatValue = value, elements = {}, fields = {})
 end
 
-export function bigInteger(value: string): Document
+--- An integer of unbounded size, from its decimal text.
+--- @raises string when the text is not an integer
+export function biginteger(value: string): Document
     assert2(
         value:match("^-?[0-9]+$") and (value == "0" or value == "-0" or value:match("^-?[1-9][0-9]*$")),
         "invalid big integer"
@@ -490,19 +529,23 @@ export function bigInteger(value: string): Document
     return Document(kind = "biginteger", text = value, elements = {}, fields = {})
 end
 
+--- Binary data.
 export function bytes(value: string): Document
     return Document(kind = "bytes", text = value, elements = {}, fields = {})
 end
 
+--- A timestamp.
 export function timestamp(value: core.Timestamp): Document
     assert2(value.nanos >= 0 and value.nanos < 1000000000, "invalid timestamp nanos")
     return Document(kind = "timestamp", time = value, elements = {}, fields = {})
 end
 
+--- A model-defined atom, snapshotted so the document owns it.
 export function atom(borrows value: core.Atom): Document
     return Document(kind = "atom", atomValue = value:snapshot(), elements = {}, fields = {})
 end
 
+--- A tuple: a list whose length is part of its shape.
 export function tuple(values: {Document}): Document
     local copy: {Document} = {}
     for index, value in ipairs(values) do
@@ -512,10 +555,13 @@ export function tuple(values: {Document}): Document
     return Document(kind = "tuple", elements = copy, fields = {})
 end
 
+--- A union: the one member that is set.
 export function union(name: string, value: Document): Document
     return Document(kind = "union", elements = {}, fields = {Entry(name = name, value = value)})
 end
 
+--- A map whose keys are documents.
+--- @raises string when two keys are equal
 export function map(values: {MapEntry}): Document
     local copy: {MapEntry} = {}
     for index, value in ipairs(values) do
@@ -525,7 +571,8 @@ export function map(values: {MapEntry}): Document
     return Document(kind = "map", elements = {}, fields = {}, entries = copy)
 end
 
-export function withContext(value: Document, context: core.Context): Document
+--- The same document with a context attached.
+export function withcontext(value: Document, context: core.Context): Document
     return Document(
         kind = value.kind,
         text = value.text,
@@ -553,14 +600,15 @@ local record Policy<M is core.Member> is plans.Policy<M>
     end
 
     function timestamp(self, member: M, borrows value: core.Timestamp): json.EncodedValue
-        return self.epoch and json.numberToken(timestamps.epoch(value)) or json.encoded(timestamps.dateTime(value))
+        return self.epoch and json.numbertoken(timestamps.formatepoch(value))
+            or json.encoded(timestamps.formatdatetime(value))
     end
 
     function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): core.Timestamp
         if kind == "number" then
-            return timestamps.parseEpoch(text)
+            return timestamps.parseepoch(text)
         else
-            return timestamps.parseDateTime(text)
+            return timestamps.parsedatetime(text)
         end
     end
 end
@@ -573,7 +621,29 @@ local record NameFactory is plans.PolicyFactory
 end
 
 -- Any model's members under their own names, which is what a document's are.
-export const memberNames: plans.PolicyFactory = NameFactory(epoch = false)
+
+--- The policy that writes every member under its own `name`, traverses every
+--- member, and writes timestamps as RFC 3339 strings.
+---
+--- [](defaultpolicy) refuses a model's own members rather than guess at the
+--- traits they carry, so a model library has to say how its members are named.
+--- Use it for a model whose names are already the wire names.
+---
+--- ```nupp
+--- local adapters = serde.adapters
+--- local json = serde.json
+--- local record Member is serde.Member
+---     @readonly name: string
+---     @readonly index: integer?
+--- end
+--- local title: serde.Binding<string> = serde.Bound<string, Member>(
+---     adapter = adapters.text(Member(name = "title"))
+--- )
+--- assert(not pcall(json.encode, title, "Dune"))
+--- local plain = json.codec(json.membernamepolicy)
+--- assert(plain:encode(title, "Dune") == [["Dune"]])
+--- ```
+export const membernamepolicy: plans.PolicyFactory = NameFactory(epoch = false)
 
 export function policy<M is core.Member>(member: M, epoch: boolean): plans.Policy<M>?
     if not (member is Member) then

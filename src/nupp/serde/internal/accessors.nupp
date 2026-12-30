@@ -307,6 +307,11 @@ export record Builder<T is own.Copyable> is own.Closeable
     end
 end
 
+--- A declaration's fields and constructor, as an external model sees them.
+---
+--- [](access) returns one for a model library that maps a Nupp record onto its
+--- own schema, so it reads fields and constructs values exactly as
+--- [](binding) does without depending on that binding.
 export record Access<T is own.Copyable>
     --- The reflection graph the declaration was read from.
     @readonly info: types.reflect.Info
@@ -541,7 +546,20 @@ create = function<T is own.Copyable>(target: Type<T>, info: types.reflect.Info, 
     return result
 end
 
-export function of<T is own.Copyable>(target: Type<T>): Access<T>
+--- Returns the [](Access) for a declaration, cached on the declaration.
+---
+--- ```nupp
+--- local record Point
+---     x: number
+---     y: number = 0
+--- end
+--- local point = serde.access(Point)
+--- assert(#point.fields == 2 and point.fields[2].hasdefault)
+--- ```
+---
+--- @param target the record or struct declaration
+--- @return the declaration's access
+export function access<T is own.Copyable>(target: Type<T>): Access<T>
     local info = reflect.runtime(target)
     local cached = rawget(info, cacheKey)
     if cached ~= nil then

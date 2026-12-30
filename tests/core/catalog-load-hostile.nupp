@@ -49,39 +49,48 @@ const SITE: {
     target: integer,
     spread: integer
 } = {words = 11, pc = 2, target = 4, spread = 10}
--- The opcodes the alterations look for (corebytecode), and one the core
--- does not run.
+-- The opcodes the alterations look for (corebytecode). Typed code, in a
+-- function that opens with `enter`, has its own forms of most.
 const OPCODE: {
     k: integer,
     move: integer,
     jmp: integer,
+    enter: integer,
     callK: integer,
     ret: integer,
+    call: integer,
+    callImport: integer,
     newClosure: integer,
     getUpval: integer,
-    frameGet: integer,
-    unknown: integer
-} = {k = 0, move = 1, jmp = 9, callK = 50, ret = 56, newClosure = 100, getUpval = 104, frameGet = 247, unknown = 200}
--- The ids of the core's opcodes between its first twelve and its last twelve
--- (tests/coreopcodeidstest.lua writes out them all).
-const SHIPPED: {
-    [integer]: boolean
+    callTyped: integer,
+    getUpvalTyped: integer,
+    kString: integer,
+    kInteger: integer,
+    frameGet: integer
 } = {
-    [32] = true,
-    [36] = true,
-    [50] = true,
-    [56] = true,
-    [58] = true,
-    [59] = true,
-    [60] = true,
-    [86] = true,
-    [88] = true,
-    [100] = true,
-    [101] = true,
-    [102] = true,
-    [103] = true,
-    [104] = true
+    k = 0,
+    move = 1,
+    jmp = 9,
+    enter = 12,
+    callK = 50,
+    ret = 56,
+    call = 61,
+    callImport = 62,
+    newClosure = 100,
+    getUpval = 104,
+    callTyped = 186,
+    getUpvalTyped = 196,
+    kString = 198,
+    kInteger = 220,
+    frameGet = 247
 }
+-- The numbers no opcode has, written out as the shipped format leaves them
+-- (tests/coreopcodeidstest.lua), and the untyped opcodes among the typed
+-- ones' numbers, 12 to 231.
+const UNNAMED: {
+    integer
+} = {83, 84, 85, 87, 89, 90, 91, 92, 93, 94, 95, 96, 97, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243}
+const UNTYPED: {integer} = {32, 36, 50, 56, 58, 59, 60, 86, 88, 100, 101, 102, 103, 104}
 const FUNCTION_KIND = 1
 -- More copies than the service ledger has mappings for (256), so many
 -- more functions than the catalog's first room holds.
@@ -153,6 +162,18 @@ local function find(op: integer): (integer?, integer, integer)
     return nil, 0, 0
 end
 
+-- The first instruction with any of `ops`, the earlier of them first.
+local function either(ops: {integer}): (integer?, integer, integer)
+    for _, op in ipairs(ops) do
+        local id, pc, at = find(op)
+        if id ~= nil then
+            return id, pc, at
+        end
+    end
+
+    return nil, 0, 0
+end
+
 -- Whether `bytes` loads as nothing, the way a malformed chunk does.
 local function refused(bytes: string): boolean
     local made, reason = load(bytes, "=hostile", "b")
@@ -211,31 +232,48 @@ local inner = entry == 0 and 1 or 0
 check(6, refused(put(chunk, entryAt, bytes(owners, WORD))) and refused(put(chunk, entryAt, bytes(inner, WORD))))
 check(7, refused(put(chunk, HEADER + DESCRIPTOR.modules * WORD, bytes(descriptor(DESCRIPTOR.modules) + 1, WORD))))
 -- A register past the function's window, and an opcode the core does not run.
-local kFunction, _, kAt = find(OPCODE.k)
+local kFunction, _, kAt = either({OPCODE.k, OPCODE.kString, OPCODE.kInteger})
 check(8, kFunction ~= nil and refused(put(chunk, kAt + 1, bytes(255, 1))))
-check(9, kFunction ~= nil and refused(put(chunk, kAt, bytes(OPCODE.unknown, 1))))
+check(9, kFunction ~= nil and refused(put(chunk, kAt, bytes(UNNAMED[#UNNAMED], 1))))
 if kFunction ~= nil then
-    -- Every id no opcode has, among them those an earlier format gave to
-    -- instructions the core does not run.
-    local unnamed, refusedIds = 0, 0
-    for id = 0, 255 do
-        local shipped = id <= 11 or id >= 244 or SHIPPED[id] == true
-        if not shipped then
-            unnamed = unnamed + 1
-            if refused(put(chunk, kAt, bytes(id, 1))) then
-                refusedIds = refusedIds + 1
+    -- Every number no opcode has, and in a function that is not typed every
+    -- typed opcode's.
+    local wrong: {integer} = {}
+    local skipped: {[integer]: boolean} = {}
+    for _, id in ipairs(UNNAMED) do
+        wrong[#wrong + 1] = id
+        skipped[id] = true
+    end
+    if chunk:byte(HEADER + field(kFunction, RECORD.code) + 1) ~= OPCODE.enter then
+        for _, id in ipairs(UNTYPED) do
+            skipped[id] = true
+        end
+        for id = OPCODE.enter, 231 do
+            if not skipped[id] then
+                wrong[#wrong + 1] = id
             end
         end
     end
-    check(33, unnamed == 218 and refusedIds == unnamed)
-    -- A constant past the function's, and one below zero.
-    local count = field(kFunction, RECORD.constants)
-    check(10, refused(put(chunk, kAt + 4, bytes(count, 4))) and refused(put(chunk, kAt + 4, bytes(-1, 4))))
+    local refusedIds = 0
+    for _, id in ipairs(wrong) do
+        if refused(put(chunk, kAt, bytes(id, 1))) then
+            refusedIds = refusedIds + 1
+        end
+    end
+    check(33, refusedIds == #wrong)
     -- A branch out of its function's code either way: the K made a jump.
     local jump = put(chunk, kAt, bytes(OPCODE.jmp, 1))
     local beyond = field(kFunction, RECORD.instructions)
     check(11, refused(put(jump, kAt + 4, bytes(beyond, 4))) and refused(put(jump, kAt + 4, bytes(-1000000, 4))))
 end
+-- A constant past those its function has, and one below zero.
+local _, _, constantAt = either({OPCODE.k, OPCODE.kString})
+check(
+    10,
+    constantAt > 0
+    and refused(put(chunk, constantAt + 4, bytes(1 << 20, 4)))
+    and refused(put(chunk, constantAt + 4, bytes(-1, 4)))
+)
 -- A window larger than a record admits, and a constant window shifted.
 local constantsAt = recordAt(entry, RECORD.constants)
 check(
@@ -260,7 +298,7 @@ if closing ~= nil then
     -- Its captures past the window.
     check(15, refused(put(chunk, closureAt + 3, bytes(255, 1))))
 end
-local caller, callPC, callAt = find(OPCODE.callK)
+local caller, callPC, callAt = either({OPCODE.callK, OPCODE.callTyped, OPCODE.call, OPCODE.callImport})
 if caller ~= nil then
     -- A call whose function word is not its call site's target, a call
     -- site at no call, and one whose target is out of range.
@@ -275,7 +313,7 @@ if caller ~= nil then
     check(18, refused(put(chunk, siteAt(site, SITE.target), bytes(owners + 1, WORD))))
 end
 -- An upvalue past those its closures capture.
-local reader, _, upvalueAt = find(OPCODE.getUpval)
+local reader, _, upvalueAt = either({OPCODE.getUpval, OPCODE.getUpvalTyped})
 check(
     19,
     reader ~= nil and field(reader, RECORD.kind) == FUNCTION_KIND and refused(put(chunk, upvalueAt + 4, bytes(200, 4)))
@@ -350,13 +388,20 @@ if caller ~= nil then
     while word(chunk, siteAt(site, SITE.pc)) ~= callPC do
         site = site + 1
     end
-    local nargs = chunk:byte(callAt + 4)
-    -- Wanting none is wanting one pack: the row says one either way.
-    local wanted = math.max(chunk:byte(callAt + 5), 1)
-    check(
-        29,
-        refused(put(chunk, callAt + 3, bytes(nargs + 1, 1))) and refused(put(chunk, callAt + 4, bytes(wanted + 1, 1)))
-    )
+    local op = chunk:byte(callAt + 1)
+    if op == OPCODE.callTyped then
+        -- Its bytes are where its values and its integers start.
+        check(29, refused(put(chunk, callAt + 1, bytes(255, 1))) and refused(put(chunk, callAt + 2, bytes(255, 1))))
+    else
+        local countAt = callAt + (op == OPCODE.callK and 3 or 2)
+        local nargs = chunk:byte(countAt + 1)
+        -- Wanting none is wanting one pack: the row says one either way.
+        local wanted = math.max(chunk:byte(countAt + 2), 1)
+        check(
+            29,
+            refused(put(chunk, countAt, bytes(nargs + 1, 1))) and refused(put(chunk, countAt + 1, bytes(wanted + 1, 1)))
+        )
+    end
     check(30, refused(put(chunk, siteAt(site, SITE.spread), bytes(1, WORD))))
 end
 
@@ -375,5 +420,14 @@ if kFunction ~= nil then
     check(31, loads(put(chunk, kAt + 1, bytes(last, 1))) and refused(put(chunk, kAt + 1, bytes(last + 1, 1))))
 end
 check(32, loads(put(chunk, recordAt(entry, RECORD.values), bytes(250, WORD))))
+
+-- A failure says which checks it was.
+local missed: {string} = {}
+for bit = 0, 33 do
+    if score & (1 << bit) == 0 then
+        missed[#missed + 1] = tostring(bit)
+    end
+end
+assert(#missed == 0, "checks failed: " .. table.concat(missed, " "))
 
 export const result = score

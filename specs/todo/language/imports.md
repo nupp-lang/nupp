@@ -47,6 +47,9 @@ end
 - R8. Only types go inside the braces: records, structs, interfaces and
   type aliases a module exports as types. Functions and other values are
   reached through their module, as in `shapes.parse`.
+- R9. Nupp never loads a `.lua` file. No import, tool or running program
+  reads one as a module, and the repository's own are ported to `.nupp` or
+  deleted.
 
 ## Design
 
@@ -133,6 +136,11 @@ already names for run-time loading and which checks the loaded code
 against the signature `T`. `package.loaded`, `package.path` and the other
 loader machinery go with `require`.
 
+No path for `.lua` files stays behind. The loader that finds and runs them is
+deleted with `require`, and `import` resolves only `.nupp` modules. The `require`
+calls in the repository's `.lua` files, about 1,300, are not rewritten as imports,
+since each of those files is ported to `.nupp` or deleted.
+
 ### Cycles
 
 Modules in a cycle are checked as a group, and each module's interface is
@@ -183,7 +191,7 @@ rather than made. `src/` has about 5,600 `require` calls. They bind about 120
 functions and constants by bare name, which become uses through their module,
 and 51 renamed members. The change is mechanical, so the tool runs over the
 repository in one pull request, as the
-[edition flip](editions-and-migration.md) does.
+[edition flip](editions-and-migration.md) does. It leaves `.lua` files alone.
 
 ### Order and the stage-zero rule
 
@@ -214,7 +222,8 @@ graph TD
     imports_flip_repo["imports-flip-repo Rewrite every require in the repository (R7)"]
   end
   subgraph phase_imports_retire["imports-retire Delete require"]
-    imports_require_removed["imports-require-removed Delete require and the loader (R5)"]
+    imports_lua_files["imports-lua-files Port or delete every .lua file (R9)"]
+    imports_require_removed["imports-require-removed Delete require and the loader (R5, R9)"]
   end
   spec_core_interpreter[["spec core-interpreter"]]
   imports_syntax --> imports_collisions
@@ -223,7 +232,8 @@ graph TD
   imports_migrate_tool --> imports_seed_release
   imports_seed_release --> imports_pin_move
   imports_pin_move --> imports_flip_repo
-  imports_flip_repo --> imports_require_removed
+  imports_flip_repo --> imports_lua_files
+  imports_lua_files --> imports_require_removed
   spec_core_interpreter --> imports_syntax
 ```
 <!-- /task-graph -->
@@ -274,11 +284,18 @@ graph TD
       suite and `nupp fixpoint --runtime core` pass on the pull request's
       head.
 - [ ] `imports-retire` Delete `require` (**PHASE**)
-  - [ ] `imports-require-removed` Delete `require` and the loader (R5)
+  - [ ] `imports-lua-files` Port or delete every `.lua` file (R9)
+    - The repository has no `.lua` file, and the scripts, tests and
+      benchmarks that used one still pass or are deleted with it.
+    - The generated `nupp.lua` manifests go with them: `check`, `build`,
+      `test`, `grep`, `doc`, `run` and `clean` read `package.nupp` alone
+      (`edition-lua-manifest-removed` in the editions spec).
+  - [ ] `imports-require-removed` Delete `require` and the loader (R5, R9)
     - Door: one-way: removes `require` and `package`, which programs outside this repository call.
     - `require`, `package.loaded`, `package.path` and the loader are gone,
-      a call to `require` reports a diagnostic whose fix writes the
-      import, a whole module path with nothing imported is refused, and
-      the `inline-module-path` lint is deleted.
+      and nothing reads a `.lua` file as a module. A call to `require`
+      reports a diagnostic whose fix writes the import, a whole module path
+      with nothing imported is refused, and the `inline-module-path` lint is
+      deleted.
     - The library inventory has no row for `require`, and the modules
       reference describes only imports.

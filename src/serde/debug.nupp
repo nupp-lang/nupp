@@ -104,7 +104,7 @@ local function customDebug(info: types.reflect.Info, index: integer, seen: {[int
     return false
 end
 
-local record View is declarations.View
+local record View is declarations.FieldView
     function resolve<M is core.Member>(
         self,
         info: types.reflect.Info,

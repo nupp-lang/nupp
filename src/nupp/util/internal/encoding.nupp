@@ -1,5 +1,10 @@
 @!internal
 
+--- Encodes raw bytes as lowercase hexadecimal.
+---
+--- ```nupp
+--- assert(bytes.hexencode("Nu") == "4e75")
+--- ```
 export function hexencode(bytes: string): string
     local parts: {string} = {}
     for index = 1, #bytes do

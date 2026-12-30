@@ -67,7 +67,7 @@ local record Cache is Scope
         local slot = self.memo:start(adapter, direction)
         local ok, result = pcall(initialize, adapter, self.factory, direction)
         if not ok then
-            result = errors.wrap(result, "$", nil)
+            result = errors.wraperror(result, "$", nil)
         end
 
         return self.memo:finish(slot, ok, result) as Operation<T, M>

@@ -13,7 +13,14 @@ local lowering = require("nupp.serde.internal.json.lower")
 local carrier = require("nupp.serde.internal.carrier")
 local metatable = require("nupp.internal.metatable")
 
-export interface View
+--- Chooses an adapter in place of the one a declared type implies.
+---
+--- Set as [](Options)'s `view`. `resolve` is asked once for every type at every
+--- member the binding reaches: the root, each field, list and tuple elements, map
+--- keys and values, and both an optional type and the type inside it. It returns
+--- nil to keep the default, and an adapter it returns takes precedence over a
+--- field's `representation`.
+export interface FieldView
     --- Returns the adapter for a type where it sits, or nil to keep the
     --- default.
     ---
@@ -34,7 +41,15 @@ export interface View
         member: M
     ): core.Adapter<unknown, M>?
 end
+
 export const iso8601seconds: "iso8601seconds" = "iso8601seconds"
+
+--- Mapping for one field of a declaration binding.
+---
+--- `name` replaces the wire name, overriding [](Options)'s naming. `omitempty`
+--- leaves an empty field out instead of writing it: nil, `false`, `""`, or an
+--- empty table. `representation` reinterprets the field's carrier;
+--- [](iso8601seconds) is the one supplied.
 export record FieldOptions
     --- Whether encoding leaves the field out when it is empty.
     ---
@@ -53,6 +68,30 @@ export record FieldOptions
     --- derive it.
     @readonly name: string?
 end
+
+--- Field mapping for [](binding).
+---
+--- `naming` and `unknownmembers` apply to every record the binding reaches.
+--- `fields` maps the root declaration's fields one by one, and when it is present
+--- it is a whitelist, so a field it does not mention is neither written nor read.
+---
+--- ```nupp
+--- local json = serde.json
+--- local record Account
+---     displayName: string
+---     passwordHash: string?
+--- end
+--- local public = serde.binding(Account, serde.Options(
+---     naming = "snakecase",
+---     fields = {displayName = serde.FieldOptions()},
+---     unknownmembers = "ignore"
+--- ))
+--- assert(json.encode(public, Account(displayName = "Ada", passwordHash = "x")) == [[{"display_name":"Ada"}]])
+--- assert(json.decode(public, [[{"display_name":"Ada","admin":true}]]).passwordHash == nil)
+--- ```
+---
+--- A field left out of the whitelist must have a default for decoding to be
+--- selected; an encode-only binding can leave out required fields.
 export record Options
     --- Options for the root declaration's fields, keyed by declared name.
     ---
@@ -78,8 +117,9 @@ export record Options
 
     --- Chooses adapters in place of the defaults, or nil to keep every
     --- default.
-    @readonly view: View?
+    @readonly view: FieldView?
 end
+
 local cacheKey: table = {}
 
 --- The declaration and options each binding this module made was built from,
@@ -613,7 +653,7 @@ local function recordAdapter(graph: Graph, index: integer, member: Member): core
     end
 
     return Checked(
-        target = structure.adapter(
+        target = structure.structure(
             member,
             fields,
             Construction(selected = selected),
@@ -707,7 +747,7 @@ local function shapeAdapter(graph: Graph, index: integer, member: Member): core.
         )
     end
 
-    return structure.adapter(
+    return structure.structure(
         member,
         fields,
         ShapeConstruction(required = required),
@@ -906,8 +946,34 @@ local record Root<T is own.Copyable> is core.Adapter<T, Member>
     end
 end
 
+--- Builds a binding from a record or struct declaration.
+---
+--- Fields are read through the declaration's own access rules and values are
+--- constructed through its constructor, so defaults, `@private` storage, and
+--- custom construction all hold. Recursive types are supported. Optional
+--- fields and homogeneous literal unions use their declared carriers; a record
+--- union needs an explicit [](Adapter), since a declaration names no
+--- discriminator.
+---
+--- ```nupp
+--- local json = serde.json
+--- local record Node
+---     name: string
+---     children: {Node} = {}
+--- end
+--- local nodes = serde.binding(Node)
+--- local tree = Node(name = "root", children = {Node(name = "leaf")})
+--- assert(json.encode(nodes, tree) == [[{"name":"root","children":[{"name":"leaf","children":[]}]}]])
+--- ```
+---
+--- @param target the record or struct declaration
+--- @param options field names, filters, and representations; nil keeps every field
+---     under its own name
+--- @return the binding
+--- @raises string when a field's type has no declaration adapter, or when options name
+---     a missing field
 export function binding<T is own.Copyable>(target: Type<T>, options: Options?): core.Binding<T>
-    local selected = access.of(target)
+    local selected = access.access(target)
     local cached = rawget(selected.info, cacheKey)
     if options == nil and cached ~= nil then
         return cached as core.Binding<T>
@@ -973,7 +1039,7 @@ local record Policy<M is core.Member> is plans.Policy<M>
             "a timestamp requires an explicit declaration mapping"
         )
 
-        return json.encoded(timestamps.dateTime(value))
+        return json.encoded(timestamps.formatdatetime(value))
     end
 
     function parsetimestamp(self, member: M, text: string, kind: "string" | "number"): core.Timestamp
@@ -983,7 +1049,7 @@ local record Policy<M is core.Member> is plans.Policy<M>
         )
         assert2(kind == "string", "ISO timestamp requires a JSON string")
 
-        return timestamps.parseDateTime(text)
+        return timestamps.parsedatetime(text)
     end
 end
 
@@ -1356,7 +1422,7 @@ local record ScalarEncoding is lowering.Encoding<unknown>
         elseif kind == "bool" then
             return value == true and "true" or "false"
         elseif kind == "float" then
-            return json.number(numbers.floating((value as number) * 1, self.description.width as(32 | 64)))
+            return json.number(numbers.float((value as number) * 1, self.description.width as(32 | 64)))
         elseif kind == "numbertoken" then
             local number = (value as number) + 0
             assert2(
@@ -1379,9 +1445,9 @@ local record ScalarEncoding is lowering.Encoding<unknown>
         elseif kind == "bool" then
             sink:write(value == true)
         elseif kind == "float" then
-            sink:write(numbers.floating((value as number) * 1, self.description.width as(32 | 64)))
+            sink:write(numbers.float((value as number) * 1, self.description.width as(32 | 64)))
         else
-            sink:write(json.numberToken(self:token(value)))
+            sink:write(json.numbertoken(self:token(value)))
         end
     end
 
@@ -1445,7 +1511,7 @@ local record SequenceEncoding is lowering.Encoding<unknown>
             local child = self.items[self.tuple and index or 1]
             local ok, problem = pcall(child.write, child, values[index], sink, budget)
             if not ok then
-                error(errors.prefix(problem, self.path .. "[" .. tostring(index) .. "]"), 0)
+                error(errors.prefixerror(problem, self.path .. "[" .. tostring(index) .. "]"), 0)
             end
         end
         sink:endarray()
@@ -1476,7 +1542,7 @@ local record MapEncoding is lowering.Encoding<unknown>
             sink:key(key)
             local ok, problem = pcall(self.item.write, self.item, item, sink, budget)
             if not ok then
-                error(errors.prefix(problem, self.path .. "[" .. json.encode(key) .. "]"), 0)
+                error(errors.prefixerror(problem, self.path .. "[" .. json.encodevalue(key) .. "]"), 0)
             end
         end
         sink:endobject()

@@ -11,7 +11,10 @@ path stands for every entry of a sequence and every key that is no string, so
 const compactsave = require("nupp.runtime.compactsave")
 const reflection = require("nupp.runtime.provider.corereflection")
 
---- What some of a save takes.
+--- What some of a save takes: `count` objects and, before the save is
+--- compressed, `bytes` bytes. `name` is a root's name, a record type's or a kind
+--- of value's, or a field path. A path stands for every entry of a sequence, as
+--- `value.actors[].name` does, and its bytes include those of the paths under it.
 ---
 --- @field name a root's name, a record type's or a kind of value's, or a path
 --- @field count how many objects it is

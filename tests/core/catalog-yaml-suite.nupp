@@ -101,7 +101,7 @@ same = function(decoded: any, expected: any): boolean
         count = count + 1
         local other = (
             expected as {[any]: any}
-        )[type(key) == "number" and yaml.isarray(decoded) and key or spelled(key)]
+        )[type(key) == "number" and json.isarray(decoded) and key or spelled(key)]
         if not same(value, other) then
             return false
         end
@@ -127,7 +127,7 @@ for line in assert(read(setting("NUPP_YAML_SUITE_INDEX"))):gmatch("[^\r\n]+") do
         local class = entry.class
         counts[class] = (counts[class] or 0) + 1
         local directory = root .. "/" .. id
-        local documents, problem = yaml.decodeall(assert(read(directory .. "/in.yaml")), yaml.NULL)
+        local documents, problem = yaml.decodeall(assert(read(directory .. "/in.yaml")), json.NULL)
         if class == "supported" then
             local expected = stream(read(directory .. "/in.json") or "")
             local equal = documents ~= nil and #(documents as {any}) == #expected
