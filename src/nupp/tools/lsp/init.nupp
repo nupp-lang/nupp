@@ -2088,6 +2088,34 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         return type(uri) == "string" and uri or nil
     end
 
+    -- On the collecting runtime, old trees promoted during a long check can
+    -- wait for the entire live heap to double. Limit the extra space between
+    -- requests independently of the size of the project. Count reports KiB.
+    const YOUNG_KIB = 32 * 1024
+    const GROWTH_KIB = 512 * 1024
+    local low: number? = nil
+
+    local function settleEdits(method: string): nil
+        if method == "textDocument/didClose" and next(s.documents) == nil then
+            low = nil
+        elseif method == "textDocument/didChange" or method == "textDocument/didOpen" then
+            local current = collectgarbage("count")
+            local least = low or current
+            -- Discard temporary work before judging how much survived. A
+            -- small edit on a quiet heap needs neither pass.
+            if current > least + YOUNG_KIB then
+                collectgarbage("step")
+                current = collectgarbage("count")
+            end
+            if current > least + GROWTH_KIB then
+                collectgarbage("collect")
+                low = collectgarbage("count")
+            else
+                low = math.min(least, current)
+            end
+        end
+    end
+
     -- NUPP_LSP_MEMORY=1 settles the guest after each edit. A larger interval
     -- samples less often, and zero observes the normal collection schedule.
     local interval = math.tointeger(tonumber(os.getenv("NUPP_LSP_MEMORY") or "") or -1)
@@ -2167,6 +2195,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             if handler then
                 local hOk, err = pcall(handler, msg.id, msg.params)
                 answering = nil
+                settleEdits(msg.method)
                 if interval and interval >= 0 then
                     reportMemory(msg.method)
                 end
