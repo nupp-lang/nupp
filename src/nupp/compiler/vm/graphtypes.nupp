@@ -1,0 +1,332 @@
+--[[
+The types of the closed-block graph (nupp.compiler.vm.graph) and of what lowers into it:
+a checked function as the program graph describes it, and the context a profile lowers
+one in.
+
+They are declared here, where requiring them brings nothing else in, so that every
+module that takes a graph or a context can say so. Nothing here makes or changes one.
+]]
+
+local T = require("nupp.compiler.types")
+local cst = require("nupp.compiler.syntax.cst")
+
+--- A source position that instructions share.
+export type Position = {
+    line: integer,
+    column: integer,
+
+    --- The file it is in, where the graph holds code of more than one.
+    source: {
+        chunkname: string,
+        moduleName: string,
+        path: string
+    }?
+}
+
+--- What an elided span access cites: the values of the guard, the cursor and the
+--- span's length.
+export type Certificate = {
+    guard: integer,
+    cursor: integer,
+    span: integer
+}
+
+--- A constant of the graph's pool, as its text.
+export type Constant = {
+    kind: string,
+    value: string
+}
+
+--- One way out of a block: the block it leads to and the values it gives that block's
+--- parameters.
+export type Edge = {
+    target: integer,
+    args: {integer}
+}
+
+--- What a call does besides answering, as the checker summarized it.
+export type Effects = {
+    callSummary: any,
+    mayCollect: boolean,
+    mayPark: boolean,
+    mayRaise: boolean,
+    pure: boolean
+}
+
+--- What an invoke knows of the call it makes.
+export type Contract = {
+    --- The checked node that makes the call.
+    call: any,
+
+    callSignature: any,
+    effects: Effects,
+
+    --- Whether the callee is known only as the program runs.
+    dynamic: boolean?,
+
+    -- A call of a function of the program: its owner, body and declaration.
+    owner: Function?,
+    body: cst.Funcbody?,
+    definition: any,
+    signature: T.Func?,
+    summary: any,
+
+    --- How many values a generic `for` gives its iterator.
+    given: integer?,
+
+    iterator: boolean?,
+    method: boolean?,
+    protected: boolean?
+}
+
+--- How a block ends. `kind` says which of the other fields it has.
+export type Terminator = {
+    kind: string,
+    edges: {Edge},
+    pos: integer?,
+
+    -- A return's value, or values where there is another number of them than one.
+    value: integer?,
+    values: {integer}?,
+
+    -- An invoke: the callee, its arguments, the last of which `spread` gives the count
+    -- of, and where its result goes, or its results.
+    callee: integer?,
+    args: {integer}?,
+    contract: Contract?,
+    spread: integer?,
+    open: boolean?,
+    result: integer?,
+    results: {integer}?,
+
+    --- What a profile keeps for the passes of its own that follow.
+    cleanups: any,
+
+    frame: any
+}
+
+--- A block: its parameters, then a column for each fact of its instructions, then how
+--- it ends. A block being built has no terminator yet.
+export type Block = {
+    id: integer,
+    params: {integer},
+    op: {string},
+
+    --- The value each instruction defines, or 0.
+    dst: {integer},
+
+    --- The operands of each: values, and immediates of any type.
+    args: {{any}},
+
+    pos: {integer},
+    cert: {integer},
+    term: Terminator?
+}
+
+--- What a native graph's values are, as its ABI passes them.
+export type NativeSignature = {
+    params: {string},
+    result: string,
+    abi: string
+}
+
+--- A graph of one function.
+export type Graph = {
+    --- How many of the first values are its parameters.
+    nparams: integer,
+
+    blocks: {Block},
+
+    -- Each value's register class and the slot the bytecode gives it.
+    types: {string},
+    slots: {integer},
+
+    --- The next free slot of each class.
+    counts: {[string]: integer},
+
+    constants: {Constant},
+    positions: {Position},
+    certificates: {Certificate},
+
+    -- A native graph: the exact kind of each value, and its signature.
+    exactTypes: {[integer]: string}?,
+    native: NativeSignature?,
+
+    --- A compute graph's storage bindings.
+    gpu: {
+        bindings: {any},
+        cursor: integer,
+        countBinding: integer
+    }?,
+
+    -- What the native lowering and its service keep of the graph between passes.
+    nativePhysical: any,
+    nativeService: any,
+    nativeFinalFrame: any,
+
+    -- The function it is of, once the program graph names it.
+    source: {
+        path: string,
+        module: string,
+        name: string
+    }?,
+    programOwner: integer?,
+    path: string?,
+    module: string?,
+    name: string?,
+
+    -- What later passes lay out.
+    starts: any,
+    frames: any,
+    safepoints: any,
+    reread: any,
+    dropped: any
+}
+
+--- A binding a closure captures.
+export type Capture = {
+    id: integer,
+    binding: integer,
+    definition: any,
+    mode: string,
+    own: boolean,
+    recursive: boolean,
+    source: integer,
+    sourceKind: string,
+    sourceOwner: integer,
+    storage: string
+}
+
+--- The module a function is of.
+export type Scope = {
+    name: string,
+    path: string,
+    chunkname: string,
+    definitionsOnly: boolean?,
+    constants: any,
+    exports: any,
+    functions: any
+}
+
+--- A checked function, or a module's initializer, as the program graph describes it.
+export type Function = {
+    id: integer,
+    kind: string,
+    name: string,
+
+    --- The function that declares it.
+    parent: integer?,
+
+    node: cst.Node,
+    body: cst.Funcbody | cst.Chunk,
+    definition: any,
+    scope: Scope,
+    signature: T.Func?,
+    paramKinds: {string},
+    resultKind: string?,
+    variadic: boolean?,
+    captures: {Capture},
+    captureByDefinition: {[any]: Capture},
+    constants: {integer}
+}
+
+--- A value a lowering holds across the paths it builds: the value it held first, and
+--- the builder's variable once one holds it.
+export type Held = {
+    [integer]: integer,
+    var: integer?,
+    written: boolean?
+}
+
+--- The context a profile lowers one function in. The evaluator, or a native unit, makes
+--- it, and takes what the profile emits through it.
+export type Lowering = {
+    g: Graph,
+    fn: Function,
+    options: any,
+
+    --- The block a lowering that builds blocks itself is in, or nil once it has ended
+    --- one.
+    block: Block?,
+
+    --- The value each captured binding is held in.
+    captures: {[any]: integer}?,
+
+    hasRecordConstruction: boolean?,
+    hasSetUnion: boolean?,
+    entryExported: boolean?,
+
+    -- A module's export table and forwarders, held while its initializer is lowered.
+    exports: Held?,
+    forwards: Held?,
+
+    --- The node whose address a native read takes.
+    localAddressNode: any,
+
+    --- The graph's position for what is emitted for `node`.
+    position: function(node: cst.Node?): integer,
+
+    --- Emits `op` for `node`, and answers its value where it has one.
+    emit: function(node: cst.Node?, op: string, args: {any}, kind: string?, mayFault: boolean?): integer?,
+
+    wraps: function(value: integer): nil,
+    hold: function(value: integer): Held,
+    readHeld: function(handle: Held): integer,
+    write: function(handle: Held, value: integer): nil,
+    release: function(handle: Held): nil,
+    select: function(node: cst.Node?, condition: integer, yes: integer, no: integer): integer,
+
+    -- The values of checked operands.
+    expression: function(node: any, kind: string?): integer,
+    operands: function(nodes: {any}, kinds: {string}?): {integer},
+
+    -- Bindings, by the key the checker gave each.
+    bind: function(key: any, value: integer): nil,
+    storage: function(key: any): integer,
+    readname: function(node: cst.Node, key: any): integer?,
+    bound: function(key: any): boolean,
+
+    invoke: function(
+        node: cst.Node?,
+        callee: integer,
+        args: {integer},
+        contract: any,
+        keepResult: boolean,
+        spread: integer?,
+        open: boolean?
+    ): integer?,
+    invokeMany: function(
+        node: cst.Node?,
+        callee: integer,
+        args: {integer},
+        contract: any,
+        count: integer,
+        spread: integer?
+    ): {integer},
+    cleaner: function(callee: integer, owner: Function): nil,
+
+    --- The function of the program a call names, or nil.
+    callee: function(call: any): Function?,
+
+    checkedCallee: (function(call: any, target: any): any)?,
+    knownStep: function(node: cst.Node): any,
+    repeated: function(node: cst.Node, op: string, value: any): nil,
+    varargPack: function(): integer,
+    when: function(node: cst.Node?, condition: integer, action: any, likely: boolean?, unless: boolean?): nil,
+    loop: function(node: cst.Node?, step: any, body: any): nil,
+
+    -- The protocol of a function that holds owners. See nupp.compiler.pe.cleanups.
+    trackTemporary: function(node: cst.Node, value: integer): nil,
+    afterCall: function(node: cst.Node, value: integer?, success: integer): integer?,
+    takeArgument: function(argument: any): nil,
+    afterOperation: (function(node: cst.Node?): nil)?,
+    beforeCall: (function(node: cst.Node, some: boolean?): nil)?,
+    lendOwners: (function(node: cst.Node, argument: function(integer): integer?, faults: boolean): nil)?,
+    refuseCall: (function(node: cst.Node): nil)?,
+    settleCall: (function(node: cst.Node): nil)?,
+    captureplan: (function(node: cst.Node, t: any): any)?,
+    takecapture: (function(node: cst.Node, owner: any): nil)?,
+    dropOwner: (function(node: cst.Node): boolean)?,
+    fail: (function(node: cst.Node): nil)?,
+    hasContinuation: (function(): boolean)?
+}
