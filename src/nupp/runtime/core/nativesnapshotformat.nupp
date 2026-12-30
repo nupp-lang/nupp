@@ -242,7 +242,7 @@ export struct Work
     removed: scratch.Run
 end
 
-export function knownOf(w: voidptr): voidptr
+local function knownOf(w: voidptr): voidptr
     return native.offset(w, native.fieldOffset<Work>("known"))
 end
 

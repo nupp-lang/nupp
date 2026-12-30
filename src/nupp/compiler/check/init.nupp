@@ -371,11 +371,15 @@ end
 --- has about 250 of those per class.
 local MODULE_LOCAL_LIMIT = 200
 
+-- The first name declared in front of a file loaded by its path.
+const LOADED_ENVIRONMENT = "__nupp_env"
+
 --- Reports a top level that declares more locals than `MODULE_LOCAL_LIMIT`.
 ---
 --- A declared module's records, structs, interfaces, cdef items and exported
 --- functions do not count, so only the `local`s it wrote are counted. A script
---- counts its records, structs and cdef items too.
+--- counts its records, structs and cdef items too. What a file loaded by its path gets
+--- in front of its first statement (nupp.compiler.vm.corechunk) isn't the module's.
 local function reportModuleLocals(c: state.Checker, root: any, declaredModule: boolean): nil
     local view = c.view
     local count = 0
@@ -407,7 +411,10 @@ local function reportModuleLocals(c: state.Checker, root: any, declaredModule: b
             if not actual or S.field(view, actual, "comptimeTok") or actual.comptimeFunction then
                 -- Nothing at run time.
             elseif S.kind(view, actual) == "localStmt" then
-                counted(actual, #(S.field(view, actual, "names") or {}))
+                local names = S.field(view, actual, "names") or {}
+                if names[1] == nil or names[1].text ~= LOADED_ENVIRONMENT then
+                    counted(actual, #names)
+                end
             elseif S.kind(view, actual) == "localFuncStmt" and not (declaredModule and actual.exported) then
                 counted(actual, 1)
             elseif not declaredModule
