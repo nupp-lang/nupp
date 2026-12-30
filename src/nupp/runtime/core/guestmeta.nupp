@@ -710,10 +710,15 @@ end
 -- protection and without invoking a user equality metamethod.
 export function recordIs(ctx: voidptr, value: uint64, class: uint64): uint64
     local t, wanted = tableOf(value), tableOf(class)
-    if t == 0ULL or wanted == 0ULL then
+    if wanted == 0ULL then
         return values.FALSE
     end
-    local meta = tables.meta(t)
+    local meta = values.NIL
+    if t ~= 0ULL then
+        meta = tables.meta(t)
+    else
+        meta = classMeta(ctx, value)
+    end
     if meta == class then
         return values.TRUE
     end

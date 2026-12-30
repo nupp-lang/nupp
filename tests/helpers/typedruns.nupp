@@ -650,7 +650,8 @@ export function programs(all: any, unwinds: boolean): ({any}, {any})
     end)
 
     -- What a record has from the table of its class, as code that has it as a dynamic
-    -- value finds it: a field of that, its text, and its own field.
+    -- value finds it: a field of that, its text, its own field, and whether it is of
+    -- that class.
     program("classed", function(p: Program, a: integer, b: integer): integer
         local nothing = op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
         local class = library(p, "TABLE_NEW", {nothing, nothing}, "any")
@@ -666,8 +667,12 @@ export function programs(all: any, unwinds: boolean): ({any}, {any})
         local kept = holds(p, library(p, "RAWGET", {found, any_(p, text(p, "kept"))}, "any"), k.i64)
         local shown = switching(p, "TOSTRING", {held}, "string")
         local length = op(p, "length", k.string, {shown}, {}, {value(p, k.i64, PLAIN)})[1]
+        local another = library(p, "TABLE_NEW", {nothing, nothing}, "any")
+        local is = counted(p, library(p, "RECORD_IS", {held, class}, "bool"))
+        local isOther = counted(p, library(p, "RECORD_IS", {held, another}, "bool"))
+        local asked = add(p, times(p, is, 100000), times(p, isOther, 1000000))
 
-        return add(p, times(p, length, 1000), add(p, times(p, kept, 10), a))
+        return add(p, asked, add(p, times(p, length, 1000), add(p, times(p, kept, 10), a)))
     end)
 
     -- The fields of a record in turn, as code that has it as a table goes through them.
@@ -898,7 +903,7 @@ export const NATIVE_CASES: {
     case("services", 8, -3, 397),
     case("methodical", 5, 10, 8015),
     case("methodical", 1, 3, 8003),
-    case("classed", 5, 10, 8105),
+    case("classed", 5, 10, 108105),
     case("fields", 5, 10, 1540),
     case("handled", 5, 10, 1005),
     case("stored", 5, 10, 510),
