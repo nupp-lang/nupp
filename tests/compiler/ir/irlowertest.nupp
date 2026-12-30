@@ -161,23 +161,45 @@ return taken(whole), taken(none)
     test.eq(results[2], 0)
 end
 
--- A `uint64` that `and` and `or` choose is dynamic where they meet, and its sums wrap
--- as any other's do.
-function M.aChosenWordWraps(): nil
+-- A number that `and` and `or` choose is one where they meet, and the sums of a
+-- `uint64` wrap.
+function M.aChosenNumberIsOne(): nil
     local unit = lowered(
         [[
 local function lowest(first: boolean): uint64
     local chosen = first and 0ULL or 1ULL
     return chosen - 1ULL
 end
-return lowest(true) as integer, lowest(false) as integer
+local function size(given: int64?, first: boolean): int64
+    local step = first and 1 or 2
+    return (given or 5) * step
+end
+return lowest(true) as integer, lowest(false) as integer, size(nil, true), size(4, false)
 ]]
     )
     local results = given(unit)
     test.eq(results[1], -1)
     test.eq(results[2], 0)
+    test.eq(results[3], 5)
+    test.eq(results[4], 8)
     test.eq(count(named(unit, "lowest"), "sub.wrapping"), 1)
     test.eq(count(named(unit, "lowest"), "dynamic.binary"), 0)
+    test.eq(count(named(unit, "size"), "mul.checked"), 1)
+end
+
+-- A `uint64` that nothing types is dynamic, and its sums wrap as any other's do.
+function M.aDynamicWordWraps(): nil
+    local unit = lowered(
+        [[
+local function below(word: any): uint64
+    return (word as uint64) - 1ULL
+end
+return below(0) as integer
+]]
+    )
+    test.eq(given(unit)[1].value, -1)
+    test.eq(count(named(unit, "below"), "sub.wrapping"), 1)
+    test.eq(count(named(unit, "below"), "dynamic.binary"), 0)
 end
 
 -- What a call gives is passed on as it is, not as one value.
