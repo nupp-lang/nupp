@@ -190,7 +190,7 @@ export function operate(
     immediates: any?,
     ways: Ways?
 ): {integer}
-    local position = sourceOf(p).blocks[p.id].pos[p.now] or 0
+    local position = facts.lineOf(p.of.k, p.of.its.source, sourceOf(p).blocks[p.id].pos[p.now] or 0)
     local _, results = ownedblocks.operate(
         p.of.w,
         p.s,
