@@ -42,7 +42,7 @@ end
 
 -- Whether what nothing catches leaves by the standard unwind, which is no block and
 -- passes nothing, where that does what the shared blocks do (nupp.core.ir.owed).
-local unwinds: boolean = os.getenv("NUPP_IR_UNWINDS") == "1"
+local unwinds: boolean = os.getenv("NUPP_IR_UNWINDS") ~= "0"
 
 --- Has what is lowered from now on use the standard unwind or not. It answers whether
 --- it did before.

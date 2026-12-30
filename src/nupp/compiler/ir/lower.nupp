@@ -29,6 +29,7 @@ const callorder = require("nupp.compiler.ir.callorder")
 const facts = require("nupp.compiler.ir.facts")
 const {type Kinds, type Known, type Source} = require("nupp.compiler.ir.facts")
 const ownedblocks = require("nupp.compiler.ir.ownedblocks")
+const ownerchecks = require("nupp.compiler.ir.ownerchecks")
 const {type Writer} = require("nupp.compiler.ir.ownedblocks")
 const graphs = require("nupp.core.ir.graph")
 const {type Source as Line} = require("nupp.core.ir.unit")
@@ -67,7 +68,8 @@ const {
     refuse,
     sourceOf,
     sweep,
-    typeOf
+    typeOf,
+    typed
 } = require("nupp.compiler.ir.places")
 const {branchTo, call, jumpTo, lastReads, waysAt, passed, unknown} = require("nupp.compiler.ir.blocks")
 const {
@@ -264,19 +266,30 @@ local function link(p: Place, base: integer, field: Field, value: integer): nil
     operate(p, "weak.store", named, {base, value}, {}, {}, {path = {field.id}})
 end
 
+-- Has `object` keep `value` of type `number` at `path`, in place of what it kept there.
+-- `from` is the type the value had before it became one of that.
+local function keep(p: Place, object: integer, value: integer, number: integer, from: integer, path: {integer}): nil
+    if ownerchecks.asked(p.of.k.all, from, typed(p, object)) then
+        operate(p, "owner.check", number, {object, value}, {}, {}, nil, onlyFails(p))
+    end
+    operate(p, "replace", number, {object, value}, {value}, {}, {path = path})
+    p.of.w.doing.frees = true
+end
+
 local function setField(p: Place, object: integer, shape: Shape, field: Field, value: integer): nil
     if field.holds == "weak" then
         local given = borrow(p, value, field.type)
         link(p, borrow(p, object, shape.type), field, given)
         return
     end
+    local from = typed(p, held(p, value))
     local given = own(p, value, field.type)
     local base = borrow(p, object, shape.type)
-    local kept = field.holds ~= "plain"
-    operate(p, kept and "replace" or "store", field.type, {base, given}, kept and {given} or {}, {}, {
-        path = {field.id}
-    })
-    p.of.w.doing.frees = p.of.w.doing.frees or kept
+    if field.holds == "plain" then
+        operate(p, "store", field.type, {base, given}, {}, {}, {path = {field.id}})
+    else
+        keep(p, base, given, field.type, from, {field.id})
+    end
 end
 
 -- Makes the object whose parts are in place of table `object`, of class `class`.
@@ -444,9 +457,9 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
             return one(p, "load", k.any, {cell}, {}, gives, {path = {}})
         end
         case "SetCell" -> do
+            local from = typed(p, held(p, args[2]))
             local value = own(p, args[2], k.any)
-            operate(p, "replace", k.any, {held(p, args[1]), value}, {value}, {}, {path = {}})
-            p.of.w.doing.frees = true
+            keep(p, held(p, args[1]), value, k.any, from, {})
             return nil
         end
         case "Require" -> do

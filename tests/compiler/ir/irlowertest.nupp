@@ -18,6 +18,7 @@ local programs: any = loader("nupp.compiler.ir.program")
 local route: any = loader("nupp.compiler.pe.route")
 local verifier: any = loader("nupp.core.ir.verify")
 local weakfields: any = loader("nupp.compiler.check.weakfields")
+local ownerchecks: any = loader("nupp.compiler.ir.ownerchecks")
 
 local interpret: any = loader("nupp.core.ir.interpret")
 
@@ -412,6 +413,47 @@ return nameOf(below.above), nameOf(gone.above)
         test.eq(links > 0, true)
     end)
     weakfields.allow(false)
+    if not ok then
+        error(why, 0)
+    end
+end
+
+-- A store that would have two objects own each other asks first and fails. One that has
+-- nothing lead back to it goes, and one of a type that can't own the object isn't
+-- asked.
+function M.aStoreAsksWhoOwnsWhom(): nil
+    local before = ownerchecks.asking(true)
+    local ok, why = pcall(function(): nil
+        local unit = lowered(
+            [[
+record Link
+    name: string
+    next: Link?
+end
+local function join(first: Link, second: Link): nil
+    first.next = second
+end
+local function rename(link: Link, name: string): nil
+    link.name = name
+end
+local first, second, third = Link("a", nil), Link("b", nil), Link("c", nil)
+join(first, second)
+join(second, third)
+rename(third, "d")
+join(first, second)
+local closed, said = pcall(join, third, first)
+return closed, said, first.next == second, third.next == nil
+]]
+        )
+        test.eq(count(named(unit, "join"), "owner.check"), 1)
+        test.eq(count(named(unit, "rename"), "owner.check"), 0)
+        local results = given(unit)
+        test.eq(shown(results[1]), "false")
+        test.eq(shown(results[2]):find("may already own the object") ~= nil, true)
+        test.eq(shown(results[3]), "true")
+        test.eq(shown(results[4]), "true")
+    end)
+    ownerchecks.asking(before)
     if not ok then
         error(why, 0)
     end

@@ -12,7 +12,7 @@ const operations = require("nupp.core.ir.operations")
 const REF = graphs.REF
 
 -- Whether blocks read across.
-local across: boolean = os.getenv("NUPP_IR_ACROSS") == "1"
+local across: boolean = os.getenv("NUPP_IR_ACROSS") ~= "0"
 
 --- Has what is lowered from now on read values of earlier blocks or not. It answers
 --- whether it did before.
