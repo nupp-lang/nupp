@@ -234,13 +234,26 @@ local function functionNamed(p: Program, name: string): integer
 end
 
 --- The programs, whose types are added to `all`, and the methods they need: a type, the
---- member and the function, as a unit has them. Those that `unwinds` have the standard
---- unwind where the others name a block that ends their claims, and "unwinds." ahead of
---- their names in place of "runs.".
-export function programs(all: any, unwinds: boolean): ({any}, {any})
-    local prefix = unwinds and "unwinds." or "runs."
+--- member and the function, as a unit has them. `prefix` is ahead of their names and
+--- says how they are written: those with "unwinds." have the standard unwind where the
+--- others name a block that ends their claims. `tests/helpers/typedcross` adds the
+--- function `rounds`.
+export function programs(all: any, prefix: string): ({any}, {any})
+    local unwinds = prefix == "unwinds."
     local k: Kinds = {}
-    for _, kind in ipairs({"i64", "u64", "f64", "bool", "string", "error", "any", "pack", "function", "table", "region"}) do
+    for _, kind in ipairs({
+        "i64",
+        "u64",
+        "f64",
+        "bool",
+        "string",
+        "error",
+        "any",
+        "pack",
+        "function",
+        "table",
+        "region"
+    }) do
         k[kind] = ir.typeOf(all, kind)
     end
     local square = ir.intern(all, {
@@ -489,16 +502,28 @@ export function programs(all: any, unwinds: boolean): ({any}, {any})
     program("ring", function(p: Program, a: integer, b: integer): integer
         local owner = op(p, "region.open", 0, {}, {}, {value(p, k.region, OWN)})[1]
         local none = op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
-        local variable = op(p, "cell", k.any, {none, owner}, {none}, {value(p, cell, REF, owner)}, {
-            owner = "region"
-        }, FAILS)[1]
+        local variable = op(
+            p,
+            "cell",
+            k.any,
+            {none, owner},
+            {none},
+            {value(p, cell, REF, owner)},
+            {owner = "region"},
+            FAILS
+        )[1]
         local shared = owned.claim(p.w, p.s, variable)
         local captures = signature({passed(cell, OWN), passed(k.i64, PLAIN)}, {passed(k["function"], OWN)}, true, false)
-        local made = op(p, "closure", 0, {shared, b, owner}, {shared}, {value(p, k["function"], REF, owner)}, {
-            name = prefix .. "steps",
-            signature = captures,
-            owner = "region"
-        }, FAILS)[1]
+        local made = op(
+            p,
+            "closure",
+            0,
+            {shared, b, owner},
+            {shared},
+            {value(p, k["function"], REF, owner)},
+            {name = prefix .. "steps", signature = captures, owner = "region"},
+            FAILS
+        )[1]
         local kept = any_(p, made)
         op(p, "replace", k.any, {variable, kept}, {kept}, {}, {path = {}})
 
@@ -931,6 +956,10 @@ export const CASES: {
     case("uncallable", 1, 2, nil),
     case("turns", 3, 5, 15),
     case("turns", 3, 5, 15, 2),
+    case("rounds", 4, 5, 90),
+    case("rounds", 4, 5, 90, 1),
+    case("rounds", 4, 5, 90, 2),
+    case("rounds", 0, -5, -8, 1),
     case("waits", 3, 5, 36),
     case("waits", 3, 5, 36, 1),
     case("waits", 3, 5, 36, 4),

@@ -7,6 +7,11 @@ the holder's. The holder's type leads to the value's by the very field that is s
 so that is so exactly when each leads to the other, and then both are in one group. A
 number for each type says as much as a table of all pairs, and a store compares two words.
 
+Some objects of the compiler have an owner that lets go of them by itself and takes them
+apart as it does, as a revision does with the declarations it made
+(nupp.compiler.types.revisions). No cycle through one of those keeps it, so they are of no
+group, and nothing that is stored in one or that takes one is asked about.
+
 Only references with a claim count, since a weak one or one to an object that lasts owns
 nothing. An `any` leads to every type, and so does a table.
 ]]
@@ -59,6 +64,24 @@ const PLAIN: {
 const LAID_OUT: {
     [string]: boolean
 } = {record = true, list = true, map = true, set = true, cell = true, pack = true, error = true}
+
+-- What the name of a type starts with whose owner may take its objects apart, and the
+-- field that says so.
+const OWN_MODULES = "nupp.compiler."
+const TAKEN_APART = "takenApart"
+
+local function takenApart(row: Type): boolean
+    if row.kind ~= "record" or row.name:sub(1, #OWN_MODULES) ~= OWN_MODULES then
+        return false
+    end
+    for _, field in ipairs(row.fields) do
+        if field.name == TAKEN_APART then
+            return true
+        end
+    end
+
+    return false
+end
 
 local function join(g: Graph, from: integer, to: integer): nil
     const leads, led = g.leads[from], g.led[to]
@@ -203,7 +226,9 @@ export function words(rows: {Type}, closures: {{integer}}, regions: {{integer}})
 
     local made: {integer} = {count}
     for node = 1, count do
-        made[node + 1] = #g.leads[node] == 0 and NONE or groups[node]
+        local row = rows[node]
+        local apart = row ~= nil and takenApart(row)
+        made[node + 1] = (apart or #g.leads[node] == 0) and NONE or groups[node]
     end
 
     return made
