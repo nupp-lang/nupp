@@ -245,6 +245,9 @@ const LIBRARY: {[string]: any} = {
     STRING_LOWER = string.lower,
     STRING_LEN = string.len,
     STRING_REVERSE = string.reverse,
+    STRING_JOIN = function(first: any, second: any): string
+        return first .. second
+    end,
     STRING_FIND = string.find,
     STRING_FIND_ALL = string.find,
     STRING_MATCH = string.match,
@@ -497,6 +500,29 @@ local function passedTo(p: Program, f: Frame, called: string): Values
         out[out.n + each] = pack[each]
     end
     out.n += count
+
+    return out
+end
+
+-- The operands of a call of the library's `called` as native code makes it: a pack that
+-- it takes is a table with its count at 0.
+local function givenTo(p: Program, f: Frame, called: string): Values
+    local place = PACK_AT[called]
+    if place == nil or place as integer >= view.operandCount(f.g, f.at) then
+        return spread(p, f, 0)
+    end
+    local out = {n = view.operandCount(f.g, f.at)} as Values
+    for index = 0, out.n - 1 do
+        out[index + 1] = operand(f, index)
+    end
+    local pack: any = out[place as integer + 1]
+    if pack[0] == nil then
+        local counted: {[integer]: any} = {[0] = pack.n}
+        for each = 1, pack.n do
+            counted[each] = pack[each]
+        end
+        out[place as integer + 1] = counted
+    end
 
     return out
 end
@@ -931,8 +957,11 @@ local function step(p: Program, f: Frame): Values?
         end
         case "call.library" -> do
             local called = (immediates.name as string):match("^[%w_]+") as string
-            local does = p.library[called] or LIBRARY[called] or coresystem.native and nativeCall(called) or nil
-            if does == nil then
+            local does = p.library[called] or LIBRARY[called]
+            if does == nil and coresystem.native then
+                invoke(p, f, apply, nativeCall(called), givenTo(p, f, called))
+                return nil
+            elseif does == nil then
                 refuse(f, "calls the library's " .. called .. ", which code that is loaded as it runs has not")
             end
             invoke(p, f, apply, does, passedTo(p, f, called))
