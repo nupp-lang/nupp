@@ -12,6 +12,7 @@ const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 const values = require("nupp.runtime.vm.values")
+const data = require("nupp.runtime.core.programdata")
 const nativeclaims = require("nupp.runtime.core.claims")
 const objects = require("nupp.runtime.core.objects")
 const strings = require("nupp.runtime.core.corestrings")
@@ -19,18 +20,6 @@ const strings = require("nupp.runtime.core.corestrings")
 const WORD_BYTES: uint64 = 8ULL
 const ENTRY_WORDS: uint64 = 4ULL
 const FIRST_ENTRY: uint64 = 32ULL
-
---- A string: the address of its bytes and how many there are.
-export const STRING: uint64 = 1ULL
-
---- A function that captures nothing: the address of its `closure` constant.
-export const FUNCTION: uint64 = 2ULL
-
---- An object: the number of its type.
-export const OBJECT: uint64 = 3ULL
-
---- A word to put in the object that place already has: how far into it, and the word.
-export const WORD: uint64 = 4ULL
 
 local function wordAt(address: uint64, index: uint64): uint64
     return native.load64(native.pointer(address + index * WORD_BYTES), 0)
@@ -49,19 +38,22 @@ export function start(ctx: voidptr, description: uint64): nil
         local kind = wordAt(entry, 0ULL)
         local place = run + wordAt(entry, 1ULL) * WORD_BYTES
         local a, b = wordAt(entry, 2ULL), wordAt(entry, 3ULL)
-        if kind == WORD then
+        if kind == data.WORD then
             native.store64(native.pointer(wordAt(place, 0ULL) + a), 0, b)
         else
             local made: uint64 = 0ULL
-            if kind == STRING then
+            if kind == data.STRING then
                 @unsafe do
                     local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
                     made = strings.make(h, a, b) & values.PAYLOAD
                 end
-            elseif kind == FUNCTION then
+            elseif kind == data.FUNCTION then
                 made = objects.makeClosure(ctx, a)
             else
                 made = objects.make(ctx, a)
+            end
+            if made == 0ULL then
+                error("native program: no memory for its constants")
             end
             @unsafe do
                 local o = native.pointer(made) as heap.Header*

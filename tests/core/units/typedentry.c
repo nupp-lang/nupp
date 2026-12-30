@@ -15,7 +15,10 @@
 
 /* The scope's region, in the packet's scratch. */
 #define SCOPE_BYTES 65536
-#define ARGUMENTS 5
+#define ARGUMENTS 6
+
+/* The program's data, which its start reads. */
+extern const char nupp_program_description[];
 
 extern const char nupp_program_nupp_core_unitentry_prepare[];
 extern const char nupp_program_nupp_core_unitentry_finish[];
@@ -76,7 +79,8 @@ uint64_t nupp_catalog_entry (const uint64_t *packet, uint64_t *output) {
 
   output[0] = nuppownedcall(
       &call, nupp_program_nupp_core_typedunits_run,
-      OWNED_ARGUMENTS(input[1], input[2], input[3], input[4], input[5], scope));
+      OWNED_ARGUMENTS(input[1], input[2], input[3], input[4], input[5],
+                      nupp_program_description, scope));
   output[1] = nuppownedcall(&call, nupp_program_nupp_core_unitentry_finish,
                             OWNED_ARGUMENTS(scope));
 

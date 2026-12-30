@@ -379,8 +379,8 @@ do
     emit(g, "dropped", 0, {}, {})
 end
 
--- What the programs after this one need is only in a linked one: the constants of the unit
--- and its module variables.
+-- What the programs after this one need is only in a linked one: the constants of the
+-- unit and its module variables.
 const PLAIN_PROGRAMS = #programs
 const NAME = 2
 local text: any = graph.typeOf(all, "string")
@@ -398,24 +398,19 @@ local function helper(name: any): ...any
     return g, p
 end
 
--- The length of a string of the unit, times `a`, and that of one kept in a variable, times
--- `b`. Each run ends with the variable nil again.
+-- The length of a string of the unit, times `a`, and that of one kept in a variable,
+-- times `b`. Each run ends with the variable nil again.
 do
     local g: any, p: any = program("text")
     local hello: any = emit(g, "const.string", 0, {}, {trialheap.ref(text, 0)}, {constant = "héllo"})
     local size: any = emit(g, "length", text, {hello}, {plain(i64)})
-    local kept: any = emit(
-        g,
-        "const.string",
-        0,
-        {},
-        {trialheap.ref(text, 0)},
-        {constant = ("a long string "):rep(20) .. "\0"}
-    )
+    local kept: any = emit(g, "const.string", 0, {}, {trialheap.ref(text, 0)}, {
+        constant = ("a long string "):rep(20) .. "\0"
+    })
     local own_: any = emit(g, "claim", text, {kept}, {own(text)})
-    emit(g, "module.replace", named, {emit(g, "some", named, {own_}, {own(named)})}, {}, {field = NAME})
+    emit(g, "module.replace", named, {emit(g, "some", text, {own_}, {own(named)})}, {}, {field = NAME})
     local after: any = emit(g, "module.load", named, {}, {trialheap.ref(named, 0, true)}, {field = NAME})
-    local there: any = emit(g, "unwrap.ref", named, {after}, {trialheap.ref(text, after, true)}, nil, {
+    local there: any = emit(g, "unwrap.ref", text, {after}, {trialheap.ref(text, 0, true)}, nil, {
         {to = 2, passes = {}}
     })
     local long: any = emit(g, "length", text, {there}, {plain(i64)})
@@ -426,13 +421,21 @@ do
     raising(kinds, g)
 end
 
--- A function that captures nothing and one that has the program's `b` and a node, both as
--- values.
+-- A function that captures nothing and one that has the program's `b` and a node, both
+-- as values.
 do
     local double: any, d: any = helper("double")
-    emit(double, "return", 0, {
-        emit(double, "mul.checked", i64, {d[1], constant(double, 2)}, {plain(i64)}, nil, {{to = 2, passes = {}}})
-    }, {})
+    emit(
+        double,
+        "return",
+        0,
+        {
+            emit(double, "mul.checked", i64, {d[1], constant(double, 2)}, {plain(i64)}, nil, {
+                {to = 2, passes = {}}
+            })
+        },
+        {}
+    )
     raising(kinds, double)
 
     local adds: any, e: any = helper("adds")
@@ -484,6 +487,20 @@ do
     raising(kinds, g, {maybe})
 end
 
+-- `a` calls that each wait for the next one.
+do
+    local g: any, p: any = program("deep")
+    branch(g, compared(g, "lt", p[1], constant(g, 1)), {to = 2, passes = {p[2]}}, {to = 3, passes = p})
+    emit(g, "return", 0, {block(g, {plain(i64)})[1]}, {})
+    local q: any = block(g, {plain(i64), plain(i64)})
+    local less: any = emit(g, "sub.wrapping", i64, {q[1], constant(g, 1)}, {plain(i64)})
+    local rest: any = emit(g, "call", 0, {less, q[2]}, {plain(i64)}, {name = "typed.deep", signature = g.signature}, {
+        {to = 4, passes = {}}
+    })
+    emit(g, "return", 0, {emit(g, "add.wrapping", i64, {rest, q[1]}, {plain(i64)})}, {})
+    raising(kinds, g)
+end
+
 -- A function in the text of the machine IR, called `name`, that takes `count` words. It
 -- goes to `callees[N]` where the word `picks` says is N, with the words `passes`, gives
 -- its result and leaves its status in the context.
@@ -531,8 +548,8 @@ local function dispatching(name: any, count: any, first: any, picks: any, passes
     return f
 end
 
--- A function called `name` that takes `count` words and gives what `callee` does for the
--- words `passes`.
+-- A function called `name` that takes `count` words and gives what `callee` does for
+-- the words `passes`.
 local function forwarding(name: any, count: any, first: any, callee: any, passes: any): any
     local parameters: any, words: any, passed: any = {}, {}, {}
     for index = 1, count do
@@ -542,16 +559,19 @@ local function forwarding(name: any, count: any, first: any, callee: any, passes
         passed[index] = "i64"
     end
     local f: any = reader.read(
-        table.concat({
-            ("function %%%s(%s) -> i64 tail {"):format(name, table.concat(words, ", ")),
-            ("sig0 = (%s) -> i64 tail"):format(table.concat(passed, ", ")),
-            ("fn1 = %%%s sig0"):format(callee),
-            ("block0(%s):"):format(table.concat(parameters, ", ")),
-            table.concat(first, "\n"),
-            ("v100 = call fn1(%s)"):format(table.concat(passes, ", ")),
-            "return v100",
-            "}"
-        }, "\n") .. "\n"
+        table.concat(
+            {
+                ("function %%%s(%s) -> i64 tail {"):format(name, table.concat(words, ", ")),
+                ("sig0 = (%s) -> i64 tail"):format(table.concat(passed, ", ")),
+                ("fn1 = %%%s sig0"):format(callee),
+                ("block0(%s):"):format(table.concat(parameters, ", ")),
+                table.concat(first, "\n"),
+                ("v100 = call fn1(%s)"):format(table.concat(passes, ", ")),
+                "return v100",
+                "}"
+            },
+            "\n"
+        ) .. "\n"
     )[1]
     for _, signature in ipairs(f.signatures) do
         signature.convention = machine.INTERNAL
@@ -680,8 +700,8 @@ local function unitOf(): any
     }
 end
 
--- The code beside the unit's in a linked program: what goes to a program or on with one,
--- and the runtime's functions that the fixtures stand in for.
+-- The code beside the unit's in a linked program: what goes to a program or on with
+-- one, and the runtime's functions that the fixtures stand in for.
 local function around(): any
     local out: any, starts: any = {}, {}
     for id, g in ipairs(programs) do
@@ -743,16 +763,23 @@ local CASES: any = {
     {"outer", 6, 4, 24, 83}
 }
 
+-- How native/corec/nativearena.h ends a program whose calls fill the arena.
+const ARENA_OVERFLOW_STATUS = 70
+
 -- What runs only where the programs are linked.
 local LINKED: any = {
     {"text", 1, 0, 0, 6},
     {"text", 3, 2, 0, 580},
     {"called", 21, 7, 0, 1049},
     {"called", 1 << 62, 7, 0, 0, "overflow"},
-    {"chain", 100000, 1, 0, 4999950000}
+    {"chain", 100000, 1, 0, 4999950000},
+    {"deep", 1000000, 1, 0, 500000500001},
+    {"deep", 1 << 40, 1, 0, 0, "arena"}
 }
 if arg[2] ~= nil then
-    table.move(LINKED, 1, #LINKED, #CASES + 1, CASES)
+    for _, case in ipairs(LINKED) do
+        CASES[#CASES + 1] = case
+    end
 end
 
 local function quote(value: any): any
@@ -825,6 +852,7 @@ for name, file in pairs({
     ["nupp.runtime.core.claims"] = ROOT .. "/src/nupp/runtime/core/claims.nupp",
     ["nupp.runtime.core.objects"] = ROOT .. "/src/nupp/runtime/core/objects.nupp",
     ["nupp.runtime.core.nativeprogram"] = ROOT .. "/src/nupp/runtime/core/nativeprogram.nupp",
+    ["nupp.runtime.core.programdata"] = ROOT .. "/src/nupp/runtime/core/programdata.nupp",
     ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
     ["nupp.runtime.vm.nativeobjects"] = ROOT .. "/src/nupp/runtime/vm/nativeobjects.nupp",
     ["nupp.runtime.vm.weaklinks"] = ROOT .. "/src/nupp/runtime/vm/weaklinks.nupp"
@@ -910,7 +938,7 @@ for _, mode in ipairs(asked == "all" and {"normal", "spill"} or {asked}) do
     local tool: any, bundle: any = linked(mode)
     for _, case in ipairs(CASES) do
         local reason: any = case[6]
-        local wants: any = {case[5], reason and FAILED + state.REASONS[reason] or 0, 0}
+        local wants: any = {case[5], reason and reason ~= "arena" and FAILED + state.REASONS[reason] or 0, 0}
         for what, want in ipairs(wants) do
             local label: any = ("typed %s %s(%d, %d) waiting %d"):format(mode, case[1], case[2], case[3], case[4])
             local input: any, output: any = bundle .. ".in", bundle .. ".out"
@@ -920,6 +948,15 @@ for _, mode in ipairs(asked == "all" and {"normal", "spill"} or {asked}) do
                 ("%s %s %s %s"):format(tool, quote(bundle), quote(input), quote(output))
             )
             local bytes: any = read(output)
+            if reason == "arena" then
+                local ended: any = status == ARENA_OVERFLOW_STATUS and text:find("stack overflow", 1, true) ~= nil
+                passed += ended and 1 or 0
+                failures += ended and 0 or 1
+                if not ended then
+                    print(("FAIL %s: bridge %s %s"):format(label, tostring(status), text))
+                end
+                break
+            end
             local kind: any = ({"result", "status", "objects left"})[what]
             if status ~= 0 or not bytes or #bytes ~= 16 then
                 failures += 1

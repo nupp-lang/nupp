@@ -1,0 +1,16 @@
+--[[
+The kinds of the things a native program's start makes, as the program's description has
+them: nupp.core.nativeprogram writes them and nupp.runtime.core.nativeprogram reads them.
+]]
+
+--- A string: the address of its bytes and how many there are.
+export const STRING: uint64 = 1ULL
+
+--- A function that captures nothing: the address of its `closure` constant.
+export const FUNCTION: uint64 = 2ULL
+
+--- An object: the number of its layout.
+export const OBJECT: uint64 = 3ULL
+
+--- A word to put in the object that place already has: how far into it, and the word.
+export const WORD: uint64 = 4ULL

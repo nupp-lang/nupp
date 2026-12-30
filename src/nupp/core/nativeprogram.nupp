@@ -14,7 +14,7 @@ const programtext = require("nupp.core.programtext")
 const reader = require("nupp.compiler.backend.reader")
 const runner = require("nupp.core.unitrunner")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
-const start = require("nupp.runtime.core.nativeprogram")
+const start = require("nupp.runtime.core.programdata")
 const units = require("nupp.core.ir.unit")
 const values = require("nupp.runtime.vm.values")
 const {type Constant, type Lowered} = require("nupp.core.lowering.own.typed.unit")
@@ -55,7 +55,7 @@ local function layoutWords(t: Table, into: {integer}): nil
 end
 
 -- Words and addresses as data. A word is a number or the text of a symbol.
-local function quads(words: {integer | string}): string
+local function quads(words: const{integer | string}): string
     local lines: {string} = {}
     for at = 1, #words, WORDS_PER_LINE do
         local row: {string} = {}
@@ -256,8 +256,8 @@ export type Source = {
     --- The number of an error the language raises, by its name.
     codeOf: function(string): integer,
 
-    --- Those functions of the runtime that it needs, code of its own that isn't IR, and what
-    --- C runs, all as nupp.core.programtext has them.
+    --- Those functions of the runtime that it needs, code of its own that isn't IR, and
+    --- what C runs, all as nupp.core.programtext has them.
     modules: {any},
     roots: {{string}},
     code: {[string]: runner.Given},
@@ -265,8 +265,8 @@ export type Source = {
 }
 
 --- Writes `source` for the platform `target`. Answers how many bytes of the arena its
---- longest chain of calls takes, but for one that comes back to itself. `mode` is "normal",
---- or "spill" to keep no value in a register.
+--- longest chain of calls takes, but for one that comes back to itself. `mode` is
+--- "normal", or "spill" to keep no value in a register.
 --- @raises string when a function holds something with no machine form yet
 export function emit(
     source: Source,
