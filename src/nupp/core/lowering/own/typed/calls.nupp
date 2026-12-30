@@ -45,13 +45,17 @@ const REGISTERS = 8
 --- context, where a call leaves its results, as whole words.
 export function inContext(kinds: {integer}): {integer}
     local places: {integer} = {}
-    local words, floats, count = 0, 0, 0
+    local words: integer, floats: integer, count: integer = 0, 0, 0
     for index, kind in ipairs(kinds) do
-        local float = ir.isFloat(kind)
-        words += float and 0 or 1
-        floats += float and 1 or 0
+        local before = words
+        if ir.isFloat(kind) then
+            before = floats
+            floats += 1
+        else
+            words += 1
+        end
         places[index] = 0
-        if (float and floats or words) > REGISTERS then
+        if before >= REGISTERS then
             count += 1
             places[index] = count
         end
