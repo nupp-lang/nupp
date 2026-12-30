@@ -53,6 +53,7 @@ local regionsMod = require("nupp.compiler.check.regions")
 local aotMod = require("nupp.compiler.check.aot")
 local effectregionsMod = require("nupp.compiler.check.effectregions")
 local falsedefault = require("nupp.compiler.check.falsedefault")
+local anyuse = require("nupp.compiler.check.anyuse")
 local inliningMod = require("nupp.compiler.check.inlining")
 local redeclare = require("nupp.compiler.check.redeclare")
 local imports = require("nupp.compiler.check.imports")
@@ -4145,6 +4146,7 @@ export function check(
         publish.sweep(c)
         imports.sweep(c, result.root)
         c.falseDefault.sweep(result.root)
+        anyuse.sweep(c, result.root)
         c.inlining.sweep(result.root)
         -- These needed the whole file before they could answer, so they answer here and
         -- their diagnostics are put back in source order with everything else. A

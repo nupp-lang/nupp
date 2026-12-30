@@ -1259,6 +1259,7 @@ The text table has no code column; `--json` includes `code`, `default`, and
 
 ```text [nupp lints]
 lint                            category     level    summary
+any-use                         suspicious   off      something other than a cast or a type test is done with an any
 deprecated                      suspicious   warning  use of an API marked deprecated
 discarded-result                suspicious   warning  a call with nothing to do but return has its result dropped
 else-if                         style        warning  a conditional chain written as separate ifs

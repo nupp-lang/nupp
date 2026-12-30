@@ -261,6 +261,18 @@ local lintFixtures = {
             "return directory(\"a/b\")"
         ),
     },
+    NUPP2524 = {
+        reports = source("local function f(shape: any): any", "    return shape.width", "end", "return f"),
+        quiet = source(
+            "local function f(shape: any): integer?",
+            "    if shape == nil or not shape then",
+            "        return nil",
+            "    end",
+            "    return (shape as {width: integer}).width",
+            "end",
+            "return f"
+        ),
+    },
 }
 
 local M = {}
@@ -340,6 +352,43 @@ function M.everyLintIsWellFormed(): nil
     for category in pairs(check.lintCategories) do
         assert(categoryMembers[category], "lint category has no members: " .. category)
     end
+end
+
+-- Each kind of use of an `any` is reported by what it does, and holding one is not.
+function M.everyUseOfAnAnyIsReported(): nil
+    local function uses(body: string): string
+        local found: {string} = {}
+        local src = "local function f(a: any, b: any): any\n    " .. body .. "\nend\nreturn f"
+        for _, diag in ipairs(checkOf(src, {lints = {["any-use"] = "warning"}})) do
+            if diag.code == "NUPP2524" then
+                found[#found + 1] = (diag.message as string):gsub("any%-use: ", "")
+            end
+        end
+
+        return table.concat(found, ", ")
+    end
+
+    testAssert.eq(uses("return a.x"), "a field of an `any`")
+    testAssert.eq(uses("return a?.x"), "a field of an `any`")
+    testAssert.eq(uses("return a.x.y"), "a field of an `any`, a field of an `any`")
+    testAssert.eq(uses("a.x = 1 return nil"), "a field of an `any`")
+    testAssert.eq(uses("return a[1]"), "an index of an `any`")
+    testAssert.eq(uses("return a(1)"), "a call of an `any`")
+    testAssert.eq(uses("return a:x()"), "a method of an `any`")
+    testAssert.eq(uses("return a + 1"), "an operator on an `any`")
+    testAssert.eq(uses("return -a"), "an operator on an `any`")
+    testAssert.eq(uses("return #a"), "an operator on an `any`")
+    testAssert.eq(uses("return a == b"), "a comparison of an `any`")
+    testAssert.eq(uses("return a < b"), "an operator on an `any`")
+    testAssert.eq(uses("for _, v in ipairs(a) do print(v) end return nil"), "a loop over an `any`")
+
+    testAssert.eq(uses("local held: any = a return held"), "")
+    testAssert.eq(uses("return a == nil or b ~= nil"), "")
+    testAssert.eq(uses("return a or b"), "")
+    testAssert.eq(uses("return a ?? b"), "")
+    testAssert.eq(uses("return {a, b}"), "")
+    testAssert.eq(uses("return (a as string) .. \"x\""), "")
+    testAssert.eq(uses("return type(a) == \"string\""), "")
 end
 
 function M.everyLintHasAReportingAndQuietFixture(): nil
