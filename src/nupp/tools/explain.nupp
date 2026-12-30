@@ -3050,6 +3050,18 @@ ENTRIES[
 ENTRIES[
     #ENTRIES + 1
 ] = {
+    code = "NUPP2524",
+    summary = "Something other than a cast or a type test is done with an `any`",
+    rule = "An `any` can be stored, passed on, tested for nil and given a type by `as` or `is`. The `any-use` lint reports a field, an index, a call, a method, an operator, a comparison or a loop on one, each of which is looked up as the program runs. Default level is `off`.",
+    wrong = "local function width(shape: any): any\n    return shape.width\nend\n\nreturn width\n",
+    right = "local record Rectangle\n    width: f64\nend\n\nlocal function width(shape: any): f64\n    return (shape as Rectangle).width\nend\n\nreturn width\n",
+    related = {},
+    docs = "docs/reference/lints.md#any-use",
+}
+
+ENTRIES[
+    #ENTRIES + 1
+] = {
     code = "NUPP2521",
     summary = "An `or` that replaces an explicit false along with nil",
     rule = "The `false-default` lint reports `x or d` where `x` may be `false` or `nil` and `d` is always truthy, so the result is never `false`, and `c and x or y` where `x` may be `false` and `y` is always truthy, so a false `x` selects `y`. Write `x ?? d` to replace only nil, or `c ? x : y`. A condition, boolean logic whose right side may be falsy, a chain `a and x or b and y or z`, and `(c and x) or y` are not reported. Default level is `error`.",

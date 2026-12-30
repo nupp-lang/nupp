@@ -62,6 +62,7 @@ Every lint has a name and a stable code.
 | `false-default` | `NUPP2521` | correctness | error |
 | `snapshot-field-override` | `NUPP2522` | style | warning |
 | `redundant-alias` | `NUPP2523` | style | off |
+| `any-use` | `NUPP2524` | suspicious | off |
 
 The name is what you write in configuration and suppressions; the code is what
 survives renaming and what tooling keys on. Either is accepted everywhere.
@@ -646,6 +647,29 @@ const onReady = gpu.install     -- says what the function is for
 The fix deletes the alias and writes `gpu.install` at each use. A name that
 says something else is never reported, and neither is an alias that is assigned
 again.
+
+### `any-use`
+
+An `any` can be stored, passed on as an `any`, tested for nil or for being true, and
+given a type by `as` or `is`. The lint reports everything else done with one: reading a
+field or an index of it, calling it or a method of it, an operator or a comparison on
+it, and a loop over it. Each compiles to a lookup made as the program runs. It is off by
+default.
+
+```nupp:fragment
+local function area(shape: any): f64
+    return shape.width * shape.height       -- reported, for each field and the `*`
+end
+
+local function areaOf(shape: any): f64
+    const known = shape as Rectangle
+
+    return known.width * known.height
+end
+```
+
+The lint judges a file once all of it is checked, so an `@allow` on a statement does not
+reach it.
 
 ### `false-default`
 

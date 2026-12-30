@@ -1,0 +1,115 @@
+--[[
+The `any-use` lint: a value of type `any` that a program does something with other
+than hold it or say what it is.
+
+An `any` can be stored, passed on as an `any`, compared with nil, tested for being
+there, and given a type by a cast or a type test. A field or an index of one, a call of
+one, a method on one, an operator on one and a loop over one each guess at what it holds,
+and compile to a lookup by name at run time.
+
+The lint reads the types the walk left on each expression, once the file is checked.
+Each use is reported where it is written, so a chain `node.a.b` whose `node` is an `any`
+is two uses.
+]]
+
+local T = require("nupp.compiler.types")
+local cst = require("nupp.compiler.syntax.cst")
+local state = require("nupp.compiler.check.state")
+local lints = require("nupp.compiler.lints")
+
+const LINT = "any-use"
+
+const HELP = "write what it is with `as`, or test it with `is`, and use the result"
+
+--- The operators that only ask whether a value is there, or choose one.
+const SELECTS: {[string]: boolean} = {["and"] = true, ["or"] = true, ["??"] = true}
+
+--- The library functions that walk what they are given.
+const WALKS: {[string]: boolean} = {ipairs = true, pairs = true, next = true}
+
+-- Whether expression `node` holds an `any`, or one that may be nil.
+local function dynamic(node: any): boolean
+    local given = node ~= nil and not cst.isToken(node) and node.inferredType or nil
+    if given == nil then
+        return false
+    end
+
+    return T.unwrapOwnership(given as T.Type) == T.any
+end
+
+-- Whether `node` is the literal nil.
+local function isNil(node: any): boolean
+    return node ~= nil and node.kind == "nilExpr"
+end
+
+-- What a program does with an `any`, and the node or token it is reported at.
+local type Use = {
+    at: any,
+    what: string
+}
+
+-- What is done with `held` at `at`, where it is an `any`.
+local function on(held: any, at: any, what: string): Use?
+    return dynamic(held) and {at = at, what = what} or nil
+end
+
+-- What call `node` does with its callee, or with what a library function walks.
+local function called(node: any): Use?
+    local callee = node.obj
+    if callee.kind == "name" and WALKS[callee.token.text] == true and not dynamic(callee) then
+        local first = node.args ~= nil and (node.args.exprs or {})[1] or nil
+
+        return on(first, first, "a loop over")
+    end
+
+    return on(callee, node, "a call of")
+end
+
+-- What binary operator `node` does with its operands.
+local function operated(node: any): Use?
+    local op = node.op.kind as string
+    local compares = op == "==" or op == "~="
+    if SELECTS[op] == true or compares and (isNil(node.lhs) or isNil(node.rhs)) then
+        return nil
+    end
+    local what = compares and "a comparison of" or "an operator on"
+
+    return on(node.lhs, node.op, what) or on(node.rhs, node.op, what)
+end
+
+-- What `node` itself does with an `any`.
+local function useIn(node: any): Use?
+    return switch node.kind as string do
+        case "dotIndex", "safeIndex" -> on(node.obj, node.name or node, "a field of")
+        case "bracketIndex", "safeBracket" -> on(node.obj, node, "an index of")
+        case "methodCall" -> on(node.obj, node.name or node, "a method of")
+        case "call", "safeCall" -> called(node)
+        case "unop" -> node.op.kind ~= "not" and on(node.operand, node, "an operator on") or nil
+        case "binop" -> operated(node)
+        case "compoundAssign" -> on(node.target, node, "an operator on") or on(node.value, node, "an operator on")
+        case "forinStmt" -> on((node.exprs or {})[1], node, "a loop over")
+        else -> nil
+    end
+end
+
+--- Reports each use of an `any` in the file `root`.
+export function sweep(c: state.Checker, root: any): nil
+    if lints.level(lints.get(LINT) as lints.Lint, c.lintConfig) == "off" then
+        return
+    end
+
+    local function walk(node: any): nil
+        if node == nil or cst.isToken(node) then
+            return
+        end
+        local use = useIn(node)
+        if use ~= nil then
+            c.diag(LINT, use.at, use.what .. " an `any`", nil, {help = HELP})
+        end
+        for _, child in ipairs(node) do
+            walk(child)
+        end
+    end
+
+    walk(root)
+end

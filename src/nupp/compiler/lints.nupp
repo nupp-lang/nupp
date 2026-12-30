@@ -170,6 +170,14 @@ export const all = {
         summary = "a local alias that only repeats the name it copies",
         optIn = true
     ),
+    Lint(
+        name = "any-use",
+        code = "NUPP2524",
+        category = "suspicious",
+        level = "off",
+        summary = "something other than a cast or a type test is done with an any",
+        optIn = true
+    ),
 }
 
 -- Both spellings reach the same lint: a name is what a person writes, a code is what
@@ -212,7 +220,7 @@ local LEVELS: {[string]: boolean} = {off = true, note = true, warning = true, er
 --
 -- A single lint in another category opts in with its own `optIn`: `redundant-alias` is
 -- a rule a project adopts for its own naming, and an alias that breaks it is not a
--- mistake.
+-- mistake. `any-use` waits for a project to have typed its own code.
 local OPT_IN: {[string]: boolean} = {performance = true}
 
 --- What each category is for, keyed by its name.
