@@ -196,6 +196,12 @@ local function staysFlat(files: {[string]: string}, open: {string}): nil
     testAssert.eq(s.inc.q.claims.standing, standing, "claims after 300 edits")
     local more = (memory() - used) / (300 - 48)
     assert(more < KIB_AN_EDIT, ("each edit leaves %.2f KiB"):format(more))
+    files.first = first(300)
+    local last = session(files)
+    for _, name in ipairs(open) do
+        testAssert.eq(said(s.check(name)), said(last.check(name)), name .. " after the last edit")
+    end
+    last.inc.close()
     s.inc.close()
 
     -- And every answer is the one a session that starts with the same text gives. Such
