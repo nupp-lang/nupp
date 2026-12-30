@@ -187,8 +187,8 @@ local function put(ctx: voidptr, kind: uint64, base: uint64, key: uint64, value:
         local status = NO_FIELD
         if kind == heap.KIND_TABLE then
             status = claimtables.store(h, q, base & values.PAYLOAD, key, value)
-        elseif kind == heap.KIND_NATIVE and members.write(ctx, base & values.PAYLOAD, key, value) then
-            status = DONE
+        elseif kind == heap.KIND_NATIVE then
+            status = members.write(ctx, base & values.PAYLOAD, key, value)
         end
         if status == DONE then
             nativeclaims.settle(h, q, STORE_STEPS)

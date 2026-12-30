@@ -9,14 +9,17 @@ const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const claims = require("nupp.runtime.vm.claims")
+const weaklinks = require("nupp.runtime.vm.weaklinks")
 const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 const ownerorder = require("nupp.runtime.vm.ownerorder")
 const context = require("nupp.runtime.core.context")
 const guestscope = require("nupp.runtime.core.guestscope")
 const nativeclaims = require("nupp.runtime.core.claims")
 const claimtables = require("nupp.runtime.core.claimtables")
+const coretables = require("nupp.runtime.core.coretables")
 const objects = require("nupp.runtime.core.objects")
 const ownershipcheck = require("nupp.runtime.core.ownershipcheck")
+const answers = require("nupp.runtime.vm.ownershipcheck")
 
 -- The types: one with four `any`s, one that leads to itself alone, one that leads to
 -- that, one that holds nothing, and a list of `any`. The last two kinds aren't types.
@@ -118,10 +121,10 @@ local function open(borrows a: arena.Arena*, borrows h: heap.Heap*, p: Program*,
     put(layouts, 40ULL, nativeobjects.LIST_BYTES)
     local groups = room(a, 48ULL)
     put(groups, 0ULL, 5ULL)
-    put(groups, NODE, ownershipcheck.DYNAMIC)
+    put(groups, NODE, answers.DYNAMIC)
     put(groups, RING, 2ULL)
     put(groups, LINK, 3ULL)
-    put(groups, LIST, ownershipcheck.DYNAMIC)
+    put(groups, LIST, answers.DYNAMIC)
     local services = room(a, native.sizeOf<guestscope.Services>())
     @unsafe do
         native.store64(
@@ -416,7 +419,7 @@ local function store(p: Program*, holder: uint64, slot: uint64, value: uint64, s
     @unsafe do
         local closes = searching and leads(p, value, holder)
         local outcome = ownershipcheck.check(native.pointer(p.ctx), holder, value)
-        if outcome == ownershipcheck.REFUSED then
+        if outcome == answers.REFUSED then
             p.refused = p.refused + 1ULL
             if not closes then
                 p.needless = p.needless + 1ULL
@@ -426,7 +429,7 @@ local function store(p: Program*, holder: uint64, slot: uint64, value: uint64, s
             return outcome
         end
         local object = value & values.PAYLOAD
-        if outcome == ownershipcheck.SAME_OWNER then
+        if outcome == answers.SAME_OWNER then
             p.bad = p.bad + miss(ownerOf(object) == ownerOf(holder))
             if ownerOf(holder) == holder then
                 -- No object here can hold itself without a claim.
@@ -439,7 +442,7 @@ local function store(p: Program*, holder: uint64, slot: uint64, value: uint64, s
                 letGo(p, value)
                 return outcome
             end
-            if outcome >= ownershipcheck.NEW then
+            if outcome >= answers.NEW then
                 p.bad = p.bad + miss(apart(p, holder, object))
             end
         end
@@ -536,8 +539,8 @@ export function random(seed: uint64, steps: uint64, counting: uint64): uint64
             local ctx = native.pointer(p.ctx)
             local asked = ownershipcheck.count(
                 ctx,
-                ownershipcheck.NEW
-            ) + ownershipcheck.count(ctx, ownershipcheck.ORDERED) + ownershipcheck.count(ctx, ownershipcheck.REFUSED)
+                answers.NEW
+            ) + ownershipcheck.count(ctx, answers.ORDERED) + ownershipcheck.count(ctx, answers.REFUSED)
             close(p)
             answer = p.bad
             if counting == 1ULL then
@@ -791,7 +794,7 @@ export function rings(length: uint64): uint64
                         local next = rootOf(p, (at + 1ULL) % length)
                         retain(p, next)
                         local outcome = store(p, rootOf(p, at) & values.PAYLOAD, 0ULL, next, true)
-                        p.bad = p.bad + miss((outcome == ownershipcheck.REFUSED) == (i + 1ULL == length))
+                        p.bad = p.bad + miss((outcome == answers.REFUSED) == (i + 1ULL == length))
                         i = i + 1ULL
                     end
                     retain(p, rootOf(p, (start + length) % length))
@@ -802,7 +805,7 @@ export function rings(length: uint64): uint64
                             1ULL,
                             rootOf(p, start),
                             true
-                        ) == ownershipcheck.REFUSED
+                        ) == answers.REFUSED
                     )
                     start = start + 1ULL
                 end
@@ -833,32 +836,32 @@ export function outcomes(): uint64
             local leaf = make(p, LEAF)
             local other = make(p, NODE)
             local at = node & values.PAYLOAD
-            local bad = miss(ownershipcheck.check(ctx, at, values.NIL) == ownershipcheck.NOTHING)
-            bad = bad + miss(ownershipcheck.check(ctx, at, 0x3ff8000000000000ULL) == ownershipcheck.NOTHING)
-            bad = bad + miss(ownershipcheck.checkAddress(ctx, at, 0ULL) == ownershipcheck.NOTHING)
-            bad = bad + miss(ownershipcheck.check(ctx, at, leaf) == ownershipcheck.NOTHING)
-            bad = bad + miss(ownershipcheck.check(ctx, at, node) == ownershipcheck.SAME_OWNER)
-            bad = bad + miss(ownershipcheck.check(ctx, at, ring) == ownershipcheck.OTHER_GROUP)
-            bad = bad + miss(ownershipcheck.check(ctx, link & values.PAYLOAD, ring) == ownershipcheck.OTHER_GROUP)
-            bad = bad + miss(ownershipcheck.check(ctx, at, other) == ownershipcheck.NEW)
-            bad = bad + miss(ownershipcheck.check(ctx, at, other) == ownershipcheck.ORDERED)
+            local bad = miss(ownershipcheck.check(ctx, at, values.NIL) == answers.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, at, 0x3ff8000000000000ULL) == answers.NOTHING)
+            bad = bad + miss(ownershipcheck.checkAddress(ctx, at, 0ULL) == answers.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, at, leaf) == answers.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, at, node) == answers.SAME_OWNER)
+            bad = bad + miss(ownershipcheck.check(ctx, at, ring) == answers.OTHER_GROUP)
+            bad = bad + miss(ownershipcheck.check(ctx, link & values.PAYLOAD, ring) == answers.OTHER_GROUP)
+            bad = bad + miss(ownershipcheck.check(ctx, at, other) == answers.NEW)
+            bad = bad + miss(ownershipcheck.check(ctx, at, other) == answers.ORDERED)
             retain(p, other)
             fill(p, at, 0ULL, other)
-            bad = bad + miss(ownershipcheck.check(ctx, other & values.PAYLOAD, node) == ownershipcheck.REFUSED)
-            bad = bad + miss(ownershipcheck.count(ctx, ownershipcheck.NOTHING) == 4ULL)
-            bad = bad + miss(ownershipcheck.count(ctx, ownershipcheck.OTHER_GROUP) == 2ULL)
-            bad = bad + miss(ownershipcheck.count(ctx, ownershipcheck.ORDERED) == 1ULL)
-            bad = bad + miss(ownershipcheck.count(ctx, ownershipcheck.REFUSED) == 1ULL)
+            bad = bad + miss(ownershipcheck.check(ctx, other & values.PAYLOAD, node) == answers.REFUSED)
+            bad = bad + miss(ownershipcheck.count(ctx, answers.NOTHING) == 4ULL)
+            bad = bad + miss(ownershipcheck.count(ctx, answers.OTHER_GROUP) == 2ULL)
+            bad = bad + miss(ownershipcheck.count(ctx, answers.ORDERED) == 1ULL)
+            bad = bad + miss(ownershipcheck.count(ctx, answers.REFUSED) == 1ULL)
             -- What lasts can be in a ring, as nothing would free it.
             local lasting = make(p, NODE)
             heap.objectHeader(lasting).epoch = nativeobjects.IMMORTAL
-            bad = bad + miss(ownershipcheck.check(ctx, at, lasting) == ownershipcheck.NOTHING)
-            bad = bad + miss(ownershipcheck.check(ctx, lasting & values.PAYLOAD, node) == ownershipcheck.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, at, lasting) == answers.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, lasting & values.PAYLOAD, node) == answers.NOTHING)
             -- From here on it only counts.
             local q = native.pointer(p.q) as claims.Queue*
-            (native.pointer(q.order) as ownershipcheck.Checks*).counting = 1ULL
-            bad = bad + miss(ownershipcheck.check(ctx, other & values.PAYLOAD, node) == ownershipcheck.COUNTED)
-            bad = bad + miss(ownershipcheck.count(ctx, ownershipcheck.REFUSED) == 2ULL)
+            (native.pointer(q.order) as answers.Checks*).counting = 1ULL
+            bad = bad + miss(ownershipcheck.check(ctx, other & values.PAYLOAD, node) == answers.COUNTED)
+            bad = bad + miss(ownershipcheck.count(ctx, answers.REFUSED) == 2ULL)
             letGo(p, node)
             letGo(p, ring)
             letGo(p, link)
@@ -867,7 +870,69 @@ export function outcomes(): uint64
             nativeclaims.settle(h, q, ALL_STEPS)
             bad = bad + miss(h.liveCount == 1ULL)
             ownershipcheck.stop(ctx)
-            bad = bad + miss(ownershipcheck.check(ctx, at, node) == ownershipcheck.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, at, node) == answers.NOTHING)
+            objects.stop(ctx)
+            answer = bad
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- Stores into tables themselves: one that holds itself in each way is freed, and one
+-- that would close a ring of two is refused and changes nothing. With `mode` the tables
+-- are weak that way.
+export function tables(mode: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local p = native.pointer(room(a, native.sizeOf<Program>())) as Program*
+            open(a, h, p, 64ULL, 1ULL)
+            local ctx = native.pointer(p.ctx)
+            local q = native.pointer(p.q) as claims.Queue*
+            local bad: uint64 = 0ULL
+            local one = make(p, TABLE)
+            local own = one & values.PAYLOAD
+            local _ = coretables.setMode(h, own, mode)
+            -- As a value in both parts, as a key, and as its own metatable.
+            bad = bad + miss(coretables.set(h, own, values.TAG_INTEGER | 1ULL, one) == coretables.OK)
+            bad = bad + miss(coretables.set(h, own, values.TAG_INTEGER | 77ULL, one) == coretables.OK)
+            bad = bad + miss(coretables.set(h, own, one, one) == coretables.OK)
+            bad = bad + miss(coretables.setMeta(h, own, one))
+            bad = bad + miss(heap.objectHeader(one).epoch as uint64 == 1ULL)
+            -- Stored over, taken out, and with the mode turned around twice.
+            bad = bad + miss(coretables.set(h, own, values.TAG_INTEGER | 1ULL, one) == coretables.OK)
+            bad = bad + miss(coretables.set(h, own, values.TAG_INTEGER | 77ULL, values.NIL) == coretables.OK)
+            bad = bad + miss(coretables.setMode(h, own, 3ULL - mode))
+            bad = bad + miss(coretables.setMode(h, own, mode))
+            nativeclaims.settle(h, q, ALL_STEPS)
+            bad = bad + miss(heap.objectHeader(one).epoch as uint64 == 1ULL)
+
+            local upper = make(p, TABLE)
+            local lower = make(p, TABLE)
+            local top, under = upper & values.PAYLOAD, lower & values.PAYLOAD
+            bad = bad + miss(coretables.set(h, top, values.TAG_INTEGER | 1ULL, lower) == coretables.OK)
+            bad = bad + miss(coretables.set(h, under, values.TAG_INTEGER | 1ULL, upper) == coretables.OWNER_CYCLE)
+            bad = bad + miss(coretables.set(h, under, upper, values.TRUE) == coretables.OWNER_CYCLE)
+            bad = bad + miss(not coretables.setMeta(h, under, upper))
+            bad = bad + miss(coretables.length(under) == 0ULL and coretables.meta(under) == values.NIL)
+            bad = bad + miss(ownershipcheck.refused(ctx) and not ownershipcheck.refused(ctx))
+            bad = bad + miss(heap.objectHeader(upper).epoch as uint64 == 1ULL)
+            bad = bad + miss(heap.objectHeader(lower).epoch as uint64 == 2ULL)
+            -- A side that is weak has no claim, and so can lead back.
+            bad = bad + miss(coretables.setMode(h, under, weaklinks.WEAK_VALUES))
+            bad = bad + miss(coretables.set(h, under, values.TAG_INTEGER | 1ULL, upper) == coretables.OK)
+            bad = bad + miss(not coretables.setMode(h, under, weaklinks.WEAK_KEYS))
+            bad = bad + miss(heap.objectHeader(upper).epoch as uint64 == 1ULL)
+            letGo(p, one)
+            letGo(p, upper)
+            letGo(p, lower)
+            nativeclaims.settle(h, q, ALL_STEPS)
+            bad = bad + miss(h.liveCount == 1ULL)
+            ownershipcheck.stop(ctx)
             objects.stop(ctx)
             answer = bad
             heap.destroy(h)

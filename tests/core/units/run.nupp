@@ -1661,13 +1661,15 @@ UNITS[#UNITS + 1] = {
         "nupp.runtime.core.claimtables",
         "nupp.runtime.core.coretables",
         "nupp.runtime.core.objects",
-        "nupp.runtime.core.ownershipcheck"
+        "nupp.runtime.core.ownershipcheck",
+        "nupp.runtime.vm.ownershipcheck"
     },
     paths = {
         ["nupp.runtime.core.claims"] = ROOT .. "/src/nupp/runtime/core/claims.nupp",
         ["nupp.runtime.core.claimtables"] = ROOT .. "/src/nupp/runtime/core/claimtables.nupp",
         ["nupp.runtime.core.coretables"] = ROOT .. "/src/nupp/runtime/core/coretables.nupp",
         ["nupp.runtime.core.objects"] = ROOT .. "/src/nupp/runtime/core/objects.nupp",
+        ["nupp.runtime.vm.ownershipcheck"] = ROOT .. "/src/nupp/runtime/vm/ownershipcheck.nupp",
         ["nupp.runtime.core.ownershipcheck"] = ROOT .. "/src/nupp/runtime/core/ownershipcheck.nupp",
         ["nupp.runtime.vm.nativeobjects"] = ROOT .. "/src/nupp/runtime/vm/nativeobjects.nupp",
         ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
@@ -1678,10 +1680,14 @@ UNITS[#UNITS + 1] = {
         {"ownershipunits", "random", 3},
         {"ownershipunits", "built", 2},
         {"ownershipunits", "rings", 1},
-        {"ownershipunits", "outcomes", 0}
+        {"ownershipunits", "outcomes", 0},
+        {"ownershipunits", "tables", 1}
     },
     cases = function(): ...any
         local cases: any = {{"outcomes", {}, 0}}
+        for mode = 0, 3 do
+            cases[#cases + 1] = {"tables", {mode}, 0}
+        end
         for _, length in ipairs({2, 3, 5, 20}) do
             cases[#cases + 1] = {"rings", {length}, 0}
         end
@@ -1699,9 +1705,9 @@ UNITS[#UNITS + 1] = {
             cases[#cases + 1] = {"random", {seed * 7919, 1000, 0}, 0}
         end
         cases[#cases + 1] = {"random", {88172645463325252, 60000, 0}, 0}
-        -- Of 7,121 stores the order was asked about it refused 231, and 185 of those
-        -- would have closed a cycle.
-        cases[#cases + 1] = {"random", {88172645463325252, 60000, 3}, 7121}
+        -- The order was asked 8,704 times, twice for a store into a table. It refused
+        -- 231 stores, and 185 of those would have closed a cycle.
+        cases[#cases + 1] = {"random", {88172645463325252, 60000, 3}, 8704}
         cases[#cases + 1] = {"random", {88172645463325252, 60000, 1}, 231}
         cases[#cases + 1] = {"random", {88172645463325252, 60000, 2}, 46}
 

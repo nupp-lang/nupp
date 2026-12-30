@@ -462,7 +462,7 @@ local function newTable(world: World*, x: uint64, one: uint64, other: uint64): u
         if x & 0x800ULL ~= 0ULL then
             meta = values.TAG_OBJ | objects.makeTable(native.pointer(world.ctx), 0ULL, 0ULL)
         end
-        claimtables.setMeta(h, q, made, meta, (x >> 12ULL) & 3ULL)
+        local _ = claimtables.setMeta(h, q, made, meta, (x >> 12ULL) & 3ULL)
         if one ~= values.NIL then
             claims.retain(q, one)
             claims.retain(q, other)

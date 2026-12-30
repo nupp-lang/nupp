@@ -496,7 +496,11 @@ export function setMetatable(ctx: voidptr, value: uint64, mt: uint64): uint64
     end
     @unsafe do
         local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        tables.setMeta(h, t, mt)
+        local before = tables.meta(t)
+        if not tables.setMeta(h, t, mt) then
+            -- The end of the call reports it.
+            return value
+        end
         local o = native.pointer(t) as heap.Header*
         local mode: uint64 = 0ULL
         if mt ~= values.NIL then
@@ -514,7 +518,9 @@ export function setMetatable(ctx: voidptr, value: uint64, mt: uint64): uint64
                 gcfinal.mark(h, o)
             end
         end
-        tables.setMode(h, t, mode)
+        if not tables.setMode(h, t, mode) then
+            local _ = tables.setMeta(h, t, before)
+        end
     end
 
     return value

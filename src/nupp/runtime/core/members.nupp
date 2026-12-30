@@ -26,6 +26,7 @@ const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const claims = require("nupp.runtime.vm.claims")
+const ownershipcheck = require("nupp.runtime.vm.ownershipcheck")
 const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 const claimtables = require("nupp.runtime.core.claimtables")
 const codes = require("nupp.runtime.core.nativecodes")
@@ -257,50 +258,60 @@ local function putNumber(ctx: voidptr, kind: uint64, at: uint64, value: uint64):
     end
 end
 
+--- What `write` answers: that it did, that no field can hold the value, or that the
+--- value may own the object (nupp.runtime.vm.ownershipcheck).
+export const WRITTEN: uint64 = 0ULL
+
+export const NO_FIELD: uint64 = 6ULL
+export const OWNER_CYCLE: uint64 = 9ULL
+
 --- Puts `value` in the field of `object` called `key`, whose claims it takes, and
---- answers whether there is one that can hold it. When not, the claims stay the
---- caller's.
-export function write(ctx: voidptr, object: uint64, key: uint64, value: uint64): boolean
+--- answers `WRITTEN`, or why it didn't. Then the claims stay the caller's.
+export function write(ctx: voidptr, object: uint64, key: uint64, value: uint64): uint64
     @unsafe do
         local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
         local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
         local members = membersOf(q, object)
         if members == 0ULL then
-            return false
+            return NO_FIELD
         end
         local member = named(members, key)
         if member == 0ULL then
-            return false
+            return NO_FIELD
         end
         local place = native.load64(native.pointer(member), PLACE_AT)
         local what = native.load64(native.pointer(member), WHAT_AT)
         if not admits(ctx, what, value) then
-            return false
+            return NO_FIELD
         end
         local kind = what & KIND_MASK
+        local owns = (kind == ANY or kind == REFERENCE) and what & WEAK == 0ULL
+        if owns and ownershipcheck.decide(h, q, object, value) == ownershipcheck.REFUSED then
+            return OWNER_CYCLE
+        end
         local at = object + (place & values.LOW_WORD)
         local mark = place >> HIGH_SHIFT
         if mark ~= 0ULL then
             native.store8(native.pointer(object + mark), 0, native.asWord(value ~= values.NIL))
         end
         if kind == ANY then
-            claims.replace(h, q, at, value)
+            claims.replaceWithin(h, q, object, at, value)
         elseif kind == REFERENCE then
-            local address: uint64 = 0ULL
-            if value ~= values.NIL then
-                address = value & values.PAYLOAD
-            end
             if what & WEAK ~= 0ULL then
+                local address: uint64 = 0ULL
+                if value ~= values.NIL then
+                    address = value & values.PAYLOAD
+                end
                 claims.replaceWeakAddress(h, q, at, address)
                 claims.releaseAddress(h, q, address)
             else
-                claims.replaceAddress(h, q, at, address)
+                claims.replaceReferenceWithin(h, q, object, at, value)
             end
         elseif value ~= values.NIL then
             putNumber(ctx, kind, at, value)
         end
         claims.release(h, q, key)
 
-        return true
+        return WRITTEN
     end
 end
