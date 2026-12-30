@@ -84,12 +84,32 @@ end
 
 --- Claims what a dynamic value refers to, if anything.
 export function claimAny(ctx: voidptr, value: uint64): nil
-    @unsafe claims.retain(native.pointer(queueOf(ctx)) as claims.Queue*, value)
+    if not heap.isObject(value) then
+        return
+    end
+    @unsafe do
+        local o = heap.objectHeader(value)
+        local count = o.epoch as uint64
+        if count ~= 0ULL and count + 1ULL < nativeobjects.ELSEWHERE then
+            o.epoch = count + 1ULL
+        else
+            claims.retain(native.pointer(queueOf(ctx)) as claims.Queue*, value)
+        end
+    end
 end
 
 --- Drops a claim on what a dynamic value refers to, if anything.
 export function releaseAny(ctx: voidptr, value: uint64): nil
+    if not heap.isObject(value) then
+        return
+    end
     @unsafe do
+        local o = heap.objectHeader(value)
+        local count = o.epoch as uint64
+        if count > 1ULL and count < nativeobjects.ELSEWHERE then
+            o.epoch = count - 1ULL
+            return
+        end
         local h = native.pointer(heapOf(ctx)) as heap.Heap*
         local q = native.pointer(queueOf(ctx)) as claims.Queue*
         claims.release(h, q, value)
