@@ -325,6 +325,7 @@ graph TD
   subgraph phase_incr_declarations["incr-declarations Check one declaration at a time"]
     incr_signatures["incr-signatures Build parse, declarations and signature queries (R2)"]
     incr_facts["incr-facts Key facts apart from signatures (R1)"]
+    incr_constructor_bodies["incr-constructor-bodies Leave constructor bodies out of a record's declaration (R1)"]
     incr_warm_check["incr-warm-check Check a warm check against a fresh one after random edits (R1, R2)"]
     incr_bodies["incr-bodies Check bodies per function on workers (R1, R3)"]
   end
@@ -346,7 +347,8 @@ graph TD
   incr_syntax --> incr_types
   incr_types --> incr_signatures
   incr_signatures --> incr_facts
-  incr_facts --> incr_warm_check
+  incr_facts --> incr_constructor_bodies
+  incr_constructor_bodies --> incr_warm_check
   incr_warm_check --> incr_bodies
   incr_bodies --> incr_scratch
   incr_scratch --> incr_release
@@ -384,6 +386,9 @@ graph TD
   - [ ] `incr-facts` Key facts apart from signatures (R1)
     - A body edit that makes a function allocate reruns only the bodies that read its `allocates` fact, and an in-process test shows a caller that read only the signature keeps its result.
     - Check the [identity rules](../../design/planning/rewrite-core/typed-bytecode.md#image-format) for an encoding-only change, a target change and a callee body edit that alters retention through a callback. Recompute every consumed fact, including those used for inlining and suspension, and reuse unrelated units.
+  - [ ] `incr-constructor-bodies` Leave constructor bodies out of a record's declaration (R1)
+    - `declarationSignature` in `src/nupp/compiler/project/header.nupp` skips the body of a constructor written in a type's block, and what a reader takes from that body, such as its ownership facts, reaches the reader through a query of its own.
+    - An in-process test edits a constructor's body without changing those facts and no module that names the record is checked again. A second edit that changes one of them rechecks its readers, and gives the diagnostics a fresh check gives.
   - [ ] `incr-warm-check` Check a warm check against a fresh one after random edits (R1, R2)
     - The check writes a project of a few small modules in memory, applies random edits that rename a field, change a field's type, swap a type for another module's of the same name, and add or drop an import, at one, two and three modules' distance from the reader, and after each compares the warm check's diagnostics with a fresh one's, in process.
     - With either of the two stale checks of [#808](https://github.com/nupp-lang/nupp/pull/808) put back, the check fails in at least nine of ten runs with different seeds.
