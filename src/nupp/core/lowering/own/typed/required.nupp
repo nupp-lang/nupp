@@ -44,7 +44,9 @@ local function requiring(
     local w = owned.writer(g, types)
 
     local function give(s: Open): nil
-        local held = owned.one(w, s, "module.load", any_, {}, {}, owned.defined(w, any_, REF), {field = value})
+        local lent = owned.defined(w, any_, REF)
+        lent.loaned = true
+        local held = owned.one(w, s, "module.load", any_, {}, {}, lent, {field = value})
         local mine = owned.claim(w, s, held)
         owned.operate(w, s, "return", 0, {mine}, {mine}, {})
     end

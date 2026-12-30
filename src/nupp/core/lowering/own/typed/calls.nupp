@@ -435,7 +435,8 @@ end
 --- where a function that captures nothing doesn't look for it.
 export function callValue(l: Lowering, at: integer, entry: integer): nil
     local arguments = passing(l, at)
-    arguments[#arguments + 1] = table.remove(arguments, 2) as integer
+    local object = table.remove(arguments, 2) as integer
+    arguments[#arguments + 1] = object
     local convened = convention(l, state.signatureOf(l, at), false, true)
     invoke(l, at, {import = 0, address = entry, signature = convened}, placed(l, arguments))
 end
