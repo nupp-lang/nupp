@@ -147,6 +147,39 @@ function M.aPlaceIsReplacedAndTaken(): nil
     test.eq(task.program.heap.live, 0)
 end
 
+-- A node may hold another or itself, but not one that leads back to it.
+function M.aStoreThatClosesACycleFails(): nil
+    for _, case in ipairs({
+        {from = 1, to = 2, fails = false},
+        {from = 1, to = 1, fails = false},
+        {from = 2, to = 1, fails = true}
+    }) do
+        local w = world()
+        declareNode(w)
+        local names = declareDrop(w)
+        local g = declare(w, "store", {}, {}, {fails = true, frees = true})
+        ir.block(g, {})
+        local inner = makeNode(g, w, "inner", nil, ir.UNWIND)
+        local kept = value(g, "claim", w.node, {inner}, own(w.node))
+        local outer = makeNode(g, w, "outer", inner, ir.UNWIND)
+        local nodes = {outer, kept}
+        local given = value(g, "claim", w.node, {nodes[case.to]}, own(w.node))
+        effect(g, "owner.check", w.node, {nodes[case.from], given}, nil, {{to = ir.UNWIND, passes = {}}})
+        local some = value(g, "some", w.node, {given}, own(w.maybe))
+        effect(g, "replace", w.maybe, {nodes[case.from], some}, {path = {NEXT}})
+        effect(g, "release", w.node, {outer})
+        effect(g, "release", w.node, {kept})
+        effect(g, "return", 0, {})
+        local status, _, task = run(w, "store", {})
+        test.eq(status, case.fails and "failed" or "done")
+        if case.fails then
+            assert(errorText(task):find("may already own the object", 1, true) ~= nil, errorText(task))
+        end
+        test.eq(#names, 2)
+        test.eq(task.program.heap.live, 0)
+    end
+end
+
 -- A region runs every drop, the last object's first, before it frees any.
 function M.aRegionEndsAllItsObjects(): nil
     local w = world()

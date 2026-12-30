@@ -56,6 +56,8 @@ export type Heap = {
     -- What each function value lets go of.
     closures: {[integer]: shapes.Table},
     full: boolean,
+    refuses: boolean,
+    asked: {{integer}},
     slow: integer
 }
 
@@ -120,17 +122,18 @@ local function letAnyGo(h: Heap, word: integer): nil
 end
 
 -- Lets go of what is at `base` by the offsets of `t`. What `region` has too, or 0 for
--- none, was held there without a claim.
-local function clear(h: Heap, base: integer, t: shapes.Table, region: integer): nil
+-- none, was held there without a claim, and so was `holder`, which that is in.
+local function clear(h: Heap, holder: integer, base: integer, t: shapes.Table, region: integer): nil
     for _, offset in ipairs(t.references) do
         local held = get(h, base + offset, 8)
-        if held ~= 0 and h.regions[held] ~= region then
+        if held ~= 0 and held ~= holder and h.regions[held] ~= region then
             unclaim(h, held)
         end
     end
     for _, offset in ipairs(t.dynamic) do
         local word = get(h, base + offset, 8)
-        if h.regions[word & (1 << 48) - 1] ~= region then
+        local held = word & (1 << 48) - 1
+        if held ~= holder and h.regions[held] ~= region then
             letAnyGo(h, word)
         end
     end
@@ -144,16 +147,16 @@ local function empty(h: Heap, address: integer, type_: integer, region: integer)
     if type_ == number(h.k, "string") then
         return
     elseif type_ == CLOSURE then
-        clear(h, address, h.closures[address] as shapes.Table, region)
+        clear(h, address, address, h.closures[address] as shapes.Table, region)
         return
     end
     local t = shapes.tableOf(h.k.all, type_)
     if t.stride == 0 then
-        clear(h, address, t, region)
+        clear(h, address, address, t, region)
         return
     end
     for index = 0, get(h, address + shapes.COUNT, 8) - 1 do
-        clear(h, get(h, address + shapes.ELEMENTS, 8) + index * t.stride, t, region)
+        clear(h, address, get(h, address + shapes.ELEMENTS, 8) + index * t.stride, t, region)
     end
 end
 
@@ -300,14 +303,19 @@ export function runtime(h: Heap): {[string]: Callee}
         [functions.MAKE_CLOSURE_WITHIN] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
             return within(h, closure(h, arguments[1]), arguments[2]), 0
         end,
+        [objects.ASK] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            h.asked[#h.asked + 1] = {arguments[1], arguments[2]}
+
+            return h.refuses and objects.REFUSED or 0, 0
+        end,
         [objects.WITHIN] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
-            local region = assert(h.regions[arguments[1]], "a region's member")
+            local owner = counted(h, arguments[1])
             local before, value = arguments[2], arguments[3]
-            if before >> 48 == 0x7ffd and h.regions[before & (1 << 48) - 1] == region then
-                set(h, region + shapes.CLAIMS, 4, claims(h, region) + 1)
+            if before >> 48 == 0x7ffd and counted(h, before & (1 << 48) - 1) == owner then
+                set(h, owner + shapes.CLAIMS, 4, claims(h, owner) + 1)
             end
-            if value >> 48 == 0x7ffd and h.regions[value & (1 << 48) - 1] == region then
-                unclaim(h, region)
+            if value >> 48 == 0x7ffd and counted(h, value & (1 << 48) - 1) == owner then
+                unclaim(h, owner)
             end
 
             return 0, 0
@@ -341,6 +349,8 @@ export function each(
             regions = {},
             closures = {},
             full = false,
+            refuses = false,
+            asked = {},
             slow = 0
         }
         local callees = runtime(h)

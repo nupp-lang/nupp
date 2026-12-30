@@ -385,6 +385,16 @@ function M.aPlaceThatHoldsAClaimIsReplaced(): nil
         {frees = true}
     )
     refused(g, w, "leaves nil in a place that can't hold it")
+    g, w = owning(
+        function(g: any, w: any, node: integer): nil
+            local _, name = ir.emit(g, "const.string", 0, {}, {ref(w.string, 0)}, {constant = "a"})
+            ir.emit(g, "owner.check", w.node, {name[1], node}, {}, nil, {{to = ir.UNWIND, passes = {}}})
+            release(g, w, node)
+            finish(g)
+        end,
+        {fails = true}
+    )
+    refused(g, w, "asks about a holder that isn't an object")
 end
 
 -- The sum of a list's elements at one index, whose check a proof removes.

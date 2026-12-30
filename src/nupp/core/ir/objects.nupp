@@ -229,14 +229,14 @@ export function claim(value: any): nil
     end
 end
 
--- Whether `holder` and `object` are of one region. What a member of a region holds of
--- its own region has no claim, or the region would keep itself.
+-- Whether `object` is `holder`, or of the region it is of. An object has no claim on
+-- itself, nor a member of a region on that region, or it would never end.
 local function together(holder: Object?, object: Object): boolean
-    return holder ~= nil and object.region ~= nil and rawequal((holder as Object).region, object.region)
+    return holder ~= nil and keeper(holder as Object) == keeper(object)
 end
 
---- Ends one claim on what `value` holds, but for what is of `holder`'s region, on which
---- that has none.
+--- Ends one claim on what `value` holds, but for what `holder`, which had it, has no
+--- claim on: itself, and what is of its own region.
 export function release(heap: Heap, value: any, holder: Object?): nil
     if value is Object then
         if together(holder, value) then
@@ -264,29 +264,27 @@ export function release(heap: Heap, value: any, holder: Object?): nil
     end
 end
 
--- Changes the claims on what `value` holds of `holder`'s own region by `change`.
-local function count(holder: Object?, value: any, change: integer): nil
+-- Calls `act` with each object in `value` that `holder` has no claim on.
+local function unclaimed(holder: Object, value: any, act: function(any): nil): nil
     if value is Object then
         if together(holder, value) then
-            keeper(value).claims += change
+            act(value)
         end
     elseif value is Struct then
         for _, id in ipairs(value.shape.owned) do
-            count(holder, value.fields[id], change)
+            unclaimed(holder, value.fields[id], act)
         end
-    elseif value is Some then
-        count(holder, value.value, change)
-    elseif value is Dynamic then
-        count(holder, value.value, change)
-    elseif value is Raised then
-        count(holder, value.value, change)
+    elseif value is Some or value is Dynamic or value is Raised then
+        unclaimed(holder, value.value, act)
     end
 end
 
 --- `value`, whose claim is now `holder`'s.
-export function kept(holder: Object?, value: any): any
-    if holder ~= nil and (holder as Object).region ~= nil then
-        count(holder, value, -1)
+export function kept(heap: Heap, holder: Object?, value: any): any
+    if holder ~= nil then
+        unclaimed(holder as Object, value, function(held: any): nil
+            release(heap, held)
+        end)
     end
 
     return value
@@ -294,11 +292,75 @@ end
 
 --- `value`, which `holder` had and gives away with a claim.
 export function given(holder: Object?, value: any): any
-    if holder ~= nil and (holder as Object).region ~= nil then
-        count(holder, value, 1)
+    if holder ~= nil then
+        unclaimed(holder as Object, value, claim)
     end
 
     return value
+end
+
+-- Calls `visit` with each value that `value` has a claim on, or for a region its
+-- objects have.
+local function eachClaimed(heap: Heap, value: any, visit: function(any): nil): nil
+    if value is Some or value is Dynamic or value is Raised then
+        visit(value.value)
+    elseif value is Struct or value is Object then
+        for _, id in ipairs(value.shape.owned) do
+            visit(value.fields[id])
+        end
+    end
+    if value is Object then
+        if value.shape.elements == "own" then
+            for at = 0, value.count - 1 do
+                visit(value.fields[at])
+            end
+        end
+        local entries = value.entries
+        if entries ~= nil then
+            for place, key in ipairs((entries as Entries).keys) do
+                visit(key)
+                visit((entries as Entries).values[place])
+            end
+            visit(heap.metatables[value])
+        end
+        for _, member in ipairs(value.members) do
+            eachClaimed(heap, member, visit)
+        end
+    end
+end
+
+--- Whether the claims from `value` lead to what keeps `holder`, so that a claim of
+--- `holder` on it would close a cycle. Two objects of one region have one owner, as one
+--- object does, and no claim between them.
+---
+--- Native code asks an order of owners instead, which never walks and may answer so
+--- where it can't show that they don't (nupp.runtime.vm.ownershipcheck).
+export function leadsTo(heap: Heap, value: any, holder: Object): boolean
+    local top = keeper(holder)
+    local seen: {[Object]: boolean} = {}
+    local waiting: {Object} = {}
+
+    local function reach(held: any): nil
+        if held is Object then
+            local owner = keeper(held)
+            if not seen[owner] then
+                seen[owner] = true
+                waiting[#waiting + 1] = owner
+            end
+        elseif held ~= nil then
+            eachClaimed(heap, held, reach)
+        end
+    end
+
+    -- What is stored may be the holder, but nothing it leads to.
+    seen[top] = true
+    reach(value)
+    seen[top] = nil
+    while #waiting > 0 and not seen[top] do
+        eachClaimed(heap, table.remove(waiting) as Object, reach)
+    end
+
+    return seen[top] == true
 end
 
 --- Frees `object`: what it holds loses its claims, and a region's objects go with it.
@@ -308,7 +370,7 @@ export function free(heap: Heap, object: Object): nil
     elseif object.region == nil and object.claims ~= 0 then
         refuse("a drop that keeps its object")
     end
-    object.ended = true
+    object.dropped = true
     heap.live -= 1
     local shape = object.shape
     for _, id in ipairs(shape.owned) do
@@ -325,6 +387,7 @@ export function free(heap: Heap, object: Object): nil
             end
         end
     end
+    object.ended = true
     local entries = object.entries
     if entries ~= nil then
         local held = entries as Entries

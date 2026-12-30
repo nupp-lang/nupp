@@ -24,6 +24,10 @@ const typedbuild = require("nupp.core.typedbuild")
 const {type Native} = require("nupp.core.typedbuild")
 const {type Source} = require("nupp.core.nativeprogram")
 
+-- The compiler's own sources still have stores that close a cycle, so those of a
+-- program fail only where this is set as it is built.
+const REFUSES = os.getenv("NUPP_OWNERSHIP_REFUSE") == "1"
+
 const USAGE = "usage: nupp __native-program CASE|FILE.ir DIRECTORY TARGET [PART/PARTS], or CASE FILE.ir"
 const USAGE_STATUS = 2
 const FAILURE_STATUS = 1
@@ -117,7 +121,8 @@ local function emit(
         modules = {},
         roots = {},
         code = {},
-        entries = {}
+        entries = {},
+        refuses = REFUSES
     }
     local path = part == 0 and fs.join(directory, "runtime.s") or partPath(directory, part, "s")
     write(path, "")

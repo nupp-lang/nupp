@@ -63,9 +63,10 @@ export type Table = {
     dynamic: {integer}
 }
 
---- A reference or an `any` among the parts of a value: its place there.
+--- A reference or an `any` among the parts of a value: its place there and its type.
 export type Claimed = {
     part: integer,
+    type: integer,
     dynamic: boolean
 }
 
@@ -128,7 +129,7 @@ local function flatten(w: Walk, number: integer, holds: Holding): nil
     elseif kind ~= "nil" then
         put(w, state.POINTER, state.WORD_BITS, false)
         if holds == "own" then
-            w.claimed[#w.claimed + 1] = {part = #w.parts, dynamic = kind == "any"}
+            w.claimed[#w.claimed + 1] = {part = #w.parts, type = number, dynamic = kind == "any"}
         elseif holds == "weak" then
             w.weak[#w.weak + 1] = #w.parts
         end

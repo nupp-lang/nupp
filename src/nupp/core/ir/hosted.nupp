@@ -762,6 +762,8 @@ local function step(p: Program, f: Frame): Values?
             give(f, rawequal(operand(f, 0), operand(f, 1)))
             yield nil
         end
+        -- The program's own store of the value asks.
+        case "owner.check" -> nil
         case "length" -> do
             give(f, #operand(f, 0))
             yield nil
