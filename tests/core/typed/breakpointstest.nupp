@@ -327,7 +327,18 @@ end
 
 function M.aLoadedChunksNativeCodeIsCheckedAndNeverRun(): nil
     const SOURCE = "local function one(): integer return 1 end\nreturn one()"
-    local section = native.encode(native.assemble({machine = system.architecture, runtime = 1}, {}, 0))
+    -- No function has code here: the section is the two words ahead of the first one's.
+    local empty = {
+        target = {machine = system.architecture, runtime = 1},
+        code = native.wordsOf({
+            native.REGION_WORDS * 8,
+            0
+        }),
+        headers = {},
+        names = {},
+        slots = native.REGION_WORDS * 8
+    }
+    local section = native.encode(empty, native.BACKEND, 1)
     local before = calls.compiled()
     local answer, problem = carrying(SOURCE, section)
     test.eq(problem, nil)
