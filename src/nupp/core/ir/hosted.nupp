@@ -256,7 +256,10 @@ const LIBRARY: {[string]: any} = {
     STRING_MATCH_ALL = string.match,
     STRING_GSUB = string.gsub,
     STRING_GSUB_ALL = string.gsub,
-    COLLECTGARBAGE = collectgarbage,
+    -- The first compiler of a checkout has no `collectgarbage` that is a value either.
+    COLLECTGARBAGE = function(option: any, first: any, second: any): any
+        return collectgarbage(option, first, second)
+    end,
     TABLE_CONCAT = table.concat,
     TABLE_INSERT = table.insert,
     TABLE_REMOVE = table.remove,
