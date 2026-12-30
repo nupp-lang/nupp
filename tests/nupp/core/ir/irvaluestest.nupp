@@ -576,6 +576,7 @@ function M.aUnitIsLoweredWhole(): nil
             features = {}
         },
         512,
+        624,
         640
     )
     test.eq(#whole.functions, 2)

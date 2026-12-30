@@ -213,22 +213,20 @@ local function lastOf(l: Lowering, at: integer): {integer}
 end
 
 local function partsAt(l: Lowering, at: integer, index: integer): {integer}
-    local parts: {integer} = {}
-    state.addValues(l, reading.operandsFrom(l.g, at) + index - 1, 1, parts)
-
-    return parts
+    return state.valuesOf(l, state.operandId(l, at, index))
 end
 
--- What operation `at` has to release where it fails: every operand it took a claim of.
+-- What operation `at` has to release where it fails: every operand it took a claim of,
+-- which isn't each that is owned, as an object is only read where a place of it is
+-- used.
 local function owedBy(l: Lowering, at: integer): {Owed}
     local g = l.g
     local owed: {Owed} = {}
-    for index = 1, reading.operandCount(g, at) do
-        local id = state.operandId(l, at, index)
-        if reading.modeOf(g, id) == graph.OWN and #shapes.claimedBy(l.types, reading.typeOf(g, id), "own") > 0 then
-            owed[#owed + 1] = {type = reading.typeOf(g, id), parts = partsAt(l, at, index)}
+    reading.taken(g, l.types, at, function(id: integer): nil
+        if #shapes.claimedBy(l.types, reading.typeOf(g, id), "own") > 0 then
+            owed[#owed + 1] = {type = reading.typeOf(g, id), parts = state.valuesOf(l, id)}
         end
-    end
+    end)
 
     return owed
 end

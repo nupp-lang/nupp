@@ -3,7 +3,8 @@ How the lowering (nupp.core.lowering.own.typed) reads a function of the typed IR
 else here knows how one lies in memory, so a function can be read in place from its file.
 ]]
 
-const {type Graph, type Immediates} = require("nupp.core.ir.graph")
+const {type Graph, type Immediates, type Types} = require("nupp.core.ir.graph")
+const owed = require("nupp.core.ir.owed")
 
 --- How many values `g` has.
 export function values(g: Graph): integer
@@ -28,6 +29,11 @@ end
 --- The mode of value `id`.
 export function modeOf(g: Graph, id: integer): integer
     return g.modes[id]
+end
+
+--- Calls `visit` with each claim operation `at` takes.
+export function taken(g: Graph, types: Types, at: integer, visit: function(integer): nil): nil
+    owed.taken(g, types, at, visit)
 end
 
 --- Operation `at`'s type argument, or 0.

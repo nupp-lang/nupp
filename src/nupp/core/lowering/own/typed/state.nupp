@@ -12,6 +12,10 @@ export type Layout = {
     --- Where in a context a function leaves what no register gives.
     results: integer,
 
+    --- Where in a context the running service's scope is, which every function of the
+    --- runtime takes last: it keeps what the runtime itself fails with.
+    scope: integer,
+
     --- Where in a context the address of the unit's constants is: a run of words, each
     --- a string's or a function's address, or the storage of the module's variables.
     constants: integer,
@@ -337,13 +341,25 @@ export function operand(l: Lowering, at: integer, index: integer): integer
     return valueOf(l, operandId(l, at, index))
 end
 
+-- Adds the machine values of value `id` to `into`.
+local function addValue(l: Lowering, id: integer, into: {integer}): nil
+    for part = 1, #partsOf(l, reading.typeOf(l.g, id)) do
+        into[#into + 1] = part == 1 and valueOf(l, id) or l.held[l.named[id] + part - 1]
+    end
+end
+
+--- The machine values of value `id`.
+export function valuesOf(l: Lowering, id: integer): {integer}
+    local parts: {integer} = {}
+    addValue(l, id, parts)
+
+    return parts
+end
+
 --- Adds the machine values of the `count` values from `start` of the runs to `into`.
 export function addValues(l: Lowering, start: integer, count: integer, into: {integer}): nil
     for place = start, start + count - 1 do
-        local id = reading.valueAt(l.g, place)
-        for part = 1, #partsOf(l, reading.typeOf(l.g, id)) do
-            into[#into + 1] = part == 1 and valueOf(l, id) or l.held[l.named[id] + part - 1]
-        end
+        addValue(l, reading.valueAt(l.g, place), into)
     end
 end
 

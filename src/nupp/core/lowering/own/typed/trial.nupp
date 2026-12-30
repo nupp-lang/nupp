@@ -40,6 +40,7 @@ export const captured: {[string]: {integer}} = {}
 
 export const LAYOUT: state.Layout = {
     results = 512,
+    scope = 640 - 16,
     constants = 640 - 8,
     constantAt = function(kind: string, key: string): integer
         local name = kind .. " " .. key
@@ -60,6 +61,11 @@ export const LAYOUT: state.Layout = {
     end
 }
 const MEMORY = 1024
+
+-- What a context has as the running service's scope, and what the runtime's functions
+-- have ahead of their names.
+const SCOPE = 77
+const RUNTIME = "nupp.runtime."
 
 --- An error is a number here: what `FAILURE` was given with this added.
 export const MADE = 1 << 40
@@ -157,6 +163,7 @@ export function answer(
     types: Types
 ): Answer
     local bytes = memory.bytes
+    bytes[CONTEXT + LAYOUT.scope + 1] = SCOPE
     local given: {integer} = {CONTEXT}
     for index, value in ipairs(arguments) do
         given[index + 1] = value
@@ -169,6 +176,9 @@ export function answer(
         assert(args[1] == CONTEXT, "a call without the context")
         -- What is called by address has that as its name.
         local name = import == 0 and "at " .. address or f.importNames[import]
+        if name:sub(1, #RUNTIME) == RUNTIME then
+            assert(table.remove(args) == SCOPE, "a call of the runtime without the scope")
+        end
         if name == state.FAILURE then
             return oracle.OK, MADE + args[2], 0
         end
