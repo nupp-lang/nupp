@@ -17,6 +17,7 @@ declaration site, so a recheck preserves their identity.
 
 local diagnosticMod = require("nupp.compiler.diagnostic")
 local fs = require("nupp.compiler.fs")
+local handedout = require("nupp.compiler.project.handedout")
 local query = require("nupp.compiler.project.query")
 local cutoffs = require("nupp.compiler.project.cutoffs")
 local parser = require("nupp.compiler.syntax.parser")
@@ -26,6 +27,7 @@ local envMod = require("nupp.compiler.project.env")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local storeMod = require("nupp.compiler.project.store")
 local T = require("nupp.compiler.types")
+local typeRevisions = require("nupp.compiler.types.revisions")
 local bodyrecords = require("nupp.compiler.project.bodyrecords")
 local dependencies = require("nupp.compiler.project.dependencies")
 local views = require("nupp.compiler.project.views")
@@ -119,6 +121,10 @@ export record Inc
 
     --- Drops the overlay, so the file on disk is authoritative again.
     closeDocument: function(path: string)
+
+    --- Ends a request, in a session opened with `letsGo`: what no answer and no reader
+    --- needs any more is released. Nothing may be running.
+    finish: function(): nil,
 
     --- Reacts to a file-watcher event. `changeType` is the LSP code, where 3 means the
     --- file was deleted.
@@ -250,9 +256,24 @@ export type Observer = {
 export function new(rootDir: string, opts: table?): Inc
     opts = opts or {}
     opts.compilerServices = opts.compilerServices or hostServices()
+    -- Set by a host that lives through many edits and ends each request with
+    -- `q:finish`. What the environment itself makes is the process's.
+    local letsGo = opts.letsGo == true
+    local outer = letsGo and typeRevisions.enter(nil) or nil
     local env = envMod.new(rootDir, opts)
+    if letsGo then
+        typeRevisions.enter(outer)
+    end
     local functionInspection = opts.functionInspection == true
     local q = query.new()
+    if letsGo then
+        q:letGo({open = typeRevisions.open, enter = typeRevisions.enter, release = typeRevisions.release})
+    end
+    -- The modules checked since the last request ended, and what the last check of each
+    -- that parsed needs. Its declarations are filled by that check, and anything in the
+    -- project can name them while the file does not parse.
+    local justChecked: {string} = {}
+    local filled: {[string]: any} = {}
     local activeModules = {}
     -- The innermost running module check; each links to the check that reached it.
     local innermostCheck: any = nil
@@ -299,6 +320,7 @@ export function new(rootDir: string, opts: table?): Inc
         end
         if activeModules[target] then
             observeCycleRoot(target)
+            q:shares(target)
 
             return
         end
@@ -1049,6 +1071,25 @@ export function new(rootDir: string, opts: table?): Inc
         end
 
         local checked = self:get("typedModule", path)()
+        if letsGo then
+            local handed: {any} = {}
+            if checked.moduleType then
+                handed[1] = checked.moduleType
+            end
+            for _, each in ipairs({"types", "values"}) do
+                handed[#handed + 1] = checked.exports and checked.exports[each] or nil
+            end
+            for _, entry in ipairs(self:unrecorded("projectPathEntries", path) or {}) do
+                handed[#handed + 1] = entry.type
+            end
+            local owners: {[string]: boolean} = {[path] = true}
+            local name = envMod.moduleNameForPath(env, path)
+            if name then
+                owners[name] = true
+            end
+            handedout.hold(handed, owners, typeRevisions.use)
+            justChecked[#justChecked + 1] = path
+        end
         if treeFacts == nil then
             return checked
         end
@@ -1339,6 +1380,53 @@ export function new(rootDir: string, opts: table?): Inc
     local function apiOpenGeneratedDocument(path: string, text: string)
         apiOpenDocument(path, text)
         q:setInput("generatedSource", path, true)
+    end
+
+    -- Answers about one file. A file of the project keeps them.
+    const OF_FILE: {[string]: boolean} = {
+        checkModule = true,
+        fileText = true,
+        generatedSource = true,
+        headerKey = true,
+        parse = true,
+        projectHeader = true,
+        typedModule = true,
+    }
+
+    local function inProject(path: string): boolean
+        return openPaths[path] ~= nil or diskPaths[path] ~= nil
+    end
+
+    q.stays = function(name: string, key: any): boolean
+        return name == "bundledModule" or OF_FILE[name] == true and inProject(key as string)
+    end
+
+    -- Ends a request, in a session that lets old answers go.
+    local function apiFinish(): nil
+        if not letsGo then
+            return
+        end
+        for _, path in ipairs(justChecked) do
+            local memo = q.memo.checkModule[path]
+            local value = memo and memo.value
+            if value and value.moduleType then
+                local before = filled[path]
+                filled[path] = q:hold("checkModule", path)
+                q:unhold(before)
+            end
+        end
+        justChecked = {}
+        for path, claim in pairs(filled) do
+            local readers = q.readers.checkModule
+            if not inProject(path) and not (readers and readers[path]) then
+                filled[path] = nil
+                q:unhold(claim)
+                for name in pairs(OF_FILE) do
+                    q:evict(name, path)
+                end
+            end
+        end
+        q:finish()
     end
 
     local function apiCloseDocument(path: string)
@@ -1974,6 +2062,7 @@ export function new(rootDir: string, opts: table?): Inc
         openGeneratedDocument = apiOpenGeneratedDocument,
         stageCarriedDocument = apiStageCarriedDocument,
         closeDocument = apiCloseDocument,
+        finish = apiFinish,
         diskChanged = apiDiskChanged,
         checkFile = apiCheckFile,
         checkReadyFile = apiCheckReadyFile,

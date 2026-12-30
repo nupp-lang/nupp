@@ -24,6 +24,7 @@ local fmt = require("nupp.tools.fmt")
 local lexer = require("nupp.compiler.syntax.lexer")
 local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
 local T = require("nupp.compiler.types")
+local typeRevisions = require("nupp.compiler.types.revisions")
 local annotationMod = require("nupp.compiler.annotations")
 
 --- Where a documentation pointer is published: a repository path and anchor, such as
@@ -329,7 +330,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                     others[#others + 1] = other.root
                 end
             end
-            local inc = incremental.new(entry.root, {folders = others, functionInspection = true})
+            local inc = incremental.new(entry.root, {folders = others, functionInspection = true, letsGo = true})
             inc.env.host = host
             -- A declaration file a type dependency carries that the importer could not
             -- take. The build reports these as warnings against the file; an editor
@@ -573,6 +574,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         for uri, doc in pairs(s.documents) do
             uris[#uris + 1] = uri
             doc.checkResult = nil
+            s.letDocumentGo(doc)
         end
         table.sort(uris)
         for _, uri in ipairs(uris) do
@@ -2018,7 +2020,11 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
 
     handlers["textDocument/didClose"] = function(_, params)
         local uri = params.textDocument.uri
+        local closed = s.documents[uri]
         s.documents[uri] = nil
+        if closed then
+            s.letDocumentGo(closed)
+        end
         eachGraph(function(inc)
             inc.closeDocument(uriToPath(uri))
         end)
@@ -2090,8 +2096,17 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             answering = msg.id and uri and {uri = uri, version = host and host.documentVersion(uri) or nil} or nil
             local handler = handlers[msg.method]
             if handler then
+                -- What answering asks for itself, rather than through a graph, goes
+                -- with the request. So do the old answers no document keeps.
+                local asked = typeRevisions.open()
+                local before = typeRevisions.enter(asked)
                 local hOk, err = pcall(handler, msg.id, msg.params)
+                typeRevisions.enter(before)
                 answering = nil
+                eachGraph(function(inc)
+                    inc.finish()
+                end)
+                typeRevisions.release(asked)
                 if not hOk and host and err == host.cancellation then
                     -- Work that gave up because the request was cancelled. Nothing was
                     -- computed and nothing is wrong; the client is told what it asked

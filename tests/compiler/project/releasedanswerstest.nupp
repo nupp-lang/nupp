@@ -1,0 +1,237 @@
+local loader: any = require
+local testAssert = require("assert")
+local incremental: any = loader("nupp.compiler.project.incremental")
+local revisions: any = loader("nupp.compiler.types.revisions")
+
+const ROOT = "released-answers"
+const M = {}
+
+-- A session as the language server opens one, and what it does with a message.
+local function session(files: {[string]: string}): any
+    local inc = incremental.new(ROOT, {memoryOnly = true, config = {include = {"src"}}, cache = false, letsGo = true})
+    local s: any = {inc = inc}
+
+    function s.path(name: string): string
+        return ROOT .. "/src/" .. name .. ".nupp"
+    end
+
+    function s.request(fn: function(): any): any
+        local asked = revisions.open()
+        local before = revisions.enter(asked)
+        local ok, value = pcall(fn)
+        revisions.enter(before)
+        inc.finish()
+        revisions.release(asked)
+        assert(ok, value)
+
+        return value
+    end
+
+    function s.edit(name: string, text: string): nil
+        s.request(function(): any
+            inc.openDocument(s.path(name), text)
+
+            return nil
+        end)
+    end
+
+    function s.check(name: string): any
+        return s.request(function(): any
+            return inc.checkFile(s.path(name))
+        end)
+    end
+
+    for name, text in pairs(files) do
+        s.edit(name, text)
+    end
+
+    return s
+end
+
+local function said(result: any): string
+    local lines: {string} = {}
+    for _, each in ipairs(result.diags) do
+        lines[#lines + 1] = tostring(each.code) .. " " .. tostring(each.message)
+    end
+    table.sort(lines)
+
+    return table.concat(lines, "\n")
+end
+
+local function entries(q: any): {[string]: integer}
+    local found: {[string]: integer} = {}
+    for name, byKey in pairs(q.memo) do
+        local count: integer = 0
+        for _ in pairs(byKey) do
+            count += 1
+        end
+        found[name] = count
+    end
+
+    return found
+end
+
+-- Whether anything `root` leads to is a type that was let go, and how it is reached.
+local function goneIn(root: any): string?
+    local met: {[any]: boolean} = {[root] = true}
+    local pending: {any} = {{value = root, at = ""}}
+    while #pending > 0 do
+        local each = table.remove(pending)
+        local value = each.value
+        if type(value.tag) == "string" and type(value.id) == "string" and revisions.recall(value) == nil then
+            return each.at .. " " .. value.id
+        end
+        for key, child in pairs(value) do
+            if type(child) == "table" and not met[child] then
+                met[child] = true
+                pending[
+                    #pending + 1
+                ] = {value = child, at = #each.at < 160 and each.at .. "." .. tostring(key) or each.at}
+            end
+        end
+    end
+
+    return nil
+end
+
+local function first(edit: integer): string
+    local field = edit % 3 == 0 and "number" or "integer"
+
+    return (
+        "-- moved\n"
+    ):rep(
+        edit % 7
+    ) .. table.concat(
+        {
+            "const {type Second} = require(\"second\")",
+            "export record First",
+            "    value: " .. field,
+            "    others: {[string]: Second}?",
+            "end",
+            "",
+            "export function named" .. edit .. "(it: Second): integer",
+            "    return it.value + " .. edit,
+            "end",
+            "",
+            "export function listed(it: First): {First}",
+            "    return {it}",
+            "end",
+            "",
+        },
+        "\n"
+    )
+end
+
+const SECOND = [[
+const {type First} = require("first")
+export record Second
+    value: integer
+    from: First?
+end
+
+export function total(it: First): integer
+    return it.value
+end
+]]
+
+const SECOND_ALONE = [[
+export record Second
+    value: integer
+end
+]]
+
+const READER = [[
+const first = require("first")
+const {type First} = require("first")
+
+export function read(it: First): integer
+    local all = first.listed(it)
+    local head = all[1]
+    return head and head.value or 0
+end
+]]
+
+-- Edits `first` 300 times. What is kept after the last is what was kept after ten.
+local function staysFlat(files: {[string]: string}, open: {string}): nil
+    local s = session(files)
+    for _, name in ipairs(open) do
+        s.check(name)
+    end
+    local early: {[string]: integer} = {}
+    local types: integer = 0
+    local claims: integer = 0
+    for edit = 1, 300 do
+        local text = first(edit)
+        s.edit("first", text)
+        for _, name in ipairs(open) do
+            s.check(name)
+        end
+        -- The same remainders, so the same text but for one function's name.
+        if edit == 27 or edit == 300 then
+            assert(goneIn(s.inc.q.memo) == nil, "edit " .. edit .. " left " .. tostring(goneIn(s.inc.q.memo)))
+            local now = entries(s.inc.q)
+            local held = revisions.counts() as integer
+            if edit == 27 then
+                early, types, claims = now, held, s.inc.q.claims.standing
+            else
+                for name, count in pairs(now) do
+                    testAssert.eq(count, early[name] or 0, name .. " entries after 300 edits")
+                end
+                testAssert.eq(held, types, "types after 300 edits")
+                testAssert.eq(s.inc.q.claims.standing, claims, "claims after 300 edits")
+            end
+        end
+        if edit % 50 == 0 or edit == 1 then
+            files.first = text
+            local fresh = session(files)
+            for _, name in ipairs(open) do
+                testAssert.eq(said(s.check(name)), said(fresh.check(name)), name .. " after edit " .. edit)
+            end
+            for name in pairs(files) do
+                fresh.inc.closeDocument(fresh.path(name))
+            end
+            fresh.inc.finish()
+        end
+    end
+end
+
+function M.editsOfOneFileStayFlat(): nil
+    staysFlat({first = first(0), second = SECOND_ALONE}, {"first"})
+end
+
+function M.editsWithADependentOpenStayFlat(): nil
+    staysFlat({first = first(0), second = SECOND_ALONE, reader = READER}, {"first", "reader"})
+end
+
+function M.editsInsideAnImportCycleStayFlat(): nil
+    staysFlat({first = first(0), second = SECOND, reader = READER}, {"first", "second", "reader"})
+end
+
+-- What a reader holds is whole for as long as it holds it.
+function M.aHeldCheckKeepsItsTypes(): nil
+    local s = session({first = first(0), second = SECOND, reader = READER})
+    local old = s.check("reader")
+    local claim = s.inc.q:hold("checkModule", s.path("reader"))
+    assert(goneIn(old.result) == nil)
+    for edit = 1, 20 do
+        s.edit("first", first(edit))
+        s.check("first")
+        s.edit("reader", "const = " .. edit)
+        s.check("reader")
+        assert(goneIn(old.result) == nil, "edit " .. edit .. " took " .. tostring(goneIn(old.result)))
+    end
+    s.inc.q:unhold(claim)
+    s.edit("reader", READER)
+    testAssert.eq(
+        said(s.check("reader")),
+        said(
+            session({
+                first = first(20),
+                second = SECOND,
+                reader = READER
+            }).check("reader")
+        )
+    )
+end
+
+return M

@@ -166,6 +166,19 @@ export record Q
 
     --- Who needs which types, in a session that lets old ones go.
     claims: claims.Book?
+
+    --- In such a session, how many answers read each entry, and the entries that no
+    --- answer read when they were last looked at.
+    readers: {[string]: {[any]: integer}}
+
+    unread: {[string]: {[any]: boolean}}
+
+    --- The revision of the last edit.
+    editedAt: integer
+
+    --- Whether an entry is kept with no reader. Set by the host, for answers that are
+    --- costly to work out and as many as the project has files.
+    stays: function(name: string, key: any): boolean
 end
 
 --- A new, empty query database.
@@ -182,7 +195,11 @@ export function new(): Q
         cutoffs = {},
         unproven = {},
         request = 0,
-        edited = false
+        edited = false,
+        readers = {},
+        unread = {},
+        editedAt = 0,
+        stays = |_, _| -> false
     )
 end
 
@@ -213,6 +230,7 @@ function Q:setInput(name: string, key: any, value: any): nil
     local was, byMemo = byName[key], self.memo[name]
     if was ~= nil and was.value ~= value or was == nil and byMemo ~= nil and byMemo[key] ~= nil then
         self.edited = true
+        self.editedAt = self.revision
     end
     byName[key] = Input(value = value, changedAt = self.revision)
 end
@@ -233,6 +251,27 @@ function Q:supplyInput(name: string, key: any, value: any): nil
     byInput[key] = Input(value = value, changedAt = self.revision)
 end
 
+local function markUnread(self: Q, name: string, key: any): nil
+    local byKey = self.unread[name] or {}
+    self.unread[name] = byKey
+    byKey[key] = true
+end
+
+-- Counts `by` more reads of what an entry depends on.
+local function countReads(self: Q, entry: Memo, by: integer): nil
+    for _, dep in ipairs(entry.deps) do
+        local byKey = self.readers[dep.name] or {}
+        self.readers[dep.name] = byKey
+        local now = (byKey[dep.key] or 0) + by
+        if now > 0 then
+            byKey[dep.key] = now
+        else
+            byKey[dep.key] = nil
+            markUnread(self, dep.name, dep.key)
+        end
+    end
+end
+
 -- Drops what a replaced entry held, but for the finished one `made` still keeps.
 local function retire(self: Q, entry: Memo?, made: Memo?): nil
     local book = self.claims
@@ -240,9 +279,12 @@ local function retire(self: Q, entry: Memo?, made: Memo?): nil
         return
     end
     local kept = made and made.before
-    if entry ~= kept and entry.claim then
-        claims.drop(book, entry.claim as claims.Claim)
-        entry.claim = nil
+    if entry ~= kept then
+        countReads(self, entry, -1)
+        if entry.claim then
+            claims.drop(book, entry.claim as claims.Claim)
+            entry.claim = nil
+        end
     end
     if entry.before and entry.before ~= kept then
         retire(self, entry.before, made)
@@ -253,6 +295,7 @@ end
 function Q:clearInput(name: string, key: any): nil
     self.revision = self.revision + 1
     self.edited = true
+    self.editedAt = self.revision
     local byName = self.inputs[name]
     if byName then
         byName[key] = nil
@@ -640,7 +683,13 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
         claim = claim
     )
     m[key] = made
-    retire(self, entry, made)
+    if book then
+        countReads(self, made, 1)
+        retire(self, entry, made)
+        if #self.stack == 0 then
+            markUnread(self, name, key)
+        end
+    end
     takes(self, made)
     record(self, name, key)
 
@@ -833,10 +882,39 @@ function Q:evict(name: string, key: any): nil
     end
 end
 
---- Ends a request: what no answer and no reader needs any more is released.
+-- Drops the entries that no answer reads and no request has asked for since the last
+-- edit, and then those only they read.
+local function evictUnread(self: Q): nil
+    local more = true
+    while more do
+        more = false
+        local unread = self.unread
+        self.unread = {}
+        for name, byKey in pairs(unread) do
+            local m = self.memo[name]
+            local readers = self.readers[name]
+            for key in pairs(byKey) do
+                local entry = m and m[key]
+                if entry == nil or readers and readers[key] or self.stays(name, key) then
+                    continue
+                end
+                if entry.verifiedAt >= self.editedAt then
+                    markUnread(self, name, key)
+                else
+                    self:evict(name, key)
+                    more = true
+                end
+            end
+        end
+    end
+end
+
+--- Ends a request: old entries are dropped, and what no answer and no reader needs any
+--- more is released.
 function Q:finish(): nil
     assert(#self.stack == 0, "a request ends outside any computation")
     if self.claims then
+        evictUnread(self)
         claims.sweep(self.claims as claims.Book)
     end
 end
