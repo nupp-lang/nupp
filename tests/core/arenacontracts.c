@@ -10,7 +10,7 @@
 /* fork and sigaltstack are not in ISO C. */
 #define _GNU_SOURCE
 
-#include "../../native/corec/nativearena.h"
+#include "../../native/program/nativearena.h"
 
 #include <assert.h>
 #include <pthread.h>

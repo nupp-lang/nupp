@@ -4,6 +4,8 @@
  */
 #include "nativeprogram.h"
 
+#include "osimports.h"
+
 /* What the runtime keeps at the start of the arena: its services, and then the
    context and the instances of the modules. */
 #define SERVICES_BYTES 12288
@@ -47,6 +49,7 @@ int nuppprogramopen (struct nativeprogram *program, const uint64_t *imports) {
     return 1;
   }
 
+  nupp_os_imports = imports;
   program->call.imports = imports;
   program->call.spill = room + SERVICES_BYTES + CONTEXT_BYTES;
   program->services = nuppownedcall(

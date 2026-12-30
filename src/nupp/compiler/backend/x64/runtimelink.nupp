@@ -106,12 +106,12 @@ end
 
 -- One function's bytes, with a relative word to its label in place of each
 -- call's displacement.
-local function body(symbol: string, selected: Selected, labels: {[string]: string}): string
+local function body(symbol: string, selected: Selected, label: function(name: string): string): string
     local lines: {string} = {symbol .. ":"}
     local cursor = 0
     for _, call in ipairs(selected.calls) do
         data(lines, selected.bytes:sub(cursor + 1, call.offset))
-        lines[#lines + 1] = ("  .long %s-.-%d"):format(assert(labels[call.name]), RELOCATION_BYTES)
+        lines[#lines + 1] = ("  .long %s-.-%d"):format(label(call.name), RELOCATION_BYTES)
         cursor = call.offset + RELOCATION_BYTES
     end
     data(lines, selected.bytes:sub(cursor + 1))
@@ -203,6 +203,21 @@ local function stub(
     error("x64 runtime: unbound callee " .. name:gsub("\0", " "), 0)
 end
 
+--- The text of one function, whose calls are of the symbols `label` gives.
+export function text(
+    symbol: string,
+    selected: Selected,
+    exported: boolean,
+    label: function(name: string): string
+): string
+    return table.concat({
+        ".intel_syntax noprefix\n.text\n.p2align 4\n",
+        exported and ".globl " .. symbol .. "\n" or "",
+        body(symbol, selected, label),
+        ".att_syntax prefix\n"
+    })
+end
+
 --- Writes the runtime's functions and the stubs of what they import. Answers the
 --- arena its deepest chain of calls spills in.
 export function assembly(runtime: RuntimeCode, windows: boolean, write: function(text: string): nil): integer
@@ -212,6 +227,9 @@ export function assembly(runtime: RuntimeCode, windows: boolean, write: function
     for name in pairs(functions) do
         names[#names + 1] = name
         labels[name] = assert(runtime.symbols[name])
+    end
+    for name, symbol in pairs(runtime.others or {} as {[string]: string}) do
+        labels[name] = symbol
     end
     table.sort(names)
     local imports: {string} = {}
@@ -242,7 +260,11 @@ export function assembly(runtime: RuntimeCode, windows: boolean, write: function
         if runtime.exported[name] then
             write(".globl " .. symbol .. "\n")
         end
-        write(body(symbol, assert(functions[name]), labels))
+        write(
+            body(symbol, assert(functions[name]), function(called: string): string
+                return assert(labels[called])
+            end)
+        )
     end
     write(".att_syntax prefix\n")
 
