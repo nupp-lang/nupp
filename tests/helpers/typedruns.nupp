@@ -357,6 +357,14 @@ export function programs(all: any): ({any}, {any})
         return add(p, times(p, number, 10), counted(p, holds(p, below, k.bool)))
     end)
 
+    -- Those that wrap go on past the end: (a - b) * a + b.
+    program("wrapping", function(p: Program, a: integer, b: integer): integer
+        local left, right = any_(p, a), any_(p, b)
+        local product = operator(p, "mul.wrapping", operator(p, "sub.wrapping", left, right), left)
+
+        return holds(p, operator(p, "add.wrapping", product, right), k.i64)
+    end)
+
     -- The operators on integers alone keep them: a + b, which can go past the end.
     program("sum", function(p: Program, a: integer, b: integer): integer
         return holds(p, operator(p, "add", any_(p, a), any_(p, b)), k.i64)
@@ -843,6 +851,8 @@ export const CASES: {
     case("operators", 3, 2, 60),
     case("operators", -5, 1, -69),
     case("operators", 5, -4, 31),
+    case("wrapping", 5, 3, 13),
+    case("wrapping", math.mininteger, 1, math.mininteger + 1),
     case("sum", 9007199254740993, 2, 9007199254740995),
     case("sum", math.maxinteger, 1, nil),
     case("fails", 6, 6, 6),
