@@ -51,7 +51,9 @@ local function start(ctx: voidptr, description: uint64): nil
         local kind = wordAt(entry, 0ULL)
         local place = run + wordAt(entry, 1ULL) * WORD_BYTES
         local a, b = wordAt(entry, 2ULL), wordAt(entry, 3ULL)
-        if kind == data.WORD then
+        if kind == data.SAME then
+            native.store64(native.pointer(place), 0, wordAt(run, a))
+        elseif kind == data.WORD then
             native.store64(native.pointer(wordAt(place, 0ULL) + a), 0, b)
         else
             local made: uint64 = 0ULL

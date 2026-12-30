@@ -3,8 +3,9 @@
 --   nupp run tests/compiler/checks/nativebuild.nupp CASE|FILE.ir DIRECTORY TARGET [PART/PARTS]
 --   sh scripts/core-bridge --program=DIRECTORY
 --
--- With PART/PARTS each of that many processes writes a part of the functions, from 0,
--- which the linker then takes together.
+-- With PART/PARTS the parts from 1 on each have a share of the program's functions, and
+-- can be written at once. Part 0 comes after them, and has the rest. The linker takes
+-- them all.
 --
 -- CASE is a program of nupp.core.guestbuild. FILE.ir is a sealed module whose requires
 -- are calls and which has the function that starts it, as
@@ -15,6 +16,7 @@ local files: any = loader("io")
 local memories: any = loader("nupp.core.ir.memory")
 local modules: any = loader("nupp.core.ir.module")
 local nativeprogram: any = loader("nupp.core.nativeprogram")
+local programparts: any = loader("nupp.core.programparts")
 local sharedcache: any = loader("nupp.core.sharedcache")
 
 local arg: any = io.cli.args
@@ -48,36 +50,41 @@ end
 
 local path: any, directory: any, target: any = arg[1], arg[2], arg[3]
 assert(target ~= nil, "usage: nativebuild.nupp CASE|FILE.ir DIRECTORY TARGET [PART/PARTS]")
-local part: any, parts: any = (arg[4] or "0/1"):match("^(%d+)/(%d+)$")
+local first: any, second: any = (arg[4] or "0/1"):match("^(%d+)/(%d+)$")
+local part = math.tointeger(tonumber(first)) as integer
+local parts = math.tointeger(tonumber(second)) as integer
 local program: any
 if path:sub(-3) == ".ir" then
     program = {bytes = read(path), adapters = adapters(path .. ".adapters"), start = START}
 else
     program = loader("nupp.core.typedbuild").native(path)
 end
-local file: any = assert(files.open(directory .. (part == "0" and "/runtime.s" or "/part" .. part .. ".s"), "wb"))
-nativeprogram.emit(
-    {
-        module = modules.open(memories.ofString(program.bytes), {}),
-        adapters = program.adapters,
-        start = program.start,
-        modules = {},
-        roots = {},
-        code = {},
-        entries = {},
-        parts = math.tointeger(tonumber(parts)),
-        part = math.tointeger(tonumber(part))
-    },
-    target,
-    "normal",
-    sharedcache.directory("kernels"),
-    function(text: any): nil
-        file:write(text)
+local file: any = assert(files.open(directory .. (part == 0 and "/runtime.s" or "/part" .. part .. ".s"), "wb"))
+local source: any = {
+    module = modules.open(memories.ofString(program.bytes), {}),
+    adapters = program.adapters,
+    start = program.start,
+    modules = {},
+    roots = {},
+    code = {},
+    entries = {},
+    found = parts > 1 and {} or nil
+}
+
+local function emitted(text: any): nil
+    file:write(text)
+end
+
+if part > 0 then
+    local found = nativeprogram.emitPart(source, target, "normal", part, parts - 1, emitted)
+    write(directory .. "/part" .. part .. ".found", programparts.write(found))
+else
+    for index = 1, parts - 1 do
+        source.found[index] = programparts.read(read(directory .. "/part" .. index .. ".found"))
     end
-)
-file:close()
-if part == "0" then
+    nativeprogram.emit(source, target, "normal", sharedcache.directory("kernels"), emitted)
     write(directory .. "/runtime-layout.h", "")
     write(directory .. "/entry.c", read(ROOT .. "/native/program/entry.c"))
 end
+file:close()
 print(directory)
