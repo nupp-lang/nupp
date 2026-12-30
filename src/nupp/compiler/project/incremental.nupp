@@ -442,15 +442,8 @@ export function new(rootDir: string, opts: table?): Inc
         return parser.parse(text, path)
     end)
 
-    -- Building the project index means having a header for every file in the project,
-    -- and a header comes from a parse. Almost every command needs the index and almost
-    -- no command needs most of those parses for anything else, so a command that
-    -- touched one file was parsing a hundred to find out that the other ninety-nine
-    -- still say what they said.
-    --
-    -- A header is a pure function of the file's bytes, so it can be looked up by them.
-    -- The key is the path and the text; the store's stamp covers the compiler and the
-    -- configuration. A key that matches is not a guess.
+    -- The index needs every header. Keying by path and text avoids parsing
+    -- unchanged files. The store stamp covers the compiler and configuration.
     q:define("headerKey", function(self, path)
         local text = self:get("fileText", path)
 
@@ -468,11 +461,8 @@ export function new(rootDir: string, opts: table?): Inc
             if cached then
                 return cached
             end
-            -- Depending on the parse only on a miss is the point: on a hit the header
-            -- depends on the text alone, which is all it was ever computed from.
-            -- An editor checks its open buffers. Reuse their current parse,
-            -- but do not pin one header per distinct unsaved source in the
-            -- persistent store. The query retains the current answer.
+            -- Only a miss needs the parse. For unsaved buffers the editor
+            -- keeps the current answer in the query and skips the disk store.
             if not cacheOverlays and openPaths[path] then
                 return envMod.projectHeader(env, path, self:get("parse", path))
             end
