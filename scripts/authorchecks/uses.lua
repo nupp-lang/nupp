@@ -72,6 +72,36 @@ function M.newExports(c)
     return out
 end
 
+-- The files of the head that have each of `names` as a word, by name. It reads every
+-- line and looks its words up, since `git grep` with a pattern for each name takes
+-- minutes over the names of a large change. Nil where time ran out.
+local function filesWith(c, ctx, names)
+    local found = {}
+    for _, name in ipairs(names) do
+        found[name] = {}
+    end
+    local commit = c.commit
+    local listing, _, stopped = ctx.run("git grep -I ''" .. (commit and " " .. change.quote(commit) or "") .. " -- .")
+    if stopped then
+        return nil
+    end
+    local start = commit and #commit + 2 or 1
+    for line in listing:gmatch("[^\n]+") do
+        local colon = line:find(":", start, true)
+        if colon then
+            local path
+            for word in line:sub(colon + 1):gmatch("[%w_]+") do
+                if found[word] then
+                    path = path or line:sub(start, colon - 1)
+                    found[word][path] = true
+                end
+            end
+        end
+    end
+
+    return found
+end
+
 --- The Unused exports row.
 function M.exports(c, ctx)
     local added = M.newExports(c)
@@ -85,15 +115,10 @@ function M.exports(c, ctx)
             names[#names + 1] = entry.name
         end
     end
-    local listing, stopped = grepList(c, ctx, "-o -w -I -F", names, ".")
-    if stopped then
+    local usedOutside = filesWith(c, ctx, names)
+    if not usedOutside then
         ctx.skip("the uses of " .. #names .. " new exports")
         return {}
-    end
-    local usedOutside = {}
-    for path, name in listing:gmatch("([^\n:]+):([^\n]*)") do
-        usedOutside[name] = usedOutside[name] or {}
-        usedOutside[name][path] = true
     end
     local problems = {}
     for _, entry in ipairs(added) do
