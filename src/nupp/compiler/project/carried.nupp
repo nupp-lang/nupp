@@ -330,6 +330,7 @@ export const implementations: {
     ["nupp.compiler.project.coveredgraph"] = "/nupp/compiler/project/coveredgraph.nupp",
     ["nupp.compiler.project.plaincodec"] = "/nupp/compiler/project/plaincodec.nupp",
     ["nupp.compiler.vm.imagebytes"] = "/nupp/compiler/vm/imagebytes.nupp",
+    ["nupp.runtime.chunkcode"] = "/nupp/runtime/chunkcode.nupp",
     ["nupp.runtime.coderecipe"] = "/nupp/runtime/coderecipe.nupp",
     ["nupp.runtime.coroutineconstructors"] = "/nupp/runtime/coroutineconstructors.nupp",
     ["nupp.runtime.libraryvalues"] = "/nupp/runtime/libraryvalues.nupp",
