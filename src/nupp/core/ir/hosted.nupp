@@ -231,9 +231,6 @@ const LIBRARY: {[string]: any} = {
     NEXT = next,
     NEXT_ALL = next,
     NEXT_PAIR = next,
-    STRING_JOIN = function(first: string, second: string): string
-        return first .. second
-    end,
     STRING_FORMAT = string.format,
     STRING_FORMAT_PACK = string.format,
     STRING_SUB = string.sub,
