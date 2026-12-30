@@ -241,6 +241,9 @@ const LIBRARY: {[string]: any} = {
     STRING_LOWER = string.lower,
     STRING_LEN = string.len,
     STRING_REVERSE = string.reverse,
+    STRING_JOIN = function(first: any, second: any): string
+        return first .. second
+    end,
     STRING_FIND = string.find,
     STRING_FIND_ALL = string.find,
     STRING_MATCH = string.match,
