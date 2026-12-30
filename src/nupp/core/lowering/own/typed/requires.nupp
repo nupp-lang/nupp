@@ -49,6 +49,12 @@ const COMPUTED_NAME = "MODULE_REQUIRE"
 const PUBLISHES = "MODULE_PUBLISH"
 const LISTS = "MODULE_NAMES"
 
+-- Asks the runtime of native code whether this instance of the program is a worker's
+-- (nupp.runtime.core.library). It answers nil where it isn't.
+const SYSTEM = "HOST_SYSTEM_INTEGER"
+
+const WORKER_FIELD = 6
+
 -- What a function is being written with.
 local type Kinds = {
     any: integer,
@@ -500,23 +506,58 @@ end
 
 --- Adds the function a program of `unit` starts with, once `add` has added its
 --- requires, and gives its name. It requires the module that the unit's entry sets up
---- and lets go of what that gives.
-export function start(unit: units.Unit): string
+--- and lets go of what that gives. An instance that is a worker's requires the module
+--- `worker` in place of that, where the program has it.
+export function start(unit: units.Unit, worker: string): string
     local k = kindsOf(unit)
-    local signature: Signature = {parameters = {}, results = {}, fails = true, suspends = true, frees = true}
-    function_(unit, k, START, signature, function(to: Writing, _: {integer}): nil
+    local has = false
+    for _, g in ipairs(unit.functions) do
+        has = has or g.name == REQUIRE .. worker
+    end
+
+    -- Requires `name` and returns.
+    local function begins(at: Writing, name: string): nil
         one(
-            to,
+            at,
             "call",
             0,
             {},
             {},
+            given(at, k.any, OWN),
+            {name = REQUIRE .. name, signature = runs(k, {}), point = owned.point(at.w)},
+            at.ways
+        )
+        owned.releaseAll(at.w, at.s, {})
+        owned.operate(at.w, at.s, "return", 0, {}, {}, {})
+    end
+
+    local signature: Signature = {parameters = {}, results = {}, fails = true, suspends = true, frees = true}
+    function_(unit, k, START, signature, function(to: Writing, _: {integer}): nil
+        if not has then
+            begins(to, unit.module)
+
+            return
+        end
+        local entry = block(to, {k.any}, function(at: Writing, _: {integer}): nil
+            begins(at, unit.module)
+        end)
+        local serves = block(to, {k.any}, function(at: Writing, _: {integer}): nil
+            begins(at, worker)
+        end)
+        local field = one(to, "const", k.i64, {}, {}, given(to, k.i64, PLAIN), {constant = WORKER_FIELD})
+        local asked = dynamic(to, field)
+        local answer = one(
+            to,
+            "call.library",
+            0,
+            {asked},
+            {},
             given(to, k.any, OWN),
-            {name = REQUIRE .. unit.module, signature = runs(k, {}), point = owned.point(to.w)},
+            {name = SYSTEM, signature = runs(k, {passed(k.any, REF)}), point = owned.point(to.w)},
             to.ways
         )
-        owned.releaseAll(to.w, to.s, {})
-        owned.operate(to.w, to.s, "return", 0, {}, {}, {})
+        owned.release(to.w, to.s, asked)
+        branchOnNil(to, answer, entry, serves, {answer})
     end)
 
     return START

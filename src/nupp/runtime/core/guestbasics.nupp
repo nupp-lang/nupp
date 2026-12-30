@@ -59,7 +59,7 @@ export function cleanupset(ctx: voidptr, key: uint64, fn: uint64): uint64
         local registry = native.load64(services, at)
         if registry == 0ULL then
             registry = values.TAG_OBJ | guestscope.newTable(ctx)
-            native.store64(services, at, registry)
+            guestscope.keep(ctx, at, registry)
         end
         local h = heapof(ctx)
         if tables.set(h, registry & values.PAYLOAD, key, fn) ~= tables.OK then

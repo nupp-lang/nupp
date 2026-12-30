@@ -102,7 +102,7 @@ local function text(symbol: string, code: select.Code, exported: boolean, label:
     end
 
     return table.concat({
-        ".text\n.p2align 2\n",
+        ".p2align 2\n",
         exported and ".globl " .. symbol .. "\n" or "",
         body(symbol, code, code.words, 0, label)
     })

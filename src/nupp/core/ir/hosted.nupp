@@ -187,7 +187,9 @@ const LIBRARY: {[string]: any} = {
     SETMETATABLE = setmetatable,
     RAWGET = rawget,
     RAWSET = rawset,
-    RAWEQUAL = rawequal,
+    RAWEQUAL = function(a: any, b: any): boolean
+        return rawequal(a, b)
+    end,
     NEXT = next,
     NEXT_ALL = next,
     NEXT_PAIR = next,

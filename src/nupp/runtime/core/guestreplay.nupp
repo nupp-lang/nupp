@@ -151,7 +151,7 @@ export function replaybegin(ctx: voidptr, frame: voidptr, answer: uint64, hasmet
         local stackvalue = native.load64(scope, native.fieldOffset<guestscope.Services>("replays"))
         if stackvalue == 0ULL then
             stackvalue = values.TAG_OBJ | guestscope.newTable(ctx)
-            native.store64(scope, native.fieldOffset<guestscope.Services>("replays"), stackvalue)
+            guestscope.keep(ctx, native.fieldOffset<guestscope.Services>("replays"), stackvalue)
         end
         local stack = stackvalue & values.PAYLOAD
         if child ~= 0ULL then

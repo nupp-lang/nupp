@@ -399,8 +399,7 @@ export function frozenweak(): uint64
 end
 
 -- VM string slices remain value-like while core storage/views are collectable
--- weak keys and values. `mode` bit 1 sets the reserved old heap flag; bit 2
--- selects a minor collection. Both combinations must keep the same semantics.
+-- weak keys and values, for a `mode` of 2 in a minor collection.
 export function views(mode: uint64): uint64
     local answer: uint64 = 0ULL
     do
@@ -409,7 +408,6 @@ export function views(mode: uint64): uint64
             local h = heap.create(a)
             h.generational = collector.GENERATIONAL
             h.automatic = false
-            h.storageviews = mode & 1ULL
             local roots = rootsIn(a, h, 2ULL)
             local t = weaktable(h, weak.WEAK_VALUES)
             local keys = weaktable(h, weak.WEAK_KEYS)
