@@ -141,8 +141,9 @@ end
 
 local function integerType(c: Cursor): nil
     expect(c, ":")
-    if not take(c, "integer") then
-        expect(c, "int64")
+    -- The bootstrap edition writes integer or int64 for i64.
+    if not take(c, "integer") and not take(c, "int64") then
+        expect(c, "i64")
     end
 end
 

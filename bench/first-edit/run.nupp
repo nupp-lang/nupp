@@ -117,6 +117,20 @@ local function exercise(target: native.Target): nil
         local rebuilt = session.compile(original, target, bad, nil, true)
         assert(#rebuilt.checked == 4)
     end)
+    local join = [[export function join(x: i64, y: i64): i64
+        if x < 0 then
+            if x == 0 then return 8 else return 9 end
+        end
+        if y < 0 then
+            if x == 0 then return 8 else return 9 end
+        end
+        return 10 end]]
+    local paths: {
+        macho.Probe
+    } = {{name = "join", x = 0, y = -1}, {name = "join", x = -1, y = 0}, {name = "join", x = 0, y = 0}}
+    local shared = session.compile(join, target, store.new(), nil, true)
+    local check = link.update(path .. "_join", shared, paths, nil)
+    assert(run(check) == binary.wide(8) .. binary.wide(9) .. binary.wide(10))
     local off = session.compile(original, target, store.new(), nil, false)
     assert(run(link.update(path .. "_off", off, probes, nil)) == expected(original))
     local on = session.compile(original, target, store.new(), nil, true)

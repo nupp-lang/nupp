@@ -9,6 +9,7 @@ export type Fragment = {
     code: string,
     nodes: integer,
     tests: integer,
+    comparisons: integer,
     branches: integer,
     exhausted: boolean
 }
@@ -135,6 +136,27 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
         put(order == "" and jump(target, 0, false) or branch(target, 0, order, invert))
     end
 
+    -- Conditional and unconditional branches on both targets preserve
+    -- flags. Skip a comparison only when every incoming edge carries
+    -- flags for the same concrete operands. A shared join can disagree.
+    local flags: {[integer]: string} = {}
+    local comparisons: integer = 0
+
+    local function arrive(id: integer, instruction: string): nil
+        local current = flags[id]
+        flags[id] = (current == nil or current == instruction) and instruction or ""
+    end
+
+    local instructions: {string} = {}
+    for id, node in ipairs(plan.nodes) do
+        if node.yes ~= 0 then
+            local instruction = compare(target, node)
+            instructions[id] = instruction
+            arrive(node.yes, instruction)
+            arrive(node.no, instruction)
+        end
+    end
+
     local function place(id: integer): nil
         if offsets[id] ~= nil then
             patch(id, "", false)
@@ -149,7 +171,10 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
             put(jump(target, assert(slots[n.target]) - base - size, false))
         else
             tests += 1
-            put(compare(target, n))
+            if id == plan.root or flags[id] ~= instructions[id] then
+                put(instructions[id])
+                comparisons += 1
+            end
             local invert = offsets[n.no] ~= nil and offsets[n.yes] == nil
             local taken, fall = invert and n.no or n.yes, invert and n.yes or n.no
             patch(taken, n.order, invert)
@@ -166,5 +191,12 @@ export function encode(target: Target, plan: decisions.Plan, base: integer, slot
         parts[p.index] = p.order == "" and jump(target, distance, false) or branch(target, distance, p.order, p.invert)
     end
 
-    return {code = table.concat(parts), nodes = count, tests = tests, branches = #patches, exhausted = plan.exhausted}
+    return {
+        code = table.concat(parts),
+        nodes = count,
+        tests = tests,
+        comparisons = comparisons,
+        branches = #patches,
+        exhausted = plan.exhausted
+    }
 end

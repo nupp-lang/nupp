@@ -59,7 +59,7 @@ function M.portableImageAndSignedBoundaries(): nil
         assert(ir.evaluate(program, "same", x, x) == 5)
     end
     local extremes = checked(
-        [[local function f(x: integer): integer
+        [[local function f(x: i64): i64
         if x <= -1 then return -9223372036854775808 else return 9223372036854775807 end end]]
     )
     assert(ir.evaluate(extremes, "f", -1, 0) == math.mininteger)
@@ -82,6 +82,9 @@ function M.canonicalTestsAndSharedTails(): nil
     local program = checked(PROGRAM)
     local same = assert(program.same)
     local sign = assert(program.sign)
+    local plan = decisions.reduce(sign, true, false, 8192)
+    assert(native.encode("arm64", plan, 0, {}).comparisons == 1)
+    assert(native.encode("x86_64", plan, 0, {}).comparisons == 1)
     compare("arm64", sign, 2, 5)
     compare("x86_64", sign, 2, 5)
     compare("arm64", same, 2, 4)
@@ -104,6 +107,25 @@ function M.canonicalTestsAndSharedTails(): nil
     end
 
     assert(canonical(same) == canonical(assert(other.f)))
+end
+
+function M.aSharedComparisonNeedsMatchingFlagsOnBothPaths(): nil
+    local joins = checked(
+        [[export function join(x: i64, y: i64): i64
+        if x < 0 then
+            if x == 0 then return 8 else return 9 end
+        end
+        if y < 0 then
+            if x == 0 then return 8 else return 9 end
+        end
+        return 10 end]]
+    )
+    local plan = decisions.reduce(assert(joins.join), true, true, 8192)
+    local arm = native.encode("arm64", plan, 0, {})
+    local intel = native.encode("x86_64", plan, 0, {})
+    assert(arm.tests == 3 and arm.comparisons == 3)
+    assert(intel.tests == 3 and intel.comparisons == 3)
+    assert(ir.evaluate(joins, "join", 0, -1) == 8)
 end
 
 function M.rejectsUnsupportedTextAndBadGraphs(): nil

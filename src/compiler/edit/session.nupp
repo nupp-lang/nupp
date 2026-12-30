@@ -34,7 +34,7 @@ local function identity(
     target: native.Target,
     share: boolean
 ): string
-    local parts: {string} = {"i64-plain-v1", target, tostring(share), d.text}
+    local parts: {string} = {"i64-plain-v2", target, tostring(share), d.text}
     for _, s in ipairs(d.body) do
         if s.op == "call" then
             local name = s.left.text
