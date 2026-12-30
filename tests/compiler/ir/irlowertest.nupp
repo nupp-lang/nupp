@@ -502,6 +502,35 @@ return closed, said, first.next == second, third.next == nil
     end
 end
 
+-- `~>>` shifts by the low six bits of its count, and `error` with a value alone fails
+-- with it.
+function M.aShiftCountsSixBits(): nil
+    local unit = lowered(
+        [[
+local function by(value: int64, count: int64): int64
+    return value ~>> count
+end
+local function half(value: int64): int64
+    return value ~>> 1
+end
+local function fails(text: string): nil
+    error(text)
+end
+local _, said = pcall(fails, "oh no")
+return by(-8, 65), by(-8, 64), by(-8, -1), half(-8), said
+]],
+        true
+    )
+    test.eq(count(named(unit, "by"), "and"), 1)
+    test.eq(count(named(unit, "half"), "and"), 0)
+    local results = given(unit)
+    test.eq(shown(results[1]), "-4")
+    test.eq(shown(results[2]), "-8")
+    test.eq(shown(results[3]), "-1")
+    test.eq(shown(results[4]), "-4")
+    test.eq(shown(results[5]):find("oh no") ~= nil, true)
+end
+
 -- The function for a record makes one of a class and a table, and fails where the table
 -- lacks what the record has to have. The module gives it by name.
 function M.aRecordIsMadeOfATable(): nil

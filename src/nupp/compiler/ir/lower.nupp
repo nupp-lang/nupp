@@ -139,7 +139,7 @@ local function libraryOperation(p: Place, args: {integer}, dst: integer): intege
     local row = facts.library(id)
     if row == nil then
         return refuse(p, ("calls the library's %d, which has no name"):format(id))
-    elseif row.name == "ERROR" and #args == 3 then
+    elseif row.name == "ERROR" and (#args == 2 or #args == 3) then
         raising(p, args)
 
         return nil

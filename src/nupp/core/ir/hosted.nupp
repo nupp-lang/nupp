@@ -256,6 +256,7 @@ const LIBRARY: {[string]: any} = {
     STRING_MATCH_ALL = string.match,
     STRING_GSUB = string.gsub,
     STRING_GSUB_ALL = string.gsub,
+    COLLECTGARBAGE = collectgarbage,
     TABLE_CONCAT = table.concat,
     TABLE_INSERT = table.insert,
     TABLE_REMOVE = table.remove,
