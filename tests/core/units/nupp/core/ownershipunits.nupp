@@ -862,6 +862,18 @@ export function outcomes(): uint64
             (native.pointer(q.order) as answers.Checks*).counting = 1ULL
             bad = bad + miss(ownershipcheck.check(ctx, other & values.PAYLOAD, node) == answers.COUNTED)
             bad = bad + miss(ownershipcheck.count(ctx, answers.REFUSED) == 2ULL)
+            -- So two that a module's constants hold can lead to each other.
+            local first = make(p, NODE)
+            local second = make(p, NODE)
+            fill(p, first & values.PAYLOAD, 0ULL, second)
+            bad = bad + miss(ownershipcheck.check(ctx, second & values.PAYLOAD, first) == answers.NEW)
+            nativeclaims.lastAny(first)
+            nativeclaims.lastAny(values.NIL)
+            bad = bad + miss(ownershipcheck.check(ctx, second & values.PAYLOAD, first) == answers.NOTHING)
+            letGo(p, first)
+            letGo(p, first)
+            nativeclaims.settle(h, q, ALL_STEPS)
+            bad = bad + miss(heap.objectHeader(first).epoch as uint64 == nativeobjects.IMMORTAL)
             -- An owner whose holder is gone takes nothing at the same address for it.
             local below = make(p, NODE)
             local holder = make(p, NODE)
@@ -885,7 +897,7 @@ export function outcomes(): uint64
             letGo(p, leaf)
             letGo(p, other)
             nativeclaims.settle(h, q, ALL_STEPS)
-            bad = bad + miss(h.liveCount == 1ULL)
+            bad = bad + miss(h.liveCount == 3ULL)
             ownershipcheck.stop(ctx)
             bad = bad + miss(ownershipcheck.check(ctx, at, node) == answers.NOTHING)
             objects.stop(ctx)
