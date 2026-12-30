@@ -1,0 +1,22 @@
+--[[
+A guest program (nupp.core.guestbuild) as one module of the portable typed IR: what the
+compiler's own native build starts from, in place of the bytecode image. `corecompiler`
+is the compiler itself.
+]]
+
+const guestbuild = require("nupp.core.guestbuild")
+const programs = require("nupp.compiler.ir.program")
+const {type Program} = require("nupp.compiler.ir.program")
+const seals = require("nupp.core.ir.seal")
+
+--- The program of case `name` lowered. Whoever reads it verifies it.
+--- @raises string when a function holds something there is no lowering for
+export function program(name: string): Program
+    return programs.of(guestbuild.graphs(name))
+end
+
+--- The bytes of the module of case `name`.
+--- @raises string when a function holds something there is no lowering for
+export function bytes(name: string): string
+    return seals.seal(program(name).unit)
+end
