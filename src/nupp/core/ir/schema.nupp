@@ -1,0 +1,365 @@
+--[[
+What a frame saved at a suspension point is, in terms that hold after the program is
+edited: the source's names for the values, the types by their names and fields, and who
+owns what. IDs mean something only in the unit they are from, so none is here.
+
+A saved frame goes on in another version of its function where `match` finds everything
+the new one reads. It gives a reason and nothing else where the frame lacks something, or
+where two things in it can't be told apart. In the same version of a function nothing has
+to be matched, as `Point.saved` is the same.
+
+- A value is found by its variable: the name, and which of the variables called that it
+  is, where both versions have as many. The operands of the call that waits have their
+  places as names.
+- Any other value has no name: what a loop keeps for itself, or half an expression. A
+  frame that needs one goes on only in the same version.
+- A variable that had a constant value in the old version is made from it.
+- A saved claim that the new version doesn't read is released.
+]]
+
+const graphs = require("nupp.core.ir.graph")
+const {type Graph, type Immediates, type Signature, type Types} = require("nupp.core.ir.graph")
+const operations = require("nupp.core.ir.operations")
+const points = require("nupp.core.ir.points")
+const {type Point} = require("nupp.core.ir.points")
+
+--- What a value is found by. `among` is how many the function has of the name.
+export type Name = {
+    name: string,
+    which: integer,
+    among: integer
+}
+
+--- A value of a saved frame. `owner` is what a borrow is borrowed from: the number of
+--- another entry, 0 for what is always there, or less than 0 for what the caller lends
+--- by the parameter of that number. `filled` has the fields an unfinished object has,
+--- and is nil for any other value.
+export type Entry = {
+    names: {Name},
+    type: string,
+    mode: integer,
+    owner: integer,
+    filled: {string}?
+}
+
+--- A variable that has no entry, because its value there is always `value`.
+export type Constant = {
+    name: Name,
+    value: any
+}
+
+--- A frame saved at a point: the function, the point's own name, what the point gives
+--- when it goes on, and the values in the order of `Point.saved`. `records` has the
+--- fields of every record and struct named in a type.
+export type Frame = {
+    calls: string,
+    point: Name,
+    gives: string,
+    entries: {Entry},
+    constants: {Constant},
+    records: {[string]: string}
+}
+
+--- How a new version's entry is made: from entry `from` of the saved frame, with a
+--- claim more where `claims`, or from `constant`.
+export type Source = {
+    from: integer,
+    claims: boolean,
+    constant: {value: any}?
+}
+
+--- What makes the new frame, by its entries, and the entries of the old one to release.
+export type Match = {
+    entries: {Source},
+    released: {integer}
+}
+
+-- The names of what has none in the source. No variable is called that.
+const RUNNING = "(function)"
+const OPERAND = "(operand %d)"
+
+-- Writes type `number`, and the fields of the records it names to `known`.
+local function typeText(all: Types, number: integer, known: {[string]: string}): string
+    local row = all.rows[number]
+    if row.kind == "record" or row.kind == "struct" then
+        if known[row.name] == nil then
+            known[row.name] = ""
+            local fields: {string} = {}
+            for index, field in ipairs(row.fields) do
+                fields[
+                    index
+                ] = ("%d %s %s %s"):format(field.id, field.name, field.holds, typeText(all, field.type, known))
+            end
+            known[row.name] = row.kind .. " " .. table.concat(fields, ", ")
+        end
+
+        return row.kind .. " " .. row.name
+    end
+    local parts: {string} = {}
+    for index, each in ipairs(row.of) do
+        parts[index] = typeText(all, each, known)
+    end
+
+    return (
+        "%s<%s>%s %s"
+    ):format(row.kind, table.concat(parts, ", "), row.lanes > 0 and tostring(row.lanes) or "", row.holds)
+end
+
+local function passedText(all: Types, signature: Signature, known: {[string]: string}): string
+    local parts: {string} = {}
+    for index, each in ipairs(signature.results) do
+        parts[index] = ("%d %d %s"):format(each.mode, each.from, typeText(all, each.type, known))
+    end
+
+    return table.concat(parts, ", ")
+end
+
+local function namesOf(g: Graph, at: integer, value: integer): {Name}
+    local out: {Name} = {}
+    for _, label in ipairs(g.labels[at] or {}) do
+        if label.value == value then
+            out[#out + 1] = {name = label.name, which = label.which, among = label.among}
+        end
+    end
+    if #out == 0 then
+        for index = 1, g.operandCounts[at] do
+            if g.operands[g.operandStarts[at] + index - 1] == value then
+                return {{name = OPERAND:format(index), which = 1, among = 1}}
+            end
+        end
+    end
+
+    return out
+end
+
+local function entryOf(g: Graph, all: Types, point: Point, value: integer, known: {[string]: string}): Entry
+    if value == points.CLOSURE then
+        return {names = {{name = RUNNING, which = 1, among = 1}}, type = "function", mode = graphs.REF, owner = -1}
+    end
+    local filled: {string}? = nil
+    local listed = point.filled[value]
+    if listed ~= nil then
+        local names: {string} = {}
+        for index, id in ipairs(listed as {integer}) do
+            for _, field in ipairs(all.rows[g.types[value]].fields) do
+                if field.id == id then
+                    names[index] = field.name
+                end
+            end
+        end
+        filled = names
+    end
+    local owner = g.origins[value]
+    if owner > 0 then
+        for index, other in ipairs(point.saved) do
+            if other == g.origins[value] then
+                owner = index
+            end
+        end
+    end
+
+    return {
+        names = namesOf(g, point.at, value),
+        type = typeText(all, g.types[value], known),
+        mode = g.modes[value],
+        owner = owner,
+        filled = filled
+    }
+end
+
+-- What a point is called: its operation and what that calls.
+local function callOf(g: Graph, at: integer): string
+    local name = (g.immediates[at] as Immediates).name
+
+    return operations.OPERATIONS[g.kinds[at]].name .. " " .. (name ~= nil and name as string or "")
+end
+
+--- The frames of `g` at its points, by number.
+export function of(g: Graph, all: Types): {Frame}
+    local out: {Frame} = {}
+    local seen: {[string]: integer} = {}
+    for index, point in ipairs(points.of(g)) do
+        local name = callOf(g, point.at)
+        local which: integer = (seen[name] or 0) + 1
+        seen[name] = which
+        local known: {[string]: string} = {}
+        local entries: {Entry}, constants: {Constant} = {}, {}
+        for place, value in ipairs(point.saved) do
+            entries[place] = entryOf(g, all, point, value, known)
+        end
+        for _, label in ipairs(g.labels[point.at] or {}) do
+            if label.constant ~= nil then
+                constants[
+                    #constants + 1
+                ] = {
+                    name = {name = label.name, which = label.which, among = label.among},
+                    value = (label.constant as {value: any}).value
+                }
+            end
+        end
+        out[
+            index
+        ] = {
+            calls = g.name,
+            point = {name = name, which = which, among = 0},
+            gives = passedText(all, (g.immediates[point.at] as Immediates).signature as Signature, known),
+            entries = entries,
+            constants = constants,
+            records = known
+        }
+    end
+    for _, frame in ipairs(out) do
+        frame.point.among = seen[frame.point.name] as integer
+    end
+
+    return out
+end
+
+local function sameName(a: Name, b: Name): boolean
+    return a.name == b.name and a.which == b.which and a.among == b.among
+end
+
+-- The entry of `frame` that has `name`, or 0.
+local function find(frame: Frame, name: Name): integer
+    for index, entry in ipairs(frame.entries) do
+        for _, each in ipairs(entry.names) do
+            if sameName(each, name) then
+                return index
+            end
+        end
+    end
+
+    return 0
+end
+
+local function constantOf(frame: Frame, name: Name): {value: any}?
+    for _, constant in ipairs(frame.constants) do
+        if sameName(constant.name, name) then
+            return {value = constant.value}
+        end
+    end
+
+    return nil
+end
+
+local function shown(entry: Entry): string
+    return entry.names[1] ~= nil and entry.names[1].name or "a value with no name"
+end
+
+const KINDS: {[string]: string} = {boolean = "bool", string = "string", integer = "i64", float = "f64"}
+
+-- Whether a value of the type `text` says can be `value`.
+local function takes(text: string, value: any): boolean
+    local inner, optional = text:gsub("^optional<", "")
+    local kind = inner:match("^[^<]*")
+    if kind == "any" then
+        return true
+    elseif value == nil then
+        return optional > 0 or kind == "nil"
+    end
+
+    return kind == KINDS[math.type(value) or type(value)]
+end
+
+-- Where the new entry `wanted` comes from in frame `old`, or why it can't.
+local function sourceOf(old: Frame, wanted: Entry): (Source?, string?)
+    local from: integer = 0
+    local constant: {value: any}? = nil
+    for index, name in ipairs(wanted.names) do
+        local place = find(old, name)
+        local held = place == 0 and constantOf(old, name) or nil
+        if index > 1 and (place ~= from or (held == nil) ~= (constant == nil)) then
+            return nil, ("%s and %s are one value now and were not"):format(wanted.names[1].name, name.name)
+        end
+        from, constant = place, held
+    end
+    if from == 0 and constant == nil then
+        return nil, shown(wanted) .. " isn't in the saved frame"
+    elseif from == 0 then
+        if not takes(wanted.type, (constant as {value: any}).value) then
+            return nil, (
+                "%s is %s and was always %s"
+            ):format(shown(wanted), wanted.type, tostring((constant as {value: any}).value))
+        end
+
+        return {from = 0, claims = false, constant = constant}, nil
+    end
+    local has = old.entries[from]
+    if has.type ~= wanted.type then
+        return nil, ("%s was %s and is %s"):format(shown(wanted), has.type, wanted.type)
+    end
+    local before, after = has.filled, wanted.filled
+    if (before == nil) ~= (after == nil)
+        or before ~= nil and table.concat(before as {string}, "\0") ~= table.concat(after as {string}, "\0")
+    then
+        return nil, shown(wanted) .. " has other fields filled"
+    end
+
+    return {from = from, claims = false, constant = nil}, nil
+end
+
+-- Says which of `entries` need a claim of their own: a claim the saved frame has goes
+-- to the first that wants one.
+local function settle(old: Frame, new: Frame, entries: {Source}): {integer}
+    local given: {[integer]: boolean} = {}
+    for index, source in ipairs(entries) do
+        if source.from > 0 and new.entries[index].mode == graphs.OWN then
+            source.claims = given[source.from] or old.entries[source.from].mode ~= graphs.OWN
+            given[source.from] = true
+        end
+    end
+    local released: {integer} = {}
+    for index, entry in ipairs(old.entries) do
+        if entry.mode == graphs.OWN and not given[index] then
+            released[#released + 1] = index
+        end
+    end
+
+    return released
+end
+
+-- Why the borrows of frame `new` made from `entries` would lose their owners, or nil.
+local function unowned(old: Frame, new: Frame, entries: {Source}): string?
+    for index, entry in ipairs(new.entries) do
+        local source = entries[index]
+        if entry.mode == graphs.REF and source.from > 0 then
+            local before = old.entries[source.from]
+            local owner = entry.owner > 0 and entries[entry.owner].from or entry.owner
+            local was = before.mode == graphs.OWN and source.from or before.owner
+            if owner ~= was then
+                return shown(entry) .. " is borrowed from something else"
+            end
+        end
+    end
+
+    return nil
+end
+
+--- How the frame `old`, which was saved, goes on as `new`, a frame of another version
+--- of its function, or why it can't.
+export function match(old: Frame, new: Frame): (Match?, string?)
+    if old.calls ~= new.calls or not sameName(old.point, new.point) then
+        return nil, ("%s of %s isn't there"):format(old.point.name, old.calls)
+    elseif old.gives ~= new.gives then
+        return nil, ("%s gives something else"):format(old.point.name)
+    end
+    for name, fields in pairs(new.records) do
+        if old.records[name] ~= nil and old.records[name] ~= fields then
+            return nil, name .. " has other fields"
+        end
+    end
+    local entries: {Source} = {}
+    for index, wanted in ipairs(new.entries) do
+        local source, why = sourceOf(old, wanted)
+        if source == nil then
+            return nil, why
+        end
+        entries[index] = source as Source
+    end
+    local problem = unowned(old, new, entries)
+    if problem ~= nil then
+        return nil, problem
+    end
+
+    return {entries = entries, released = settle(old, new, entries)}, nil
+end

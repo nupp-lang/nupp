@@ -519,6 +519,7 @@ provednumberstest             | keep        | -                     | which numb
 exacttypestest                | keep        | -                     | the exact type of each value of a graph, and the reads its verifier refuses
 irverifytest                  | keep        | -                     | what the verifier of the portable typed IR lets through, and each rule it refuses by
 irowedtest                    | keep        | -                     | what a block of the typed IR releases where it fails or is dropped, and in which order
+irschematest                  | keep        | -                     | whether a saved frame of the typed IR goes on in an edited version of its function, and why not
 irnativetest                  | keep        | -                     | the machine code of the portable typed IR: each operation on numbers against another way to work it out, checks, calls, loops and switches, before and after registers are given out
 irobjecttest                  | keep        | -                     | the machine code of the portable typed IR for objects, places, claims, optionals and lists, on a heap that checks each claim
 irvaluestest                  | keep        | -                     | the machine code of the portable typed IR for function values, constants, module variables, dynamic values and packs

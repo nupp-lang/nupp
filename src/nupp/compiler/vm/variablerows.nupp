@@ -21,11 +21,12 @@ export type Place = {
 }
 
 --- A variable of a function: its name and type as source writes them, what
---- declares it, and the places it is in scope between.
+--- declares it, and the places it is in scope between. A `control` is what a `for`
+--- keeps for itself, such as its limit, which only a snapshot asks about.
 export type Variable = {
     name: string,
     type: string,
-    kind: "local" | "parameter" | "capture",
+    kind: "local" | "parameter" | "capture" | "control",
     line: integer,
     from: Place,
     till: Place,

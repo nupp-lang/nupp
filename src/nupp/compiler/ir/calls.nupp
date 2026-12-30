@@ -26,7 +26,7 @@ const {
     sourceOf,
     sweep
 } = require("nupp.compiler.ir.places")
-const {type Carried, call, carry, goTo, passed, resume, unknown} = require("nupp.compiler.ir.blocks")
+const {type Carried, call, carry, goTo, passOn, passed, resume, unknown} = require("nupp.compiler.ir.blocks")
 
 const REF = graphs.REF
 const OWN = graphs.OWN
@@ -162,9 +162,7 @@ local function goOn(p: Place, term: any, results: {integer}, pack: integer?): ni
             end
         end
     end
-    for _, value in ipairs(edge.args) do
-        items[#items + 1] = held(p, value)
-    end
+    passOn(p, edge, items)
     goTo(p, items, edge.target, p.mode)
 end
 

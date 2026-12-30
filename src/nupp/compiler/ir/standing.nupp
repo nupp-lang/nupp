@@ -1,0 +1,76 @@
+--[[
+Which values of a graph are the same wherever they are read: a constant, a capture, and a
+block parameter that every edge gives the same one of those. A block of the typed IR
+makes such a value itself where it reads it, so no edge passes it and no save has it.
+]]
+
+--- The operation that makes a value, and its operands.
+export type Making = {
+    op: string,
+    args: {integer}
+}
+
+const AGAIN: {[string]: boolean} = {K = true, Nil = true, GetUpval = true}
+
+--- What makes each of those values of graph `g`, by value.
+export function of(g: any): {[integer]: Making}
+    -- What each value was found to be so far: false for one that is no such value.
+    local found: {[integer]: Making | false} = {}
+    local parameters: {[integer]: boolean} = {}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local dst = block.dst[at]
+            if dst ~= nil and AGAIN[op] then
+                found[dst] = {op = op, args = block.args[at]}
+            end
+        end
+        for _, value in ipairs(block.params) do
+            parameters[value] = true
+        end
+    end
+    -- A parameter starts as whatever the first edge found gives it.
+    local changed = true
+
+    local function meet(parameter: integer, given: Making | false): nil
+        local known = found[parameter]
+        if known == false then
+            return
+        end
+        local alike = known == nil and given
+            or given and (known as Making).op == given.op and (known as Making).args[1] == given.args[1] and known
+            or false
+        if alike ~= known then
+            found[parameter], changed = alike, true
+        end
+    end
+
+    while changed do
+        changed = false
+        for _, block in ipairs(g.blocks) do
+            for _, edge in ipairs(block.term.edges or {}) do
+                local params = g.blocks[edge.target].params
+                local before: integer = #params - #edge.args
+                for index = 1, before do
+                    meet(params[index], false)
+                end
+                for index, value in ipairs(edge.args) do
+                    local given = found[value]
+                    if given == nil and not parameters[value] then
+                        given = false
+                    end
+                    if given ~= nil then
+                        meet(params[before + index], given as Making | false)
+                    end
+                end
+            end
+        end
+    end
+    local out: {[integer]: Making} = {}
+    for value, making in pairs(found) do
+        if making then
+            out[value] = making
+        end
+    end
+
+    return out
+end

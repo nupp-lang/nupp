@@ -1,0 +1,77 @@
+--[[
+Which variable of the source each value of a graph is, at a place in it: what names the
+values a snapshot saves, so that one still finds its place after the function was edited.
+
+What each variable holds is noted as the evaluator builds the graph
+(nupp.compiler.vm.variablerows). A graph built without those notes has no names, and a
+snapshot of it goes on only in the same program.
+]]
+
+const {type Label} = require("nupp.core.ir.graph")
+const {type Holding, type Rows} = require("nupp.compiler.vm.variablerows")
+
+--- What a function's variables are called, in the order `Rows.variables` has them.
+export type Names = {
+    rows: Rows,
+    labels: {Label}
+}
+
+--- The names of the variables of `rows`. One is told from others that are called the
+--- same by its place among them, and by how many there are: where an edit adds or
+--- removes one, none of them can be told apart from what it was before.
+export function names(rows: Rows): Names
+    local among: {[string]: integer}, seen: {[string]: integer} = {}, {}
+    for _, variable in ipairs(rows.variables) do
+        among[variable.name] = (among[variable.name] or 0) + 1
+    end
+    local labels: {Label} = {}
+    for index, variable in ipairs(rows.variables) do
+        local name = variable.name
+        local which: integer = (seen[name] or 0) + 1
+        seen[name] = which
+        labels[index] = {name = name, which = which, among = among[name] as integer, value = 0, constant = nil}
+    end
+
+    return {rows = rows, labels = labels}
+end
+
+--- What the variables hold as operation `now` of block `id` runs, in the order of their
+--- declaration. The terminator is past the last operation. A variable whose value the
+--- graph didn't keep is left out, as nothing reads it again.
+export function holding(all: Names, id: integer, now: integer): {Label}
+    local block = all.rows.blocks[id]
+    local held: {[integer]: Holding} = {}
+    for variable, its in pairs(block.entry) do
+        held[variable] = its
+    end
+    for _, event in ipairs(block.events) do
+        if event.at >= now then
+            break
+        elseif event.variable ~= nil then
+            held[event.variable as integer] = event.holding as Holding
+        else
+            for variable, its in pairs(held) do
+                if its.value == event.stale then
+                    held[variable] = nil
+                end
+            end
+        end
+    end
+    local out: {Label} = {}
+    for variable, label in ipairs(all.labels) do
+        local its = held[variable]
+        if its ~= nil and (its.value ~= nil or its.constant ~= nil) then
+            out[
+                #out + 1
+            ] = {
+                name = label.name,
+                which = label.which,
+                among = label.among,
+                value = its.value or 0,
+                constant = its.constant
+            }
+        end
+    end
+
+    return out
+end
