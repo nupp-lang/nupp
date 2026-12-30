@@ -5,6 +5,7 @@ local revisions: any = loader("nupp.compiler.types.revisions")
 local T: any = loader("nupp.compiler.types")
 local generics: any = loader("nupp.compiler.types.generics")
 local relations: any = loader("nupp.compiler.types.relations")
+local metatable: any = loader("nupp.internal.metatable")
 
 local M = {}
 
@@ -104,6 +105,21 @@ function M.whatNoRevisionMadeStays(): nil
     revisions.release(first)
     test.eq(keys(arena), "later own shared")
     test.eq(arena.shared, shared)
+end
+
+function M.whatIsAskedForWithNoRevisionStays(): nil
+    local arena: any = {}
+    local first = check(function(): nil
+        interned(arena, "a", {})
+        interned(arena, "b", {interned(arena, "c", {})})
+        interned(arena, "d", {})
+    end)
+    -- The process asks, as for a library module that is loaded once, and may keep
+    -- these.
+    interned(arena, "a", {})
+    test.eq(revisions.recall(arena.b), arena.b)
+    revisions.release(first)
+    test.eq(keys(arena), "a b c")
 end
 
 function M.anApplicationGoesThoughItsMembersLeadBack(): nil
@@ -248,6 +264,30 @@ function M.anEditsTypesLeaveTheCompilersTables(): nil
     end
     test.eq(revisions.counts(), at10)
     revisions.release(last)
+end
+
+-- The tables hold no type of a released check, and neither does a list of all types.
+function M.nothingKeepsTheTypesOfAReleasedCheck(): nil
+    local seen: any = metatable.weak("k")
+    local box, binder = boxed()
+    for edit = 1, 20 do
+        local revision = check(function(): nil
+            local declared = T.nominal("Edited", "record")
+            declared.byname.next = T.optional(T.array(declared))
+            seen[declared] = true
+            seen[declared.byname.next] = true
+            seen[generics.instantiate(box, {[binder] = declared})] = true
+        end)
+        revisions.release(revision)
+    end
+    collectgarbage()
+    collectgarbage()
+    local left: integer = 0
+    for _ in pairs(seen) do
+        left += 1
+    end
+    -- The last ones may still be on the stack.
+    assert(left <= 3, left .. " of 60 types are kept")
 end
 
 function M.aTypeAskedForAgainIsTheOneStillHeld(): nil

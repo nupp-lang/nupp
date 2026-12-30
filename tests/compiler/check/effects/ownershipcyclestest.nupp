@@ -25,9 +25,9 @@ end
 
 -- The fields that `source` links objects through, and those refused, as `links;
 -- refused`.
-local function expect(source: string, expected: string): nil
+local function expect(source: string, expected: string, named: string?): nil
     weakfields.allow(true)
-    local ok, module = pcall(functionfacts.checked, "cycles", source)
+    local ok, module = pcall(functionfacts.checked, named or "cycles", source)
     weakfields.allow(false)
     assert(ok, module)
     local facts: any = analysis.ownershipFacts((module as any).result)
@@ -525,6 +525,28 @@ return {make = make, link = link, forget = forget, count = || -> #every}
 ]],
         "[] next; "
     )
+end
+
+-- A check's revision owns what it made, and the process the rest.
+function M.anObjectHandedToARevisionIsInNoFamily(): nil
+    const OWNED = [[
+local revisions: any = require("nupp.compiler.types.revisions")
+local function remember(made: any): nil
+    if revisions.state.open ~= nil then
+        %s
+    else
+        every[#every + 1] = made
+    end
+end
+local function make(): Name
+    local made = Name(next = nil, others = {})
+    remember(made)
+    return made
+end
+return {make = make, link = link, forget = forget}
+]]
+    expect(INTERNED .. OWNED:format("revisions.own(made)"), "next; ", "nupp.compiler.cycles")
+    expect(INTERNED .. OWNED:format("revisions.use(made)"), "next; next", "nupp.compiler.cycles")
 end
 
 function M.oneObjectNotKeptMakesAFamily(): nil
