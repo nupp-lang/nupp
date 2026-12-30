@@ -149,6 +149,10 @@ or collector. The compiler itself still runs on the bootstrap host.
 
 ## Limits
 
+See the [module and ownership experiment](closure.md) for the subsequent
+import, generic collection and suspension results. The limits below apply
+to the original single-file experiment.
+
 The subset accepts one file, one or two signed integer parameters per
 function, decimal literals, comparisons, branches, returns and tail calls
 that forward parameters in order to an earlier function. Unsupported
