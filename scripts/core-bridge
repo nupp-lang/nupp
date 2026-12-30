@@ -392,7 +392,8 @@ if [ -n "$owned_runtime" ]; then
         set --
     else
         compile_owned "$stage/runtime"
-        set -- -lm
+        # Named only by the guest's own calls, which it looks up as it runs.
+        set -- -Wl,--no-as-needed -lm
     fi
     link_bridge -g0 -DNUPP_CORE_CATALOG_RUNTIME "$common/main.c" "$common/uv.c" "$stage"/runtime/*.o "$@" \
         -o "$stage/nupp-core"
