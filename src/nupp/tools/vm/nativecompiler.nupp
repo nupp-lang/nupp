@@ -6,13 +6,15 @@ compiler (nupp.core.guestbuild).
 
 With PART/PARTS the parts from 1 on each have a share of the program's functions, and can
 be written at once. Part 0 comes after them, as it reads what each found, and has the rest.
-The linker takes them all.
+The linker takes them all. sizes.json says what the program's bytes are for
+(nupp.core.codesizes).
 
 `nupp __native-program CASE FILE.ir` writes the program's sealed IR instead, which the
 parts of a large one are then written from. FILE.ir.adapters names the adapter of each of
 its functions, one a line.
 ]]
 
+const codesizes = require("nupp.core.codesizes")
 local fs = require("nupp.compiler.fs")
 const guestbuild = require("nupp.core.guestbuild")
 const memories = require("nupp.core.ir.memory")
@@ -157,7 +159,10 @@ local function emit(
         end
         source.found = found
     end
+    local sizes = codesizes.new()
+    source.sizes = sizes
     nativeprogram.emit(source, target, "normal", sharedcache.directory("kernels"), emitted)
+    write(fs.join(directory, "sizes.json"), codesizes.write(sizes))
     flush()
     write(fs.join(directory, "runtime-layout.h"), "")
     write(fs.join(directory, "entry.c"), read(fs.join(root, "native/program/entry.c")))

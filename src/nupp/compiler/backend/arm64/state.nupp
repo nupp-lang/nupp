@@ -46,7 +46,11 @@ export type Code = {
     frameBytes: integer,
     stackOffsets: {integer},
     opWords: {integer},
-    opCounts: {integer}
+    opCounts: {integer},
+
+    --- How many bytes there are for each cause (`ir.Function.causes`): at twice its
+    --- number, and in the blocks that seldom run, one place on.
+    sizes: {[integer]: integer}?
 }
 
 --- The selection of one function `f` under allocation `a`, into `code`.
@@ -273,7 +277,8 @@ local function newCode(f: ir.Function, a: allocate.Allocation): Code
         frameBytes = 0,
         stackOffsets = {},
         opWords = zeros(#ir.opNames),
-        opCounts = zeros(#ir.opNames)
+        opCounts = zeros(#ir.opNames),
+        sizes = f.cause ~= 0 and {} or nil
     }
 end
 

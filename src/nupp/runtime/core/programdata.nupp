@@ -1,21 +1,27 @@
 --[[
-The kinds of the things a native program's start makes, as the program's description has
-them: nupp.core.nativeprogram writes them and nupp.runtime.core.nativeprogram reads them.
+The things a native program's start makes, as the program's description has them:
+nupp.core.nativeprogram writes them and nupp.runtime.core.nativeprogram reads them. Each is
+two words. The first has the kind, and above bit `PLACE` the place of the run of constants
+that it goes to. The second has two numbers that depend on the kind, one above bit `SECOND`.
 ]]
 
---- A string: the address of its bytes and how many there are.
+export const PLACE = 8
+export const SECOND = 32
+
+--- A string: where its bytes are among the program's, and how many there are.
 export const STRING: uint64 = 1ULL
 
---- A function that captures nothing: the address of its `closure` constant.
+--- A function that captures nothing: where its two words are among the function objects'.
 export const FUNCTION: uint64 = 2ULL
 
 --- An object: the number of its layout.
 export const OBJECT: uint64 = 3ULL
 
---- A word to put in the object that place already has: how far into it, and the word.
-export const WORD: uint64 = 4ULL
+--- Nils to put in the object that place already has: how far into it the first is, and
+--- how many follow each other.
+export const NIL: uint64 = 4ULL
 
---- A string's dynamic value: the same two words as a string.
+--- A string's dynamic value: the same two numbers as a string.
 export const NAME: uint64 = 5ULL
 
 --- What another place has, which was made before: that place.

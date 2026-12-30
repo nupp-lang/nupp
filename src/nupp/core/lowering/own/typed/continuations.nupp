@@ -20,6 +20,7 @@ that is a block of its own, which takes what a frame keeps and what the call gav
 ]]
 
 const calls = require("nupp.core.lowering.own.typed.calls")
+const codesizes = require("nupp.core.codesizes")
 const ir = require("nupp.compiler.backend.ir")
 const leaving = require("nupp.core.lowering.own.typed.leaving")
 const objects = require("nupp.core.lowering.own.typed.objects")
@@ -53,6 +54,7 @@ end
 local function addSaves(l: Lowering): nil
     local f, g = l.f, l.g
     for _, save in ipairs(l.saves) do
+        ir.because(f, codesizes.SAVING)
         local at = save.at
         l.cold[state.place(l, save.label)] = true
         local signature = state.signatureOf(l, at)
@@ -120,6 +122,7 @@ end
 -- task was dropped.
 local function addLosses(l: Lowering): nil
     for _, loss in ipairs(l.losses) do
+        ir.because(l.f, codesizes.RESUMING)
         local at = loss.at
         l.cold[state.place(l, loss.label)] = true
         local signature = state.signatureOf(l, at)
@@ -208,6 +211,7 @@ end
 
 -- Goes to `label` with what is read after point `at`, and begins the block there.
 local function meet(l: Lowering, at: integer, label: integer): nil
+    ir.because(l.f, codesizes.MEETING)
     local passes: {integer} = {}
     for _, id in ipairs(after(l, at)) do
         for part = 0, #state.partsOf(l, reading.typeOf(l.g, id)) - 1 do
@@ -281,6 +285,7 @@ export function goOnFrom(
     lower: function(integer): nil
 ): nil
     local begun = state.place(l, label)
+    ir.because(l.f, codesizes.RESUMING)
     ir.append(l.f, ir.OP_STORE, 0, 0, 2, state.word(l, 0), l.context, 0, l.layout.resuming, 0)
     local point, first, status = given(l, 1), given(l, 2), given(l, 3)
     local points: {Point}, labels: {integer} = {}, {}
@@ -297,6 +302,7 @@ export function goOnFrom(
     for index, each in ipairs(points) do
         state.place(l, labels[index])
         remake(l, reading.firstOf(l.g, blockOf(l, each.at)), each.at, each.at, lower)
+        ir.because(l.f, codesizes.RESUMING)
         goOn(l, each.at, frame, first, status)
         meet(l, each.at, l.joins[each.at] as integer)
         addSeldom(l)

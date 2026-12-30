@@ -9,6 +9,7 @@ A function of the runtime gives one word, since the runtime's own code can't giv
 that gives a value and a status gives the status, and leaves the value in the context.
 ]]
 
+const codesizes = require("nupp.core.codesizes")
 const ir = require("nupp.compiler.backend.ir")
 const leaving = require("nupp.core.lowering.own.typed.leaving")
 const reading = require("nupp.core.lowering.own.typed.reading")
@@ -289,6 +290,7 @@ local type Target = {
 --- Adds the blocks for the functions of the runtime that failed, raised or wait.
 export function addCatches(l: Lowering): nil
     for _, catch in ipairs(l.catches) do
+        ir.because(l.f, codesizes.FAILING)
         local at = catch.at
         l.cold[state.place(l, catch.label)] = true
         local position = state.word(l, reading.positionOf(l.g, at))
@@ -500,6 +502,7 @@ end
 --- nothing else.
 export function addRaising(l: Lowering): nil
     if l.raises then
+        ir.because(l.f, codesizes.FAILING)
         local number = state.place(l, state.raising(l))
         l.cold[number] = true
         ending(l, failure(l, state.parameter(l, number, ir.I64)))
@@ -510,6 +513,7 @@ end
 --- Adds the blocks of the other failure edges.
 export function addStubs(l: Lowering): nil
     for _, stub in ipairs(l.stubs) do
+        ir.because(l.f, codesizes.FAILING)
         l.cold[state.place(l, stub.label)] = true
         state.go(l, leaving.towards(l, stub.at, 1, failure(l, state.word(l, stub.placed))))
     end
