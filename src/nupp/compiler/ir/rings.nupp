@@ -1,0 +1,126 @@
+--[[
+The closures and cells of a function that hold each other, as local functions that call
+one another do. Each such ring is made in a region of its own, which goes once nothing
+outside holds any of it. A claim one member had on another would keep them all for good.
+]]
+
+const {type Source} = require("nupp.compiler.ir.facts")
+const {type Stores} = require("nupp.compiler.ir.unseen")
+
+--- The rings of a block, by number: the operations that make their members, and the
+--- first and the last of those.
+export type Rings = {
+    of: {[integer]: integer},
+    first: {[integer]: integer},
+    last: {[integer]: integer}
+}
+
+-- The operations that never end the block they are in. A ring is made by these alone,
+-- so its region is never passed on.
+const WITHIN: {
+    [string]: boolean
+} = {Closure = true, NewCell = true, SetCell = true, GetCell = true, NewTable = true, K = true, Nil = true, Move = true}
+
+-- Marks in `out` what `from` leads to by `links`.
+local function reach(links: {[integer]: {integer}}, from: integer, out: {[integer]: boolean}): nil
+    local waiting: {integer} = {from}
+    while #waiting > 0 do
+        local at = table.remove(waiting) as integer
+        for _, to in ipairs(links[at] or {}) do
+            if not out[to] then
+                out[to] = true
+                waiting[#waiting + 1] = to
+            end
+        end
+    end
+end
+
+-- The rings of one block, whose operations at `stores` end no block either.
+local function within(block: any, stores: {[integer]: boolean}): Rings
+    -- The operation that makes each closure and cell, and what each holds and is held
+    -- by.
+    local makers: {[integer]: integer} = {}
+    local holds: {[integer]: {integer}}, held: {[integer]: {integer}} = {}, {}
+
+    local function link(holder: integer?, value: integer): nil
+        local object = makers[value]
+        if holder ~= nil and object ~= nil then
+            local from, to = holder as integer, object as integer
+            local down, up = holds[from] or {}, held[to] or {}
+            down[#down + 1], up[#up + 1] = to, from
+            holds[from], held[to] = down, up
+        end
+    end
+
+    local set: {integer} = {}
+    for at, op in ipairs(block.op) do
+        local args = block.args[at]
+        if op == "Closure" and #args > 1 then
+            makers[block.dst[at]] = at
+            for index = 2, #args do
+                link(at, args[index])
+            end
+        elseif op == "NewCell" then
+            makers[block.dst[at]] = at
+            link(at, args[1])
+        elseif op == "Move" then
+            local object = makers[args[1]]
+            if object ~= nil then
+                makers[block.dst[at]] = object as integer
+            end
+        elseif op == "SetCell" then
+            local cell = makers[args[1]]
+            link(cell, args[2])
+            if cell ~= nil then
+                set[#set + 1] = cell as integer
+            end
+        end
+    end
+    local rings: Rings = {of = {}, first = {}, last = {}}
+    -- A ring has a cell that was given what leads back to it.
+    for _, cell in ipairs(set) do
+        local out: {[integer]: boolean}, back: {[integer]: boolean} = {}, {}
+        if rings.of[cell] == nil then
+            reach(holds, cell, out)
+        end
+        if out[cell] then
+            reach(held, cell, back)
+            local first, last = cell, cell
+            for at in pairs(out) do
+                if back[at] then
+                    first, last = math.min(first, at), math.max(last, at)
+                end
+            end
+            local stays = true
+            for at = first, last do
+                stays = stays and (WITHIN[block.op[at]] == true or stores[at] == true)
+            end
+            if stays then
+                local number: integer = #rings.first + 1
+                rings.first[number], rings.last[number] = first, last
+                for at in pairs(out) do
+                    if back[at] then
+                        rings.of[at] = number
+                    end
+                end
+            end
+        end
+    end
+
+    return rings
+end
+
+--- The rings of `source` by block.
+export function of(source: Source, stores: Stores): {[integer]: Rings}
+    local g = source.graph
+    local out: {[integer]: Rings} = {}
+    -- What a module makes as it is set up lasts as long as the program.
+    if source.starts then
+        return out
+    end
+    for id, block in ipairs(g.blocks) do
+        out[id] = within(block, stores[id] or {})
+    end
+
+    return out
+end

@@ -774,3 +774,36 @@ export function branchesOnLiteralsKeepTheirMeaning(): string
 
     return "S0 allocation of branches on literals passed"
 end
+
+-- Saving, a block that only branches on what it is passed stays on the way to blocks
+-- that read what else it is passed.
+export function blocksThatOthersReadStay(): string
+    const FUEL = 100
+    local t = target(true)
+    local memory = oracle.Memory(bytes = {}, stackBase = 0)
+    local hooks = oracle.Hooks()
+    local text = [[
+function %passed(i64, i64) -> i64 tail {
+block0(v0: i64, v1: i64):
+    brif v0, block2(v0, v1), block1()
+block1:
+    v2 = iconst.i64 7
+    jump block2(v0, v2)
+block2(v3: i64, v4: i64):
+    brif v3, block3(), block4()
+block3:
+    return v4
+block4:
+    v5 = iadd v4, v4
+    return v5
+}
+]]
+    local f = parse(text)
+    assert(check.run(f, t, allocate.run(f, t)))
+    for x = 0, 2 do
+        local got = oracle.run(f, {x, 5}, memory, hooks, FUEL)
+        assert(got.status == oracle.OK and got.word == (x == 0 and 14 or 5))
+    end
+
+    return "S0 allocation past blocks that others read passed"
+end

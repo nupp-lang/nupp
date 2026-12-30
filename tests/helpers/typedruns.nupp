@@ -46,6 +46,9 @@ const UNWIND: any = {to = ir.UNWIND, passes = {}}
 -- The field after the class of a record that has one.
 const SIDE = 2
 
+-- The field of a node that has another, or itself.
+const NEXT = 2
+
 -- The scheduler's operations, as nupp.runtime.core.librarylayouts numbers them.
 const NEW, RUN, PARK = 1, 2, 3
 
@@ -66,7 +69,7 @@ local function op(
     if how & WAITS ~= 0 then
         with.point = owned.point(w)
     end
-    if with.signature ~= nil and with.signature.frees then
+    if name == "replace" or with.signature ~= nil and with.signature.frees then
         w.doing.frees = true
     end
     local _, results = owned.operate(w, p.s, name, argument, operands, taken, gives, with, {
@@ -234,13 +237,26 @@ local function functionNamed(p: Program, name: string): integer
 end
 
 --- The programs, whose types are added to `all`, and the methods they need: a type, the
---- member and the function, as a unit has them. Those that `unwinds` have the standard
---- unwind where the others name a block that ends their claims, and "unwinds." ahead of
---- their names in place of "runs.".
-export function programs(all: any, unwinds: boolean): ({any}, {any})
-    local prefix = unwinds and "unwinds." or "runs."
+--- member and the function, as a unit has them. `prefix` is ahead of their names and
+--- says how they are written: those with "unwinds." have the standard unwind where the
+--- others name a block that ends their claims. `tests/helpers/typedcross` adds the
+--- functions `rounds` and `greater`.
+export function programs(all: any, prefix: string): ({any}, {any})
+    local unwinds = prefix == "unwinds."
     local k: Kinds = {}
-    for _, kind in ipairs({"i64", "u64", "f64", "bool", "string", "error", "any", "pack", "function", "table"}) do
+    for _, kind in ipairs({
+        "i64",
+        "u64",
+        "f64",
+        "bool",
+        "string",
+        "error",
+        "any",
+        "pack",
+        "function",
+        "table",
+        "region"
+    }) do
         k[kind] = ir.typeOf(all, kind)
     end
     local square = ir.intern(all, {
@@ -265,6 +281,21 @@ export function programs(all: any, unwinds: boolean): ({any}, {any})
     ].fields = {
         {id = ir.CLASS, name = "", type = k.table, holds = "own"},
         {id = SIDE, name = "side", type = k.i64, holds = "plain"}
+    }
+    local cell = ir.typeOf(all, "cell", {k.any}, "own")
+    local node = ir.intern(all, {
+        kind = "record",
+        name = "tests.Link",
+        of = {},
+        lanes = 0,
+        holds = "plain",
+        fields = {}
+    })
+    all.rows[
+        node
+    ].fields = {
+        {id = 1, name = "side", type = k.i64, holds = "plain"},
+        {id = NEXT, name = "next", type = k.any, holds = "own"}
     }
     local out: {any} = {}
 
@@ -454,6 +485,66 @@ export function programs(all: any, unwinds: boolean): ({any}, {any})
         local does = signature({passed(k.i64, PLAIN)}, {passed(k.i64, PLAIN)}, false, false)
 
         return op(p, "call.value", 0, {adding(p, a), b}, {}, {value(p, k.i64, PLAIN)}, {signature = does})[1]
+    end)
+
+    -- Calls itself through what it captures until it is given 0, and adds up on the way
+    -- back what it captured beside that.
+    function_("steps", {passed(k.i64, PLAIN)}, {passed(k.i64, PLAIN)}, function(p: Program, given: {integer}): nil
+        local w = p.w
+        local ends = owned.reserve(w, function(): nil
+            local open = owned.open(w, {})
+            local q = Program(w = w, s = open, k = k, given = {}, unwinds = unwinds)
+            finish(q, int(q, 0))
+        end)
+        local goes = owned.reserve(w, function(): nil
+            local open, values = owned.open(w, {owned.defined(w, k.i64, PLAIN)})
+            local q = Program(w = w, s = open, k = k, given = values, unwinds = unwinds)
+            local variable = op(q, "capture", cell, {}, {}, {value(q, cell, REF, 0)}, {field = 1})[1]
+            local loan = value(q, k.any, REF, 0)
+            loan.loaned = true
+            local held = op(q, "load", k.any, {variable}, {}, {loan}, {path = {}})[1]
+            local itself = owned.claim(w, open, held)
+            local fewer = add(q, values[1], int(q, -1))
+            local back = dynamicCall(q, itself, pack(q, {any_(q, fewer)}))
+            local step = op(q, "capture", k.i64, {}, {}, {value(q, k.i64, PLAIN)}, {field = 2})[1]
+            finish(q, add(q, holds(q, at(q, back, int(q, 0)), k.i64), step))
+        end)
+        local none = library(p, "RAWEQUAL", {any_(p, given[1]), any_(p, int(p, 0))}, "bool")
+        owned.releaseAll(w, p.s, {})
+        ir.emit(w.g, "branch", 0, {none}, {}, nil, {{to = ends, passes = {}}, {to = goes, passes = {given[1]}}})
+    end)
+
+    -- `a` steps of `b`. The function and the variable it calls itself through hold each
+    -- other, so they have one owner, which goes when this ends.
+    program("ring", function(p: Program, a: integer, b: integer): integer
+        local owner = op(p, "region.open", 0, {}, {}, {value(p, k.region, OWN)})[1]
+        local none = op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
+        local variable = op(
+            p,
+            "cell",
+            k.any,
+            {none, owner},
+            {none},
+            {value(p, cell, REF, owner)},
+            {owner = "region"},
+            FAILS
+        )[1]
+        local shared = owned.claim(p.w, p.s, variable)
+        local captures = signature({passed(cell, OWN), passed(k.i64, PLAIN)}, {passed(k["function"], OWN)}, true, false)
+        local made = op(
+            p,
+            "closure",
+            0,
+            {shared, b, owner},
+            {shared},
+            {value(p, k["function"], REF, owner)},
+            {name = prefix .. "steps", signature = captures, owner = "region"},
+            FAILS
+        )[1]
+        local kept = any_(p, made)
+        op(p, "replace", k.any, {variable, kept}, {kept}, {}, {path = {}})
+
+        return holds(p, at(p, dynamicCall(p, any_(p, made), pack(p, {any_(p, a)})), int(p, 0)), k.i64)
     end)
 
     -- The same function without its signature, which gives its result in a pack.
@@ -842,6 +933,50 @@ export function programs(all: any, unwinds: boolean): ({any}, {any})
         return add(p, times(p, size(p, at(p, pieces, int(p, 0))), 100), size(p, at(p, pieces, int(p, 1))))
     end)
 
+    local function node_(p: Program, side: integer, next: integer): integer
+        local made = op(p, "new", node, {}, {}, {value(p, node, OWN)}, {owner = "unique"}, FAILS)[1]
+        op(p, "init", k.i64, {made, side}, {}, {}, {path = {1}})
+        op(p, "init", k.any, {made, next}, {next}, {}, {path = {NEXT}})
+        op(p, "seal", node, {made}, {}, {})
+
+        return made
+    end
+
+    -- Has `held` keep `next`, a node too, where that closes no cycle.
+    local function keep(p: Program, held: integer, next: integer): nil
+        local given = any_(p, owned.claim(p.w, p.s, next))
+        op(p, "owner.check", k.any, {held, given}, {}, {}, nil, FAILS)
+        op(p, "replace", k.any, {held, given}, {given}, {}, {path = {NEXT}})
+    end
+
+    -- A node that has itself has no claim for that, and what takes it out gets one.
+    program("itself", function(p: Program, a: integer, b: integer): integer
+        local made = node_(p, a, nothing(p))
+        keep(p, made, made)
+        keep(p, made, made)
+        local next = op(p, "take", k.any, {made}, {}, {value(p, k.any, OWN)}, {path = {NEXT}})[1]
+        local again = holds(p, next, node)
+        local side = op(p, "load", k.i64, {again}, {}, {value(p, k.i64, PLAIN)}, {path = {1}})[1]
+
+        return add(p, side, b)
+    end)
+
+    -- The first of two nodes can have the second, unless that has the first.
+    program("chained", function(p: Program, a: integer, b: integer): integer
+        local first, second = node_(p, a, nothing(p)), node_(p, b, nothing(p))
+        keep(p, first, second)
+        keep(p, first, second)
+
+        return add(p, a, b)
+    end)
+    program("ringed", function(p: Program, a: integer, b: integer): integer
+        local first, second = node_(p, a, nothing(p)), node_(p, b, nothing(p))
+        keep(p, first, second)
+        keep(p, second, first)
+
+        return add(p, a, b)
+    end)
+
     return out, {{type = square, member = "tests.Shape.area", calls = prefix .. "area"}}
 end
 
@@ -882,10 +1017,22 @@ export const CASES: {
     case("uncallable", 1, 2, nil),
     case("turns", 3, 5, 15),
     case("turns", 3, 5, 15, 2),
+    case("rounds", 4, 5, 90),
+    case("rounds", 4, 5, 90, 1),
+    case("rounds", 4, 5, 90, 2),
+    case("rounds", 0, -5, -8, 1),
+    case("greater", 5, 3, 55),
+    case("greater", 3, 5, 53, 1),
+    case("greater", -5, -3, -35),
+    case("greater", -5, -3, -35, 1),
+    case("greater", -5, -3, -35, 2),
     case("waits", 3, 5, 36),
     case("waits", 3, 5, 36, 1),
     case("waits", 3, 5, 36, 4),
-    case("method", -7, 2, 51)
+    case("method", -7, 2, 51),
+    case("itself", 5, 2, 7),
+    case("chained", 5, 2, 7),
+    case("ringed", 5, 2, nil)
 }
 
 --- Those that only native code runs, as the interpreter has no coroutines of the
@@ -893,6 +1040,8 @@ export const CASES: {
 export const NATIVE_CASES: {
     Case
 } = {
+    case("ring", 4, 25, 100),
+    case("ring", 0, 3, 0),
     case("generator", 3, -5, 60040),
     case("generator", 0, 1, 10),
     case("abandoned", 7, 0, 14),

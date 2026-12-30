@@ -25,6 +25,8 @@ const graphs = require("nupp.core.ir.graph")
 const memories = require("nupp.core.ir.memory")
 const modules = require("nupp.core.ir.module")
 const savedpoints = require("nupp.core.ir.points")
+const reaches = require("nupp.core.ir.reach")
+const {type Reach} = require("nupp.core.ir.reach")
 const rows = require("nupp.core.ir.rows")
 const seal = require("nupp.core.ir.seal")
 const view = require("nupp.core.ir.view")
@@ -114,6 +116,12 @@ const PLACES: {
 -- What can have an unfinished object.
 const FINISHING: {[string]: boolean} = {init = true, seal = true, discard = true}
 
+-- What makes an object that can be a region's.
+const MAKING: {[string]: boolean} = {new = true, ["new.list"] = true, closure = true, cell = true}
+
+-- The kinds of object a store puts a claim in.
+const OWNERS: {[string]: boolean} = {record = true, list = true, cell = true}
+
 --- How much work is left. Every operation, operand and claim that is looked at takes
 --- from it, each time it is, so a function made to be slow is refused in the end.
 export record Budget
@@ -122,6 +130,13 @@ end
 
 --- The work a program can take to verify.
 export const WORK: integer = 400000000
+
+-- What is known across the blocks: the claims each starts with besides its parameters,
+-- as the first edge to it left them, and which values reach it, once one is asked for.
+local record Flow
+    starts: {[integer]: {[integer]: boolean}}
+    reach: Reach?
+end
 
 -- What is known in the block being checked.
 local record Block
@@ -149,6 +164,9 @@ local record Block
 
     -- The operation that last wrote anything another could read.
     wrote: integer
+
+    -- What holds from one block to the next.
+    flow: Flow
 end
 
 local function refuse(b: Block, at: integer, why: string): never
@@ -187,10 +205,25 @@ local function ownerOf(b: Block, value: integer): integer
     return view.modeOf(b.g, value) == OWN and value or view.originOf(b.g, value)
 end
 
+-- Has the block have `value` of an earlier one, or refuses it where a way to the block
+-- doesn't define it.
+local function entered(b: Block, at: integer, value: integer): nil
+    if b.flow.reach == nil then
+        spend(b.g, b.budget, b.g.operations + b.g.values)
+        b.flow.reach = reaches.of(b.g)
+    end
+    if value < 0 or not reaches.reaches(b.flow.reach as Reach, value, b.number) then
+        refuse(b, at, ("reads value %s, which this block doesn't have"):format(tostring(value)))
+    elseif view.loaned(b.g, value) then
+        refuse(b, at, ("reads value %d, a loan of another block"):format(value))
+    end
+    b.here[value] = true
+end
+
 -- Refuses a read of `value` where it isn't there any more.
 local function readable(b: Block, at: integer, value: integer): nil
     if not b.here[value] then
-        refuse(b, at, ("reads value %s, which this block doesn't have"):format(tostring(value)))
+        entered(b, at, value)
     end
     local mode = view.modeOf(b.g, value)
     if mode == OWN and not b.owed[value] then
@@ -352,8 +385,50 @@ local function alike(b: Block, at: integer, value: integer, parameter: integer):
     end
 end
 
+-- Holds the claims that an edge to `target` leaves where they are to those the other
+-- edges to it leave. `became` has the ones it passes.
+local function remaining(b: Block, at: integer, target: integer, became: {[integer]: integer}): nil
+    local known = b.flow.starts[target]
+    local left: {[integer]: boolean} = known or {}
+    for value in pairs(b.owed) do
+        spend(b.g, b.budget, 1)
+        if became[value] == nil then
+            if b.unfinished[value] ~= nil then
+                refuse(
+                    b,
+                    at,
+                    ("leaves for block %d without passing value %d, which isn't sealed"):format(target, value)
+                )
+            elseif known ~= nil and not left[value] then
+                refuse(
+                    b,
+                    at,
+                    (
+                        "leaves for block %d with the claim value %d still has, as another edge doesn't"
+                    ):format(target, value)
+                )
+            end
+            left[value] = true
+        end
+    end
+    if known == nil then
+        -- A block that was checked was named by no edge before.
+        if target <= b.number and next(left) ~= nil then
+            refuse(b, at, ("leaves claims for block %d, which no block before it goes to"):format(target))
+        end
+        b.flow.starts[target] = left
+        return nil
+    end
+    for value in pairs(left) do
+        spend(b.g, b.budget, 1)
+        if not b.owed[value] or became[value] ~= nil then
+            refuse(b, at, ("leaves for block %d without the claim value %d has there"):format(target, value))
+        end
+    end
+end
+
 -- Holds edge `edge` of operation `at` to the parameters of its target. All the block
--- owns has to go with it.
+-- owns goes with it, or is still there after every edge to the target.
 local function leave(b: Block, at: integer, edge: integer, first: {integer}): nil
     local g = b.g
     local target = view.targetOf(g, edge)
@@ -415,12 +490,7 @@ local function leave(b: Block, at: integer, edge: integer, first: {integer}): ni
         end
     end
     spend(g, b.budget, #values)
-    for value in pairs(b.owed) do
-        spend(g, b.budget, 1)
-        if became[value] == nil then
-            refuse(b, at, ("leaves for block %d with the claim value %d still has"):format(target, value))
-        end
-    end
+    remaining(b, at, target, became)
 end
 
 -- Whether the operation `proof` of the block shows that the index operand of `at` is
@@ -614,7 +684,7 @@ local function giving(b: Block, at: integer, row: Row, argument: integer, place:
         matches(b, at, value, item, argument, place)
         local first = view.operandCount(g, at) > 0 and view.operand(g, at, 0) or -1
         -- An object in a region is the region's, so it is a borrow of that.
-        if row.name == "new" or row.name == "new.list" then
+        if MAKING[row.name] then
             local region = first
             if heldOf(b, at).owner == "region" then
                 region = view.operand(g, at, view.operandCount(g, at) - 1)
@@ -789,6 +859,9 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
             matches(b, at, view.operand(g, at, index - 1), item, argument, place)
         end
         giving(b, at, row, argument, place)
+    end
+    if row.name == "owner.check" and not OWNERS[kindOf(b, view.typeOf(g, view.operand(g, at, 0))).kind] then
+        refuse(b, at, "asks about a holder that isn't an object")
     end
     if row.name == "any.view" and graphs.boxed(b.types, argument) then
         refuse(b, at, "views a value whose box nothing would own")
@@ -1020,7 +1093,13 @@ local function dropping(g: Graph): nil
     g.dropped = after
 end
 
-local function newBlock(g: Graph, budget: Budget, number: integer, first: integer): Block
+local function newBlock(g: Graph, budget: Budget, number: integer, first: integer, flow: Flow): Block
+    local owed: {[integer]: boolean} = {}
+    for value in pairs(flow.starts[number] or {}) do
+        spend(g, budget, 1)
+        owed[value] = true
+    end
+
     return Block(
         g = g,
         types = g.module.types,
@@ -1030,11 +1109,12 @@ local function newBlock(g: Graph, budget: Budget, number: integer, first: intege
         held = NONE,
         heldAt = -1,
         here = {},
-        owed = {},
+        owed = owed,
         ended = {},
         loans = {},
         unfinished = {},
-        wrote = -1
+        wrote = -1,
+        flow = flow
     )
 end
 
@@ -1078,9 +1158,10 @@ end
 --- @raises string that names the function, the block, the operation and the rule
 export function verify(g: Graph, budget: Budget): nil
     local points: {[integer]: boolean} = {}
+    local flow = Flow(starts = {}, reach = nil)
     for number = 0, g.blocks - 1 do
         local first, last = view.operationsOf(g, number)
-        local b = newBlock(g, budget, number, first)
+        local b = newBlock(g, budget, number, first, flow)
         if number == 0 then
             entering(b)
         end
@@ -1089,6 +1170,7 @@ export function verify(g: Graph, budget: Budget): nil
             step(b, at, at == last, points)
         end
     end
+    g.starts = flow.starts
     dropping(g)
     addresses(g)
 end

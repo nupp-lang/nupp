@@ -279,6 +279,10 @@ local record Data
     entries: {integer | string}
     texts: {string}
     symbol: function(string): string
+
+    -- What it does with a store that may close a cycle of owners: 0 to have it fail, or
+    -- `start.COUNTING`.
+    cycles: integer
 end
 
 local function laidOut(whole: Lowered, m: Module, adapters: {[string]: string}): ({Table}, {[string]: integer})
@@ -438,7 +442,7 @@ local function dataText(d: Data, target: string): string
     end
     local description: {
         integer | string
-    } = {LAYOUTS, RUN, d.errors, d.packs, MEMBERS, LINES, GROUPS, start.COUNTING as integer, #d.entries // ENTRY_WORDS}
+    } = {LAYOUTS, RUN, d.errors, d.packs, MEMBERS, LINES, GROUPS, d.cycles, #d.entries // ENTRY_WORDS}
     for _, word in ipairs(d.entries) do
         description[#description + 1] = word
     end
@@ -480,6 +484,10 @@ export type Source = {
     roots: {{string}},
     code: {machine.Function},
     entries: {string},
+
+    --- Whether a store fails that may close a cycle of owners. Such stores are only
+    --- counted without this.
+    refuses: boolean,
 
     --- What each part of the program's functions asks for, in order, where `emitPart`
     --- wrote those.
@@ -669,7 +677,8 @@ export function emit(
         texts = {},
         symbol = function(name: string): string
             return programtext.symbolOf(name, target)
-        end
+        end,
+        cycles = source.refuses and 0 or start.COUNTING as integer
     )
     constantsOf(d, found as {Found})
     local entered: {integer | string} = {}

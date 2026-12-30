@@ -280,7 +280,7 @@ end
 
 --- Whether the object at `holder` and `value` have one owner: they are members of one
 --- region, or one object. Then neither has a claim on the other.
-local function together(holder: uint64, value: uint64): boolean
+export function together(holder: uint64, value: uint64): boolean
     @unsafe do
         return heap.isObject(value)
             and nativeobjects.counted(

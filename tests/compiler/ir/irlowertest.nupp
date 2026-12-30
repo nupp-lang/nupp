@@ -8,6 +8,8 @@ local test = require("assert")
 local typedir = require("tests.helpers.typedir")
 local check: any = loader("nupp.compiler.check")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local across: any = loader("nupp.compiler.ir.across")
+local ownedblocks: any = loader("nupp.compiler.ir.ownedblocks")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local recordfactory: any = loader("tests.helpers.recordfactory")
 local operations: any = loader("nupp.core.ir.operations")
@@ -15,30 +17,72 @@ local program: any = loader("nupp.compiler.vm.programgraph")
 local programs: any = loader("nupp.compiler.ir.program")
 local route: any = loader("nupp.compiler.pe.route")
 local verifier: any = loader("nupp.core.ir.verify")
+local weakfields: any = loader("nupp.compiler.check.weakfields")
+local ownerchecks: any = loader("nupp.compiler.ir.ownerchecks")
+local recordmakers: any = loader("nupp.compiler.ir.recordmakers")
 
 local interpret: any = loader("nupp.core.ir.interpret")
+local objects: any = loader("nupp.core.ir.objects")
+local tasks: any = loader("nupp.core.ir.task")
+local requires: any = loader("nupp.core.lowering.own.typed.requires")
 
 local M = {}
 
--- The program `text`, each of whose functions the verifier has taken.
-local function lowered(text: string): any
-    local tree = parser.parse(text, "sample.nupp")
+-- The other forms of a lowered program: one that leaves by the standard unwind, and one
+-- whose blocks read across as well.
+local others: {[any]: {any}} = {}
+
+-- The source `text`, checked as module `name`.
+local function moduleOf(name: string, text: string): any
+    local tree = parser.parse(text, name .. ".nupp")
     test.eq(#tree.errors, 0)
-    local diagnostics = check.check(tree, "sample.nupp", corechunk.unitEnvironment(), {
-        moduleName = "sample",
+    local diagnostics = check.check(tree, name .. ".nupp", corechunk.unitEnvironment(), {
+        moduleName = name,
         strict = true
     })
     for _, item in ipairs(diagnostics) do
         assert(item.severity ~= "error", item.message)
     end
-    local module: any = {name = "sample", path = "sample.nupp", parsed = tree, diagnostics = diagnostics}
-    local compiled = program.compile(recordfactory.describe({module}, "sample"), route.profile())
-    local unit = programs.of(compiled).unit
-    for _, g in ipairs(unit.functions) do
-        verifier.graph(g, unit.types)
-    end
 
-    return unit
+    return {name = name, path = name .. ".nupp", parsed = tree, diagnostics = diagnostics}
+end
+
+-- What sets up a record's class, for programs that run and ask nothing of the class.
+const FACTORY = [[
+local function create(owner: any, _spec: any): any
+    return owner
+end
+return {create = create}
+]]
+
+-- The program `text`, each of whose functions the verifier has taken. One that `runs`
+-- has records and can be run.
+local function lowered(text: string, runs: boolean?): any
+    local module = moduleOf("sample", text)
+    local described: any = nil
+    if runs then
+        described = program.describe({moduleOf("nupp.runtime.provider.corerecord", FACTORY), module}, "sample")
+    else
+        described = recordfactory.describe({module}, "sample")
+    end
+    local compiled = program.compile(described, route.profile())
+    local units: {any} = {}
+    for index, form in ipairs({{false, false}, {true, false}, {true, true}}) do
+        local unwound, crossed = ownedblocks.unwinding(form[1]), across.crossing(form[2])
+        local made: any = programs.of(compiled)
+        if runs then
+            requires.add(made.unit, made.modules)
+        end
+        units[index] = made.unit
+        ownedblocks.unwinding(unwound)
+        across.crossing(crossed)
+        for _, g in ipairs(units[index].functions) do
+            verifier.graph(g, units[index].types)
+        end
+    end
+    others[units[1]] = {units[2], units[3]}
+
+    return units[1]
 end
 
 -- The one function of `unit` that is called `name` in its source.
@@ -88,10 +132,41 @@ return sums(3, 0.5)
     test.eq(g.signature.frees, false)
 end
 
--- What the entry of `unit` gives, run as it is.
+-- A result as text, where two runs can have it.
+local function shown(value: any): string
+    if type(value) == "table" then
+        return value.value ~= nil and shown(value.value) or "an object"
+    end
+
+    return tostring(value)
+end
+
+-- What the programs here need of a runtime: a module that has records says their names.
+local host: any = {
+    MODULE_NAMES = function(_: any, _values: any): any
+        return {objects.NIL}
+    end,
+    HOST_SYSTEM_INTEGER = function(_: any, _values: any): any
+        return {objects.NIL}
+    end
+}
+
+-- What the entry of `unit` gives, run as it is. Its other forms give as much, and leave
+-- as much behind.
 local function given(unit: any): {any}
-    local t = interpret.start(typedir.program(unit, {}), unit.entry, {})
-    test.eq(interpret.run(t), "done")
+    local t = interpret.start(typedir.program(unit, host), unit.entry, {})
+    if interpret.run(t) ~= "done" then
+        error(t.status .. ": " .. shown(t.gives[1]), 0)
+    end
+    for _, other in ipairs(others[unit] or {}) do
+        local u = interpret.start(typedir.program(other, host), other.entry, {})
+        test.eq(interpret.run(u), "done")
+        test.eq(#u.gives, #t.gives)
+        for index, value in ipairs(t.gives) do
+            test.eq(shown(u.gives[index]), shown(value))
+        end
+        test.eq(u.program.heap.live, t.program.heap.live)
+    end
 
     return t.gives
 end
@@ -202,6 +277,51 @@ return below(0) as integer
     test.eq(count(named(unit, "below"), "dynamic.binary"), 0)
 end
 
+-- Local functions that call each other hold each other, so they are made in a region of
+-- their own and go with it, also after one was given away.
+function M.functionsThatCallEachOtherGo(): nil
+    local function text(times: integer): string
+        return (
+            [[
+local function parity(): (function(int64): string)
+    local odd: any = nil
+    local function even(n: int64): string
+        if n < 1 then
+            return "even"
+        end
+        return (odd as function(int64): string)(n - 1)
+    end
+    odd = function(n: int64): string
+        if n < 1 then
+            return "odd"
+        end
+        return even(n - 1)
+    end
+    return even
+end
+local found = ""
+for i = 1, %d do
+    found = parity()(i)
+end
+return found
+]]
+        ):format(times)
+    end
+
+    local living: {integer} = {}
+    for index, times in ipairs({1, 6}) do
+        local unit = lowered(text(times))
+        local g = named(unit, "parity")
+        test.eq(count(g, "region.open"), 1)
+        test.eq(count(g, "region.close") > 0, true)
+        local t = interpret.start(typedir.program(unit, {}), unit.entry, {})
+        test.eq(interpret.run(t), "done")
+        test.eq(t.gives[1].value, times == 1 and "odd" or "even")
+        living[index] = t.program.heap.live
+    end
+    test.eq(living[2], living[1])
+end
+
 -- What a call gives is passed on as it is, not as one value.
 function M.aComparisonWithTextIsATruth(): nil
     local g = named(
@@ -295,6 +415,142 @@ end
 return each(1, "two", names)
 ]]
     )
+end
+
+-- A weak field names its object and doesn't keep it, so two objects that name each
+-- other go, and the field is nil after.
+function M.aWeakFieldKeepsNothing(): nil
+    weakfields.allow(true)
+    local ok, why = pcall(function(): nil
+        local unit = lowered(
+            [[
+local record Leaf
+    name: string
+    weak above: Leaf?
+    below: Leaf?
+end
+local function linked(name: string): Leaf
+    local above = Leaf(name = name, above = nil, below = nil)
+    above.below = Leaf(name = "below", above = above, below = nil)
+    return above
+end
+local function nameOf(leaf: Leaf?): string
+    return leaf ~= nil and leaf.name or "none"
+end
+local kept = linked("kept")
+local below = kept.below as Leaf
+local gone = linked("gone").below as Leaf
+return nameOf(below.above), nameOf(gone.above), nameOf(kept)
+]],
+            true
+        )
+        test.eq(count(named(unit, "nameOf"), "weak.load"), 0)
+        local results = given(unit)
+        test.eq(shown(results[1]), "kept")
+        test.eq(shown(results[2]), "none")
+        local links: integer = 0
+        for _, g in ipairs(unit.functions) do
+            links += count(g, "weak.store")
+        end
+        test.eq(links > 0, true)
+    end)
+    weakfields.allow(false)
+    if not ok then
+        error(why, 0)
+    end
+end
+
+-- A store that would have two objects own each other asks first and fails. One that has
+-- nothing lead back to it goes, and one of a type that can't own the object isn't
+-- asked.
+function M.aStoreAsksWhoOwnsWhom(): nil
+    local before = ownerchecks.asking(true)
+    local ok, why = pcall(function(): nil
+        local unit = lowered(
+            [[
+local record Link
+    name: string
+    next: Link?
+end
+local function join(first: Link, second: Link): nil
+    first.next = second
+end
+local function rename(link: Link, name: string): nil
+    link.name = name
+end
+local first, second, third = Link("a", nil), Link("b", nil), Link("c", nil)
+join(first, second)
+join(second, third)
+rename(third, "d")
+join(first, second)
+local closed, said = pcall(join, third, first)
+return closed, said, first.next == second, third.next == nil
+]],
+            true
+        )
+        test.eq(count(named(unit, "join"), "owner.check"), 1)
+        test.eq(count(named(unit, "rename"), "owner.check"), 0)
+        local results = given(unit)
+        test.eq(shown(results[1]), "false")
+        test.eq(shown(results[2]):find("may already own the object") ~= nil, true)
+        test.eq(shown(results[3]), "true")
+        test.eq(shown(results[4]), "true")
+    end)
+    ownerchecks.asking(before)
+    if not ok then
+        error(why, 0)
+    end
+end
+
+-- The function for a record makes one of a class and a table, and fails where the table
+-- lacks what the record has to have. The module gives it by name.
+function M.aRecordIsMadeOfATable(): nil
+    local unit = lowered(
+        [[
+local record Leaf
+    name: string
+    size: int64
+    note: string?
+end
+local function sizeOf(leaf: Leaf): int64
+    return leaf.size + #leaf.name
+end
+local class = {name = "wrong"}
+local whole = {name = "abc", size = 4}
+return sizeOf(Leaf("a", 1, nil)), class, whole, {name = "abc"}
+]],
+        true
+    )
+    test.eq(recordmakers.addTo(unit), recordmakers.MODULE)
+    local maker = unit.functions[#unit.functions - 1].name
+    for _, g in ipairs(unit.functions) do
+        verifier.graph(g, unit.types)
+    end
+    local all = typedir.program(unit, host)
+
+    local function run(name: string, values: any): (string, any)
+        local t = interpret.start(all, name, values)
+
+        return interpret.run(t), t.gives
+    end
+
+    local _, made = run(unit.entry, {})
+
+    local function table_(index: integer): any
+        return tasks.valueOf(all, "table", made[index])
+    end
+
+    local status, gives = run(maker, {table_(2), table_(3)})
+    test.eq(status, "done")
+    local leaf: any = gives[1].value
+    -- Its class is ahead of its fields.
+    test.eq(leaf.fields[1], made[2])
+    test.eq(shown(leaf.fields[2]), "abc")
+    test.eq(shown(leaf.fields[3]), "4")
+    test.eq((run(maker, {table_(2), table_(4)})), "failed")
+    local found, makers = run(recordmakers.MODULE, {})
+    test.eq(found, "done")
+    test.eq(#makers[1].value.entries.keys, 1)
 end
 
 -- A record's fields are read and written in place, by functions that are passed one as

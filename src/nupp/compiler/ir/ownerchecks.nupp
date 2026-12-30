@@ -1,0 +1,53 @@
+--[[
+Whether a store that keeps what it stores first asks if the two objects would then own
+each other, which nothing would free (`owner.check`). The types answer most of it: a
+value of a type that nothing leads back from needs no question.
+]]
+
+const {type Types} = require("nupp.core.ir.graph")
+
+-- Whether stores ask.
+local asks: boolean = os.getenv("NUPP_IR_OWNER_CHECKS") == "1"
+
+--- Has what is lowered from now on ask or not. It answers whether it did before.
+export function asking(on: boolean): boolean
+    local before = asks
+    asks = on
+
+    return before
+end
+
+-- The kinds of type whose values may own an object of any type.
+const OPEN: {
+    [string]: boolean
+} = {any = true, table = true, ["function"] = true, pack = true, cell = true, error = true}
+
+-- Whether a value of type `number` may own an object of type `holder`. The types in
+-- `seen` have been asked about.
+local function leads(all: Types, number: integer, holder: integer, seen: {[integer]: boolean}): boolean
+    local row = all.rows[number]
+    if OPEN[row.kind] or number == holder then
+        return true
+    elseif seen[number] then
+        return false
+    end
+    seen[number] = true
+    for _, part in ipairs(row.of) do
+        if leads(all, part, holder, seen) then
+            return true
+        end
+    end
+    for _, field in ipairs(row.fields or {}) do
+        if field.holds == "own" and leads(all, field.type, holder, seen) then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- Whether a store of a value of type `stored` that an object of type `holder` keeps
+--- asks first.
+export function asked(all: Types, stored: integer, holder: integer): boolean
+    return asks and leads(all, stored, holder, {})
+end

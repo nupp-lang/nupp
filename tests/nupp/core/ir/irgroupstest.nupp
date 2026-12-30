@@ -34,6 +34,23 @@ local function groupsOf(all: Types, closures: {{integer}}?, regions: {{integer}}
     return groups
 end
 
+-- What an owner takes apart by itself is in no cycle, but only the compiler has those.
+function M.testWhatItsOwnerTakesApart(): nil
+    local all = graph.types()
+    local holder = record(all, "Holder")
+    local ours, others = record(all, "nupp.compiler.types.Kept"), record(all, "program.Kept")
+    for _, kept in ipairs({ours, others}) do
+        field(all, kept, optional(all, holder), "own")
+        field(all, kept, graph.typeOf(all, "bool"), "plain")
+        all.rows[kept].fields[2].name = "takenApart"
+        field(all, holder, optional(all, kept), "own")
+    end
+    local groups = groupsOf(all)
+    test.eq(groups[ours], ownershipgroups.NONE)
+    test.eq(groups[others], groups[holder])
+    test.eq(groups[others] > ownershipgroups.DYNAMIC, true)
+end
+
 function M.testTypesThatLeadToEachOther(): nil
     local all = graph.types()
     local text = graph.typeOf(all, "string")

@@ -1,0 +1,224 @@
+--[[
+Has a native program make its own records for code it loads as it runs.
+
+That code (nupp.core.ir.hosted) has a record of the program's as a table with its fields,
+which the program's own functions don't take: they read a record's fields in place. So
+the program gets a function for each of its records, which makes one of a table's class
+and fields, and a module that gives those functions by name.
+]]
+
+const ownedblocks = require("nupp.compiler.ir.ownedblocks")
+const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
+const {type Defined, type Edge, type Field, type Signature, type Type} = require("nupp.core.ir.graph")
+const graphs = require("nupp.core.ir.graph")
+const {type Unit} = require("nupp.core.ir.unit")
+
+const PLAIN, OWN, REF = graphs.PLAIN, graphs.OWN, graphs.REF
+
+--- The module that gives the functions, which no source is called.
+export const MODULE = "record makers"
+
+--- What the function for the record `type_` is found by: its name and those of its
+--- fields, since code that is loaded may have another record of that name.
+export function keyOf(type_: Type): string
+    local names: {string} = {}
+    for index, field in ipairs(type_.fields) do
+        names[index] = field.name
+    end
+
+    return type_.name .. "(" .. table.concat(names, ",", graphs.CLASS + 1) .. ")"
+end
+
+-- What a function here is written with.
+local type Writing = {
+    w: Writer,
+    s: Open,
+    ways: Ways,
+    any: integer
+}
+
+local function one(
+    to: Writing,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    taken: {integer},
+    gives: Defined,
+    immediates: any?,
+    ways: Ways?
+): integer
+    local _, results = ownedblocks.operate(to.w, to.s, name, argument, operands, taken, {gives}, immediates, ways)
+
+    return results[1]
+end
+
+local function given(to: Writing, number: integer, mode: integer, origin: integer?): Defined
+    return ownedblocks.defined(to.w, number, mode, origin)
+end
+
+-- The text `constant` as a dynamic value with a claim.
+local function text(to: Writing, constant: string): integer
+    local string_ = graphs.typeOf(to.w.types, "string")
+    local held = one(to, "const.string", 0, {}, {}, given(to, string_, REF, 0), {constant = constant})
+    local kept = ownedblocks.claim(to.w, to.s, held)
+
+    return one(to, "any.of", string_, {kept}, {kept}, given(to, to.any, OWN), {owner = "shared"})
+end
+
+-- Adds the function `name` of one block to the unit. `writes` answers what it returns.
+local function add(unit: Unit, name: string, signature: Signature, writes: function(Writing, {integer}): integer): nil
+    local g = graphs.new(name, signature)
+    local w = ownedblocks.writer(g, unit.types)
+    ownedblocks.reserve(w, function(): nil
+        local parameters: {Defined} = {}
+        for index, each in ipairs(signature.parameters) do
+            parameters[index] = ownedblocks.defined(w, each.type, each.mode, -index)
+        end
+        local s, values = ownedblocks.open(w, parameters)
+        local ways: Ways = {
+            fails = function(open: Open): Edge
+                return ownedblocks.failing(w, open)
+            end,
+            drops = function(open: Open): Edge
+                return ownedblocks.dropping(w, open)
+            end
+        }
+        local result = writes({w = w, s = s, ways = ways, any = graphs.typeOf(unit.types, "any")}, values)
+        ownedblocks.releaseAll(w, s, {[result] = true})
+        ownedblocks.operate(w, s, "return", 0, {result}, {result}, {})
+    end)
+    ownedblocks.write(w)
+    unit.functions[#unit.functions + 1] = g
+end
+
+-- The dynamic value `value`, which ends, as one of type `number`.
+local function converted(to: Writing, value: integer, number: integer): integer
+    local kind = to.w.types.rows[number].kind
+    if number == to.any then
+        return value
+    elseif kind == "i64" or kind == "f64" then
+        return one(to, "any.number", number, {value}, {}, given(to, number, PLAIN), nil, {fails = to.ways.fails})
+    elseif graphs.plain(to.w.types, number) then
+        return one(to, "any.ref", number, {value}, {}, given(to, number, PLAIN), nil, {fails = to.ways.fails})
+    end
+
+    return one(to, "any.to", number, {value}, {value}, given(to, number, OWN), nil, {fails = to.ways.fails})
+end
+
+-- Adds the function `name` that makes a record of type `number` of a class and a table.
+local function addMaker(unit: Unit, name: string, number: integer): nil
+    local any = graphs.typeOf(unit.types, "any")
+    local borrowed = {type = any, mode = REF, from = 0}
+    local owned = {type = any, mode = OWN, from = 0}
+    local reads: Signature = {
+        parameters = {borrowed, borrowed},
+        results = {owned},
+        fails = true,
+        suspends = true,
+        frees = true
+    }
+    local fields = unit.types.rows[number].fields
+    add(unit, name, reads, function(to: Writing, values: {integer}): integer
+        local w, s = to.w, to.s
+        local parts: {integer} = {converted(to, ownedblocks.claim(w, s, values[1]), fields[1].type)}
+        for index = 2, #fields do
+            local found = one(
+                to,
+                "table.get",
+                0,
+                {values[2], text(to, fields[index].name)},
+                {},
+                given(to, any, OWN),
+                {signature = reads, point = ownedblocks.point(w)},
+                to.ways
+            )
+            parts[index] = converted(to, found, fields[index].type)
+        end
+        local made = one(to, "new", number, {}, {}, given(to, number, OWN), {owner = "shared"}, {fails = to.ways.fails})
+        for index, field in ipairs(fields) do
+            local first = parts[index]
+            if field.holds == "weak" then
+                first = one(to, "const.nil", field.type, {}, {}, given(to, field.type, OWN))
+            end
+            local taken: {integer} = field.holds == "plain" and {} or {first}
+            ownedblocks.operate(w, s, "init", field.type, {made, first}, taken, {}, {path = {field.id}})
+        end
+        ownedblocks.operate(w, s, "seal", number, {made}, {}, {})
+        for index, field in ipairs(fields) do
+            if field.holds == "weak" then
+                local named = unit.types.rows[field.type].of[1]
+                ownedblocks.operate(w, s, "weak.store", named, {made, parts[index]}, {}, {}, {path = {field.id}})
+            end
+        end
+
+        return one(to, "any.of", number, {made}, {made}, given(to, any, OWN), {owner = "shared"})
+    end)
+end
+
+--- Adds the functions of the records of `unit`, and answers the name of the function
+--- that sets up `MODULE`, which gives a table of them by key.
+export function addTo(unit: Unit): string
+    local all = unit.types
+    local keys: {string}, names: {string} = {}, {}
+    for number, row in ipairs(all.rows) do
+        if row.kind == "record" and row.fields[1] ~= nil and (row.fields[1] as Field).id == graphs.CLASS then
+            -- A record's name has bytes of 0 between its parts.
+            local name = "make " .. (row.name:gsub("%z", "."))
+            addMaker(unit, name, number)
+            keys[#keys + 1], names[#names + 1] = keyOf(row), name
+        end
+    end
+    local any = graphs.typeOf(all, "any")
+    local owned = {type = any, mode = OWN, from = 0}
+    local sets: Signature = {
+        parameters = {{type = any, mode = REF, from = 0}, owned, owned},
+        results = {},
+        fails = true,
+        suspends = true,
+        frees = true
+    }
+    add(
+        unit,
+        MODULE,
+        {
+            parameters = {},
+            results = {owned},
+            fails = true,
+            suspends = true,
+            frees = true
+        },
+        function(to: Writing, _: {integer}): integer
+            local i64, table_ = graphs.typeOf(all, "i64"), graphs.typeOf(all, "table")
+            local closure = graphs.typeOf(all, "function")
+            local sizes: {integer} = {}
+            for index, size in ipairs({0, #keys}) do
+                sizes[index] = one(to, "const", i64, {}, {}, given(to, i64, PLAIN), {constant = size})
+            end
+            local made = one(to, "table.new", 0, sizes, {}, given(to, table_, OWN), {owner = "shared"}, {
+                fails = to.ways.fails
+            })
+            local whole = one(to, "any.of", table_, {made}, {made}, given(to, any, OWN), {owner = "shared"})
+            for index, key in ipairs(keys) do
+                local named = text(to, key)
+                local maker = one(to, "const.function", 0, {}, {}, given(to, closure, REF, 0), {name = names[index]})
+                local kept = ownedblocks.claim(to.w, to.s, maker)
+                local value = one(to, "any.of", closure, {kept}, {kept}, given(to, any, OWN), {owner = "shared"})
+                ownedblocks.operate(
+                    to.w,
+                    to.s,
+                    "table.set",
+                    0,
+                    {whole, named, value},
+                    {named, value},
+                    {},
+                    {signature = sets, point = ownedblocks.point(to.w)},
+                    to.ways
+                )
+            end
+
+            return whole
+        end
+    )
+
+    return MODULE
+end

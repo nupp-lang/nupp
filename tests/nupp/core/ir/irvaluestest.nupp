@@ -156,6 +156,106 @@ function M.aFunctionValueHasItsCaptures(): nil
     end)
 end
 
+-- A function that calls itself through a variable it shares has one owner with that, so
+-- the last claim on it from outside ends both. `kind` is what the variable has.
+local function callsItself(kind: string): nil
+    local k = world()
+    local text, callable = number(k, "string"), graph.typeOf(k.all, "function")
+    local region = graph.typeOf(k.all, "region")
+    local held = kind == "any" and graph.typeOf(k.all, "any") or graph.typeOf(k.all, "optional", {callable})
+    local cell = graph.typeOf(k.all, "cell", {held}, "own")
+    captured["tests.inner"] = {cell, text}
+    local g, p = begin("outer", {takes(text, graph.OWN)}, {takes(callable, graph.OWN)}, true)
+    local owner = emit(g, "region.open", 0, {}, {own(region)})
+    local none = emit(g, "const.nil", held, {}, {own(held)})
+    local variable = emit(g, "cell", held, {none, owner}, {ref(cell, owner)}, {owner = "region"}, {
+        {to = 3, passes = {owner, p[1]}}
+    })
+    local shared = emit(g, "claim", cell, {variable}, {own(cell)})
+    local made = emit(
+        g,
+        "closure",
+        0,
+        {shared, p[1], owner},
+        {ref(callable, owner)},
+        {
+            name = "tests.inner",
+            owner = "region",
+            signature = {
+                parameters = {takes(cell, graph.OWN), takes(text, graph.OWN)},
+                results = {},
+                fails = false,
+                suspends = false,
+                frees = false
+            }
+        },
+        {{to = 2, passes = {owner}}}
+    )
+    local again = emit(g, "claim", callable, {made}, {own(callable)})
+    local value = emit(g, kind == "any" and "any.of" or "some", callable, {again}, {own(held)}, {
+        owner = kind == "any" and "shared" or nil
+    })
+    emit(g, "replace", held, {variable, value}, {}, {path = {}})
+    local kept = emit(g, "claim", callable, {made}, {own(callable)})
+    emit(g, "region.close", 0, {owner}, {})
+    emit(g, "return", 0, {kept}, {})
+    raising(k, g, {region})
+    raising(k, g, {region, text})
+
+    each(k, g, function(h: Heap, call: function({integer}): Answer): nil
+        fill(h, {})
+        local value_ = call({object(h, text)}).values[1]
+        test.eq(living(h), 4)
+        local owner_ = h.regions[value_] as integer
+        test.eq(claims(h, owner_), 1)
+        test.eq(h.regions[get(h, value_ + shapes.CAPTURES, 8)], owner_)
+        letGo(h, value_)
+        test.eq(living(h), 0)
+    end)
+end
+
+function M.aFunctionThatCallsItselfIsLetGoOf(): nil
+    callsItself("any")
+    callsItself("optional")
+end
+
+-- What leaves such a variable gets a claim of its own.
+function M.aSharedVariableIsTakenFrom(): nil
+    local k = world()
+    local callable = graph.typeOf(k.all, "function")
+    local maybe = graph.typeOf(k.all, "optional", {callable})
+    local cell = graph.typeOf(k.all, "cell", {maybe}, "own")
+    for _, name in ipairs({"take", "exchange"}) do
+        local parameters = {takes(cell, graph.REF)}
+        if name == "exchange" then
+            parameters[2] = takes(maybe, graph.OWN)
+        end
+        local g, p = begin("tests." .. name, parameters, {takes(maybe, graph.OWN)}, false)
+        emit(g, "return", 0, {emit(g, name, maybe, p, {own(maybe)}, {path = {}})}, {})
+        each(k, g, function(h: Heap, call: function({integer}): Answer): nil
+            -- A region with a variable that has its function, and one more claim on
+            -- each function that is given to it.
+            local owner, value, other = object(h, cell), object(h, cell), object(h, cell)
+            local variable = object(h, cell)
+            for _, member in ipairs({value, other, variable}) do
+                h.regions[member] = owner
+                set(h, member + shapes.CLAIMS, 4, objects.ELSEWHERE)
+            end
+            set(h, variable + shapes.HEADER, 8, value)
+            if name == "take" then
+                test.eq(call({variable}).values[1], value)
+                test.eq(get(h, variable + shapes.HEADER, 8), 0)
+                test.eq(claims(h, owner), 2)
+            else
+                set(h, owner + shapes.CLAIMS, 4, 2)
+                test.eq(call({variable, other}).values[1], value)
+                test.eq(get(h, variable + shapes.HEADER, 8), other)
+                test.eq(claims(h, owner), 2)
+            end
+        end)
+    end
+end
+
 -- A call of a function value, and one of a method, which are told apart by what they
 -- pass.
 function M.aCallFindsItsCode(): nil

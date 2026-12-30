@@ -21,8 +21,10 @@ const layouts = require("nupp.core.ir.layout")
 const memories = require("nupp.core.ir.memory")
 const modules = require("nupp.core.ir.module")
 const operations = require("nupp.core.ir.operations")
+const owed = require("nupp.core.ir.owed")
 const scalars = require("nupp.core.ir.scalars")
 const view = require("nupp.core.ir.view")
+const recordmakers = require("nupp.compiler.ir.recordmakers")
 const {type Module} = require("nupp.core.ir.module")
 const {type Source} = require("nupp.core.ir.unit")
 
@@ -46,6 +48,10 @@ local record Program
     frames: {[any]: {Frame}}
 
     library: {[string]: any}
+
+    -- What makes the running program's own record of each record type, by the type's
+    -- number, or false where that program has none like it.
+    makers: {[integer]: any}
 end
 
 -- A call of a function: the values it has, which the closure captured, and the
@@ -241,6 +247,9 @@ const LIBRARY: {[string]: any} = {
     STRING_LOWER = string.lower,
     STRING_LEN = string.len,
     STRING_REVERSE = string.reverse,
+    STRING_JOIN = function(first: any, second: any): string
+        return first .. second
+    end,
     STRING_FIND = string.find,
     STRING_FIND_ALL = string.find,
     STRING_MATCH = string.match,
@@ -497,6 +506,29 @@ local function passedTo(p: Program, f: Frame, called: string): Values
     return out
 end
 
+-- The operands of a call of the library's `called` as native code makes it: a pack that
+-- it takes is a table with its count at 0.
+local function givenTo(p: Program, f: Frame, called: string): Values
+    local place = PACK_AT[called]
+    if place == nil or place as integer >= view.operandCount(f.g, f.at) then
+        return spread(p, f, 0)
+    end
+    local out = {n = view.operandCount(f.g, f.at)} as Values
+    for index = 0, out.n - 1 do
+        out[index + 1] = operand(f, index)
+    end
+    local pack: any = out[place as integer + 1]
+    if pack[0] == nil then
+        local counted: {[integer]: any} = {[0] = pack.n}
+        for each = 1, pack.n do
+            counted[each] = pack[each]
+        end
+        out[place as integer + 1] = counted
+    end
+
+    return out
+end
+
 -- Gives the operation's results `got`, where one that is a pack has all from there on.
 local function settle(p: Program, f: Frame, got: Values): nil
     local first = view.resultOf(f.g, f.at)
@@ -557,6 +589,40 @@ local function put(p: Program, f: Frame, value: any): nil
     end
 end
 
+-- What makes a record of type `number` that the running program's own functions take,
+-- or false where a table is what they take.
+local function makerOf(p: Program, number: integer): any
+    local maker = p.makers[number]
+    if maker == nil then
+        local row = p.m.types.rows[number]
+        local loader: function(string): any = require
+        local found, makers = pcall(loader, recordmakers.MODULE)
+        maker = found and row.kind == "record" and makers[recordmakers.keyOf(row)] or false
+        p.makers[number] = maker
+    end
+
+    return maker
+end
+
+-- Finishes the object `f`'s operation names. Nothing else has it yet, so a record of
+-- the running program's takes its place. One that isn't as its fields are declared
+-- stays the table it is.
+local function finish(p: Program, f: Frame): nil
+    local object = operand(f, 0)
+    local maker = makerOf(p, view.typeOf(f.g, view.operand(f.g, f.at, 0)))
+    if not maker then
+        return
+    end
+    local class: any = getmetatable(object)
+    setmetatable(object, nil)
+    local fine, made = pcall(maker, class, object)
+    if fine then
+        f.held[view.operand(f.g, f.at, 0)] = made
+    else
+        setmetatable(object, class)
+    end
+end
+
 -- Goes along edge number `index` of the operation `f` is at, which passes `raised`
 -- ahead of its own values.
 local function follow(f: Frame, index: integer, raised: Raised?): nil
@@ -577,9 +643,13 @@ local function follow(f: Frame, index: integer, raised: Raised?): nil
 end
 
 local function fail(f: Frame, value: any): nil
-    local _, count = view.edgesOf(f.g, f.at)
+    local edge, count = view.edgesOf(f.g, f.at)
     if count == 0 then
         error(value, 0)
+    elseif view.unwinds(f.g, edge) then
+        -- An error of the block's own was on its way first.
+        local first = owed.at(f.g, f.at).failed.error
+        error(first >= 0 and (f.held[first] as Raised).value or value, 0)
     end
     follow(f, 0, Raised(value = value))
 end
@@ -699,7 +769,8 @@ local function step(p: Program, f: Frame): Values?
         end
         case "closure" -> do
             local captured: {[integer]: any} = {}
-            for index = 0, view.operandCount(g, f.at) - 1 do
+            local within: integer = immediates.owner == "region" and 1 or 0
+            for index = 0, view.operandCount(g, f.at) - 1 - within do
                 captured[index + 1] = operand(f, index)
             end
             give(f, functionOf(p, immediates.name as string, captured as {any}))
@@ -753,6 +824,8 @@ local function step(p: Program, f: Frame): Values?
             give(f, rawequal(operand(f, 0), operand(f, 1)))
             yield nil
         end
+        -- The program's own store of the value asks.
+        case "owner.check" -> nil
         case "length" -> do
             give(f, #operand(f, 0))
             yield nil
@@ -765,16 +838,22 @@ local function step(p: Program, f: Frame): Values?
             give(f, table.concat(parts))
             yield nil
         end
-        case "release", "release.all", "forget", "seal", "discard", "error.lost", "poll" -> nil
+        case "release", "release.all", "region.close", "forget", "discard", "error.lost", "poll" -> nil
+        case "region.open" -> do
+            -- The running program frees what nothing has.
+            give(f, true)
+            yield nil
+        end
         case "cell" -> do
             give(f, Cell(value = operand(f, 0)))
             yield nil
         end
-        case "load", "take" -> do
+        case "seal" -> finish(p, f)
+        case "load", "take", "weak.load" -> do
             give(f, taken(p, f))
             yield nil
         end
-        case "store", "replace", "init" -> do
+        case "store", "replace", "init", "weak.store" -> do
             put(p, f, operand(f, 1))
             yield nil
         end
@@ -915,8 +994,11 @@ local function step(p: Program, f: Frame): Values?
         end
         case "call.library" -> do
             local called = (immediates.name as string):match("^[%w_]+") as string
-            local does = p.library[called] or LIBRARY[called] or coresystem.native and nativeCall(called) or nil
-            if does == nil then
+            local does = p.library[called] or LIBRARY[called]
+            if does == nil and coresystem.native then
+                invoke(p, f, apply, nativeCall(called), givenTo(p, f, called))
+                return nil
+            elseif does == nil then
                 refuse(f, "calls the library's " .. called .. ", which code that is loaded as it runs has not")
             end
             invoke(p, f, apply, does, passedTo(p, f, called))
@@ -1011,7 +1093,8 @@ export function load(bytes: string, name: string, library: {[string]: any}?): an
             functions = functions,
             variables = {},
             frames = metatables.weak("k"),
-            library = library or {}
+            library = library or {},
+            makers = {}
         )
 
         return functionOf(p, m.entry, {})()
