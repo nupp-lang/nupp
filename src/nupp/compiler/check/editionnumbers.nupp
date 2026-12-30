@@ -18,7 +18,6 @@ nothing here, and the check of that module reports a type that does not fit it.
 ]]
 
 local T = require("nupp.compiler.types")
-local lexer = require("nupp.compiler.syntax.lexer")
 local relations = require("nupp.compiler.types.relations")
 local S = require("nupp.compiler.check.syntaxreads")
 local syntaxview = require("nupp.compiler.syntax.syntaxview")
@@ -477,7 +476,7 @@ export function names(view: View, root: any, retired: {any}): {[any]: string}
             local name = S.field(view, node, "name")
             -- A method or a dotted name is reached through its table instead.
             if name and #syntaxview.items(view, name) == 1 then
-                bodies[lexer.placeOf(S.field(view, name, "base"))] = S.field(view, node, "body")
+                bodies[S.field(view, name, "base")] = S.field(view, node, "body")
             end
         elseif kind == "typeAlias" then
             local name = S.field(view, node, "name")

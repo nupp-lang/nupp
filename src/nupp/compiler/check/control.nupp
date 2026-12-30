@@ -798,7 +798,6 @@ export function install(c: state.Checker): state.StatHandlers
     end
 
     local handlers = {}
-    c.dispatch[#c.dispatch + 1] = handlers
 
     handlers.breakStmt = function(stat: cst.Node)
         recordLoopExit("break", stat)

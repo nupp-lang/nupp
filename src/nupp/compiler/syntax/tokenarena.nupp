@@ -73,38 +73,8 @@ export function new(source: string, trivia: any): any
     return {append = append, starts = starts}
 end
 
---- Where `token` stands and what it says, without what the checker writes on it: the
---- same one each time. What a declaration holds, since the token holds the declaration.
-export function place(token: any): any
-    local made = token.ownPlace
-    if made ~= nil then
-        return made
-    elseif rawget(token, ROW) ~= nil then
-        made = metatable.set(
-            {[ROW] = token[ROW], kind = token.kind, text = rawget(token, "text")},
-            metatable.get(token)
-        )
-    else
-        made = {
-            kind = token.kind,
-            text = token.text,
-            offset = token.offset,
-            line = token.line,
-            col = token.col,
-            missing = token.missing,
-            trivia = token.trivia or {},
-            triviaFirst = token.triviaFirst,
-            triviaCount = token.triviaCount
-        }
-    end
-    token.ownPlace = made
-
-    return made
-end
-
 -- Copies the visible token fields into a plain, independently writable token.
--- Synthetic tokens and callers that transport fields use this boundary. The copy is
--- another token, so no declaration names it.
+-- Synthetic tokens and callers that transport fields use this boundary.
 export function copy(token: any): any
     local result: any = {}
     if token == nil then
@@ -120,7 +90,7 @@ export function copy(token: any): any
         result.triviaCount = token.triviaCount
     end
     for key, value in pairs(token) do
-        if key ~= ROW and key ~= "ownPlace" then
+        if key ~= ROW then
             result[key] = value
         end
     end

@@ -31,9 +31,6 @@ local function collect(root: any, into: {[any]: boolean}): nil
     end
     into[root] = true
     if cst.isToken(root) then
-        if root.ownPlace ~= nil then
-            into[root.ownPlace] = true
-        end
         return
     end
     for _, child in ipairs(root) do
@@ -42,7 +39,7 @@ local function collect(root: any, into: {[any]: boolean}): nil
 end
 
 -- Whether `value` is a declaration: what a token's `definition` names,
--- which names the place of the token that declares it.
+-- which names the token that declares it.
 local function declaration(value: any): boolean
     return not cst.isToken(value) and type(value.token) == "table" and cst.isToken(value.token)
 end
@@ -101,9 +98,6 @@ local function copier(entry: any, moduleNodes: {[any]: boolean}): function(any):
         local fields = cst.isToken(value) and lexer.copyToken(value) or value
         for key, item in pairs(fields) do
             made[copy(key)] = copy(item)
-        end
-        if fields ~= value and value.ownPlace ~= nil then
-            made.ownPlace = copy(value.ownPlace)
         end
         if cst.isToken(value) and value.definition and value.definition.implicitSelf then
             -- The core's own `self` of the original (programgraph's

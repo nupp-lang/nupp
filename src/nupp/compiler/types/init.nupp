@@ -817,12 +817,6 @@ export record Nominal
     name: string
     declKind: string
 
-    --- Says that a revision takes a declaration apart as it lets go of it, so that the
-    --- cycles it is in keep nothing (nupp.compiler.types.revisions). A native program
-    --- asks no store into or of one whether it closes a cycle
-    --- (nupp.core.ownershipgroups).
-    takenApart: boolean = true
-
     --- Where the declaration sits, spelled the same in every process that reads the
     --- same sources. It is not an identity -- `id` is, and is unique per process --
     --- but the key a worker finds its own copy of a transported declaration by.

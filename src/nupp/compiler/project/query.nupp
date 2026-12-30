@@ -115,10 +115,6 @@ export record Def
     --- For a computation too large to repeat, whose caller settles it afterwards.
     keepsOpen: boolean?
 
-    --- Given each answer that nothing will read again, to take apart what it holds. An
-    --- answer whose functions lead back to it would otherwise never be let go of.
-    ended: (function(value: any): nil)?
-
     --- Set for a query whose answers name no type, and so need nothing kept.
     plain: boolean?
 end
@@ -222,9 +218,8 @@ end
 ---
 --- @param name what to call it
 --- @param fn computes the value for a key
---- @param ended takes an answer apart that nothing will read again
-function Q:defineKept(name: string, fn: function(q: any, key: any): any, ended: (function(value: any): nil)?): nil
-    self.defs[name] = Def(fn = fn, keepsOpen = true, ended = ended)
+function Q:defineKept(name: string, fn: function(q: any, key: any): any): nil
+    self.defs[name] = Def(fn = fn, keepsOpen = true)
 end
 
 --- Sets an input, which bumps the revision and so invalidates whatever depended on it.
@@ -273,28 +268,6 @@ local function countReads(self: Q, entry: Memo, by: integer): nil
         else
             byKey[dep.key] = nil
             markUnread(self, dep.name, dep.key)
-        end
-    end
-end
-
--- Has the values of an entry taken apart, once nothing reads it, but for what the
--- entry `made` in its place still keeps.
-local function finished(self: Q, name: string, entry: Memo?, made: Memo?): nil
-    local def = self.defs[name]
-    local ended = def and def.ended or nil
-    if entry == nil or ended == nil then
-        return
-    end
-    local kept = made and made.before or nil
-    local olds: {Memo} = {entry}
-    if entry.before ~= nil then
-        olds[2] = entry.before
-    end
-    for _, old in ipairs(olds) do
-        local value = old.value
-        if old ~= kept and value ~= nil and not (made and made.value == value) then
-            old.value, old.released = nil, true
-            ended(value)
         end
     end
 end
@@ -514,7 +487,6 @@ function Q:release(name: string, key: any): nil
         return
     end
     assert(assert(self.defs[name]).eq == nil, "a compared answer is kept: " .. name)
-    finished(self, name, entry, nil)
     entry.value, entry.released = nil, true
 end
 
@@ -574,6 +546,19 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
         end
 
         takes(self, entry)
+
+        return heldValue(self, name, key, entry)
+    end
+
+    if entry and not entry.stale and entry.standsIn == self.request and #self.stack > 0 then
+        -- Validated already for this request, over an edge that is still open. Asked
+        -- for along every other path round the cycle, it would never be done.
+        markOpen(self)
+        self.hits[name] = (self.hits[name] or 0) + 1
+        record(self, name, key)
+        if not wanted then
+            return nil
+        end
 
         return heldValue(self, name, key, entry)
     end
@@ -711,7 +696,6 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
         claim = claim
     )
     m[key] = made
-    finished(self, name, entry, made)
     if book then
         countReads(self, made, 1)
         retire(self, entry, made)
@@ -926,7 +910,6 @@ function Q:evict(name: string, key: any): nil
         local active = self.active[name]
         assert(not (active and active[key]), "a running query is not dropped")
         m[key] = nil
-        finished(self, name, entry, nil)
         retire(self, entry, nil)
     end
 end
@@ -972,9 +955,8 @@ end
 --- holds stays until it gives it back and the session ends one more request.
 function Q:close(): nil
     assert(#self.stack == 0, "a session closes outside any computation")
-    for name, byKey in pairs(self.memo) do
+    for _, byKey in pairs(self.memo) do
         for _, entry in pairs(byKey) do
-            finished(self, name, entry, nil)
             retire(self, entry, nil)
         end
     end

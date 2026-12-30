@@ -141,7 +141,7 @@ local function capturing(node: any, moduleBindings: {[any]: boolean}): string?
 
     local function bind(inner: any): nil
         if cst.isToken(inner) then
-            if cst.declaredBy(inner.definition, inner) then
+            if inner.definition and inner.definition.token == inner then
                 own[inner.definition] = true
             end
             return
@@ -198,7 +198,7 @@ export function of(root: any, within: {any}?): Found
     local function bindModule(node: any): nil
         for _, child in ipairs(node) do
             if cst.isToken(child) then
-                if cst.declaredBy(child.definition, child) then
+                if child.definition and child.definition.token == child then
                     moduleBindings[child.definition] = true
                 end
             elseif FUNCTIONS[child.kind] then

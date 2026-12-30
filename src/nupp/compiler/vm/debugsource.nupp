@@ -36,7 +36,7 @@ export function scopes(node: any): {[any]: Extent}
         end
         if cst.isToken(at) then
             local definition = at.definition
-            if definition ~= nil and cst.declaredBy(definition, at) and out[definition] == nil then
+            if definition ~= nil and rawequal(definition.token, at) and out[definition] == nil then
                 out[definition] = {from = {line = at.line, column = at.col}, till = till}
             end
             return

@@ -1,7 +1,6 @@
 -- A private syntax graph for closed borrowed-view helpers. Only audited operations
 -- enter it. Definitions use artifact-local slots; no compiler object crosses a cache.
 local cst = require("nupp.compiler.syntax.cst")
-local lexer = require("nupp.compiler.syntax.lexer")
 local T = require("nupp.compiler.types")
 local indexed = require("nupp.compiler.types.indexedviews")
 
@@ -549,7 +548,7 @@ export function instantiate(
             end
         elseif node.definition then
             node.inferredType = node.definition.type
-            node.definition.token = node.definition.token or lexer.placeOf(node)
+            node.definition.token = node.definition.token or node
         end
     end
     local body = nodes[artifact.root]
