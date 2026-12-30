@@ -114,6 +114,29 @@ return sum(10)
     test.eq(results[1], 55)
 end
 
+-- A dynamic value read as an integer may hold a whole float, and one read as a float an
+-- integer.
+function M.aDynamicNumberIsConverted(): nil
+    local unit = lowered(
+        [[
+local function next(value: any): int64
+    local whole: int64 = value as int64
+    return (whole << 1) + 1
+end
+local function half(value: any): number
+    return (value as number) / 2
+end
+local whole: any = 4.0
+local odd: any = 3
+return next(whole), half(odd)
+]]
+    )
+    local results = given(unit)
+    test.eq(results[1], 9)
+    test.eq(results[2].value, 1.5)
+    test.eq(count(named(unit, "next"), "any.number"), 1)
+end
+
 -- What a call gives is passed on as it is, not as one value.
 function M.aComparisonWithTextIsATruth(): nil
     local g = named(
@@ -318,6 +341,29 @@ return counted(1, 2)
 ]]
     )
     test.eq(count(named(unit, "counted"), "pack.join") > 0, true)
+end
+
+-- A table that nothing else has seen takes its fields as they are, one another function
+-- has does not.
+function M.aConstructorStoresIntoItsTable(): nil
+    local unit = lowered(
+        [[
+local function note(of: any): any
+    return of
+end
+local function made(name: string, more: any): any
+    local out: any = {first = 1, second = name, third = {4, 5, 6}, [true] = note(more), [more] = 2}
+    out.fourth = 7
+    note(out)
+    out.fifth = 8
+    return out
+end
+return made("a", "b")
+]]
+    )
+    local made = named(unit, "made")
+    test.eq(count(made, "table.put"), 8)
+    test.eq(count(made, "table.set"), 2)
 end
 
 -- `...` in a table is a table of its own, whose places can be written.

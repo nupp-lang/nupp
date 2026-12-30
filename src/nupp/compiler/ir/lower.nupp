@@ -34,6 +34,7 @@ const graphs = require("nupp.core.ir.graph")
 const {type Source as Line} = require("nupp.core.ir.unit")
 const library = require("nupp.compiler.ir.library")
 const standing = require("nupp.compiler.ir.standing")
+const unseen = require("nupp.compiler.ir.unseen")
 const {type Making} = require("nupp.compiler.ir.standing")
 const records = require("nupp.compiler.ir.records")
 const {type Shape} = require("nupp.compiler.ir.records")
@@ -291,6 +292,18 @@ local function finished(p: Place, object: integer, class: integer, shape: Shape)
     return made
 end
 
+-- Whether the store `p` is at goes into a table nothing else has seen, with a key that
+-- is sure to be one.
+local function storesUnseen(p: Place, args: {integer}): boolean
+    local k, key = p.of.k, typeOf(p, args[2])
+    local stores = p.of.stores[p.id]
+
+    return stores ~= nil
+        and (stores as {[integer]: boolean})[p.now] == true
+        and typeOf(p, args[1]) == k.table
+        and (key == k.string or key == k.i64 or key == k.bool)
+end
+
 local function setIndex(p: Place, args: {integer}): nil
     local k = p.of.k
     local parts = p.making[args[1]]
@@ -317,6 +330,11 @@ local function setIndex(p: Place, args: {integer}): nil
         return
     end
     local key, value = own(p, args[2], k.any), own(p, args[3], k.any)
+    if storesUnseen(p, args) then
+        operate(p, "table.put", 0, {held(p, args[1]), key, value}, {key, value}, {})
+        p.of.w.doing.frees = true
+        return
+    end
     local signature = unknown(p, {passed(p, k.any, REF), passed(p, k.any, OWN), passed(p, k.any, OWN)}, {})
     call(p, "table.set", {}, {borrow(p, args[1], k.any), key, value}, signature)
 end
@@ -490,6 +508,7 @@ local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contract
         its = its,
         known = known,
         contracts = contracts,
+        stores = unseen.of(its.source),
         ways = waysAt,
         run = run,
         standing = standing.of(its.source.graph),
