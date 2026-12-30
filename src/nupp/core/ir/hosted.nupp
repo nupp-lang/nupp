@@ -11,6 +11,10 @@ none of that. An object of a typed record is a table with the record's fields by
 its class is that table's metatable.
 ]]
 
+const metatables = require("nupp.internal.metatable")
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+const coresystem = require("nupp.runtime.provider.coresystem")
+const foreigncalls = require("nupp.runtime.foreigncalls")
 const errors = require("nupp.core.ir.errors")
 const graphs = require("nupp.core.ir.graph")
 const layouts = require("nupp.core.ir.layout")
@@ -38,8 +42,8 @@ local record Program
     functions: {[string]: view.View}
     variables: {[integer]: any}
 
-    -- The calls under way, the last one last.
-    frames: {Frame}
+    -- The calls under way in each coroutine, the last one last.
+    frames: {[any]: {Frame}}
 
     library: {[string]: any}
 end
@@ -71,6 +75,17 @@ const NAMED = "^(attempt to .*) %b()$"
 const LEVELS = 2
 
 local call: function(p: Program, name: string, captured: {any}, given: {any}): {any}
+
+local function framesOf(p: Program): {Frame}
+    local running = coroutine.running()
+    local held = p.frames[running]
+    if held == nil then
+        held = {}
+        p.frames[running] = held
+    end
+
+    return held as {Frame}
+end
 
 local function placeOf(p: Program, f: Frame): string
     local line = modules.source(p.m, view.positionOf(f.g, f.at))
@@ -105,6 +120,27 @@ const OPERATORS: {[string]: function(a: any, b: any): any} = {
         return a - b
     end,
     mul = function(a, b)
+        return a * b
+    end,
+    ["add.wrapping"] = function(a, b)
+        if math.type(a) == "integer" and math.type(b) == "integer" then
+            return scalars.plus(a as integer, b as integer)
+        end
+
+        return a + b
+    end,
+    ["sub.wrapping"] = function(a, b)
+        if math.type(a) == "integer" and math.type(b) == "integer" then
+            return scalars.minus(a as integer, b as integer)
+        end
+
+        return a - b
+    end,
+    ["mul.wrapping"] = function(a, b)
+        if math.type(a) == "integer" and math.type(b) == "integer" then
+            return scalars.times(a as integer, b as integer)
+        end
+
         return a * b
     end,
     div = function(a, b)
@@ -239,12 +275,45 @@ const LIBRARY: {[string]: any} = {
         return {}
     end,
 
+    -- A coroutine is switched to and left by calls of the running program's own.
+    COROUTINE_CREATE = coroutine.create,
+    COROUTINE_RESUME = coroutine.resume,
+    COROUTINE_YIELD = coroutine.yield,
+    COROUTINE_WRAP = coroutine.wrap,
+    COROUTINE_RUNNING = coroutine.running,
+    COROUTINE_ISYIELDABLE = coroutine.isyieldable,
+    COROUTINE_CLOSE = coroutine.close,
+
+    -- What the program carries is there under its names already, and a module that
+    -- starts answers its own exports.
+    MODULE_REQUIRE = require,
+    MODULE_PUBLISH = function(exports: any): any
+        return exports
+    end,
+    MODULE_NAMES = function(_names: any): any
+        return nil
+    end,
+
     -- The next few operators after one another at once, which an implementation may do
     -- or leave to the operators themselves by giving nil.
     EXACT_INTEGER_CHAIN = function(): any
         return nil
     end
 }
+
+-- The library's call `called` of native code, which makes any of them by its number
+-- when it is given one for a foreign function.
+local function nativeCall(called: string): any
+    local number: any = corelibrary.id(called)
+
+    return function(...: any): any
+        local count = select("#", ...)
+        local passed: {[integer]: any} = {...}
+        passed[0] = count
+
+        return foreigncalls.invoke(number, passed)
+    end
+end
 
 -- Where each call that takes a pack has it among its operands, from 0.
 const PACK_AT: {
@@ -530,10 +599,11 @@ end
 
 -- Calls `does`, which gives a row of values, for the operation `f` is at.
 local function invoke(p: Program, f: Frame, does: any, called: any, given: any): nil
-    local depth = #p.frames
+    local frames = framesOf(p)
+    local depth = #frames
     local ok, got = pcall(does, called, given)
-    while #p.frames > depth do
-        p.frames[#p.frames] = nil
+    while #frames > depth do
+        frames[#frames] = nil
     end
     if not ok then
         fail(f, placed(p, f, got))
@@ -751,7 +821,8 @@ local function step(p: Program, f: Frame): Values?
         end
         case "error.of" -> do
             local value, level = operand(f, 0), operand(f, 1) as integer
-            local from = level > 0 and level <= LEVELS and p.frames[#p.frames - level + 1] or nil
+            local frames = framesOf(p)
+            local from = level > 0 and level <= LEVELS and frames[#frames - level + 1] or nil
             if type(value) == "string" and from ~= nil then
                 value = placeOf(p, from as Frame) .. (value as string)
             end
@@ -844,7 +915,7 @@ local function step(p: Program, f: Frame): Values?
         end
         case "call.library" -> do
             local called = (immediates.name as string):match("^[%w_]+") as string
-            local does = p.library[called] or LIBRARY[called]
+            local does = p.library[called] or LIBRARY[called] or coresystem.native and nativeCall(called) or nil
             if does == nil then
                 refuse(f, "calls the library's " .. called .. ", which code that is loaded as it runs has not")
             end
@@ -909,27 +980,40 @@ function call(p: Program, name: string, captured: {any}, given: {any}): {any}
     for index = 0, count - 1 do
         f.held[start + index] = given[index + 1]
     end
-    p.frames[#p.frames + 1] = f
+    local frames = framesOf(p)
+    frames[#frames + 1] = f
     local out: Values? = nil
     while out == nil do
         out = step(p, f)
     end
-    p.frames[#p.frames] = nil
+    frames[#frames] = nil
 
     return out as {any}
 end
 
---- The entry of the module `bytes` as a function of the running program. `name` is what
---- its errors name where the module doesn't say the line, and `library` has the
---- library's calls it needs beside the ones here, by the name the IR has for each.
+--- What starts the module `bytes`: a function of the running program that is its entry,
+--- with variables of its own each time it is called. `name` is what its errors name
+--- where the module doesn't say the line, and `library` has the library's calls it
+--- needs beside the ones here, by the name the IR has for each.
 --- @raises string where the bytes aren't a module this can read
 export function load(bytes: string, name: string, library: {[string]: any}?): any
     local m = modules.open(memories.ofString(bytes), {})
-    local p = Program(m = m, name = name, functions = {}, variables = {}, frames = {}, library = library or {})
+    local functions: {[string]: view.View} = {}
     for id = 0, modules.count(m, layouts.FUNCTIONS) - 1 do
         local g = view.open(m, id)
-        p.functions[g.name] = g
+        functions[g.name] = g
     end
 
-    return functionOf(p, m.entry, {})
+    return function(): ...any
+        local p = Program(
+            m = m,
+            name = name,
+            functions = functions,
+            variables = {},
+            frames = metatables.weak("k"),
+            library = library or {}
+        )
+
+        return functionOf(p, m.entry, {})()
+    end
 end

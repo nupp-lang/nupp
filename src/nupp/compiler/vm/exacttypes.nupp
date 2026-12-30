@@ -52,6 +52,10 @@ export record Typed
     --- The fields of each record the checker names, by its key.
     records: checkednames.Records
 
+    --- The sums, differences and products that wrap at 64 bits, each with whether it is
+    --- known to be an integer.
+    wraps: {[integer]: boolean}
+
     forms: {{[integer]: Form}}
 end
 
@@ -358,7 +362,11 @@ export function of(
         settled[value] = types[value] or ANY
     end
 
-    local typed = Typed(types = settled, declared = {}, converted = {}, records = {}, forms = forms)
+    local wrapped: {[integer]: boolean} = {}
+    for value in pairs(wrapping) do
+        wrapped[value] = wraps[value] == true
+    end
+    local typed = Typed(types = settled, declared = {}, converted = {}, records = {}, wraps = wrapped, forms = forms)
     for value, name in pairs(checkedkinds.typesOf(g, bound, typed.records)) do
         if not holds(name, settled[value]) then
             typed.declared[value] = name

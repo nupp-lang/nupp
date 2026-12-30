@@ -1107,6 +1107,11 @@ export function raise(ctx: voidptr, value: uint64, level: uint64): nil
     end
 end
 
+--- Whether this instance of the program is a worker's.
+export function isworker(): boolean
+    return nupp_worker_request_bytes() >= 0
+end
+
 -- Arms the worker's automatic cancellation checks for its protected job
 -- call. A finite caller-supplied instruction budget still takes precedence.
 export function workercancellation(ctx: voidptr, value: uint64): uint64
@@ -1117,7 +1122,7 @@ export function workercancellation(ctx: voidptr, value: uint64): uint64
             native.store64(services, field, 0ULL)
             native.store64(ctx, context.REMAINING, context.UNLIMITED)
         end
-    elseif native.load64(ctx, context.REMAINING) == context.UNLIMITED and nupp_worker_request_bytes() >= 0 then
+    elseif native.load64(ctx, context.REMAINING) == context.UNLIMITED and isworker() then
         native.store64(services, field, value)
         native.store64(ctx, context.REMAINING, 0ULL)
     end

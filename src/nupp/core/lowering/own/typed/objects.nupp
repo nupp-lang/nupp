@@ -31,6 +31,12 @@ export const CLAIM_ANY = "nupp.runtime.core.claims.claimAny"
 export const RELEASE_ANY = "nupp.runtime.core.claims.releaseAny"
 export const WEAKEN = "nupp.runtime.core.claims.weaken"
 
+--- Says that an object, or what a dynamic value refers to, lasts as long as the
+--- program, so a ring of claims through it is no leak.
+export const LAST = "nupp.runtime.core.claims.last"
+
+const LAST_ANY = "nupp.runtime.core.claims.lastAny"
+
 --- Ends the claims on `SEVERAL` dynamic values, in their order.
 const RELEASE_SEVERAL = "nupp.runtime.core.nativecleanup.release"
 
@@ -336,6 +342,14 @@ local function asking(l: Lowering, place: Place, parts: {integer}): nil
     end
     for _, each in ipairs(shapes.claimedBy(l.types, place.type, place.holds)) do
         calls.run(l, each.dynamic and ASK_ANY or ASK, {holder, parts[each.part]}, false)
+    end
+end
+
+--- Has what `parts` refer to, which `place` has a claim on, last as long as the
+--- program.
+export function keepLasting(l: Lowering, place: Place, parts: {integer}): nil
+    for _, each in ipairs(shapes.claimedBy(l.types, place.type, place.holds)) do
+        calls.run(l, each.dynamic and LAST_ANY or LAST, {parts[each.part]}, false)
     end
 end
 

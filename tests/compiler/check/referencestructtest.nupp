@@ -243,7 +243,8 @@ function M.anInterfaceTakesACopy(): nil
 end
 
 function M.oneIsTestedByItsDeclaration(): nil
-    gives("local v: any = Entry(name = \"a\")\nreturn v is Entry and not (v is Pair)", true)
+    gives("local v: any = Entry(name = \"a\")\nreturn v is Entry", true)
+    gives("local v: any = Entry(name = \"a\")\nreturn v is Pair", false)
 end
 
 function M.equalityComparesEachField(): nil
@@ -260,10 +261,17 @@ function M.equalityComparesEachField(): nil
 end
 
 function M.oneIsAMapKeyByItsFields(): nil
-    gives("local held: Map<Entry, i64> = {}\nheld[Entry(name = \"a\")] = 7\nreturn held[Entry(name = \"a\")]", 7)
+    const HELD = "local held: Map<Entry, i64> = {}\nheld[Entry(name = \"a\", at = Point(x = 1))] = 7\n"
+    gives(HELD .. "return held[Entry(name = \"a\", at = Point(x = 1))]", 7)
+    gives(HELD .. "return held[Entry(name = \"a\", at = Point(x = 2))] == nil", true)
+    gives(HELD .. "held[Entry(name = \"a\", at = Point(x = 1))] = 8\nreturn #held", 1)
+    gives(HELD .. "return held:remove(Entry(name = \"a\", at = Point(x = 1))) == 7 and #held == 0", true)
+end
+
+function M.aSetHoldsOneOfEachValue(): nil
     gives(
-        "local held: Map<Entry, i64> = {}\nheld[Entry(name = \"a\")] = 7\nreturn held[Entry(name = \"b\")] == nil",
-        true
+        "local held: Set<Entry> = {}\nheld:add(Entry(name = \"a\"))\nheld:add(Entry(name = \"b\"))\nheld:add(Entry(name = \"a\"))\nreturn #held",
+        2
     )
 end
 

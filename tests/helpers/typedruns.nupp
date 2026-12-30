@@ -7,6 +7,7 @@ The interpreter runs them in the suite irprogramstest, and native code in
 tests/core/units/typed.nupp, both held to `CASES`.
 ]]
 local loader: any = require
+local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
 local ir: any = loader("nupp.core.ir.graph")
 local owned: any = loader("nupp.compiler.ir.ownedblocks")
 local operations: any = loader("nupp.core.ir.operations")
@@ -692,6 +693,47 @@ export function programs(all: any): ({any}, {any})
         return add(p, times(p, holds(p, kept, k.i64), 100), carried)
     end)
 
+    -- Two elements of storage, stored into and read as dynamic code does.
+    program("stored", function(p: Program, a: integer, b: integer): integer
+        local places = library(p, "STORAGE_ALLOCATE", {any_(p, int(p, 5)), any_(p, int(p, 3))}, "any")
+        local reads = signature({passed(k.any, REF), passed(k.any, REF)}, {passed(k.any, OWN)}, true, true)
+        local stores = signature({passed(k.any, REF), passed(k.any, OWN), passed(k.any, OWN)}, {}, true, true)
+        for index, given in ipairs({a, b}) do
+            local key, held = any_(p, int(p, index)), any_(p, given)
+            op(p, "table.set", 0, {places, key, held}, {key, held}, {}, {signature = stores}, FAILS | WAITS)
+        end
+        local sum = int(p, 0)
+        for index = 1, 2 do
+            local found = op(
+                p,
+                "table.get",
+                0,
+                {places, any_(p, int(p, index))},
+                {},
+                {value(p, k.any, OWN)},
+                {signature = reads},
+                FAILS | WAITS
+            )[1]
+            sum = add(p, times(p, sum, 100), holds(p, found, k.i64))
+        end
+
+        return sum
+    end)
+
+    -- A function of the library by its number, with its arguments in a table: what that
+    -- table itself has at 0.
+    program("numbered", function(p: Program, a: integer, _: integer): integer
+        local none = op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
+        local given = library(p, "TABLE_NEW", {none, none}, "any")
+        for index, held in ipairs({any_(p, int(p, 2)), given, any_(p, int(p, 0))}) do
+            library(p, "RAWSET", {given, any_(p, int(p, index - 1)), held}, "any")
+        end
+        local count = library(p, "FOREIGN_CALL", {any_(p, int(p, corelibrary.id("RAWGET"))), given}, "any")
+        library(p, "RAWSET", {given, any_(p, int(p, 1)), none}, "any")
+
+        return add(p, times(p, a, 10), holds(p, count, k.i64))
+    end)
+
     local function nothing(p: Program): integer
         return op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
     end
@@ -838,6 +880,8 @@ export const NATIVE_CASES: {
     case("classed", 5, 10, 8105),
     case("fields", 5, 10, 1540),
     case("handled", 5, 10, 1005),
+    case("stored", 5, 10, 510),
+    case("numbered", 5, 0, 52),
     case("inserted", 0, 0, 606),
     case("inserted", 4, 0, 1422),
     case("replaced", 3, 5, 100),

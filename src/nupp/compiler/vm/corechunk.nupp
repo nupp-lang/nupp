@@ -22,6 +22,7 @@ local coretarget = require("nupp.compiler.vm.coretarget")
 local writer = require("nupp.compiler.vm.coreartifact")
 const programs = require("nupp.compiler.ir.program")
 const seals = require("nupp.core.ir.seal")
+const chunkcode = require("nupp.runtime.chunkcode")
 local variablerows = require("nupp.compiler.vm.variablerows")
 local watchmanifest = require("nupp.compiler.vm.corewatchmanifest")
 local lexer = require("nupp.compiler.syntax.lexer")
@@ -829,6 +830,10 @@ local function compiled(
     typed: boolean?
 ): (any, string?)
     local snapshot = target or coretarget.capture()
+    local isTyped = typed or chunkcode.typed
+    if isTyped and watched then
+        return nil, display .. ": native code can't watch a program for changes yet"
+    end
     lastCheck = nil
     compilingText = text
     local ok, result, problem = pcall(function(): (any, string?)
@@ -836,7 +841,7 @@ local function compiled(
             catalog.runtimeTarget = snapshot
             catalog.replaceable = watched == true
             local compiled = program.compile(catalog, profile(watched))
-            if typed then
+            if isTyped then
                 return seals.seal(programs.of(compiled).unit)
             end
             local code = executable.fromChecked(compiled, VERSION, true)
@@ -947,7 +952,8 @@ end
 --- where it declares none: what `nupp run` runs on the core. Answers the
 --- chunk, or nil and a message. Runtime requires of project source set
 --- `strict` to enforce the same name and export rules as a project check. `edition`
---- is as describeModule takes it.
+--- is as describeModule takes it. A `typed` one is a module of the typed IR, as each is
+--- in native code.
 export function compileProgram(
     text: string,
     display: string,
@@ -956,7 +962,8 @@ export function compileProgram(
     commandLine: boolean?,
     target: coretarget.Snapshot?,
     strict: boolean?,
-    edition: integer?
+    edition: integer?,
+    typed: boolean?
 ): (string?, string?)
     return compiled(
         function(programText: string, programDisplay: string, programSource: string?): (any, string?)
@@ -976,7 +983,9 @@ export function compileProgram(
         display,
         source,
         nil,
-        target
+        target,
+        nil,
+        typed
     )
 end
 

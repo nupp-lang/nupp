@@ -49,22 +49,39 @@ const HOPS: uint64 = 16ULL
 -- The flag of an object that has a row here. Only a collector uses this bit otherwise.
 const ORDERED: uint64 = 128ULL
 
-const ROW_BYTES: uint64 = 32ULL
-const ROW_WORDS: uint64 = 4ULL
+const ROW_BYTES: uint64 = 40ULL
+const ROW_WORDS: uint64 = 5ULL
 const FEWEST_ROWS: uint64 = 8ULL
 const LOW_AT: int64 = 8
 const HIGH_AT: int64 = 16
 const HOLDER_AT: int64 = 24
+const SERIALS_AT: int64 = 32
 
--- The holder of an owner that has had more than one. No object is at this address.
-const SEVERAL: uint64 = 1ULL
+-- Which row it is, in the low half of the last word. The high half has that of its
+-- holder.
+const SERIAL: uint64 = 0xffffffffULL
+const HOLDER_SERIAL: uint64 = 32ULL
 
---- The rows in open addressing, by the owner's address: that, the two ends of its range
---- and its holder. Zeroed storage holds none.
+--- What `holderOf` answers in place of an address, where no object is: that nothing
+--- holds the owner, that it has had more than one holder, and that its one holder is
+--- gone.
+export const NONE: uint64 = 0ULL
+
+export const SEVERAL: uint64 = 1ULL
+export const GONE: uint64 = 2ULL
+
+--- The rows in open addressing, by the owner's address: that, the two ends of its
+--- range, its holder, and the serials of both. Zeroed storage holds none.
+---
+--- Something else can be at the address of a holder that was freed. Its row has another
+--- serial, so what the order answers never depends on where objects are.
 export struct Order
     base: uint64
     mask: uint64
     count: uint64
+
+    --- The serial of the newest row.
+    newest: uint64
 end
 
 -- The address of the row of `owner`, or 0.
@@ -89,17 +106,25 @@ local function rowOf(order: Order*, owner: uint64): uint64
     end
 end
 
-local function put(row: uint64, owner: uint64, low: uint64, high: uint64, holder: uint64): nil
+local function put(row: uint64, owner: uint64, low: uint64, high: uint64, holder: uint64, serials: uint64): nil
     local at = native.pointer(row)
     native.store64(at, 0, owner)
     native.store64(at, LOW_AT, low)
     native.store64(at, HIGH_AT, high)
     native.store64(at, HOLDER_AT, holder)
+    native.store64(at, SERIALS_AT, serials)
 end
 
 local function copy(row: uint64, from: uint64): nil
     local at = native.pointer(from)
-    put(row, native.load64(at, 0), native.load64(at, LOW_AT), native.load64(at, HIGH_AT), native.load64(at, HOLDER_AT))
+    put(
+        row,
+        native.load64(at, 0),
+        native.load64(at, LOW_AT),
+        native.load64(at, HIGH_AT),
+        native.load64(at, HOLDER_AT),
+        native.load64(at, SERIALS_AT)
+    )
 end
 
 local function firstEmpty(base: uint64, mask: uint64, owner: uint64): uint64
@@ -142,14 +167,19 @@ local function grow(h: heap.Heap*, order: Order*): nil
     end
 end
 
---- Gives `owner`, which has no row, the row that a snapshot has of it, or the whole
---- line. `holder` is the address of its holder, 0 or 1 (`holderOf`).
-export function restore(h: heap.Heap*, order: Order*, owner: uint64, low: uint64, high: uint64, holder: uint64): nil
+-- The serial of the row at `row`.
+local function serialOf(row: uint64): uint64
+    return native.load64(native.pointer(row), SERIALS_AT) & SERIAL
+end
+
+-- Gives `owner`, which has no row, one with the range from `low` to `high`.
+local function add(h: heap.Heap*, order: Order*, owner: uint64, low: uint64, high: uint64): nil
     @unsafe do
         if order.base == 0ULL or (order.count + 1ULL) * 4ULL > (order.mask + 1ULL) * 3ULL then
             grow(h, order)
         end
-        put(firstEmpty(order.base, order.mask, owner), owner, low, high, holder)
+        order.newest = order.newest + 1ULL & SERIAL
+        put(firstEmpty(order.base, order.mask, owner), owner, low, high, NONE, order.newest)
         order.count = order.count + 1ULL
         local o = native.pointer(owner) as heap.Header*
         o.flags = (o.flags as uint64) | ORDERED
@@ -165,7 +195,7 @@ end
 --- Gives `owner` a row, unless it has one.
 export function enter(h: heap.Heap*, order: Order*, owner: uint64): nil
     if not known(owner) then
-        restore(h, order, owner, LOWEST, HIGHEST, 0ULL)
+        add(h, order, owner, LOWEST, HIGHEST)
     end
 end
 
@@ -230,16 +260,47 @@ export function highOf(order: Order*, owner: uint64): uint64
     return field(order, owner, HIGH_AT, HIGHEST)
 end
 
---- The one holder `owner` has had since nothing held it, 0 for none and 1 for several.
---- It may be freed by now, and something else at its address.
+--- The one holder `owner` has had since nothing held it, or `NONE`, `SEVERAL` or
+--- `GONE`.
 export function holderOf(order: Order*, owner: uint64): uint64
-    return field(order, owner, HOLDER_AT, 0ULL)
+    local holder = field(order, owner, HOLDER_AT, NONE)
+    if holder <= GONE then
+        return holder
+    end
+    local row = rowOf(order, holder)
+    if row == 0ULL or serialOf(row) ~= field(order, owner, SERIALS_AT, 0ULL) >> HOLDER_SERIAL then
+        return GONE
+    end
+
+    return holder
+end
+
+-- Notes the holder of `owner`, which has a row, as has the holder if it is an object.
+local function setHolder(order: Order*, owner: uint64, holder: uint64): nil
+    local row = rowOf(order, owner)
+    local serial = serialOf(row)
+    if holder > GONE then
+        serial = serial | serialOf(rowOf(order, holder)) << HOLDER_SERIAL
+    end
+    native.store64(native.pointer(row), HOLDER_AT, holder)
+    native.store64(native.pointer(row), SERIALS_AT, serial)
+end
+
+--- Gives `owner`, which has no row, the range that a snapshot has of it.
+--- `restoreHolder` follows once every owner has its row.
+export function restore(h: heap.Heap*, order: Order*, owner: uint64, low: uint64, high: uint64): nil
+    add(h, order, owner, low, high)
+end
+
+--- Gives `owner` the holder that a snapshot has of it, as `holderOf` answers it.
+export function restoreHolder(order: Order*, owner: uint64, holder: uint64): nil
+    setHolder(order, owner, holder)
 end
 
 --- Says that nothing holds `owner`, which has a row.
 export function free(order: Order*, owner: uint64): nil
     setField(order, owner, HIGH_AT, HIGHEST)
-    setField(order, owner, HOLDER_AT, 0ULL)
+    setHolder(order, owner, NONE)
 end
 
 --- Lowers the high end of `owner` to `high`, which is no lower than its low end.
@@ -276,7 +337,7 @@ end
 local function above(order: Order*, owner: uint64, value: uint64): uint64
     local holder = holderOf(order, owner)
     -- A holder that isn't above its value let go of it, and has moved since.
-    if holder <= SEVERAL or holder == value or highOf(order, holder) <= highOf(order, owner) then
+    if holder <= GONE or holder == value or highOf(order, holder) <= highOf(order, owner) then
         return 0ULL
     end
 
@@ -285,12 +346,7 @@ end
 
 -- Whether nothing bounds `owner` from above: nothing holds it, or what did is gone.
 local function unbounded(order: Order*, owner: uint64): boolean
-    if highOf(order, owner) == HIGHEST then
-        return true
-    end
-    local holder = holderOf(order, owner)
-
-    return holder > SEVERAL and rowOf(order, holder) == 0ULL
+    return highOf(order, owner) == HIGHEST or holderOf(order, owner) == GONE
 end
 
 -- Moves the high ends of `count` owners, from `holder` up, to `low` and a step more for
@@ -375,12 +431,12 @@ export function link(order: Order*, holder: uint64, value: uint64): boolean
     end
     if highOf(order, value) > cut then
         if highOf(order, value) == HIGHEST then
-            setField(order, value, HOLDER_AT, holder)
+            setHolder(order, value, holder)
         end
         setField(order, value, HIGH_AT, cut)
     end
     if holderOf(order, value) ~= holder then
-        setField(order, value, HOLDER_AT, SEVERAL)
+        setHolder(order, value, SEVERAL)
     end
 
     return true

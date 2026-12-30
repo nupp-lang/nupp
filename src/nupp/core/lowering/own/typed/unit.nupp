@@ -34,6 +34,10 @@ export type Lowered = {
 }
 
 const CLOSURE = operations.numberOf("closure")
+const REPLACE = operations.numberOf("module.replace")
+
+-- What the name of a function that sets a module up ends with.
+const SETS_UP = "<init>"
 
 -- The types each function captures, by its name, as those who make its objects give
 -- them.
@@ -53,6 +57,66 @@ local function capturesOf(views: {reading.Graph}): {[string]: {integer}}
     end
 
     return captures
+end
+
+-- The blocks of `g` that may be in a loop: those from the target of an edge that goes
+-- back to the block with the edge.
+local function loopsOf(g: reading.Graph): {{integer}}
+    local loops: {{integer}} = {}
+    for block = 1, reading.blocks(g) do
+        local first = reading.firstOf(g, block)
+        for at = first, first + reading.lengthOf(g, block) - 1 do
+            for index = 0, reading.edgeCount(g, at) - 1 do
+                local target = reading.targetOf(g, reading.edgesFrom(g, at) + index)
+                if target <= block then
+                    loops[#loops + 1] = {target, block}
+                end
+            end
+        end
+    end
+
+    return loops
+end
+
+-- Takes note of the module variables that `g`, which sets a module up, stores into in
+-- no loop.
+local function settingUp(g: reading.Graph, once: {[integer]: boolean}): nil
+    local loops = loopsOf(g)
+    for block = 1, reading.blocks(g) do
+        local first, looping = reading.firstOf(g, block), false
+        for _, loop in ipairs(loops) do
+            looping = looping or loop[1] <= block and block <= loop[2]
+        end
+        for at = first, first + reading.lengthOf(g, block) - 1 do
+            if not looping and reading.operationAt(g, at) == REPLACE then
+                once[reading.immediatesOf(g, at).field as integer] = true
+            end
+        end
+    end
+end
+
+-- The module variables that are stored into once, where a module is set up, by number.
+local function constantsOf(views: {reading.Graph}): {[integer]: boolean}
+    local stores: {[integer]: integer}, once: {[integer]: boolean} = {}, {}
+    for _, g in ipairs(views) do
+        local stored = false
+        for at = 1, reading.operations(g) do
+            if reading.operationAt(g, at) == REPLACE then
+                local number = reading.immediatesOf(g, at).field as integer
+                stores[number], stored = (stores[number] or 0) + 1, true
+            end
+        end
+        if stored and g.name:sub(-#SETS_UP) == SETS_UP then
+            settingUp(g, once)
+        end
+    end
+    for number, count in pairs(stores) do
+        if count > 1 then
+            once[number] = nil
+        end
+    end
+
+    return once
 end
 
 --- A module whose functions are each to be lowered, and what they are lowered with.
@@ -96,7 +160,7 @@ export function begin(
     for field = 1, modules.count(m, layouts.VARIABLES) do
         variables[field] = modules.variable(m, field)
     end
-    local captures = capturesOf(views)
+    local captures, once = capturesOf(views), constantsOf(views)
     local storage = shapes.closureTable(m.types, variables)
     local made: Lowered = {
         functions = {},
@@ -131,6 +195,9 @@ export function begin(
         end,
         variableAt = function(number: integer): integer
             return made.variables[number]
+        end,
+        lasts = function(number: integer): boolean
+            return once[number] == true
         end,
         typeAt = typeAt,
         capturesOf = function(name: string): {integer}

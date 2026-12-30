@@ -696,6 +696,7 @@ local RESOURCES = {
         output = "nupp/compiler/nupp/compiler/project/plaincodec.nupp"
     },
     {source = "src/nupp/compiler/vm/imagebytes.nupp", output = "nupp/compiler/nupp/compiler/vm/imagebytes.nupp"},
+    {source = "src/nupp/runtime/chunkcode.nupp", output = "nupp/compiler/nupp/runtime/chunkcode.nupp"},
     {source = "src/nupp/runtime/coderecipe.nupp", output = "nupp/compiler/nupp/runtime/coderecipe.nupp"},
     {
         source = "src/nupp/runtime/coroutineconstructors.nupp",

@@ -22,6 +22,7 @@ const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const objecthash = require("nupp.runtime.vm.objecthash")
 const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const ownerorder = require("nupp.runtime.vm.ownerorder")
 const weaklinks = require("nupp.runtime.vm.weaklinks")
 const ints = require("nupp.runtime.core.coreintegers")
 const scratch = require("nupp.runtime.core.snapshotscratch")
@@ -38,7 +39,7 @@ const MODE_MASK: uint64 = 15ULL
 export const TABLE_HEAD: uint64 = 40ULL
 
 export const LIST_HEAD: uint64 = 24ULL
-export const REGION_HEAD: uint64 = 40ULL
+const REGION_HEAD: uint64 = 40ULL
 
 -- The fewest bytes of an object, and the most of one in the heap.
 const LEAST: uint64 = 16ULL
@@ -104,7 +105,7 @@ end
 
 --- What the object at `address` is, a constant of the program: the number of its type,
 --- or its kind with `OF_KIND`.
-export function natureOf(address: uint64): uint64
+local function natureOf(address: uint64): uint64
     @unsafe do
         local o = native.pointer(address) as heap.Header*
         local kind = o.kind as uint64
@@ -858,8 +859,51 @@ local function roots(w: voidptr): boolean
                 return false
             end
         end
-        if work.at ~= work.length then
+        work.owners = work.at
+    end
+
+    return true
+end
+
+-- Whether the object at `place`, from 1, can have a range in the order of owners.
+local function owns(w: voidptr, place: uint64): boolean
+    @unsafe do
+        if place == 0ULL or place > (native.pointer(native.address(w)) as format.Work*).objects then
+            return false
+        end
+        local index = place - 1ULL
+        local kind = format.wordAt(w, format.known(w, index, format.PLACE)) & KIND_MASK
+
+        return format.known(w, index, format.OWNER) == index and kind >= format.RECORD and kind <= format.TABLE
+    end
+end
+
+-- Reads the owners and their ranges. That each range is above those of what its owner
+-- holds is taken on trust: a wrong one could leave a ring of claims, which leaks.
+local function owners(w: voidptr): boolean
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        local left = format.wordAt(w, format.OWNERS_AT)
+        if (work.length - work.at) // format.OWNER_BYTES ~= left
+            or (work.length - work.at) % format.OWNER_BYTES ~= 0ULL
+        then
             return format.refuse(w, format.DAMAGED)
+        end
+        local last: uint64 = 0ULL
+        while left ~= 0ULL do
+            local place = take(w)
+            local low = take(w)
+            local high = take(w)
+            local holder = take(w)
+            if place <= last
+                or not owns(w, place)
+                or low > high
+                or holder > ownerorder.GONE and not owns(w, holder - format.HOLDER_PAST)
+            then
+                return format.refuse(w, format.DAMAGED)
+            end
+            last = place
+            left = left - 1ULL
         end
     end
 
@@ -973,7 +1017,7 @@ export function check(w: voidptr, bytes: uint64, length: uint64, most: uint64): 
             while index < work.objects and references(w, index, false) do
                 index = index + 1ULL
             end
-            if work.status == format.OK and roots(w) then
+            if work.status == format.OK and roots(w) and owners(w) then
                 settled(w)
             end
         end

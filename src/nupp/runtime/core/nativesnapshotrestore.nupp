@@ -21,6 +21,7 @@ const claims = require("nupp.runtime.vm.claims")
 const collector = require("nupp.runtime.vm.collector")
 const hashes = require("nupp.runtime.vm.objecttable")
 const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const ownerorder = require("nupp.runtime.vm.ownerorder")
 const weaklinks = require("nupp.runtime.vm.weaklinks")
 const ints = require("nupp.runtime.core.coreintegers")
 const strings = require("nupp.runtime.core.corestrings")
@@ -477,6 +478,36 @@ local function give(w: voidptr, ctx: voidptr, roots: uint64, many: uint64, asks:
     return true
 end
 
+-- Gives the owners their ranges, if this program checks its stores.
+local function rank(w: voidptr, h: heap.Heap*, q: claims.Queue*): nil
+    @unsafe do
+        if q.order == 0ULL then
+            return
+        end
+        local order = native.pointer(q.order) as ownerorder.Order*
+        local first = (native.pointer(native.address(w)) as format.Work*).owners
+        local last = first + format.wordAt(w, format.OWNERS_AT) * format.OWNER_BYTES
+        local at = first
+        while at < last do
+            local owner = made(w, format.wordAt(w, at) - 1ULL)
+            ownerorder.restore(h, order, owner, format.wordAt(w, at + WORD), format.wordAt(w, at + 2ULL * WORD))
+            at = at + format.OWNER_BYTES
+        end
+        at = first
+        while at < last do
+            local holder = format.wordAt(w, at + 3ULL * WORD)
+            if holder > ownerorder.GONE then
+                holder = made(w, holder - format.HOLDER_PAST - 1ULL)
+                if not ownerorder.known(holder) then
+                    holder = ownerorder.GONE
+                end
+            end
+            ownerorder.restoreHolder(order, made(w, format.wordAt(w, at) - 1ULL), holder)
+            at = at + format.OWNER_BYTES
+        end
+    end
+end
+
 -- Makes all of a snapshot that was found right.
 local function build(w: voidptr, ctx: voidptr, roots: uint64, many: uint64): nil
     @unsafe do
@@ -488,6 +519,7 @@ local function build(w: voidptr, ctx: voidptr, roots: uint64, many: uint64): nil
         make(w, h)
         fill(w, h, q)
         count(w, q)
+        rank(w, h, q)
         local old = native.offset(w, native.fieldOffset<format.Work>("met"))
         local index: uint64 = 0ULL
         while index < work.objects do

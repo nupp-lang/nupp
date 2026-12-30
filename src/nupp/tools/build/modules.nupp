@@ -352,7 +352,9 @@ local function openSession(root: string, outDir: string, config: Config, target:
         runtimeSourceRoots = {stagedRoot},
         observe = observer,
         projectNominals = projectNominals,
-        bodies = keepsBodies or nil,
+        -- What the check of cycles asks of a module is in its functions' bodies, and
+        -- one kept from an earlier check is left out of the tree.
+        bodies = keepsBodies and not ownershipcycles.wanted() or nil,
         -- Nothing lowers a module from here then, so nothing reads its tree again, or
         -- the parse of a file that was only asked what it declares.
         treeFacts = keepsBodies and (|path: string, checked: any| -> treeFacts(target, path, checked)) or nil,

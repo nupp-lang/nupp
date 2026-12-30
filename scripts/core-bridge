@@ -224,7 +224,8 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
         elif [ -n "$owned_runtime" ]; then
             CC=clang
             compile_owned "$stage/runtime" --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll
-            link_http -g0 -Xlinker -Brepro -Xlinker -DEBUG:NONE -DNUPP_CORE_CATALOG_RUNTIME \
+            # shellcheck disable=SC2086 # the defines are a list of words
+            link_http -g0 -Xlinker -Brepro -Xlinker -DEBUG:NONE $owned_defines \
                 "$common/main.c" "$stage_native"/runtime/*.o -o "$stage_native/nupp-core.exe"
         else
             link_http "$common/main.c" -o "$stage_native/nupp-core.exe"
@@ -395,7 +396,8 @@ if [ -n "$owned_runtime" ]; then
         # Named only by the guest's own calls, which it looks up as it runs.
         set -- -Wl,--no-as-needed -lm
     fi
-    link_bridge -g0 -DNUPP_CORE_CATALOG_RUNTIME "$common/main.c" "$common/uv.c" "$stage"/runtime/*.o "$@" \
+    # shellcheck disable=SC2086 # the defines are a list of words
+    link_bridge -g0 $owned_defines "$common/main.c" "$common/uv.c" "$stage"/runtime/*.o "$@" \
         -o "$stage/nupp-core"
 elif [ -n "$c_runtime" ]; then
     if [ "$platform" = Darwin:arm64 ]; then

@@ -8,7 +8,9 @@ owner is counted instead (nupp.runtime.vm.nativeobjects).
 
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
 const claims = require("nupp.runtime.vm.claims")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 const context = require("nupp.runtime.core.context")
 const guestscope = require("nupp.runtime.core.guestscope")
 const tables = require("nupp.runtime.core.coretables")
@@ -36,8 +38,12 @@ end
 --- Frees waiting objects for at most `steps` steps, and gives back what those that are
 --- done had outside their slots, such as a table's entries.
 export function settle(h: heap.Heap*, q: claims.Queue*, steps: uint64): nil
-    claims.drain(h, q, steps)
     @unsafe do
+        -- Most releases leave nothing to end.
+        if q.current == 0ULL and h.gray == 0 and h.weak.count == 0ULL and h.released.count == 0ULL then
+            return
+        end
+        claims.drain(h, q, steps)
         if h.released.count ~= 0ULL then
             tables.drain(h)
         end
@@ -100,5 +106,21 @@ export function weaken(ctx: voidptr, slot: uint64, object: uint64): nil
             slot,
             object
         )
+    end
+end
+
+--- Has the object at `object`, or its region, last as long as the heap: for what a
+--- module's constant holds, whose claim never ends. Such an object can be in a ring, so
+--- tables of a module may lead to each other.
+export function last(_: voidptr, object: uint64): nil
+    if object ~= 0ULL then
+        @unsafe nativeobjects.counted(native.pointer(object) as heap.Header*).epoch = nativeobjects.IMMORTAL
+    end
+end
+
+--- `last` for what a dynamic value refers to, if anything.
+export function lastAny(ctx: voidptr, value: uint64): nil
+    if heap.isObject(value) then
+        last(ctx, value & values.PAYLOAD)
     end
 end
