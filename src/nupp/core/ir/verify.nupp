@@ -117,6 +117,9 @@ const FINISHING: {[string]: boolean} = {init = true, seal = true, discard = true
 -- What makes an object that can be a region's.
 const MAKING: {[string]: boolean} = {new = true, ["new.list"] = true, closure = true, cell = true}
 
+-- The kinds of object a store puts a claim in.
+const OWNERS: {[string]: boolean} = {record = true, list = true, cell = true}
+
 --- How much work is left. Every operation, operand and claim that is looked at takes
 --- from it, each time it is, so a function made to be slow is refused in the end.
 export record Budget
@@ -792,6 +795,9 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
             matches(b, at, view.operand(g, at, index - 1), item, argument, place)
         end
         giving(b, at, row, argument, place)
+    end
+    if row.name == "owner.check" and not OWNERS[kindOf(b, view.typeOf(g, view.operand(g, at, 0))).kind] then
+        refuse(b, at, "asks about a holder that isn't an object")
     end
     if row.name == "any.view" and graphs.boxed(b.types, argument) then
         refuse(b, at, "views a value whose box nothing would own")

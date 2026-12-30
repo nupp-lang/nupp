@@ -299,6 +299,66 @@ function M.aReplacedValueIsReleased(): nil
 end
 
 -- What is in a place goes out of it, and something else in.
+-- A store that asks first fails before it changes anything, and lets go of the value.
+function M.aStoreThatMayCloseACycleFails(): nil
+    local t = types()
+    local g, p = begin("keep", {takes(t.node, graph.REF), takes(t.maybe, graph.OWN)}, {}, true)
+    emit(g, "owner.check", t.maybe, {p[1], p[2]}, {}, nil, {{to = 2, passes = {p[2]}}})
+    emit(g, "replace", t.maybe, {p[1], p[2]}, {}, {path = {NEXT}})
+    emit(g, "return", 0, {}, {})
+    raising(t.k, g, {t.maybe})
+    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+        local first, second, third = node(h, t, 1, 0), node(h, t, 2, 0), node(h, t, 3, 0)
+        test.eq(call({first, second}).failed, nil)
+        test.eq(h.asked[1][1], first)
+        test.eq(h.asked[1][2], second)
+        h.refuses = true
+        test.eq(reason(call({first, third})), state.REASONS.cycle)
+        test.eq(field(h, first, NEXT, 8), second)
+        test.eq(h.gone[third], true)
+        test.eq(claims(h, first), 1)
+        letGo(h, first)
+        test.eq(living(h), 0)
+    end)
+end
+
+-- An object that is stored in itself has no claim for that, however it gets there and
+-- leaves again.
+function M.anObjectHasNoClaimOnItself(): nil
+    local t = types()
+    local any_ = graph.typeOf(t.k.all, "any")
+    local g, p = begin("replace", {takes(t.node, graph.REF), takes(t.maybe, graph.OWN)}, {}, false)
+    emit(g, "replace", t.maybe, {p[1], p[2]}, {}, {path = {NEXT}})
+    emit(g, "return", 0, {}, {})
+    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+        local first = node(h, t, 1, 0)
+        for _ = 1, 2 do
+            set(h, first + shapes.CLAIMS, 4, 2)
+            call({first, first})
+            test.eq(claims(h, first), 1)
+        end
+        call({first, 0})
+        test.eq(claims(h, first), 1)
+        set(h, first + shapes.CLAIMS, 4, 2)
+        call({first, first})
+        letGo(h, first)
+        test.eq(living(h), 0)
+    end)
+
+    g, p = begin("exchange", {takes(t.node, graph.REF), takes(any_, graph.OWN)}, {takes(any_, graph.OWN)}, false)
+    local held = emit(g, "exchange", any_, {p[1], p[2]}, {own(any_)}, {path = {VALUE}})
+    emit(g, "return", 0, {held}, {})
+    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+        local first = node(h, t, 1, 0)
+        local word = 0x7ffd << 48 | first
+        set(h, first + shapes.CLAIMS, 4, 2)
+        test.eq(call({first, word}).values[1], NIL_WORD)
+        test.eq(claims(h, first), 1)
+        test.eq(call({first, NIL_WORD}).values[1], word)
+        test.eq(claims(h, first), 2)
+    end)
+end
+
 function M.aPlaceIsTakenAndExchanged(): nil
     local t = types()
     local any_ = graph.typeOf(t.k.all, "any")

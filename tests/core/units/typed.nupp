@@ -940,7 +940,8 @@ local function linked(mode: any): (any, any)
             modules = fixtures,
             roots = {{UNIT, "run"}, {WAITS, "poll"}},
             code = around(),
-            entries = {UNIT .. ".run"}
+            entries = {UNIT .. ".run"},
+            refuses = true
         },
         target,
         mode,

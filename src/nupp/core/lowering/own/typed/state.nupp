@@ -60,7 +60,7 @@ export const FAILURE = "nupp.runtime.core.failure.made"
 --- Why a check failed, which is the low bits of what `FAILURE` is given.
 export const REASONS: {
     [string]: integer
-} = {overflow = 1, zero = 2, index = 3, integer = 4, nothing = 5, type = 6, memory = 7}
+} = {overflow = 1, zero = 2, index = 3, integer = 4, nothing = 5, type = 6, memory = 7, cycle = 12}
 
 const REASON_BITS = 4
 
