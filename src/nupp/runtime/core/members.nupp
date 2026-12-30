@@ -186,6 +186,41 @@ export function read(ctx: voidptr, object: uint64, key: uint64): uint64
     end
 end
 
+--- What `after` answers of a key that no field has.
+export const ABSENT: uint64 = 0xffffffffffffffffULL
+
+--- The place among the members of `object` after the one called `key`, or the first for
+--- nil.
+export function after(ctx: voidptr, object: uint64, key: uint64): uint64
+    if key == values.NIL then
+        return 0ULL
+    end
+    @unsafe do
+        local members = classes.membersOf(native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*, object)
+        if members == 0ULL then
+            return ABSENT
+        end
+        local member = named(members, key)
+        if member == 0ULL then
+            return ABSENT
+        end
+
+        return (member - members - FIRST_AT) // MEMBER_BYTES + 1ULL
+    end
+end
+
+--- The name of member `place` of `object`, or nil past the last.
+export function nameAt(ctx: voidptr, object: uint64, place: uint64): uint64
+    @unsafe do
+        local members = classes.membersOf(native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*, object)
+        if members == 0ULL or place >= native.load64(native.pointer(members), COUNT_AT) then
+            return values.NIL
+        end
+
+        return native.load64(native.pointer(members + FIRST_AT + place * MEMBER_BYTES), 0)
+    end
+end
+
 -- Whether `value` is what a field of `what` holds.
 local function admits(ctx: voidptr, what: uint64, value: uint64): boolean
     local kind = what & KIND_MASK

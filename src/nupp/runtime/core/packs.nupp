@@ -39,6 +39,19 @@ export function make(ctx: voidptr, count: uint64): uint64
     return pack
 end
 
+--- A pack of the first `count` of two values, which are borrowed.
+export function pair(ctx: voidptr, first: uint64, second: uint64, count: uint64): uint64
+    local pack = make(ctx, count)
+    nativeclaims.claimAny(ctx, first)
+    native.store64(placeOf(pack, 0ULL), 0, first)
+    if count > 1ULL then
+        nativeclaims.claimAny(ctx, second)
+        native.store64(placeOf(pack, 1ULL), 0, second)
+    end
+
+    return pack
+end
+
 -- Gives `to` at `at` the `count` values of `from` that start at `first`. They move out
 -- of a pack the caller's claim is the only one on, and any other keeps its own.
 local function move(ctx: voidptr, from: uint64, first: uint64, to: uint64, at: uint64, count: uint64): nil

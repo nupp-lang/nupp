@@ -115,8 +115,15 @@ export function describe(
         words[#words + 1] = row.kind == "list" and whatOf(types, row.of[1], row.holds, layoutOf)
             or row.kind == "pack" and members.ANY as integer
             or 0
-        words[#words + 1] = record_ and #row.fields or 0
+        const counted = #words + 1
+        words[counted] = 0
         for _, field in ipairs(record_ and row.fields or {}) do
+            -- The field with the class has no name, and code that asks for one doesn't
+            -- see it.
+            if field.name == "" then
+                continue
+            end
+            words[counted] += 1
             names[#words + 1] = field.name
             words[#words + 1] = 0
             words[#words + 1] = placeOf(types, number, field.id)

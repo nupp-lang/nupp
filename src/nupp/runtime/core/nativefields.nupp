@@ -1,0 +1,82 @@
+--[[
+The calls of the library on a table that native code can also make on one of its records,
+as the bytecode has a record as a table: reading and writing without a metatable, and
+going through its fields, in the order the record declares them.
+]]
+
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const nativeclaims = require("nupp.runtime.core.claims")
+const guestscope = require("nupp.runtime.core.guestscope")
+const texts = require("nupp.runtime.core.guesttexts")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const librarycalls = require("nupp.runtime.core.librarycalls")
+const librarytexts = require("nupp.runtime.core.librarytexts")
+const members = require("nupp.runtime.core.members")
+const packs = require("nupp.runtime.core.packs")
+const tablelibrary = require("nupp.runtime.core.tablelibrary")
+const dynamic = require("nupp.runtime.core.dynamic")
+
+--- Whether call `id` is one of those and `subject` such a record.
+export function has(id: uint64, subject: uint64): boolean
+    if id ~= librarycalls.RAWGET
+        and id ~= librarycalls.RAWSET
+        and id ~= librarycalls.NEXT
+        and id ~= librarycalls.NEXT_ALL
+        and id ~= tablelibrary.NEXT_PAIR
+    then
+        return false
+    end
+
+    return guestvalues.objkind(subject) == heap.KIND_NATIVE and not dynamic.callable(subject)
+end
+
+-- What `object` has under `key`, for as long as the call lasts.
+local function lent(ctx: voidptr, object: uint64, key: uint64): uint64
+    local value = members.read(ctx, object, key)
+    nativeclaims.releaseAny(ctx, value)
+
+    return value
+end
+
+-- The name of the first field after `key` that isn't nil, or nil past the last.
+local function following(ctx: voidptr, object: uint64, key: uint64): uint64
+    local place = members.after(ctx, object, key)
+    if place == members.ABSENT then
+        texts.libraryError(ctx, librarytexts.TEXT_NEXT_KEY)
+    end
+    local name = members.nameAt(ctx, object, place)
+    while name ~= values.NIL and lent(ctx, object, name) == values.NIL do
+        place = place + 1ULL
+        name = members.nameAt(ctx, object, place)
+    end
+
+    return name
+end
+
+--- Runs call `id` on the record `subject`.
+export function call(ctx: voidptr, id: uint64, subject: uint64, key: uint64, value: uint64): uint64
+    local object = subject & values.PAYLOAD
+    if id == librarycalls.RAWGET then
+        return lent(ctx, object, key)
+    elseif id == librarycalls.RAWSET then
+        nativeclaims.claimAny(ctx, key)
+        nativeclaims.claimAny(ctx, value)
+        local status = members.write(ctx, object, key, value)
+        if status == members.OWNER_CYCLE then
+            error("rawset: the value may own the record")
+        elseif status ~= members.WRITTEN then
+            error("bad argument #1 to 'rawset' (a record without that field)")
+        end
+
+        return subject
+    end
+    local name = following(ctx, object, key)
+    if id ~= librarycalls.NEXT_ALL then
+        return name
+    elseif name == values.NIL then
+        return values.TAG_OBJ | packs.pair(ctx, values.NIL, values.NIL, 1ULL)
+    end
+
+    return values.TAG_OBJ | packs.pair(ctx, name, lent(ctx, object, name), 2ULL)
+end
