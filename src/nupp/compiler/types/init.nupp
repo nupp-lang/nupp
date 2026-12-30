@@ -1130,6 +1130,11 @@ local constArena: {[string]: ConstTerm} = {}
 -- may lead back to each other in any way (`nupp.compiler.lastingobjects`).
 local everyMade: {any} = {}
 
+--- Types, packs and constants retained for the life of this process.
+export function retainedCount(): integer
+    return #everyMade
+end
+
 local function flowIdentity(value: any): integer
     if value == nil then
         return 0

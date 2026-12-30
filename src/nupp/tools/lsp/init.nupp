@@ -2062,6 +2062,55 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         return type(uri) == "string" and uri or nil
     end
 
+    -- NUPP_LSP_MEMORY=1 settles the guest after each edit. A larger interval
+    -- samples less often, and zero observes the normal collection schedule.
+    local interval = math.tointeger(tonumber(os.getenv("NUPP_LSP_MEMORY") or "") or -1)
+    local edits = 0
+
+    local function reportMemory(method: string): nil
+        if method == "textDocument/didChange" then
+            edits = edits + 1
+        elseif method ~= "textDocument/didOpen" and method ~= "textDocument/didClose" then
+            return
+        end
+
+        local before = math.floor(collectgarbage("count") * 1024)
+        local live = -1
+        if interval
+            and interval > 0
+            and (
+                interval == 1
+                or (method == "textDocument/didChange" and edits % interval == 0)
+                or next(s.documents) == nil
+            )
+        then
+            collectgarbage("collect")
+            live = math.floor(collectgarbage("count") * 1024)
+        end
+
+        -- A revision number is local to a graph. Count each stamp once even
+        -- when several modules were typed in the same revision. The process
+        -- also retains interned types after their module answers are gone.
+        local revisions, modules = 0, 0
+        eachGraph(function(inc)
+            local seen: {[integer]: boolean} = {}
+            for _, entry in pairs(inc.q.memo.typedModule or {}) do
+                if not entry.released then
+                    modules = modules + 1
+                    if not seen[entry.changedAt] then
+                        seen[entry.changedAt] = true
+                        revisions = revisions + 1
+                    end
+                end
+            end
+        end)
+        io.stderr:write(
+            (
+                "nupp-lsp-memory method=%s edit=%d guestBytes=%d liveBytes=%d typedRevisions=%d typedModules=%d retainedTypes=%d\n"
+            ):format(method, edits, before, live, revisions, modules, T.retainedCount())
+        )
+    end
+
     local function dispatch(msg)
         if type(msg) == "table" and msg.method then
             if msg.method ~= "exit" and (shutDown or (not initialized and msg.method ~= "initialize")) then
@@ -2092,6 +2141,9 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             if handler then
                 local hOk, err = pcall(handler, msg.id, msg.params)
                 answering = nil
+                if interval and interval >= 0 then
+                    reportMemory(msg.method)
+                end
                 if not hOk and host and err == host.cancellation then
                     -- Work that gave up because the request was cancelled. Nothing was
                     -- computed and nothing is wrong; the client is told what it asked
