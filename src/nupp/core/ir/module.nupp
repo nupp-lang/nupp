@@ -14,6 +14,7 @@ local layout = require("nupp.core.ir.layout")
 local memories = require("nupp.core.ir.memory")
 local metatable = require("nupp.internal.metatable")
 local records = require("nupp.core.ir.records")
+local scalars = require("nupp.core.ir.scalars")
 local units = require("nupp.core.ir.unit")
 local wire = require("nupp.core.ir.wire")
 
@@ -327,6 +328,55 @@ export function source(m: Module, place: integer): units.Source?
     local file = among(m, layout.SOURCES, place - 1, 0, count(m, layout.STRINGS), "string")
 
     return {file = text(m, file), line = cell(m, layout.SOURCES, place - 1, 1)}
+end
+
+--- What the variables of function `id` hold at each of its suspension points, by
+--- operation, all from 0. `value` is -1 for a constant. It has none where the module
+--- doesn't say.
+export function labels(m: Module, id: integer): {[integer]: {graphs.Label}}
+    local out: {[integer]: {graphs.Label}} = {}
+    local rows: integer = has(m, layout.LABELS) and count(m, layout.LABELS) or 0
+    local low: integer, high: integer = 0, rows
+    while low < high do
+        local middle = (low + high) // 2
+        if cell(m, layout.LABELS, middle, 0) < id then
+            low = middle + 1
+        else
+            high = middle
+        end
+    end
+    for row = low, rows - 1 do
+        if cell(m, layout.LABELS, row, 0) ~= id then
+            break
+        end
+        local at = among(m, layout.LABELS, row, 1, functionWord(m, id, layout.FUNCTION_OPERATIONS), "operation")
+        local name = among(m, layout.LABELS, row, 2, count(m, layout.STRINGS), "string")
+        local what = among(m, layout.LABELS, row, 5, layout.LABEL_STRING + 1, "constant")
+        local held = cell(m, layout.LABELS, row, 6) | cell(m, layout.LABELS, row, 7) << 32
+        local constant: any = nil
+        if what == layout.LABEL_BOOLEAN then
+            constant = held == 1
+        elseif what == layout.LABEL_INTEGER then
+            constant = held
+        elseif what == layout.LABEL_FLOAT then
+            constant = scalars.floatOf("f64", held)
+        elseif what == layout.LABEL_STRING then
+            constant = text(m, among(m, layout.LABELS, row, 6, count(m, layout.STRINGS), "string"))
+        end
+        local listed: {graphs.Label} = out[at] or {}
+        listed[
+            #listed + 1
+        ] = {
+            name = text(m, name),
+            which = cell(m, layout.LABELS, row, 3),
+            among = cell(m, layout.LABELS, row, 4),
+            value = what == layout.LABEL_VALUE and held or -1,
+            constant = what ~= layout.LABEL_VALUE and {value = constant} or nil
+        }
+        out[at] = listed
+    end
+
+    return out
 end
 
 local function checkStrings(m: Module): nil

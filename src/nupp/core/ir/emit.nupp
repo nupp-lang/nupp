@@ -70,6 +70,7 @@ export record Emitter
     done: {Done}
     places: Words
     positions: Words
+    labels: Words
 
     -- Whether functions get a revision.
     revised: boolean
@@ -134,6 +135,7 @@ export function withShape(types: graphs.Types, shape: records.Layout, revised: b
         done = {},
         places = words.new(),
         positions = words.new(),
+        labels = words.new(),
         revised = revised
     )
 end
@@ -215,6 +217,46 @@ export function begin(e: Emitter, name: string, takes: graphs.Signature): Body
         needed = {},
         place = e.positions.count
     )
+end
+
+const LOW_WORD: integer = 0xffffffff
+
+--- Says that the variable `label` is there at the last operation of `b`, a suspension
+--- point.
+--- @raises string when it is a constant no variable of the source has
+export function label(b: Body, label_: graphs.Label): nil
+    local e, constant = b.e, label_.constant
+    local what: integer, word: integer = layout.LABEL_VALUE, 0
+    if constant == nil then
+        word = label_.value - 1
+    else
+        local held = (constant as {value: any}).value
+        if held == nil then
+            what = layout.LABEL_NIL
+        elseif type(held) == "boolean" then
+            what, word = layout.LABEL_BOOLEAN, held and 1 or 0
+        elseif math.type(held) == "integer" then
+            what, word = layout.LABEL_INTEGER, held as integer
+        elseif type(held) == "number" then
+            what, word = layout.LABEL_FLOAT, scalars.bitsOf("f64", held as number)
+        elseif type(held) == "string" then
+            what, word = layout.LABEL_STRING, text(e, held as string)
+        else
+            error(("%s: has %s as a constant %s"):format(b.name, label_.name, type(held)), 0)
+        end
+    end
+    for _, each in ipairs({
+        #e.done,
+        b.column.count - 1,
+        text(e, label_.name),
+        label_.which,
+        label_.among,
+        what,
+        word & LOW_WORD,
+        word >> 32 & LOW_WORD
+    }) do
+        put(e.labels, each)
+    end
 end
 
 --- How many blocks and operations `b` has.
@@ -939,6 +981,9 @@ export function module(e: Emitter, unit: units.Unit, placed: boolean?): string
         sections[layout.PLACES], sections[layout.POSITIONS] = words.text(e.places), words.text(e.positions)
         if sources.count > 0 then
             sections[layout.SOURCES] = words.text(sources)
+        end
+        if e.labels.count > 0 then
+            sections[layout.LABELS] = words.text(e.labels)
         end
     end
 

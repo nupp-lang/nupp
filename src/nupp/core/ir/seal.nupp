@@ -34,8 +34,9 @@ export function numbered(g: graphs.Graph): {[integer]: integer}
     return ids
 end
 
--- Emits `g` as the next function of `e`.
-local function function_(e: emits.Emitter, g: graphs.Graph): nil
+-- Emits `g` as the next function of `e`, with its variables' names where it is
+-- `labelled`.
+local function function_(e: emits.Emitter, g: graphs.Graph, labelled: boolean): nil
     local ids = numbered(g)
     local b = emits.begin(e, g.name, g.signature)
 
@@ -95,6 +96,15 @@ local function function_(e: emits.Emitter, g: graphs.Graph): nil
                 edges,
                 g.positions[at]
             )
+            for _, label in ipairs(labelled and g.labels[at] or {}) do
+                emits.label(b, {
+                    name = label.name,
+                    which = label.which,
+                    among = label.among,
+                    value = label.constant == nil and ids[label.value] as integer or 0,
+                    constant = label.constant
+                })
+            end
         end
     end
     emits.finish(b)
@@ -107,7 +117,7 @@ local function write(unit: units.Unit, shape: records.Layout, placed: boolean, r
         emits.typeOf(e, variable)
     end
     for _, g in ipairs(unit.functions) do
-        function_(e, g)
+        function_(e, g, revised)
     end
 
     return emits.module(e, unit, placed)
