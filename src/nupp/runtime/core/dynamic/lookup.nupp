@@ -1,0 +1,248 @@
+--[[
+Where `base[key]` on dynamic values leads (nupp.runtime.core.dynamic.table).
+
+The base is a table, an object of native code or a string, and `__index` and `__newindex`
+work on each as on Lua's tables. Nothing here calls a function or makes an error: it says
+which one the caller has to.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const claims = require("nupp.runtime.vm.claims")
+const claimtables = require("nupp.runtime.core.claimtables")
+const dynamicvalues = require("nupp.runtime.core.dynamic")
+const tables = require("nupp.runtime.core.coretables")
+const strings = require("nupp.runtime.core.corestrings")
+const members = require("nupp.runtime.core.members")
+const nativeclaims = require("nupp.runtime.core.claims")
+const nativestate = require("nupp.runtime.core.nativestate")
+
+--- What `find` and `place` answer: that it's done, that a function has to be called, or
+--- why it can't be, for `failure.access`. The rest are what `claimtables.store`
+--- answers.
+export const DONE: uint64 = 0ULL
+
+--- The function is where the second result of a call goes, and the object it is for, or
+--- the one that can't be indexed, where the first does. Both are lent.
+export const CALL: uint64 = 8ULL
+
+export const NOT_INDEXED: uint64 = 1ULL
+export const TOO_LONG: uint64 = 2ULL
+export const NO_FIELD: uint64 = 6ULL
+
+-- How many `__index` or `__newindex` one access goes through.
+const CHAIN: uint64 = 2000ULL
+
+-- What a store frees at once, so that entries can't pile up faster than they go.
+const STORE_STEPS: uint64 = 4ULL
+
+-- "__index" and "__newindex", as words with the first byte lowest.
+const INDEX_WORD: uint64 = 0x007865646e695f5fULL
+const INDEX_BYTES: uint64 = 7ULL
+const NEWINDEX_WORD: uint64 = 0x646e6977656e5f5fULL
+const NEWINDEX_REST: uint64 = 0x7865ULL
+const NEWINDEX_BYTES: uint64 = 10ULL
+
+local function kindOf(value: uint64): uint64
+    if not heap.isObject(value) then
+        return 0ULL
+    end
+
+    return @unsafe heap.objectHeader(value).kind as uint64
+end
+
+-- The string of the first `count` bytes of the two words, claimed for as long as native
+-- code runs.
+local function name(ctx: voidptr, first: uint64, rest: uint64, count: uint64): uint64
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local results = native.address(ctx) + native.word(nativestate.resultAt(0ULL))
+        native.store64(native.pointer(results), 0, first)
+        native.store64(native.pointer(results), 8, rest)
+        local made = values.TAG_OBJ | strings.make(h, results, count)
+        claimtables.adopt(native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*, made)
+
+        return made
+    end
+end
+
+--- Has strings take their methods from the table `library`, a dynamic value whose claim
+--- it takes, or from none for nil.
+export function setStrings(ctx: voidptr, library: uint64): nil
+    @unsafe do
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local before = q.strings
+        q.strings = 0ULL
+        if library ~= values.NIL then
+            q.strings = library & values.PAYLOAD
+        end
+        nativeclaims.release(ctx, before)
+    end
+end
+
+--- Lets go of what accesses keep between them, before `objects.stop`.
+export function stop(ctx: voidptr): nil
+    setStrings(ctx, values.NIL)
+    @unsafe do
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        nativeclaims.releaseAny(ctx, q.index)
+        nativeclaims.releaseAny(ctx, q.newindex)
+        q.index = 0ULL
+        q.newindex = 0ULL
+    end
+end
+
+-- The metamethod of `value` for reading, or for storing, or nil, as the metatable has
+-- it.
+local function metamethod(ctx: voidptr, value: uint64, storing: boolean): uint64
+    local kind = kindOf(value)
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local meta: uint64 = 0ULL
+        if kind == heap.KIND_TABLE then
+            if tables.meta(value & values.PAYLOAD) ~= values.NIL then
+                meta = tables.meta(value & values.PAYLOAD) & values.PAYLOAD
+            end
+        elseif kind == heap.KIND_NATIVE then
+            meta = members.classOf(q, value & values.PAYLOAD)
+        elseif kind == heap.KIND_STR then
+            meta = q.strings
+        end
+        if meta == 0ULL then
+            return values.NIL
+        end
+        if storing then
+            if q.newindex == 0ULL then
+                q.newindex = name(ctx, NEWINDEX_WORD, NEWINDEX_REST, NEWINDEX_BYTES)
+            end
+            return claimtables.peek(h, q, meta, q.newindex)
+        end
+        if q.index == 0ULL then
+            q.index = name(ctx, INDEX_WORD, 0ULL, INDEX_BYTES)
+        end
+
+        return claimtables.peek(h, q, meta, q.index)
+    end
+end
+
+-- Answers `status` about `subject`.
+local function outcome(ctx: voidptr, status: uint64, subject: uint64, method: uint64): uint64
+    native.store64(ctx, nativestate.resultAt(0ULL), subject)
+    native.store64(ctx, nativestate.resultAt(1ULL), method)
+
+    return status
+end
+
+--- Looks for `base[key]`, both lent. The value goes where the first result of a call
+--- does, with a claim on it that is the caller's.
+export function find(ctx: voidptr, base: uint64, key: uint64): uint64
+    local held = base
+    local step: uint64 = 0ULL
+    while step < CHAIN do
+        local kind = kindOf(held)
+        local value = values.NIL
+        if kind == heap.KIND_TABLE then
+            @unsafe do
+                value = claimtables.read(
+                    native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
+                    native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*,
+                    held & values.PAYLOAD,
+                    key
+                )
+            end
+        elseif kind == heap.KIND_NATIVE then
+            value = members.read(ctx, held & values.PAYLOAD, key)
+        end
+        if value ~= values.NIL then
+            native.store64(ctx, nativestate.resultAt(0ULL), value)
+
+            return DONE
+        end
+        local method = metamethod(ctx, held, false)
+        if method == values.NIL then
+            if kind == heap.KIND_TABLE or kind == heap.KIND_NATIVE and not dynamicvalues.callable(held) then
+                native.store64(ctx, nativestate.resultAt(0ULL), values.NIL)
+
+                return DONE
+            end
+
+            return outcome(ctx, NOT_INDEXED, held, values.NIL)
+        elseif dynamicvalues.callable(method) then
+            return outcome(ctx, CALL, held, method)
+        end
+        held = method
+        step = step + 1ULL
+    end
+
+    return outcome(ctx, TOO_LONG, base, values.NIL)
+end
+
+-- Stores into a table or a field, and answers `DONE` or why it can't.
+local function put(ctx: voidptr, kind: uint64, base: uint64, key: uint64, value: uint64): uint64
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local status = NO_FIELD
+        if kind == heap.KIND_TABLE then
+            status = claimtables.store(h, q, base & values.PAYLOAD, key, value)
+        elseif kind == heap.KIND_NATIVE and members.write(ctx, base & values.PAYLOAD, key, value) then
+            status = DONE
+        end
+        if status == DONE then
+            nativeclaims.settle(h, q, STORE_STEPS)
+        end
+
+        return status
+    end
+end
+
+-- Whether a store under `key` goes into table `base` whatever its metatable says.
+local function present(ctx: voidptr, base: uint64, key: uint64): boolean
+    @unsafe do
+        return tables.meta(base & values.PAYLOAD) == values.NIL
+            or claimtables.peek(
+                native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
+                native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*,
+                base & values.PAYLOAD,
+                key
+            ) ~= values.NIL
+    end
+end
+
+--- Stores `value` under `key` for `base[key] = value`, and takes the claims on the two
+--- where it is done. Otherwise they stay the caller's. `base` is lent.
+export function place(ctx: voidptr, base: uint64, key: uint64, value: uint64): uint64
+    local held = base
+    local step: uint64 = 0ULL
+    while step < CHAIN do
+        local kind = kindOf(held)
+        local method = values.NIL
+        local status = NO_FIELD
+        if kind == heap.KIND_NATIVE then
+            status = put(ctx, kind, held, key, value)
+            if status == DONE then
+                return DONE
+            end
+        end
+        if kind ~= heap.KIND_TABLE or not present(ctx, held, key) then
+            method = metamethod(ctx, held, true)
+        end
+        if method == values.NIL then
+            if kind == heap.KIND_TABLE then
+                status = put(ctx, kind, held, key, value)
+            elseif kind ~= heap.KIND_NATIVE or dynamicvalues.callable(held) then
+                status = NOT_INDEXED
+            end
+
+            return outcome(ctx, status, held, values.NIL)
+        elseif dynamicvalues.callable(method) then
+            return outcome(ctx, CALL, held, method)
+        end
+        held = method
+        step = step + 1ULL
+    end
+
+    return outcome(ctx, TOO_LONG, base, values.NIL)
+end

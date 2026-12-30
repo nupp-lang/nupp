@@ -11,6 +11,7 @@ const heap = require("nupp.runtime.vm.heap")
 const claims = require("nupp.runtime.vm.claims")
 const context = require("nupp.runtime.core.context")
 const guestscope = require("nupp.runtime.core.guestscope")
+const tables = require("nupp.runtime.core.coretables")
 
 -- The steps a last claim pays at once, which frees most objects where they die. The
 -- rest is paid for by what is made (nupp.runtime.core.objects).
@@ -32,6 +33,17 @@ export function queueOf(ctx: voidptr): uint64
     )
 end
 
+--- Frees waiting objects for at most `steps` steps, and gives back what those that are
+--- done had outside their slots, such as a table's entries.
+export function settle(h: heap.Heap*, q: claims.Queue*, steps: uint64): nil
+    claims.drain(h, q, steps)
+    @unsafe do
+        if h.released.count ~= 0ULL then
+            tables.drain(h)
+        end
+    end
+end
+
 --- Claims the object at `object`, whose count the caller left as it was.
 export function claim(ctx: voidptr, object: uint64): nil
     @unsafe claims.retainAddress(native.pointer(queueOf(ctx)) as claims.Queue*, object)
@@ -43,7 +55,7 @@ export function release(ctx: voidptr, object: uint64): nil
         local h = native.pointer(heapOf(ctx)) as heap.Heap*
         local q = native.pointer(queueOf(ctx)) as claims.Queue*
         claims.releaseAddress(h, q, object)
-        claims.drain(h, q, RELEASE_STEPS)
+        settle(h, q, RELEASE_STEPS)
     end
 end
 
@@ -58,7 +70,7 @@ export function releaseAny(ctx: voidptr, value: uint64): nil
         local h = native.pointer(heapOf(ctx)) as heap.Heap*
         local q = native.pointer(queueOf(ctx)) as claims.Queue*
         claims.release(h, q, value)
-        claims.drain(h, q, RELEASE_STEPS)
+        settle(h, q, RELEASE_STEPS)
     end
 end
 

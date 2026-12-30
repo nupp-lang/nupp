@@ -206,8 +206,8 @@ reclaim cycles.
    arbitrarily, at no cost. Trees with parent pointers, doubly linked lists
    and recursive graphs need no annotation for each link.
 2. Strong references between independently owned groups must form an acyclic
-   graph. A new object that leads to no older one can go into any number of
-   containers, as nothing leads back from it yet.
+   graph. A new object can go into any number of containers, unless what it
+   was built around, or was given before, leads back to one of them.
 3. Weak references cross those boundaries freely. A program declares one with
    a [weak field](language-core.md#weak-fields-and-ownership-rings).
 4. Where a store could make two groups own each other, the compiler first
@@ -233,10 +233,10 @@ approval of its own. Refusals, source changes and false positives are
 measured across the compiler and the language server. A false positive is a
 refused store that could not have closed an ownership cycle.
 
-The check refuses 5 stores in the 1,455 files under `src/`, all in the
+The check refuses 5 stores in the 1,456 files under `src/`, all in the
 bounded cache's list of entries. They are real cycles, and one `weak` field
 resolves them. It refuses none in the language server's own files, and no
-refusal left is a false positive. Another 6,659 stores have a type the check
+refusal left is a false positive. Another 9,200 stores have a type the check
 can't see through, and how many of those would raise is unknown until the
 check runs in a test build. The compiler's types count as kept until it
 exits. Once it frees unused types, an owner for each revision has to take

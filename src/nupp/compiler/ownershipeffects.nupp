@@ -539,6 +539,10 @@ export function infer(info: any, contents: any, reading: Reading): Owns
     end
 
     local function resultOf(call: any, slot: integer): Origin
+        if slot > 1 and call.constructorEntry then
+            -- A constructor gives the one object it fills.
+            return nowhere()
+        end
         local args = storeeffects.arguments(call)
         if args == nil or slot > MAX_RESULTS or storeeffects.reads(call) then
             return anywhere()

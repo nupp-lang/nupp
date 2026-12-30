@@ -91,6 +91,12 @@ source field is live while its tokens are still uninitialized.
 
 [example]: ../compiler/portable-ir-examples.md#continuations
 
+Module-local indices are meaningful only inside their own immutable
+generation. Save logical identities and revisions. Rebind a saved type,
+function, field or resume point to the destination's local ID once per
+identity. Never persist a mapping address or require the old numbering.
+See [IR identities](../planning/rewrite-core/typed-bytecode.md#image-format).
+
 ## Loading a save
 
 Validate format, bounded sizes, IDs, schema versions, code identities,
