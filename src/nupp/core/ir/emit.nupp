@@ -901,6 +901,14 @@ export function module(e: Emitter, unit: units.Unit, placed: boolean?): string
     end
     local rows, needs, bodies = functionRows(e, found)
     local types, parts, fields = typeWords(e)
+    -- The files come last, so nothing else is numbered otherwise without them.
+    local sources = words.new()
+    if placed ~= false then
+        for _, source in ipairs(unit.sources or {}) do
+            put(sources, text(e, source.file))
+            put(sources, source.line)
+        end
+    end
     local strings, offset: integer = words.new(), 0
     for _, each in ipairs(e.names.strings) do
         put(strings, offset)
@@ -929,6 +937,9 @@ export function module(e: Emitter, unit: units.Unit, placed: boolean?): string
     }
     if placed ~= false then
         sections[layout.PLACES], sections[layout.POSITIONS] = words.text(e.places), words.text(e.positions)
+        if sources.count > 0 then
+            sections[layout.SOURCES] = words.text(sources)
+        end
     end
 
     return assemble(sections)

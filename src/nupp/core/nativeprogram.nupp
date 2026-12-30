@@ -12,7 +12,6 @@ const lowering = require("nupp.core.lowering.own.typed.unit")
 const machine = require("nupp.compiler.backend.ir")
 const programtext = require("nupp.core.programtext")
 const reader = require("nupp.compiler.backend.reader")
-const runner = require("nupp.core.unitrunner")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
 const start = require("nupp.runtime.core.programdata")
 const nativemembers = require("nupp.core.nativemembers")
@@ -42,11 +41,22 @@ const ENTER_DYNAMIC = "nupp.runtime.core.dynamic.call.enter"
 -- The runtime function that goes on with a frame, which the program brings.
 const ENTER = "nupp.runtime.core.continuation.enter"
 
+-- The one that goes on with a chain of frames from inside a frame, which the program
+-- brings, and what that calls.
+const AGAIN = "nupp.runtime.core.continuation.again"
+const RESUME = "nupp.runtime.core.nativetasks.resume"
+
+-- The runtime functions that run a whole program and its first function, the latter of
+-- which the program brings.
+const MAIN = "nupp.runtime.core.nativemain"
+const RUN_MAIN = "run"
+const START_MAIN = MAIN .. ".start"
+
 -- What C finds the program's description by.
 const DESCRIPTION = "nupp_program_description"
 
--- The runtime's functions that native/corec/nativeprogram.c opens and closes a program
--- with, which are among the entries and roots of every program.
+-- The runtime's functions that native/program/nativeprogram.c opens and closes a
+-- program with, which are among the entries and roots of every program.
 const ENTRIES: {
     {string}
 } = {
@@ -170,6 +180,56 @@ return v13
 ]]
         ):format(ENTER_DYNAMIC, nativestate.CONSTANTS as integer, at * WORD_BYTES, nativestate.STATUS as integer)
     )[1]
+end
+
+-- Has the calls in `f` as Nupp's own code makes them. The reader takes a function
+-- outside the text for one of C's.
+local function internal(f: machine.Function): machine.Function
+    for _, signature in ipairs(f.signatures) do
+        signature.convention = machine.INTERNAL
+    end
+
+    return f
+end
+
+-- The function that calls `RESUME` for it.
+local function again(): machine.Function
+    return internal(
+        reader.read(
+            (
+                [[
+function %%%s(i64, i64, i64, i64) -> i64 tail {
+sig0 = (i64, i64, i64, i64) -> i64 tail
+fn1 = %%%s sig0
+block0(v0: i64, v1: i64, v2: i64, v3: i64):
+v4 = call fn1(v0, v1, v2, v3)
+return v4
+}
+]]
+            ):format(AGAIN, RESUME)
+        )[1]
+    )
+end
+
+-- The function that starts the program: it calls `name`, which has no parameters and no
+-- results, and leaves its status in the context.
+local function starting(name: string): machine.Function
+    return internal(
+        reader.read(
+            (
+                [[
+function %%%s(i64) -> i64 tail {
+sig0 = (i64) -> i64 tail
+fn1 = %%%s sig0
+block0(v0: i64):
+v1 = call fn1(v0)
+store.i64 v1, v0+%d
+return v1
+}
+]]
+            ):format(START_MAIN, name, nativestate.STATUS as integer)
+        )[1]
+    )
 end
 
 -- What the runtime knows type `type_` of a module as: the number of its layout.
@@ -348,25 +408,27 @@ export type Source = {
     --- (nupp.core.lowering.own.typed.adapters).
     adapters: {[string]: string},
 
+    --- The function that a whole program starts with
+    --- (nupp.core.lowering.own.typed.requires), which native/program/entry.c runs.
+    start: string?,
+
     --- The runtime's functions beside those the IR calls, what else is compiled with
     --- them, code of its own that isn't IR, and what C runs, all as
     --- nupp.core.programtext has them.
     modules: {any},
     roots: {{string}},
-    code: {[string]: runner.Given},
+    code: {machine.Function},
     entries: {string}
 }
 
--- Adds what the functions of `code` call of the runtime, and what C calls, to `roots`,
--- and the modules they are in to `sources`.
-local function addCalled(code: {[string]: runner.Given}, roots: {{string}}, sources: {any}): nil
+-- Adds the functions of the runtime among those `called`, less the program's `own`, and
+-- what C calls, to `roots`, and the modules they are in to `sources`.
+local function addCalled(called: {[string]: boolean}, own: {[string]: boolean}, roots: {{string}}, sources: {any}): nil
     local root = assert(os.getenv("NUPP_COMPILER_ROOT")) as string
     local seen: {[string]: boolean}, names: {string} = {}, {}
-    for _, given in pairs(code) do
-        for _, name in ipairs(given.machine.importNames) do
-            if code[name] == nil and not seen[name] and name:sub(1, #RUNTIME) == RUNTIME then
-                seen[name], names[#names + 1] = true, name
-            end
+    for name in pairs(called) do
+        if not own[name] and name:sub(1, #RUNTIME) == RUNTIME then
+            names[#names + 1] = name
         end
     end
     for _, entry in ipairs(ENTRIES) do
@@ -391,9 +453,9 @@ local function addCalled(code: {[string]: runner.Given}, roots: {{string}}, sour
     end
 end
 
---- Writes `source` for the platform `target`. Answers how many bytes of the arena its
---- longest chain of calls takes, but for one that comes back to itself. `mode` is
---- "normal", or "spill" to keep no value in a register.
+--- Writes `source` for the platform `target`, one function at a time. Answers how many
+--- bytes of the arena the runtime's longest chain of calls takes, but for one that
+--- comes back to itself. `mode` is "normal", or "spill" to keep no value in a register.
 --- @raises string when a function holds something with no machine form yet
 export function emit(
     source: Source,
@@ -404,13 +466,39 @@ export function emit(
 ): integer
     local m = source.module
     local errors_, packs = modules.typeNamed(m, "error"), modules.typeNamed(m, "pack")
-    local whole = lowering.lower(
+    local begun = lowering.begin(
         m,
         nativestate.RESULTS as integer,
         context.SERVICE_SCOPE as integer,
         nativestate.CONSTANTS as integer,
         layoutOf
     )
+    local whole = begun.lowered
+    local text = programtext.open(target, mode, cacheDirectory, write)
+    local own: {[string]: boolean}, called: {[string]: boolean} = {}, {}
+
+    local function add(f: machine.Function): nil
+        own[f.name] = true
+        for _, name in ipairs(f.importNames) do
+            called[name] = true
+        end
+        text.add({machine = f, depth = 1})
+    end
+
+    -- A frame has its function's number, from 1.
+    local resumes: {integer | string} = {0}
+    for id in ipairs(begun.views) do
+        lowering.add(begun, id)
+        local f = whole.functions[id] as machine.Function
+        local resumed: machine.Function? = whole.resumed[id]
+        whole.functions[id], whole.resumed[id] = nil, nil
+        add(f)
+        resumes[id + 1] = 0
+        if resumed ~= nil then
+            add(resumed as machine.Function)
+            resumes[id + 1] = programtext.symbolOf(resumed.name, target)
+        end
+    end
     local tables, numbers = laidOut(whole, m, source.adapters)
     local d = Data(
         whole = whole,
@@ -429,47 +517,46 @@ export function emit(
     for index, constant in ipairs(whole.constants) do
         d.run[index] = constantOf(d, constant, index - 1)
     end
-    local code: {[string]: runner.Given} = {}
-    for name, given in pairs(source.code) do
-        code[name] = given
-    end
-    -- A frame has its function's number, from 1.
-    local resumes: {integer | string} = {0}
-    for id, f in ipairs(whole.functions) do
-        code[f.name] = {machine = f, depth = 1}
-        resumes[id + 1] = 0
-        local resumed: machine.Function? = whole.resumed[id]
-        if resumed ~= nil then
-            code[resumed.name] = {machine = resumed, depth = 1}
-            resumes[id + 1] = d.symbol(resumed.name)
-        end
-    end
-    local called: {integer | string} = {}
+    local entered: {integer | string} = {}
     for number = 0, #tables do
-        called[number + 1] = 0
+        entered[number + 1] = 0
     end
     for name, adapter in pairs(source.adapters) do
-        called[(numbers[name] as integer) + 1] = d.symbol(adapter)
+        entered[(numbers[name] as integer) + 1] = d.symbol(adapter)
     end
     addText(d, d.symbol("resumes"), quads(resumes))
-    addText(d, d.symbol("adapters"), quads(called))
+    addText(d, d.symbol("adapters"), quads(entered))
     local place = #d.run
     d.run[place + 1], d.run[place + 2] = d.symbol("resumes"), d.symbol("adapters")
-    code[ENTER] = {machine = entering(place), depth = 1}
-    code[ENTER_DYNAMIC] = {machine = calling(place + 1), depth = 1}
+    add(entering(place))
+    add(calling(place + 1))
+    add(again())
+    for _, f in ipairs(source.code) do
+        add(f)
+    end
+    local entries: {string} = {table.unpack(source.entries)}
+    if source.start ~= nil then
+        add(starting(source.start as string))
+        called[MAIN .. "." .. RUN_MAIN] = true
+        entries[#entries + 1] = MAIN .. "." .. RUN_MAIN
+    end
     local sources: {any} = {table.unpack(source.modules)}
     local roots: {{string}} = {table.unpack(source.roots)}
-    addCalled(code, roots, sources)
-    local entries: {string} = {table.unpack(source.entries)}
+    addCalled(called, own, roots, sources)
     for _, entry in ipairs(ENTRIES) do
         entries[#entries + 1] = table.concat(entry, ".")
     end
 
-    return programtext.emit(
-        {modules = sources, roots = roots, code = code, entries = entries, data = dataText(d, target)},
-        target,
-        mode,
-        cacheDirectory,
-        write
-    )
+    local others: {string} = {}
+    for name in pairs(own) do
+        others[#others + 1] = name
+    end
+
+    return text.finish({
+        modules = sources,
+        roots = roots,
+        others = others,
+        entries = entries,
+        data = dataText(d, target)
+    })
 end

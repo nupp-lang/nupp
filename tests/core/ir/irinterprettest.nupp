@@ -59,6 +59,19 @@ function M.aLoopSwapsItsParameters(): nil
     test.eq(errorText(task), "tests.unit:0: integer overflow")
 end
 
+-- The operations' lines are the unit's, by file, and one that has none is 0.
+function M.anErrorNamesItsLine(): nil
+    local w = world()
+    declareFibonacci(w)
+    w.unit.sources = {{file = "tests/fibonacci.nupp", line = 12}, {file = "tests/other.nupp", line = 70000}}
+    for at in ipairs(w.unit.functions[1].positions) do
+        w.unit.functions[1].positions[at] = 2
+    end
+    local failed, _, task = run(w, "fibonacci", {100})
+    test.eq(failed, "failed")
+    test.eq(errorText(task), "tests/other.nupp:70000: integer overflow")
+end
+
 function M.theLastReleaseDropsAnObjectAndThenWhatItHolds(): nil
     local w = world()
     declareNode(w)

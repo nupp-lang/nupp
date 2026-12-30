@@ -95,6 +95,9 @@ export type Kinds = {
 }
 
 export function world(): Kinds
+    for name in pairs(captured) do
+        captured[name] = nil
+    end
     local all = graph.types()
     local of: {[string]: integer} = {}
     for _, kind in ipairs({

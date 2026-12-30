@@ -78,7 +78,7 @@ const {
     numeric,
     truth
 } = require("nupp.compiler.ir.operators")
-const {destroy, invoke, pick, raising, reraise, returned} = require("nupp.compiler.ir.calls")
+const {append, destroy, invoke, pick, raising, reraise, returned} = require("nupp.compiler.ir.calls")
 
 const PLAIN = graphs.PLAIN
 const REF = graphs.REF
@@ -133,6 +133,10 @@ local function libraryOperation(p: Place, args: {integer}, dst: integer): intege
         return refuse(p, ("calls the library's %d, which has no name"):format(id))
     elseif row.name == "ERROR" and #args == 3 then
         raising(p, args)
+
+        return nil
+    elseif row.name == "PACK_APPEND" and typeOf(p, args[2]) == k.pack then
+        append(p, {args[2], args[3]})
 
         return nil
     elseif row.name == "CONCAT2" and #args == 3 and isText(p, args[2]) and isText(p, args[3]) then

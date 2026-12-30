@@ -11,6 +11,7 @@ const nativeclaims = require("nupp.runtime.core.claims")
 const bitlibrary = require("nupp.runtime.core.bitlibrary")
 const call = require("nupp.runtime.core.dynamic.call")
 const dynamicvalues = require("nupp.runtime.core.dynamic")
+const wide = require("nupp.runtime.core.coreintegers")
 const guestarith = require("nupp.runtime.core.guestarith")
 const guesterrors = require("nupp.runtime.core.guesterrors")
 const guestmeta = require("nupp.runtime.core.guestmeta")
@@ -28,9 +29,12 @@ local function gives(ctx: voidptr, value: uint64): uint64
 end
 
 local function tells(ctx: voidptr, truth: boolean): uint64
-    native.store64(ctx, nativestate.resultAt(0ULL), native.asWord(truth))
+    local value: uint64 = values.FALSE
+    if truth then
+        value = values.TRUE
+    end
 
-    return 0ULL
+    return gives(ctx, value)
 end
 
 local function wrong(ctx: voidptr, fault: uint64, a: uint64, b: uint64): uint64
@@ -51,7 +55,10 @@ end
 local function arithmetic(ctx: voidptr, operation: uint64, left: uint64, right: uint64): uint64
     local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
     local result = guestarith.arithmetic(operation, a, b)
-    if result == values.NIL then
+    if result == values.NIL and operation <= guestarith.MUL and wide.isInteger(a) and wide.isInteger(b) then
+        -- One past the end fails, as it does for integers whose types are known.
+        return gives(ctx, numbers.checkedArithmetic(ctx, operation, a, b))
+    elseif result == values.NIL then
         result = guestarith.wideresult(ctx, operation, a, b)
     end
     if result == values.FALSE then
@@ -128,8 +135,17 @@ end
 -- `set` is what the operator does to two Sets, or 0.
 local function bitwise(ctx: voidptr, id: uint64, meta: uint64, set: uint64, left: uint64, right: uint64): uint64
     local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
-    if set ~= 0ULL and guestsetops.route(ctx, set, a, b) == values.TRUE then
+    local route = values.NIL
+    if set ~= 0ULL then
+        route = guestsetops.route(ctx, set, a, b)
+    end
+    if route == values.TRUE then
         return gives(ctx, guestsetops.operate(ctx, set, a, b))
+    elseif route ~= values.NIL then
+        nativeclaims.claimAny(ctx, a)
+        nativeclaims.claimAny(ctx, b)
+
+        return call.metamethod(ctx, route, 3ULL, values.TAG_INTEGER | set, a, b)
     end
     local callee = guestmeta.binaryMeta(ctx, meta, a, b)
     if callee ~= 0ULL then

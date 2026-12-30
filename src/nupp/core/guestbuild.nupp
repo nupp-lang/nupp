@@ -3217,6 +3217,15 @@ export function inventory(caseName: string): any
     return programgraph.inventory(catalog, route.profile())
 end
 
+--- A case's whole program as the graphs that the portable typed IR is made of
+--- (nupp.core.typedbuild), with nothing taken from an earlier build.
+export function graphs(caseName: string): any
+    local case = assert(CASES[caseName], "unknown guest case: " .. caseName)
+    local catalog = programCatalog(caseName, caseFixture(case), case.version, coretarget.capture(), true)
+
+    return programgraph.compile(catalog, route.profile())
+end
+
 -- Fixture `name` compiled at profile `version` as a binary chunk's program:
 -- a program of its own, which a case loads (`chunks`).
 export function chunk(name: string, version: integer, target: coretarget.Snapshot?): any

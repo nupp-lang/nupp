@@ -15,9 +15,9 @@
  * until the program is closed. */
 struct nativeprogram {
   struct nativearena arena; /**< What its functions keep their frames in. */
-  struct runtimecall call;  /**< What C enters its functions with. */
-  uint64_t services;        /**< The scope each function takes last. */
-  uint64_t context;         /**< What each function takes first. */
+  struct runtimecall call; /**< What C enters its functions with. */
+  uint64_t services; /**< The scope each function takes last. */
+  uint64_t context; /**< What each function takes first. */
 };
 
 /** Opens the program linked into this executable, whose calls of the system go

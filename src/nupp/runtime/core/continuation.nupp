@@ -63,6 +63,9 @@ export const RESUMED: uint64 = 5ULL
 
 export const DRIVEN: uint64 = 6ULL
 
+--- What waits needs the first result as a string.
+export const TEXT: uint64 = 7ULL
+
 --- What a frame of the runtime's own has as its function.
 export const OWN: uint64 = 0xffffffffffffffffULL
 
@@ -90,4 +93,13 @@ export function enter(ctx: voidptr, id: uint64, frame: uint64, point: uint64, fi
     error("native code: an image without functions that go on")
 
     return id + frame + point + first + status
+end
+
+--- Goes on with a chain of frames from inside one, as `nativetasks.resume` does. The
+--- runtime's functions can't call themselves, so what builds an image puts a call of
+--- that in place of this.
+export function again(ctx: voidptr, chain: uint64, first: uint64, status: uint64): uint64
+    error("native code: an image without functions that go on")
+
+    return chain + first + status
 end
