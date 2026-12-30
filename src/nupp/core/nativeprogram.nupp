@@ -45,7 +45,7 @@ const ENTER = "nupp.runtime.core.continuation.enter"
 -- What C finds the program's description by.
 const DESCRIPTION = "nupp_program_description"
 
--- The runtime's functions that native/corec/nativeprogram.c opens and closes a program
+-- The runtime's functions that native/program/nativeprogram.c opens and closes a program
 -- with, which are among the entries and roots of every program.
 const ENTRIES: {
     {string}

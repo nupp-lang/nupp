@@ -213,7 +213,7 @@ flags() {
             ;;
         # The C beside the runtime Nupp's own backends build includes that
         # runtime's layout, which scripts/core-c --emit-only writes too.
-        native/corec/owned*)
+        native/corec/owned* | native/program/*)
             if [ -f "$ROOT/build/core-c/owned/runtime-layout.h" ]; then
                 echo "-DNUPP_CORE_CATALOG_RUNTIME -DNUPP_CORE_OWNED_RUNTIME" \
                     "-I$ROOT/build/core-c/owned -I$ROOT/native/corec"
