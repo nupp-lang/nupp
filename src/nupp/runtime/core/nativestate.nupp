@@ -18,20 +18,23 @@ const guestscope = require("nupp.runtime.core.guestscope")
 
 const WORD: uint64 = 8ULL
 
---- Where in a context the address of the unit's constants is.
-export const CONSTANTS: int64 = context.SIZE
+--- Where in a context the address of the unit's constants is: past
+--- nupp.runtime.core.context's own (`context.SIZE`). These are numbers, as the
+--- runtime's own compiler takes no constant of another module that is made of a third
+--- one's.
+export const CONSTANTS: int64 = 136
 
 --- Where in a context a call leaves its values, and how many there is room for.
-export const RESULTS: int64 = CONSTANTS + 8
+export const RESULTS: int64 = 144
 
 export const RESULT_ROOM: int64 = 64
 
 --- Where in a context the status of a function the runtime entered by its address is,
 --- as the runtime's own code takes only one word from a call.
-export const STATUS: int64 = RESULTS + RESULT_ROOM * 8
+export const STATUS: int64 = 656
 
 --- The bytes of the context of native code.
-export const CONTEXT_BYTES: int64 = STATUS + 8
+export const CONTEXT_BYTES: int64 = 664
 
 --- What a function gives in place of an error where it can suspend: that it did, or
 --- that it cleaned up after its task was dropped.

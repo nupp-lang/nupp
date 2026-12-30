@@ -3,10 +3,10 @@
 const native = require("nupp.runtime.vm.intrinsics")
 const nativestate = require("nupp.runtime.core.nativestate")
 
---- Where the context says how often, past what the runtime uses of it.
-export const POLLS: int64 = nativestate.CONTEXT_BYTES
+--- Where the context says how often, past `nativestate.CONTEXT_BYTES`.
+export const POLLS: int64 = 1024
 
-export const CONTEXT_BYTES: int64 = POLLS + 8
+export const CONTEXT_BYTES: uint64 = 1032ULL
 
 export function poll(ctx: voidptr): uint64
     local left = native.load64(ctx, POLLS)

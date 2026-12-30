@@ -34,11 +34,22 @@ const ENTRY_WORDS = 4
 const WORDS_PER_LINE = 8
 const BYTES_PER_LINE = 16
 
---- The runtime function that goes on with a frame, which the program brings.
-export const ENTER = "nupp.runtime.core.continuation.enter"
+-- The runtime function that goes on with a frame, which the program brings.
+const ENTER = "nupp.runtime.core.continuation.enter"
 
---- What C finds the program's description by, and the function that runs it.
-export const DESCRIPTION = "nupp_program_description"
+-- What C finds the program's description by.
+const DESCRIPTION = "nupp_program_description"
+
+-- The runtime's functions that native/corec/nativeprogram.c opens and closes a program
+-- with, which are among the entries and roots of every program.
+const ENTRIES: {
+    {string}
+} = {
+    {"nupp.runtime.core.guestscope", "prepareOwned"},
+    {"nupp.runtime.core.guestscope", "finish"},
+    {"nupp.runtime.core.nativeprogram", "open"},
+    {"nupp.runtime.core.nativeprogram", "close"}
+}
 
 const RUN = "nupp_program_constants"
 const LAYOUTS = "nupp_program_layouts"
@@ -220,9 +231,8 @@ local function methodsOf(d: Data, member: string, at: integer): string
 end
 
 -- What the file has for constant `constant` at place `at` of the run: 0 for one that
--- the running program makes, which is added to `entries`. `codeOf` gives the number of
--- an error the language raises.
-local function constantOf(d: Data, constant: Constant, at: integer, codeOf: function(string): integer): integer | string
+-- the running program makes, which is added to `entries`.
+local function constantOf(d: Data, constant: Constant, at: integer): integer | string
     local kind, key = constant.kind, constant.key
 
     return switch kind do
@@ -294,8 +304,8 @@ export type Source = {
     entries: {string}
 }
 
--- Adds what the functions `code` calls of the runtime to `roots`, and the modules they
--- are in to `sources`.
+-- Adds what the functions of `code` call of the runtime, and what C calls, to `roots`,
+-- and the modules they are in to `sources`.
 local function addCalled(code: {[string]: runner.Given}, roots: {{string}}, sources: {any}): nil
     local root = assert(os.getenv("NUPP_COMPILER_ROOT")) as string
     local seen: {[string]: boolean}, names: {string} = {}, {}
@@ -305,6 +315,9 @@ local function addCalled(code: {[string]: runner.Given}, roots: {{string}}, sour
                 seen[name], names[#names + 1] = true, name
             end
         end
+    end
+    for _, entry in ipairs(ENTRIES) do
+        names[#names + 1] = table.concat(entry, ".")
     end
     table.sort(names)
     for _, source in ipairs(sources) do
@@ -385,9 +398,13 @@ export function emit(
     local sources: {any} = {table.unpack(source.modules)}
     local roots: {{string}} = {table.unpack(source.roots)}
     addCalled(code, roots, sources)
+    local entries: {string} = {table.unpack(source.entries)}
+    for _, entry in ipairs(ENTRIES) do
+        entries[#entries + 1] = table.concat(entry, ".")
+    end
 
     return programtext.emit(
-        {modules = sources, roots = roots, code = code, entries = source.entries, data = dataText(d, target)},
+        {modules = sources, roots = roots, code = code, entries = entries, data = dataText(d, target)},
         target,
         mode,
         cacheDirectory,

@@ -701,11 +701,7 @@ end
 
 local HERE: any = ROOT .. "/tests/core/units/nupp/core/"
 local fixtures: any = {}
-for name, file in pairs({
-    [UNIT] = "typedunits.nupp",
-    [WAITS] = "typedwaits.nupp",
-    ["nupp.core.unitentry"] = "unitentry.nupp"
-}) do
+for name, file in pairs({[UNIT] = "typedunits.nupp", [WAITS] = "typedwaits.nupp"}) do
     fixtures[#fixtures + 1] = {moduleName = name, path = HERE .. file, include = "tests/core/units"}
 end
 
@@ -734,14 +730,9 @@ local function linked(mode: any): (any, any)
         {
             module = module(),
             modules = fixtures,
-            roots = {
-                {"nupp.core.unitentry", "prepare"},
-                {"nupp.core.unitentry", "finish"},
-                {UNIT, "run"},
-                {WAITS, "poll"}
-            },
+            roots = {{UNIT, "run"}, {WAITS, "poll"}},
             code = around(),
-            entries = {"nupp.core.unitentry.prepare", "nupp.core.unitentry.finish", UNIT .. ".run"}
+            entries = {UNIT .. ".run"}
         },
         target,
         mode,
@@ -779,7 +770,7 @@ for _, mode in ipairs(asked == "all" and {"normal", "spill"} or {asked}) do
         for what, want in ipairs(wants) do
             local label: any = ("typed %s %s(%d, %d) waiting %d"):format(mode, case[1], case[2], case[3], case[4])
             local input: any, output: any = bundle .. ".in", bundle .. ".out"
-            write(input, packed({0, numbers[case[1]], case[2], case[3], case[4], what - 1, 0}))
+            write(input, packed({0, numbers[case[1]], case[2], case[3], case[4], what - 1}))
             os.remove(output)
             local status: any, text: any = shell(
                 ("%s %s %s %s"):format(tool, quote(bundle), quote(input), quote(output))

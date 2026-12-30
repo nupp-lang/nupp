@@ -1,6 +1,6 @@
 --[[
-Readies the data of a program of native code before its first function runs: what its
-constants are that only the running program can make.
+Opens the runtime for a program of native code, readies its data before its first function
+runs, and closes it all. The data is what of its constants only the running program can make.
 
 A program brings a description (nupp.core.nativeprogram writes it), which is all words:
 where the layouts of its types are, where its run of constants is, the layout numbers of an
@@ -14,6 +14,10 @@ const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 const values = require("nupp.runtime.vm.values")
 const data = require("nupp.runtime.core.programdata")
 const nativeclaims = require("nupp.runtime.core.claims")
+const context = require("nupp.runtime.core.context")
+const guestentry = require("nupp.runtime.core.guestentry")
+const guestscope = require("nupp.runtime.core.guestscope")
+const instances = require("nupp.runtime.core.instances")
 const nativestate = require("nupp.runtime.core.nativestate")
 const objects = require("nupp.runtime.core.objects")
 const strings = require("nupp.runtime.core.corestrings")
@@ -22,13 +26,17 @@ const WORD_BYTES: uint64 = 8ULL
 const ENTRY_WORDS: uint64 = 4ULL
 const FIRST_ENTRY: uint64 = 40ULL
 
+-- Where in the room `open` is given the instances of the modules are, past the context.
+const WORLD: uint64 = 4096ULL
+
 local function wordAt(address: uint64, index: uint64): uint64
     return native.load64(native.pointer(address + index * WORD_BYTES), 0)
 end
 
---- Readies the heap and the constants of the program that `description` tells of. All
+-- Readies the heap and the constants of the program that `description` tells of. All
+
 --- it makes stays until the program ends.
-export function start(ctx: voidptr, description: uint64): nil
+local function start(ctx: voidptr, description: uint64): nil
     objects.start(ctx, wordAt(description, 0ULL))
     nativestate.start(ctx, wordAt(description, 2ULL), wordAt(description, 3ULL))
     local run = wordAt(description, 1ULL)
@@ -65,4 +73,28 @@ export function start(ctx: voidptr, description: uint64): nil
         end
         index = index + 1ULL
     end
+end
+
+--- Opens the heap of the program that `description` tells of for `services`, which
+--- `guestscope.prepareOwned` gave. The context, which this answers, is in the `bytes`
+--- zeroed ones at `room`, or 0 where that isn't enough. `close` ends a program that
+--- this failed to open too.
+export function open(services: voidptr, room: voidptr, bytes: uint64, description: uint64): uint64
+    if bytes < WORLD + native.sizeOf<instances.World>() then
+        return 0ULL
+    end
+    local stride: uint64 = native.sizeOf<guestentry.Storage>()
+    if guestscope.open(services, 0ULL, stride, 1ULL, 0ULL, native.address(room) + WORLD, 0ULL) ~= 1ULL then
+        return 0ULL
+    end
+    native.store64(room, context.REMAINING, context.UNLIMITED)
+    native.store64(room, context.SERVICE_SCOPE, native.address(services))
+    start(room, description)
+
+    return native.address(room)
+end
+
+--- Frees everything that `open` made, with what the program left.
+export function close(services: voidptr): nil
+    guestscope.close(services)
 end
