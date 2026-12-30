@@ -261,7 +261,7 @@ local function reached(known: Reach, start: T.Type): {[T.Type]: boolean}
     known.from[start] = seen
     local pending: {T.Type} = {start}
     while #pending > 0 do
-        local at = table.remove(pending) as T.Type
+        local at = table.remove(pending) as T.Nominal
         if not OPAQUE[at.tag] then
             eachPart(at, function(part: T.Type?): nil
                 local each = plain(part)
@@ -492,7 +492,7 @@ export function collect(result: Checked, known: function(any, {[any]: any}): any
         followed[t] = true
         local pending = first(reach, t)
         while #pending > 0 do
-            local at = table.remove(pending) as T.Type
+            local at = table.remove(pending) as T.Nominal
             local name = declared(reach, at)
             if facts.leads[name] == nil then
                 local out: {[string]: string} = {}
