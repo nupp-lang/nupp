@@ -1735,6 +1735,133 @@ function M.aSessionThatKeepsNoTreesFindsTheSame(): nil
     testAssert.eq(#inc.checkFile(USER).diags, 1, "a change still reaches the reader")
 end
 
+-- Two modules that import each other, one edited and asked for first. The other is
+-- validated while the edited one is being checked, against the interface it had before.
+function M.anEditInACycleReachesTheOtherMember(): nil
+    const FIRST = "const {type Second} = require(\"second\")\nexport record First\n    value: integer\nend\n\n"
+        .. "export function readSecond(it: Second): integer\n    return it.value\nend\n"
+    const SECOND = "const {type First} = require(\"first\")\nexport record Second\n    value: integer\nend\n\n"
+        .. "export function readFirst(it: First): integer\n    return it.value\nend\n"
+    const EDITS = {
+        {"value: integer", "other: integer"},
+        {"value: integer", "value: string"},
+        {"value: integer", "value: integer\n    more: integer"},
+        {"return it.value", "return it.value + 1"}
+    }
+    local directory = os.tmpname()
+    os.remove(directory)
+    const PATHS = {first = directory .. "/src/first.nupp", second = directory .. "/src/second.nupp"}
+
+    local function open(first: string): any
+        local inc = incremental.new(directory, {memoryOnly = true, config = {include = {"src"}}, cache = false})
+        inc.openDocument(PATHS.first, first)
+        inc.openDocument(PATHS.second, SECOND)
+
+        return inc
+    end
+
+    local function said(inc: any, name: string): string
+        local messages: {string} = {}
+        for _, diagnostic in ipairs(inc.checkFile((PATHS as any)[name]).diags) do
+            messages[#messages + 1] = diagnostic.message
+        end
+
+        return table.concat(messages, "\n")
+    end
+
+    for index, edit in ipairs(EDITS) do
+        local at, to = FIRST:find(edit[1] as string, 1, true)
+        local edited = FIRST:sub(1, assert(at) - 1) .. (edit[2] as string) .. FIRST:sub(assert(to) + 1)
+        for _, order in ipairs({{"first", "second"}, {"second", "first"}}) do
+            local warm = open(FIRST)
+            testAssert.eq(said(warm, "first") .. said(warm, "second"), "")
+            local checks = warm.q.stats.typedModule
+            warm.changeDocument(PATHS.first, edited)
+            local fresh = open(edited)
+            local label = "edit " .. index .. ", " .. (order[1] as string) .. " first"
+            for _, name in ipairs(order) do
+                testAssert.eq(
+                    said(warm, name as string),
+                    said(fresh, name as string),
+                    label .. ": " .. (name as string)
+                )
+            end
+            if index == 4 then
+                testAssert.eq(warm.q.stats.typedModule, checks + 1, "a body edit checks its own module alone")
+            end
+            local settled = warm.q.stats.typedModule
+            said(warm, "first")
+            said(warm, "second")
+            testAssert.eq(warm.q.stats.typedModule, settled, label .. ": nothing is left to check")
+        end
+    end
+end
+
+-- The edited module read an answer of the other's that its own edit moved.
+function M.anEditInACycleComesBackToTheEditedModule(): nil
+    const FIRST = "const {type Pair} = require(\"second\")\nexport type Held = integer\n\n"
+        .. "export function read(it: Pair): integer\n    return it.held\nend\n"
+    const SECOND = "const {type Held} = require(\"first\")\nexport type Pair = {held: Held}\n"
+    local directory = os.tmpname()
+    os.remove(directory)
+    const PATH = directory .. "/src/first.nupp"
+    const EDITED = (FIRST:gsub("type Held = integer", "type Held = string"))
+
+    local function open(first: string): any
+        local inc = incremental.new(directory, {memoryOnly = true, config = {include = {"src"}}, cache = false})
+        inc.openDocument(PATH, first)
+        inc.openDocument(directory .. "/src/second.nupp", SECOND)
+
+        return inc
+    end
+
+    local warm = open(FIRST)
+    testAssert.eq(#warm.checkFile(PATH).diags, 0)
+    warm.changeDocument(PATH, EDITED)
+    local said, fresh = warm.checkFile(PATH).diags, open(EDITED).checkFile(PATH).diags
+    testAssert.eq(#fresh, 1, "a fresh check refuses it")
+    testAssert.eq(#said, 1, "and so does the session that saw the edit")
+    testAssert.eq(said[1].message, fresh[1].message)
+end
+
+-- Validating every member of a cycle along every path round it would not end.
+function M.aDenseCycleIsValidatedOnce(): nil
+    local q = query.new()
+    const SIZE = 24
+    q:defineKept("checked", function(self: any, key: any): any
+        for other = 1, SIZE do
+            if other ~= key then
+                self:get("checked", other)
+            end
+        end
+
+        return {text = self:get("text", key)}
+    end)
+    for key = 1, SIZE do
+        q:setInput("text", key, key)
+    end
+    q:setInput("unread", "x", 0)
+    q:get("checked", 1)
+    q:proveOpen()
+    q:setInput("unread", "x", 1)
+    q.hits.checked = 0
+    q:get("checked", 1)
+    assert(q.hits.checked < SIZE * SIZE * 2, "validated " .. q.hits.checked .. " times")
+    local runs = q.stats.checked
+    testAssert.eq(q:proveOpen(), false, "nothing moved, so nothing is computed")
+    testAssert.eq(q.stats.checked, runs)
+    q.hits.checked = 0
+    q:get("checked", SIZE)
+    testAssert.eq(q.hits.checked, 1, "and the whole cycle is proven")
+
+    q:setInput("text", 7, "moved")
+    q:get("checked", 1)
+    while q:proveOpen() do
+        q:get("checked", 1)
+    end
+    testAssert.eq(q:get("checked", 7).text, "moved")
+end
+
 function M.validationTerminatesOnADependencyCycle(): nil
     local q = query.new()
     q:setInput("text", "a", 1)
