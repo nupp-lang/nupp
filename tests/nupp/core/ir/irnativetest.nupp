@@ -656,7 +656,7 @@ local function reader(k: Kinds, suspends: boolean): Graph
     if suspends then
         edges[2] = {to = 3, passes = {p[1]}}
     end
-    local _, read = graph.emit(
+    local _, got = graph.emit(
         g,
         "call",
         0,
@@ -670,13 +670,13 @@ local function reader(k: Kinds, suspends: boolean): Graph
         g,
         "add.checked",
         i64,
-        {read[1], held[1]},
+        {got[1], held[1]},
         {plain(i64)},
         nil,
         {{to = 2, passes = {p[1]}}},
         6
     )
-    local _, both = graph.emit(g, "add.float", f64, {read[2], p[2]}, {plain(f64)})
+    local _, both = graph.emit(g, "add.float", f64, {got[2], p[2]}, {plain(f64)})
     local _, chosen = graph.emit(g, "select", i64, {less[1], sum[1], p[1]}, {plain(i64)})
     graph.emit(g, "return", 0, {both[1], chosen[1]}, {})
     local clean = signature({i64}, {}, false)
