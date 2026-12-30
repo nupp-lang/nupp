@@ -274,6 +274,12 @@ revisions.afterRelease(function(): nil
     end
 end)
 
+-- For measurements only: the types the comparison table has recorded since it was
+-- last renewed, and how many had gone by then.
+export function compared(): (integer, integer)
+    return flatSession.count, renewedAt
+end
+
 local isAssignable: function(a: Type, b: Type): (boolean, string?)
 
 -- The subtype pairs a comparison already has under way, so a recursive type does not

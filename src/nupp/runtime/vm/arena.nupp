@@ -425,6 +425,20 @@ local function giveWordBacking(slab: WordSlab*, raw: voidptr): nil
     end
 end
 
+--- The bytes of the slabs `ownerPool` holds, their free slots included.
+export function slabBytes(ownerPool: WordPool*): uint64
+    local total: uint64 = 0ULL
+    @unsafe do
+        local address = ownerPool.first
+        while address ~= 0ULL do
+            total = total + ownerPool.slabBytes
+            address = (native.pointer(address) as WordSlab*).next
+        end
+    end
+
+    return total
+end
+
 export function destroyWordPool(ownerPool: WordPool*): nil
     @unsafe do
         local address = ownerPool.first

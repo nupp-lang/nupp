@@ -25,6 +25,7 @@ local lexer = require("nupp.compiler.syntax.lexer")
 local syntaxtree = require("nupp.compiler.syntax.syntaxtree")
 local T = require("nupp.compiler.types")
 local typeRevisions = require("nupp.compiler.types.revisions")
+local typeRelations = require("nupp.compiler.types.relations")
 local annotationMod = require("nupp.compiler.annotations")
 
 --- Where a documentation pointer is published: a repository path and anchor, such as
@@ -1151,6 +1152,86 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
             -- be read under different configuration in two windows, and a caller
             -- comparing two answers has to be able to see which is which.
             root = s.currentRoot,
+        })
+    end
+
+    -- For measurements only: the kilobytes in use before and after collecting twice,
+    -- the types held and gone, and what each graph's queries keep.
+    handlers["nupp/memory"] = function(id, _)
+        local before = collectgarbage("count")
+        collectgarbage("collect")
+        collectgarbage("collect")
+        local after = collectgarbage("count")
+        local held, freed = typeRevisions.counts()
+        local compared, renewed = typeRelations.compared()
+        local graphs: any = {}
+        eachGraph(function(inc)
+            local queries: any = {}
+            local earlier, claimed = 0, 0
+            for name, memos in pairs(inc.q.memo) do
+                local entries = 0
+                for _, entry in pairs(memos) do
+                    entries = entries + 1
+                    if entry.before ~= nil then
+                        earlier = earlier + 1
+                    end
+                    if entry.claim ~= nil then
+                        claimed = claimed + 1
+                    end
+                end
+                queries[name] = entries
+            end
+            local own: {[any]: boolean} = {}
+            local pending: {any} = {}
+            for _, memos in pairs(inc.q.memo) do
+                for _, entry in pairs(memos) do
+                    if entry.claim ~= nil then
+                        own[entry.claim] = true
+                        pending[#pending + 1] = entry.claim
+                    end
+                end
+            end
+            local met: {[any]: boolean} = {}
+            local oldClaims, oldHeld = 0, 0
+            while #pending > 0 do
+                local each: any = table.remove(pending)
+                if not met[each] then
+                    met[each] = true
+                    if not own[each] then
+                        oldClaims = oldClaims + 1
+                        for _, revision in ipairs(each.revisions) do
+                            for _ in pairs(revision.held) do
+                                oldHeld = oldHeld + 1
+                            end
+                        end
+                    end
+                    for used in pairs(each.uses) do
+                        pending[#pending + 1] = used
+                    end
+                    if each.joined ~= nil then
+                        pending[#pending + 1] = each.joined
+                    end
+                end
+            end
+            graphs[
+                #graphs + 1
+            ] = {
+                oldClaims = oldClaims,
+                oldHeld = oldHeld,
+                queries = queries,
+                before = earlier,
+                claims = claimed,
+                standing = inc.q.claims and inc.q.claims.standing
+            }
+        end)
+        respond(id, {
+            before = before,
+            after = after,
+            types = held,
+            typesFreed = freed,
+            compared = compared,
+            renewedAt = renewed,
+            graphs = graphs
         })
     end
 

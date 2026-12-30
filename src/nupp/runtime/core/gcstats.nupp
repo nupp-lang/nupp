@@ -40,6 +40,14 @@ const KIND_TENS_SHIFT: uint64 = 24ULL
 const KIND_ONES_SHIFT: uint64 = 32ULL
 const METRIC_SHIFT: uint64 = 40ULL
 
+-- "cfree", which two digits of a size class follow.
+const CLASS_FREE: uint64 = 0x6565726663ULL
+const CLASS_TENS_SHIFT: uint64 = 40ULL
+const CLASS_ONES_SHIFT: uint64 = 48ULL
+
+-- A chunk is sparse with less than one slot of this many in use.
+const SPARSE: uint64 = 4ULL
+
 const OPTION_BYTES: uint64 = 24ULL
 
 local function enabled(name: voidptr, suffix: uint64): boolean
@@ -130,6 +138,101 @@ local function pools(buffer: voidptr, h: heap.Heap*): nil
             end
             class = class + 1ULL
         end
+    end
+end
+
+-- What the slabs of the pool in row `class` of `rows` take.
+local function slabBytes(rows: uint64, class: uint64): uint64
+    @unsafe do
+        local address = native.load64(native.pointer(rows), native.index(class * native.sizeOf<heap.ArrayPoolSlot>()))
+        if address == 0ULL then
+            return 0ULL
+        end
+
+        return arena.slabBytes(native.pointer(address) as arena.WordPool*)
+    end
+end
+
+-- What the chunks and the slabs of pooled backing hold. A chunk is never given
+-- back to the system, so what its slots don't use stays with the process:
+-- `slotlive` and `slotfree` are the bytes of slots in use and of slots that
+-- were used once, `slotnew` those never used, `chkempty` the bytes of chunks
+-- with nothing in use and `chksprse` of others less than a quarter used.
+-- `cfreeNN` splits `slotfree` by size class. `poolmap` is what the slabs take
+-- and `largemap` what objects in mappings of their own take.
+local function room(buffer: voidptr, h: heap.Heap*): nil
+    @unsafe do
+        local live: uint64 = 0ULL
+        local fresh: uint64 = 0ULL
+        local empty: uint64 = 0ULL
+        local sparse: uint64 = 0ULL
+        local freed: uint64 = 0ULL
+        local class: uint64 = 0ULL
+        while class < heap.ALL_CLASSES do
+            local slot = heap.classAt(h, class).slotBytes
+            local waiting: uint64 = 0ULL
+            local index: uint64 = 0ULL
+            while index < h.chunks.count do
+                local base = heap.wordAt(h.chunks, index)
+                local chunk = native.pointer(base) as heap.ChunkHeader*
+                if chunk.sizeClass as uint64 == class then
+                    local used = heap.chunkUsed(h, base)
+                    local held: uint64 = 0ULL
+                    local at: uint64 = 0ULL
+                    while at < used do
+                        local address = base + heap.CHUNK_HEADER_BYTES + at * slot
+                        if (native.pointer(address) as heap.Header*).kind as uint64 ~= heap.KIND_FREED then
+                            held = held + 1ULL
+                        end
+                        at = at + 1ULL
+                    end
+                    live = live + held * slot
+                    waiting = waiting + (used - held) * slot
+                    fresh = fresh + ((chunk.slotCount as uint64) - used) * slot
+                    if held == 0ULL then
+                        empty = empty + heap.CHUNK_BYTES
+                    elseif held * SPARSE < chunk.slotCount as uint64 then
+                        sparse = sparse + heap.CHUNK_BYTES
+                    end
+                end
+                index = index + 1ULL
+            end
+            freed = freed + waiting
+            if waiting ~= 0ULL then
+                local name = CLASS_FREE
+                    | ((ZERO + class // BASE) << CLASS_TENS_SHIFT)
+                    | ((ZERO + class % BASE) << CLASS_ONES_SHIFT)
+                line(buffer, name, waiting)
+            end
+            class = class + 1ULL
+        end
+        line(buffer, 0x6576696c746f6c73ULL, live) -- slotlive
+        line(buffer, 0x65657266746f6c73ULL, freed) -- slotfree
+        line(buffer, 0x77656e746f6c73ULL, fresh) -- slotnew
+        line(buffer, 0x7974706d656b6863ULL, empty) -- chkempty
+        line(buffer, 0x65737270736b6863ULL, sparse) -- chksprse
+        local slabs: uint64 = 0ULL
+        class = 0ULL
+        while class < heap.ARRAY_POOL_CLASSES do
+            slabs = slabs + slabBytes(h.arrayPools, class)
+            class = class + 1ULL
+        end
+        class = 0ULL
+        while class < heap.LISTED_POOL_CLASSES do
+            slabs = slabs + slabBytes(h.listedPools, class)
+            class = class + 1ULL
+        end
+        line(buffer, 0x70616d6c6f6f70ULL, slabs) -- poolmap
+        local large: uint64 = 0ULL
+        local index: uint64 = 0ULL
+        while index < h.large.count do
+            local address = heap.wordAt(h.large, index)
+            if address ~= 0ULL then
+                large = large + native.load64(native.pointer(address - heap.LARGE_PREFIX), 8)
+            end
+            index = index + 1ULL
+        end
+        line(buffer, 0x70616d656772616cULL, large) -- largemap
     end
 end
 
@@ -297,6 +400,7 @@ export function report(h: heap.Heap*): nil
             line(buffer, 0x70616d6b6e756863ULL, h.stats.chunkBytesMapped) -- chunkmap
             line(buffer, 0x656772616cULL, h.stats.large) -- large
             pools(buffer, h)
+            room(buffer, h)
         end
         if metrics ~= nil then
             allocations(buffer, metrics)
