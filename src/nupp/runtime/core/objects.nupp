@@ -168,6 +168,17 @@ export function makeTable(ctx: voidptr, sequence: uint64, entries: uint64): uint
     end
 end
 
+--- Stores `value` under `key` in `table`, which `makeTable` gave and nobody else has
+--- yet, and takes the claims on both. `key` is neither nil nor NaN.
+export function put(ctx: voidptr, table: uint64, key: uint64, value: uint64): nil
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local _ = claimtables.store(h, q, table, key, value)
+        pay(h, q, 0ULL)
+    end
+end
+
 --- Opens a region, and gives its address, with one claim that is the caller's.
 export function openRegion(ctx: voidptr): uint64
     @unsafe do
