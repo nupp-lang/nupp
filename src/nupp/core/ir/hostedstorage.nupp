@@ -1,0 +1,141 @@
+--[[
+The library's calls on storage and on the lists an `Array` keeps, for typed IR that runs
+hosted (nupp.core.ir.hosted) in a program that has no native code: each as a function of
+the values it is given. Native code makes any call by its number and needs none of these.
+]]
+
+const storagecalls = require("nupp.runtime.storagecalls")
+
+-- A struct's kind has its size in the bits below this.
+const SIZE = 0x20000000
+
+-- A field's place in an element is its offset times this, plus its kind.
+const KINDS = 16
+
+const OUTSIDE = "index %d is out of bounds for length %d"
+
+-- Refuses an element, counted from 1, that `list` doesn't have.
+local function within(borrows list: any, position: integer): nil
+    local count: integer = #list
+    if position < 1 or position > count then
+        error(OUTSIDE:format(position - 1, count), 0)
+    end
+end
+
+-- What a number of `kind` at byte `offset` of `storage` is read from and written to.
+local function numbers(borrows storage: any, kind: integer, offset: integer): any borrows (storage)
+    return storagecalls.view(storage, kind, offset, 1)
+end
+
+-- What the field at `place` of element `position` of `list` is read from and written
+-- to.
+local function field(borrows list: any, position: integer, place: integer): any borrows (list)
+    local kind, offset = place % KINDS, place // KINDS
+    within(list, position)
+    if type(list) == "table" then
+        return numbers(list[position], kind, offset)
+    end
+
+    return numbers(list, kind, offset + (position - 1) * (storagecalls.elementkind(list) % SIZE))
+end
+
+--- Each of those calls, by its name.
+export const CALLS: {[string]: any} = {
+    LIST_ELEMENT = function(list: any, position: integer): any
+        within(list, position)
+
+        return list[position]
+    end,
+    LIST_STORE = function(list: any, position: integer, value: any): any
+        within(list, position)
+        list[position] = value
+
+        return nil
+    end,
+    ELEMENT_LOAD = function(list: any, position: integer, place: integer): any
+        return field(list, position, place)[0]
+    end,
+    ELEMENT_STORE = function(list: any, position: integer, place: integer, value: any): any
+        field(list, position, place)[0] = value
+
+        return nil
+    end,
+    KEY_PLACE = function(index: any, keys: any, key: any): any
+        return storagecalls.keyplace(index, keys, key)
+    end,
+    KEY_INDEX = function(keys: any, live: any, slots: integer): any
+        return storagecalls.keyindex(keys, live, slots)
+    end,
+    STORAGE_LOAD = function(storage: any, kind: integer, offset: integer): any
+        return numbers(storage, kind, offset)[0]
+    end,
+    STORAGE_STORE = function(storage: any, kind: integer, offset: integer, value: any): any
+        numbers(storage, kind, offset)[0] = value
+
+        return nil
+    end,
+    STORAGE_ALLOCBYTES = function(count: integer): any
+        return storagecalls.allocbytes(count)
+    end,
+    STORAGE_ALLOCATE = function(kind: integer, count: integer): any
+        return storagecalls.allocate(kind, count)
+    end,
+    STORAGE_ALIGNED = function(storage: any, offset: integer, alignment: integer): any
+        return storagecalls.aligned(storage, offset, alignment)
+    end,
+    STORAGE_VIEW = function(
+        borrows storage: any,
+        kind: integer,
+        offset: integer,
+        count: integer?
+    ): any borrows (storage)
+        return storagecalls.view(storage, kind, offset, count)
+    end,
+    STORAGE_CAST = function(borrows storage: any, kind: integer): any borrows (storage)
+        return storagecalls.cast(storage, kind)
+    end,
+    STORAGE_COPY = function(target: any, source: any, count: integer): any
+        storagecalls.copy(target, source, count)
+
+        return nil
+    end,
+    STORAGE_FILL = function(target: any, count: integer, byte: integer): any
+        storagecalls.fill(target, count, byte)
+
+        return nil
+    end,
+    STORAGE_TEXT = function(storage: any, count: integer): any
+        return storagecalls.text(storage, count)
+    end,
+    STORAGE_FROMSTRING = function(borrows text: string): any borrows (text)
+        return storagecalls.fromstring(text)
+    end,
+    STORAGE_ELEMENTS = function(storage: any): any
+        return storagecalls.elements(storage)
+    end,
+    STORAGE_ELEMENTKIND = function(storage: any): any
+        return storagecalls.elementkind(storage)
+    end,
+    STORAGE_LIST = function(source: any, count: integer): any
+        return storagecalls.list(source, count)
+    end,
+    STORAGE_RESIZE = function(list: any, count: integer): any
+        storagecalls.resize(list, count)
+
+        return nil
+    end,
+    STORAGE_LEND = function(list: any, kind: integer?): any
+        return storagecalls.lend(list, kind)
+    end,
+    STRUCT_NEW = function(kind: integer, count: integer, key: any): any
+        return storagecalls.structure(kind, count, key)
+    end,
+    STRUCT_TYPED = function(borrows storage: any, key: any): any borrows (storage)
+        return storagecalls.typed(storage, key)
+    end,
+    STRUCT_DECLARE = function(key: any, metatable: any): any
+        storagecalls.declare(key, metatable)
+
+        return nil
+    end
+}
