@@ -1981,6 +1981,25 @@ function M.aComputationThatRaisesLeavesNothing(): nil
     end
 end
 
+-- What a computation read before it gave up is read by nothing, so it goes too.
+function M.whatAComputationThatGaveUpReadGoes(): nil
+    local q, side = letting()
+    q:define("leaf", function(self: any, key: any): any
+        return {made = side.current, text = self:get("text", key)}
+    end)
+    q:define("tree", function(self: any, key: any): any
+        self:get("leaf", self:get("names", key))
+        error("refused", 0)
+    end)
+    for edit = 1, 20 do
+        q:setInput("text", "leaf" .. edit, "text")
+        q:setInput("names", "a", "leaf" .. edit)
+        testAssert.eq((pcall(q.get, q, "tree", "a")), false)
+        q:finish()
+        testAssert.eq(q.claims.standing, 1, "only the last leaf stands")
+    end
+end
+
 -- Each of two that read each other can name what the other made while it ran.
 function M.aCyclesAnswersStandWhole(): nil
     local q, side = letting()

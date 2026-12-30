@@ -57,9 +57,9 @@ local function server(): any
 
     local version: integer = 1
 
-    function s.open(text: string): nil
+    function s.open(text: string, uri: string?): nil
         s.tell("textDocument/didOpen", {
-            textDocument = {uri = s.uri, languageId = "nupp", version = version, text = text}
+            textDocument = {uri = uri or s.uri, languageId = "nupp", version = version, text = text}
         })
     end
 
@@ -86,7 +86,9 @@ local function server(): any
 end
 
 local function held(): integer
-    return revisions.counts() as integer
+    local live = revisions.counts()
+
+    return live as integer
 end
 
 -- A document that has not parsed for a while still completes a member, from its last
@@ -113,7 +115,9 @@ function M.aDocumentThatStaysBrokenStillCompletes(): nil
         s.change(broken(edit))
     end
     s.tell("textDocument/didClose", {textDocument = {uri = s.uri}})
-    assert(held() < whole, "closing lets the last good tree's types go")
+    -- The project's index is worked out again when the next document asks for it.
+    s.open("export const other = 1\n", (s.uri:gsub("point%.nupp$", "other.nupp")))
+    assert(held() < whole, "closing lets the last good tree's types go: " .. held() .. " of " .. whole)
 end
 
 return M

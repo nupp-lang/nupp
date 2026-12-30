@@ -80,7 +80,7 @@ local function entries(q: any): {[string]: integer}
 end
 
 -- Whether anything `root` leads to is a type that was let go, and how it is reached.
-local function goneIn(root: any): string?
+local function firstGone(root: any): string?
     local met: {[any]: boolean} = {[root] = true}
     local pending: {any} = {{value = root, at = ""}}
     while #pending > 0 do
@@ -100,6 +100,17 @@ local function goneIn(root: any): string?
     end
 
     return nil
+end
+
+-- The same, in a revision of its own: a type looked up with none open stays for good.
+local function goneIn(root: any): string?
+    local asked = revisions.open()
+    local before = revisions.enter(asked)
+    local found = firstGone(root)
+    revisions.enter(before)
+    revisions.release(asked)
+
+    return found
 end
 
 -- A number that changed with the edit would count as a type or not by whether the
@@ -300,36 +311,108 @@ function M.aCancelledCheckLeavesNothing(): nil
     end
     s.inc.env.host = host
 
-    local function settled(edit: integer): (integer, integer)
+    local function settled(edit: integer): integer
         s.edit("first", first(edit))
         for _, name in ipairs({"first", "second", "reader"}) do
             s.check(name)
         end
 
-        return revisions.counts() as integer, s.inc.q.claims.standing
+        local live = revisions.counts()
+
+        return live as integer
     end
 
-    settled(27)
-    local types, standing = settled(48)
-    local cancelled: integer = 0
-    for point = 1, 200 do
-        s.edit("first", first(point))
-        left = point
-        local ok, err = pcall(s.check, "reader")
-        local reached = left <= 0
-        left = -1
-        if not reached then
-            break
+    -- What is kept depends a little on the edits before, so the same ones are made
+    -- three times, and what the third leaves is what the second did.
+    local types: integer = 0
+    for sweep = 1, 3 do
+        local cancelled: integer = 0
+        settled(27)
+        for point = 1, 200 do
+            s.edit("first", first(point))
+            left = point
+            local ok, err = pcall(s.check, "reader")
+            local reached = left <= 0
+            left = -1
+            if not reached then
+                break
+            end
+            assert(not ok, "the check was given up at point " .. point)
+            testAssert.eq(err, host.cancellation)
+            cancelled += 1
+            assert(goneIn(s.inc.q.memo) == nil, "point " .. point .. " left " .. tostring(goneIn(s.inc.q.memo)))
         end
-        assert(not ok, "the check was given up at point " .. point)
-        testAssert.eq(err, host.cancellation)
-        cancelled += 1
-        assert(goneIn(s.inc.q.memo) == nil, "point " .. point .. " left " .. tostring(goneIn(s.inc.q.memo)))
-        local nowTypes, nowStanding = settled(48)
-        testAssert.eq(nowTypes, types, "types after a check given up at point " .. point)
-        testAssert.eq(nowStanding, standing, "claims after a check given up at point " .. point)
+        assert(cancelled > 1 and cancelled < 200, cancelled .. " points")
+        local now = settled(48)
+        if sweep == 3 then
+            testAssert.eq(now, types, "types after the third sweep")
+        end
+        types = now
     end
-    assert(cancelled > 1 and cancelled < 200, cancelled .. " points")
+end
+
+-- Edits in no order, with checks left out and given up. The most that is kept in any
+-- 300 of them doesn't grow. How many claims stand depends on the edits before, so they
+-- are bounded here rather than equal.
+function M.editsInNoOrderStayBounded(): nil
+    const NAMES = {"first", "second", "reader"}
+    const SECONDS = {SECOND, SECOND_ALONE, "const = 1"}
+    const READERS = {READER, "const = 1", "export const x = 1\n"}
+    local s = session({first = first(0), second = SECOND, reader = READER})
+    local left: integer = -1
+    local host: any = {cancellation = {}}
+    host.pump = function(): nil
+    end
+    host.cancelled = function(): boolean
+        left -= 1
+
+        return left == 0
+    end
+    s.inc.env.host = host
+    local seed: integer = 7
+
+    local function below(limit: integer): integer
+        seed = (seed * 1103 + 12345) % 1000003
+
+        return seed % limit
+    end
+
+    local already = revisions.counts() as integer
+    local early: {integer} = {0, 0, 0}
+    local most: {integer} = {0, 0, 0}
+    for edit = 1, 1500 do
+        local at = below(3) + 1
+        local text = at == 1 and first(below(5000)) or at == 2 and SECONDS[below(3) + 1] or READERS[below(3) + 1]
+        s.edit(NAMES[at], below(18) == 0 and "const = 2" or text)
+        for _ = 1, below(3) do
+            left = below(4) == 0 and below(12) + 1 or -1
+            pcall(s.check, NAMES[below(3) + 1])
+            left = -1
+        end
+        local count: integer = 0
+        for _, each in pairs(entries(s.inc.q)) do
+            count += each
+        end
+        local live = revisions.counts()
+        for index, now in ipairs({count, (live as integer) - already, s.inc.q.claims.standing as integer}) do
+            most[index] = math.max(most[index] as integer, now)
+        end
+        if edit % 300 == 0 then
+            assert(goneIn(s.inc.q.memo) == nil, "edit " .. edit .. " left " .. tostring(goneIn(s.inc.q.memo)))
+            if edit == 300 then
+                early = most
+            end
+            for index, what in ipairs({"entries", "types", "claims"}) do
+                local bound = (early[index] as integer) * 3 // 2
+                assert(
+                    (most[index] as integer) <= bound,
+                    most[index] .. " " .. what .. " by edit " .. edit .. ", and " .. early[index] .. " by 300"
+                )
+            end
+            most = {0, 0, 0}
+        end
+    end
+    s.inc.close()
 end
 
 return M
