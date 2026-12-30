@@ -459,8 +459,8 @@ export type Source = {
     entries: {string},
 
     --- For a program written by several processes at once, how many files it is in and
-    --- which of them this one is, from 0. The first has all that isn't the program's
-    --- own functions.
+    --- which of them this one is, from 0. The first has all but the program's own
+    --- functions, which the rest share.
     parts: integer?,
     part: integer?
 }
@@ -541,7 +541,7 @@ export function emit(
         local f = whole.functions[id] as machine.Function
         whole.functions[id] = nil
         know(f)
-        if id % parts == part then
+        if parts == 1 or id % (parts - 1) == part - 1 then
             text.add({machine = f, depth = 1})
         end
         resumes[id + 1] = whole.goesOn[id] and programtext.symbolOf(f.name, target) or 0
