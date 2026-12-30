@@ -215,7 +215,113 @@ function M.anotherRevisionOfAFunctionIsRefused(): nil
     local other = fresh(w, seal.seal(w.unit))
     local ok, why = pcall(restore.restore, other, saved)
     test.eq(ok, false)
-    test(tostring(why):find("another revision of outer", 1, true) ~= nil, tostring(why))
+    test(tostring(why):find("can't go on in outer as it is now", 1, true) ~= nil, tostring(why))
+end
+
+-- A function that yields with a node, a number and a limit in hand, which `edit`
+-- changes: "ends" ends the node ahead of the yield, works the limit out and adds it
+-- twice, "more" has another limit and reads a variable the first version doesn't have,
+-- and "takes" takes another number.
+local function stepping(edit: string): (any, {string}, string)
+    local w = typedir.world()
+    typedir.declareNode(w)
+    local names = typedir.declareDrop(w)
+    local takes = {passed(w.pack, ir.OWN), passed(w.i64, ir.PLAIN)}
+    if edit == "takes" then
+        takes[3] = passed(w.i64, ir.PLAIN)
+    end
+    local g = declare(w, "step", takes, {passed(w.i64, ir.PLAIN)}, {fails = true, suspends = true, frees = true})
+    local _, p = ir.block(
+        g,
+        edit == "takes" and {own(w.pack), plain(w.i64), plain(w.i64)} or {own(w.pack), plain(w.i64)}
+    )
+    local node = typedir.makeNode(g, w, "held", nil, 4)
+    g.passedStarts[#g.targets], g.passedCounts[#g.targets] = #g.operands + 1, 1
+    g.operands[#g.operands + 1] = p[1]
+    local ends = edit == "ends"
+    local limit = typedir.number(g, w, edit == "more" and 5 or 9007199254740993)
+    local passes = {node}
+    if ends then
+        effect(g, "release", w.node, {node})
+        limit, passes = value(g, "add.wrapping", w.i64, {limit, p[2]}, plain(w.i64)), {}
+    end
+    local answer = value(g, "yield", 0, {p[1]}, own(w.pack), {point = ends and 4 or 1}, {
+        {to = 2, passes = passes},
+        {to = 3, passes = passes}
+    })
+
+    local function label(name: string, held: integer, constant: any?): any
+        return {name = name, which = 1, among = 1, value = held, constant = constant}
+    end
+
+    g.labels[
+        #g.kinds
+    ] = {
+        label(edit == "more" and "total" or "count", p[2]),
+        ends and label("limit", limit) or label("limit", 0, {
+            value = 9007199254740993
+        })
+    }
+    if not ends then
+        g.labels[#g.kinds][3] = label("node", node)
+    end
+    effect(g, "release", w.pack, {answer})
+    local sum = value(g, "add.wrapping", w.i64, {p[2], limit}, plain(w.i64))
+    if ends then
+        sum = value(g, "add.wrapping", w.i64, {sum, limit}, plain(w.i64))
+    else
+        effect(g, "release", w.node, {node})
+    end
+    effect(g, "return", 0, {sum})
+    typedir.raising(g, w, ends and {} or {w.node})
+    local _, dropped = ir.block(g, ends and {} or {own(w.node)})
+    if not ends then
+        effect(g, "release", w.node, {dropped[1]})
+    end
+    effect(g, "dropped", 0, {})
+    typedir.raising(g, w, {w.pack})
+
+    return w, names, seal.seal(w.unit)
+end
+
+-- The number -3 given to "step", which waits.
+local function stepped(): string
+    local w, _, bytes = stepping("")
+    local p = fresh(w, bytes)
+    local task = interpret.start(p, "step", {tasks.packOf(p, {}), -3})
+    test.eq(interpret.run(task), "yielded")
+    objects.release(p.heap, task.gives[1])
+    interpret.finishEnds(p)
+
+    return save.save(p, {task}, {})
+end
+
+-- The edited function has the variable `limit` where the first had a constant, its
+-- point has another number, and it has no use for the node, which ends.
+function M.aTaskGoesOnInAnEditedFunction(): nil
+    local saved = stepped()
+    local w, names, bytes = stepping("ends")
+    local p = fresh(w, bytes)
+    local task = restore.restore(p, saved).waiting[1]
+    interpret.finishEnds(p)
+    test.eq(table.concat(names, " "), "held")
+    test.eq(interpret.resume(task, {tasks.packOf(p, {})}), "done")
+    test.eq(task.gives[1], 18014398509481983)
+    interpret.finishEnds(p)
+    test.eq(table.concat(names, " "), "held")
+    test.eq(p.heap.live, 0)
+end
+
+function M.anEditThatNeedsMoreIsRefused(): nil
+    local saved = stepped()
+    for edit, reason in pairs({more = "total isn't in the saved frame", takes = "takes or gives something else now"}) do
+        local w, _, bytes = stepping(edit)
+        local p = fresh(w, bytes)
+        local ok, why = pcall(restore.restore, p, saved)
+        test.eq(ok, false, edit)
+        test(tostring(why):find(reason, 1, true) ~= nil, tostring(why))
+        test.eq(p.heap.live, 0)
+    end
 end
 
 -- Whatever the bytes are, they are refused with words of the format's own or are a
@@ -244,8 +350,8 @@ function M.badBytesAreRefused(): nil
         test.eq(other.heap.live, 0)
     end
     local head = #format.MAGIC + 12
-    local place = head + 6 * wire.ROW_BYTES + 1
-    for section = 1, 6 do
+    local place = head + 7 * wire.ROW_BYTES + 1
+    for section = 1, 7 do
         local row = head + (section - 1) * wire.ROW_BYTES + 1
         local a, b = saved:byte(row + 8, row + 9)
         local length = (a as integer) + (b as integer) * 256

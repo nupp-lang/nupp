@@ -9,6 +9,7 @@ local layout = require("nupp.core.ir.layout")
 local modules = require("nupp.core.ir.module")
 local objects = require("nupp.core.ir.objects")
 local points = require("nupp.core.ir.points")
+local saveframes = require("nupp.core.ir.saveframes")
 local scalars = require("nupp.core.ir.scalars")
 local tasks = require("nupp.core.ir.task")
 local view = require("nupp.core.ir.view")
@@ -27,6 +28,7 @@ local record Saver
     program: tasks.Program
     all: graphs.Types
     names: writer.Writer
+    functions: saveframes.Functions
 
     -- The objects by number, and the number of each.
     objects: {any}
@@ -166,17 +168,9 @@ local function tableBody(s: Saver, out: Out, entries: objects.Entries): nil
     end
 end
 
---- The revision of the function `name` of `p`, or "" for one of the host's.
-export function revision(p: tasks.Program, name: string): string
-    local id = modules.functionNamed(p.module, name)
-
-    return id ~= nil and modules.revision(p.module, id as integer) or ""
-end
-
 -- Puts which function `name` is.
 local function code(s: Saver, out: Out, name: string): nil
-    put(out, text(s.names, name))
-    put(out, text(s.names, revision(s.program, name)))
+    put(out, saveframes.numberOf(s.functions, name))
 end
 
 -- What an object with a type holds.
@@ -281,6 +275,7 @@ local function frame(s: Saver, out: Out, f: tasks.Frame, started: boolean): nil
             refuse(g.name .. " doesn't wait at a point of its own")
         end
         put(out, point as integer)
+        saveframes.waits(s.functions, saveframes.numberOf(s.functions, g.name), point as integer)
         values = format.saved(format.pointOf(g, point as integer) as points.Point)
     else
         -- It has only what it was passed.
@@ -328,10 +323,12 @@ end
 --- it.
 --- @raises string where something can't be saved
 export function save(p: tasks.Program, waiting: {tasks.Task}, beside: {any}): string
+    local names = writer.new(p.types)
     local s = Saver(
         program = p,
         all = p.types,
-        names = writer.new(p.types),
+        names = names,
+        functions = saveframes.new(p, names),
         objects = {},
         numbers = {},
         boxes = {},
@@ -375,17 +372,19 @@ export function save(p: tasks.Program, waiting: {tasks.Task}, beside: {any}): st
     end
     local count: Out = {}
     put(count, #s.objects)
+    local functions = saveframes.bytes(s.functions)
     local types = writer.typeBytes(s.names)
 
     return writer.whole(
         format.MAGIC,
         format.MAJOR,
         format.MINOR,
-        {format.STRINGS, format.TYPES, format.PROGRAM, format.SHELLS, format.BODIES, format.STATE},
+        {format.STRINGS, format.TYPES, format.PROGRAM, format.FUNCTIONS, format.SHELLS, format.BODIES, format.STATE},
         {
             writer.stringBytes(s.names),
             types,
             table.concat(program),
+            functions,
             table.concat(count) .. table.concat(shells),
             table.concat(bodies),
             table.concat(state)
