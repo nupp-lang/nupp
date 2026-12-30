@@ -381,6 +381,8 @@ function M.everyUseOfAnAnyIsReported(): nil
     testAssert.eq(uses("return a == b"), "a comparison of an `any`")
     testAssert.eq(uses("return a < b"), "an operator on an `any`")
     testAssert.eq(uses("for _, v in ipairs(a) do print(v) end return nil"), "a loop over an `any`")
+    testAssert.eq(uses("local n: string = a return n"), "a conversion of an `any` to string")
+    testAssert.eq(uses("return (\"x\"):rep(a)"), "a conversion of an `any` to integer")
 
     testAssert.eq(uses("local held: any = a return held"), "")
     testAssert.eq(uses("return a == nil or b ~= nil"), "")

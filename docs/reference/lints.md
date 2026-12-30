@@ -653,8 +653,8 @@ again.
 An `any` can be stored, passed on as an `any`, tested for nil or for being true, and
 given a type by `as` or `is`. The lint reports everything else done with one: reading a
 field or an index of it, calling it or a method of it, an operator or a comparison on
-it, and a loop over it. Each compiles to a lookup made as the program runs. It is off by
-default.
+it, a loop over it, and giving it where another type is written. Each is decided only as
+the program runs. It is off by default.
 
 ```nupp:fragment
 local function area(shape: any): f64

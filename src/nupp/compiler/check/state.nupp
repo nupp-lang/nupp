@@ -446,6 +446,10 @@ export record Checker
     --- raised.
     lintConfig: any
 
+    --- The type each expression that holds an `any` was let through to, where the
+    --- `any-use` lint is on.
+    anyConversions: {[any]: Type}?
+
     --- The edits this run's diagnostics can offer. See nupp.compiler.check.fixits.
     edits: any
 

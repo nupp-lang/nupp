@@ -3052,7 +3052,7 @@ ENTRIES[
 ] = {
     code = "NUPP2524",
     summary = "Something other than a cast or a type test is done with an `any`",
-    rule = "An `any` can be stored, passed on, tested for nil and given a type by `as` or `is`. The `any-use` lint reports a field, an index, a call, a method, an operator, a comparison or a loop on one, each of which is looked up as the program runs. Default level is `off`.",
+    rule = "An `any` can be stored, passed on, tested for nil and given a type by `as` or `is`. The `any-use` lint reports a field, an index, a call, a method, an operator, a comparison or a loop on one, and one given where another type is written. Each is decided only as the program runs. Default level is `off`.",
     wrong = "local function width(shape: any): any\n    return shape.width\nend\n\nreturn width\n",
     right = "local record Rectangle\n    width: f64\nend\n\nlocal function width(shape: any): f64\n    return (shape as Rectangle).width\nend\n\nreturn width\n",
     related = {},

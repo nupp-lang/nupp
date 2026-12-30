@@ -12,6 +12,7 @@ local relations = require("nupp.compiler.types.relations")
 local fixed = require("nupp.compiler.types.fixedwidth")
 local state = require("nupp.compiler.check.state")
 local protocolrewrite = require("nupp.compiler.check.protocolrewrite")
+local anyuse = require("nupp.compiler.check.anyuse")
 local editionlists = require("nupp.compiler.check.editionlists")
 local editionwidths = require("nupp.compiler.check.editionwidths")
 local F = require("nupp.compiler.syntax.syntaxfields")
@@ -203,6 +204,7 @@ export function install(c: state.Checker): Ops
     --- the slot outlives the statement: a struct field, an array element, or a
     --- struct construction.
     ops.fits = function(source, target, node, physical)
+        anyuse.converting(c, source, target, node)
         local built = protocolrewrite.literal(c, node, target)
         if built ~= nil then
             return built, nil, not built

@@ -1,66 +1,37 @@
 --[[
-Lists each use of an `any` in the source files that the file `arg[1]` names, one path a
+Lists each use of an `any` in the source files that the file given names, one path a
 line: `USE path line what`, then `FILE path uses errors`. Run it from the root:
 
     nupp run bench/edition-migration/any-uses.nupp LIST
 
-It judges with this checkout's `any-use` lint, under a compiler that has the lint or not.
+The compiler that runs it has to be one with the `any-use` lint.
 ]]
 
 local loader: any = require
-local parser: any = loader("nupp.compiler.syntax.parser")
-local check: any = loader("nupp.compiler.check")
-local envMod: any = loader("nupp.compiler.project.env")
-local anyuse: any = loader("nupp.compiler.check.anyuse")
-local lints: any = loader("nupp.compiler.lints")
-local cst: any = loader("nupp.compiler.syntax.cst")
+local parser = loader("nupp.compiler.syntax.parser")
+local check = loader("nupp.compiler.check")
+local envMod = loader("nupp.compiler.project.env")
 
-local get: any = lints.get
-lints.get = function(key: string): any
-    return get(key) or {name = key, code = "NUPP2524", category = "suspicious", level = "warning"}
-end
+const LINT_CODE = "NUPP2524"
 
-local env: any = envMod.new(".")
-for line in io.lines(arg[1] as string) do
-    local path = line
+local list = (...) as string
+local env = envMod.new(".")
+for path in io.lines(list) do
     local file = assert(io.open(path, "rb"))
     local text = file:read("*a") as string
     file:close()
     local ok, problem = pcall(function(): nil
-        local result: any = parser.parse(text, path)
-        local diags: any = check.check(result, path, env, {})
-        local bad = 0
+        local diags = check.check(parser.parse(text, path), path, env, {lints = {["any-use"] = "warning"}})
+        local uses, errors = 0, 0
         for _, d in ipairs(diags) do
-            if d.severity == "error" then
-                bad = bad + 1
+            if d.code == LINT_CODE then
+                uses += 1
+                print("USE", path, d.line, (d.message:gsub("^any%-use: ", ""):gsub(" an `any`", "")))
+            elseif d.severity == "error" then
+                errors += 1
             end
         end
-        local starts: {integer} = {1}
-        for at in text:gmatch("()\n") do
-            starts[#starts + 1] = (at as integer) + 1
-        end
-        local where = 1
-        local n = 0
-        local c: any = {
-            lintConfig = {},
-            diag = function(_: any, at: any, what: string): nil
-                n = n + 1
-                local token: any = cst.firstToken(at)
-                local offset: integer = token and token.offset or 1
-                local low, high = 1, #starts
-                while low < high do
-                    local mid = math.floor((low + high + 1) / 2) as integer
-                    if starts[mid] <= offset then
-                        low = mid
-                    else
-                        high = mid - 1
-                    end
-                end
-                print("USE", path, low, (what:gsub(" an `any`", "")))
-            end
-        }
-        anyuse.sweep(c, result.root)
-        print("FILE", path, n, bad)
+        print("FILE", path, uses, errors)
     end)
     if not ok then
         print("FAIL", path, problem)

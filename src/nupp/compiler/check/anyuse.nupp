@@ -9,7 +9,8 @@ and compile to a lookup by name at run time.
 
 The lint reads the types the walk left on each expression, once the file is checked.
 Each use is reported where it is written, so a chain `node.a.b` whose `node` is an `any`
-is two uses.
+is two uses. An `any` given where another type is written is a use too, which the walk
+notes as it lets each one through (`converting`).
 ]]
 
 local T = require("nupp.compiler.types")
@@ -92,11 +93,32 @@ local function useIn(node: any): Use?
     end
 end
 
---- Reports each use of an `any` in the file `root`.
-export function sweep(c: state.Checker, root: any): nil
-    if lints.level(lints.get(LINT) as lints.Lint, c.lintConfig) == "off" then
+-- Whether the lint is on for this file.
+local function wanted(c: state.Checker): boolean
+    return lints.level(lints.get(LINT) as lints.Lint, c.lintConfig) ~= "off"
+end
+
+--- Notes that expression `node`, of type `source`, was given where a `target` is
+--- written.
+export function converting(c: state.Checker, source: T.Type, target: T.Type, node: any): nil
+    if node == nil or T.unwrapOwnership(source) ~= T.any then
         return
     end
+    local goal = T.unwrapOwnership(target)
+    if goal == T.any or goal == T.unknown or not wanted(c) then
+        return
+    end
+    local noted = c.anyConversions or {}
+    noted[node] = target
+    c.anyConversions = noted
+end
+
+--- Reports each use of an `any` in the file `root`.
+export function sweep(c: state.Checker, root: any): nil
+    if not wanted(c) then
+        return
+    end
+    local converted: {[any]: T.Type} = c.anyConversions or {}
 
     local function walk(node: any): nil
         if node == nil or cst.isToken(node) then
@@ -105,6 +127,10 @@ export function sweep(c: state.Checker, root: any): nil
         local use = useIn(node)
         if use ~= nil then
             c.diag(LINT, use.at, use.what .. " an `any`", nil, {help = HELP})
+        end
+        local goal = converted[node]
+        if goal ~= nil then
+            c.diag(LINT, node, "a conversion of an `any` to " .. T.tostring(goal), nil, {help = HELP})
         end
         for _, child in ipairs(node) do
             walk(child)
