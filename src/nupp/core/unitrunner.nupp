@@ -93,7 +93,11 @@ export type Place = {
     checked: string?,
 
     --- Whether the bodies of small functions go in place of calls of them.
-    inlines: boolean?
+    inlines: boolean?,
+
+    --- The functions something else stands in place of when the code is linked, whose
+    --- calls stay.
+    replaced: {[string]: boolean}?
 }
 
 local unitPlace: Place = {backend = backend, options = {}, triple = nil, checked = nil}
@@ -282,7 +286,12 @@ export function select(
         compiler = digestOf(compiler .. "\0" .. place.triple)
     end
     if place.inlines == true then
-        compiler = digestOf(compiler .. "\0inlines")
+        local kept: {string} = {}
+        for name in pairs(place.replaced or {}) do
+            kept[#kept + 1] = name
+        end
+        table.sort(kept)
+        compiler = digestOf(compiler .. "\0inlines" .. table.concat(kept, "\0"))
     end
     local modules = moduleDigests(sources)
     local codes, keys = {}, {}
@@ -387,8 +396,9 @@ export function select(
         local known = bodies[name]
         if known == nil then
             local owner = byName[name]
+            local replaced = place.replaced ~= nil and place.replaced[name] == true
             known = false
-            if owner ~= nil and owner.nativeABI == "leaf" then
+            if not replaced and owner ~= nil and owner.nativeABI == "leaf" then
                 local item = prepared(name)
                 if inline.mayFit(item.graph) then
                     local result = sink.compilerGraph(item.graph, owner.name, owner, resolved, nil, place.checked)

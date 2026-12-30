@@ -122,6 +122,11 @@ export function open(target: string, mode: string, cacheDirectory: string?, writ
     end
 
     local function finish(source: Source): integer
+        local replaced: {[string]: boolean} = {}
+        for _, name in ipairs(source.others) do
+            replaced[name] = true
+        end
+        place.inlines, place.replaced = true, replaced
         local built = service.buildUnits(source.modules, source.roots, nil, place.checked)
         local codes: {[string]: any} = runner.select(
             built,
