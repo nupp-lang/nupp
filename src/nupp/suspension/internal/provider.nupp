@@ -801,21 +801,22 @@ local function installHandler(handler: Handler, transparent: boolean, schedules:
     -- obligation to close it.
     --
     -- What is stored is the installation, not the handler: a park belongs to the extent
-    -- that accepted it, and one handler may be installed by two of them. The rest of
-    -- the extent's state is written here rather than declared on the record, because
-    -- nobody outside this file has any business reading it. Released as it is made:
-    -- an obligation held in a local here would cost every installation the closure
-    -- its scoped cleanup is built from, and one is made per task scope.
+    -- that accepted it, and one handler may be installed by two of them. Released as it
+    -- is made: an obligation held in a local here would cost every installation the
+    -- closure its scoped cleanup is built from, and one is made per task scope.
     local installation: any = @unsafe own.release(
-        contract.Installed(close = closeInstallation as any, handler = handler)
+        contract.Installed(
+            close = closeInstallation as any,
+            handler = handler,
+            transparent = transparent,
+            _co = co,
+            _previous = previous,
+            _schedules = schedules,
+            _restored = false,
+            _released = false,
+            _parks = {}
+        )
     )
-    installation._co = co
-    installation._previous = previous
-    installation.transparent = transparent
-    installation._schedules = schedules
-    installation._restored = false
-    installation._released = false
-    installation._parks = {}
     if co == nil then
         providerState.mainInstalled = installation
     else

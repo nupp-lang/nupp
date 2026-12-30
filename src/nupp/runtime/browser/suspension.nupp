@@ -659,17 +659,19 @@ local function installHandler(value: suspension.Handler, transparent: boolean): 
     local previous = coroutine == nil and suspension._main or suspension._installed[coroutine]
     -- The close runs the handler's shutdown and the pumps, which the checker cannot
     -- prove non-suspending; the contract promises it, as it does for any provider.
-    local owned = contract.Installed(close = closeInstallation as any, handler = value)
+    local owned = contract.Installed(
+        close = closeInstallation as any,
+        handler = value,
+        transparent = transparent,
+        _co = coroutine,
+        _previous = previous,
+        _restored = false,
+        _released = false,
+        _parks = {}
+    )
     -- The coroutine's slot keeps the record as well as the caller, who holds the one
-    -- obligation to close it. The extent's own state is written here rather than
-    -- declared on the record, because nothing outside this file reads it.
+    -- obligation to close it.
     local installed: any = @unsafe own.release(owned)
-    installed._co = coroutine
-    installed._previous = previous
-    installed.transparent = transparent
-    installed._released = false
-    installed._restored = false
-    installed._parks = {}
     if coroutine == nil then
         suspension._main = installed
     else

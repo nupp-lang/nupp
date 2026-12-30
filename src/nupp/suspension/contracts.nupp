@@ -108,6 +108,18 @@ export record Installed is own.Closeable
 
     --- Handler supplied by the caller.
     handler: Handler
+
+    --- Whether a turn of the host may go on past it.
+    transparent: boolean?
+
+    --- Private state of the provider that made it, declared for its record to hold.
+    _co: thread?
+
+    _previous: any
+    _schedules: boolean?
+    _restored: boolean?
+    _released: boolean?
+    _parks: {[any]: boolean}?
 end
 
 --- Typed subscription operation preserving the result type T.
