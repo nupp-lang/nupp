@@ -50,6 +50,7 @@ local variablerows = require("nupp.compiler.vm.variablerows")
 const {type Module} = require("nupp.compiler.pe.coreform")
 local metatable = require("nupp.internal.metatable")
 local INITIALIZER: integer = require("nupp.compiler.pe.coreform").INITIALIZER
+local ANNOTATIONS: {[string]: boolean} = require("nupp.compiler.pe.coreform").ANNOTATIONS
 
 -- How a statement list stopped early in a loop run at evaluation time.
 const BREAK = 1
@@ -69,10 +70,6 @@ local BITWISE: {[string]: string} = {["&"] = "IAnd", ["|"] = "IOr", ["~"] = "IXo
 -- Division of two `uint64` words, which is unsigned.
 local UNSIGNED_DIVISION: {[string]: string} = {["//"] = "NativeUDiv", ["%"] = "NativeURem"}
 local COMPARISON: {[string]: boolean} = {["=="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
-
--- The fields of a core node that are not its construct: the checker's
--- annotations and source node, which hold cycles.
-const ANNOTATIONS: {[string]: boolean} = {type = true, effects = true, definition = true, signature = true, node = true}
 
 local function K(v: any): any
     return {known = true, value = v}
