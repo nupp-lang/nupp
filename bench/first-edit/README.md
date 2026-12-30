@@ -16,8 +16,10 @@ SAMPLE=1 FOUR=1 ./bin/nupp run bench/first-edit/run.nupp
 
 The [driver](run.nupp) compares each revision with a clean build and the
 IR evaluator. The executable writes 15 signed 64-bit results to stdout.
-The three entry functions each receive the minimum integer, -1, 0, 1 and
-the maximum integer. The second argument is 0 where needed. The test suite
+The three timed entry functions each receive the minimum integer, -1, 0, 1 and
+the maximum integer. The second argument is 0 where needed. Outside
+the timer the driver runs 25 probes against the source functions and
+seven against the [checked arithmetic fixture](values.nupp). The test suite
 also opens the new writer's image in the existing portable IR verifier and
 interpreter. The replacement imports neither.
 
@@ -31,11 +33,11 @@ checks each declaration key. The linker visits only the changed slots.
 | Revision | Bodies checked | Fragments selected | ARM64 bytes written | x64 bytes written |
 | --- | --- | ---: | ---: | ---: |
 | Empty cache | All four | 4 | 4096 | 4096 |
-| Private edit | `sign` | 1 | 32 | 34 |
+| Private edit | `sign` | 1 | 32 | 26 |
 | Same source | None | 0 | 0 | 0 |
-| Undo | None | 0 | 32 | 34 |
+| Undo | None | 0 | 32 | 26 |
 | Add an unused parameter to `run` | `run` | 1 | 0 | 0 |
-| Repeat the edit after reopening | None | 0 | 32 | 34 |
+| Repeat the edit after reopening | None | 0 | 32 | 26 |
 
 Each declaration occupies a 1024-byte development slot. Apple `ld` places
 the text on the first link. An edit clones the executable on APFS, patches
@@ -62,12 +64,15 @@ the original decisions. Tests force a constant hash and exhaust the budget.
 
 | Function | ARM64 off | ARM64 on | x64 off | x64 on |
 | --- | ---: | ---: | ---: | ---: |
-| `sign` | 44 | 32 | 46 | 34 |
+| `sign` | 44 | 32 | 34 | 26 |
 | `run` | 4 | 4 | 5 | 5 |
-| `same` | 40 | 32 | 35 | 29 |
-| `boundary` | 48 | 48 | 31 | 31 |
+| `same` | 40 | 32 | 27 | 21 |
+| `boundary` | 48 | 48 | 27 | 27 |
 
-These are instruction bytes before padding. In `sign`, the nested
+These are instruction bytes before padding. Both x64 columns use short
+local branches when the displacement fits. The selector keeps the
+smaller of the original and reduced layouts on each target. Ties keep
+the source order. In `sign`, the nested
 `0 > x` disappears under `x < 0`. Both remaining branches read the flags
 from one comparison. At a join the compiler reuses flags only if all
 predecessors establish them with the same instructions.
@@ -80,6 +85,7 @@ otool -tvV .nupp/edit_x86_64.next.o
 
 ## Edit latency
 
+The timing sample predates the short local branches and size comparison.
 Measurements use commit `69d26ac58b4585f5f88ff2670d709070d9ab4fea`
 based on `852ec465cf5ad077fdd10d26fd2ad1edbdce47b0` and main
 `5cf43b1d4e0fd67db3ffdcd532bd3cdc9079c4ac`. The host is a MacBook Pro

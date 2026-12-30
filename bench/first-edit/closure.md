@@ -42,7 +42,9 @@ releases the older record. Overflow after sealing has no unfinished
 prefix. Both exits end two owners.
 
 The caller supplies a frame in ARM64 x2 or x64 rdx. The first four words
-hold status, release count, discarded field count and result. A suspended
+hold status, release count, discarded field count and result. The fifth
+word records the declaration-relative operator position on overflow.
+An alignment word follows. A suspended
 task resumes with a cancellation flag in x3 or rcx. Only scalar values
 live across the yield use persistent slots. Other scalar temporaries
 use the native stack. The frame reserves space for at most 32 values and
@@ -63,12 +65,12 @@ signing and verification costs outside those counts.
 
 | Change | Functions checked and selected | ARM64 bytes | x64 bytes |
 | --- | --- | ---: | ---: |
-| Imported worker limit | workers | 32 | 34 |
+| Imported worker limit | workers | 32 | 26 |
 | Unchanged source | None | 0 | 0 |
-| Private arithmetic edit | sum | 476 | 713 |
-| Additional record field | sum | 500 | 756 |
-| Remove the yield | sum, run, request | 476 | 713 |
-| Repeat private edit after mapped reopen | None | 476 | 713 |
+| Private arithmetic edit | sum | 496 | 742 |
+| Additional record field | sum | 520 | 785 |
+| Remove the yield | sum, run, request | 496 | 742 |
+| Repeat private edit after mapped reopen | None | 496 | 742 |
 
 Removing the yield changes the effects read by both callers. Their tail
 transfers encode to the same bytes. Only the callee slot needs patching.
@@ -77,7 +79,7 @@ links once and repeats the private edit.
 
 ## Measurements
 
-Commit `79a35ed57deebe261aae4e6c7f501a4a667b4692` on
+Commit `0e97568f978ed3147a6fbbf89bb4f8210a89c47a` on
 `ea79081b35e49025e5cfce1bf5051cb2ad7b06c5` used the same MacBook Pro,
 OS and pinned host seed as the [initial measurements](README.md#edit-latency).
 ARM64 ran natively and x64 ran under Rosetta. Each target and worker
@@ -90,18 +92,18 @@ outside the timer.
 
 | Target | Worker limit | Step | Median ms | p95 ms | 95% interval for p95, ms |
 | --- | ---: | --- | ---: | ---: | ---: |
-| arm64 | 1 | cold | 153.4 | 158.9 | 154.5 to 181.1 |
-| arm64 | 1 | edit | 150.1 | 157.7 | 150.8 to 158.1 |
-| arm64 | 1 | unchanged | 6.9 | 7.4 | 7.1 to 23.4 |
-| x86_64 | 1 | cold | 266.5 | 275.2 | 272.5 to 298.3 |
-| x86_64 | 1 | edit | 268.5 | 274.6 | 271.0 to 284.0 |
-| x86_64 | 1 | unchanged | 11.0 | 11.8 | 11.2 to 11.9 |
-| arm64 | 4 | cold | 316.0 | 330.9 | 322.0 to 333.2 |
-| arm64 | 4 | edit | 123.2 | 131.1 | 125.7 to 254.6 |
-| arm64 | 4 | unchanged | 6.9 | 7.3 | 7.0 to 7.4 |
-| x86_64 | 4 | cold | 408.0 | 415.9 | 411.5 to 417.5 |
-| x86_64 | 4 | edit | 225.3 | 228.8 | 227.3 to 230.4 |
-| x86_64 | 4 | unchanged | 11.3 | 11.8 | 11.5 to 11.8 |
+| arm64 | 1 | cold | 155.4 | 232.8 | 160.0 to 294.2 |
+| arm64 | 1 | edit | 150.6 | 158.0 | 151.1 to 158.3 |
+| arm64 | 1 | unchanged | 6.8 | 7.3 | 7.0 to 20.4 |
+| x86_64 | 1 | cold | 272.8 | 296.8 | 281.9 to 345.2 |
+| x86_64 | 1 | edit | 269.7 | 290.7 | 276.0 to 294.7 |
+| x86_64 | 1 | unchanged | 11.4 | 11.7 | 11.6 to 12.0 |
+| arm64 | 4 | cold | 322.1 | 340.1 | 329.5 to 390.8 |
+| arm64 | 4 | edit | 124.6 | 132.3 | 128.0 to 135.8 |
+| arm64 | 4 | unchanged | 6.9 | 7.4 | 7.2 to 7.4 |
+| x86_64 | 4 | cold | 418.1 | 426.9 | 421.3 to 427.6 |
+| x86_64 | 4 | edit | 229.8 | 250.8 | 234.2 to 377.5 |
+| x86_64 | 4 | unchanged | 11.1 | 11.8 | 11.3 to 11.9 |
 
 The p95 is the 19th sorted observation. Intervals use percentiles 2.5 and
 97.5 from 5,000 bootstrap resamples of each row. The same process runs
@@ -110,9 +112,9 @@ both limits. The timings cannot establish a parallel speedup.
 
 Each editor run made two cycles of 300 distinct edits with undo and 30
 cancellations per cycle. The p95 for checking and selecting an edit
-without linking ranged from 5.87 to 5.93 ms across the four runs. The
-cache retained 124,296 bytes at edit 200 and 185,896 at edit 300 on
-ARM64. The corresponding x64 counts were 178,740 and 267,440 bytes.
+without linking ranged from 6.36 to 6.47 ms across the four runs. The
+cache retained 129,908 bytes at edit 200 and 194,308 at edit 300 on
+ARM64. The corresponding x64 counts were 186,939 and 279,739 bytes.
 These counts include cached directory rows and fragments for undo,
 excluding table overhead. Close cleared the workspace cache and revision
 references. Process-private memory growth, collection by the bootstrap

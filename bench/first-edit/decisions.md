@@ -1,4 +1,4 @@
-# Sharing decisions in Nupp
+# Sharing decisions and expressions in Nupp
 
 Two branches can ask different questions and still reach the same answer.
 Nupp’s experimental native compiler builds a binary decision diagram
@@ -46,7 +46,7 @@ even when the paths to it have different lengths.
 ## Shannon expansion
 
 The [selector](../../src/compiler/edit/decisions.nupp) uses
-`ITE(P, A, B)` for the choice “if P then A else B.” Let P mean `x < 0`
+`ITE(P, A, B)` for the choice “if P then A else B.” For signed integers, let P mean `x < 0`
 and Q mean `x == y`. The second source test, `x >= 0`, takes the opposite
 edge of P. The source therefore computes
 
@@ -68,6 +68,10 @@ Join those answers under P and the result is the reduced graph.
 ```text
 F = ITE(P, ITE(Q, 5, y), 5)
 ```
+
+This polarity rule depends on the type. With a floating-point NaN,
+both `x >= 0` and `x < 0` are false. Negating the second would give the
+wrong answer for the first. This selector accepts only signed integers.
 
 One input benefits and another may do more work. If both numbers are
 negative and equal, the source asks one question and the graph asks
@@ -143,10 +147,55 @@ units and 2,048 intermediate nodes. If either runs out, the compiler
 selects the original verified decisions. That fallback preserves the
 answer without promising a canonical graph.
 
+### When the graph grows
+
+Consider `(a1 and b1) or (a2 and b2) or … or (an and bn)`. Testing each
+pair together takes a linear number of nodes. Testing every a before
+any b leaves a different question for each subset of the a inputs
+that was true. For example, if only a1 and a3 were true, the remaining
+question is `b1 or b3`. There are 2ⁿ such subsets. Even a graph that
+fits the work budget can cost more code than the source.
+
+The [selector](../../src/compiler/edit/selection.nupp) compares actual
+instruction bytes before padding. For a surviving decision it emits
+both layouts, including flag reuse and branch widths. The compiler keeps source
+order on a tie. An extra comparison on a hot path would buy no space. In the test case below,
+sign first would duplicate equality, so both targets keep source order.
+
+```nupp
+if x == y then return 1 end
+if x < 0 then return 2 end
+return 3
+```
+
+The reduced graph remains canonical for the chosen order. The emitted
+machine code can depend on the original control flow when the size check rejects it.
+
 ## From graph to instructions
 
-The [sign function](terminal.nupp) repeats `x < 0` as `0 > x` inside
-the true branch. Taking the true cofactor removes the second question
+The [fixture](terminal.nupp) calls its first function `sign` because
+it branches on the sign of x. Its positive arm returns x unchanged.
+For example, `sign(9)` returns 9. The negative result is a sentinel
+that the edit benchmark changes.
+
+```nupp
+local function sign(x: integer): integer
+    if x < 0 then
+        if 0 > x then
+            return -7
+        else
+            return 99
+        end
+    end
+    if x == 0 then
+        return 0
+    end
+
+    return x
+end
+```
+
+The inner `0 > x` repeats `x < 0`. Taking the true cofactor removes the second question
 and its unreachable `return 99`. The remaining sign and equality tests
 compare the same operands. On ARM64 both branches read the flags
 set by one comparison.
@@ -180,9 +229,20 @@ check_equal:
 
 | Function | ARM64 before | ARM64 after | x64 before | x64 after |
 | --- | ---: | ---: | ---: | ---: |
-| sign | 44 | 32 | 46 | 34 |
-| same | 40 | 32 | 35 | 29 |
-| boundary | 48 | 48 | 31 | 31 |
+| sign | 44 | 32 | 34 | 26 |
+| same | 40 | 32 | 27 | 21 |
+| boundary | 48 | 48 | 27 | 27 |
+
+Both x64 columns use short local jumps where they fit. A two-byte
+conditional branch can reach from −128 to +127 bytes relative to its
+end. A six-byte branch handles longer distances. The encoder recalculates
+offsets after widening, including those of transfers to other functions.
+The linker patches whole function slots, so it need not reserve the
+long form for every local edge.
+
+`boundary` returns −9,223,372,036,854,775,807 if `x <= y` and
+9,223,372,036,854,775,807 otherwise. It has one decision and two
+different leaves. Sharing saves nothing there.
 
 These are instruction bytes before development slot padding on the
 [integer fixture](README.md#decision-sharing). They establish a size
@@ -190,8 +250,12 @@ change for those functions. They do not predict whole-compiler speed.
 
 ## Effects and ownership
 
-Moving a test is safe here because reading integer operands and comparing
-them cannot fail, suspend or change state. Moving a checked addition
+A movable test must be pure and total. Its operands must also be
+available at the new position. The current selector uses parameters
+and integer literals, which it can materialize anywhere. A computed
+value would need a definition that dominates the new test, meaning
+every path to the test passes through that definition. A value computed
+only inside one branch fails this condition at the root. Moving a checked addition
 across a guard could raise overflow on a path that previously skipped it.
 The decision builder refuses framed bodies. It treats an ordinary tail
 call as an opaque action and never evaluates a call to choose an edge.
@@ -208,6 +272,154 @@ Graph sharing ends with the function. Across edits the compiler caches
 native fragments by declaration and the facts each declaration read.
 A stable callee signature can preserve its caller’s code even when the
 callee builds an entirely different decision graph.
+
+## Sharing expressions with an e-graph
+
+A BDD asks which action follows a sequence of tests. An
+[e-graph](https://arxiv.org/abs/2004.03082) records several ways to
+compute a value. The [arithmetic fixture](values.nupp) shows why the
+distinction matters.
+
+```nupp
+export function difference(x: integer, y: integer): integer
+    local doubled = x * 2
+    local left = doubled + y
+    local repeated = x + x
+    local right = y + repeated
+
+    return left - right
+end
+```
+
+1. For signed checked multiplication, `x * 2` gives the same result
+   and overflows on exactly the same inputs as `x + x`. The
+   [e-graph](../../src/compiler/edit/egraph.nupp) retains both forms
+   in one equivalence class.
+2. Rebuilding the index replaces each child ID by its class representative.
+   Equal child classes make otherwise identical parent expressions equal
+   too. This is congruence. Commutativity of addition then puts `left`
+   and `right` in the same class.
+3. Subtracting equal values gives zero. Returning zero immediately
+   would lose two observable failures. Doubling the maximum integer
+   overflows. With `x = 1` and `y` the maximum integer, doubling succeeds
+   and the addition overflows.
+4. The [extractor](../../src/compiler/edit/expressions.nupp) visits
+   operations in source order. It picks checked addition for doubling,
+   checks the sum with y and reuses those successful results. Only then
+   can it return zero.
+
+Both graphs use the same [hash-consing implementation](../../src/compiler/edit/cons.nupp).
+Each builder owns a separate table and releases it after selection.
+The BDD keys a predicate and two successors. The e-graph keys an
+operation and two operand classes. A collision always requires a full
+key comparison. Merging classes changes keys, so the e-graph rebuilds
+its index until the rules find no more equalities or a limit intervenes.
+
+Commutativity allows the compiler to exchange the two operands of a
+checked addition. Regrouping additions is unsafe. For the largest signed
+integer M, `(M + 1) + -1` overflows at the first addition. In
+`M + (1 + -1)`, the inner addition gives zero and the result is M.
+The e-graph has no rule for associativity.
+
+The extractor favors available values, then constants, then cheaper
+operations with available operands. Its costs are local preferences.
+They cannot establish a globally optimal program. The native selector
+also compares encoded sizes. An arithmetic region ends at a load,
+store, ownership operation or suspension. A region has at most 256 nodes
+and eight rounds. The function has 8,192 work units. Exhaustion restores
+the verified input.
+
+On this fixture, the original seven IR operations become four.
+The ARM64 function shrinks from 200 to 120 instruction bytes.
+The x64 function shrinks from 303 to 188. In the ARM64 object,
+the two `adds` instructions at offsets `0x418` and `0x430` each have
+a `b.vs` branch to the same overflow exit at `0x460`. The driver checks both
+layouts on seven inputs per target, including the last successful
+double on either side of zero and both overflow sites.
+
+### Which operation failed?
+
+Both branches reach one cleanup exit. Each passes the byte position
+of its original operator in a scratch register, x10 on ARM64 or rcx
+on x64. Only the failure path stores it in the frame. The location
+is relative to the declaration, so inserting a line before a function
+leaves its native fragment reusable. The [session](../../src/compiler/edit/session.nupp)
+resolves the position in the current source and follows unconditional
+tail calls to the declaring function.
+
+For example, the first `adds` implements a multiplication. Calls with `(max, 0)`
+and `(1, max)` respectively give these diagnostics.
+
+```text
+3:23: integer overflow in difference at '*'
+4:26: integer overflow in difference at '+'
+```
+
+Inserting a blank line before the declaration moves the first report to
+`4:23`. The instruction bytes stay the same.
+
+Today the two passes handle different regions. Feeding simplified
+expressions into predicates will require the same availability and
+failure checks described above. Sharing whole functions would also
+require compatible calling conventions and relocations, preserved
+observable function identities and a size win after any extra jumps.
+The current encoder already shares compatible cleanup exits within
+a function.
+
+## How often can the compiler use either pass?
+
+The [survey](survey.nupp) measured the source of the bootstrap compiler
+on the MacBook Pro at commit `0e97568f978ed3147a6fbbf89bb4f8210a89c47a`.
+Its catalog lists 1,156 modules. Of those, 1,144
+have Nupp source paths, four use Lua and eight lack source locations.
+The survey also ran over the wider repository source set, excluding
+the experiment and declaration files. The second row includes most of
+the first. They are separate measurements.
+
+| Source set | Function bodies | Accepted | BDD | E-graph | Native bytes saved |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bootstrap compiler | 19,620 | 2 | 0 | 1 | 0 |
+| Repository source | 24,925 | 4 | 0 | 2 | 0 |
+
+The bootstrap parser locates function bodies, including nested ones.
+The survey gives each one a fresh name, keeps its parameters and body
+and submits it alone to the replacement parser and checker. This
+excludes functions that need an import, a captured variable, a caller
+context or a type declared elsewhere. It also excludes code outside
+the supported syntax. Counts for each pass require an actual comparison
+or arithmetic operation. A function that just returns its input counts
+in the accepted column only.
+
+The two compiler functions are [layoutOf](../../src/nupp/core/nativeprogram.nupp#L259)
+and [widened](../../src/nupp/runtime/core/hostc.nupp#L21). They compile
+to 96 bytes on ARM64 and 146 on x64, before and after selection. Their
+bodies differ. No identical-function merge is available. In the wider
+set, a [second identity function](../../src/nupp/core/lowering/own/typed/trial.nupp#L76)
+matches `widened`. Dropping its entry would save four bytes. Keeping a
+distinct address with a direct jump costs four bytes on ARM64 or five
+on x64, so the estimated net saving is zero on both targets.
+
+### What the full bootstrap image tells us
+
+The existing compiler carries 19,948 non-module instruction streams.
+Comparing their bytes finds 1,567 repeat copies totaling 618,720 of
+28,120,752 instruction bytes. Requiring no call sites and matching the
+kind, signature, effect, value count, landing flag and constant words
+leaves 569 repeat copies totaling 79,312 bytes. These are candidates
+for sharing instruction storage. Function identity, environments and
+debug records can still differ.
+
+The executable catalog and the source tree count different things.
+A source function can produce several executable records. The image
+figures describe the bootstrap format. Only the accepted source bodies
+have replacement native byte counts. There is too little coverage to
+rank the three native optimizations across the compiler.
+
+```bash
+./bin/nupp --version
+CATALOG=1 ./bin/nupp run bench/first-edit/survey.nupp
+./bin/nupp run bench/first-edit/survey.nupp
+```
 
 ## The connection to Smithy
 
@@ -227,9 +439,14 @@ Nupp currently fixes the order to bound the cost of an edit.
 ## Checking the claim
 
 The [graph test](../../tests/compiler/ir/firstedittest.nupp) generates
-all 256 truth tables over three symbolic predicates. It builds each
-function in all six source orders and evaluates all eight input
-assignments. That gives 1,536 graphs and 12,288 outcome checks.
+all functions over three symbolic predicates for two terminal sets.
+There are eight assignments. With k possible leaves each assignment
+chooses one of k outcomes, giving k⁸ functions. Each runs in six orders.
+
+| Available leaves | Functions | Graphs | Outcome checks |
+| --- | ---: | ---: | ---: |
+| 2 | 256 | 1,536 | 12,288 |
+| 3 | 6,561 | 39,366 | 314,928 |
 
 For each truth table, the six graphs must have the same numbered nodes.
 The test also checks strict ordering, distinct successors, unique nodes
@@ -237,8 +454,23 @@ and reachability. One source order forces all node hashes into one
 bucket. Separate cases check budget exhaustion, branch polarity, shared
 flags and native byte counts.
 
+The arithmetic test runs 14 expression patterns on all 256 pairs of
+signed four-bit inputs, checking the result or overflow after each
+extraction. Three more sets of 256 check constant folding for addition,
+subtraction and multiplication. These 4,352 cases exercise the actual
+rewrite rules against an independent four-bit evaluator. They leave
+the full 64-bit domain to boundary tests and the reasoning behind each
+rule.
+
+The [native driver](run.nupp) runs the source functions under the
+bootstrap host and compares their answers with 25 probes on each
+target, with sharing off and on. These include equal negatives, both
+signed extremes and reversed pairs. The arithmetic checks cover success
+and overflow, including a failure after successful doubling.
+
 ```bash
 ./bin/nupp test firstedittest --jobs=1
 ./bin/nupp run bench/first-edit/run.nupp
 otool -tvV .nupp/edit_arm64.next.o
+otool -tvV .nupp/edit_arm64_values_on.next.o
 ```

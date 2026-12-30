@@ -1,0 +1,225 @@
+-- The bootstrap parser enumerates real source ranges only. Every accepted
+-- body must independently pass the replacement parser, checker and verifier.
+import compiler.edit.flow
+import compiler.edit.ir
+import compiler.edit.link
+import compiler.edit.native
+import compiler.edit.rows
+import compiler.edit.selection
+import compiler.edit.source
+
+-- The host syntax tree is an independent measurement boundary. Its
+-- nodes and tokens never enter a replacement compiler data structure.
+local record Child
+    {Child}
+    kind: string
+end
+local type Token = {
+    offset: integer,
+    line: integer,
+    col: integer,
+    text: string
+}
+local host: function(string): unknown = require
+local parser = host("nupp.compiler.syntax.parser") as {parse: function(string, string): {
+    root: Child,
+    errors: {unknown}
+}}
+local cst = host("nupp.compiler.syntax.cst") as {
+    isToken: function(Child): boolean,
+    firstToken: function(Child): Token?,
+    lastToken: function(Child): Token?
+}
+
+local type Totals = {
+    target: native.Target,
+    seen: {[string]: string},
+    raw: integer,
+    selected: integer,
+    duplicate: integer,
+    gross: integer,
+    net: integer
+}
+
+local function totals(target: native.Target): Totals
+    return {target = target, seen = {}, raw = 0, selected = 0, duplicate = 0, gross = 0, net = 0}
+end
+
+local arm = totals("arm64")
+local intel = totals("x86_64")
+
+local function measure(t: Totals, body: rows.Body, group: string, label: string): nil
+    local job: selection.Job = {target = t.target, body = body, base = 0, slots = {}, share = false}
+    local raw = selection.selectBody(job).fragment.code
+    job.share = true
+    local code = selection.selectBody(job).fragment.code
+    assert(#code <= #raw)
+    t.raw += #raw
+    t.selected += #code
+    -- No calls or relocations are accepted. Keep separate entry addresses
+    -- and charge a direct tail jump per additional same-ABI function.
+    local key = tostring(body.arity) .. (body.framed and "frame" or "leaf") .. code
+    local prior = t.seen[key]
+    if prior then
+        t.duplicate += 1
+        t.gross += #code
+        t.net += math.max(0, #code - #native.jump(t.target, 0, false))
+    else
+        t.seen[key] = label
+    end
+    print("function", t.target, group, label, #raw, #code, prior or "-")
+end
+
+local function standalone(text: string): rows.Body
+    local decls = source.parse(text)
+    assert(#decls == 1)
+    local body = ir.check(text, decls[1], {})
+    ir.verify(body, {})
+
+    return body
+end
+
+local total: integer, accepted: integer, files: integer = 0, 0, 0
+
+local function visit(node: Child, path: string, text: string): nil
+    if cst.isToken(node) then
+        return
+    end
+    if node.kind == "funcbody" then
+        total += 1
+        local first, last = assert(cst.firstToken(node)), assert(cst.lastToken(node))
+        local bodyText = text:sub(first.offset, last.offset + #last.text - 1)
+        local ok, body = pcall(standalone, "local function candidate" .. bodyText)
+        if ok then
+            accepted += 1
+            local group = "other"
+            for _, op in ipairs(body.operations) do
+                if op.kind == ir.COMPARE then
+                    group = "bdd"
+                elseif op.kind >= flow.ADD and op.kind <= flow.MUL then
+                    group = "egraph"
+                end
+            end
+            local label = path .. ":" .. tostring(first.line) .. ":" .. tostring(first.col)
+            measure(arm, body, group, label)
+            measure(intel, body, group, label)
+        else
+            assert(tostring(body):match("^%d+:%d+:") or tostring(body):match("^%d+:%d+ "), tostring(body))
+        end
+    end
+    for _, child in ipairs(node) do
+        visit(child, path, text)
+    end
+end
+
+-- The bootstrap already carries instruction streams for the whole
+-- compiler. Count storage candidates separately from native savings.
+-- Even matching constants and signatures do not prove that two closures
+-- can alias. Keep the original function identities and debug metadata.
+local function streams(bundle: string, data: integer, records: integer, word: function(integer): integer): nil
+    local seen: {[string]: boolean}, candidates: {[string]: boolean} = {}, {}
+    local count: integer, total: integer, copies: integer, repeated: integer = 0, 0, 0, 0
+    local matches: integer, bytes_: integer = 0, 0
+    for i = 0, word(data + 2 * 8) - 1 do
+        local fn = records + i * 120
+        if word(fn + 2 * 8) == 0 then
+            continue
+        end
+        local start = data + word(fn + 5 * 8)
+        local size = word(fn + 6 * 8) * 16
+        local code = bundle:sub(start + 1, start + size)
+        assert(#code == size)
+        count += 1
+        total += size
+        if seen[code] then
+            copies += 1
+            repeated += size
+        end
+        seen[code] = true
+        if word(fn + 11 * 8) ~= 0 then
+            continue
+        end
+        local pool = data + word(fn + 8 * 8)
+        local constants = bundle:sub(pool + 1, pool + word(fn + 9 * 8) * 8)
+        local key = bundle:sub(
+            fn + 17,
+            fn + 40
+        ) .. bundle:sub(fn + 49, fn + 64) .. bundle:sub(fn + 113, fn + 120) .. code .. constants
+        if candidates[key] then
+            matches += 1
+            bytes_ += size
+        end
+        candidates[key] = true
+    end
+    print("bootstrap", count, total, copies, repeated, matches, bytes_)
+end
+
+-- Read the module initializer source paths of the running checkout's
+-- v8 catalog. The function line trailer names the full source file even
+-- when the diagnostic chunk name has been shortened.
+local function compilerPaths(): {string}
+    local directory = ".nupp/core-cli/"
+    local key = assert(link.read(directory .. "current"):match("^%x+"))
+    local bundle = link.read(directory .. key .. "/compiler.bundle")
+
+    local function word(offset: integer): integer
+        local n: integer = 0
+        for i = offset + 8, offset + 1, -1 do
+            n = (n << 8) | assert(bundle:byte(i))
+        end
+
+        return n
+    end
+
+    assert(bundle:sub(1, 8) == "NUPPCORE" and word(8) == 1 and word(16) == 4)
+    local data = 72 + word(32)
+    assert(word(data) == 8 and word(data + 8) == #bundle - data)
+    local records = data + word(data + 4 * 8)
+    streams(bundle, data, records, word)
+    local count = word(data + 14 * 8)
+    local modules = data + word(data + 15 * 8)
+    local paths: {string} = {}
+    for i = 0, count - 1 do
+        local fn = records + word(modules + i * 8) * 120
+        local lines = word(fn + 12 * 8)
+        if lines == 0 then
+            continue
+        end
+        local tagged = word(data + lines + (word(fn + 6 * 8) + 2) * 8)
+        assert(tagged >> 48 == 0x7ffe)
+        local at = data + (tagged & 0xffffffffffff)
+        local name = bundle:sub(at + 9, at + 8 + word(at)):gsub("\\", "/")
+        local path = name:match("/(src/.*)$") or name:match("/(build/generated/.*)$")
+        if path and path:match("%.nupp$") then
+            paths[#paths + 1] = path
+        end
+    end
+    print("catalog", key, count, #paths)
+
+    return paths
+end
+
+local paths: {string} = {}
+if os.getenv("CATALOG") then
+    paths = compilerPaths()
+else
+    for _, name in ipairs(os.glob("src/**/*.nupp") or {}) do
+        local path = tostring(name)
+        if not path:find("/compiler/edit/", 1, true) and not path:match("%.d%.nupp$") then
+            paths[#paths + 1] = path
+        end
+    end
+end
+table.sort(paths)
+for _, path in ipairs(paths) do
+    local text = link.read(path)
+    local parsed = parser.parse(text, path)
+    assert(#parsed.errors == 0, path)
+    visit(parsed.root, path, text)
+    files += 1
+end
+assert(files > 0 and accepted > 0)
+print("survey", files, total, accepted)
+for _, t in ipairs({arm, intel}) do
+    print("bytes", t.target, t.raw, t.selected, t.duplicate, t.gross, t.net)
+end
