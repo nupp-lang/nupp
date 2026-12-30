@@ -162,7 +162,8 @@ export function addTo(unit: Unit): string
     local keys: {string}, names: {string} = {}, {}
     for number, row in ipairs(all.rows) do
         if row.kind == "record" and row.fields[1] ~= nil and (row.fields[1] as Field).id == graphs.CLASS then
-            local name = "make " .. row.name
+            -- A record's name has bytes of 0 between its parts.
+            local name = "make " .. (row.name:gsub("%z", "."))
             addMaker(unit, name, number)
             keys[#keys + 1], names[#names + 1] = keyOf(row), name
         end

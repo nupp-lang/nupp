@@ -178,7 +178,7 @@ function M.aRecordIsTheRunningPrograms(): nil
     local loaded: any = package.loaded
     local before = loaded[recordmakers.MODULE]
     loaded[recordmakers.MODULE] = {
-        ["sampleruntime1(name,size)"] = function(class: any, fields: any): any
+        ["sample\0runtime\0" .. "1(name,size)"] = function(class: any, fields: any): any
             assert(fields.size > 0)
 
             return setmetatable({name = fields.name .. "!", size = fields.size}, class)
