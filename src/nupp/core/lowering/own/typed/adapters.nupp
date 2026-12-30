@@ -16,7 +16,7 @@ const {type Defined, type Graph, type Passed, type Signature, type Types} = requ
 const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
 
 const PLAIN, OWN, REF = graphs.PLAIN, graphs.OWN, graphs.REF
-const CLOSURE = operations.numberOf("closure")
+const CLOSURE, CONSTANT = operations.numberOf("closure"), operations.numberOf("const.function")
 
 --- What an adapter's name starts with, which no function of a program has.
 export const NAMED = "adapter "
@@ -210,8 +210,9 @@ export function add(unit: units.Unit): {[string]: string}
     local called: {string}, seen: {[string]: boolean} = {}, {}
     for _, g in ipairs(unit.functions) do
         for at = 1, #g.kinds do
-            local immediates = g.immediates[at]
-            if g.kinds[at] == CLOSURE and immediates ~= nil and not seen[immediates.name as string] then
+            local kind, immediates = g.kinds[at], g.immediates[at]
+            local names = kind == CLOSURE or kind == CONSTANT
+            if names and immediates ~= nil and not seen[immediates.name as string] then
                 seen[immediates.name as string] = true
                 called[#called + 1] = immediates.name as string
             end

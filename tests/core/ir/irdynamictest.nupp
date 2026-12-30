@@ -118,6 +118,25 @@ local function tableOf(running: any): any
     return tasks.valueOf(running, "table", dynamic.newTable(running))
 end
 
+-- A whole float is one key with the integer it equals, and comes back as that.
+function M.aWholeFloatIsAnIntegerKey(): nil
+    local running, run = program()
+    local table_ = tableOf(running)
+    for _, key in ipairs({-3.0, 2.5, 9007199254740992.0, 1e300}) do
+        run("set", table_, key, "at")
+    end
+    test.eq(run("get", table_, -3), "at")
+    test.eq(run("get", table_, 9007199254740992), "at")
+    local found: {string}, key: any = {}, objects.NIL
+    repeat
+        key = dynamic.following(dynamic.entriesOf(table_), key)
+        if key ~= objects.NIL then
+            found[#found + 1] = tostring(dynamic.bare(key))
+        end
+    until key == objects.NIL
+    test.eq(table.concat(found, " "), "-3 2.5 9007199254740992 1e300")
+end
+
 function M.numbersKeepTheirKind(): nil
     local _, run = program()
 
