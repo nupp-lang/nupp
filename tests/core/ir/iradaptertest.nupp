@@ -1,0 +1,213 @@
+--[[
+The adapters that call functions through dynamic values
+(nupp.core.lowering.own.typed.adapters), held to the verifier and run by the interpreter.
+]]
+local loader: any = require
+local test = require("assert")
+local typedir = require("tests.helpers.typedir")
+local adapters: any = loader("nupp.core.lowering.own.typed.adapters")
+local checker: any = loader("nupp.core.ir.verify")
+local interpret: any = loader("nupp.core.ir.interpret")
+local ir: any = loader("nupp.core.ir.graph")
+local objects: any = loader("nupp.core.ir.objects")
+local tasks: any = loader("nupp.core.ir.task")
+
+local M = {}
+const plain, own, ref, passed = typedir.plain, typedir.own, typedir.ref, typedir.passed
+const declare, value, effect, raising = typedir.declare, typedir.value, typedir.effect, typedir.raising
+
+-- Adds a function that makes an object of each function `names` has, as only those get
+-- an adapter.
+local function declareObjects(w: any, names: {string}): nil
+    local g = declare(w, "objects", {}, {}, {fails = true})
+    local closure = ir.typeOf(w.all, "function")
+    ir.block(g, {})
+    for _, name in ipairs(names) do
+        local made = value(g, "closure", 0, {}, own(closure), {name = name}, {{to = 2, passes = {}}})
+        effect(g, "release", closure, {made})
+    end
+    effect(g, "return", 0, {})
+    raising(g, w, {})
+end
+
+-- The adapter of each function `names` has, by its name, and a program with them.
+local function adapted(w: any, names: {string}): ({[string]: string}, any)
+    declareObjects(w, names)
+    local found = adapters.add(w.unit)
+    for _, g in ipairs(w.unit.functions) do
+        checker.graph(g, w.all)
+    end
+
+    return found, typedir.program(w.unit, w.host)
+end
+
+local function call(program: any, adapter: string, name: string, pack: any): (string, any)
+    local task = interpret.start(program, adapter, {tasks.functionOf(program, name).value, pack})
+    local status = interpret.run(task)
+
+    return status, task
+end
+
+local function shown(value_: any): string
+    return value_ == objects.NIL and "nil" or tostring(value_.value)
+end
+
+local function valuesOf(pack: any): string
+    local out: {string} = {}
+    for at = 0, pack.count - 1 do
+        out[at + 1] = shown(pack.fields[at])
+    end
+
+    return table.concat(out, " ")
+end
+
+-- Takes a number, a claim on a text and a borrowed value; gives the text and the
+-- number.
+local function declareMixed(w: any, name: string): nil
+    local g = declare(w, name, {passed(w.i64, ir.PLAIN), passed(w.string, ir.OWN), passed(w.any, ir.REF)}, {
+        passed(w.string, ir.OWN),
+        passed(w.i64, ir.PLAIN)
+    })
+    local _, p = ir.block(g, {plain(w.i64), own(w.string), ref(w.any, -3)})
+    effect(g, "return", 0, {p[2], p[1]})
+end
+
+function M.eachArgumentIsWhatTheFunctionTakes(): nil
+    local w = typedir.world()
+    declareMixed(w, "mixed")
+    declareMixed(w, "same")
+    local found, program = adapted(w, {"mixed", "same"})
+    test.eq(found.mixed, found.same)
+    local pack = tasks.packOf(program, {
+        tasks.valueOf(program, "i64", -9007199254740995),
+        tasks.textOf(program, "text")
+    })
+    local status, task = call(program, found.mixed as string, "mixed", pack)
+    test.eq(status, "done")
+    test.eq(valuesOf(task.gives[1]), "text -9007199254740995")
+    objects.release(program.heap, task.gives[1])
+
+    -- A value of another type fails, and what was claimed before it goes.
+    local wrong = tasks.packOf(program, {tasks.textOf(program, "text"), tasks.textOf(program, "text")})
+    local failed, other = call(program, found.mixed as string, "mixed", wrong)
+    test.eq(failed, "failed")
+    objects.release(program.heap, other.gives[1])
+    objects.release(program.heap, wrong)
+    objects.release(program.heap, pack)
+    interpret.run(other)
+    test.eq(program.heap.live, 0)
+end
+
+function M.aPackTakesTheRestAndIsJoined(): nil
+    local w = typedir.world()
+    local g = declare(w, "rest", {passed(w.any, ir.OWN), passed(w.pack, ir.OWN)}, {
+        passed(w.any, ir.OWN),
+        passed(w.pack, ir.OWN)
+    })
+    local _, p = ir.block(g, {own(w.any), own(w.pack)})
+    effect(g, "return", 0, p)
+    local all = declare(w, "all", {passed(w.pack, ir.OWN)}, {passed(w.pack, ir.OWN)})
+    local _, q = ir.block(all, {own(w.pack)})
+    effect(all, "return", 0, q)
+    local found, program = adapted(w, {"rest", "all"})
+    local ran: any = nil
+    for name, adapter in pairs(found) do
+        for count = 0, 3 do
+            local given: {any} = {}
+            for index = 1, count do
+                given[index] = tasks.valueOf(program, "f64", index + 0.5)
+            end
+            local pack = tasks.packOf(program, given)
+            local expected = ({[0] = "", "1.5", "1.5 2.5", "1.5 2.5 3.5"} as {[integer]: string})[count]
+            local status, task = call(program, adapter, name, pack)
+            test.eq(status, "done")
+            ran = task
+            test.eq(valuesOf(task.gives[1]), (name == "rest" and count == 0) and "nil" or expected)
+            test.eq(valuesOf(pack), expected)
+            objects.release(program.heap, task.gives[1])
+            objects.release(program.heap, pack)
+        end
+    end
+    interpret.run(ran)
+    test.eq(program.heap.live, 0)
+end
+
+-- A borrowed result is claimed for the pack, and one from nothing is a pack of none.
+function M.whatIsGivenHasItsOwnClaim(): nil
+    local w = typedir.world()
+    typedir.declareNode(w)
+    local g = declare(w, "same", {passed(w.node, ir.REF)}, {{type = w.node, mode = ir.REF, from = 1}})
+    local _, p = ir.block(g, {ref(w.node, -1)})
+    effect(g, "return", 0, {p[1]})
+    local none = declare(w, "none", {passed(w.node, ir.REF)}, {})
+    ir.block(none, {ref(w.node, -1)})
+    effect(none, "return", 0, {})
+    local fails = declare(w, "fails", {passed(w.node, ir.OWN)}, {}, {fails = true, frees = true})
+    local _, f = ir.block(fails, {own(w.node)})
+    effect(fails, "release", w.node, {f[1]})
+    local why = value(fails, "any.of", w.string, {typedir.text(fails, w, "why")}, own(w.any), {owner = "unique"})
+    effect(fails, "raise", 0, {value(fails, "error.of", 0, {why, typedir.number(fails, w, 0)}, own(w.error))})
+    local found, program = adapted(w, {"same", "none", "fails"})
+    local made = interpret.start(program, "node", {"name", objects.NIL})
+    test.eq(interpret.run(made), "done")
+    local node = made.gives[1]
+    -- A module numbers the types it uses itself.
+    local type_: integer = -1
+    for number, row in pairs(program.types.rows) do
+        if row.kind == "record" then
+            type_ = number
+        end
+    end
+    local pack = tasks.packOf(program, {tasks.dynamicOf(program, type_, node)})
+    local status, task = call(program, found.same as string, "same", pack)
+    test.eq(status, "done")
+    test(objects.same(task.gives[1].fields[0].value, node), "the object itself comes back")
+    objects.release(program.heap, task.gives[1])
+    local _, empty = call(program, found.none as string, "none", pack)
+    test.eq(empty.gives[1].count, 0)
+    objects.release(program.heap, empty.gives[1])
+    local failed, last = call(program, found.fails as string, "fails", pack)
+    test.eq(failed, "failed")
+    test(tasks.describe(program, last.gives[1]):find("why", 1, true) ~= nil, "the function's own error comes out")
+    objects.release(program.heap, last.gives[1])
+    objects.release(program.heap, pack)
+    interpret.run(last)
+    test.eq(program.heap.live, 0)
+end
+
+-- A function that waits does so under its adapter, which goes on or is dropped with it.
+function M.anAdapterWaitsWithItsFunction(): nil
+    local w = typedir.world()
+    local g = declare(w, "waits", {passed(w.pack, ir.OWN)}, {passed(w.pack, ir.OWN)}, {
+        fails = true,
+        suspends = true,
+        frees = true
+    })
+    local _, p = ir.block(g, {own(w.pack)})
+    local answer = value(g, "yield", 0, {p[1]}, own(w.pack), {point = 1}, {
+        {to = 2, passes = {}},
+        {to = 3, passes = {}}
+    })
+    effect(g, "return", 0, {answer})
+    raising(g, w, {})
+    ir.block(g, {})
+    effect(g, "dropped", 0, {})
+    local found, program = adapted(w, {"waits"})
+    for _, drops in ipairs({false, true}) do
+        local pack = tasks.packOf(program, {tasks.valueOf(program, "f64", -0.25)})
+        local status, task = call(program, found.waits as string, "waits", pack)
+        test.eq(status, "yielded")
+        test.eq(valuesOf(task.gives[1]), "-0.25")
+        if drops then
+            test.eq(interpret.drop(task), "dropped")
+        else
+            local back = tasks.packOf(program, {tasks.textOf(program, "back")})
+            test.eq(interpret.resume(task, {back}), "done")
+            test.eq(valuesOf(task.gives[1]), "back")
+            objects.release(program.heap, task.gives[1])
+        end
+        objects.release(program.heap, pack)
+    end
+end
+
+return M
