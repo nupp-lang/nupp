@@ -43,6 +43,9 @@ export const JOIN = "nupp.runtime.core.packs.join"
 const REST = "nupp.runtime.core.packs.rest"
 export const TABLE = "nupp.runtime.core.objects.makeTable"
 
+-- A store in a table nobody else has yet.
+const PUT = "nupp.runtime.core.objects.put"
+
 --- `ERROR_OF` takes a dynamic value, a level and the source position, `ERROR_VALUE` an
 --- error, whose claim it ends, `ERROR_LOST` as well, and `ERROR_CODE` the `code`
 --- constant and the source position.
@@ -280,6 +283,11 @@ export function dynamic(l: Lowering, at: integer, name: string): boolean
         case "table.new" -> do
             local takes: {integer} = {state.operand(l, at, 1), state.operand(l, at, 2)}
             state.give(l, at, objects.make(l, at, TABLE, takes))
+            yield true
+        end
+        case "table.put" -> do
+            local takes: {integer} = {state.operand(l, at, 1), state.operand(l, at, 2), state.operand(l, at, 3)}
+            calls.run(l, PUT, takes, false)
             yield true
         end
         else -> false
