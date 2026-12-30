@@ -624,6 +624,15 @@ export const OPERATIONS: {Operation} = {
         "fails",
         "",
         "the number it holds: as an i64 a whole float is the integer it equals, as an f64 an integer is the nearest float. A failure when it holds none, or a float that isn't whole for an i64"
+    ),
+    row(
+        "owner.check",
+        "value",
+        "ref R ref T",
+        "",
+        "fails",
+        "",
+        "fails unless the object R may have a claim on the value, which is so where the value can't lead back to it by claims. It comes ahead of a store that takes the claim, and changes nothing"
     )
 }
 

@@ -46,6 +46,9 @@ const UNWIND: any = {to = ir.UNWIND, passes = {}}
 -- The field after the class of a record that has one.
 const SIDE = 2
 
+-- The field of a node that has another, or itself.
+const NEXT = 2
+
 -- The scheduler's operations, as nupp.runtime.core.librarylayouts numbers them.
 const NEW, RUN, PARK = 1, 2, 3
 
@@ -66,7 +69,7 @@ local function op(
     if how & WAITS ~= 0 then
         with.point = owned.point(w)
     end
-    if with.signature ~= nil and with.signature.frees then
+    if name == "replace" or with.signature ~= nil and with.signature.frees then
         w.doing.frees = true
     end
     local _, results = owned.operate(w, p.s, name, argument, operands, taken, gives, with, {
@@ -280,6 +283,20 @@ export function programs(all: any, prefix: string): ({any}, {any})
         {id = SIDE, name = "side", type = k.i64, holds = "plain"}
     }
     local cell = ir.typeOf(all, "cell", {k.any}, "own")
+    local node = ir.intern(all, {
+        kind = "record",
+        name = "tests.Node",
+        of = {},
+        lanes = 0,
+        holds = "plain",
+        fields = {}
+    })
+    all.rows[
+        node
+    ].fields = {
+        {id = 1, name = "side", type = k.i64, holds = "plain"},
+        {id = NEXT, name = "next", type = k.any, holds = "own"}
+    }
     local out: {any} = {}
 
     -- A function `name`, which `body` writes with its parameters.
@@ -916,6 +933,50 @@ export function programs(all: any, prefix: string): ({any}, {any})
         return add(p, times(p, size(p, at(p, pieces, int(p, 0))), 100), size(p, at(p, pieces, int(p, 1))))
     end)
 
+    local function node_(p: Program, side: integer, next: integer): integer
+        local made = op(p, "new", node, {}, {}, {value(p, node, OWN)}, {owner = "unique"}, FAILS)[1]
+        op(p, "init", k.i64, {made, side}, {}, {}, {path = {1}})
+        op(p, "init", k.any, {made, next}, {next}, {}, {path = {NEXT}})
+        op(p, "seal", node, {made}, {}, {})
+
+        return made
+    end
+
+    -- Has `held` keep `next`, a node too, where that closes no cycle.
+    local function keep(p: Program, held: integer, next: integer): nil
+        local given = any_(p, owned.claim(p.w, p.s, next))
+        op(p, "owner.check", k.any, {held, given}, {}, {}, nil, FAILS)
+        op(p, "replace", k.any, {held, given}, {given}, {}, {path = {NEXT}})
+    end
+
+    -- A node that has itself has no claim for that, and what takes it out gets one.
+    program("itself", function(p: Program, a: integer, b: integer): integer
+        local made = node_(p, a, nothing(p))
+        keep(p, made, made)
+        keep(p, made, made)
+        local next = op(p, "take", k.any, {made}, {}, {value(p, k.any, OWN)}, {path = {NEXT}})[1]
+        local again = holds(p, next, node)
+        local side = op(p, "load", k.i64, {again}, {}, {value(p, k.i64, PLAIN)}, {path = {1}})[1]
+
+        return add(p, side, b)
+    end)
+
+    -- The first of two nodes can have the second, unless that has the first.
+    program("chained", function(p: Program, a: integer, b: integer): integer
+        local first, second = node_(p, a, nothing(p)), node_(p, b, nothing(p))
+        keep(p, first, second)
+        keep(p, first, second)
+
+        return add(p, a, b)
+    end)
+    program("ringed", function(p: Program, a: integer, b: integer): integer
+        local first, second = node_(p, a, nothing(p)), node_(p, b, nothing(p))
+        keep(p, first, second)
+        keep(p, second, first)
+
+        return add(p, a, b)
+    end)
+
     return out, {{type = square, member = "tests.Shape.area", calls = prefix .. "area"}}
 end
 
@@ -963,7 +1024,10 @@ export const CASES: {
     case("waits", 3, 5, 36),
     case("waits", 3, 5, 36, 1),
     case("waits", 3, 5, 36, 4),
-    case("method", -7, 2, 51)
+    case("method", -7, 2, 51),
+    case("itself", 5, 2, 7),
+    case("chained", 5, 2, 7),
+    case("ringed", 5, 2, nil)
 }
 
 --- Those that only native code runs, as the interpreter has no coroutines of the
