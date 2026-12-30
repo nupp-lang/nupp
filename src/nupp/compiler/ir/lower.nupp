@@ -246,13 +246,30 @@ end
 
 local function getField(p: Place, object: integer, shape: Shape, field: Field): integer
     local base = borrow(p, object, shape.type)
+    if field.holds == "weak" then
+        -- What it names may go at any time, so a read has a claim of its own.
+        local named = p.of.k.all.rows[field.type].of[1]
+
+        return one(p, "weak.load", named, {base}, {}, defined(p, field.type, OWN), {path = {field.id}})
+    end
     local gives = defined(p, field.type, REF, originOf(p, base))
     gives.loaned = gives.mode == REF
 
     return one(p, "load", field.type, {base}, {}, gives, {path = {field.id}})
 end
 
+-- Has the weak field `field` of `base` name `value`, which it doesn't keep.
+local function link(p: Place, base: integer, field: Field, value: integer): nil
+    local named = p.of.k.all.rows[field.type].of[1]
+    operate(p, "weak.store", named, {base, value}, {}, {}, {path = {field.id}})
+end
+
 local function setField(p: Place, object: integer, shape: Shape, field: Field, value: integer): nil
+    if field.holds == "weak" then
+        local given = borrow(p, value, field.type)
+        link(p, borrow(p, object, shape.type), field, given)
+        return
+    end
     local given = own(p, value, field.type)
     local base = borrow(p, object, shape.type)
     local kept = field.holds ~= "plain"
@@ -274,9 +291,15 @@ local function finished(p: Place, object: integer, class: integer, shape: Shape)
     local made = one(p, "new", shape.type, {}, {}, defined(p, shape.type, OWN), {owner = "shared"}, onlyFails(p))
     for index, value in ipairs(values) do
         local field = rows[index]
-        operate(p, "init", field.type, {made, value}, field.holds == "plain" and {} or {value}, {}, {path = {field.id}})
+        local first = field.holds == "weak" and none(p, field.type) or value
+        operate(p, "init", field.type, {made, first}, field.holds == "plain" and {} or {first}, {}, {path = {field.id}})
     end
     operate(p, "seal", shape.type, {made}, {}, {})
+    for index, value in ipairs(values) do
+        if rows[index].holds == "weak" then
+            link(p, made, rows[index], value)
+        end
+    end
     p.making[object] = nil
     if (p.of.last[p.id][object] or 0) > p.now then
         p.at[object] = ownedblocks.claim(p.of.w, p.s, made)

@@ -78,6 +78,16 @@ local function given(shapes: {[string]: Shape}, text: string?): string
     return text as string
 end
 
+-- What a weak field of declared type `text` has its value be, or nil where it isn't
+-- sure to name an object or a table. A record that is no object is a table.
+local function linked(shapes: {[string]: Shape}, text: string): string?
+    if text == "table?" or text == "function?" or shapeOf(shapes, text) ~= nil and text:sub(-1) == "?" then
+        return text
+    end
+
+    return keyOf(text) ~= nil and "table?" or nil
+end
+
 -- The string constant `value` is in `block`, or nil.
 local function names(g: any, block: any, value: integer, before: integer): string?
     for at = before, 1, -1 do
@@ -198,13 +208,14 @@ export function of(
     for key, shape in pairs(out) do
         local rows: {Field} = {{id = graphs.CLASS, name = "", type = numberOf(out, "table"), holds = "own"}}
         for index, field in ipairs(declared[key] as {Declared}) do
-            local text = given(out, field.type)
+            local weak = field.weak and linked(out, field.type) or nil
+            local text = weak or given(out, field.type)
             local number = numberOf(out, text)
             local row: Field = {
                 id = index + graphs.CLASS,
                 name = field.name,
                 type = number,
-                holds = graphs.plain(all, number) and "plain" or "own"
+                holds = weak ~= nil and "weak" or graphs.plain(all, number) and "plain" or "own"
             }
             rows[#rows + 1], shape.fields[field.name], shape.declared[field.name] = row, row, text
         end
