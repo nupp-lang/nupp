@@ -1908,11 +1908,15 @@ end
 
 function M.oldAnswersGoWhenNothingNeedsThem(): nil
     local q, side = letting()
-    q:define("leaf", function(self: any, key: any): any
-        return {text = self:get("text", key), made = side.current}
-    end, function(a: any, b: any): boolean
-        return a.text == b.text
-    end)
+    q:define(
+        "leaf",
+        function(self: any, key: any): any
+            return {text = self:get("text", key), made = side.current}
+        end,
+        function(a: any, b: any): boolean
+            return a.text == b.text
+        end
+    )
     q:define("tree", function(self: any, key: any): any
         return {made = side.current, own = self:get("own", key), parts = {self:get("leaf", key)}}
     end)
@@ -2023,6 +2027,63 @@ function M.aCyclesAnswersStandWhole(): nil
         left -= 1
     end
     assert(left <= most, "after 60 edits " .. left .. " revisions stand, and after 10 " .. most)
+end
+
+-- The module checked inside another's check stands when only the other is replaced, and
+-- still names a type the replaced check made while it ran.
+function M.aCheckRunInsideAnotherKeepsItsTypes(): nil
+    local q, side = letting()
+    local running: {[string]: any} = {}
+    q:define("face", function(self: any, key: any): any
+        local checked = self:get("checked", key)
+
+        return checked and {made = side.current, text = checked.face, parts = {{made = checked.made}}} or nil
+    end)
+    -- What a reader that names one thing of a module depends on.
+    q:define("view", function(self: any, key: any): any
+        local face = self:get("face", key)
+
+        return face and face.text
+    end)
+    q:defineKept("checked", function(self: any, key: any): any
+        local mine: any = {made = side.current, body = self:get("text", key), face = "same"}
+        running[key] = mine
+        local other = key == "a" and "b" or "a"
+        self:unrecorded("face", other)
+        self:get("view", other)
+        if running[other] then
+            self:shares(other)
+            mine.names = running[other].made
+        end
+        running[key] = nil
+
+        return mine
+    end)
+    q:setInput("text", "a", 0)
+    q:setInput("text", "b", 0)
+    q:get("face", "a")
+    q:get("face", "b")
+    -- With an interface to go by from the last time, each stands on what it reads.
+    q:setInput("text", "a", "moved")
+    q:setInput("text", "b", "moved")
+    q:get("face", "a")
+    q:proveOpen()
+    q:finish()
+    local inner = q:get("checked", "b")
+    assert(inner.names, "b was checked while a was")
+    for edit = 1, 20 do
+        q:setInput("text", "a", edit)
+        q:get("face", "a")
+        q:proveOpen()
+        q:finish()
+        if q:get("checked", "b") ~= inner then
+            break
+        end
+        assert(q:get("checked", "a").body == edit)
+        assert(not side.released[inner.names], "a type of the check it ran inside was released")
+    end
+    testAssert.eq(q:get("checked", "b"), inner, "b stands through an edit to the body of a")
+    assert(q.claims.standing <= 8, "old answers stand: " .. q.claims.standing)
 end
 
 function M.validationTerminatesOnADependencyCycle(): nil

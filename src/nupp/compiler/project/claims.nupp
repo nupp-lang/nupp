@@ -70,7 +70,8 @@ end
 
 --- A claim for a computation that is about to start, held once.
 ---
---- @param whole whether its own revision will hold all that its answer hands out, rather
+--- @param whole whether its own revision will hold all that its answer hands out,
+---     rather
 ---     than some of it coming as it is from an answer it read
 export function open(b: Book, whole: boolean): Claim
     b.standing += 1
