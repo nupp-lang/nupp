@@ -58,14 +58,14 @@ end
 
 local SHAPES = [==[
 export interface Closeable
-    close: function(self)
+    close: function(self): nil
 end
 export record File is Closeable
     name: string
     limits: {low: integer}
 
     --- Closes it.
-    function close(self)
+    function close(self): nil
         print(self.name)
     end
 end
@@ -417,7 +417,10 @@ function M.showAndOutlineReadTheSource(): nil
     local shown = only("File.close", {show = true})
     test.eq(
         shown.source,
-        table.concat({"    --- Closes it.", "    function close(self)", "        print(self.name)", "    end",}, "\n")
+        table.concat(
+            {"    --- Closes it.", "    function close(self): nil", "        print(self.name)", "    end",},
+            "\n"
+        )
     )
     local lines: {string} = {}
     for _, member in ipairs((only("shapes.File", {outline = true})).members) do
@@ -581,7 +584,7 @@ function M.textGroupsUsesByHowTheyReachIt(): nil
         table.concat(parts),
         table.concat(
             {
-                "shapes.nupp:9    function close(self)",
+                "shapes.nupp:9    function close(self): nil",
                 "",
                 "pool.nupp:4    file:close()",
                 "",

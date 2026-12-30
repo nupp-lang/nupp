@@ -32,23 +32,6 @@ export function enter(ctx: voidptr, object: uint64, pack: uint64): uint64
     return object + pack
 end
 
--- The pack of `first` and then the values of `pack`, which are borrowed.
-local function ahead(ctx: voidptr, first: uint64, pack: uint64): uint64
-    local count = packs.countOf(pack)
-    local made = packs.make(ctx, count + 1ULL)
-    nativeclaims.claimAny(ctx, first)
-    native.store64(packs.placeOf(made, 0ULL), 0, first)
-    local index: uint64 = 0ULL
-    while index < count do
-        local value = native.load64(packs.placeOf(pack, index), 0)
-        nativeclaims.claimAny(ctx, value)
-        native.store64(packs.placeOf(made, index + 1ULL), 0, value)
-        index = index + 1ULL
-    end
-
-    return made
-end
-
 -- Calls `callee` with a pack it borrows, as `enter` does.
 local function run(ctx: voidptr, callee: uint64, pack: uint64): uint64
     @unsafe do
@@ -67,7 +50,7 @@ local function run(ctx: voidptr, callee: uint64, pack: uint64): uint64
 
                 return 0ULL
             end
-            local longer = ahead(ctx, target, passed)
+            local longer = packs.ahead(ctx, target, passed)
             if own ~= 0ULL then
                 nativeclaims.release(ctx, own)
             end

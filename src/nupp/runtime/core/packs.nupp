@@ -7,6 +7,10 @@ const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const nativeclaims = require("nupp.runtime.core.claims")
+const wide = require("nupp.runtime.core.coreintegers")
+const tables = require("nupp.runtime.core.coretables")
+const guestscope = require("nupp.runtime.core.guestscope")
+const guestvalues = require("nupp.runtime.core.guestvalues")
 const nativestate = require("nupp.runtime.core.nativestate")
 const objects = require("nupp.runtime.core.objects")
 
@@ -90,4 +94,82 @@ export function rest(ctx: voidptr, pack: uint64, from: uint64): uint64
     nativeclaims.release(ctx, pack)
 
     return made
+end
+
+--- The pack of `lead` and then the values of `pack`, which are borrowed.
+export function ahead(ctx: voidptr, lead: uint64, pack: uint64): uint64
+    local count = countOf(pack)
+    local made = make(ctx, count + 1ULL)
+    nativeclaims.claimAny(ctx, lead)
+    native.store64(placeOf(made, 0ULL), 0, lead)
+    local index: uint64 = 0ULL
+    while index < count do
+        local value = native.load64(placeOf(pack, index), 0)
+        nativeclaims.claimAny(ctx, value)
+        native.store64(placeOf(made, index + 1ULL), 0, value)
+        index = index + 1ULL
+    end
+
+    return made
+end
+
+--- Whether `value` is a pack of native code.
+export function isPack(ctx: voidptr, value: uint64): boolean
+    if guestvalues.objkind(value) ~= heap.KIND_NATIVE then
+        return false
+    end
+
+    @unsafe do
+        local number = (native.pointer(value & values.PAYLOAD) as heap.Header*).aux as uint64
+
+        return number == nativestate.of(ctx).packs
+    end
+end
+
+--- The table the library has for the pack at `pack`. The table keeps what it holds.
+export function tabled(ctx: voidptr, pack: uint64): uint64
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local made = guestscope.newTable(ctx)
+        local count = countOf(pack)
+        local index: uint64 = 0ULL
+        while index < count do
+            local value = native.load64(placeOf(pack, index), 0)
+            nativeclaims.claimAny(ctx, value)
+            guestvalues.packput(h, made, index + 1ULL, value)
+            index = index + 1ULL
+        end
+        guestvalues.packput(h, made, 0ULL, values.TAG_INTEGER | count)
+
+        return values.TAG_OBJ | made
+    end
+end
+
+--- The pack of what the library has in the table `value`.
+export function untabled(ctx: voidptr, value: uint64): uint64
+    local from = value & values.PAYLOAD
+    local count = wide.bitsOf(tables.get(from, values.TAG_INTEGER))
+    local pack = make(ctx, count)
+    local index: uint64 = 0ULL
+    while index < count do
+        local held = tables.get(from, values.TAG_INTEGER | (index + 1ULL))
+        native.store64(placeOf(pack, index), 0, nativestate.taken(ctx, held))
+        index = index + 1ULL
+    end
+
+    return pack
+end
+
+--- The pack a call of the library is given as `value`: that itself, one of what a table
+--- has, or an empty one for nil. The caller gets a claim on it.
+export function given(ctx: voidptr, value: uint64): uint64
+    if value == values.NIL then
+        return make(ctx, 0ULL)
+    elseif isPack(ctx, value) then
+        nativeclaims.claimAny(ctx, value)
+
+        return value & values.PAYLOAD
+    end
+
+    return untabled(ctx, value)
 end

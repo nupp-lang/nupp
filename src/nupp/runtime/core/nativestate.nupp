@@ -40,6 +40,12 @@ export const SUSPENDED: uint64 = 1ULL
 
 export const DROPPED: uint64 = 2ULL
 
+--- Why a call is saved: the coroutine gives values to who resumed it, or the task goes
+--- back to its scheduler.
+export const YIELDED: uint64 = 1ULL
+
+export const PARKED: uint64 = 2ULL
+
 export struct State
     --- The type numbers of an error and of a pack.
     errors: uint64
@@ -53,6 +59,9 @@ export struct State
 
     --- What the frames wait for: a value the task is to give out, or a handle.
     waiting: uint64
+
+    --- Why they wait: `YIELDED` or `PARKED`, or 0 for what only the host can end.
+    reason: uint64
 
     --- The errors nothing could raise, the first as a chain of what was added to it.
     lost: uint64

@@ -36,6 +36,9 @@ end
 
 const FAILS, WAITS = 1, 2
 
+-- The scheduler's operations, as nupp.runtime.core.librarylayouts numbers them.
+const NEW, RUN, PARK = 1, 2, 3
+
 -- Adds an operation. `taken` are the claims it ends, and `ways` says how it can leave.
 local function op(
     p: Program,
@@ -146,6 +149,26 @@ local function library(p: Program, name: string, operands: {integer}, kind: stri
     local does = signature(parameters, {passed(p.k[kind], plain and PLAIN or OWN)}, true, false)
 
     return op(p, "call.library", 0, operands, {}, {value(p, p.k[kind], OWN)}, {name = name, signature = does}, FAILS)[1]
+end
+
+-- Calls `name` of the library, which can suspend.
+local function switching(p: Program, name: string, operands: {integer}, kind: string): integer
+    local parameters: {any} = {}
+    for index, operand in ipairs(operands) do
+        parameters[index] = passed(p.w.g.types[operand], REF)
+    end
+    local does = signature(parameters, {passed(p.k[kind], OWN)}, true, true)
+
+    return op(
+        p,
+        "call.library",
+        0,
+        operands,
+        {},
+        {value(p, p.k[kind], OWN)},
+        {name = name, signature = does},
+        FAILS | WAITS
+    )[1]
 end
 
 local function finish(p: Program, result: integer): nil
@@ -461,6 +484,115 @@ export function programs(all: any): ({any}, {any})
         })[1]
     end)
 
+    -- Gives out twice `i`, and then `i` more than what it is resumed with.
+    function_("counts", {passed(k.i64, PLAIN)}, {passed(k.i64, PLAIN)}, function(p: Program, given: {integer}): nil
+        local held = library(p, "STRING_REP", {any_(p, text(p, "xy")), any_(p, given[1])}, "string")
+        local passes = pack(p, {any_(p, times(p, given[1], 2))})
+        local back = switching(p, "COROUTINE_YIELD", {passes}, "pack")
+        local more = add(p, holds(p, at(p, back, int(p, 0)), k.i64), given[1])
+        local length = op(p, "length", k.string, {held}, {}, {value(p, k.i64, PLAIN)})[1]
+        finish(p, add(p, more, length))
+    end)
+
+    local function coroutine_(p: Program, name: string): integer
+        return library(p, "COROUTINE_CREATE", {functionNamed(p, name)}, "any")
+    end
+
+    local function resumed(p: Program, thread: integer, with: integer): integer
+        return switching(p, "COROUTINE_RESUME", {thread, pack(p, {any_(p, with)})}, "pack")
+    end
+
+    -- Value `index` of a pack as an integer.
+    local function number(p: Program, from: integer, index: integer): integer
+        return holds(p, at(p, from, int(p, index)), k.i64)
+    end
+
+    -- Runs that to its end, and once more, which says no.
+    program("generator", function(p: Program, a: integer, b: integer): integer
+        local thread = coroutine_(p, "runs.counts")
+        local first = resumed(p, thread, a)
+        local second = resumed(p, thread, b)
+        local third = resumed(p, thread, b)
+        local sum = add(p, times(p, number(p, first, 1), 1000), number(p, second, 1))
+
+        return add(p, times(p, sum, 10), counted(p, holds(p, at(p, third, int(p, 0)), k.bool)))
+    end)
+
+    -- Leaves one where it waits, for the runtime to clean up.
+    program("abandoned", function(p: Program, a: integer, _: integer): integer
+        return number(p, resumed(p, coroutine_(p, "runs.counts"), a), 1)
+    end)
+
+    -- Closes one where it waits.
+    program("closed", function(p: Program, a: integer, b: integer): integer
+        local thread = coroutine_(p, "runs.counts")
+        local first = number(p, resumed(p, thread, a), 1)
+        local closed = switching(p, "COROUTINE_CLOSE", {thread}, "pack")
+        local after = resumed(p, thread, b)
+        local truths = add(
+            p,
+            times(p, counted(p, holds(p, at(p, closed, int(p, 0)), k.bool)), 10),
+            counted(p, holds(p, at(p, after, int(p, 0)), k.bool))
+        )
+
+        return add(p, times(p, first, 100), truths)
+    end)
+
+    -- Goes back to its scheduler, and gives `i` more than what that runs it again with.
+    function_("parks", {passed(k.i64, PLAIN)}, {passed(k.i64, PLAIN)}, function(p: Program, given: {integer}): nil
+        local back = switching(p, "TASKS", {any_(p, int(p, PARK))}, "any")
+        finish(p, add(p, holds(p, back, k.i64), given[1]))
+    end)
+
+    -- Resumes that, which goes back to the scheduler of both.
+    function_("within", {passed(k.i64, PLAIN)}, {passed(k.i64, PLAIN)}, function(p: Program, given: {integer}): nil
+        finish(p, number(p, resumed(p, coroutine_(p, "runs.parks"), given[1]), 1))
+    end)
+
+    -- Drives a task that does either, for how it stopped each time and what it gave.
+    local function driving(name: string, body: string): nil
+        program(name, function(p: Program, a: integer, b: integer): integer
+            local function told(from: integer, index: integer): integer
+                local does = signature({passed(k.any, REF), passed(k.any, REF)}, {passed(k.any, OWN)}, true, true)
+                local found = op(
+                    p,
+                    "table.get",
+                    0,
+                    {from, any_(p, int(p, index))},
+                    {},
+                    {value(p, k.any, OWN)},
+                    {signature = does},
+                    FAILS | WAITS
+                )[1]
+
+                return holds(p, found, k.i64)
+            end
+
+            local bound = pack(p, {any_(p, a)})
+            local task = switching(p, "TASKS", {any_(p, int(p, NEW)), functionNamed(p, body), bound}, "any")
+            local nothing = op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
+            local first = told(switching(p, "TASKS", {any_(p, int(p, RUN)), task, nothing}, "any"), 1)
+            local second = switching(p, "TASKS", {any_(p, int(p, RUN)), task, any_(p, b)}, "any")
+            local codes = add(p, times(p, first, 1000000), times(p, told(second, 1), 100000))
+
+            return add(p, codes, told(second, 2))
+        end)
+    end
+
+    driving("task", "runs.parks")
+    driving("nested", "runs.within")
+
+    -- What the library has only for native code: the floor of `a` halves, and a cleanup
+    -- by its key.
+    program("services", function(p: Program, a: integer, b: integer): integer
+        local half = operator(p, "mul", any_(p, a), any_(p, float(p, 0.5)))
+        local floor = holds(p, library(p, "MATH_FLOOR", {half}, "any"), k.i64)
+        library(p, "CLEANUP_SET", {any_(p, text(p, "key")), any_(p, b)}, "any")
+        local found = holds(p, library(p, "CLEANUP_GET", {any_(p, text(p, "key"))}, "any"), k.i64)
+
+        return add(p, times(p, floor, 100), found)
+    end)
+
     return out, {{type = square, member = "tests.Shape.area", calls = "runs.area"}}
 end
 
@@ -503,4 +635,19 @@ export const CASES: {
     case("waits", 3, 5, 36, 1),
     case("waits", 3, 5, 36, 4),
     case("method", -7, 2, 51)
+}
+
+--- Those that only native code runs, as the interpreter has no coroutines of the
+--- library.
+export const NATIVE_CASES: {
+    Case
+} = {
+    case("generator", 3, -5, 60040),
+    case("generator", 0, 1, 10),
+    case("abandoned", 7, 0, 14),
+    case("closed", 3, 1, 610),
+    case("task", 5, 40, 3100045),
+    case("nested", 5, 40, 3100045),
+    case("services", -7, 12, -388),
+    case("services", 8, -3, 397)
 }

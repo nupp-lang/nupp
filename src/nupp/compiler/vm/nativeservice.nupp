@@ -3889,7 +3889,11 @@ local function requireClosure(root: string, requested: any, seen: any, found: an
         end
         for name in text:gmatch("require%(\"(nupp%.runtime%.[%w%.]+)\"%)") do
             if not seen[name] and not nativebindings.MODULES[name] then
-                local candidate = root .. "/src/" .. name:gsub("%.", "/") .. ".nupp"
+                local base = root .. "/src/" .. name:gsub("%.", "/")
+                local candidate = base .. ".nupp"
+                if not sourceExists(candidate) then
+                    candidate = base .. "/init.nupp"
+                end
                 if sourceExists(candidate) then
                     seen[name] = true
                     found(name, candidate, requested[cursor].moduleName)

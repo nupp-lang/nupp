@@ -4,6 +4,7 @@
 -- own code is tested, not proven (runtime plan, "Direction"), so nothing here
 -- authenticates graphs, code or links.
 local inline = require("nupp.compiler.backend.inline")
+local ir = require("nupp.compiler.backend.ir")
 local records = require("nupp.compiler.backend.backend")
 local backends = require("nupp.compiler.backend.list")
 local graphstage = require("nupp.compiler.pe.graphstage")
@@ -155,7 +156,8 @@ local function decodeCode(text: string): any
     return code
 end
 
-local function selectCode(result: any, mode: string, place: Place): any
+--- Selects the machine code of `result.machine` for `place`.
+export function selectCode(result: any, mode: string, place: Place): any
     local target = place.backend.allocate.target(place.options)
     if mode == "spill" then
         target.integerRegisters, target.floatRegisters = {}, {}
@@ -484,8 +486,16 @@ export function select(
     return {codes = codes, owners = byName, ownerCount = #owners, selected = #missing, raises = raises}
 end
 
+--- Machine code to put in place of a unit's function or beside it. `depth` is how many
+--- of its frames may stand at once, for one that calls itself.
+export type Given = {
+    machine: ir.Function,
+    depth: integer?
+}
+
 -- `fixtures` is a list of {moduleName, path, include}; `entries` lists the
--- fixture functions in dispatch order as {moduleName, name, arity}.
+-- fixture functions in dispatch order as {moduleName, name, arity}. `machine` is by
+-- qualified name.
 export function build(
     fixtures: any,
     entries: any,
@@ -493,7 +503,8 @@ export function build(
     cacheDirectory: string?,
     observeLanding: boolean?,
     sharedhandoff: boolean?,
-    observerEntry: string?
+    observerEntry: string?,
+    machine: {[string]: Given}?
 ): any
     assert(not (observeLanding and sharedhandoff), "unit lifecycle modes are exclusive")
     local started = now()
@@ -535,6 +546,11 @@ export function build(
         )
     end
     local codes = chosen.codes
+    for name, f in pairs(machine or {}) do
+        local code = selectCode(f, mode, unitPlace)
+        code.depth = f.depth
+        codes[name] = code
+    end
 
     local rootCodes, rootNames, functions = {}, {}, {}
     for index, root in ipairs(roots) do

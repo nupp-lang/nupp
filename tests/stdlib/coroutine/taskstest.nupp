@@ -717,13 +717,11 @@ function M.aBadLimitOrDeadlineIsRefused(): nil
         )
     end
     for _, bad in ipairs({0, -3, 1.5}) do
+        local why = bad == 1.5 and "no integer representation" or "positive integer"
         local problem = raises(function()
             tasks.scope(bad)
         end)
-        assert(
-            tostring(problem):find("positive integer", 1, true) ~= nil,
-            "the refusal did not say why: " .. tostring(problem)
-        )
+        assert(tostring(problem):find(why, 1, true) ~= nil, "the refusal did not say why: " .. tostring(problem))
     end
 end
 
