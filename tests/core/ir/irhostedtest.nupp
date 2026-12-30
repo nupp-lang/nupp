@@ -43,6 +43,84 @@ end]]
     assert(same == given)
 end
 
+-- What `text` gives as a program that `nupp run` runs.
+local function run(text: string): any
+    local bytes, problem = chunks.compileProgram(
+        text,
+        "sample.nupp",
+        "@sample.nupp",
+        "sample",
+        true,
+        nil,
+        nil,
+        nil,
+        true
+    )
+    assert(bytes ~= nil, problem)
+
+    return hosted.load(bytes, "sample.nupp")()
+end
+
+-- A program has the standard library, and records with methods.
+function M.aProgramRuns(): nil
+    local given = run(
+        [[
+
+local record Counter
+    count: integer
+
+    function add(self, more: integer): integer
+        self.count += more
+        return self.count
+    end
+end
+
+local counter = Counter(count = 1)
+counter:add(2)
+const names = {"b", "a", "c"}
+table.sort(names)
+const text = ("x-y-z"):gsub("%w", "%0%0")
+
+return {
+    count = counter.count,
+    given = tostring(1.5) .. type(nil),
+    names = table.concat(names),
+    text = text
+}
+]]
+    )
+    test.eq(given.count, 3)
+    test.eq(given.given, "1.5nil")
+    test.eq(given.names, "abc")
+    test.eq(given.text, "xx-yy-zz")
+end
+
+-- Each coroutine has calls of its own, which an error in one doesn't end in another.
+function M.aCoroutineHasCallsOfItsOwn(): nil
+    local given = run(
+        [[
+local function each(limit: integer)
+    for index = 1, limit do
+        coroutine.yield(index)
+    end
+    error("done", 2)
+end
+local step = coroutine.create(each)
+local total = 0
+local _, value = coroutine.resume(step, 3)
+while type(value) == "number" do
+    total += value as integer
+    local ok, problem = pcall(error, "apart", 0)
+    assert(not ok and problem == "apart")
+    _, value = coroutine.resume(step)
+end
+
+return {total = total}
+]]
+    )
+    test.eq(given.total, 6)
+end
+
 -- A pack goes to the library as so many values, after what the call has beside it.
 function M.aTextIsFormattedFromAllItsValues(): nil
     local shows = chunk(

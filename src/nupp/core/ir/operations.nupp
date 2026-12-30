@@ -122,7 +122,7 @@ export const IMMEDIATES: {
     lane = "a lane's number",
     lanes = "a lane's number for each lane",
     field = "a field's ID, or a capture's or module variable's number, each from 1; capture 0 is the running function itself",
-    code = "which error the language raises; for dynamic.binary, add sub mul div mod pow idiv band bor bxor shl shr concat eq lt le; for dynamic.unary, unm len bnot not"
+    code = "which error the language raises; for dynamic.binary, add sub mul div mod pow idiv band bor bxor shl shr concat eq lt le, and add.wrapping sub.wrapping mul.wrapping, by which integers wrap; for dynamic.unary, unm len bnot not"
 }
 
 local function row(

@@ -52,6 +52,10 @@ export record Typed
     --- The fields of each record the checker names, by its key.
     records: checkednames.Records
 
+    --- The sums, differences and products that wrap at 64 bits, each with whether it is
+    --- known to be an integer.
+    wraps: {[integer]: boolean}
+
     forms: {{[integer]: Form}}
 end
 
@@ -165,6 +169,71 @@ export function join(a: string, b: string): string
     return holds(second, first) and second .. "?" or ANY
 end
 
+-- What `and` and `or` make on the way: a value that is false, and one of a type or
+-- false, which a later test tells apart. Only settling the types has these; what a
+-- value still is after it is `any`.
+const FALSE = "false"
+const OR_FALSE = "|false"
+
+local function orFalse(t: string): boolean
+    return t:sub(-#OR_FALSE) == OR_FALSE
+end
+
+-- `join` where one may be false.
+local function settledJoin(a: string, b: string): string
+    if a == b then
+        return a
+    elseif a == "boolean" and b == FALSE or b == "boolean" and a == FALSE then
+        return "boolean"
+    end
+    local first = orFalse(a) and a:sub(1, -#OR_FALSE - 1) or a
+    local second = orFalse(b) and b:sub(1, -#OR_FALSE - 1) or b
+    if a ~= first or b ~= second or a == FALSE or b == FALSE then
+        local whole = first == FALSE and second or second == FALSE and first or join(first, second)
+
+        return whole == ANY and ANY or whole .. OR_FALSE
+    end
+
+    return join(a, b)
+end
+
+-- The type of a value of type `t` where it is known to hold or not to, or nil where it
+-- never is so.
+local function decided(t: string, there: boolean): string?
+    local whole = orFalse(t) and t:sub(1, -#OR_FALSE - 1) or t
+    if there then
+        if whole == "nil" or whole == FALSE then
+            return nil
+        end
+
+        return nilable(whole) and whole:sub(1, -2) or whole
+    elseif t == "boolean" or t == FALSE then
+        return FALSE
+    elseif t == "nil" then
+        return t
+    elseif whole == t and t ~= ANY and not nilable(t) then
+        return nil
+    end
+
+    return "nil" .. OR_FALSE
+end
+
+-- The value whose truth block `block` ends by testing, and whether the way it takes
+-- first is the one where that holds.
+local function tested(block: any): (integer?, boolean)
+    local value, holding = block.term.value as integer?, true
+    if block.term.kind ~= "branch" then
+        return nil, true
+    end
+    for at = #block.op, 1, -1 do
+        if block.dst[at] == value and block.op[at] == "Not" then
+            value, holding = block.args[at][1] as integer, not holding
+        end
+    end
+
+    return value, holding
+end
+
 -- Whether `t` is a number of one kind.
 local function numeric(t: string): boolean
     return TYPE_CLASSES[t] ~= nil
@@ -269,31 +338,40 @@ export function of(
     local wrapping = coretyping.wrapChecked(g, wraps)
     local narrows = next(classes) ~= nil
     local proved = narrows and provednumbers.of(g) or {}
+
+    -- The form operation `op` has where the numbers it reads have the classes `held`.
+    local function formOf(
+        op: string,
+        args: {integer},
+        dst: integer?,
+        held: {[integer]: string},
+        shown: {[integer]: string}?,
+        unboxed: {[integer]: string}?
+    ): Form?
+        local first = slotassignment.IMMEDIATE_OPERANDS[op] or 0
+        local name, result, _, narrowed = coretyping.form(op, args, dst, first, held, shown, unboxed, wrapping)
+        if name == nil then
+            return nil
+        end
+        local reads: {string}, converts: {boolean} = {}, {}
+        for index = first + 1, #args do
+            local class = held[args[index]]
+            converts[index - first] = class == nil
+            reads[index - first] = typeOf(class or (narrowed as {[integer]: string})[args[index]])
+        end
+
+        return Form(name = name as string, reads = reads, converts = converts, makes = typeOf(result))
+    end
+
     local forms: {{[integer]: Form}} = {}
     for id, block in ipairs(g.blocks) do
         local found: {[integer]: Form} = {}
         for at, op in ipairs(block.op) do
-            local args, dst = block.args[at], block.dst[at]
-            local first = slotassignment.IMMEDIATE_OPERANDS[op] or 0
-            local name, result, _, narrowed = coretyping.form(
-                op,
-                args,
-                dst,
-                first,
-                classes,
-                proved[id],
-                narrows and expected or nil,
-                wrapping
-            )
-            if op ~= "K" and name ~= nil then
-                local reads: {string}, converts: {boolean} = {}, {}
-                for index = first + 1, #args do
-                    local value = args[index]
-                    local class = classes[value]
-                    converts[index - first] = class == nil
-                    reads[index - first] = typeOf(class or (narrowed as {[integer]: string})[value])
+            if op ~= "K" then
+                local form = formOf(op, block.args[at], block.dst[at], classes, proved[id], narrows and expected or nil)
+                if form ~= nil then
+                    found[at] = form
                 end
-                found[at] = Form(name = name as string, reads = reads, converts = converts, makes = typeOf(result))
             end
         end
         forms[id] = found
@@ -311,7 +389,7 @@ export function of(
         local held = types[value as integer]
         local class = classes[value as integer]
         local next = class ~= nil and typeOf(class)
-            or held ~= nil and join(held as string, incoming as string)
+            or held ~= nil and settledJoin(held as string, incoming as string)
             or incoming
         if held ~= next then
             types[value as integer], changed = next, true
@@ -339,7 +417,8 @@ export function of(
                     meet(dst, made(g, op, args, types as {string}))
                 end
             end
-            for _, edge in ipairs(block.term.edges or {}) do
+            local test, holding = tested(block)
+            for way, edge in ipairs(block.term.edges or {}) do
                 local params = g.blocks[edge.target].params
                 -- A call's results lead the parameters, and hold anything.
                 local results = #params - #edge.args
@@ -348,17 +427,56 @@ export function of(
                     meet(params[index], built ~= nil and "record " .. built.key or ANY)
                 end
                 for index, value in ipairs(edge.args) do
-                    meet(params[results + index], types[value])
+                    local incoming = types[value]
+                    if value == test and incoming ~= nil then
+                        local narrow = decided(incoming as string, holding == (way == 1))
+                        local held = types[params[results + index]]
+                        local whole = narrow ~= nil and held ~= nil and settledJoin(held as string, narrow as string)
+                            or narrow
+                        -- What it is after this is converted only to a number.
+                        if whole == nil
+                            or whole == FALSE
+                            or whole == ANY
+                            or orFalse(whole as string)
+                            or numeric(whole as string)
+                        then
+                            incoming = narrow
+                        end
+                    end
+                    meet(params[results + index], incoming)
                 end
             end
         end
     end
     local settled: {string} = {}
     for value = 1, #g.types do
-        settled[value] = types[value] or ANY
+        local t = types[value] or ANY
+        settled[value] = t == FALSE and "boolean" or orFalse(t) and ANY or t
+    end
+    -- What an operation reads may be known to be numbers only now.
+    local numbers: {[integer]: string} = {}
+    for value, t in ipairs(settled) do
+        local class = TYPE_CLASSES[t]
+        if class ~= nil then
+            numbers[value] = class
+        end
+    end
+    for id, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if forms[id][at] == nil and op ~= "K" and op ~= "Move" then
+                local form = formOf(op, block.args[at], block.dst[at], numbers, nil, nil)
+                if form ~= nil then
+                    forms[id][at] = form
+                end
+            end
+        end
     end
 
-    local typed = Typed(types = settled, declared = {}, converted = {}, records = {}, forms = forms)
+    local wrapped: {[integer]: boolean} = {}
+    for value in pairs(wrapping) do
+        wrapped[value] = wraps[value] == true
+    end
+    local typed = Typed(types = settled, declared = {}, converted = {}, records = {}, wraps = wrapped, forms = forms)
     for value, name in pairs(checkedkinds.typesOf(g, bound, typed.records)) do
         if not holds(name, settled[value]) then
             typed.declared[value] = name

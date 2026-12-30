@@ -38,8 +38,12 @@ end
 --- Frees waiting objects for at most `steps` steps, and gives back what those that are
 --- done had outside their slots, such as a table's entries.
 export function settle(h: heap.Heap*, q: claims.Queue*, steps: uint64): nil
-    claims.drain(h, q, steps)
     @unsafe do
+        -- Most releases leave nothing to end.
+        if q.current == 0ULL and h.gray == 0 and h.weak.count == 0ULL and h.released.count == 0ULL then
+            return
+        end
+        claims.drain(h, q, steps)
         if h.released.count ~= 0ULL then
             tables.drain(h)
         end
