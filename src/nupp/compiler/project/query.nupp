@@ -413,7 +413,7 @@ end
 function Q:shares(key: any): nil
     for at = 1, #self.stack do
         local frame = self.stack[at]
-        local def = frame.deps ~= nil and frame.name and self.defs[frame.name as string] or nil
+        local def = frame.claim ~= nil and frame.name and self.defs[frame.name as string] or nil
         if def and def.keepsOpen and frame.key == key then
             joinTo(self, at)
 
@@ -440,31 +440,65 @@ local function dependenciesHeld(self: Q, entry: Memo): boolean
     return true
 end
 
+-- Runs a definition, and answers its value with the frame it ran in, whose claim holds
+-- the types it asked for. `deps` collects what it reads, or is nil for one whose reads
+-- are known.
+local function compute(self: Q, def: Def, name: string, key: any, deps: {Dep}?): (any, Frame)
+    local active = self.active[name] or {}
+    self.active[name] = active
+    active[key] = "computing"
+    self.stats[name] = (self.stats[name] or 0) + 1
+    local book = self.claims
+    local claim = book and not def.plain and claims.open(book, def.keepsOpen == true) or nil
+    local frame = Frame(deps = deps, name = name, key = key, claim = claim)
+    self.stack[#self.stack + 1] = frame
+    local outer: any = nil
+    if book and claim then
+        outer = book.keeper.enter(claims.revision(claim))
+    end
+    local ok, value = pcall(def.fn, self, key)
+    if book and claim then
+        book.keeper.enter(outer)
+    end
+    self.stack[#self.stack] = nil
+    active[key] = nil
+    if not ok then
+        if book and claim then
+            claims.drop(book, claim)
+        end
+        error(value, 0)
+    end
+
+    return value, frame
+end
+
 -- The value of an answer that stands. One that was let go is computed again, which
--- moves nothing: it is what the same reads gave before.
+-- moves nothing: it is what the same reads gave before. It names types made now, so in
+-- a session that lets types go its claim takes the place of the one before.
 local function heldValue(self: Q, name: string, key: any, entry: Memo): any
     if not entry.released then
+        takes(self, entry)
+
         return entry.value
     end
     local def = assert(self.defs[name])
-    local active = self.active[name] or {}
-    self.active[name] = active
-    if active[key] then
+    local active = self.active[name]
+    if active and active[key] then
         -- Its own computation led back here, as a cycle does.
         markOpen(self, true)
 
         return nil
     end
-    active[key] = "computing"
-    self.stats[name] = (self.stats[name] or 0) + 1
-    self.stack[#self.stack + 1] = Frame(deps = nil, name = name)
-    local ok, value = pcall(def.fn, self, key)
-    self.stack[#self.stack] = nil
-    active[key] = nil
-    if not ok then
-        error(value, 0)
-    end
+    local value, frame = compute(self, def, name, key, nil)
     entry.value, entry.released = value, nil
+    local book, claim = self.claims, frame.claim
+    if book and claim then
+        if entry.claim then
+            claims.drop(book, entry.claim as claims.Claim)
+        end
+        entry.claim = claim
+        takes(self, entry)
+    end
 
     return value
 end
@@ -530,8 +564,6 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
             return nil
         end
 
-        takes(self, entry)
-
         return heldValue(self, name, key, entry)
     end
 
@@ -544,8 +576,6 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
         if not wanted then
             return nil
         end
-
-        takes(self, entry)
 
         return heldValue(self, name, key, entry)
     end
@@ -612,8 +642,6 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
                 return nil
             end
 
-            takes(self, entry)
-
             return heldValue(self, name, key, entry)
         end
     end
@@ -622,30 +650,8 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
         m = {}
         self.memo[name] = m
     end
-    self.stats[name] = (self.stats[name] or 0) + 1
-    active = active or {}
-    self.active[name] = active
-    active[key] = "computing"
-    local book = self.claims
-    local claim = book and not def.plain and claims.open(book, def.keepsOpen == true) or nil
-    self.stack[#self.stack + 1] = Frame(deps = {}, name = name, key = key, claim = claim)
-    local outer: any = nil
-    if book and claim then
-        outer = book.keeper.enter(claims.revision(claim))
-    end
-    local ok, value = pcall(def.fn, self, key)
-    if book and claim then
-        book.keeper.enter(outer)
-    end
-    local frame = self.stack[#self.stack]
-    self.stack[#self.stack] = nil
-    active[key] = nil
-    if not ok then
-        if book and claim then
-            claims.drop(book, claim)
-        end
-        error(value, 0)
-    end
+    local value, frame = compute(self, def, name, key, {})
+    local book, claim = self.claims, frame.claim
 
     local changedAt = self.revision
     local before: Memo? = nil

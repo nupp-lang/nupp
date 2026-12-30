@@ -1144,6 +1144,12 @@ local function remember(made: any): nil
     end
 end
 
+--- How many types, packs, constants and declarations are kept for the life of this
+--- process. The ones revisions hold are counted by `revisions.counts`.
+export function retainedCount(): integer
+    return #everyMade
+end
+
 local function flowIdentity(value: any): integer
     if value == nil then
         return 0
