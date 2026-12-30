@@ -14,6 +14,11 @@ of steps at a time. So a long chain needs no stack and a large object no long pa
 The objects waiting are on the heap's gray stack, which a counting heap has no other
 use for.
 
+While a call of the runtime's library runs (`open`), no object dies. What it makes has
+the call's claim, and so has an object whose last claim ends meanwhile. `close` ends
+those claims. So library code can use what it made or took out of a table until it
+returns, whatever it calls, and nothing it leaves behind stays.
+
 Objects that claim each other in a ring are never freed here. The lowering has to
 keep such a ring inside one owner, or mark one direction weak.
 ]]
@@ -111,6 +116,33 @@ export function retain(q: Queue*, value: uint64): nil
     end
 end
 
+--- Claims `value`, which may have been made without a claim, as the runtime's
+--- constructors do outside a library call.
+export function adopt(q: Queue*, value: uint64): nil
+    if heap.isObject(value) then
+        @unsafe do
+            local o = heap.objectHeader(value)
+            if o.epoch as uint64 == 0ULL then
+                begin(o)
+            else
+                retain(q, value)
+            end
+        end
+    end
+end
+
+--- Claims what the new object `o` holds, once its maker has filled it.
+export function filled(h: heap.Heap*, o: heap.Header*): nil
+    local walking = childwalk.Cursor(0ULL, 0ULL, 0ULL)
+    @unsafe do
+        local cursor = walking as childwalk.Cursor*
+        -- What a thread holds ends by unwinding, and isn't counted.
+        while o.kind as uint64 ~= heap.KIND_THREAD and childwalk.childNext(o, cursor) ~= 0ULL do
+            adopt(native.pointer(h.claims) as Queue*, cursor.value)
+        end
+    end
+end
+
 --- Takes a claim on an object a weak reference names, unless its last one is gone.
 export function upgrade(q: Queue*, value: uint64): boolean
     @unsafe do
@@ -138,6 +170,11 @@ export function release(h: heap.Heap*, q: Queue*, value: uint64): nil
         if claims == nativeobjects.IMMORTAL then
             return
         end
+        if claims == 1ULL and h.calls ~= 0ULL then
+            -- The library call that runs takes it over.
+            heap.wordsPush(h.lent, native.address(o as voidptr))
+            return
+        end
         o.epoch = claims - 1ULL
         q.dropped = q.dropped + 1ULL
         if claims == 1ULL then
@@ -147,6 +184,35 @@ export function release(h: heap.Heap*, q: Queue*, value: uint64): nil
             q.waiting = q.waiting + 1ULL
             q.waitingBytes = q.waitingBytes + (o.size as uint64)
         end
+    end
+end
+
+--- Starts a library call: until `close`, no object dies.
+export function open(h: heap.Heap*): nil
+    @unsafe do
+        h.calls = h.calls + 1ULL
+    end
+end
+
+--- Ends a library call, and with the outermost the claims of all, and answers how many
+--- those were. What only they kept waits for `drain`.
+export function close(h: heap.Heap*, q: Queue*): uint64
+    @unsafe do
+        if h.calls == 0ULL then
+            error("claims: a library call that didn't start ends")
+        end
+        h.calls = h.calls - 1ULL
+        if h.calls ~= 0ULL then
+            return 0ULL
+        end
+        local ended = h.lent.count
+        local address = heap.wordsPop(h.lent)
+        while address ~= 0ULL do
+            release(h, q, heap.objectValue(native.pointer(address) as heap.Header*))
+            address = heap.wordsPop(h.lent)
+        end
+
+        return ended
     end
 end
 
