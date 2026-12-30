@@ -16,9 +16,13 @@ members. What holds what then has no cycle, and counting is enough.
 
 A type made or asked for while no revision is open belongs to the process, and so does
 all that it is made of from then on. A command that checks once opens none, and pays one
-comparison for each type it asks for. A declaration belongs to its place in the project,
-so releasing the revision that made it doesn't empty it: the revision only stops being
-its owner.
+comparison for each type it asks for.
+
+Declarations and applications lead back to themselves, through a method's own receiver if
+nothing else. So where only counts of claims free memory, one that goes has to be taken
+apart. `state.empties` has `release` do that to the declarations its revision made and to
+each application that goes, through what `emptiedBy` was given. That leaves alone what
+belongs to the project's index, which outlives every check.
 ]]
 
 local metatables = require("nupp.internal.metatable")
@@ -75,11 +79,27 @@ export record State
 
     --- Whether one was ever open, so that a type may be held or gone.
     tracks: boolean = false
+
+    --- Whether what goes is taken apart. Anything that still reads it then is a
+    --- mistake, which this makes visible.
+    empties: boolean = false
 end
 
 --- What a caller on a hot path reads before it calls `use` or `recall`, which do
 --- nothing until a revision was open.
-export const state: State = State()
+export const state: State = State(empties = os.getenv("NUPP_TYPES_EMPTY") == "1")
+
+-- What takes a declaration or an application apart.
+local empty: function(made: any): nil = function(_: any): nil
+end
+
+--- Has `run` take apart the declarations and applications that go.
+export function emptiedBy(run: function(made: any): nil): nil
+    empty = run
+end
+
+-- The declarations that the process keeps, though a revision made them.
+local lasting: {[any]: boolean} = {}
 
 -- What the process holds of what a revision made. It is never released.
 local process = Revision(held = {}, declared = {})
@@ -249,6 +269,9 @@ end
 
 --- Keeps `made` for as long as the process runs.
 export function keep(made: any): nil
+    if made.tag == "nominal" and state.tracks then
+        lasting[made] = true
+    end
     if entries[made] ~= nil then
         hold(process, made)
     else
@@ -286,8 +309,9 @@ export function listed(made: any, list: {any}, element: any): nil
     end
 end
 
--- Drops one hold on each of `parts`, and all that nothing holds then.
-local function letGo(parts: {any}): nil
+-- Drops one hold on each of `parts`, and all that nothing holds then. Applications that
+-- go are added to `emptied`.
+local function letGo(parts: {any}, emptied: {any}): nil
     local pending: {any} = {table.unpack(parts)}
     while #pending > 0 do
         local each = table.remove(pending)
@@ -301,6 +325,9 @@ local function letGo(parts: {any}): nil
             gone[each] = true
             count -= 1
             freed += 1
+            if entry.holders ~= nil then
+                emptied[#emptied + 1] = each
+            end
             for _, at in ipairs(entry.places) do
                 if at.list then
                     for index, other in ipairs(at.from as {any}) do
@@ -349,7 +376,7 @@ export function filled(application: any, arguments: any, members: any): nil
             hold(revision, each)
         end
     end
-    letGo(before)
+    letGo(before, {})
 end
 
 --- Has `run` called after each release, to drop what it keeps by the ID of a type.
@@ -372,9 +399,21 @@ export function release(revision: Revision): nil
             end
         end
     end
+    -- An application is a declaration that others can hold too.
+    local emptied: {any} = {}
+    for _, declared in ipairs(revision.declared) do
+        if entries[declared] == nil and not gone[declared] and not lasting[declared] then
+            emptied[#emptied + 1] = declared
+        end
+    end
     revision.held = {}
     revision.declared = {}
-    letGo(held)
+    letGo(held, emptied)
+    if state.empties then
+        for _, each in ipairs(emptied) do
+            empty(each)
+        end
+    end
     for _, run in ipairs(afterwards) do
         run()
     end
