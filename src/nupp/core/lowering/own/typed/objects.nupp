@@ -339,6 +339,12 @@ local function asking(l: Lowering, place: Place, parts: {integer}): nil
     end
 end
 
+--- `write` for parts whose claims the object with `place` takes over.
+export function put(l: Lowering, place: Place, parts: {integer}): nil
+    asking(l, place, parts)
+    write(l, place, parts)
+end
+
 -- The type of the first thing operation `at` gives.
 local function givenType(l: Lowering, at: integer): integer
     return reading.typeOf(l.g, reading.definedAt(l.g, reading.resultsFrom(l.g, at)))
@@ -366,8 +372,7 @@ export function placing(l: Lowering, at: integer, name: string): boolean
         end
         case "store" -> do
             local place, value = placeOf(l, at), lastOf(l, at)
-            asking(l, place, value)
-            write(l, place, value)
+            put(l, place, value)
             yield true
         end
         case "init" -> do
@@ -377,16 +382,14 @@ export function placing(l: Lowering, at: integer, name: string): boolean
                 weaken(l, place, value[1])
                 countAll(l, place.type, "own", value, false)
             else
-                asking(l, place, value)
-                write(l, place, value)
+                put(l, place, value)
             end
             yield true
         end
         case "replace" -> do
             local place = placeOf(l, at)
             local before, value = read(l, place), lastOf(l, at)
-            asking(l, place, value)
-            write(l, place, value)
+            put(l, place, value)
             countAll(l, place.type, "own", before, false)
             yield true
         end
@@ -399,8 +402,7 @@ export function placing(l: Lowering, at: integer, name: string): boolean
         case "exchange" -> do
             local place = placeOf(l, at)
             state.giveAll(l, at, read(l, place))
-            asking(l, place, lastOf(l, at))
-            write(l, place, lastOf(l, at))
+            put(l, place, lastOf(l, at))
             yield true
         end
         case "place" -> do
@@ -456,8 +458,7 @@ local function push(l: Lowering, at: integer): nil
         holds = "own",
         holder = list
     }
-    asking(l, place, lastOf(l, at))
-    write(l, place, lastOf(l, at))
+    put(l, place, lastOf(l, at))
     store(l, state.binary(l, ir.OP_IADD, length, state.word(l, 1)), list, shapes.COUNT, state.WORD_BITS)
 end
 
