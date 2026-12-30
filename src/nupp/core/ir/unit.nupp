@@ -29,6 +29,12 @@ export type Import = {
     signature: graphs.Signature
 }
 
+--- A line of the source, for the errors of the operations that are from it.
+export type Source = {
+    file: string,
+    line: integer
+}
+
 export type Unit = {
     --- The module's portable name.
     module: string,
@@ -44,7 +50,11 @@ export type Unit = {
     variables: {integer},
 
     --- What a reader has to know to run it, by name.
-    features: {string}
+    features: {string},
+
+    --- The lines that operations are from, each once. An operation's position is the
+    --- place of its line here, from 1.
+    sources: {Source}?
 }
 
 export function new(module: string): Unit
@@ -56,6 +66,7 @@ export function new(module: string): Unit
         methods = {},
         imports = {},
         variables = {},
-        features = {}
+        features = {},
+        sources = {}
     }
 end

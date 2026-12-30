@@ -259,24 +259,29 @@ export function holdBody(m: Module, id: integer, start: integer, length: integer
     end
 end
 
---- Where in the source operation `at` of function `id` is from, or 0 where the module
---- doesn't say.
-export function position(m: Module, id: integer, at: integer): integer
-    if m.starts[layout.PLACES] == nil or m.starts[layout.POSITIONS] == nil then
-        return 0
+-- Whether the module has section `kind`, which can be left out. It is held to its
+-- digest when it is first asked for.
+local function has(m: Module, kind: integer): boolean
+    if m.starts[kind] == nil then
+        return false
     end
-    for _, kind in ipairs({layout.PLACES, layout.POSITIONS}) do
-        if not m.checked[kind] then
-            local row: integer = layout.HEADER_WORDS
-            while word(m.memory, row) ~= kind do
-                row += layout.ROW_WORDS
-            end
-            local section = layout.SECTIONS[kind + 1]
-            hold(m.memory, row, m.starts[kind] as integer, count(m, kind) * section.stride, section.name)
-            m.checked[kind] = true
+    if not m.checked[kind] then
+        local row: integer = layout.HEADER_WORDS
+        while word(m.memory, row) ~= kind do
+            row += layout.ROW_WORDS
         end
+        local section = layout.SECTIONS[kind + 1]
+        hold(m.memory, row, m.starts[kind] as integer, count(m, kind) * section.stride, section.name)
+        m.checked[kind] = true
     end
-    if id >= count(m, layout.PLACES) then
+
+    return true
+end
+
+--- Where in the source operation `at` of function `id` is from, as `source` takes it,
+--- or 0 where the module doesn't say.
+export function position(m: Module, id: integer, at: integer): integer
+    if not has(m, layout.PLACES) or not has(m, layout.POSITIONS) or id >= count(m, layout.PLACES) then
         return 0
     end
     local place = cell(m, layout.PLACES, id, 0) + at
@@ -311,6 +316,17 @@ local function among(m: Module, kind: integer, row: integer, column: integer, to
     end
 
     return value
+end
+
+--- The line of the source that is number `place`, from 1, or nil where the module
+--- doesn't say.
+export function source(m: Module, place: integer): units.Source?
+    if not has(m, layout.SOURCES) or place < 1 or place > count(m, layout.SOURCES) then
+        return nil
+    end
+    local file = among(m, layout.SOURCES, place - 1, 0, count(m, layout.STRINGS), "string")
+
+    return {file = text(m, file), line = cell(m, layout.SOURCES, place - 1, 1)}
 end
 
 local function checkStrings(m: Module): nil
