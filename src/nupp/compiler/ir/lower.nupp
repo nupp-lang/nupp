@@ -253,11 +253,12 @@ local function getField(p: Place, object: integer, shape: Shape, field: Field): 
         local named = p.of.k.all.rows[field.type].of[1]
 
         return one(p, "weak.load", named, {base}, {}, defined(p, field.type, OWN), {path = {field.id}})
-    end
-    local gives = defined(p, field.type, REF, originOf(p, base))
-    gives.loaned = gives.mode == REF
+    else
+        local gives = defined(p, field.type, REF, originOf(p, base))
+        gives.loaned = gives.mode == REF
 
-    return one(p, "load", field.type, {base}, {}, gives, {path = {field.id}})
+        return one(p, "load", field.type, {base}, {}, gives, {path = {field.id}})
+    end
 end
 
 -- Has the weak field `field` of `base` name `value`, which it doesn't keep.
@@ -282,15 +283,15 @@ local function setField(p: Place, object: integer, shape: Shape, field: Field, v
     if field.holds == "weak" then
         local given = borrow(p, value, field.type)
         link(p, borrow(p, object, shape.type), field, given)
-        return
-    end
-    local from = typed(p, held(p, value))
-    local given = own(p, value, field.type)
-    local base = borrow(p, object, shape.type)
-    if field.holds == "plain" then
-        operate(p, "store", field.type, {base, given}, {}, {}, {path = {field.id}})
     else
-        keep(p, base, given, field.type, from, {field.id})
+        local from = typed(p, held(p, value))
+        local given = own(p, value, field.type)
+        local base = borrow(p, object, shape.type)
+        if field.holds == "plain" then
+            operate(p, "store", field.type, {base, given}, {}, {}, {path = {field.id}})
+        else
+            keep(p, base, given, field.type, from, {field.id})
+        end
     end
 end
 
