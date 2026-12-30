@@ -732,7 +732,7 @@ export function structid(ctx: voidptr, key: uint64): uint64
         local services = guestscope.scopeof(ctx)
         local at = native.fieldOffset<guestscope.Services>("structtypes")
         if native.load64(services, at) == 0ULL then
-            native.store64(services, at, values.TAG_OBJ | guestscope.newTable(ctx))
+            guestscope.keep(ctx, at, values.TAG_OBJ | guestscope.newTable(ctx))
         end
         local registry = structtypes(ctx)
         local known = tables.get(registry, key)

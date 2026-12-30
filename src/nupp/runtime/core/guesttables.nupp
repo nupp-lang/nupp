@@ -535,6 +535,10 @@ local function moveDense(
         return false
     end
     @unsafe do
+        -- Bytes that are copied claim nothing.
+        if h.claims ~= 0ULL then
+            return false
+        end
         local src = native.pointer(source + heap.HEADER_BYTES) as heap.TableBody*
         local dst = native.pointer(target + heap.HEADER_BYTES) as heap.TableBody*
         local first, start = native.word(from - 1), native.word(to - 1)
