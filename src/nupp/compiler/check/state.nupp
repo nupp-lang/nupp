@@ -449,6 +449,10 @@ export record Checker
     --- The edits this run's diagnostics can offer. See nupp.compiler.check.fixits.
     edits: any
 
+    --- The tables of handlers whose handlers reach one another through them, for the
+    --- end of the run to empty. See nupp.compiler.check.ending.
+    dispatch: {any}
+
     -- What has been found.
 
     --- The diagnostics, in the order they were raised, each place counted from
