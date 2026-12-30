@@ -35,4 +35,4 @@ export const GIVES_BITS: uint64 = 4ULL
 
 --- Where the running service's scope has the error a function of the runtime raised, or
 --- 0: the `error` of `nupp.runtime.core.servicescope.ServiceScope`.
-export const RAISED: uint64 = 8ULL
+export const RAISED: integer = 8

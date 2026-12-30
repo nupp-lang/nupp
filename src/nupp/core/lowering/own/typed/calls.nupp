@@ -202,7 +202,7 @@ const GIVES: {
     pack = codes.GIVES_PACK as integer
 }
 const GIVES_BITS = codes.GIVES_BITS as integer
-const RAISED = codes.RAISED as integer
+const RAISED = codes.RAISED
 
 const OBJECT = tags.TAG_OBJ as integer
 const WORD_BYTES = state.WORD_BITS // state.BYTE_BITS
