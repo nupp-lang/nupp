@@ -15,6 +15,7 @@ const metatables = require("nupp.internal.metatable")
 const corelibrary = require("nupp.compiler.vm.corelibrary")
 const coresystem = require("nupp.runtime.provider.coresystem")
 const foreigncalls = require("nupp.runtime.foreigncalls")
+const hostedstorage = require("nupp.core.ir.hostedstorage")
 const luaload = require("nupp.runtime.luaload")
 const errors = require("nupp.core.ir.errors")
 const graphs = require("nupp.core.ir.graph")
@@ -1044,7 +1045,9 @@ local function step(p: Program, f: Frame): Values?
             if does == nil and coresystem.native then
                 invoke(p, f, apply, nativeCall(called), givenTo(p, f, called))
                 return nil
-            elseif does == nil then
+            end
+            does = does or hostedstorage.CALLS[called]
+            if does == nil then
                 refuse(f, "calls the library's " .. called .. ", which code that is loaded as it runs has not")
             end
             invoke(p, f, apply, does, TAKES_PACK[called] and givenTo(p, f, called) or passedTo(p, f, called))

@@ -98,7 +98,6 @@ const CALL_ANSWERS: {
         "STRING_LOWER",
         "STRING_REVERSE",
         "TABLE_CONCAT",
-        "COROUTINE_STATUS",
         "STRING_JOIN"
     },
     boolean = {"RAWEQUAL", "RECORD_IS", "STRUCT_IS", "STRING_SUB_EQUALS"},
