@@ -202,7 +202,7 @@ function M.plainLuaReceivesTheSameArgumentAndTimeoutChecks(): nil
 
     local child = assert(startProcess({args = shell("cat"), stderr = "null"}))
     ok, reason = pcall(child.stdout.poll, child.stdout, nil, 1.5)
-    assert(not ok and tostring(reason):find("timeout", 1, true), tostring(reason))
+    assert(not ok and tostring(reason):find("no integer representation", 1, true), tostring(reason))
     child.stdin:close()
     local exit = child:wait()
     assert(not exit.killed and not exit.timedout and exit.exitcode == 0)
