@@ -4027,6 +4027,7 @@ local function buildX64Startup(systemV: boolean): any
         "nupp.runtime.core.hostuv",
         "nupp.runtime.core.context",
         "nupp.runtime.core.coretables",
+        "nupp.runtime.core.tableclaims",
         "nupp.runtime.vm.valuearray",
         "nupp.runtime.core.guestcatalog",
         "nupp.runtime.core.debugrows",
