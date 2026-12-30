@@ -539,6 +539,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     local toLspDiagnostics = diags.toLspDiagnostics
     local checkAndPublish = diags.checkAndPublish
     local refreshOpenDocuments = diags.refreshOpenDocuments
+    local letDocumentGo = diags.letDocumentGo
 
     local nav = navigate.install(s)
     local definitionLocation = nav.definitionLocation
@@ -569,12 +570,25 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     -- under one set of folders and not under another, and the editor has no way to know
     -- the ground moved.
     local function reroot(nextFolders)
+        local before: {any} = {}
+        eachGraph(function(inc)
+            before[#before + 1] = inc
+        end)
         setRoots(nextFolders)
         local uris: {string} = {}
         for uri, doc in pairs(s.documents) do
             uris[#uris + 1] = uri
             doc.checkResult = nil
-            s.letDocumentGo(doc)
+            letDocumentGo(doc)
+        end
+        for _, inc in ipairs(before) do
+            local stays = false
+            eachGraph(function(kept)
+                stays = stays or kept == inc
+            end)
+            if not stays then
+                inc.close()
+            end
         end
         table.sort(uris)
         for _, uri in ipairs(uris) do
@@ -2023,7 +2037,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         local closed = s.documents[uri]
         s.documents[uri] = nil
         if closed then
-            s.letDocumentGo(closed)
+            letDocumentGo(closed)
         end
         eachGraph(function(inc)
             inc.closeDocument(uriToPath(uri))

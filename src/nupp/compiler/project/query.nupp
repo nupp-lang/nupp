@@ -918,3 +918,18 @@ function Q:finish(): nil
         claims.sweep(self.claims as claims.Book)
     end
 end
+
+--- Drops every answer, for a session that is not asked again. What a reader still
+--- holds stays until it gives it back and the session ends one more request.
+function Q:close(): nil
+    assert(#self.stack == 0, "a session closes outside any computation")
+    for _, byKey in pairs(self.memo) do
+        for _, entry in pairs(byKey) do
+            retire(self, entry, nil)
+        end
+    end
+    self.memo, self.readers, self.unread, self.unproven = {}, {}, {}, {}
+    if self.claims then
+        claims.sweep(self.claims as claims.Book)
+    end
+end

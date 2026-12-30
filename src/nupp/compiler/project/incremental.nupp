@@ -124,7 +124,10 @@ export record Inc
 
     --- Ends a request, in a session opened with `letsGo`: what no answer and no reader
     --- needs any more is released. Nothing may be running.
-    finish: function(): nil,
+    finish: function(): nil
+
+    --- Drops every answer, for a session that is not asked again.
+    close: function(): nil
 
     --- Reacts to a file-watcher event. `changeType` is the LSP code, where 3 means the
     --- file was deleted.
@@ -1383,7 +1386,9 @@ export function new(rootDir: string, opts: table?): Inc
     end
 
     -- Answers about one file. A file of the project keeps them.
-    const OF_FILE: {[string]: boolean} = {
+    const OF_FILE: {
+        [string]: boolean
+    } = {
         checkModule = true,
         fileText = true,
         generatedSource = true,
@@ -1407,7 +1412,8 @@ export function new(rootDir: string, opts: table?): Inc
             return
         end
         for _, path in ipairs(justChecked) do
-            local memo = q.memo.checkModule[path]
+            local byPath = q.memo.checkModule
+            local memo = byPath and byPath[path]
             local value = memo and memo.value
             if value and value.moduleType then
                 local before = filled[path]
@@ -1427,6 +1433,15 @@ export function new(rootDir: string, opts: table?): Inc
             end
         end
         q:finish()
+    end
+
+    local function apiClose(): nil
+        for path, claim in pairs(filled) do
+            filled[path] = nil
+            q:unhold(claim)
+        end
+        justChecked = {}
+        q:close()
     end
 
     local function apiCloseDocument(path: string)
@@ -2063,6 +2078,7 @@ export function new(rootDir: string, opts: table?): Inc
         stageCarriedDocument = apiStageCarriedDocument,
         closeDocument = apiCloseDocument,
         finish = apiFinish,
+        close = apiClose,
         diskChanged = apiDiskChanged,
         checkFile = apiCheckFile,
         checkReadyFile = apiCheckReadyFile,

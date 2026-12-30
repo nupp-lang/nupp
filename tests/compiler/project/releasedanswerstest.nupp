@@ -94,6 +94,8 @@ local function goneIn(root: any): string?
     return nil
 end
 
+-- A number that changed with the edit would count as a type or not by whether the library
+-- has it too.
 local function first(edit: integer): string
     local field = edit % 3 == 0 and "number" or "integer"
 
@@ -110,7 +112,7 @@ local function first(edit: integer): string
             "end",
             "",
             "export function named" .. edit .. "(it: Second): integer",
-            "    return it.value + " .. edit,
+            "    return it.value + 1",
             "end",
             "",
             "export function listed(it: First): {First}",
@@ -187,10 +189,7 @@ local function staysFlat(files: {[string]: string}, open: {string}): nil
             for _, name in ipairs(open) do
                 testAssert.eq(said(s.check(name)), said(fresh.check(name)), name .. " after edit " .. edit)
             end
-            for name in pairs(files) do
-                fresh.inc.closeDocument(fresh.path(name))
-            end
-            fresh.inc.finish()
+            fresh.inc.close()
         end
     end
 end
