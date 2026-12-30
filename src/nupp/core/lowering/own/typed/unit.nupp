@@ -154,8 +154,8 @@ export type Begun = {
 --- names, and `typeAt` what the runtime knows a type of the module as.
 ---
 --- Where several processes lower a part of the module each, `mine` says which functions
---- this one lowers, which are all it verifies, and `first` is the place of its first
---- constant.
+--- this one lowers, which are all it verifies, `first` is the place of its first
+--- constant, and `stride` how far each is from the one before.
 export function begin(
     m: modules.Module,
     results: integer,
@@ -164,7 +164,8 @@ export function begin(
     resuming: integer,
     typeAt: function(type_: integer): integer,
     mine: (function(id: integer): boolean)?,
-    first: integer?
+    first: integer?,
+    stride: integer?
 ): Begun
     local admitted = admit.new(m)
     local views: {reading.Graph}, variables: {integer} = {}, {}
@@ -210,7 +211,7 @@ export function begin(
             local place = known[name]
             if place == nil then
                 made.constants[#made.constants + 1] = {kind = kind, key = key}
-                place = (first or 0) + #made.constants - 1
+                place = (first or 0) + (#made.constants - 1) * (stride or 1)
                 known[name] = place
             end
 

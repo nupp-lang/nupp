@@ -19,6 +19,7 @@ const TMP2 = target.SCRATCH
 const FPTMP = target.FLOAT_COPY
 const ARENA = target.ARENA
 const JUMP = "\xe9"
+const CALL = "\xe8"
 const ATOMIC_LOAD = "routine\0atomicload"
 const ATOMIC_CAS = "routine\0atomiccas"
 
@@ -99,6 +100,8 @@ export function call(s: state.State, i: state.Instruction): nil
                     scalar.store(b, temp, ARENA, FIRST_ARGUMENT + offset, kind, 0)
                 end
             end
+        elseif s.entersByCall and not indirect then
+            state.shift(s, s.frame)
         else
             after = state.label(s)
             code.branch(b, "\x4c\x8d\x1d", after) -- LEA R11, [RIP+after]
@@ -135,11 +138,14 @@ export function call(s: state.State, i: state.Instruction): nil
             state.emit(s, encoding.indexed(64, "\x0f\xb1", replacement, base, offset, 0, 0, "\xf0"))
         end
     else
-        code.link(b, internal and JUMP or "\xe8", name, internal and not tail)
+        local jumps = internal and (tail or not s.entersByCall)
+        code.link(b, jumps and JUMP or CALL, name, internal and not tail)
     end
     if after ~= nil then
         code.label(b, after)
         state.emit(s, encoding.memory(64, "\x8d", ARENA, ARENA, -s.frame))
+    elseif internal and not tail then
+        state.shift(s, -s.frame)
     end
     if stack > 0 then
         state.emit(s, encoding.memory(64, "\x8d", RSP, RSP, stack))

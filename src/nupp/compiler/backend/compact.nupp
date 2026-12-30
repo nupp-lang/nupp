@@ -182,6 +182,7 @@ export function run(f: ir.Function): nil
     local edge: integer = 0
     local given: integer = 0
     local newOp: {integer} = {}
+    local causes, newCauses: {integer} = f.causes, {}
     local newResult: {integer} = {}
     local newSecond: {integer} = {}
     local newKind: {integer} = {}
@@ -209,6 +210,7 @@ export function run(f: ir.Function): nil
                 newOp[
                     at
                 ], newKind[at], newKind2[at], newImm[at], newAux[at] = ops[i], kinds[i], seconds[i], imm[i], aux[i]
+                newCauses[at] = causes[i] or 0
                 newFirstArg[at], newNargs[at], newFirstEdge[at], newNedges[at] = passed + 1, nargs[i], edge + 1, 0
                 if result ~= 0 then
                     result = values[result]
@@ -253,6 +255,7 @@ export function run(f: ir.Function): nil
         f.cold = colder
     end
     f.op, f.result, f.result2, f.kind, f.kind2 = newOp, newResult, newSecond, newKind, newKind2
+    f.causes = newCauses
     f.firstArg, f.nargs, f.args, f.imm, f.aux = newFirstArg, newNargs, newArgs, newImm, newAux
     f.firstEdge, f.nedges = newFirstEdge, newNedges
     f.valueKinds, f.definitions = newKinds, newDefinitions

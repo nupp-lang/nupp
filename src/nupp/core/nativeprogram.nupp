@@ -24,7 +24,8 @@ const errors = require("nupp.core.ir.errors")
 const failure = require("nupp.runtime.core.failure")
 const context = require("nupp.runtime.core.context")
 const units = require("nupp.core.ir.unit")
-const values = require("nupp.runtime.vm.values")
+const codesizes = require("nupp.core.codesizes")
+const {type Sizes} = require("nupp.core.codesizes")
 const {type Found} = require("nupp.core.programparts")
 const {type Constant, type Lowered} = require("nupp.core.lowering.own.typed.unit")
 const {type Table} = require("nupp.core.lowering.own.typed.shapes")
@@ -33,7 +34,7 @@ const {type Module} = require("nupp.core.ir.module")
 const WORD_BYTES = 8
 
 -- How many words tell of a thing to make.
-const ENTRY_WORDS = 4
+const ENTRY_WORDS = 2
 const WORDS_PER_LINE = 8
 const BYTES_PER_LINE = 16
 
@@ -75,6 +76,8 @@ const LAYOUTS = "nupp_program_layouts"
 const MEMBERS = "nupp_program_members"
 const GROUPS = "nupp_program_groups"
 const LINES = "nupp_program_lines"
+const TEXTS = "nupp_program_texts"
+const CLOSURES = "nupp_program_closures"
 
 -- The constants that the running program makes, each once.
 const MADE: {[string]: boolean} = {string = true, ["function"] = true, module = true}
@@ -273,12 +276,18 @@ local record Data
     errors: integer
     packs: integer
 
-    -- The run of constants as the file has it, what is to be made, and the rest as
-    -- text.
+    -- The run of constants as the file has it, what is to be made, the bytes of the
+    -- strings and the words of the function objects among that, and the rest as text.
     run: {integer | string}
-    entries: {integer | string}
+    entries: {integer}
     texts: {string}
+    textBytes: integer
+    closures: {integer | string}
+    tables: {string}
     symbol: function(string): string
+
+    -- The bytes of each kind of data so far.
+    sizes: {[string]: integer}
 
     -- What it does with a store that may close a cycle of owners: 0 to have it fail, or
     -- `start.COUNTING`.
@@ -315,23 +324,67 @@ local function laidOut(whole: Lowered, m: Module, adapters: {[string]: string}):
     return out, numbers
 end
 
-local function addEntry(d: Data, kind: uint64, at: integer, a: integer | string, b: integer): nil
-    for _, word in ipairs({tonumber(kind) as integer, at, a, b} as {integer | string}) do
-        d.entries[#d.entries + 1] = word
+-- Takes note of `count` more bytes of the data called `name`, and passes on its `text`.
+local function sized(d: Data, name: string, count: integer, text: string): string
+    d.sizes[name] = (d.sizes[name] or 0) + count
+
+    return text
+end
+
+-- `words` as data of the kind called `name`.
+local function tableOf(d: Data, name: string, words: const{integer | string}): string
+    return sized(d, name, #words * WORD_BYTES, quads(words))
+end
+
+-- `text` with a zero after it, as data of the kind called `name`.
+local function ended(d: Data, name: string, text: string): string
+    return sized(d, name, #text + 1, bytes(text .. "\0"))
+end
+
+-- Adds a thing to make of `kind` for place `at` of the run
+-- (nupp.runtime.core.programdata).
+local function addEntry(d: Data, kind: uint64, at: integer, a: integer, b: integer): nil
+    assert(a < 1 << start.SECOND and b < 1 << start.SECOND, "a constant is too large")
+    d.entries[#d.entries + 1] = at << start.PLACE | tonumber(kind) as integer
+    d.entries[#d.entries + 1] = b << start.SECOND | a
+end
+
+-- Adds the nils of the object at place `at`, which are at the offsets `places` in it.
+-- Those next to each other are one thing to make.
+local function addNils(d: Data, at: integer, places: {integer}): nil
+    local first: integer = 1
+    while first <= #places do
+        local last = first
+        while places[last + 1] == places[last] + WORD_BYTES do
+            last += 1
+        end
+        addEntry(d, start.NIL, at, places[first], last - first + 1)
+        first = last + 1
     end
 end
 
+-- Adds the bytes of `text`, which the start makes a string of, and answers where they
+-- are in all of those.
+local function addBytes(d: Data, name: string, text: string): integer
+    local at = d.textBytes
+    d.texts[#d.texts + 1] = ended(d, name, text)
+    d.textBytes += #text + 1
+
+    return at
+end
+
 local function addText(d: Data, label: string, body: string): nil
-    d.texts[#d.texts + 1] = ".p2align 3\n" .. label .. ":\n" .. body
+    d.tables[#d.tables + 1] = ".p2align 3\n" .. label .. ":\n" .. body
 end
 
 -- Adds the two words that function `name`'s objects are made of, and answers where they
--- are.
-local function closureOf(d: Data, name: string, at: integer): string
-    local label = d.symbol("closure") .. "_" .. at
-    addText(d, label, quads({d.symbol(name), d.numbers[name] or d.numbers[""] as integer}))
+-- are in all of those.
+local function closureOf(d: Data, name: string): integer
+    local at = #d.closures * WORD_BYTES
+    d.closures[#d.closures + 1] = d.symbol(name)
+    d.closures[#d.closures + 1] = d.numbers[name] or d.numbers[""] as integer
 
-    return label
+    return at
 end
 
 -- The table of the types that have method `member`, in their order.
@@ -352,7 +405,7 @@ local function methodsOf(d: Data, member: string, at: integer): string
         words[#words + 1] = d.symbol(method.calls)
     end
     local label = d.symbol("method") .. "_" .. at
-    addText(d, label, quads(words))
+    addText(d, label, tableOf(d, "methods", words))
 
     return label
 end
@@ -364,24 +417,20 @@ local function constantOf(d: Data, constant: Constant, at: integer): integer | s
 
     return switch kind do
         case "string" -> do
-            local label = d.symbol("text") .. "_" .. at
-            addText(d, label, bytes(key .. "\0"))
-            addEntry(d, start.STRING, at, label, #key)
+            addEntry(d, start.STRING, at, addBytes(d, "strings", key), #key)
             yield 0
         end
         case "function" -> do
-            addEntry(d, start.FUNCTION, at, closureOf(d, key, at), 0)
+            addEntry(d, start.FUNCTION, at, closureOf(d, key), 0)
             yield 0
         end
         case "module" -> do
             d.layouts[#d.layouts + 1] = d.whole.storage
             addEntry(d, start.OBJECT, at, #d.layouts, 0)
-            for _, offset in ipairs(d.whole.storage.dynamic) do
-                addEntry(d, start.WORD, at, offset, values.NIL as integer)
-            end
+            addNils(d, at, d.whole.storage.dynamic)
             yield 0
         end
-        case "closure" -> closureOf(d, key, at)
+        case "closure" -> ("%s+%d"):format(CLOSURES, closureOf(d, key))
         case "method" -> methodsOf(d, key, at)
         case "type" -> layoutOf(tonumber(key) as integer)
         case "code" -> assert(CODES[key], key) as integer
@@ -391,24 +440,25 @@ end
 
 -- The lines of the source by number, as `nativestate.locate` takes them.
 local function linesOf(d: Data): string
-    local files: {[string]: string}, count = {}, 0
+    local files: {[string]: integer}, names: {string} = {}, {}
     local words: {integer | string} = {modules.count(d.m, layouts.SOURCES)}
+    -- Where the next file's name goes, from the first word.
+    local at = (words[1] as integer + 1) * WORD_BYTES
     for place = 1, words[1] as integer do
         local source = modules.source(d.m, place) as units.Source
         local file = units.shown(source.file)
-        local label = files[file]
-        if label == nil then
-            count += 1
-            label = d.symbol("file") .. "_" .. count
-            files[file] = label
-            addText(d, label, bytes(file .. "\0"))
+        local name = files[file]
+        if name == nil then
+            name = at
+            files[file] = at
+            local filled = file .. ("\0"):rep(-#file % WORD_BYTES)
+            names[#names + 1] = tableOf(d, "source files", {#file}) .. sized(d, "source files", #filled, bytes(filled))
+            at += WORD_BYTES + #filled
         end
-        words[#words + 1] = label as string
-        words[#words + 1] = #file
-        words[#words + 1] = source.line
+        words[#words + 1] = (name as integer) << nativestate.LINE_BITS | source.line
     end
 
-    return quads(words)
+    return tableOf(d, "source lines", words) .. table.concat(names)
 end
 
 -- Which of the types can lead to each other by claims, as the runtime reads it.
@@ -419,7 +469,7 @@ local function groupsOf(d: Data): string
         objects[#objects + 1] = #t.references + #t.dynamic > 0
     end
 
-    return quads(ownershipgroups.ofProgram(d.m.types, objects))
+    return tableOf(d, "ownership groups", ownershipgroups.ofProgram(d.m.types, objects))
 end
 
 -- The data as text, for the platform `target`.
@@ -429,20 +479,28 @@ local function dataText(d: Data, target: string): string
     for index = 1, #d.layouts do
         words[index + 1] = 0
     end
+    -- Most function objects are laid out like others.
+    local known: {[string]: integer} = {}
     for index, t in ipairs(d.layouts) do
-        words[index + 1] = #words * WORD_BYTES
-        layoutWords(t, words)
+        local own: {integer} = {}
+        layoutWords(t, own)
+        local key = table.concat(own, " ")
+        local at = known[key]
+        if at == nil then
+            at = #words * WORD_BYTES
+            known[key] = at
+            table.move(own, 1, #own, #words + 1, words)
+        end
+        words[index + 1] = at as integer
     end
     -- These are next to the constants, as the running program makes the names too.
     local described = nativemembers.describe(d.m.types, d.m.types.count, #d.layouts, layoutOf)
     for place, name in pairs(described.names) do
-        local label = d.symbol("name") .. "_" .. place
-        addText(d, label, bytes(name .. "\0"))
-        addEntry(d, start.NAME, #d.run + place - 1, label, #name)
+        addEntry(d, start.NAME, #d.run + place - 1, addBytes(d, "member names", name), #name)
     end
     local description: {
         integer | string
-    } = {LAYOUTS, RUN, d.errors, d.packs, MEMBERS, LINES, GROUPS, d.cycles, #d.entries // ENTRY_WORDS}
+    } = {LAYOUTS, RUN, d.errors, d.packs, MEMBERS, LINES, GROUPS, d.cycles, TEXTS, CLOSURES, #d.entries // ENTRY_WORDS}
     for _, word in ipairs(d.entries) do
         description[#description + 1] = word
     end
@@ -452,16 +510,20 @@ local function dataText(d: Data, target: string): string
 
     return table.concat({
         ".data\n",
+        table.concat(d.tables),
+        TEXTS .. ":\n",
         table.concat(d.texts),
+        (".p2align 3\n%s:\n"):format(CLOSURES),
+        tableOf(d, "function objects", d.closures),
         (".p2align 3\n%s:\n"):format(LAYOUTS),
-        quads(words),
+        tableOf(d, "layouts", words),
         (".p2align 3\n%s:\n"):format(RUN),
-        quads(d.run),
+        tableOf(d, "constants", d.run),
         prefix ~= "" and ".alt_entry " .. MEMBERS .. "\n" or "",
         MEMBERS .. ":\n",
-        quads(described.words),
+        tableOf(d, "members", described.words),
         (".p2align 3\n.globl %s\n%s:\n"):format(name, name),
-        quads(description)
+        tableOf(d, "things to make", description)
     })
 end
 
@@ -491,7 +553,10 @@ export type Source = {
 
     --- What each part of the program's functions asks for, in order, where `emitPart`
     --- wrote those.
-    found: {Found}?
+    found: {Found}?,
+
+    --- Where `emit` adds what the program's code and data are for.
+    sizes: Sizes?
 }
 
 -- Adds the functions of the runtime among those `called`, less the program's `own`, and
@@ -531,7 +596,12 @@ local function none(_: integer): boolean
 end
 
 -- The module of `source` to be lowered, all of it or the functions that are `mine`.
-local function begun(source: Source, mine: (function(id: integer): boolean)?, first: integer): lowering.Begun
+local function begun(
+    source: Source,
+    mine: (function(id: integer): boolean)?,
+    first: integer,
+    stride: integer
+): lowering.Begun
     return lowering.begin(
         source.module,
         nativestate.RESULTS as integer,
@@ -540,7 +610,8 @@ local function begun(source: Source, mine: (function(id: integer): boolean)?, fi
         nativestate.RESUMING as integer,
         layoutOf,
         mine,
-        first
+        first,
+        stride
     )
 end
 
@@ -589,24 +660,30 @@ export function emitPart(
     end
 
     local text = programtext.open(target, mode, nil, write)
-    local found = functions(begun(source, mine, (part - 1) * programparts.PLACES), text, mine)
-    assert(#found.constants <= programparts.PLACES, "a part of the program has too many constants")
+    local found = functions(begun(source, mine, part - 1, parts), text, mine)
     text.close()
+    found.sizes = text.sizes
 
     return found
 end
 
--- The run of constants, whose places before each part's are empty where the one ahead
--- has fewer. A string, function or module that a part ahead has is the same one.
+-- The run of constants, where the parts take turns. A string, function or module that
+-- another place has is the same one.
 local function constantsOf(d: Data, found: {Found}): nil
     local known: {[string]: integer} = {}
-    for index, part in ipairs(found) do
-        local first = (index - 1) * programparts.PLACES
-        while #d.run < first do
-            d.run[#d.run + 1] = 0
-        end
-        for offset, constant in ipairs(part.constants) do
-            local place, name = first + offset - 1, constant.kind .. " " .. constant.key
+    local longest: integer = 0
+    for _, part in ipairs(found) do
+        longest = math.max(longest, #part.constants)
+    end
+    for turn = 1, longest do
+        for _, part in ipairs(found) do
+            local place = #d.run
+            local constant = part.constants[turn]
+            if constant == nil then
+                d.run[place + 1] = 0
+                continue
+            end
+            local name = constant.kind .. " " .. constant.key
             local before = known[name]
             if before ~= nil and MADE[constant.kind] then
                 addEntry(d, start.SAME, place, before, 0)
@@ -635,7 +712,7 @@ export function emit(
     local errors_, packs = modules.typeNamed(m, "error"), modules.typeNamed(m, "pack")
     local text = programtext.open(target, mode, cacheDirectory, write)
     local found = source.found
-    local b = begun(source, found ~= nil and none or nil, 0)
+    local b = begun(source, found ~= nil and none or nil, 0, 1)
     local whole = b.lowered
     if found == nil then
         found = {functions(b, text, nil)}
@@ -675,6 +752,10 @@ export function emit(
         run = {},
         entries = {},
         texts = {},
+        textBytes = 0,
+        closures = {},
+        tables = {},
+        sizes = {},
         symbol = function(name: string): string
             return programtext.symbolOf(name, target)
         end,
@@ -688,8 +769,8 @@ export function emit(
     for name, adapter in pairs(source.adapters) do
         entered[(numbers[name] as integer) + 1] = d.symbol(adapter)
     end
-    addText(d, d.symbol("resumes"), quads(resumes))
-    addText(d, d.symbol("adapters"), quads(entered))
+    addText(d, d.symbol("resumes"), tableOf(d, "functions to go on in", resumes))
+    addText(d, d.symbol("adapters"), tableOf(d, "adapters", entered))
     local place = #d.run
     d.run[place + 1], d.run[place + 2] = d.symbol("resumes"), d.symbol("adapters")
     add(entering(place))
@@ -725,11 +806,25 @@ export function emit(
         others[#others + 1] = name
     end
 
-    return text.finish({
+    local extent = text.finish({
         modules = sources,
         roots = roots,
         others = others,
         entries = entries,
         data = dataText(d, target)
     })
+    if source.sizes ~= nil then
+        local sizes = source.sizes as Sizes
+        codesizes.merge(sizes, text.sizes)
+        for _, part in ipairs(found as {Found}) do
+            if part.sizes ~= nil then
+                codesizes.merge(sizes, part.sizes as Sizes)
+            end
+        end
+        for name, bytes in pairs(d.sizes) do
+            sizes.tables[name] = bytes
+        end
+    end
+
+    return extent
 end

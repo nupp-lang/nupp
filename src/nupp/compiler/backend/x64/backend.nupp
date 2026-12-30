@@ -73,7 +73,7 @@ local function extent(emitted: Code, _: integer): integer
 end
 
 local function selectRuntime(f: ir.Function, allocation: allocate.Allocation?, options: Options): select.Result
-    return select.run(f, options.windows ~= true, allocation)
+    return select.run(f, options.windows ~= true, allocation, true)
 end
 
 local function assembly(runtime: RuntimeCode, options: Options, write: function(text: string): nil): integer

@@ -1,0 +1,145 @@
+--[[
+What the machine code of a program (nupp.core.nativeprogram) is for, in bytes: of each
+operation of the typed IR, of what goes with one, and of each function. Every program that
+is written says so, in `sizes.json` beside its text, so a change of the compiler's own size
+shows where it is.
+
+A machine instruction has the number of what it is for (`Function.causes` of
+nupp.compiler.backend.ir), which is an operation's or one of those here. The selector gives
+the bytes of each, apart for the blocks that seldom run.
+]]
+
+const operations = require("nupp.core.ir.operations")
+const json = require("serde.json")
+
+--- What takes a function's arguments, and finds where one goes on that waited.
+export const ENTERING = 512
+
+--- What makes the error of a check that failed, or takes that of the runtime.
+export const FAILING = 513
+
+--- What keeps a function's values where a call waits.
+export const SAVING = 514
+
+--- What takes them again.
+export const RESUMING = 515
+
+--- What releases values where a function ends early, and ends it.
+export const UNWINDING = 516
+
+--- What an operation puts off to a block that seldom runs.
+export const DETOUR = 517
+
+--- What brings values together where the code after a wait is reached from both.
+export const MEETING = 518
+
+const NAMES: {
+    [integer]: string
+} = {
+    [0] = "(entry of the function)",
+    [ENTERING] = "(taking arguments)",
+    [FAILING] = "(failure)",
+    [SAVING] = "(saving where a call waits)",
+    [RESUMING] = "(going on after a wait)",
+    [UNWINDING] = "(cleaning up on the way out)",
+    [DETOUR] = "(detour)",
+    [MEETING] = "(meeting after a wait)"
+}
+
+--- The bytes for one cause, in the blocks that seldom run and in the others.
+export type Share = {
+    seldom: integer,
+    often: integer,
+    places: integer
+}
+
+--- What the code of some functions is for.
+export type Sizes = {
+    causes: {[string]: Share},
+
+    --- How often each function is called by name, and how many bytes each one written
+    --- has.
+    calls: {[string]: integer},
+    functions: {[string]: integer},
+
+    --- The bytes of each table of a program's data.
+    tables: {[string]: integer}
+}
+
+export function new(): Sizes
+    return {causes = {}, calls = {}, functions = {}, tables = {}}
+end
+
+local function nameOf(cause: integer): string
+    local operation = operations.OPERATIONS[cause]
+
+    return NAMES[cause] or operation ~= nil and operation.name or tostring(cause)
+end
+
+local function shareOf(sizes: Sizes, name: string): Share
+    local share = sizes.causes[name]
+    if share == nil then
+        share = {seldom = 0, often = 0, places = 0}
+        sizes.causes[name] = share
+    end
+
+    return share as Share
+end
+
+--- Adds the function `name`, of which `bytes` has those of each cause as the selector
+--- gives them, `places` how often the lowering met each, and `calls` the names it
+--- calls.
+export function add(
+    sizes: Sizes,
+    name: string,
+    bytes: {[integer]: integer},
+    places: {[integer]: integer},
+    calls: {string}
+): nil
+    local whole: integer = 0
+    for key, count in pairs(bytes) do
+        local share = shareOf(sizes, nameOf(key // 2))
+        if key % 2 == 1 then
+            share.seldom += count
+        else
+            share.often += count
+        end
+        whole += count
+    end
+    for cause, count in pairs(places) do
+        shareOf(sizes, nameOf(cause)).places += count
+    end
+    for _, called in ipairs(calls) do
+        sizes.calls[called] = (sizes.calls[called] or 0) + 1
+    end
+    sizes.functions[name] = whole
+end
+
+local function addAll(into: {[string]: integer}, from: {[string]: integer}): nil
+    for name, count in pairs(from) do
+        into[name] = (into[name] or 0) + count
+    end
+end
+
+--- Adds what `other` has.
+export function merge(sizes: Sizes, other: Sizes): nil
+    for name, theirs in pairs(other.causes) do
+        local share = shareOf(sizes, name)
+        share.seldom += theirs.seldom
+        share.often += theirs.often
+        share.places += theirs.places
+    end
+    addAll(sizes.calls, other.calls)
+    addAll(sizes.functions, other.functions)
+    addAll(sizes.tables, other.tables)
+end
+
+--- `sizes` as text, which is JSON.
+export function write(sizes: Sizes): string
+    return json.encodevalue(sizes)
+end
+
+--- What `write` gave as `text`.
+export function read(text: string): Sizes
+    return json.decodevalue(text) as any as Sizes
+end

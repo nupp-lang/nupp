@@ -10,6 +10,7 @@ ends with, and passes it on.
 
 const calls = require("nupp.core.lowering.own.typed.calls")
 const cleanup = require("nupp.core.lowering.own.typed.cleanup")
+const codesizes = require("nupp.core.codesizes")
 const dynamic = require("nupp.core.lowering.own.typed.dynamic")
 const ir = require("nupp.compiler.backend.ir")
 const leaving = require("nupp.core.lowering.own.typed.leaving")
@@ -35,6 +36,7 @@ end
 local function addStep(l: Lowering, first: integer, shared: {[integer]: boolean}): nil
     local number = state.place(l, leaving.stepping(l, first))
     l.cold[number] = true
+    ir.because(l.f, codesizes.UNWINDING)
     local status = state.parameter(l, number, state.POINTER)
     local words: {integer} = {}
 
@@ -67,6 +69,7 @@ export function add(l: Lowering): nil
     for _, adding in ipairs(l.adding) do
         local number = state.place(l, adding.label)
         l.cold[number] = true
+        ir.because(l.f, codesizes.UNWINDING)
         local new = state.parameter(l, number, state.POINTER)
         local status = calls.run(l, dynamic.ERROR_ADD, {state.valueOf(l, adding.error + 1), new}, true)
         state.go(l, leaving.stepping(l, adding.step), {status})
@@ -97,6 +100,7 @@ export function addEnding(l: Lowering): nil
     end
     local number = state.place(l, l.ending)
     l.cold[number] = true
+    ir.because(l.f, codesizes.UNWINDING)
     calls.ending(l, state.parameter(l, number, state.POINTER))
     state.finish(l)
 end

@@ -21,6 +21,11 @@ const RAX = target.RAX
 const RDX = target.RDX
 const ARENA = target.ARENA
 const JUMP = "\xe9"
+
+-- What adds a byte to the arena's register, and the first number that is too large.
+const ADD_SHORT = "\x49\x83\xc7"
+
+const SHORT_LIMIT = 128
 const JE = "\x0f\x84"
 const JNE = "\x0f\x85"
 
@@ -31,7 +36,11 @@ const OP_RETURN_CALL_INDIRECT: 50 = ir.OP_RETURN_CALL_INDIRECT as 50
 export type Result = {
     bytes: string,
     calls: {code.Relocation},
-    frameBytes: integer
+    frameBytes: integer,
+
+    --- How many bytes there are for each cause (`ir.Function.causes`): at twice its
+    --- number, and in the blocks that seldom run, one place on.
+    sizes: {[integer]: integer}?
 }
 
 --- The selection of one function `f` under allocation `a`, into `b`.
@@ -42,6 +51,11 @@ export type State = {
 
     --- Whether C calls follow System V, rather than Win64.
     systemV: boolean,
+
+    --- Whether functions are called by name through the entry ahead of each, which
+    --- takes the return address off the platform's stack
+    --- (nupp.compiler.backend.x64.runtimelink).
+    entersByCall: boolean,
     registers: allocate.Target,
 
     --- Where the function's own arguments arrive, and in the arena frame:
@@ -138,7 +152,7 @@ end
 
 --- The state selection of `f` starts from: its arena frame laid out, its
 --- preserved registers stored and its literals folded.
-export function new(f: ir.Function, systemV: boolean, allocation: allocate.Allocation?): State
+export function new(f: ir.Function, systemV: boolean, allocation: allocate.Allocation?, entersByCall: boolean?): State
     assert(f.signature.convention == ir.INTERNAL and f.signature.fixed == nil, "x64: expected internal entry")
     local registers = target.allocator(systemV)
     local a = allocation or allocateRegisters(f, systemV)
@@ -189,6 +203,7 @@ export function new(f: ir.Function, systemV: boolean, allocation: allocate.Alloc
         a = a,
         b = b,
         systemV = systemV,
+        entersByCall = entersByCall == true,
         registers = registers,
         incoming = incoming,
         spill = spill,
@@ -242,6 +257,15 @@ end
 
 export function emit(s: State, bytes: string): nil
     code.write(s.b, bytes)
+end
+
+--- Moves the arena's top by `bytes`. Nothing is in the flags where that is done.
+export function shift(s: State, bytes: integer): nil
+    if bytes >= -SHORT_LIMIT and bytes < SHORT_LIMIT then
+        emit(s, ADD_SHORT .. string.char(bytes & 0xff))
+    else
+        emit(s, encoding.memory(64, "\x8d", ARENA, ARENA, bytes))
+    end
 end
 
 --- Loads `value` into its register again if a call left that stale.

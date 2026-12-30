@@ -4,11 +4,16 @@ calls. The platform's assembler and linker bind the calls, so a program calls th
 as the runtime calls itself.
 ]]
 
+const codesizes = require("nupp.core.codesizes")
+const {type Sizes} = require("nupp.core.codesizes")
 const {type RuntimeCode} = require("nupp.compiler.backend.backend")
 const runner = require("nupp.core.unitrunner")
 const service = require("nupp.compiler.vm.nativeservice")
 
 const SYMBOL_PREFIX = "nupp_program_"
+
+-- The bytes of an instruction of ARM64.
+const WORD_BYTES = 4
 
 -- A call on ARM64 reaches 128 MB, and a linker makes the way to what is further between
 -- two sections, so none may have much more code than this many characters of text,
@@ -60,6 +65,19 @@ local function sectionOf(target: string, number: integer): string
     return (".section .text.nupp%d,\"ax\",@progbits\n"):format(number)
 end
 
+-- The names of the functions that `code` calls, one for each place.
+local function callsOf(code: any): {string}
+    if code.bytes == nil then
+        return code.fixupName as {string}
+    end
+    local names: {string} = {}
+    for index, call in ipairs(code.calls) do
+        names[index] = call.name as string
+    end
+
+    return names
+end
+
 -- One symbol for each name.
 local function symbols(target: string): function(string): string
     local known: {[string]: string}, used: {[string]: string} = {}, {}
@@ -88,7 +106,10 @@ export type Writer = {
     finish: function(source: Source): integer,
 
     --- Ends a text that has only some of the program's functions.
-    close: function(): nil
+    close: function(): nil,
+
+    --- What the code written so far is for.
+    sizes: Sizes
 }
 
 --- Starts the text of a program for the platform `target`. `mode` is "normal", or
@@ -98,12 +119,17 @@ export function open(target: string, mode: string, cacheDirectory: string?, writ
     local symbol = symbols(target)
     local own: {[string]: boolean}, exported: {[string]: boolean} = {}, {}
     local section: integer, room: integer = 0, 0
+    local sizes = codesizes.new()
 
     local function add(given: runner.Given): nil
         local name = given.machine.name
         assert(own[name] == nil, "two functions are called " .. name)
         own[name] = true
-        local text = place.backend.runtime.text(symbol(name), runner.selectCode(given, mode, place), true, symbol)
+        local code = runner.selectCode(given, mode, place)
+        if code.sizes ~= nil then
+            codesizes.add(sizes, name, code.sizes, given.machine.begun, callsOf(code))
+        end
+        local text = place.backend.runtime.text(symbol(name), code, true, symbol)
         if #text > room then
             section += 1
             room = SECTION_CHARACTERS
@@ -116,7 +142,9 @@ export function open(target: string, mode: string, cacheDirectory: string?, writ
     local function close(): nil
         if target:find("linux", 1, true) then
             write(".section .note.GNU-stack,\"\",@progbits\n")
-        elseif target:find("darwin", 1, true) then
+        elseif target:find("darwin", 1, true) and not target:find("x86_64", 1, true) then
+            -- An x86-64 function is entered ahead of its symbol, which the linker would
+            -- take for the end of the one before it.
             write(".subsections_via_symbols\n")
         end
     end
@@ -143,8 +171,9 @@ export function open(target: string, mode: string, cacheDirectory: string?, writ
         for _, name in ipairs(source.others) do
             codes[name], others[name] = nil, symbol(name)
         end
-        for name in pairs(codes) do
+        for name, code in pairs(codes) do
             names[name] = symbol(name)
+            sizes.functions[name] = code.bytes ~= nil and #code.bytes or #code.words * WORD_BYTES
         end
         for _, name in ipairs(source.entries) do
             exported[name] = true
@@ -166,5 +195,5 @@ export function open(target: string, mode: string, cacheDirectory: string?, writ
         return extent
     end
 
-    return {add = add, finish = finish, close = close}
+    return {add = add, finish = finish, close = close, sizes = sizes}
 end
