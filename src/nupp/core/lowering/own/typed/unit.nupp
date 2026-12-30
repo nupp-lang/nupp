@@ -54,17 +54,23 @@ local function capturesOf(views: {reading.Graph}): {[string]: {integer}}
     return captures
 end
 
---- Lowers the functions of the module `m`, once each is verified. `results`, `scope`
+--- A module whose functions are each to be lowered, and what they are lowered with.
+local type Begun = {
+    views: {reading.Graph},
+    layout: Layout,
+    lowered: Lowered
+}
+
+--- Readies the functions of the module `m`, once each is verified. `results`, `scope`
 --- and `constants` are the places in a context that `Layout` has by those names, and
 --- `typeAt` what the runtime knows a type of the module as.
---- @raises string when it holds something with no machine form yet
-export function lower(
+export function begin(
     m: modules.Module,
     results: integer,
     scope: integer,
     constants: integer,
     typeAt: function(type_: integer): integer
-): Lowered
+): Begun
     local admitted = admit.new(m)
     admit.all(admitted)
     local views: {reading.Graph}, variables: {integer} = {}, {}
@@ -113,13 +119,34 @@ export function lower(
             return captures[name] or {}
         end
     }
-    for id, g in ipairs(views) do
-        made.functions[id] = lowering.lower(g, layout, id)
-        local after = lowering.resume(g, layout, id)
-        if after ~= nil then
-            made.resumed[id] = after as ir.Function
-        end
+
+    return {views = views, layout = layout, lowered = made}
+end
+
+--- Lowers function `id` of `begun`, from 1, and puts its code there.
+--- @raises string when it holds something with no machine form yet
+export function add(begun: Begun, id: integer): nil
+    local g = begun.views[id]
+    begun.lowered.functions[id] = lowering.lower(g, begun.layout, id)
+    local after = lowering.resume(g, begun.layout, id)
+    if after ~= nil then
+        begun.lowered.resumed[id] = after as ir.Function
+    end
+end
+
+--- Lowers all functions of the module `m`, as `begin` has it.
+--- @raises string when it holds something with no machine form yet
+export function lower(
+    m: modules.Module,
+    results: integer,
+    scope: integer,
+    constants: integer,
+    typeAt: function(type_: integer): integer
+): Lowered
+    local begun = begin(m, results, scope, constants, typeAt)
+    for id in ipairs(begun.views) do
+        add(begun, id)
     end
 
-    return made
+    return begun.lowered
 end

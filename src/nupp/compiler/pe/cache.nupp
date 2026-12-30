@@ -31,11 +31,10 @@ local numeric = require("nupp.compiler.pe.numeric")
 const {type Module} = require("nupp.compiler.pe.coreform")
 local metatable = require("nupp.internal.metatable")
 
--- The fields of a core node that are not its construct: the checker's annotations and
--- source node, which hold cycles. A body's identity holds a node's `type` as the
--- rules read it (`typeShape`). They read the others only in a guest graph or a
--- unit, whose evaluations no cache keeps (`evaluate.specialize`).
-local ANNOTATIONS: {[string]: boolean} = {type = true, effects = true, definition = true, signature = true, node = true}
+-- A body's identity holds a node's `type` as the rules read it (`typeShape`). They
+-- read the other annotations only in a guest graph or a unit, whose evaluations no
+-- cache keeps (`evaluate.specialize`).
+local ANNOTATIONS: {[string]: boolean} = require("nupp.compiler.pe.coreform").ANNOTATIONS
 
 -- A canonical spelling of a scalar: kind and exact bits.
 local function scalar(v: any): string?

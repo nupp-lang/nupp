@@ -94,3 +94,12 @@ export function enter(ctx: voidptr, id: uint64, frame: uint64, point: uint64, fi
 
     return id + frame + point + first + status
 end
+
+--- Goes on with a chain of frames from inside one, as `nativetasks.resume` does. The
+--- runtime's functions can't call themselves, so what builds an image puts a call of
+--- that in place of this.
+export function again(ctx: voidptr, chain: uint64, first: uint64, status: uint64): uint64
+    error("native code: an image without functions that go on")
+
+    return chain + first + status
+end
