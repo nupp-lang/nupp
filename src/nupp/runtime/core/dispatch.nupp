@@ -1,0 +1,39 @@
+--[[
+Finds the code of a method by the type of an object (nupp.core.lowering.own.typed.functions).
+
+A unit's `method` constant is the address of a table of the types that have the method:
+
+    word 0      how many there are
+    then        two words for each: its number, and the address of the method's code
+
+in the order of their numbers.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+
+const FIRST: uint64 = 8ULL
+const ENTRY: uint64 = 16ULL
+const CODE: int64 = 8
+
+--- The code that the object at `object` has for the method of `methods`.
+export function method(_: voidptr, object: uint64, methods: uint64): uint64
+    local number = @unsafe(native.pointer(object) as heap.Header*).aux as uint64
+    local low: uint64 = 0ULL
+    local high = native.load64(native.pointer(methods), 0)
+    while low < high do
+        local middle = (low + high) >> 1ULL
+        local entry = native.pointer(methods + FIRST + middle * ENTRY)
+        local found = native.load64(entry, 0)
+        if found == number then
+            return native.load64(entry, CODE)
+        elseif found < number then
+            low = middle + 1ULL
+        else
+            high = middle
+        end
+    end
+    error("native code: an object without the method that is called")
+
+    return 0ULL
+end

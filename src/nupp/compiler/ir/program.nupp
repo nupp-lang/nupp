@@ -13,7 +13,9 @@ const programtyping = require("nupp.compiler.vm.programtyping")
 const {type Graph} = require("nupp.core.ir.graph")
 const {type Source} = require("nupp.compiler.ir.facts")
 const {type Records} = require("nupp.compiler.vm.checkednames")
-const {type Unit} = require("nupp.core.ir.unit")
+const {type Source as Line, type Unit} = require("nupp.core.ir.unit")
+const variablerows = require("nupp.compiler.vm.variablerows")
+const variables = require("nupp.compiler.ir.variables")
 const units = require("nupp.core.ir.unit")
 
 -- How many bytes a pointer has in the graphs this reads. Nothing in the IR depends on
@@ -33,7 +35,9 @@ export type Program = {
     modules: {Module}
 }
 
---- The program `compiled`, what nupp.compiler.vm.programgraph.compile gives.
+--- The program `compiled`, what nupp.compiler.vm.programgraph.compile gives. What a
+--- snapshot saves has names only where it was compiled within
+--- `variablerows.during(true, ...)`.
 --- @raises string when a function holds something there is no lowering for
 export function of(compiled: any): Program
     local normalized = contracts.normalize(compiled, POINTER_BYTES)
@@ -41,6 +45,7 @@ export function of(compiled: any): Program
     -- A generic's versions are left out: its calls go to its one body here.
     for _, made in ipairs(programtyping.typings(normalized, compiled)) do
         if made.version == nil then
+            local rows = variablerows.of(made.graph)
             local signature = normalized.signatures[normalized.catalog[made.id + 1].signature + 1]
             sources[
                 #sources + 1
@@ -48,7 +53,8 @@ export function of(compiled: any): Program
                 id = made.id,
                 graph = made.graph,
                 typed = exacttypes.of(made.graph, made.classes, made.expected, made.wraps),
-                variadic = signature.variadic == true
+                variadic = signature.variadic == true,
+                names = rows ~= nil and variables.names(rows as variablerows.Rows) or nil
             }
         end
     end
@@ -59,7 +65,7 @@ export function of(compiled: any): Program
         end
     end
     local unit = units.new("")
-    local functions = lower.lower(unit.types, sources, normalized.contracts, declared)
+    local functions = lower.lower(unit.types, sources, normalized.contracts, declared, unit.sources as {Line})
     for index, source in ipairs(sources) do
         unit.functions[index] = functions[source.id] as Graph
     end

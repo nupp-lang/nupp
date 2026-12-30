@@ -29,6 +29,12 @@ export type Import = {
     signature: graphs.Signature
 }
 
+--- A line of the source, for the errors of the operations that are from it.
+export type Source = {
+    file: string,
+    line: integer
+}
+
 export type Unit = {
     --- The module's portable name.
     module: string,
@@ -44,8 +50,23 @@ export type Unit = {
     variables: {integer},
 
     --- What a reader has to know to run it, by name.
-    features: {string}
+    features: {string},
+
+    --- The lines that operations are from, each once. An operation's position is the
+    --- place of its line here, from 1.
+    sources: {Source}?
 }
+
+-- The most bytes of a file's name that a message has whole, and how many of its last
+-- ones a longer one keeps after the dots.
+const SHOWN = 59
+const KEPT = 56
+
+--- The name of a source file as a message has it, which leaves out the start of a long
+--- one.
+export function shown(file: string): string
+    return #file <= SHOWN and file or "..." .. file:sub(-KEPT)
+end
 
 export function new(module: string): Unit
     return {
@@ -56,6 +77,7 @@ export function new(module: string): Unit
         methods = {},
         imports = {},
         variables = {},
-        features = {}
+        features = {},
+        sources = {}
     }
 end

@@ -66,7 +66,7 @@ end
 
 -- Refuses `g` with a text that has `why` in it.
 local function refused(g: any, w: any, why: string): nil
-    local ok, problem = pcall(checker.verify, g, w.all)
+    local ok, problem = pcall(checker.graph, g, w.all)
     test.eq(ok, false, "not refused: " .. why)
     assert(tostring(problem):find(why, 1, true), ("%s, not %s"):format(tostring(problem), why))
 end
@@ -114,7 +114,7 @@ function M.aLoopPassesItsValues(): nil
     local _, r = ir.block(g, {plain(w.i64)})
     ir.emit(g, "return", 0, {r[1]}, {})
     raising(g, w)
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     test.eq(ir.uses(g)[q[2]], 1)
 end
 
@@ -143,7 +143,7 @@ end
 
 function M.anObjectIsFilledBeforeAnythingSeesIt(): nil
     local w = world()
-    checker.verify(making(w, 3), w.all)
+    checker.graph(making(w, 3), w.all)
     refused(making(w, 2), w, "with an empty field")
 end
 
@@ -207,10 +207,10 @@ end
 
 function M.aResultIsMadeAcrossAWait(): nil
     local g, w, made = building("")
-    checker.verify(g, w.all)
-    local point = points.of(g)[1]
-    test.eq(table.concat(point.saved, " "), tostring(made))
-    test.eq(table.concat(point.filled[made], " "), tostring(NAME))
+    local seen = checker.graph(g, w.all)
+    local point = points.of(seen)[1]
+    test.eq(table.concat(point.saved, " "), tostring(made - 1))
+    test.eq(table.concat(point.filled[made - 1], " "), tostring(NAME))
     for _, each in ipairs({
         {"read", "before it is sealed"},
         {"forged", "with other fields filled"},
@@ -240,7 +240,7 @@ function M.aClaimEndsOnceOnEveryWayOut(): nil
         release(g, w, node)
         finish(g)
     end)
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     g, w = owning(function(g: any, w: any, node: integer): nil
         release(g, w, node)
         release(g, w, node)
@@ -250,7 +250,7 @@ function M.aClaimEndsOnceOnEveryWayOut(): nil
     g, w = owning(function(g: any, _: any, _: integer): nil
         finish(g)
     end)
-    refused(g, w, "leaves the function with the claim value 1 still has")
+    refused(g, w, "leaves the function with the claim value 0 still has")
     g, w = owning(function(g: any, w: any, node: integer): nil
         local _, moved = ir.emit(g, "move", w.node, {node}, {own(w.node)})
         release(g, w, moved[1])
@@ -295,9 +295,9 @@ function M.aFailurePassesOnWhatIsOwed(): nil
     end
 
     local g, w = failing(true)
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     g, w = failing(false)
-    refused(g, w, "leaves for block 2 with the claim value 1 still has")
+    refused(g, w, "leaves for block 1 with the claim value 0 still has")
 end
 
 function M.aBorrowEndsWithWhatItIsFrom(): nil
@@ -317,7 +317,7 @@ function M.aBorrowEndsWithWhatItIsFrom(): nil
     end
 
     local g, w = reading(true)
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     g, w = reading(false)
     refused(g, w, "which it borrows from, went")
 end
@@ -348,9 +348,9 @@ function M.aLoanEndsWhereSomethingMayFreeIt(): nil
     end
 
     local g, w = calling(false, false)
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     g, w = calling(true, true)
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     g, w = calling(true, false)
     refused(g, w, "after something that may have freed it")
 end
@@ -370,7 +370,7 @@ function M.aPlaceThatHoldsAClaimIsReplaced(): nil
     end
 
     local g, w = writing("replace")
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     g, w = writing("store")
     refused(g, w, "to a place that holds own")
     g, w = writing("replace", false)
@@ -412,7 +412,7 @@ function M.aProofIsWorkedOutAgain(): nil
     end
 
     local g, w = indexing(false)
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     g, w = indexing(true)
     refused(g, w, "a proof that doesn't hold")
 end
@@ -431,7 +431,7 @@ function M.aShiftsCountIsProvedByAMask(): nil
     end
 
     local g, w = shifting(63)
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     g, w = shifting(64)
     refused(g, w, "a proof that doesn't hold")
 end
@@ -461,7 +461,7 @@ function M.aWaitHasAPointAndADrop(): nil
     end
 
     local g, w = waiting()
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     g, w = waiting(1)
     refused(g, w, "no suspension point of its own")
     g, w = waiting(nil, false)
@@ -515,13 +515,13 @@ function M.aPointListsWhatIsReadAfterIt(): nil
     end
 
     local g, w, kept = keeping(false, false)
-    checker.verify(g, w.all)
-    local found = points.of(g)
+    local seen = checker.graph(g, w.all)
+    local found = points.of(seen)
     test.eq(#found, 1)
     test.eq(found[1].number, 1)
-    test.eq(table.concat(found[1].saved, " "), "1 " .. kept)
+    test.eq(table.concat(found[1].saved, " "), "0 " .. kept - 1)
     g, w, kept = keeping(false, true)
-    test.eq(table.concat(points.of(g)[1].saved, " "), "0 1 " .. kept)
+    test.eq(table.concat(points.of(checker.graph(g, w.all))[1].saved, " "), "-1 0 " .. kept - 1)
     g, w = keeping(true, false)
     refused(g, w, "which means nothing after a wait")
 end
@@ -591,7 +591,7 @@ end
 
 function M.aCacheKeepsAClaimOfItsOwn(): nil
     local g, w = choosing("")
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     for _, each in ipairs({
         {"read", "which this block doesn't have"},
         {"moved", "after its claim went"},
@@ -646,7 +646,7 @@ function M.aListGrowsAtItsEnd(): nil
     end
 
     local g, w = adding("own", true)
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     g, w = adding("own", false)
     refused(g, w, "which is no claim")
     g, w = adding("inner", false)
@@ -671,7 +671,7 @@ function M.aSwitchListsItsValues(): nil
     end
 
     local g, w = choosing({4, 9})
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     g, w = choosing({4, 4})
     refused(g, w, "lists 4 twice")
     g, w = choosing({4})
@@ -691,7 +691,7 @@ function M.onlyWhatSuspendsHasAPoint(): nil
     end
 
     local g, w = calling()
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     g, w = calling(1)
     refused(g, w, "has a suspension point and never suspends")
 end
@@ -710,7 +710,7 @@ function M.anEdgeTakesABorrowWithItsOwner(): nil
     end
 
     local g, w = passing(1)
-    checker.verify(g, w.all)
+    checker.graph(g, w.all)
     g, w = passing(0)
     refused(g, w, "without what it is from")
 end
@@ -745,7 +745,7 @@ function M.typesAndArityAreHeld(): nil
         release(g, w, node)
         ir.emit(g, "jump", 0, {}, {}, nil, {{to = 1, passes = {}}})
     end)
-    refused(g, w, "goes to block 1")
+    refused(g, w, "goes to block 0")
 end
 
 --- A view is only of what fits a dynamic value: nothing would free the box of another.
@@ -764,7 +764,7 @@ function M.aViewNeverNeedsABox(): nil
 
     for _, kind in ipairs({"f64", "bool", "i32"}) do
         local g, w = viewing(kind)
-        checker.verify(g, w.all)
+        checker.graph(g, w.all)
     end
     for _, kind in ipairs({"i64", "u64"}) do
         local g, w = viewing(kind)

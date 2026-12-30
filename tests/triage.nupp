@@ -519,14 +519,25 @@ provednumberstest             | keep        | -                     | which numb
 exacttypestest                | keep        | -                     | the exact type of each value of a graph, and the reads its verifier refuses
 irverifytest                  | keep        | -                     | what the verifier of the portable typed IR lets through, and each rule it refuses by
 irowedtest                    | keep        | -                     | what a block of the typed IR releases where it fails or is dropped, and in which order
+irschematest                  | keep        | -                     | whether a saved frame of the typed IR goes on in an edited version of its function, and why not
 irnativetest                  | keep        | -                     | the machine code of the portable typed IR: each operation on numbers against another way to work it out, checks, calls, loops and switches, before and after registers are given out
 irobjecttest                  | keep        | -                     | the machine code of the portable typed IR for objects, places, claims, optionals and lists, on a heap that checks each claim
 irvaluestest                  | keep        | -                     | the machine code of the portable typed IR for function values, constants, module variables, dynamic values and packs
+ircleanuptest                 | keep        | -                     | what the ways out of a block of the portable typed IR share as they end its claims
 irlowertest                   | keep        | -                     | the lowering of checked programs to the portable typed IR, and that the verifier takes it
 irinterprettest               | keep        | -                     | the interpreter of the portable typed IR: calls, loops, objects, claims and waits
 irdynamictest                 | keep        | -                     | the interpreter of the portable typed IR for tables, dynamic operators and the metamethods they call
 irscalarstest                 | keep        | -                     | the numbers of the portable typed IR in the interpreter: each width, conversions and failures
-irwiretest                    | keep        | -                     | the portable typed IR written to bytes and read back, and what the reader refuses
+irwiretest                    | keep        | -                     | the bytes of a typed IR module: read where they are, the same each time, and refused where they are damaged
+iremittest                    | keep        | -                     | a module of the typed IR written as its functions are made: the bytes, what is taken back, and revisions
+iradmittest                   | keep        | -                     | which functions of a typed IR module are verified before one runs, and what a damaged list of them does
+irexampletest                 | keep        | -                     | the worked examples of the typed IR's design
+irunwindtest                  | keep        | -                     | what a function of the typed IR ends, in which order and with which error, where it unwinds the standard way
+irsavetest                    | keep        | -                     | tasks of the typed IR that are saved, go on elsewhere, and are refused where the program or the bytes changed
+iradaptertest                 | keep        | -                     | how a function of the typed IR is called through a dynamic value: arguments, packs, results, failures and waits
+irprogramstest                | keep        | -                     | programs of the typed IR that use strings, the library, packs, errors, dynamic calls, closures, methods and waits, in the interpreter
+irrequiretest                 | keep        | -                     | modules of a typed IR program that require each other, by a constant or a computed name, once each
+irhostedtest                  | keep        | -                     | typed IR run on the running program's own values, as compile-time code is in a native compiler
 typedforeigntest              | keep        | -                     | calls of the C library from typed code, by what they pass and answer
 storeeffectstest              | keep        | -                     | the compiler: what a function stores, and where, is inferred from its body and its callees
 storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type

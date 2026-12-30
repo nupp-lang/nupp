@@ -14,6 +14,8 @@ local metatable = require("nupp.internal.metatable")
 local numeric = require("nupp.compiler.pe.numeric")
 local policy = require("nupp.compiler.pe.policy")
 local renderer = require("nupp.compiler.comptime.render")
+const coresystem = require("nupp.runtime.provider.coresystem")
+const hosted = require("nupp.core.ir.hosted")
 const engine = require("nupp.compiler.queries.engine")
 const dispatch = require("nupp.compiler.queries.dispatch")
 const numbers = require("nupp.compiler.queries.kindnumbers")
@@ -132,6 +134,10 @@ local type Compiled = {
 const CHUNK: string = "comptime"
 const POSITION: string = "^" .. CHUNK .. ":(%d+): (.*)$"
 
+-- Whether a body is run as typed IR (nupp.core.ir.hosted) and not as bytecode, which a
+-- compiler that is native code can't load.
+const TYPED: boolean = coresystem.native or os.getenv("NUPP_COMPTIME") == "ir"
+
 -- What a body compiled to, for as long as its tree lives.
 local compiledBodies: {[any]: Compiled} = metatable.weak("k")
 
@@ -150,9 +156,9 @@ local function chunkOf(text: string): (string?, string?)
             -- evaluates, so it is loaded when a body first runs.
             local chunks = require(
                 "nupp.compiler.vm.corechunk"
-            ) as {compileClosed: function(string, string): (string?, string?)}
+            ) as {compileClosed: function(string, string, boolean): (string?, string?)}
 
-            return chunks.compileClosed(source, CHUNK)
+            return chunks.compileClosed(source, CHUNK, TYPED)
         end), 0
     end
     local e = bodies as Engine
@@ -174,7 +180,12 @@ local function compiled(node: any, params: {any}, body: any): Compiled
     if bytes == nil then
         fail("NUPP2412", node, "a comptime body does not compile: " .. tostring(problem))
     end
-    local make, refused = load(bytes as string, "=" .. CHUNK, "b")
+    local make: any, refused: any = nil, nil
+    if TYPED then
+        make = hosted.load(bytes as string, CHUNK)()
+    else
+        make, refused = load(bytes as string, "=" .. CHUNK, "b")
+    end
     if make == nil then
         fail("NUPP2412", node, "a comptime body does not load: " .. tostring(refused))
     end

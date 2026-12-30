@@ -31,7 +31,10 @@ const {type Kinds, type Known, type Source} = require("nupp.compiler.ir.facts")
 const ownedblocks = require("nupp.compiler.ir.ownedblocks")
 const {type Writer} = require("nupp.compiler.ir.ownedblocks")
 const graphs = require("nupp.core.ir.graph")
+const {type Source as Line} = require("nupp.core.ir.unit")
 const library = require("nupp.compiler.ir.library")
+const standing = require("nupp.compiler.ir.standing")
+const {type Making} = require("nupp.compiler.ir.standing")
 const records = require("nupp.compiler.ir.records")
 const {type Shape} = require("nupp.compiler.ir.records")
 const {type Records} = require("nupp.compiler.vm.checkednames")
@@ -48,10 +51,10 @@ const {
     convert,
     define,
     defined,
-    floatOf,
     held,
     integerConstant,
     integerOf,
+    literal,
     none,
     one,
     onlyFails,
@@ -61,8 +64,7 @@ const {
     refuse,
     sourceOf,
     sweep,
-    typeOf,
-    wordOf
+    typeOf
 } = require("nupp.compiler.ir.places")
 const {branchTo, call, jumpTo, lastReads, waysAt, passed, unknown} = require("nupp.compiler.ir.blocks")
 const {
@@ -72,12 +74,13 @@ const {
     canHaveMethods,
     concatenated,
     dynamic,
+    equal,
     isNil,
     libraryCall,
     numeric,
     truth
 } = require("nupp.compiler.ir.operators")
-const {destroy, invoke, pick, raising, reraise, returned} = require("nupp.compiler.ir.calls")
+const {append, destroy, invoke, pick, raising, reraise, returned} = require("nupp.compiler.ir.calls")
 
 const PLAIN = graphs.PLAIN
 const REF = graphs.REF
@@ -99,8 +102,9 @@ local function terminate(p: Place): nil
             yield nil
         end
         case "branch" -> do
-            if p.asked[term.value] then
-                jumpTo(p, term.edges[1])
+            local answer = p.of.truths[p.at[term.value] or 0]
+            if answer ~= nil then
+                jumpTo(p, term.edges[answer and 1 or 2])
                 yield nil
             end
             local test = truth(p, term.value)
@@ -131,6 +135,10 @@ local function libraryOperation(p: Place, args: {integer}, dst: integer): intege
         return refuse(p, ("calls the library's %d, which has no name"):format(id))
     elseif row.name == "ERROR" and #args == 3 then
         raising(p, args)
+
+        return nil
+    elseif row.name == "PACK_APPEND" and typeOf(p, args[2]) == k.pack then
+        append(p, {args[2], args[3]})
 
         return nil
     elseif row.name == "CONCAT2" and #args == 3 and isText(p, args[2]) and isText(p, args[3]) then
@@ -184,26 +192,36 @@ end
 local function constant(p: Place, index: integer): integer
     local k = p.of.k
     local its = sourceOf(p).constants[index + 1]
+    local value = literal(its)
     local _ = switch its.kind do
         case "nil" -> do
             return none(p, k.none)
         end
         case "true", "false" -> do
-            return boolean(p, its.kind == "true")
+            return boolean(p, value)
         end
         case "str" -> do
-            return one(p, "const.string", 0, {}, {}, defined(p, k.string, REF, 0), {constant = its.value})
+            return one(p, "const.string", 0, {}, {}, defined(p, k.string, REF, 0), {constant = value})
         end
         case "int64" -> do
-            return integerConstant(p, wordOf(its.value))
+            return integerConstant(p, value)
         end
         case "num" -> do
-            return one(p, "const", k.f64, {}, {}, defined(p, k.f64, PLAIN), {constant = floatOf(wordOf(its.value))})
+            return one(p, "const", k.f64, {}, {}, defined(p, k.f64, PLAIN), {constant = value})
         end
         else -> nil
     end
 
     return refuse(p, "has a constant of kind " .. tostring(its.kind))
+end
+
+-- The function's capture `index`, from 0.
+local function capture(p: Place, index: integer): integer
+    local k = p.of.k
+    local running = index == OWN_CLOSURE
+    local want = running and k.closure or p.of.its.captures[index + 1] and k.cell or k.any
+
+    return one(p, "capture", want, {}, {}, defined(p, want, REF, 0), {field = running and 0 or index + 1})
 end
 
 -- Reads of a pack, which is a table whose place 0 has the number of its values.
@@ -329,7 +347,7 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
                 return isNil(p, args[2])
             end
 
-            return dynamic(p, "dynamic.binary", "eq", args)
+            return equal(p, args)
         end
         case "Add", "Sub", "Mul", "Mod", "Lt", "Le" -> do
             return dynamic(p, "dynamic.binary", DYNAMIC[op] as string, args)
@@ -374,10 +392,7 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
             return closure(p, args)
         end
         case "GetUpval" -> do
-            local running = args[1] == OWN_CLOSURE
-            local want = running and k.closure or p.of.its.captures[args[1] + 1] and k.cell or k.any
-
-            return one(p, "capture", want, {}, {}, defined(p, want, REF, 0), {field = running and 0 or args[1] + 1})
+            return capture(p, args[1])
         end
         case "NewCell" -> do
             local value = own(p, args[1], k.any)
@@ -415,9 +430,13 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
         case "LibCall" -> do
             local id = corelibrary.split(args[1])
             if id == LANDED then
-                -- Every failure has gone its own way, so none is left to land.
-                p.asked[dst] = true
-                return boolean(p, true)
+                -- A failure goes its own way, so none is left to land but in the block
+                -- one went to.
+                local answer = not p.landed
+                p.landed = false
+                define(p, dst, boolean(p, answer))
+                p.of.truths[p.at[dst] as integer] = answer
+                return nil
             elseif id == RERAISE then
                 reraise(p)
                 return nil
@@ -433,6 +452,16 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
     end
 
     return refuse(p, "has no lowering for " .. op)
+end
+
+local function again(p: Place, making: Making): integer
+    if making.op == "K" then
+        return constant(p, making.args[1])
+    elseif making.op == "Nil" then
+        return none(p, p.of.k.none)
+    end
+
+    return capture(p, making.args[1])
 end
 
 local function run(p: Place, from: integer): nil
@@ -463,9 +492,12 @@ local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contract
         contracts = contracts,
         ways = waysAt,
         run = run,
+        standing = standing.of(its.source.graph),
+        again = again,
         live = {},
         last = {},
         blocks = {},
+        truths = {},
         made = {}
     )
     lastReads(sc)
@@ -484,7 +516,7 @@ local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contract
             now = 0,
             building = {},
             making = {},
-            asked = {},
+            landed = false,
             stopped = false
         )
         for index, value in ipairs(values) do
@@ -499,14 +531,20 @@ end
 
 --- Lowers the functions `sources` of a program, whose calls `contracts` describe, and
 --- answers their graphs by id. `types` gets the types they use, and `declared` has the
---- fields of the records they name.
+--- fields of the records they name. The lines they are from go into `lines`.
 ---
 --- What a function does, fail, suspend or free, is known before what calls it is
 --- lowered. Only functions that call each other are lowered again, until none turns out
 --- to do more.
 --- @raises string when a function holds something there is no lowering for
-export function lower(types: Types, sources: {Source}, contracts: {any}, declared: Records): {[integer]: Graph}
-    local k = facts.kinds(types)
+export function lower(
+    types: Types,
+    sources: {Source},
+    contracts: {any},
+    declared: Records,
+    lines: {Line}
+): {[integer]: Graph}
+    local k = facts.kinds(types, lines)
     local known = facts.of(k, sources, contracts, declared)
     local out: {[integer]: Graph} = {}
     local groups, repeats = callorder.of(sources, contracts)

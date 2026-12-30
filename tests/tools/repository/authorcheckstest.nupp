@@ -1358,12 +1358,14 @@ function M.aNewExportNothingOutsideItsModuleNamesFails(): nil
     local added = uses.newExports(c)
     test.eq(#added, 2)
     test.eq(added[1].name, "fresh")
-    local listing = "src/nupp/w.nupp:fresh\nsrc/nupp/w.nupp:used\ntests/x/wtest.nupp:used\nsrc/nupp/w.nupp:old\n"
+    -- A name in a path or inside a longer word is no use of it.
+    local listing = "src/nupp/w.nupp:export function fresh(): nil end\nsrc/nupp/w.nupp:export function used(): nil end\n"
+        .. "tests/x/wtest.nupp:local a: any = w.used()\ntests/x/fresh.nupp:local freshest = 1\n"
     local ctx = context({{"git grep", listing}})
     local found = uses.exports(c, ctx)
     test.eq(#found.problems, 1, joined(found))
     test(joined(found):find("src/nupp/w.nupp:2: exports `fresh`", 1, true), joined(found))
-    test(ctx.ran[1]:find("-o -w -I -F", 1, true), ctx.ran[1])
+    test(ctx.ran[1]:find("git grep -I ''", 1, true), ctx.ran[1])
     test.eq(uses.exports(fixture({}, {["docs/x.md"] = "x\n"}), context()).problems, nil)
 end
 

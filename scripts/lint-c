@@ -222,6 +222,17 @@ flags() {
                 echo skip
             fi
             ;;
+        # The C of a native program is compiled beside that same runtime.
+        native/program/* | tests/core/units/typedentry.c)
+            if [ -f "$ROOT/build/core-c/owned/runtime-layout.h" ]; then
+                echo "-DNUPP_CORE_CATALOG_RUNTIME -DNUPP_CORE_OWNED_RUNTIME" \
+                    "-I$ROOT/build/core-c/owned -I$ROOT/native/corec" \
+                    "-I$ROOT/native/corebridge -I$ROOT/native/program"
+            else
+                printf 'lint-c: %s needs scripts/core-c --emit-only first\n' "$1" >&2
+                echo skip
+            fi
+            ;;
         # The C beside the emitted runtime includes its headers, which
         # scripts/core-c writes to build/core-c/src.
         native/corec/*)

@@ -20,49 +20,62 @@ A last release puts the object in `Heap.ending`. Before the next operation the l
 its drop function, in a frame above the one that released it, and then frees it. What that
 releases is ended first. A region runs the drops of all its objects before it frees any.
 ]]
+local admit = require("nupp.core.ir.admit")
 local errors = require("nupp.core.ir.errors")
+local layout = require("nupp.core.ir.layout")
 local dynamic = require("nupp.core.ir.dynamic")
 local evaluate = require("nupp.core.ir.evaluate")
 local graphs = require("nupp.core.ir.graph")
 local objects = require("nupp.core.ir.objects")
 local operations = require("nupp.core.ir.operations")
+local owed = require("nupp.core.ir.owed")
 local tasks = require("nupp.core.ir.task")
+local modules = require("nupp.core.ir.module")
 local units = require("nupp.core.ir.unit")
+local view = require("nupp.core.ir.view")
 
 const operand = tasks.operand
 const give = tasks.give
-const NONE: graphs.Immediates = {}
 
 --- How many calls can wait for one another.
 export const FRAMES = 10000
 
---- A program that runs `unit`, whose imports are `host`'s functions.
-export function program(unit: units.Unit, host: {[string]: tasks.HostFunction}): tasks.Program
-    local functions: {[string]: graphs.Graph} = {}
-    for _, graph in ipairs(unit.functions) do
-        functions[graph.name] = graph
-    end
+--- A program that runs `m`, whose imports are `host`'s functions. Each function is
+--- verified before it is first called, with all it can reach.
+export function program(m: modules.Module, host: {[string]: tasks.HostFunction}): tasks.Program
     local methods: {[integer]: {[string]: string}} = {}
-    for _, method in ipairs(unit.methods) do
+    for id = 0, modules.count(m, layout.METHODS) - 1 do
+        local method = modules.method(m, id)
         local members: {[string]: string} = methods[method.type] or {}
         members[method.member] = method.calls
         methods[method.type] = members
     end
 
+    -- A dynamic one starts as nil, and any other has nothing until it is set.
+    local variables: {[integer]: any} = {}
+    for field = 1, modules.count(m, layout.VARIABLES) do
+        if m.types.rows[modules.variable(m, field)].kind == "any" then
+            variables[field] = objects.NIL
+        end
+    end
+
     return tasks.Program(
-        unit = unit,
-        functions = functions,
+        module = m,
+        types = m.types,
+        admitted = admit.new(m),
+        functions = {},
         host = host,
         methods = methods,
         shapes = {},
-        variables = {},
+        variables = variables,
         heap = objects.Heap(live = 0, ending = {}),
-        strings = nil
+        strings = nil,
+        named = {}
     )
 end
 
 local function immediatesOf(f: tasks.Frame): graphs.Immediates
-    return f.graph.immediates[f.at] or NONE
+    return view.keptImmediates(f.graph, f.at)
 end
 
 -- Goes from the block `f` is in along edge `edge`, which passes `first` ahead of its
@@ -74,32 +87,42 @@ local function follow(f: tasks.Frame, edge: integer, first: any): nil
     if first ~= nil then
         passed[1] = first
     end
-    for index = 0, g.passedCounts[edge] - 1 do
-        local value = f.values[g.operands[g.passedStarts[edge] + index]]
+    for index = 0, view.passedCount(g, edge) - 1 do
+        local value = f.values[view.passedBy(g, edge, index)]
         if value == nil then
             objects.refuse(("%s: operation %d passes a value that isn't there"):format(g.name, f.at))
         end
         passed[#passed + 1] = value
     end
-    local target = g.targets[edge]
-    local start = g.parameterStarts[target]
+    local target = view.targetOf(g, edge)
+    local start = view.parametersOf(g, target)
     for index, value in ipairs(passed) do
-        f.values[g.defined[start + index - 1]] = value
+        f.values[start + index - 1] = value
     end
-    f.at = g.firsts[target]
+    f.at = view.operationsOf(g, target)
 end
 
 -- Goes along the edge number `index`, from 0, of the operation `f` is at.
 local function leaveBy(f: tasks.Frame, index: integer, first: any): nil
-    local start: integer = f.graph.edgeStarts[f.at]
+    local start = view.edgesOf(f.graph, f.at)
     follow(f, start + index, first)
 end
 
 -- Errors.
 
--- Where the operation `f` is at is in the source.
+-- The line of the source that the operation `f` is at is from, or nil.
+local function lineOf(t: tasks.Task, f: tasks.Frame): string?
+    local source = modules.source(t.program.module, view.positionOf(f.graph, f.at))
+    if source == nil then
+        return nil
+    end
+
+    return ("%s:%d"):format(units.shown(source.file), source.line)
+end
+
+-- Where the operation `f` is at is in the source, or in the module that has no lines.
 local function placeOf(t: tasks.Task, f: tasks.Frame): string
-    return ("%s:%d"):format(t.program.unit.module, f.graph.positions[f.at])
+    return lineOf(t, f) or ("%s:%d"):format(t.program.module.name, view.positionOf(f.graph, f.at))
 end
 
 -- An error with the dynamic value `value`.
@@ -107,43 +130,66 @@ local function raisedOf(value: any, place: string): objects.Raised
     return objects.Raised(value = value, place = place, notes = {}, handled = false)
 end
 
+-- An error with the dynamic value `value`, raised where `f` is. A text starts with its
+-- line where the module has that, and any other error has the place beside its value.
+local function raisedAt(t: tasks.Task, f: tasks.Frame, value: any): objects.Raised
+    local line = lineOf(t, f)
+    local text = value is objects.Dynamic and value.value
+    if line ~= nil and type(text) == "string" then
+        return raisedOf(tasks.textOf(t.program, ("%s: %s"):format(line, text)), "")
+    end
+
+    return raisedOf(value, placeOf(t, f))
+end
+
 -- The error `code` of the language, raised where `f` is.
 local function languageError(t: tasks.Task, f: tasks.Frame, code: string): objects.Raised
-    return raisedOf(tasks.textOf(t.program, errors.TEXTS[code] or code), placeOf(t, f))
+    return raisedAt(t, f, tasks.textOf(t.program, errors.TEXTS[code] or code))
 end
 
 -- The edge an error of the operation `f` is at goes along.
 local function failure(f: tasks.Frame): integer
     local g = f.graph
-    if g.edgeCounts[f.at] == 0 then
+    local edge, edges = view.edgesOf(g, f.at)
+    if edges == 0 then
         objects.refuse(("%s: operation %d fails and names no block for that"):format(g.name, f.at))
     end
 
-    return g.edgeStarts[f.at]
+    return edge
 end
 
 -- Whether block `block` does nothing with its parameter number `index` but raise it.
-local function passesOn(g: graphs.Graph, block: integer, index: integer, seen: {[integer]: boolean}): boolean
+local function passesOn(g: view.View, block: integer, index: integer, seen: {[integer]: boolean}): boolean
     if seen[block] then
         return false
     end
     seen[block] = true
-    local value = g.defined[g.parameterStarts[block] + index]
-    local last = g.firsts[block] + g.counts[block] - 1
-    local name = operations.OPERATIONS[g.kinds[last]].name
+    local start = view.parametersOf(g, block)
+    local value = start + index
+    local _, last = view.operationsOf(g, block)
+    local name = operations.OPERATIONS[view.kindOf(g, last)].name
     if name == "raise" then
-        return g.operands[g.operandStarts[last]] == value
+        return view.operand(g, last, 0) == value
     elseif name ~= "jump" then
         return false
     end
-    local edge = g.edgeStarts[last]
-    for place = 0, g.passedCounts[edge] - 1 do
-        if g.operands[g.passedStarts[edge] + place] == value then
-            return passesOn(g, g.targets[edge], place, seen)
+    local edge = view.edgesOf(g, last)
+    for place = 0, view.passedCount(g, edge) - 1 do
+        if view.passedBy(g, edge, place) == value then
+            return passesOn(g, view.targetOf(g, edge), place, seen)
         end
     end
 
     return false
+end
+
+-- Whether an error of operation `at` leaves the function by its edge `edge`, as it is.
+local function raisesOn(g: view.View, at: integer, edge: integer): boolean
+    if view.unwinds(g, edge) then
+        return owed.at(g, at).failed.error < 0 and not g.dropped[view.blockOf(g, at)]
+    end
+
+    return passesOn(g, view.targetOf(g, edge), 0, {})
 end
 
 -- The handler that an error of the last frame reaches, or nil. `leaves` says the error
@@ -152,10 +198,11 @@ local function handlerFor(t: tasks.Task, leaves: boolean): any
     for index = #t.frames, 1, -1 do
         local f = t.frames[index]
         local g = f.graph
-        if index < #t.frames and operations.OPERATIONS[g.kinds[f.at]].name == "call.handled" then
+        local edge, edges = view.edgesOf(g, f.at)
+        if index < #t.frames and operations.OPERATIONS[view.kindOf(g, f.at)].name == "call.handled" then
             return operand(f, f.at, 1)
         elseif index < #t.frames or not leaves then
-            if g.edgeCounts[f.at] == 0 or not passesOn(g, g.targets[g.edgeStarts[f.at]], 0, {}) then
+            if edges == 0 or not raisesOn(g, f.at, edge) then
                 return nil
             end
         end
@@ -180,26 +227,17 @@ local function calleeOf(value: any): (string?, objects.Object?)
     return nil, nil
 end
 
-local function push(t: tasks.Task, g: graphs.Graph, arguments: {any}, closure: objects.Object?): tasks.Frame
+local function push(t: tasks.Task, g: view.View, arguments: {any}, closure: objects.Object?): tasks.Frame
     local values: {[integer]: any} = {}
-    if #arguments ~= g.parameterCounts[1] then
-        objects.refuse(("%s: is passed %d values and takes %d"):format(g.name, #arguments, g.parameterCounts[1]))
+    local start, count = view.parametersOf(g, 0)
+    if #arguments ~= count then
+        objects.refuse(("%s: is passed %d values and takes %d"):format(g.name, #arguments, count))
     end
     for index, value in ipairs(arguments) do
-        values[g.defined[g.parameterStarts[1] + index - 1]] = value
+        values[start + index - 1] = value
     end
-    local f = tasks.Frame(
-        graph = g,
-        values = values,
-        at = g.firsts[1],
-        closure = closure,
-        drops = nil,
-        floor = 0,
-        pack = nil,
-        takes = nil,
-        handles = nil,
-        raised = nil
-    )
+    local f = tasks.newFrame(g, values, 0)
+    f.closure = closure
     t.frames[#t.frames + 1] = f
 
     return f
@@ -267,11 +305,55 @@ local function pop(t: tasks.Task): tasks.Frame
     return f
 end
 
+-- Adds `raised` to what `first` says.
+local function join(t: tasks.Task, first: objects.Raised, raised: objects.Raised): nil
+    first.notes[#first.notes + 1] = tasks.describe(t.program, raised)
+    objects.release(t.program.heap, raised.value)
+end
+
+-- Lets go of all that `f` still has, as nupp.core.ir.owed says, where the operation it
+-- is at failed with `raised` or is dropped. The frame goes once the objects have ended.
+local function unwind(t: tasks.Task, f: tasks.Frame, raised: objects.Raised?): nil
+    local heap, exits = t.program.heap, owed.at(f.graph, f.at)
+    local exit = raised ~= nil and exits.failed or exits.dropped
+    local held: objects.Raised? = nil
+    if exit.error >= 0 then
+        held = f.values[exit.error] as objects.Raised
+    end
+    f.raised, f.leaves = nil, "dropped"
+    if raised ~= nil and f.graph.dropped[view.blockOf(f.graph, f.at)] then
+        t.lost[#t.lost + 1] = tasks.describe(t.program, raised as objects.Raised)
+        objects.release(heap, raised)
+        if held ~= nil then
+            objects.release(heap, held)
+        end
+    elseif raised ~= nil then
+        if held ~= nil then
+            join(t, held as objects.Raised, raised as objects.Raised)
+        end
+        f.raised, f.leaves = held or raised, "raise"
+    end
+    -- What ends waits in a pile, so the last one put there is dropped first.
+    for index = #exit.claims, 1, -1 do
+        local value = f.values[exit.claims[index]]
+        if exit.filled[exit.claims[index]] ~= nil then
+            evaluate.discard(heap, value as objects.Object)
+        else
+            objects.release(heap, value)
+        end
+    end
+end
+
 propagate = function(t, raised)
     local f = t.frames[#t.frames]
-    if operations.OPERATIONS[f.graph.kinds[f.at]].name ~= "raise" then
-        f.raised = raised
-        follow(f, failure(f), raised)
+    if f.leaves == nil and operations.OPERATIONS[view.kindOf(f.graph, f.at)].name ~= "raise" then
+        local edge = failure(f)
+        if view.unwinds(f.graph, edge) then
+            unwind(t, f, raised)
+        else
+            f.raised = raised
+            follow(f, edge, raised)
+        end
 
         return nil
     end
@@ -297,7 +379,7 @@ local function deliver(t: tasks.Task, results: {any}): nil
         return nil
     end
     local f = t.frames[#t.frames]
-    if f.graph.resultCounts[f.at] ~= #results then
+    if view.resultCount(f.graph, f.at) ~= #results then
         objects.refuse(("%s: operation %d is given %d values"):format(f.graph.name, f.at, #results))
     end
     for index, value in ipairs(results) do
@@ -321,18 +403,18 @@ local function callHost(t: tasks.Task, name: string, arguments: {any}): ({any}?,
     elseif type(answer) == "string" and (answer as string):sub(1, 10) == "typed IR: " then
         error(answer, 0)
     end
-    local place = #t.frames > 0 and placeOf(t, t.frames[#t.frames]) or ""
+    local said = tasks.textOf(t.program, tostring(answer))
 
-    return nil, raisedOf(tasks.textOf(t.program, tostring(answer)), place)
+    return nil, #t.frames > 0 and raisedAt(t, t.frames[#t.frames], said) or raisedOf(said, "")
 end
 
 -- Calls the function `name` from the last frame, with the values it takes.
 local function call(t: tasks.Task, name: string, arguments: {any}, closure: objects.Object?): nil
-    local g = t.program.functions[name]
+    local g = tasks.functionNamed(t.program, name)
     if g ~= nil then
         if #t.frames >= FRAMES then
             -- The call has taken what it was passed.
-            for index, passed in ipairs((g as graphs.Graph).signature.parameters) do
+            for index, passed in ipairs((g as view.View).signature.parameters) do
                 if passed.mode == graphs.OWN then
                     objects.release(t.program.heap, arguments[index])
                 end
@@ -341,7 +423,7 @@ local function call(t: tasks.Task, name: string, arguments: {any}, closure: obje
 
             return nil
         end
-        push(t, g as graphs.Graph, arguments, closure)
+        push(t, g as view.View, arguments, closure)
 
         return nil
     end
@@ -354,17 +436,16 @@ local function call(t: tasks.Task, name: string, arguments: {any}, closure: obje
 end
 
 local function signatureOf(t: tasks.Task, name: string): graphs.Signature?
-    local g = t.program.functions[name]
+    local g = tasks.functionNamed(t.program, name)
     if g ~= nil then
-        return (g as graphs.Graph).signature
+        return (g as view.View).signature
     end
-    for _, import in ipairs(t.program.unit.imports) do
-        if import.name == name then
-            return import.signature
-        end
+    local import = t.program.admitted.imports[name]
+    if import == nil then
+        return nil
     end
 
-    return nil
+    return modules.import(t.program.module, import as integer).signature
 end
 
 -- The values of `pack` as `signature` takes them, or nil where one has another type.
@@ -372,7 +453,7 @@ local function entering(t: tasks.Task, signature: graphs.Signature, pack: object
     local out: {any} = {}
     for index, passed in ipairs(signature.parameters) do
         local value: any = nil
-        if t.program.unit.types.rows[passed.type].kind == "pack" then
+        if t.program.types.rows[passed.type].kind == "pack" then
             local rest: {any} = {}
             for at = index - 1, pack.count - 1 do
                 objects.claim(pack.fields[at])
@@ -411,7 +492,7 @@ local function leaving(t: tasks.Task, signature: graphs.Signature, results: {any
         if passed.mode == graphs.REF then
             objects.claim(results[index])
         end
-        local kind = t.program.unit.types.rows[passed.type].kind
+        local kind = t.program.types.rows[passed.type].kind
         if kind == "pack" then
             local rest = results[index] as objects.Object
             for at = 0, rest.count - 1 do
@@ -477,9 +558,9 @@ callDynamic = function(t, value, pack, takes)
 
         return nil, languageError(t, f, errors.WRONG_TYPE)
     end
-    local g = t.program.functions[name as string]
+    local g = tasks.functionNamed(t.program, name as string)
     if g ~= nil then
-        local made = push(t, g as graphs.Graph, arguments as {any}, closure)
+        local made = push(t, g as view.View, arguments as {any}, closure)
         made.pack, made.takes = pack, takes
 
         return made, nil
@@ -512,7 +593,7 @@ CONTROL["call.library"] = direct
 CONTROL["call.foreign"] = direct
 CONTROL["call.interface"] = function(t, f, at)
     local object, member = operand(f, at, 0), immediatesOf(f).name as string
-    local number = object is objects.Object and object.shape.type or 0
+    local number = object is objects.Object and object.shape.type or -1
     local name = (t.program.methods[number] or {})[member]
     if name == nil then
         objects.refuse(("%s: calls %s of a type without it"):format(f.graph.name, member))
@@ -607,7 +688,7 @@ end
 CONTROL["switch"] = function(_, f, at)
     local g = f.graph
     local value = operand(f, at, 0)
-    local count: integer = g.edgeCounts[at]
+    local _, count = view.edgesOf(g, at)
     local edge = count - 1
     for index, each in ipairs(immediatesOf(f).constant as {any}) do
         if each == value then
@@ -665,14 +746,13 @@ end
 CONTROL["error.of"] = function(t, f, at)
     local level = operand(f, at, 1) as integer
     local from = t.frames[#t.frames - level + 1]
-    local place = level > 0 and from ~= nil and placeOf(t, from) or ""
-    give(f, at, 0, raisedOf(operand(f, at, 0), place))
+    local value = operand(f, at, 0)
+    give(f, at, 0, level > 0 and from ~= nil and raisedAt(t, from as tasks.Frame, value) or raisedOf(value, ""))
     f.at += 1
 end
 CONTROL["error.add"] = function(t, f, at)
     local first, second = operand(f, at, 0) as objects.Raised, operand(f, at, 1) as objects.Raised
-    first.notes[#first.notes + 1] = tasks.describe(t.program, second)
-    objects.release(t.program.heap, second.value)
+    join(t, first, second)
     if rawequal(second, f.raised) then
         f.raised = nil
     end
@@ -701,10 +781,34 @@ end
 
 -- Suspension.
 
+-- Whether `t` is in a drop or a handler, where it can't wait.
+local function ends(t: tasks.Task): boolean
+    for _, f in ipairs(t.frames) do
+        if f.drops ~= nil or f.handles ~= nil then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Has `t` wait where it is, with `status`.
+local function wait(t: tasks.Task, f: tasks.Frame, at: integer, status: string): nil
+    if ends(t) then
+        objects.release(t.program.heap, operand(f, at, 0))
+        fail(t, languageError(t, f, errors.NO_WAIT), false)
+    else
+        t.status, t.gives = status, {operand(f, at, 0)}
+        if status == "waiting" then
+            t.waits = t.gives[1]
+        end
+    end
+end
+
 function CONTROL.poll(t, f, _)
     if t.cancelled then
         fail(t, languageError(t, f, errors.CANCELLED), false)
-    elseif t.pausing then
+    elseif t.pausing and not ends(t) then
         t.status, t.gives = "paused", {}
     else
         f.at += 1
@@ -712,11 +816,11 @@ function CONTROL.poll(t, f, _)
 end
 
 function CONTROL.yield(t, f, at)
-    t.status, t.gives = "yielded", {operand(f, at, 0)}
+    wait(t, f, at, "yielded")
 end
 
 function CONTROL.wait(t, f, at)
-    t.status, t.gives = "waiting", {operand(f, at, 0)}
+    wait(t, f, at, "waiting")
 end
 
 -- Sends the last frame, which waits, along its drop edge: the one after its failure's.
@@ -724,12 +828,18 @@ dropFrame = function(t)
     local f = t.frames[#t.frames]
     local g = f.graph
     local signature = immediatesOf(f).signature
-    local isCall = operations.OPERATIONS[g.kinds[f.at]].effects:find("calls", 1, true) ~= nil
+    local isCall = operations.OPERATIONS[view.kindOf(g, f.at)].effects:find("calls", 1, true) ~= nil
     local fails = not isCall or signature ~= nil and (signature as graphs.Signature).fails
-    if g.edgeCounts[f.at] < (fails and 2 or 1) then
+    local _, edges = view.edgesOf(g, f.at)
+    if edges < (fails and 2 or 1) then
         objects.refuse(("%s: operation %d is dropped and names no block for that"):format(g.name, f.at))
     end
-    leaveBy(f, fails and 1 or 0, nil)
+    local edge = view.edgesOf(g, f.at) + (fails and 1 or 0)
+    if view.unwinds(g, edge) then
+        unwind(t, f, nil)
+    else
+        follow(f, edge, nil)
+    end
 end
 
 -- Goes on with the first object that waits to end: calls its drop, or frees it.
@@ -746,7 +856,10 @@ local function endNext(t: tasks.Task): nil
     end
     object.dropped = true
     for _, member in ipairs(object.members) do
-        if member.shape.drop ~= nil or #member.members > 0 then
+        if member.shape.kind == "record" and not member.whole then
+            -- It was only begun, so its own drop is for a finished one.
+            member.dropped = true
+        elseif member.shape.drop ~= nil or #member.members > 0 then
             heap.ending[#heap.ending + 1] = member
         end
     end
@@ -754,13 +867,23 @@ local function endNext(t: tasks.Task): nil
     if drop == nil then
         return nil
     end
-    local g = t.program.functions[drop as string]
+    local g = tasks.functionNamed(t.program, drop as string)
     if g == nil then
         objects.refuse("nothing provides the drop " .. (drop as string))
     end
-    local f = push(t, g as graphs.Graph, {object}, nil)
+    local f = push(t, g as view.View, {object}, nil)
     f.drops, f.floor = object, t.floor
     t.floor = #heap.ending
+end
+
+-- Takes the last frame off, which a standard unwind has emptied.
+local function leaveFrame(t: tasks.Task, f: tasks.Frame): nil
+    if f.leaves == "raise" then
+        fail(t, f.raised as objects.Raised, true)
+    else
+        local dropped = CONTROL.dropped as Control
+        dropped(t, f, f.at)
+    end
 end
 
 -- The operations by number.
@@ -783,69 +906,96 @@ export function missing(): {string}
     return names
 end
 
+-- Set below, since each needs the other.
+local finish: function(tasks.Program): {string}
+
 --- Runs `t` until it ends or waits, and answers its status. What it gave is in
 --- `t.gives`: its results, its error, or what it yields or waits for.
 --- @raises string where the program does what the verifier refuses
 export function run(t: tasks.Task): string
     local ending = t.program.heap.ending
     while true do
-        if #ending > t.floor then
-            endNext(t)
-        elseif t.status ~= "ready" then
+        if t.status ~= "ready" then
+            if #ending > t.floor then
+                -- What it let go of last ends in calls of its own.
+                for _, each in ipairs(finish(t.program)) do
+                    t.lost[#t.lost + 1] = each
+                end
+            end
+
             return t.status
+        elseif #ending > t.floor then
+            endNext(t)
+        elseif #t.frames == 0 then
+            t.status, t.gives = "done", {}
         elseif t.budget == 0 then
             t.status, t.gives = "exhausted", {}
         else
             local f = t.frames[#t.frames]
             local at = f.at
-            local kind = f.graph.kinds[at]
-            if t.budget > 0 then
-                t.budget -= 1
-            end
-            local handler = handlers[kind]
-            if handler then
-                local problem = (handler as evaluate.Handler)(t, f, at)
-                if problem == nil then
-                    f.at = at + 1
-                else
-                    fail(t, languageError(t, f, problem as string), false)
-                end
+            if f.leaves ~= nil then
+                leaveFrame(t, f)
             else
-                local control = controls[kind]
-                if not control then
-                    objects.refuse("the interpreter has no " .. operations.OPERATIONS[kind].name)
+                local kind = view.kindOf(f.graph, at)
+                if t.budget > 0 then
+                    t.budget -= 1
                 end
-                (control as Control)(t, f, at)
+                local handler = handlers[kind]
+                if handler then
+                    local problem = (handler as evaluate.Handler)(t, f, at)
+                    if problem == nil then
+                        f.at = at + 1
+                    else
+                        fail(t, languageError(t, f, problem as string), false)
+                    end
+                else
+                    local control = controls[kind]
+                    if not control then
+                        objects.refuse("the interpreter has no " .. operations.OPERATIONS[kind].name)
+                    end
+                    (control as Control)(t, f, at)
+                end
             end
         end
     end
 end
 
+--- Ends the objects of `p` that nothing keeps any more, which a task does as it runs. A
+--- host that let go of a value itself calls it. It answers what the ends couldn't
+--- raise.
+export function finishEnds(p: tasks.Program): {string}
+    local t = tasks.newTask(p)
+    run(t)
+
+    return t.lost
+end
+
+finish = finishEnds
+
 --- A task that calls the function `name` of `p` with `arguments`, whose claims it
 --- takes.
 export function start(p: tasks.Program, name: string, arguments: {any}): tasks.Task
-    local t = tasks.Task(
-        program = p,
-        frames = {},
-        status = "ready",
-        gives = {},
-        budget = -1,
-        cancelled = false,
-        pausing = false,
-        floor = 0,
-        lost = {}
-    )
-    local g = p.functions[name]
+    local t = tasks.newTask(p)
+    local g = tasks.functionNamed(p, name)
     if g == nil then
         objects.refuse("there is no function " .. name)
     end
-    push(t, g as graphs.Graph, arguments, nil)
+    push(t, g as view.View, arguments, nil)
 
     return t
 end
 
+-- Ends `t`'s claim on what it waited for.
+local function waited(t: tasks.Task): nil
+    if t.waits ~= nil then
+        objects.release(t.program.heap, t.waits)
+        t.waits = nil
+    end
+end
+
 --- Goes on with a task that waits, giving what it waits for `results`.
 export function resume(t: tasks.Task, results: {any}): string
+    waited(t)
     t.status, t.pausing = "ready", false
     deliver(t, results)
 
@@ -854,6 +1004,7 @@ end
 
 --- Ends a task that waits, by its drop edges.
 export function drop(t: tasks.Task): string
+    waited(t)
     t.status = "ready"
     dropFrame(t)
 

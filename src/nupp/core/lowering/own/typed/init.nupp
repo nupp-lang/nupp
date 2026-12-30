@@ -38,11 +38,10 @@ const ir = require("nupp.compiler.backend.ir")
 const numbers = require("nupp.core.lowering.own.typed.numbers")
 const objects = require("nupp.core.lowering.own.typed.objects")
 const operations = require("nupp.core.ir.operations")
-const points = require("nupp.core.ir.points")
 const reading = require("nupp.core.lowering.own.typed.reading")
 const state = require("nupp.core.lowering.own.typed.state")
 const {type Layout, type Lowering} = require("nupp.core.lowering.own.typed.state")
-const {type Graph, type Types} = require("nupp.core.ir.graph")
+const {type Graph} = require("nupp.core.lowering.own.typed.reading")
 const {type Point} = require("nupp.core.ir.points")
 
 -- Those that only pass on what they are given.
@@ -173,7 +172,7 @@ end
 local function operation(l: Lowering, at: integer): nil
     local name = state.nameOf(l, at)
     local argument = reading.argumentOf(l.g, at)
-    local kind = argument ~= 0 and state.kindOf(l, argument) or ""
+    local kind = argument >= 0 and state.kindOf(l, argument) or ""
     if name == "const" then
         numbers.constant(l, at, kind)
     elseif PASSING[name] then
@@ -276,26 +275,61 @@ local function reached(l: Lowering, from: {integer}): {boolean}
     return seen
 end
 
+-- Takes the function's parameters where block `number` starts.
+local function entered(l: Lowering, number: integer): nil
+    local g = l.g
+    l.context = state.parameter(l, number, state.POINTER)
+    local kinds: {integer} = {state.POINTER}
+    local first = reading.parametersFrom(g, 1)
+    local last = first + reading.parameterCount(g, 1) - 1
+    for place = first, last do
+        for _, kind in ipairs(state.partsOf(l, reading.typeOf(g, reading.definedAt(g, place)))) do
+            kinds[#kinds + 1] = kind
+        end
+    end
+    if state.closes(l) then
+        kinds[#kinds + 1] = state.POINTER
+    end
+    local places = calls.inContext(kinds)
+    local given: {integer} = {}
+    for index = 2, #kinds do
+        given[index] = places[index] == 0 and state.parameter(l, number, kinds[index]) or 0
+    end
+    for index = 2, #kinds do
+        if places[index] > 0 then
+            given[index] = calls.parameterAt(l, places[index], kinds[index])
+        end
+    end
+    local at: integer = 2
+    for place = first, last do
+        local id = reading.definedAt(g, place)
+        local count = #state.partsOf(l, reading.typeOf(g, id))
+        state.hold(l, id, table.move(given, at, at + count - 1, 1, {}))
+        at += count
+    end
+    if state.closes(l) then
+        l.closure = given[at]
+    end
+end
+
 -- Lowers block `block` of the graph.
 local function lowerBlock(l: Lowering, block: integer): nil
     local g = l.g
     local number = state.place(l, state.towards(block))
     if block == 1 and not l.resuming then
-        l.context = state.parameter(l, number, state.POINTER)
-    end
-    for place = reading.parametersFrom(
-        g,
-        block
-    ), reading.parametersFrom(g, block) + reading.parameterCount(g, block) - 1 do
-        local id = reading.definedAt(g, place)
-        local parts: {integer} = {}
-        for index, kind in ipairs(state.partsOf(l, reading.typeOf(g, id))) do
-            parts[index] = state.parameter(l, number, kind)
+        entered(l, number)
+    else
+        for place = reading.parametersFrom(
+            g,
+            block
+        ), reading.parametersFrom(g, block) + reading.parameterCount(g, block) - 1 do
+            local id = reading.definedAt(g, place)
+            local parts: {integer} = {}
+            for index, kind in ipairs(state.partsOf(l, reading.typeOf(g, id))) do
+                parts[index] = state.parameter(l, number, kind)
+            end
+            state.hold(l, id, parts)
         end
-        state.hold(l, id, parts)
-    end
-    if block == 1 and not l.resuming and state.closes(l) then
-        l.closure = state.parameter(l, number, state.POINTER)
     end
     local last = reading.firstOf(g, block) + reading.lengthOf(g, block) - 1
     for at = reading.firstOf(g, block), last do
@@ -307,13 +341,13 @@ local function lowerBlock(l: Lowering, block: integer): nil
 end
 
 -- The state of lowering `g` into a function called `name`.
-local function starting(g: Graph, types: Types, layout: Layout, id: integer, name: string, resuming: boolean): Lowering
+local function starting(g: Graph, layout: Layout, id: integer, name: string, resuming: boolean): Lowering
     local f = ir.new(name, continuations.convention())
     f.renumbers = true
 
     return {
         g = g,
-        types = types,
+        types = g.module.types,
         layout = layout,
         f = f,
         parts = {},
@@ -360,11 +394,11 @@ local function finish(l: Lowering, from: {integer}): ir.Function
     return f
 end
 
---- The machine IR of the verified function `g`, whose types are `types`. It is function
+--- The machine IR of the verified function `g`. It is function
 --- `id` of the program.
 --- @raises string when it holds something with no machine form yet
-export function lower(g: Graph, types: Types, layout: Layout, id: integer): ir.Function
-    local l = starting(g, types, layout, id, g.name, false)
+export function lower(g: Graph, layout: Layout, id: integer): ir.Function
+    local l = starting(g, layout, id, g.name, false)
     l.f.signature = calls.convention(l, g.signature, false, state.closes(l))
     l.f.signatures[1] = l.f.signature
 
@@ -374,12 +408,12 @@ end
 --- The machine IR of what goes on from the suspension points of `g`, or nil where it
 --- has none. What a frame holds is in nupp.core.ir.points.
 --- @raises string when it holds something with no machine form yet
-export function resume(g: Graph, types: Types, layout: Layout, id: integer): ir.Function?
-    local found: {Point} = points.of(g)
+export function resume(g: Graph, layout: Layout, id: integer): ir.Function?
+    local found: {Point} = reading.pointsOf(g)
     if #found == 0 then
         return nil
     end
-    local l = starting(g, types, layout, id, g.name .. ".resume", true)
+    local l = starting(g, layout, id, g.name .. ".resume", true)
     l.f.signatures[1] = l.f.signature
     local after: {integer} = {}
     for index, point in ipairs(found) do

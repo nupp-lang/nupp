@@ -20,6 +20,8 @@ local route = require("nupp.compiler.pe.route")
 local executable = require("nupp.compiler.vm.coregraphexecutable")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local writer = require("nupp.compiler.vm.coreartifact")
+const programs = require("nupp.compiler.ir.program")
+const seals = require("nupp.core.ir.seal")
 local variablerows = require("nupp.compiler.vm.variablerows")
 local watchmanifest = require("nupp.compiler.vm.corewatchmanifest")
 local lexer = require("nupp.compiler.syntax.lexer")
@@ -823,7 +825,8 @@ local function compiled(
     source: string?,
     watched: boolean?,
     target: coretarget.Snapshot?,
-    compileTime: boolean?
+    compileTime: boolean?,
+    typed: boolean?
 ): (any, string?)
     local snapshot = target or coretarget.capture()
     lastCheck = nil
@@ -833,6 +836,9 @@ local function compiled(
             catalog.runtimeTarget = snapshot
             catalog.replaceable = watched == true
             local compiled = program.compile(catalog, profile(watched))
+            if typed then
+                return seals.seal(programs.of(compiled).unit)
+            end
             local code = executable.fromChecked(compiled, VERSION, true)
             local bytes = writer.chunk(code, compileTime)
             local recorded = lastCheck
@@ -901,8 +907,10 @@ end
 --- checking or compiling a chunk already: a `comptime` body runs while the
 --- source around it is checked, the prelude's included, and what the outer
 --- compile has recorded stays its own. The chunk is marked as compile-time code,
---- which a snapshot of the running program leaves out and refuses to save.
-export function compileClosed(text: string, display: string): (string?, string?)
+--- which a snapshot of the running program leaves out and refuses to save. A `typed`
+--- one is a module of the typed IR, for nupp.core.ir.hosted, whose entry gives the
+--- chunk's function.
+export function compileClosed(text: string, display: string, typed: boolean?): (string?, string?)
     local heldCheck, heldText, heldRecording, heldFactory = lastCheck, compilingText, recording, factoryRead
     recording = false
     local bytes, problem = compiled(
@@ -914,7 +922,8 @@ export function compileClosed(text: string, display: string): (string?, string?)
         nil,
         nil,
         nil,
-        true
+        true,
+        typed
     )
     lastCheck, compilingText, recording, factoryRead = heldCheck, heldText, heldRecording, heldFactory
 

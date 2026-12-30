@@ -1,0 +1,764 @@
+--[[
+Programs in the portable typed IR (nupp.core.ir.graph) that use the parts of the runtime
+native code calls: strings, the core library, packs, errors, dynamic values, functions
+with captures, methods and waits. Each takes two integers and gives one, or fails.
+
+The interpreter runs them in the suite irprogramstest, and native code in
+tests/core/units/typed.nupp, both held to `CASES`.
+]]
+local loader: any = require
+local ir: any = loader("nupp.core.ir.graph")
+local owned: any = loader("nupp.compiler.ir.ownedblocks")
+local operations: any = loader("nupp.core.ir.operations")
+
+const PLAIN, OWN, REF = ir.PLAIN, ir.OWN, ir.REF
+
+--- A case: the program, its two arguments, how many polls wait, and what it gives, or
+--- that it fails.
+export type Case = {
+    name: string,
+    a: integer,
+    b: integer,
+    polls: integer,
+    gives: integer?
+}
+
+-- The numbers of the types the programs use, by kind.
+local type Kinds = any
+
+-- A program being written: one block after another, whose claims end by themselves.
+local record Program
+    w: any
+    s: any
+    k: Kinds
+    given: {integer}
+end
+
+const FAILS, WAITS = 1, 2
+
+-- The scheduler's operations, as nupp.runtime.core.librarylayouts numbers them.
+const NEW, RUN, PARK = 1, 2, 3
+
+-- Adds an operation. `taken` are the claims it ends, and `ways` says how it can leave.
+local function op(
+    p: Program,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    taken: {integer},
+    gives: {any},
+    immediates: any?,
+    ways: integer?
+): {integer}
+    local w = p.w
+    local how: integer = ways or 0
+    local with: any = immediates or {}
+    if how & WAITS ~= 0 then
+        with.point = owned.point(w)
+    end
+    if with.signature ~= nil and with.signature.frees then
+        w.doing.frees = true
+    end
+    local _, results = owned.operate(w, p.s, name, argument, operands, taken, gives, with, {
+        fails = how & FAILS ~= 0 and function(open: any): any
+            return owned.failing(w, open)
+        end or nil,
+        drops = how & WAITS ~= 0 and function(open: any): any
+            return owned.dropping(w, open)
+        end or nil
+    })
+
+    return results
+end
+
+local function value(p: Program, type_: integer, mode: integer, origin: integer?): any
+    return owned.defined(p.w, type_, mode, origin)
+end
+
+local function int(p: Program, number: integer): integer
+    return op(p, "const", p.k.i64, {}, {}, {value(p, p.k.i64, PLAIN)}, {constant = number})[1]
+end
+
+local function float(p: Program, number: number): integer
+    return op(p, "const", p.k.f64, {}, {}, {value(p, p.k.f64, PLAIN)}, {constant = number})[1]
+end
+
+-- An operation on numbers, that can't fail.
+local function calculate(p: Program, name: string, a: integer, b: integer): integer
+    return op(p, name, p.k.i64, {a, b}, {}, {value(p, p.k.i64, PLAIN)})[1]
+end
+
+local function add(p: Program, a: integer, b: integer): integer
+    return calculate(p, "add.wrapping", a, b)
+end
+
+local function times(p: Program, a: integer, by: integer): integer
+    return calculate(p, "mul.wrapping", a, int(p, by))
+end
+
+-- 1 for true and 0 for false.
+local function counted(p: Program, truth: integer): integer
+    return op(p, "select", p.k.i64, {truth, int(p, 1), int(p, 0)}, {}, {value(p, p.k.i64, PLAIN)})[1]
+end
+
+local function text(p: Program, constant: string): integer
+    return op(p, "const.string", 0, {}, {}, {value(p, p.k.string, REF, 0)}, {constant = constant})[1]
+end
+
+-- `held` as a dynamic value, whose claim that takes where it is one.
+local function any_(p: Program, held: integer): integer
+    local g = p.w.g
+    if g.modes[held] == REF then
+        held = owned.claim(p.w, p.s, held)
+    end
+
+    return op(p, "any.of", g.types[held], {held}, {held}, {value(p, p.k.any, OWN)}, {owner = "shared"})[1]
+end
+
+-- What the dynamic value `held` holds as a `type_`, to read.
+local function holds(p: Program, held: integer, type_: integer): integer
+    local g = p.w.g
+    local origin = g.modes[held] == OWN and held or g.origins[held]
+
+    return op(p, "any.ref", type_, {held}, {}, {value(p, type_, REF, origin)}, nil, FAILS)[1]
+end
+
+local function pack(p: Program, values: {integer}): integer
+    return op(p, "pack.make", 0, values, values, {value(p, p.k.pack, OWN)}, {owner = "shared"})[1]
+end
+
+local function at(p: Program, from: integer, index: integer): integer
+    return op(p, "pack.get", 0, {from, index}, {}, {value(p, p.k.any, REF, from)})[1]
+end
+
+local function signature(parameters: {any}, results: {any}, fails: boolean, waits: boolean): any
+    return {parameters = parameters, results = results, fails = fails, suspends = waits, frees = waits}
+end
+
+local function passed(type_: integer, mode: integer): any
+    return {type = type_, mode = mode, from = 0}
+end
+
+-- Calls `name` of the core library, which gives a value of kind `kind`.
+local function library(p: Program, name: string, operands: {integer}, kind: string): integer
+    local parameters: {any} = {}
+    for index, operand in ipairs(operands) do
+        parameters[index] = passed(p.w.g.types[operand], REF)
+    end
+    local plain = kind == "f64" or kind == "bool"
+    local does = signature(parameters, {passed(p.k[kind], plain and PLAIN or OWN)}, true, false)
+
+    return op(p, "call.library", 0, operands, {}, {value(p, p.k[kind], OWN)}, {name = name, signature = does}, FAILS)[1]
+end
+
+-- Calls `name` of the library, which can suspend.
+local function switching(p: Program, name: string, operands: {integer}, kind: string): integer
+    local parameters: {any} = {}
+    for index, operand in ipairs(operands) do
+        parameters[index] = passed(p.w.g.types[operand], REF)
+    end
+    local does = signature(parameters, {passed(p.k[kind], OWN)}, true, true)
+
+    return op(
+        p,
+        "call.library",
+        0,
+        operands,
+        {},
+        {value(p, p.k[kind], OWN)},
+        {name = name, signature = does},
+        FAILS | WAITS
+    )[1]
+end
+
+local function finish(p: Program, result: integer): nil
+    owned.releaseAll(p.w, p.s, {[result] = true})
+    op(p, "return", 0, {result}, {result}, {})
+end
+
+-- The integer a float is, where it is one.
+local function whole(p: Program, given: integer): integer
+    return op(p, "to.int.checked", p.k.i64, {given}, {}, {value(p, p.k.i64, PLAIN)}, nil, FAILS)[1]
+end
+
+-- One operator on two dynamic values.
+local function operator(p: Program, code: string, a: integer, b: integer): integer
+    local does = signature({passed(p.k.any, REF), passed(p.k.any, REF)}, {passed(p.k.any, OWN)}, true, true)
+
+    return op(
+        p,
+        "dynamic.binary",
+        0,
+        {a, b},
+        {},
+        {value(p, p.k.any, OWN)},
+        {code = code, signature = does},
+        FAILS | WAITS
+    )[1]
+end
+
+local function dynamicCall(p: Program, callee: integer, arguments: integer, handler: integer?): integer
+    -- What is called isn't in the signature.
+    local operands, takes: {any} = {callee}, {}
+    if handler ~= nil then
+        operands[2], takes[1] = handler as integer, passed(p.k.any, REF)
+    end
+    operands[#operands + 1], takes[#takes + 1] = arguments, passed(p.k.pack, REF)
+
+    return op(
+        p,
+        handler == nil and "call.dynamic" or "call.handled",
+        0,
+        operands,
+        {},
+        {value(p, p.k.pack, OWN)},
+        {signature = signature(takes, {passed(p.k.pack, OWN)}, true, true)},
+        FAILS | WAITS
+    )[1]
+end
+
+local function functionNamed(p: Program, name: string): integer
+    return any_(p, op(p, "const.function", 0, {}, {}, {value(p, p.k["function"], REF, 0)}, {name = name})[1])
+end
+
+--- The programs, whose types are added to `all`, and the methods they need: a type, the
+--- member and the function, as a unit has them.
+export function programs(all: any): ({any}, {any})
+    local k: Kinds = {}
+    for _, kind in ipairs({"i64", "u64", "f64", "bool", "string", "error", "any", "pack", "function"}) do
+        k[kind] = ir.typeOf(all, kind)
+    end
+    local square = ir.intern(all, {
+        kind = "record",
+        name = "tests.Square",
+        of = {},
+        lanes = 0,
+        holds = "plain",
+        fields = {}
+    })
+    all.rows[square].fields = {{id = 1, name = "side", type = k.i64, holds = "plain"}}
+    local out: {any} = {}
+
+    -- A function `name`, which `body` writes with its parameters.
+    local function function_(
+        name: string,
+        parameters: {any},
+        results: {any},
+        body: function(Program, {integer}): nil
+    ): any
+        local g = ir.new("runs." .. name, signature(parameters, results, false, false))
+        local w = owned.writer(g, all)
+        owned.reserve(w, function(): nil
+            local given: {any} = {}
+            for index, each in ipairs(parameters) do
+                given[index] = owned.defined(w, each.type, each.mode, -index)
+            end
+            local s, values = owned.open(w, given)
+            body(Program(w = w, s = s, k = k, given = values), values)
+        end)
+        owned.write(w)
+        g.signature.fails, g.signature.suspends, g.signature.frees = w.doing.fails, w.doing.suspends, w.doing.frees
+        out[#out + 1] = g
+
+        return g
+    end
+
+    local function program(name: string, body: function(Program, integer, integer): integer): any
+        return function_(
+            name,
+            {
+                passed(k.i64, PLAIN),
+                passed(k.i64, PLAIN)
+            },
+            {passed(k.i64, PLAIN)},
+            function(p: Program, given: {integer}): nil
+                finish(p, body(p, given[1], given[2]))
+            end
+        )
+    end
+
+    -- A text of three is read as a number by the library: -2.5 times `a`, and `b`.
+    program("text", function(p: Program, a: integer, b: integer): integer
+        local parts = {text(p, "-"), text(p, ""), text(p, "2.5")}
+        local joined = op(p, "string.concat", 0, parts, {}, {value(p, k.string, OWN)}, {owner = "shared"}, FAILS)[1]
+        local number = library(p, "TONUMBER", {any_(p, joined)}, "any")
+        local float_ = op(p, "to.float", k.f64, {a}, {}, {value(p, k.f64, PLAIN)})[1]
+        local product = op(p, "mul.float", k.f64, {holds(p, number, k.f64), float_}, {}, {value(p, k.f64, PLAIN)})[1]
+
+        return add(p, whole(p, product), b)
+    end)
+
+    -- The length of a text `a` times over, without its first `b` bytes.
+    program("repeated", function(p: Program, a: integer, b: integer): integer
+        local long = library(p, "STRING_REP", {any_(p, text(p, "ab\0c")), any_(p, a)}, "string")
+        local rest = library(p, "STRING_SUB", {any_(p, long), any_(p, add(p, b, int(p, 1)))}, "string")
+
+        return op(p, "length", k.string, {rest}, {}, {value(p, k.i64, PLAIN)})[1]
+    end)
+
+    -- Values of a pack: how many are left from `a` on, times 1000, and the first of
+    -- those where it is an integer.
+    program("packs", function(p: Program, a: integer, b: integer): integer
+        local first = pack(p, {any_(p, a), any_(p, float(p, -0.5)), any_(p, b)})
+        local second = pack(p, {any_(p, text(p, "last"))})
+        local joined = op(p, "pack.join", 0, {first, second}, {first, second}, {value(p, k.pack, OWN)}, {
+            owner = "shared"
+        })[1]
+        local kept = owned.claim(p.w, p.s, joined)
+        local rest = op(p, "pack.rest", 0, {joined, a}, {joined}, {value(p, k.pack, OWN)}, {owner = "shared"})[1]
+        local count = op(p, "pack.count", 0, {rest}, {}, {value(p, k.i64, PLAIN)})[1]
+        local before = op(p, "pack.count", 0, {kept}, {}, {value(p, k.i64, PLAIN)})[1]
+        local found = at(p, rest, int(p, 0))
+        local there = op(p, "any.is", k.any, {found}, {}, {value(p, k.bool, PLAIN)}, {type = k.i64})[1]
+        local same = op(p, "any.is", k.any, {at(p, kept, a)}, {}, {value(p, k.bool, PLAIN)}, {type = k.i64})[1]
+        local sum = add(p, times(p, count, 1000), times(p, before, 10000))
+
+        return add(p, sum, add(p, counted(p, there), counted(p, same)))
+    end)
+
+    -- An integer as a dynamic value, past what a word holds beside its type.
+    program("wide", function(p: Program, a: integer, b: integer): integer
+        local both = pack(p, {any_(p, a), any_(p, b)})
+
+        return calculate(
+            p,
+            "sub.wrapping",
+            holds(p, at(p, both, int(p, 1)), k.i64),
+            holds(p, at(p, both, int(p, 0)), k.i64)
+        )
+    end)
+
+    -- (a * 1.5 + b) // 1 as a float, and whether that is below `a`.
+    program("operators", function(p: Program, a: integer, b: integer): integer
+        local left, right = any_(p, a), any_(p, b)
+        local product = operator(p, "mul", left, any_(p, float(p, 1.5)))
+        local sum = operator(p, "idiv", operator(p, "add", product, right), any_(p, int(p, 1)))
+        local below = operator(p, "lt", sum, left)
+        local number = whole(p, holds(p, sum, k.f64))
+
+        return add(p, times(p, number, 10), counted(p, holds(p, below, k.bool)))
+    end)
+
+    -- The operators on integers alone keep them: a + b, which can go past the end.
+    program("sum", function(p: Program, a: integer, b: integer): integer
+        return holds(p, operator(p, "add", any_(p, a), any_(p, b)), k.i64)
+    end)
+
+    -- Fails with a text where `a` isn't `b`, and else gives it.
+    local fails = program("fails", function(p: Program, a: integer, b: integer): integer
+        local same = library(p, "RAWEQUAL", {any_(p, a), any_(p, b)}, "bool")
+        library(p, "ASSERT", {any_(p, same), any_(p, text(p, "they differ"))}, "any")
+
+        return a
+    end)
+
+    -- Calls that one, and gives 1 where its error is the text it should be, plus 2
+    -- where it is any text at all.
+    program("caught", function(p: Program, a: integer, b: integer): integer
+        local w, s = p.w, p.s
+        local handler = owned.reserve(w, function(): nil
+            local open, given = owned.open(w, {owned.defined(w, k.error, OWN)})
+            local q = Program(w = w, s = open, k = k, given = given)
+            local why = op(q, "error.value", 0, {given[1]}, {given[1]}, {value(q, k.any, OWN)})[1]
+            local same = library(q, "RAWEQUAL", {why, any_(q, text(q, "they differ"))}, "bool")
+            local is = op(q, "any.is", k.any, {why}, {}, {value(q, k.bool, PLAIN)}, {type = k.string})[1]
+            finish(q, add(q, counted(q, same), times(q, counted(q, is), 2)))
+        end)
+        local _, given = owned.operate(
+            w,
+            s,
+            "call",
+            0,
+            {a, b},
+            {},
+            {value(p, k.i64, PLAIN)},
+            {name = fails.name, signature = fails.signature},
+            {
+                fails = function(_: any): any
+                    return {to = handler, passes = {}}
+                end
+            }
+        )
+
+        return given[1]
+    end)
+
+    -- What closures capture: a number and a text, whose length they add to `b`.
+    function_("adds", {passed(k.i64, PLAIN)}, {passed(k.i64, PLAIN)}, function(p: Program, given: {integer}): nil
+        local number = op(p, "capture", k.i64, {}, {}, {value(p, k.i64, PLAIN)}, {field = 1})[1]
+        local held = op(p, "capture", k.string, {}, {}, {value(p, k.string, REF, 0)}, {field = 2})[1]
+        local length = op(p, "length", k.string, {held}, {}, {value(p, k.i64, PLAIN)})[1]
+        finish(p, add(p, add(p, number, length), given[1]))
+    end)
+
+    -- A claim on a function that adds `a` and the length of a text to what it is given.
+    local function adding(p: Program, a: integer): integer
+        local held = owned.claim(p.w, p.s, text(p, "four"))
+        local captures = signature(
+            {passed(k.i64, PLAIN), passed(k.string, OWN)},
+            {passed(k["function"], OWN)},
+            true,
+            false
+        )
+
+        return op(
+            p,
+            "closure",
+            0,
+            {a, held},
+            {held},
+            {value(p, k["function"], OWN)},
+            {name = "runs.adds", signature = captures, owner = "shared"},
+            FAILS
+        )[1]
+    end
+
+    program("closure", function(p: Program, a: integer, b: integer): integer
+        local does = signature({passed(k.i64, PLAIN)}, {passed(k.i64, PLAIN)}, false, false)
+
+        return op(p, "call.value", 0, {adding(p, a), b}, {}, {value(p, k.i64, PLAIN)}, {signature = does})[1]
+    end)
+
+    -- The same function without its signature, which gives its result in a pack.
+    program("dynamic", function(p: Program, a: integer, b: integer): integer
+        local given = dynamicCall(p, any_(p, adding(p, a)), pack(p, {any_(p, b)}))
+
+        return holds(p, at(p, given, int(p, 0)), k.i64)
+    end)
+
+    -- It takes an integer, so it fails for a float.
+    program("mistaken", function(p: Program, a: integer, b: integer): integer
+        local given = dynamicCall(p, any_(p, adding(p, a)), pack(p, {any_(p, float(p, 0.5))}))
+
+        return add(p, holds(p, at(p, given, int(p, 0)), k.i64), b)
+    end)
+
+    -- A number is no function.
+    program("uncallable", function(p: Program, a: integer, b: integer): integer
+        local given = dynamicCall(p, any_(p, a), pack(p, {any_(p, b)}))
+
+        return holds(p, at(p, given, int(p, 0)), k.i64)
+    end)
+
+    -- Can wait twice, and gives a product.
+    program("turns", function(p: Program, a: integer, b: integer): integer
+        op(p, "poll", 0, {}, {}, {}, nil, FAILS | WAITS)
+        op(p, "poll", 0, {}, {}, {}, nil, FAILS | WAITS)
+
+        return calculate(p, "mul.wrapping", a, b)
+    end)
+
+    -- Calls that through a dynamic value twice, with a text of its own meanwhile.
+    program("waits", function(p: Program, a: integer, b: integer): integer
+        local held = library(p, "STRING_REP", {any_(p, text(p, "xy")), any_(p, a)}, "string")
+        local callee, arguments = functionNamed(p, "runs.turns"), pack(p, {any_(p, a), any_(p, b)})
+        local first = dynamicCall(p, callee, arguments)
+        local second = dynamicCall(p, callee, arguments)
+        local sum = add(p, holds(p, at(p, first, int(p, 0)), k.i64), holds(p, at(p, second, int(p, 0)), k.i64))
+
+        return add(p, sum, op(p, "length", k.string, {held}, {}, {value(p, k.i64, PLAIN)})[1])
+    end)
+
+    -- A method, found by what type the object has.
+    function_(
+        "area",
+        {
+            passed(square, REF),
+            passed(k.i64, PLAIN)
+        },
+        {passed(k.i64, PLAIN)},
+        function(p: Program, given: {integer}): nil
+            local side = op(p, "load", k.i64, {given[1]}, {}, {value(p, k.i64, PLAIN)}, {path = {1}})[1]
+            finish(p, add(p, calculate(p, "mul.wrapping", side, side), given[2]))
+        end
+    )
+    program("method", function(p: Program, a: integer, b: integer): integer
+        local shape = op(p, "new", square, {}, {}, {value(p, square, OWN)}, {owner = "shared"}, FAILS)[1]
+        op(p, "init", k.i64, {shape, a}, {}, {}, {path = {1}})
+        op(p, "seal", square, {shape}, {}, {})
+        local does = signature({passed(k.i64, PLAIN)}, {passed(k.i64, PLAIN)}, false, false)
+
+        return op(p, "call.interface", 0, {shape, b}, {}, {value(p, k.i64, PLAIN)}, {
+            signature = does,
+            name = "tests.Shape.area"
+        })[1]
+    end)
+
+    -- Gives out twice `i`, and then `i` more than what it is resumed with.
+    function_("counts", {passed(k.i64, PLAIN)}, {passed(k.i64, PLAIN)}, function(p: Program, given: {integer}): nil
+        local held = library(p, "STRING_REP", {any_(p, text(p, "xy")), any_(p, given[1])}, "string")
+        local passes = pack(p, {any_(p, times(p, given[1], 2))})
+        local back = switching(p, "COROUTINE_YIELD", {passes}, "pack")
+        local more = add(p, holds(p, at(p, back, int(p, 0)), k.i64), given[1])
+        local length = op(p, "length", k.string, {held}, {}, {value(p, k.i64, PLAIN)})[1]
+        finish(p, add(p, more, length))
+    end)
+
+    local function coroutine_(p: Program, name: string): integer
+        return library(p, "COROUTINE_CREATE", {functionNamed(p, name)}, "any")
+    end
+
+    local function resumed(p: Program, thread: integer, with: integer): integer
+        return switching(p, "COROUTINE_RESUME", {thread, pack(p, {any_(p, with)})}, "pack")
+    end
+
+    -- Value `index` of a pack as an integer.
+    local function number(p: Program, from: integer, index: integer): integer
+        return holds(p, at(p, from, int(p, index)), k.i64)
+    end
+
+    -- Runs that to its end, and once more, which says no.
+    program("generator", function(p: Program, a: integer, b: integer): integer
+        local thread = coroutine_(p, "runs.counts")
+        local first = resumed(p, thread, a)
+        local second = resumed(p, thread, b)
+        local third = resumed(p, thread, b)
+        local sum = add(p, times(p, number(p, first, 1), 1000), number(p, second, 1))
+
+        return add(p, times(p, sum, 10), counted(p, holds(p, at(p, third, int(p, 0)), k.bool)))
+    end)
+
+    -- Leaves one where it waits, for the runtime to clean up.
+    program("abandoned", function(p: Program, a: integer, _: integer): integer
+        return number(p, resumed(p, coroutine_(p, "runs.counts"), a), 1)
+    end)
+
+    -- Closes one where it waits.
+    program("closed", function(p: Program, a: integer, b: integer): integer
+        local thread = coroutine_(p, "runs.counts")
+        local first = number(p, resumed(p, thread, a), 1)
+        local closed = switching(p, "COROUTINE_CLOSE", {thread}, "pack")
+        local after = resumed(p, thread, b)
+        local truths = add(
+            p,
+            times(p, counted(p, holds(p, at(p, closed, int(p, 0)), k.bool)), 10),
+            counted(p, holds(p, at(p, after, int(p, 0)), k.bool))
+        )
+
+        return add(p, times(p, first, 100), truths)
+    end)
+
+    -- Goes back to its scheduler, and gives `i` more than what that runs it again with.
+    function_("parks", {passed(k.i64, PLAIN)}, {passed(k.i64, PLAIN)}, function(p: Program, given: {integer}): nil
+        local back = switching(p, "TASKS", {any_(p, int(p, PARK))}, "any")
+        finish(p, add(p, holds(p, back, k.i64), given[1]))
+    end)
+
+    -- Resumes that, which goes back to the scheduler of both.
+    function_("within", {passed(k.i64, PLAIN)}, {passed(k.i64, PLAIN)}, function(p: Program, given: {integer}): nil
+        finish(p, number(p, resumed(p, coroutine_(p, "runs.parks"), given[1]), 1))
+    end)
+
+    -- Drives a task that does either, for how it stopped each time and what it gave.
+    local function driving(name: string, body: string): nil
+        program(name, function(p: Program, a: integer, b: integer): integer
+            local function told(from: integer, index: integer): integer
+                local does = signature({passed(k.any, REF), passed(k.any, REF)}, {passed(k.any, OWN)}, true, true)
+                local found = op(
+                    p,
+                    "table.get",
+                    0,
+                    {from, any_(p, int(p, index))},
+                    {},
+                    {value(p, k.any, OWN)},
+                    {signature = does},
+                    FAILS | WAITS
+                )[1]
+
+                return holds(p, found, k.i64)
+            end
+
+            local bound = pack(p, {any_(p, a)})
+            local task = switching(p, "TASKS", {any_(p, int(p, NEW)), functionNamed(p, body), bound}, "any")
+            local nothing = op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
+            local first = told(switching(p, "TASKS", {any_(p, int(p, RUN)), task, nothing}, "any"), 1)
+            local second = switching(p, "TASKS", {any_(p, int(p, RUN)), task, any_(p, b)}, "any")
+            local codes = add(p, times(p, first, 1000000), times(p, told(second, 1), 100000))
+
+            return add(p, codes, told(second, 2))
+        end)
+    end
+
+    driving("task", "runs.parks")
+    driving("nested", "runs.within")
+
+    -- What the library has only for native code: the floor of `a` halves, and a cleanup
+    -- by its key.
+    program("services", function(p: Program, a: integer, b: integer): integer
+        local half = operator(p, "mul", any_(p, a), any_(p, float(p, 0.5)))
+        local floor = holds(p, library(p, "MATH_FLOOR", {half}, "any"), k.i64)
+        library(p, "CLEANUP_SET", {any_(p, text(p, "key")), any_(p, b)}, "any")
+        local found = holds(p, library(p, "CLEANUP_GET", {any_(p, text(p, "key"))}, "any"), k.i64)
+
+        return add(p, times(p, floor, 100), found)
+    end)
+
+    function_("shown", {passed(k.any, REF)}, {passed(k.string, OWN)}, function(p: Program, _: {integer}): nil
+        finish(p, library(p, "STRING_REP", {any_(p, text(p, "ab")), any_(p, int(p, 4))}, "string"))
+    end)
+
+    -- The text of a table whose metatable makes it, and the operator of two values that
+    -- may be Sets.
+    program("methodical", function(p: Program, a: integer, b: integer): integer
+        local nothing = op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
+        local meta = library(p, "TABLE_NEW", {nothing, nothing}, "any")
+        library(p, "RAWSET", {meta, any_(p, text(p, "__tostring")), functionNamed(p, "runs.shown")}, "any")
+        local held = library(p, "TABLE_NEW", {nothing, nothing}, "any")
+        library(p, "SETMETATABLE", {held, meta}, "any")
+        local shown = switching(p, "TOSTRING", {held}, "string")
+        local length = op(p, "length", k.string, {shown}, {}, {value(p, k.i64, PLAIN)})[1]
+        local both = switching(p, "SET_BITWISE", {any_(p, int(p, 1)), any_(p, a), any_(p, b)}, "any")
+
+        return add(p, times(p, length, 1000), holds(p, both, k.i64))
+    end)
+
+    local function nothing(p: Program): integer
+        return op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
+    end
+
+    -- A new text of `count` times two bytes, as a dynamic value.
+    local function word(p: Program, count: integer): integer
+        return any_(p, library(p, "STRING_REP", {any_(p, text(p, "ab")), any_(p, count)}, "string"))
+    end
+
+    local function size(p: Program, held: integer): integer
+        return op(p, "length", k.string, {holds(p, held, k.string)}, {}, {value(p, k.i64, PLAIN)})[1]
+    end
+
+    local function table_(p: Program): integer
+        return library(p, "TABLE_NEW", {nothing(p), nothing(p)}, "any")
+    end
+
+    local function found(p: Program, from: integer, key: integer): integer
+        return library(p, "RAWGET", {from, any_(p, key)}, "any")
+    end
+
+    -- A list of texts of 2, 4 and 6 bytes with `a` pairs more each.
+    local function words(p: Program, a: integer): integer
+        local list = table_(p)
+        for index = 1, 3 do
+            library(p, "TABLE_INSERT", {list, word(p, add(p, a, int(p, index)))}, "any")
+        end
+
+        return list
+    end
+
+    -- A table keeps what it is given, once that is all that does.
+    program("inserted", function(p: Program, a: integer, _: integer): integer
+        local list = words(p, a)
+        local taken = size(p, library(p, "TABLE_REMOVE", {list}, "any"))
+        local joined = op(p, "length", k.string, {library(p, "TABLE_CONCAT", {list}, "string")}, {}, {
+            value(p, k.i64, PLAIN)
+        })[1]
+
+        return add(p, times(p, taken, 100), joined)
+    end)
+
+    -- What a store replaces goes, and so does what a key is cleared of.
+    program("replaced", function(p: Program, a: integer, b: integer): integer
+        local held = table_(p)
+        local key = any_(p, text(p, "key"))
+        library(p, "RAWSET", {held, key, word(p, a)}, "any")
+        library(p, "RAWSET", {held, key, word(p, b)}, "any")
+        local kept = size(p, library(p, "RAWGET", {held, key}, "any"))
+        library(p, "RAWSET", {held, key, nothing(p)}, "any")
+        local gone = library(p, "RAWGET", {held, key}, "any")
+
+        return add(p, times(p, kept, 10), counted(p, op(p, "any.truthy", 0, {gone}, {}, {value(p, k.bool, PLAIN)})[1]))
+    end)
+
+    -- Both places have a value that was moved to the second.
+    program("moved", function(p: Program, a: integer, _: integer): integer
+        local list = words(p, a)
+        library(p, "TABLE_MOVE", {list, any_(p, int(p, 1)), any_(p, int(p, 2)), any_(p, int(p, 4))}, "any")
+        local fifth = size(p, found(p, list, int(p, 5)))
+        library(p, "RAWSET", {list, any_(p, int(p, 2)), nothing(p)}, "any")
+
+        return add(p, times(p, fifth, 100), size(p, found(p, list, int(p, 5))))
+    end)
+
+    -- A pack of what a table has outlives it, and so does a copy of the table.
+    program("copied", function(p: Program, a: integer, _: integer): integer
+        local list = words(p, a)
+        local values = library(p, "TABLE_UNPACK_ALL", {list}, "pack")
+        local copy = library(p, "TABLE_CLONE", {list}, "any")
+        library(p, "TABLE_CLEAR", {list}, "any")
+        local third = size(p, at(p, values, int(p, 2)))
+
+        return add(p, times(p, third, 100), size(p, found(p, copy, int(p, 2))))
+    end)
+
+    -- What a search finds is a pack of new texts.
+    program("matched", function(p: Program, a: integer, _: integer): integer
+        local whole = word(p, a)
+        local pieces = library(p, "STRING_MATCH_ALL", {whole, any_(p, text(p, "(a)(b.*)"))}, "pack")
+
+        return add(p, times(p, size(p, at(p, pieces, int(p, 0))), 100), size(p, at(p, pieces, int(p, 1))))
+    end)
+
+    return out, {{type = square, member = "tests.Shape.area", calls = "runs.area"}}
+end
+
+local function case(name: string, a: integer, b: integer, gives: integer?, polls: integer?): Case
+    return {name = name, a = a, b = b, polls = polls or 0, gives = gives}
+end
+
+--- What each program does with some arguments, worked out by hand.
+export const CASES: {
+    Case
+} = {
+    case("text", 4, 7, -3),
+    case("text", -3, 0, nil),
+    case("repeated", 3, 5, 7),
+    case("repeated", 0, 0, 0),
+    case("repeated", 1, 9, 0),
+    case("packs", 0, 5, 44002),
+    case("packs", 1, 5, 43000),
+    case("packs", 2, 1 << 60, 42002),
+    case("packs", 4, 5, 40000),
+    case("wide", -9007199254740993, 9007199254740995, 18014398509481988),
+    case("wide", math.mininteger, 3, math.mininteger + 3),
+    case("operators", 3, 2, 60),
+    case("operators", -5, 1, -69),
+    case("operators", 5, -4, 31),
+    case("sum", 9007199254740993, 2, 9007199254740995),
+    case("sum", math.maxinteger, 1, nil),
+    case("fails", 6, 6, 6),
+    case("fails", 6, 7, nil),
+    case("caught", 6, 6, 6),
+    case("caught", 6, 7, 3),
+    case("closure", 10, -20, -6),
+    case("dynamic", 10, -20, -6),
+    case("dynamic", 1 << 62, 1, (1 << 62) + 5),
+    case("mistaken", 1, 2, nil),
+    case("uncallable", 1, 2, nil),
+    case("turns", 3, 5, 15),
+    case("turns", 3, 5, 15, 2),
+    case("waits", 3, 5, 36),
+    case("waits", 3, 5, 36, 1),
+    case("waits", 3, 5, 36, 4),
+    case("method", -7, 2, 51)
+}
+
+--- Those that only native code runs, as the interpreter has no coroutines of the
+--- library.
+export const NATIVE_CASES: {
+    Case
+} = {
+    case("generator", 3, -5, 60040),
+    case("generator", 0, 1, 10),
+    case("abandoned", 7, 0, 14),
+    case("closed", 3, 1, 610),
+    case("task", 5, 40, 3100045),
+    case("nested", 5, 40, 3100045),
+    case("services", -7, 12, -388),
+    case("services", 8, -3, 397),
+    case("methodical", 5, 10, 8015),
+    case("methodical", 1, 3, 8003),
+    case("inserted", 0, 0, 606),
+    case("inserted", 4, 0, 1422),
+    case("replaced", 3, 5, 100),
+    case("moved", 0, 0, 404),
+    case("copied", 0, 0, 604),
+    case("matched", 3, 0, 105)
+}

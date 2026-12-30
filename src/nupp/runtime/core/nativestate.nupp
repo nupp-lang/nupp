@@ -1,0 +1,149 @@
+--[[
+What the runtime keeps for native code (nupp.core.lowering.own.typed) beside its claims:
+the type numbers of the objects it makes itself, the frames of a call that waits, and the
+errors that had nowhere to go.
+
+It also says where in a context native code leaves the values of a call after the first,
+and finds the constants of its unit.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const claims = require("nupp.runtime.vm.claims")
+const nativeclaims = require("nupp.runtime.core.claims")
+const context = require("nupp.runtime.core.context")
+const guestscope = require("nupp.runtime.core.guestscope")
+
+const WORD: uint64 = 8ULL
+
+-- These follow the runtime's own part of a context, `context.SIZE` bytes. Each is
+-- written as one number, which is all the runtime's C can take.
+
+--- Where in a context the address of the unit's constants is.
+export const CONSTANTS: int64 = 136
+
+--- Where in a context a call leaves its values, with room for 64 words.
+export const RESULTS: int64 = 144
+
+--- Where in a context the status of a function the runtime entered by its address is,
+--- as the runtime's own code takes only one word from a call.
+export const STATUS: int64 = 656
+
+--- The bytes of the context of native code.
+export const CONTEXT_BYTES: int64 = 664
+
+--- What a function gives in place of an error where it can suspend: that it did, or
+--- that it cleaned up after its task was dropped.
+export const SUSPENDED: uint64 = 1ULL
+
+export const DROPPED: uint64 = 2ULL
+
+--- Why a call is saved: the coroutine gives values to who resumed it, or the task goes
+--- back to its scheduler.
+export const YIELDED: uint64 = 1ULL
+
+export const PARKED: uint64 = 2ULL
+
+export struct State
+    --- The type numbers of an error and of a pack.
+    errors: uint64
+
+    packs: uint64
+
+    --- The frames of the call that is being saved, the innermost first, or 0.
+    first: uint64
+
+    last: uint64
+
+    --- What the frames wait for: a value the task is to give out, or a handle.
+    waiting: uint64
+
+    --- Why they wait: `YIELDED` or `PARKED`, or 0 for what only the host can end.
+    reason: uint64
+
+    --- Whether the result of a call of the library is where a call leaves it already.
+    settled: uint64
+
+    --- The errors nothing could raise, the first as a chain of what was added to it.
+    lost: uint64
+
+    --- The lines of the source, or 0: their count and then for each the address of its
+    --- file's name, how many bytes that has, and its number.
+    sources: uint64
+end
+
+--- What there is for the context `ctx`.
+export function of(ctx: voidptr): State*
+    return @unsafe native.pointer(
+        native.load64(
+            native.loadPointer(ctx, context.SERVICE_SCOPE),
+            native.fieldOffset<guestscope.Services>("natives")
+        )
+    ) as State*
+end
+
+--- The status of the function the runtime entered last.
+export function statusOf(ctx: voidptr): uint64
+    return native.load64(ctx, STATUS)
+end
+
+export function setStatus(ctx: voidptr, status: uint64): nil
+    native.store64(ctx, STATUS, status)
+end
+
+--- Readies the context for native code whose errors and packs have the type numbers
+--- `errors` and `packs`, after nupp.runtime.core.objects is started.
+export function start(ctx: voidptr, errors: uint64, packs: uint64): nil
+    @unsafe do
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local a = native.pointer(
+            native.load64(services, native.fieldOffset<guestscope.Services>("arena"))
+        ) as arena.Arena*
+        local bytes: uint64 = native.sizeOf<State>()
+        local room = arena.alloc(a, bytes, WORD)
+        if room == nil then
+            error("native code: no room for its state")
+        end
+        local base = native.address(room)
+        local at: uint64 = 0ULL
+        while at < bytes do
+            native.store64(native.pointer(base + at), 0, 0ULL)
+            at = at + WORD
+        end
+        local s = native.pointer(base) as State*
+        s.errors = errors
+        s.packs = packs
+        native.store64(services, native.fieldOffset<guestscope.Services>("natives"), base)
+    end
+end
+
+--- Says where the lines of the source are that the program's operations are from, for
+--- the messages of its errors. They are constants, as `State.sources` has them, with
+--- files named as `nupp.core.ir.unit.shown` does.
+export function locate(ctx: voidptr, sources: uint64): nil
+    @unsafe of(ctx).sources = sources
+end
+
+--- Gives the caller a claim on `value`, which a function of the runtime that knows
+--- nothing of claims just answered. What it made anew gets its first.
+export function taken(ctx: voidptr, value: uint64): uint64
+    if value & values.TAG_MASK == values.TAG_OBJ then
+        @unsafe do
+            local o = native.pointer(value & values.PAYLOAD) as heap.Header*
+            if o.epoch as uint64 == 0ULL then
+                claims.begin(o)
+            else
+                nativeclaims.claimAny(ctx, value)
+            end
+        end
+    end
+
+    return value
+end
+
+--- Where result `index` of a call is, from 0.
+export function resultAt(index: uint64): int64
+    return RESULTS + native.index(index * WORD)
+end

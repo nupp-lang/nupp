@@ -50,6 +50,7 @@ local variablerows = require("nupp.compiler.vm.variablerows")
 const {type Module} = require("nupp.compiler.pe.coreform")
 local metatable = require("nupp.internal.metatable")
 local INITIALIZER: integer = require("nupp.compiler.pe.coreform").INITIALIZER
+local ANNOTATIONS: {[string]: boolean} = require("nupp.compiler.pe.coreform").ANNOTATIONS
 
 -- How a statement list stopped early in a loop run at evaluation time.
 const BREAK = 1
@@ -69,10 +70,6 @@ local BITWISE: {[string]: string} = {["&"] = "IAnd", ["|"] = "IOr", ["~"] = "IXo
 -- Division of two `uint64` words, which is unsigned.
 local UNSIGNED_DIVISION: {[string]: string} = {["//"] = "NativeUDiv", ["%"] = "NativeURem"}
 local COMPARISON: {[string]: boolean} = {["=="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true}
-
--- The fields of a core node that are not its construct: the checker's
--- annotations and source node, which hold cycles.
-const ANNOTATIONS: {[string]: boolean} = {type = true, effects = true, definition = true, signature = true, node = true}
 
 local function K(v: any): any
     return {known = true, value = v}
@@ -3586,6 +3583,29 @@ local function carried(ev: any, values: {integer}): {integer}
     return out
 end
 
+-- Names the variables `controls` that hold what loop statement `s` keeps for itself, by
+-- the first name it declares, for the debug rows.
+local function nameControls(ev: any, s: any, controls: {integer}): nil
+    if ev.noted == nil then
+        return
+    end
+    local place = debugsource.extent(s.node)
+    local first = s.names[1] ~= nil and ev.m.vars[s.names[1]].name or "_"
+    for index, n in ipairs(controls) do
+        ev.noted.variables[
+            n
+        ] = {
+            name = ("(for %s %d)"):format(first, index),
+            type = "any",
+            kind = "control",
+            line = place.from.line,
+            from = place.from,
+            till = place.till,
+            cell = false
+        }
+    end
+end
+
 local function readAll(ev: any, vars: {integer}): {integer}
     local out: {integer} = {}
     for i, n in ipairs(vars) do
@@ -3648,6 +3668,7 @@ local function countedLoop(ev: any, s: any, plan: any, bind: any): nil
     local b = ev.b
     local stat = s.node
     local controls = carried(ev, plan.values)
+    nameControls(ev, s, controls)
     local guard, skip = plan.first(ev.ctx, stat, readAll(ev, controls))
     local entered = builder.select(b, guard)
     builder.arm(b, entered, skip and 2 or 1)
@@ -3671,6 +3692,7 @@ local function iteratedLoop(ev: any, s: any, plan: any): nil
     local b = ev.b
     local stat = s.node
     local controls = carried(ev, plan.values)
+    nameControls(ev, s, controls)
     local lp = builder.loop(b, plannedWrites(ev, s, {controls[3]}))
     local results = plan.iterate(ev.ctx, stat, readAll(ev, controls))
     if results == nil or not builder.reachable(b) then
