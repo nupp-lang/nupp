@@ -50,15 +50,11 @@ export function program(m: modules.Module, host: {[string]: tasks.HostFunction})
         methods[method.type] = members
     end
 
-    -- A dynamic one starts as nil and a boolean as false. Any other has nothing until it
-    -- is set.
+    -- A dynamic one starts as nil, and any other has nothing until it is set.
     local variables: {[integer]: any} = {}
     for field = 1, modules.count(m, layout.VARIABLES) do
-        local kind = m.types.rows[modules.variable(m, field)].kind
-        if kind == "any" then
+        if m.types.rows[modules.variable(m, field)].kind == "any" then
             variables[field] = objects.NIL
-        elseif kind == "bool" then
-            variables[field] = false
         end
     end
 

@@ -127,7 +127,7 @@ local function compiled(name: any): any
     local graphs: any = loader("nupp.core.guestbuild").graphs(name)
     local program: any = loader("nupp.compiler.ir.program").of(graphs)
     local unit: any = program.unit
-    loader("nupp.core.lowering.own.typed.required").add(unit, program.modules)
+    loader("nupp.core.lowering.own.typed.requires").add(unit, program.modules)
     loader("nupp.core.lowering.own.typed.adapters").add(unit)
     local bytes: any = seal.seal(unit)
     local keep: any = os.getenv("NUPP_NATIVE_KEEP")
