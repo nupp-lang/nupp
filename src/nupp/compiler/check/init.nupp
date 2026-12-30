@@ -4005,7 +4005,9 @@ export function check(
             end
             if S.kind(view, node) == "call" then
                 local callee = S.field(view, node, "obj")
-                local exact = callee
+                -- A constructor call names the record, whose export isn't what runs.
+                local exact = node.exactConstructor
+                    or callee
                     and (
                         callee.exactCallExport
                         or S.kind(view, callee) == "name"
@@ -4013,7 +4015,6 @@ export function check(
                         and S.field(view, callee, "token").definition
                         and S.field(view, callee, "token").definition.exactCallExport
                     )
-                    or node.exactConstructor
                 if exact and c.env and c.env.resolveCallableFact then
                     node.importedEffects = c.env.resolveCallableFact(
                         c.env,
