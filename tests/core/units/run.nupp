@@ -1590,6 +1590,59 @@ UNITS[#UNITS + 1] = {
     end
 }
 
+-- The library's functions that change tables, on a heap that counts claims.
+UNITS[#UNITS + 1] = {
+    name = "tablecounts",
+    modules = {
+        "tablecounts",
+        "unitentry",
+        "nupp.runtime.vm.claims",
+        "nupp.runtime.vm.collector",
+        "nupp.runtime.core.claims",
+        "nupp.runtime.core.coretables",
+        "nupp.runtime.core.corestrings",
+        "nupp.runtime.core.objects",
+        "nupp.runtime.core.tableclaims"
+    },
+    paths = {
+        ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
+        ["nupp.runtime.vm.collector"] = ROOT .. "/src/nupp/runtime/vm/collector.nupp",
+        ["nupp.runtime.core.claims"] = ROOT .. "/src/nupp/runtime/core/claims.nupp",
+        ["nupp.runtime.core.coretables"] = ROOT .. "/src/nupp/runtime/core/coretables.nupp",
+        ["nupp.runtime.core.corestrings"] = ROOT .. "/src/nupp/runtime/core/corestrings.nupp",
+        ["nupp.runtime.core.objects"] = ROOT .. "/src/nupp/runtime/core/objects.nupp",
+        ["nupp.runtime.core.tableclaims"] = ROOT .. "/src/nupp/runtime/core/tableclaims.nupp"
+    },
+    entries = {
+        {"tablecounts", "changed", 1},
+        {"tablecounts", "sorting", 1},
+        {"tablecounts", "weakly", 3},
+        {"tablecounts", "widened", 2},
+        {"tablecounts", "nested", 0},
+        {"tablecounts", "boxes", 0}
+    },
+    cases = function(): ...any
+        local cases: any = {{"nested", {}, 0}, {"boxes", {}, 0}}
+        for _, steps in ipairs({1, 40, 400, 6000}) do
+            cases[#cases + 1] = {"changed", {steps}, 0}
+        end
+        for _, count in ipairs({1, 2, 40, 1000}) do
+            cases[#cases + 1] = {"sorting", {count}, 0}
+        end
+        for mode = 1, 3 do
+            for _, count in ipairs({1, 2, 40}) do
+                cases[#cases + 1] = {"weakly", {count, mode, 0}, 0}
+                cases[#cases + 1] = {"weakly", {count, mode, 1}, 0}
+            end
+            for at = 1, 5 do
+                cases[#cases + 1] = {"widened", {mode, at}, 0}
+            end
+        end
+
+        return cases
+    end
+}
+
 -- Weak tables and finalizers (gcweak, gcfinal): ephemeron chains,
 -- resurrection in full and minor collections, a carded table taking a weak
 -- mode, a frozen weak table, and storage views as weak values.
