@@ -35,7 +35,7 @@ export const WEAKEN = "nupp.runtime.core.claims.weaken"
 --- program, so a ring of claims through it is no leak.
 export const LAST = "nupp.runtime.core.claims.last"
 
-export const LAST_ANY = "nupp.runtime.core.claims.lastAny"
+const LAST_ANY = "nupp.runtime.core.claims.lastAny"
 
 --- Ends the claims on `SEVERAL` dynamic values, in their order.
 const RELEASE_SEVERAL = "nupp.runtime.core.nativecleanup.release"
