@@ -33,9 +33,9 @@ local function wordAt(address: uint64, index: uint64): uint64
     return native.load64(native.pointer(address + index * WORD_BYTES), 0)
 end
 
--- Readies the heap and the constants of the program that `description` tells of. All
-
+--- Readies the heap and the constants of the program that `description` tells of. All
 --- it makes stays until the program ends.
+--- @raises string where there is no memory for them
 local function start(ctx: voidptr, description: uint64): nil
     objects.start(ctx, wordAt(description, 0ULL))
     nativestate.start(ctx, wordAt(description, 2ULL), wordAt(description, 3ULL))

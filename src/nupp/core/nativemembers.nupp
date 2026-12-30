@@ -4,7 +4,7 @@ the constant data nupp.runtime.core.members reads.
 ]]
 
 const members = require("nupp.runtime.core.members")
-const runtime = require("nupp.runtime.core.dynamic")
+const codes = require("nupp.runtime.core.nativecodes")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
 const {type Holding} = require("nupp.core.ir.graph")
 const {type Types} = require("nupp.core.lowering.own.typed.shapes")
@@ -30,9 +30,7 @@ const NUMBERS: {
 }
 
 -- The objects no layout stands for, and what the runtime tells each by.
-const BUILTINS: {
-    [string]: uint64
-} = {string = runtime.STRING, ["function"] = runtime.FUNCTION, ["table"] = runtime.TABLE}
+const BUILTINS: {[string]: uint64} = {string = codes.STRING, ["function"] = codes.FUNCTION, ["table"] = codes.TABLE}
 
 -- The kinds of objects that a layout stands for.
 const LAID_OUT: {[string]: boolean} = {record = true, list = true, cell = true, pack = true, error = true}
