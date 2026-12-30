@@ -1,0 +1,134 @@
+--[[
+Writes graphs of the typed IR (nupp.core.ir.graph) as a module, through nupp.core.ir.emit.
+It is for what passes change and for tests: what makes a function once emits it. A value is
+renumbered in the order that values are defined, so equal units give equal bytes.
+]]
+local emits = require("nupp.core.ir.emit")
+local graphs = require("nupp.core.ir.graph")
+local operations = require("nupp.core.ir.operations")
+local records = require("nupp.core.ir.records")
+local units = require("nupp.core.ir.unit")
+
+-- The new number of each value of `g`, from 1.
+local function numbered(g: graphs.Graph): {[integer]: integer}
+    local ids: {[integer]: integer}, count: integer = {}, 0
+
+    local function define(start: integer, total: integer): nil
+        for index = start, start + total - 1 do
+            local value = g.defined[index]
+            if ids[value] ~= nil then
+                error(("typed IR module: %s defines value %d twice"):format(g.name, value), 0)
+            end
+            count += 1
+            ids[value] = count
+        end
+    end
+
+    for block = 1, #g.firsts do
+        define(g.parameterStarts[block], g.parameterCounts[block])
+        for at = g.firsts[block], g.firsts[block] + g.counts[block] - 1 do
+            define(g.resultStarts[at], g.resultCounts[at])
+        end
+    end
+
+    return ids
+end
+
+-- Emits `g` as the next function of `e`.
+local function function_(e: emits.Emitter, g: graphs.Graph): nil
+    local ids = numbered(g)
+    local b = emits.begin(e, g.name, g.signature)
+
+    -- The values of a run as they are to be defined.
+    local function defined(start: integer, count: integer): {graphs.Defined}
+        local out: {graphs.Defined} = {}
+        for index = start, start + count - 1 do
+            local old = g.defined[index]
+            local origin: integer = g.origins[old]
+            if origin > 0 then
+                if ids[origin] == nil then
+                    error(("typed IR module: %s has a borrow of a value nothing defines"):format(g.name), 0)
+                end
+                origin = ids[origin] as integer
+            end
+            out[
+                #out + 1
+            ] = {
+                type = g.types[old],
+                mode = g.modes[old],
+                origin = origin,
+                loaned = g.loaned[old] == true,
+                filled = g.filled[old]
+            }
+        end
+
+        return out
+    end
+
+    local function read(start: integer, count: integer): {integer}
+        local out: {integer} = {}
+        for index = start, start + count - 1 do
+            local id = ids[g.operands[index]]
+            if id == nil then
+                error(("typed IR module: %s reads a value nothing defines"):format(g.name), 0)
+            end
+            out[#out + 1] = id as integer
+        end
+
+        return out
+    end
+
+    for block = 1, #g.firsts do
+        emits.blockOfAll(b, defined(g.parameterStarts[block], g.parameterCounts[block]))
+        for at = g.firsts[block], g.firsts[block] + g.counts[block] - 1 do
+            local edges: {graphs.Edge} = {}
+            for edge = g.edgeStarts[at], g.edgeStarts[at] + g.edgeCounts[at] - 1 do
+                edges[#edges + 1] = {to = g.targets[edge], passes = read(g.passedStarts[edge], g.passedCounts[edge])}
+            end
+            emits.emit(
+                b,
+                operations.OPERATIONS[g.kinds[at]].name,
+                g.arguments[at],
+                read(g.operandStarts[at], g.operandCounts[at]),
+                defined(g.resultStarts[at], g.resultCounts[at]),
+                g.immediates[at],
+                edges,
+                g.positions[at]
+            )
+        end
+    end
+    emits.finish(b)
+end
+
+local function write(unit: units.Unit, shape: records.Layout, placed: boolean, revised: boolean): string
+    local e = emits.withShape(unit.types, shape, revised)
+    -- The variables' types come first, so a module can be given types in an order.
+    for _, variable in ipairs(unit.variables) do
+        emits.typeOf(e, variable)
+    end
+    for _, g in ipairs(unit.functions) do
+        function_(e, g)
+    end
+
+    return emits.module(e, unit, placed)
+end
+
+--- The bytes of `unit`.
+--- @raises string when it names a value or a constant that can't be written
+export function seal(unit: units.Unit): string
+    return write(unit, records.CURRENT, true, true)
+end
+
+--- The bytes of `unit` with the records of `shape`, for the benchmark of layouts.
+export function sealAs(unit: units.Unit, shape: records.Layout): string
+    return write(unit, shape, true, true)
+end
+
+--- The bytes of `g` alone, whose types are `types`: what the verifier reads of a
+--- function that was just made.
+export function graph(g: graphs.Graph, types: graphs.Types): string
+    local alone = units.new("")
+    alone.types, alone.functions = types, {g}
+
+    return write(alone, records.CURRENT, true, false)
+end

@@ -71,14 +71,19 @@ export record Object
 
     ended: boolean
 
+    --- Whether every field has its first value.
+    whole: boolean
+
     --- What frees it instead of its last claim.
     region: Object?
 
     --- A region's objects, in the order they were made.
     members: {Object}
 
-    --- A closure's function.
+    --- A closure's function, and the types of its captures.
     code: string
+
+    types: {integer}
 
     --- A Lua table's entries.
     entries: Entries?
@@ -115,6 +120,12 @@ end
 export record Place
     fields: {[integer]: any}
     key: integer
+
+    --- The object it is in, or nil in a struct that none holds, and the fields and
+    --- elements that lead to it from there. A cell's one place is 0.
+    owner: Object?
+
+    steps: {integer}
 end
 
 --- What a weak slot holds.
@@ -155,20 +166,28 @@ export function refuse(what: string): never
     error("typed IR: " .. what, 0)
 end
 
---- An object with no value in it and one claim, or `region`'s.
-export function make(heap: Heap, shape: Shape, region: Object?): Object
-    local object = Object(
+--- An object with no value in it that nothing claims, and that no heap has yet.
+export function shell(shape: Shape): Object
+    return Object(
         shape = shape,
         fields = {},
         count = 0,
-        claims = 1,
+        claims = 0,
         dropped = false,
         ended = false,
-        region = region,
+        whole = false,
+        region = nil,
         members = {},
         code = "",
+        types = {},
         entries = nil
     )
+end
+
+--- An object with no value in it and one claim, or `region`'s.
+export function make(heap: Heap, shape: Shape, region: Object?): Object
+    local object = shell(shape)
+    object.claims, object.region = 1, region
     heap.live += 1
     if region ~= nil then
         region.members[#region.members + 1] = object
@@ -309,22 +328,29 @@ end
 --- the error of an index that is outside.
 export function locate(base: any, path: {integer}, indexes: {integer}): (Place?, string?)
     local fields: {[integer]: any}, key: integer = {}, 0
+    local owner: Object?, steps: {integer} = nil, {}
+    -- Whether `fields` and `key` are a place already.
+    local placed = true
     if base is Place then
-        fields, key = base.fields, base.key
+        fields, key, owner = base.fields, base.key, base.owner
+        for index, step in ipairs(base.steps) do
+            steps[index] = step
+        end
+    elseif base is Object and base.shape.kind == "cell" then
+        fields, owner, steps[1] = inside(base), base, 0
     else
-        fields = inside(base)
-        -- A cell has one place.
-        if #path == 0 then
-            return Place(fields = fields, key = key), nil
+        placed = false
+        if base is Object then
+            owner = base
         end
     end
     local taken: integer = 0
-    for at, step in ipairs(path) do
+    for _, step in ipairs(path) do
         local held: any = base
-        if at > 1 or base is Place then
+        if placed then
             held = fields[key]
         end
-        fields = inside(held)
+        fields, placed = inside(held), true
         key = step
         if step == graphs.AT then
             taken += 1
@@ -333,9 +359,13 @@ export function locate(base: any, path: {integer}, indexes: {integer}): (Place?,
                 return nil, errors.OUT_OF_BOUNDS
             end
         end
+        steps[#steps + 1] = key
+    end
+    if not placed then
+        refuse("a place that no path leads to")
     end
 
-    return Place(fields = fields, key = key), nil
+    return Place(fields = fields, key = key, owner = owner, steps = steps), nil
 end
 
 --- What `place` holds.

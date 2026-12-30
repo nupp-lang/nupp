@@ -12,7 +12,6 @@ const points = require("nupp.core.ir.points")
 const state = require("nupp.core.lowering.own.typed.state")
 const machine = require("nupp.compiler.backend.ir")
 const oracle = require("nupp.compiler.backend.oracle")
-const verifier = require("nupp.core.ir.verify")
 const {type Defined, type Edge, type Graph, type Immediates, type Signature} = require("nupp.core.ir.graph")
 const {
     CONTEXT,
@@ -25,6 +24,7 @@ const {
     number,
     own,
     plain,
+    read,
     reason,
     run,
     signature,
@@ -742,9 +742,9 @@ local function program(k: Kinds, graphs: {Graph}, form: integer): Program
         reading = {first = 0, status = 0}
     }
     for id, g in ipairs(graphs) do
-        verifier.verify(g, k.all)
-        p.normal[id] = lowering.lower(g, k.all, LAYOUT, id)
-        p.resumed[id] = lowering.resume(g, k.all, LAYOUT, id) as machine.Function
+        local v = read(k, g)
+        p.normal[id] = lowering.lower(v, LAYOUT, id)
+        p.resumed[id] = lowering.resume(v, LAYOUT, id) as machine.Function
         if form > 0 then
             local target = backends.backends[form].allocate.target({})
             for _, f in ipairs({p.normal[id], p.resumed[id]}) do
@@ -811,7 +811,7 @@ function M.aFunctionGoesOnWhereItStopped(): nil
         test.eq(p.dropped[3], 5)
         test.eq(#p.dropped, 3)
     end
-    local found = points.of(graphs[1])
+    local found = points.of(read(k, graphs[1]))
     test.eq(#found, 1)
     test.eq(found[1].number, 4)
     test.eq(#found[1].saved, 3)
@@ -824,8 +824,8 @@ function M.aSuspensionPointCostsNothing(): nil
 
     local function often(suspends: boolean): string
         local g = reader(k, suspends)
-        verifier.verify(g, k.all)
-        local f = lowering.lower(g, k.all, LAYOUT, 1)
+        local v = read(k, g)
+        local f = lowering.lower(v, LAYOUT, 1)
         local lines: {string} = {}
         for block = 1, #f.blockStart do
             if not (f.cold as {[integer]: boolean})[block] then
@@ -857,8 +857,8 @@ function M.whatHasNoFormIsNamed(): nil
     local _, both = graph.emit(g, "vector.splat", vector, {p[1]}, {plain(vector)})
     local _, sum = graph.emit(g, "vector.reduce.add", vector, {both[1]}, {plain(number(k, "f64"))})
     graph.emit(g, "return", 0, {sum[1]}, {})
-    verifier.verify(g, k.all)
-    local ok, problem = pcall(lowering.lower, g, k.all, LAYOUT, 1)
+    local v = read(k, g)
+    local ok, problem = pcall(lowering.lower, v, LAYOUT, 1)
     test.eq(ok, false)
     test.eq(problem, "typed IR: no machine form of vector.splat yet")
 end
