@@ -65,6 +65,8 @@ export function new(rootDir: string, opts: table?): Inc
     local functionInspection = opts.functionInspection == true
     local q = query.new()
     local letting = letsGo and lettinggo.new(q) or nil
+    -- The files whose text comes from an open document.
+    local openPaths: {[string]: boolean} = {}
     local activeModules = {}
     -- The innermost running module check; each links to the check that reached it.
     local innermostCheck: any = nil
@@ -193,7 +195,6 @@ export function new(rootDir: string, opts: table?): Inc
     end
 
     local diskPaths: {[string]: boolean} = {}
-    local openPaths: {[string]: boolean} = {}
     for _, path in ipairs(envMod.listProjectFiles(env)) do
         diskPaths[path] = true
     end
@@ -289,7 +290,11 @@ export function new(rootDir: string, opts: table?): Inc
                 parsed = parser.parse(self:get("fileText", path), path)
             end
             local header = envMod.projectHeader(env, path, parsed)
-            headerStore.put(key, header)
+            -- An open document has a new text for each edit, and the store keeps what
+            -- it is given. The file's own is put once the document closes.
+            if not (letting and openPaths[path]) then
+                headerStore.put(key, header)
+            end
 
             return header
         end,

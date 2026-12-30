@@ -8,7 +8,13 @@ const M = {}
 
 -- A session as the language server opens one, and what it does with a message.
 local function session(files: {[string]: string}): any
-    local inc = incremental.new(ROOT, {memoryOnly = true, config = {include = {"src"}}, cache = false, letsGo = true})
+    local inc = incremental.new(ROOT, {
+        memoryOnly = true,
+        config = {include = {"src"}},
+        cache = false,
+        letsGo = true,
+        functionInspection = true
+    })
     local s: any = {inc = inc}
 
     function s.path(name: string): string
@@ -153,37 +159,55 @@ export function read(it: First): integer
 end
 ]]
 
--- Edits `first` 300 times. What is kept after the last is what was kept after ten.
+-- What an edit may add to memory: answers about pairs of types, all dropped once
+-- enough of the types are gone. The header of one text of `first` takes twice this.
+const KIB_AN_EDIT: number = 2
+
+local function memory(): number
+    collectgarbage("collect")
+    collectgarbage("collect")
+
+    return collectgarbage("count") as number
+end
+
+-- Edits `first` 300 times. What is kept after the last is what was kept after the 48th,
+-- whose text differs in one function's name.
 local function staysFlat(files: {[string]: string}, open: {string}): nil
     local s = session(files)
-    for _, name in ipairs(open) do
-        s.check(name)
-    end
     local early: {[string]: integer} = {}
     local types: integer = 0
-    local claims: integer = 0
+    local standing: integer = 0
+    local used: number = 0
     for edit = 1, 300 do
+        s.edit("first", first(edit))
+        for _, name in ipairs(open) do
+            s.check(name)
+        end
+        if edit == 48 then
+            early, types, standing = entries(s.inc.q), revisions.counts() as integer, s.inc.q.claims.standing
+            used = memory()
+        end
+    end
+    assert(goneIn(s.inc.q.memo) == nil, "a type that went is left at " .. tostring(goneIn(s.inc.q.memo)))
+    for name, count in pairs(entries(s.inc.q)) do
+        testAssert.eq(count, early[name] or 0, name .. " entries after 300 edits")
+    end
+    testAssert.eq(revisions.counts() as integer, types, "types after 300 edits")
+    testAssert.eq(s.inc.q.claims.standing, standing, "claims after 300 edits")
+    local more = (memory() - used) / (300 - 48)
+    assert(more < KIB_AN_EDIT, ("each edit leaves %.2f KiB"):format(more))
+    s.inc.close()
+
+    -- And every answer is the one a session that starts with the same text gives. Such
+    -- a session makes types of the process's own, so none runs while they are counted.
+    s = session(files)
+    for edit = 1, 60 do
         local text = first(edit)
         s.edit("first", text)
         for _, name in ipairs(open) do
             s.check(name)
         end
-        -- The same remainders, so the same text but for one function's name.
-        if edit == 27 or edit == 300 then
-            assert(goneIn(s.inc.q.memo) == nil, "edit " .. edit .. " left " .. tostring(goneIn(s.inc.q.memo)))
-            local now = entries(s.inc.q)
-            local held = revisions.counts() as integer
-            if edit == 27 then
-                early, types, claims = now, held, s.inc.q.claims.standing
-            else
-                for name, count in pairs(now) do
-                    testAssert.eq(count, early[name] or 0, name .. " entries after 300 edits")
-                end
-                testAssert.eq(held, types, "types after 300 edits")
-                testAssert.eq(s.inc.q.claims.standing, claims, "claims after 300 edits")
-            end
-        end
-        if edit % 50 == 0 or edit == 1 then
+        if edit % 12 == 0 or edit == 1 then
             files.first = text
             local fresh = session(files)
             for _, name in ipairs(open) do
@@ -192,6 +216,7 @@ local function staysFlat(files: {[string]: string}, open: {string}): nil
             fresh.inc.close()
         end
     end
+    s.inc.close()
 end
 
 function M.editsOfOneFileStayFlat(): nil
