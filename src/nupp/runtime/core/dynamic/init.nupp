@@ -1,0 +1,137 @@
+--[[
+Dynamic values of native code (nupp.core.lowering.own.typed.dynamic): the numbers that
+don't fit in a word, and what kind of thing an object is.
+
+An integer of 64 bits is one of Lua's here, as it is in the rest of the runtime, so a u64
+that was made dynamic is an i64 with the same bits. A number of fewer bits keeps its type
+in the word. The library and the operators know nothing of that and take what `plain`
+makes of it.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const wide = require("nupp.runtime.core.coreintegers")
+const strings = require("nupp.runtime.core.corestrings")
+const guestmeta = require("nupp.runtime.core.guestmeta")
+const guestscope = require("nupp.runtime.core.guestscope")
+const nativeclaims = require("nupp.runtime.core.claims")
+const codes = require("nupp.runtime.core.nativecodes")
+const nativestate = require("nupp.runtime.core.nativestate")
+
+-- A number of 32 bits or fewer: this tag, then which type, and then its bits.
+const SMALL_TAG: uint64 = 0x7ffeULL
+const TAG_SHIFT: uint64 = 48ULL
+const TYPE_SHIFT: uint64 = 32ULL
+const TYPE_MASK: uint64 = 0xffffULL
+const LOW: uint64 = 0xffffffffULL
+const I8: uint64 = 1ULL
+const I16: uint64 = 3ULL
+const I32: uint64 = 5ULL
+const F32: uint64 = 7ULL
+
+-- `bits` with the sign at `sign` in every bit above it.
+local function extended(bits: uint64, sign: uint64): uint64
+    return (bits ~ sign) - sign
+end
+
+-- The bits of the f64 that has the value of the f32 with the bits `bits`.
+local function widened(bits: uint64): uint64
+    local sign = bits >> 31ULL << 63ULL
+    local power = bits >> 23ULL & 0xffULL
+    local rest = bits & 0x7fffffULL
+    if power == 0xffULL then
+        if rest ~= 0ULL then
+            return values.QNAN
+        end
+
+        return sign | 0x7ff0000000000000ULL
+    elseif power == 0ULL then
+        if rest == 0ULL then
+            return sign
+        end
+        -- One without a leading 1 has it as an f64, whose power is lower for that.
+        power = 1ULL
+        while rest & 0x800000ULL == 0ULL do
+            rest = rest << 1ULL
+            power = power - 1ULL
+        end
+        rest = rest & 0x7fffffULL
+    end
+
+    return sign | (power + 896ULL) << 52ULL | rest << 29ULL
+end
+
+--- `value` as the rest of the runtime has it, where a number is an i64 or an f64.
+export function plain(value: uint64): uint64
+    if value >> TAG_SHIFT ~= SMALL_TAG then
+        return value
+    end
+    local kind = value >> TYPE_SHIFT & TYPE_MASK
+    local bits = value & LOW
+    if kind == F32 then
+        return widened(bits)
+    elseif kind == I8 then
+        bits = extended(bits & 0xffULL, 0x80ULL)
+    elseif kind == I16 then
+        bits = extended(bits & 0xffffULL, 0x8000ULL)
+    elseif kind == I32 then
+        bits = extended(bits, 0x80000000ULL)
+    end
+
+    return values.TAG_INTEGER | (bits & values.PAYLOAD)
+end
+
+--- The dynamic value of the integer `bits`, with a claim.
+export function box(ctx: voidptr, bits: uint64, _: uint64): uint64
+    return nativestate.taken(ctx, guestscope.integer(ctx, bits))
+end
+
+--- The integer `value` is.
+export function peek(_: voidptr, value: uint64): uint64
+    return wide.bitsOf(value)
+end
+
+--- The same, which ends the claim on `value`.
+export function unbox(ctx: voidptr, value: uint64): uint64
+    local bits = wide.bitsOf(value)
+    nativeclaims.releaseAny(ctx, value)
+
+    return bits
+end
+
+--- Whether `value` is a function.
+export function callable(value: uint64): boolean
+    if value & values.TAG_MASK ~= values.TAG_OBJ then
+        return false
+    end
+    @unsafe do
+        local o = native.pointer(value & values.PAYLOAD) as heap.Header*
+
+        return o.kind as uint64 == heap.KIND_NATIVE and o.auxLen == heap.FUNCTION_MARK
+    end
+end
+
+local function holds(value: uint64, wanted: uint64): boolean
+    if wanted == codes.INTEGER then
+        return wide.isInteger(value)
+    elseif wanted == codes.STRING then
+        return strings.header(value) ~= 0ULL
+    elseif wanted == codes.FUNCTION then
+        return callable(value)
+    elseif wanted == codes.TABLE then
+        return guestmeta.tableof(value) ~= 0ULL
+    elseif value & values.TAG_MASK ~= values.TAG_OBJ then
+        return false
+    end
+    @unsafe do
+        local o = native.pointer(value & values.PAYLOAD) as heap.Header*
+
+        return o.kind as uint64 == heap.KIND_NATIVE and o.aux as uint64 == wanted and not callable(value)
+    end
+end
+
+--- 1 where `value` is what `wanted` says, and otherwise 0.
+export function is(_: voidptr, value: uint64, wanted: uint64): uint64
+    return native.asWord(holds(value, wanted))
+end

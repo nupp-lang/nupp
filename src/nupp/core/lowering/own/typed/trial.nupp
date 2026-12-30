@@ -8,12 +8,19 @@ const allocate = require("nupp.compiler.backend.allocate")
 const allocationcheck = require("nupp.compiler.backend.allocationcheck")
 const backends = require("nupp.compiler.backend.list")
 const graph = require("nupp.core.ir.graph")
+const calls = require("nupp.core.lowering.own.typed.calls")
 const lowering = require("nupp.core.lowering.own.typed")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
 const state = require("nupp.core.lowering.own.typed.state")
 const machine = require("nupp.compiler.backend.ir")
 const oracle = require("nupp.compiler.backend.oracle")
+const memories = require("nupp.core.ir.memory")
+const modules = require("nupp.core.ir.module")
+const seal = require("nupp.core.ir.seal")
+const units = require("nupp.core.ir.unit")
 const verifier = require("nupp.core.ir.verify")
+const view = require("nupp.core.ir.view")
+const writer = require("nupp.core.ir.writer")
 const {type Defined, type Graph, type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
 
 -- Refuses a run of the function `name` that gave `got` and not `wanted`.
@@ -38,8 +45,12 @@ export const constants: {string} = {}
 --- The types of what each function captures, by its name.
 export const captured: {[string]: {integer}} = {}
 
+-- The same by the numbers the types have in the module that was read last.
+const taken: {[string]: {integer}} = {}
+
 export const LAYOUT: state.Layout = {
     results = 512,
+    scope = 640 - 16,
     constants = 640 - 8,
     constantAt = function(kind: string, key: string): integer
         local name = kind .. " " .. key
@@ -55,11 +66,19 @@ export const LAYOUT: state.Layout = {
     variableAt = function(number_: integer): integer
         return (number_ - 1) * 16
     end,
+    typeAt = function(type_: integer): integer
+        return type_
+    end,
     capturesOf = function(name: string): {integer}
-        return captured[name] or {}
+        return taken[name] or {}
     end
 }
 const MEMORY = 1024
+
+-- Where the running service's scope is, among what else of a context nothing uses, and
+-- what the runtime's functions have ahead of their names.
+const SCOPE = 128
+const RUNTIME = "nupp.runtime."
 
 --- An error is a number here: what `FAILURE` was given with this added.
 export const MADE = 1 << 40
@@ -69,10 +88,16 @@ export const MOST: integer = ~LEAST
 
 export type Kinds = {
     all: Types,
-    of: {[string]: integer}
+    of: {[string]: integer},
+
+    --- The types by the numbers that the module read last has them by.
+    read: {[integer]: integer}
 }
 
 export function world(): Kinds
+    for name in pairs(captured) do
+        captured[name] = nil
+    end
     local all = graph.types()
     local of: {[string]: integer} = {}
     for _, kind in ipairs({
@@ -94,7 +119,7 @@ export function world(): Kinds
         of[kind] = graph.typeOf(all, kind)
     end
 
-    return {all = all, of = of}
+    return {all = all, of = of, read = {}}
 end
 
 --- The number of the type `kind`.
@@ -157,6 +182,7 @@ export function answer(
     types: Types
 ): Answer
     local bytes = memory.bytes
+    bytes[CONTEXT + LAYOUT.scope + 1] = SCOPE
     local given: {integer} = {CONTEXT}
     for index, value in ipairs(arguments) do
         given[index + 1] = value
@@ -169,8 +195,13 @@ export function answer(
         assert(args[1] == CONTEXT, "a call without the context")
         -- What is called by address has that as its name.
         local name = import == 0 and "at " .. address or f.importNames[import]
+        if name:sub(1, #RUNTIME) == RUNTIME then
+            assert(table.remove(args) == SCOPE, "a call of the runtime without the scope")
+        end
         if name == state.FAILURE then
             return oracle.OK, MADE + args[2], 0
+        elseif name == calls.CAUGHT then
+            return oracle.OK, args[2], 0
         end
         local callee = assert(callees[name], name)
         local first, second = callee({table.unpack(args, 2)}, memory)
@@ -208,12 +239,36 @@ export function answer(
     return {values = values, failed = nil}
 end
 
+--- `g` verified, as it is read from a module of its own. The module has every type of
+--- `k`, each by one number however many of them `g` names.
+export function read(k: Kinds, g: Graph): view.View
+    local alone = units.new("")
+    alone.types, alone.functions = k.all, {g}
+    -- What a module has variables of comes first in its types, in this order.
+    local names = writer.new(k.all)
+    for number_ = 1, #k.all.rows do
+        alone.variables[number_] = number_
+        k.read[writer.typeOf(names, number_) - 1] = number_
+    end
+    for name, types in pairs(captured) do
+        local ids: {integer} = {}
+        for index, type_ in ipairs(types) do
+            ids[index] = writer.typeOf(names, type_) - 1
+        end
+        taken[name] = ids
+    end
+    local v = view.open(modules.open(memories.ofString(seal.seal(alone)), {}), 0)
+    verifier.verify(v, verifier.Budget(left = verifier.WORK))
+
+    return v
+end
+
 --- `g` lowered and allocated, after both backends encoded it.
 export function lowered(k: Kinds, g: Graph): {machine.Function}
-    verifier.verify(g, k.all)
-    local forms: {machine.Function} = {lowering.lower(g, k.all, LAYOUT, 1)}
+    local v = read(k, g)
+    local forms: {machine.Function} = {lowering.lower(v, LAYOUT, 1)}
     for _, backend in ipairs(backends.backends) do
-        local f = lowering.lower(g, k.all, LAYOUT, 1)
+        local f = lowering.lower(v, LAYOUT, 1)
         local target = backend.allocate.target({})
         local allocation = allocate.run(f, target)
         allocationcheck.run(f, target, allocation)

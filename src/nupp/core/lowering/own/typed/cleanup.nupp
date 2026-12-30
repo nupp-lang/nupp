@@ -1,0 +1,52 @@
+--[[
+The code that the standard unwind successors of a block share. Each way out of a block ends
+the claims it still has, the last defined first (nupp.core.ir.owed), so what two ways out
+end from some claim on is often the same. Every such rest is one step here, which goes on
+to the next: a block with `n` ways out and `m` claims has about `m` steps and not `n * m`.
+
+A step is given the status the function will end with: the error, or that it was dropped.
+It ends the same claims for either, so ways out of both kinds share steps.
+]]
+
+const {type Exit} = require("nupp.core.ir.owed")
+
+--- One claim to end. `filled` has the fields of an object that is unfinished, and is
+--- nil for any other value. `next` is the step after it, or 0 where the function ends.
+export type Step = {
+    value: integer,
+    filled: {integer}?,
+    next: integer
+}
+
+--- The steps of one block so far. Each is after the one it goes on to.
+export type Plan = {
+    steps: {Step},
+
+    -- The steps by what they end and go on to.
+    known: {[string]: integer}
+}
+
+export function plan(): Plan
+    return {steps = {}, known = {}}
+end
+
+--- The step of `p` that ends what `exit` leaves, or 0 where it leaves nothing. An error
+--- of the block's own isn't among it: what goes there joins that one with the new one
+--- first.
+export function towards(p: Plan, exit: Exit): integer
+    local next: integer = 0
+    for index = #exit.claims, 1, -1 do
+        local value = exit.claims[index]
+        local filled: {integer}? = exit.filled[value]
+        local key = ("%d %s>%d"):format(value, filled ~= nil and table.concat(filled as {integer}, " ") or "-", next)
+        local step = p.known[key]
+        if step == nil then
+            p.steps[#p.steps + 1] = {value = value, filled = filled, next = next}
+            step = #p.steps
+            p.known[key] = step
+        end
+        next = step as integer
+    end
+
+    return next
+end

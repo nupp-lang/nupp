@@ -1,0 +1,713 @@
+--[[
+One function of a module (nupp.core.ir.module), read where its bytes are. The verifier, the
+interpreter and the backends use these and nothing else, whether the module was just sealed,
+is a string or is a mapped file. Every number is from 0.
+
+`open` holds the body to its digest and to the layout: each run to its table, each number to
+what it numbers. What the function means is the verifier's to say. After that an accessor
+reads one word or a few at a known place, and makes nothing.
+]]
+local graphs = require("nupp.core.ir.graph")
+local layout = require("nupp.core.ir.layout")
+local memories = require("nupp.core.ir.memory")
+local modules = require("nupp.core.ir.module")
+local operations = require("nupp.core.ir.operations")
+local records = require("nupp.core.ir.records")
+local scalars = require("nupp.core.ir.scalars")
+
+const word = memories.word
+
+export record View
+    module: modules.Module
+    memory: memories.Memory
+    shape: records.Layout
+
+    --- The function's ID, name and signature.
+    id: integer
+
+    name: string
+    signature: graphs.Signature
+
+    --- How many of each there are.
+    values: integer
+
+    blocks: integer
+    operations: integer
+    edges: integer
+
+    -- The first word of each table, and of what comes after the last one.
+    valueRows: integer
+    blockRows: integer
+    records: integer
+    column: integer
+    details: integer
+    edgeRows: integer
+    pool: integer
+    side: integer
+    last: integer
+
+    -- The immediates that `keptImmediates` made.
+    kept: {[integer]: graphs.Immediates}
+
+    -- What nupp.core.ir.owed found that operations leave.
+    exits: {[integer]: any}
+
+    -- The blocks that are reached by a drop, once `verify` has found them.
+    dropped: {[integer]: boolean}
+end
+
+--- What `originOf` answers for a value that borrows from none: what outlives every
+--- function, or a value with no origin. A parameter of the function is `OUTSIDE` less
+--- one, and so on down.
+export const OUTLIVES: integer = -1
+
+export const OUTSIDE: integer = -2
+
+--- What `targetOf` answers for an edge that is the standard unwind.
+export const UNWIND: integer = -1
+
+--- The type of `value`.
+export function typeOf(v: View, value: integer): integer
+    return word(v.memory, v.valueRows + value * layout.VALUE_WORDS)
+end
+
+--- The mode of `value`, as nupp.core.ir.graph has them.
+export function modeOf(v: View, value: integer): integer
+    return word(v.memory, v.valueRows + value * layout.VALUE_WORDS + 1) & (layout.LOANED - 1)
+end
+
+--- Whether `value` is a loan.
+export function loaned(v: View, value: integer): boolean
+    return word(v.memory, v.valueRows + value * layout.VALUE_WORDS + 1) & layout.LOANED ~= 0
+end
+
+--- What `value` borrows from: a value, `OUTLIVES`, or from `OUTSIDE` down a parameter.
+export function originOf(v: View, value: integer): integer
+    local row = v.valueRows + value * layout.VALUE_WORDS
+    local origin = word(v.memory, row + 1) & layout.ORIGIN
+    if origin == layout.ORIGIN_VALUE then
+        return word(v.memory, row + 2)
+    elseif origin == layout.ORIGIN_PARAMETER then
+        return OUTSIDE - word(v.memory, row + 2)
+    end
+
+    return OUTLIVES
+end
+
+-- The `count` words from `at`.
+local function list(v: View, at: integer, count: integer): {integer}
+    local out: {integer} = {}
+    for index = 0, count - 1 do
+        out[index + 1] = word(v.memory, at + index)
+    end
+
+    return out
+end
+
+--- The IDs of the fields the parameter `value` has, from the least, or nil for one that
+--- is finished.
+export function filledOf(v: View, value: integer): {integer}?
+    local row = v.valueRows + value * layout.VALUE_WORDS
+    if word(v.memory, row + 1) & layout.ORIGIN ~= layout.ORIGIN_FILLED then
+        return nil
+    end
+    local at = v.side + word(v.memory, row + 2)
+
+    return list(v, at + 1, word(v.memory, at))
+end
+
+--- The first parameter of `block`, and how many it has.
+export function parametersOf(v: View, block: integer): (integer, integer)
+    local row = v.blockRows + block * layout.BLOCK_WORDS
+
+    return word(v.memory, row), word(v.memory, row + 1)
+end
+
+--- The first and the last operation of `block`.
+export function operationsOf(v: View, block: integer): (integer, integer)
+    local row = v.blockRows + block * layout.BLOCK_WORDS
+    local first = word(v.memory, row + 2)
+
+    return first, first + word(v.memory, row + 3) - 1
+end
+
+--- The block operation `at` is in.
+export function blockOf(v: View, at: integer): integer
+    local low: integer, high: integer = 0, v.blocks - 1
+    while low < high do
+        local middle = (low + high + 1) // 2
+        local first = operationsOf(v, middle)
+        if first <= at then
+            low = middle
+        else
+            high = middle - 1
+        end
+    end
+
+    return low
+end
+
+local function recordOf(v: View, at: integer): integer
+    return v.records + at * v.shape.words
+end
+
+-- Word `index` of the details of operation `at`, whose flags say it is there.
+local function detail(v: View, at: integer, index: integer): integer
+    return word(v.memory, v.details + word(v.memory, v.column + at) * layout.DETAIL_WORDS + index)
+end
+
+--- The number of operation `at` in `operations.OPERATIONS`.
+export function kindOf(v: View, at: integer): integer
+    return records.kindOf(word(v.memory, recordOf(v, at)))
+end
+
+--- The type argument of operation `at`, or -1.
+export function argumentOf(v: View, at: integer): integer
+    return word(v.memory, recordOf(v, at)) & records.ARGUMENT ~= 0 and detail(v, at, 0) or -1
+end
+
+--- Where the operands of operation `at` are, for `at`, and how many it has.
+export function operandsOf(v: View, at: integer): (integer, integer)
+    return records.operands(v.memory, v.shape, recordOf(v, at), v.pool)
+end
+
+--- Operand `index` of operation `at`, which has to have it.
+export function operand(v: View, at: integer, index: integer): integer
+    local first = operandsOf(v, at)
+
+    return word(v.memory, first + index)
+end
+
+--- How many operands operation `at` has.
+export function operandCount(v: View, at: integer): integer
+    local _, count = operandsOf(v, at)
+
+    return count
+end
+
+--- The first result of operation `at`. The others follow it.
+export function resultOf(v: View, at: integer): integer
+    return word(v.memory, recordOf(v, at) + 1)
+end
+
+--- How many results operation `at` has.
+export function resultCount(v: View, at: integer): integer
+    local row = recordOf(v, at)
+    if v.shape.control then
+        return word(v.memory, row + 2)
+    end
+    local first = word(v.memory, row)
+    if first & records.RESULTS ~= 0 then
+        return detail(v, at, 4)
+    end
+
+    return records.GIVES[records.kindOf(first)]
+end
+
+--- The first edge of operation `at`, and how many it has.
+export function edgesOf(v: View, at: integer): (integer, integer)
+    if word(v.memory, recordOf(v, at)) & records.EDGES == 0 then
+        return 0, 0
+    end
+
+    return detail(v, at, 1), detail(v, at, 2)
+end
+
+--- Whether `edge` is the standard unwind (nupp.core.ir.owed), which goes to no block.
+export function unwinds(v: View, edge: integer): boolean
+    return word(v.memory, v.edgeRows + edge * layout.EDGE_WORDS + 2) == layout.UNWIND
+end
+
+--- The block `edge` goes to, or `UNWIND` for a standard unwind.
+export function targetOf(v: View, edge: integer): integer
+    return unwinds(v, edge) and UNWIND or word(v.memory, v.edgeRows + edge * layout.EDGE_WORDS)
+end
+
+--- How many values `edge` passes.
+export function passedCount(v: View, edge: integer): integer
+    return word(v.memory, v.edgeRows + edge * layout.EDGE_WORDS + 2) & (layout.UNWIND - 1)
+end
+
+--- Where the values `edge` passes are, for `valueAt`.
+export function passedFrom(v: View, edge: integer): integer
+    return v.pool + word(v.memory, v.edgeRows + edge * layout.EDGE_WORDS + 1)
+end
+
+--- The value at a place that `operandsOf` or `passedFrom` gave, or one after it.
+export function valueAt(v: View, place: integer): integer
+    return word(v.memory, place)
+end
+
+--- Value `index` of what `edge` passes, which has to have it.
+export function passedBy(v: View, edge: integer, index: integer): integer
+    return word(v.memory, v.pool + word(v.memory, v.edgeRows + edge * layout.EDGE_WORDS + 1) + index)
+end
+
+-- Immediates.
+
+-- A place in the side words, for what has no fixed size.
+local record Cursor
+    v: View
+    at: integer
+end
+
+local function next(c: Cursor): integer
+    local value = word(c.v.memory, c.at)
+    c.at += 1
+
+    return value
+end
+
+local function next64(c: Cursor): integer
+    local low = next(c)
+
+    return low | next(c) << 32
+end
+
+local function constant(c: Cursor): any
+    local tag = next(c)
+    if tag == layout.INTEGER then
+        return next64(c)
+    elseif tag == layout.FLOAT then
+        return scalars.floatOf("f64", next64(c))
+    elseif tag == layout.TEXT then
+        return modules.text(c.v.module, next(c))
+    elseif tag == layout.LIST then
+        local out: {any} = {}
+        for index = 1, next(c) do
+            out[index] = constant(c)
+        end
+
+        return out
+    end
+
+    return tag == layout.TRUE
+end
+
+--- What operation `at` has besides operands, or nil. This makes a table, so who asks
+--- more than once keeps it.
+export function immediatesOf(v: View, at: integer): graphs.Immediates?
+    if word(v.memory, recordOf(v, at)) & records.IMMEDIATES == 0 then
+        return nil
+    end
+    local c = Cursor(v = v, at = v.side + detail(v, at, 3))
+    local mask = next(c)
+    local out: {[string]: any} = {}
+    for _, part in ipairs(layout.IMMEDIATES) do
+        if mask & part.bit ~= 0 then
+            if part.is == "number" or part.is == "type" then
+                out[part.name] = next(c)
+            elseif part.is == "numbers" then
+                local count = next(c)
+                out[part.name] = list(v, c.at, count)
+                c.at += count
+            elseif part.is == "text" then
+                out[part.name] = modules.text(v.module, next(c))
+            elseif part.is == "signature" then
+                out[part.name] = modules.signature(v.module, next(c))
+            else
+                out[part.name] = constant(c)
+            end
+        end
+    end
+
+    return out as any
+end
+
+const NONE: graphs.Immediates = {}
+
+--- What operation `at` has besides operands, made once however often it is asked for,
+--- as an operation that runs again asks.
+export function keptImmediates(v: View, at: integer): graphs.Immediates
+    local known = v.kept[at]
+    if known == nil then
+        known = immediatesOf(v, at) or NONE
+        v.kept[at] = known
+    end
+
+    return known as graphs.Immediates
+end
+
+--- The suspension point of operation `at`, or nil.
+export function pointAt(v: View, at: integer): integer?
+    -- It is the last of the immediates, so what is ahead of it has to be passed over.
+    return immediatesOf(v, at)?.point
+end
+
+--- Where in the source operation `at` is from, or 0.
+export function positionOf(v: View, at: integer): integer
+    return modules.position(v.module, v.id, at)
+end
+
+-- The checks of `open`.
+
+-- How deep a list of constants can hold others.
+const NESTED = 4
+
+const CHOICES: {[string]: {[string]: boolean}} = {order = {eq = true, ne = true, lt = true, le = true}}
+
+-- Refuses the body, for what is wrong at word `at`.
+local function bad(v: View, at: integer, why: string): never
+    modules.refuse(at, "function " .. v.name, why)
+end
+
+local function skip(c: Cursor, count: integer): nil
+    if count > c.v.last - c.at then
+        bad(c.v, c.at, "has immediates that are cut short")
+    end
+    c.at += count
+end
+
+-- The next number, less than `total`.
+local function among(c: Cursor, total: integer, what: string): integer
+    local at = c.at
+    skip(c, 1)
+    local value = word(c.v.memory, at)
+    if value >= total then
+        bad(c.v, at, ("has %s %d, which there isn't"):format(what, value))
+    end
+
+    return value
+end
+
+const ANY: integer = 0x100000000
+
+local function checkConstant(c: Cursor, depth: integer): nil
+    local tag = among(c, layout.LIST + 1, "constant tag")
+    if tag == layout.INTEGER or tag == layout.FLOAT then
+        skip(c, 2)
+    elseif tag == layout.TEXT then
+        among(c, modules.count(c.v.module, layout.STRINGS), "string")
+    elseif tag == layout.LIST then
+        if depth >= NESTED then
+            bad(c.v, c.at, "has constants too deep in one another")
+        end
+        for _ = 1, among(c, c.v.last - c.at, "count") do
+            checkConstant(c, depth + 1)
+        end
+    end
+end
+
+local function checkImmediates(c: Cursor): nil
+    local v, start = c.v, c.at
+    local mask = among(c, ANY, "mask")
+    for _, part in ipairs(layout.IMMEDIATES) do
+        if mask & part.bit ~= 0 then
+            mask = mask ~ part.bit
+            if part.is == "number" then
+                skip(c, 1)
+            elseif part.is == "numbers" then
+                skip(c, among(c, ANY, "count"))
+            elseif part.is == "text" then
+                local at = c.at
+                local id = among(c, modules.count(v.module, layout.STRINGS), "string")
+                local choices = CHOICES[part.name]
+                if choices ~= nil and not (choices as {[string]: boolean})[modules.text(v.module, id)] then
+                    bad(v, at, ("has the %s %s"):format(part.name, modules.text(v.module, id)))
+                end
+            elseif part.is == "type" then
+                among(c, modules.count(v.module, layout.TYPES), "type")
+            elseif part.is == "signature" then
+                among(c, modules.count(v.module, layout.SIGNATURES), "signature")
+            else
+                checkConstant(c, 0)
+            end
+        end
+    end
+    if mask ~= 0 then
+        bad(v, start, "has an immediate that isn't known")
+    end
+end
+
+-- How far each table is used, as the check goes over the operations.
+local record Used
+    values: integer
+    operations: integer
+    edges: integer
+    pool: integer
+    details: integer
+    side: Cursor
+
+    -- Where the immediates that were checked start.
+    starts: {[integer]: boolean}
+
+    -- Where the fields of each value that isn't finished end, by where they start, and
+    -- how many of those there are still to come.
+    fields: {[integer]: integer}
+
+    lists: integer
+end
+
+-- Goes past the fields of values that are next among the side words.
+local function pass(used: Used): nil
+    local after = used.fields[used.side.at]
+    while after ~= nil do
+        used.side.at, used.lists = after as integer, used.lists - 1
+        after = used.fields[used.side.at]
+    end
+end
+
+local function checkValues(v: View, used: Used): nil
+    local memory = v.memory
+    local fields = Cursor(v = v, at = v.side)
+    for value = 0, v.values - 1 do
+        local row = v.valueRows + value * layout.VALUE_WORDS
+        local flags, origin = word(memory, row + 1), word(memory, row + 2)
+        local from = flags & layout.ORIGIN
+        local limit: integer = 1
+        if from == layout.ORIGIN_VALUE then
+            limit = v.values
+        elseif from == layout.ORIGIN_PARAMETER then
+            limit = #v.signature.parameters
+        elseif from == layout.ORIGIN_FILLED then
+            limit = ANY
+        end
+        if word(memory, row) >= modules.count(v.module, layout.TYPES) then
+            bad(v, row, ("has value %d of type %d, which there isn't"):format(value, word(memory, row)))
+        elseif flags & (layout.LOANED - 1) > graphs.OWN or flags > (layout.LOANED | layout.ORIGIN | graphs.OWN) then
+            bad(v, row + 1, ("has value %d in the mode %d"):format(value, flags))
+        elseif origin >= limit then
+            bad(v, row + 2, ("has value %d with the origin %d"):format(value, origin))
+        elseif from == layout.ORIGIN_FILLED then
+            local start = v.side + origin
+            if start < fields.at then
+                bad(v, row + 2, ("has value %d with fields that aren't after the last ones"):format(value))
+            end
+            fields.at = start
+            skip(fields, among(fields, ANY, "count"))
+            used.fields[start] = fields.at
+            used.lists += 1
+        end
+    end
+end
+
+-- Holds the run at word `row` to be the next of the pool.
+local function pooled(v: View, used: Used, row: integer, start: integer, count: integer): nil
+    if start ~= (count > 0 and used.pool or 0) or count > v.side - v.pool - used.pool then
+        bad(v, row, "has a run that isn't the next of the pool")
+    end
+    used.pool += count
+end
+
+local function checkOperands(v: View, used: Used, at: integer): nil
+    local memory, shape, row = v.memory, v.shape, recordOf(v, at)
+    local first = word(memory, row)
+    local counted = first & records.POOLED ~= 0
+    if shape.control or counted and shape.words > 3 then
+        local start = row + (shape.control and 3 or 2)
+        pooled(v, used, row, word(memory, start), word(memory, start + 1))
+        if shape.inlined > 2 and word(memory, row + 4) ~= 0 then
+            bad(v, row + 4, "has a word that nothing uses")
+        end
+    elseif not counted and records.inline(shape, records.TAKES[records.kindOf(first)]) then
+        for index = records.TAKES[records.kindOf(first)], shape.inlined - 1 do
+            if word(memory, row + 2 + index) ~= 0 then
+                bad(v, row + 2 + index, "has a word that nothing uses")
+            end
+        end
+    elseif counted then
+        if used.pool >= v.side - v.pool then
+            bad(v, row, "has a run that isn't the next of the pool")
+        end
+        pooled(v, used, row, word(memory, row + 2), word(memory, v.pool + used.pool) + 1)
+    else
+        pooled(v, used, row, word(memory, row + 2), records.TAKES[records.kindOf(first)])
+    end
+    local start, count = records.operands(memory, shape, row, v.pool)
+    if counted ~= records.counts(shape, records.kindOf(first), count) then
+        bad(v, row, ("has operation %d with its operands in the wrong place"):format(at))
+    end
+    for index = start, start + count - 1 do
+        if word(memory, index) >= v.values then
+            bad(v, index, ("has value %d, which there isn't"):format(word(memory, index)))
+        end
+    end
+end
+
+-- Holds the row of details of operation `at` to its flags. One it is the first to name
+-- is the next one.
+local function checkDetails(v: View, used: Used, at: integer, flags: integer): nil
+    local memory, number = v.memory, word(v.memory, v.column + at)
+    local row = v.details + number * layout.DETAIL_WORDS
+    if flags & records.DETAILED == 0 then
+        if number ~= 0 then
+            bad(v, v.column + at, "has details its operation doesn't name")
+        end
+
+        return
+    elseif number > used.details or row + layout.DETAIL_WORDS > v.edgeRows then
+        bad(v, v.column + at, ("has details %d out of their place"):format(number))
+    end
+    used.details = math.max(used.details, number + 1) as integer
+    local argument, edge, edges = word(memory, row), word(memory, row + 1), word(memory, row + 2)
+    local side, results = word(memory, row + 3), word(memory, row + 4)
+    if argument >= (flags & records.ARGUMENT ~= 0 and modules.count(v.module, layout.TYPES) or 1) then
+        bad(v, row, ("has type %d, which there isn't"):format(argument))
+    elseif flags & records.EDGES == 0 and (edge | edges) ~= 0
+        or flags & records.IMMEDIATES == 0 and side ~= 0
+        or flags & records.RESULTS == 0 and results ~= 0
+    then
+        bad(v, row, "has a word its operation doesn't name")
+    elseif flags & records.EDGES ~= 0 then
+        if edge ~= used.edges or edges == 0 or edges > v.edges - edge then
+            bad(v, row + 1, "has a run that isn't the next of the edges")
+        end
+    end
+    if flags & records.IMMEDIATES ~= 0 and not used.starts[side] then
+        pass(used)
+        if v.side + side ~= used.side.at then
+            bad(v, row + 3, "has immediates that aren't the next side words")
+        end
+        used.starts[side] = true
+        checkImmediates(used.side)
+    end
+end
+
+local function checkEdges(v: View, used: Used, at: integer): nil
+    local memory = v.memory
+    local first, count = edgesOf(v, at)
+    for edge = first, first + count - 1 do
+        local row = v.edgeRows + edge * layout.EDGE_WORDS
+        if word(memory, row) >= v.blocks then
+            bad(v, row, ("goes to block %d, which there isn't"):format(word(memory, row)))
+        end
+        if unwinds(v, edge) and (word(memory, row) | word(memory, row + 1)) ~= 0 then
+            bad(v, row, "is a standard unwind that goes somewhere")
+        end
+        pooled(v, used, row, word(memory, row + 1), passedCount(v, edge))
+        for index = 0, passedCount(v, edge) - 1 do
+            if passedBy(v, edge, index) >= v.values then
+                bad(v, row, ("passes value %d, which there isn't"):format(passedBy(v, edge, index)))
+            end
+        end
+    end
+    used.edges += count
+end
+
+local function checkOperation(v: View, used: Used, at: integer): nil
+    local row = recordOf(v, at)
+    local first = word(v.memory, row)
+    local kind = records.kindOf(first)
+    if kind == 0 or kind > #operations.OPERATIONS or first > (records.FLAGS | 0xFFFF) then
+        bad(v, row, ("has operation %d, which there isn't"):format(first))
+    elseif not v.shape.control
+        and (
+            first & records.POOLED == 0 and records.TAKES[kind] < 0
+            or first & records.RESULTS == 0 and records.GIVES[kind] < 0
+        )
+    then
+        bad(v, row, ("has operation %d without how many values it has"):format(at))
+    end
+    checkOperands(v, used, at)
+    checkDetails(v, used, at, first)
+    local results = resultCount(v, at)
+    if not v.shape.control and (first & records.RESULTS ~= 0) ~= (records.GIVES[kind] ~= results) then
+        bad(v, row, ("has operation %d with results it doesn't count"):format(at))
+    elseif resultOf(v, at) ~= (results > 0 and used.values or 0) or results > v.values - used.values then
+        bad(v, row + 1, ("has operation %d with results that aren't the next values"):format(at))
+    end
+    used.values += results
+    checkEdges(v, used, at)
+end
+
+local function check(v: View): nil
+    local used = Used(
+        values = 0,
+        operations = 0,
+        edges = 0,
+        pool = 0,
+        details = 0,
+        side = Cursor(v = v, at = v.side),
+        starts = {},
+        fields = {},
+        lists = 0
+    )
+    checkValues(v, used)
+    for block = 0, v.blocks - 1 do
+        local row = v.blockRows + block * layout.BLOCK_WORDS
+        local parameter, parameters = parametersOf(v, block)
+        local first, count = word(v.memory, row + 2), word(v.memory, row + 3)
+        if parameter ~= (parameters > 0 and used.values or 0) or parameters > v.values - used.values then
+            bad(v, row, ("has block %d with parameters that aren't the next values"):format(block))
+        elseif first ~= used.operations or count == 0 or count > v.operations - first then
+            bad(v, row + 2, ("has block %d with operations that aren't the next ones"):format(block))
+        end
+        used.values += parameters
+        used.operations += count
+        for at = first, first + count - 1 do
+            checkOperation(v, used, at)
+        end
+    end
+    pass(used)
+    if used.values ~= v.values
+        or used.lists ~= 0
+        or used.operations ~= v.operations
+        or used.edges ~= v.edges
+        or v.pool + used.pool ~= v.side
+        or v.details + used.details * layout.DETAIL_WORDS ~= v.edgeRows
+        or used.side.at ~= v.last
+    then
+        bad(v, v.valueRows - layout.COUNT_WORDS, "has rows that nothing names")
+    end
+end
+
+--- Function `id` of `m`.
+--- @raises string that says what is wrong with its body, and where
+export function open(m: modules.Module, id: integer): View
+    local memory, name = m.memory, modules.functionName(m, id)
+    local start = (
+        m.starts[layout.BODIES] as integer
+    ) + modules.functionWord(m, id, layout.FUNCTION_OFFSET) // layout.WORD_BYTES
+    local length = modules.functionWord(m, id, layout.FUNCTION_LENGTH)
+    local what = "function " .. name
+    if length < layout.COUNT_WORDS * layout.WORD_BYTES then
+        modules.refuse(start, what, "is cut short")
+    end
+    modules.holdBody(m, id, start, length, what)
+    local values, blocks = word(memory, start), word(memory, start + 1)
+    local rows, edges = word(memory, start + 2), word(memory, start + 3)
+    local pool, details, side = word(memory, start + 4), word(memory, start + 5), word(memory, start + 6)
+    -- Of numbers this small the products and the sum are exact.
+    local valueRows = start + layout.COUNT_WORDS
+    local blockRows = valueRows + values * layout.VALUE_WORDS
+    local first = blockRows + blocks * layout.BLOCK_WORDS
+    local column = first + rows * m.shape.words
+    local detailRows = column + rows
+    local edgeRows = detailRows + details * layout.DETAIL_WORDS
+    local poolStart = edgeRows + edges * layout.EDGE_WORDS
+    local last = poolStart + pool + side
+    if last ~= start + length // layout.WORD_BYTES then
+        modules.refuse(start, what, "has other counts than it has room for")
+    elseif blocks == 0 then
+        modules.refuse(start, what, "has no blocks")
+    elseif rows ~= modules.functionWord(m, id, layout.FUNCTION_OPERATIONS) then
+        modules.refuse(start, what, "has other operations than the functions say")
+    end
+    local v = View(
+        module = m,
+        memory = memory,
+        shape = m.shape,
+        id = id,
+        name = name,
+        signature = modules.signature(m, modules.functionWord(m, id, layout.FUNCTION_SIGNATURE)),
+        values = values,
+        blocks = blocks,
+        operations = rows,
+        edges = edges,
+        valueRows = valueRows,
+        blockRows = blockRows,
+        records = first,
+        column = column,
+        details = detailRows,
+        edgeRows = edgeRows,
+        pool = poolStart,
+        side = poolStart + pool,
+        last = last,
+        kept = {},
+        exits = {},
+        dropped = {}
+    )
+    check(v)
+
+    return v
+end

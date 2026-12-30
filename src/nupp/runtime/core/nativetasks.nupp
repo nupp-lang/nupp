@@ -1,0 +1,298 @@
+--[[
+Tasks of native code (nupp.core.lowering.own.typed.dynamic): where one waits, and going on
+with it.
+
+`resume` goes on with a chain of frames (nupp.runtime.core.continuation). Each gets what
+the one before it gave: a result, an error, or `DROPPED` for a task that is only to clean
+up. A frame is freed once it has gone on. Where one suspends again, its new frames come
+ahead of those that hadn't gone on yet.
+
+A coroutine is a thread object with a chain of its own while it waits. Whoever resumes it
+calls `begin` or `proceed`, and what it runs is on the same stack until it returns, fails or
+suspends. One that gives values out ends that call, and only its own frames are saved. A
+task that goes back to its scheduler takes every coroutine it resumed with it: each of
+their resumers is saved too, with a frame that goes on with the coroutine
+(`continuation.RESUMED`).
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const claims = require("nupp.runtime.vm.claims")
+const context = require("nupp.runtime.core.context")
+const nativeclaims = require("nupp.runtime.core.claims")
+const continuation = require("nupp.runtime.core.continuation")
+const call = require("nupp.runtime.core.dynamic.call")
+const failure = require("nupp.runtime.core.failure")
+const guestscope = require("nupp.runtime.core.guestscope")
+const nativestate = require("nupp.runtime.core.nativestate")
+const packs = require("nupp.runtime.core.packs")
+const threads = require("nupp.runtime.core.threads")
+
+local function runningAt(ctx: voidptr): voidptr
+    return native.offset(
+        native.loadPointer(ctx, context.SERVICE_SCOPE),
+        native.fieldOffset<guestscope.Services>("running")
+    )
+end
+
+-- Where the fields of `thread` are. The frames it waits with are in `segment`.
+local function bodyOf(thread: uint64): voidptr
+    return native.pointer((thread & values.PAYLOAD) + heap.HEADER_BYTES)
+end
+
+-- Makes `thread` the running coroutine.
+local function enter(ctx: voidptr, thread: uint64): nil
+    local running = native.load64(runningAt(ctx), 0)
+    local body = bodyOf(thread)
+    native.store64(body, native.fieldOffset<threads.Thread>("resumer"), values.NIL)
+    if running ~= 0ULL then
+        native.store64(body, native.fieldOffset<threads.Thread>("resumer"), running)
+        native.store64(bodyOf(running), native.fieldOffset<threads.Thread>("status"), threads.NORMAL)
+    end
+    native.store64(body, native.fieldOffset<threads.Thread>("status"), threads.RUNNING)
+    native.store64(runningAt(ctx), 0, thread)
+end
+
+-- Makes the resumer of `thread` the running coroutine again.
+local function back(ctx: voidptr, thread: uint64): nil
+    local body = bodyOf(thread)
+    local resumer = native.load64(body, native.fieldOffset<threads.Thread>("resumer"))
+    native.store64(body, native.fieldOffset<threads.Thread>("resumer"), values.NIL)
+    if resumer == values.NIL then
+        native.store64(runningAt(ctx), 0, 0ULL)
+    else
+        native.store64(runningAt(ctx), 0, resumer)
+        native.store64(bodyOf(resumer), native.fieldOffset<threads.Thread>("status"), threads.RUNNING)
+    end
+end
+
+-- What who resumed a coroutine gets for `pack`, whose claim it takes. `what` says how
+-- the coroutine stopped, as its scheduler is told.
+local function told(ctx: voidptr, use: uint64, what: uint64, pack: uint64): uint64
+    local lead = values.TAG_INTEGER | what
+    if use == continuation.RESUMED then
+        lead = values.TRUE
+        if what == threads.DRIVE_FAILED then
+            lead = values.FALSE
+        end
+    end
+    local made = packs.ahead(ctx, lead, pack)
+    nativeclaims.release(ctx, pack)
+    if use == continuation.RESUMED then
+        return made
+    end
+    local table = nativestate.taken(ctx, packs.tabled(ctx, made))
+    nativeclaims.release(ctx, made)
+
+    return table
+end
+
+-- Marks `thread` as done, which needs its function no more.
+local function finish(ctx: voidptr, thread: uint64): nil
+    local body = bodyOf(thread)
+    local called = native.load64(body, native.fieldOffset<threads.Thread>("body"))
+    native.store64(body, native.fieldOffset<threads.Thread>("status"), threads.DEAD)
+    native.store64(body, native.fieldOffset<threads.Thread>("body"), values.NIL)
+    nativeclaims.releaseAny(ctx, called)
+end
+
+-- Ends a run of `thread` that gave `given` and left its status in the context. Answers
+-- what who resumed it gets, or leaves the status `SUSPENDED` where that waits too.
+local function leave(ctx: voidptr, thread: uint64, given: uint64, use: uint64): uint64
+    @unsafe do
+        back(ctx, thread)
+        local s = nativestate.of(ctx)
+        local status = nativestate.statusOf(ctx)
+        local body = bodyOf(thread)
+        if status == nativestate.SUSPENDED then
+            native.store64(body, native.fieldOffset<threads.Thread>("segment"), continuation.take(ctx))
+            if s.reason == nativestate.YIELDED then
+                local pack = s.waiting
+                s.waiting = 0ULL
+                s.reason = 0ULL
+                native.store64(body, native.fieldOffset<threads.Thread>("status"), threads.SUSPENDED)
+                nativestate.setStatus(ctx, 0ULL)
+
+                return told(ctx, use, threads.DRIVE_YIELDED, pack)
+            end
+            native.store64(body, native.fieldOffset<threads.Thread>("status"), threads.PARKED)
+            if s.reason == nativestate.PARKED and use == continuation.DRIVEN then
+                s.reason = 0ULL
+                nativestate.setStatus(ctx, 0ULL)
+
+                return told(ctx, use, threads.DRIVE_PARKED, packs.make(ctx, 0ULL))
+            end
+            nativeclaims.claimAny(ctx, thread)
+            continuation.saveOwn(ctx, use, thread)
+
+            return 0ULL
+        end
+        finish(ctx, thread)
+        nativestate.setStatus(ctx, 0ULL)
+        if status > nativestate.DROPPED then
+            -- A later close is told of the error too.
+            local why = failure.value(ctx, status)
+            nativeclaims.claimAny(ctx, why)
+            native.store64(body, native.fieldOffset<threads.Thread>("transfer"), why)
+            local pack = packs.make(ctx, 1ULL)
+            native.store64(packs.placeOf(pack, 0ULL), 0, why)
+
+            return told(ctx, use, threads.DRIVE_FAILED, pack)
+        elseif status == nativestate.DROPPED then
+            return told(ctx, use, threads.DRIVE_RETURNED, packs.make(ctx, 0ULL))
+        end
+
+        return told(ctx, use, threads.DRIVE_RETURNED, given)
+    end
+end
+
+--- Lets a task be cancelled where it goes on without waiting: 0, or the error.
+export function poll(ctx: voidptr): uint64
+    if native.load64(ctx, context.CANCELLED) ~= 0ULL then
+        return failure.raised(ctx, failure.CANCELLED, 0ULL)
+    end
+
+    return 0ULL
+end
+
+--- Suspends the task and gives out what `pack` holds, whose claim goes with it.
+export function yield(ctx: voidptr, pack: uint64): uint64
+    @unsafe nativestate.of(ctx).waiting = pack
+
+    return nativestate.SUSPENDED
+end
+
+--- Suspends the task until what `handle` is for is there.
+export function wait(ctx: voidptr, handle: uint64): uint64
+    @unsafe nativestate.of(ctx).waiting = handle
+
+    return nativestate.SUSPENDED
+end
+
+--- Goes on with the frames from `chain` on, whose innermost call gives `first` and
+--- `status`. Answers the first result of the outermost and leaves its status in the
+--- context. That is `SUSPENDED` where the task waits again, and `continuation.take` has
+--- its frames.
+export function resume(ctx: voidptr, chain: uint64, first: uint64, status: uint64): uint64
+    @unsafe do
+        local s = nativestate.of(ctx)
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local frame, answer = chain, first
+        nativestate.setStatus(ctx, status)
+        while frame ~= 0ULL do
+            local at = native.pointer(frame)
+            local next = native.load64(at, continuation.NEXT)
+            local id, point = native.load64(at, continuation.FUNCTION), native.load64(at, continuation.POINT)
+            local words = frame + continuation.WORDS
+            if id == continuation.OWN and (point == continuation.RESUMED or point == continuation.DRIVEN) then
+                local thread = native.load64(native.pointer(words), 0)
+                if nativestate.statusOf(ctx) == 0ULL then
+                    enter(ctx, thread)
+                    local inner = native.load64(bodyOf(thread), native.fieldOffset<threads.Thread>("segment"))
+                    native.store64(bodyOf(thread), native.fieldOffset<threads.Thread>("segment"), 0ULL)
+                    answer = leave(ctx, thread, resume(ctx, inner, answer, 0ULL), point)
+                end
+                nativeclaims.releaseAny(ctx, thread)
+            elseif id == continuation.OWN then
+                answer = call.apply(ctx, point, native.load64(native.pointer(words), 0), answer)
+            else
+                answer = continuation.enter(ctx, id, words, point, answer, nativestate.statusOf(ctx))
+            end
+            heap.reclaim(h, native.pointer(frame) as heap.Header*)
+            if nativestate.statusOf(ctx) == nativestate.SUSPENDED then
+                native.store64(native.pointer(s.last), continuation.NEXT, next)
+                while next ~= 0ULL do
+                    s.last = next
+                    next = native.load64(native.pointer(next), continuation.NEXT)
+                end
+
+                return answer
+            end
+            frame = next
+        end
+
+        return answer
+    end
+end
+
+--- Runs the new coroutine `thread` with the values of `pack`, whose claim it takes.
+--- Answers what who resumed it gets as `use` has it, or leaves the status `SUSPENDED`.
+export function begin(ctx: voidptr, thread: uint64, pack: uint64, use: uint64): uint64
+    enter(ctx, thread)
+    local status = call.dynamic(ctx, native.load64(bodyOf(thread), native.fieldOffset<threads.Thread>("body")), pack)
+    local given = native.load64(ctx, nativestate.resultAt(0ULL))
+    if status == nativestate.SUSPENDED then
+        -- The function has only borrowed the pack.
+        continuation.saveOwn(ctx, continuation.KEPT, values.TAG_OBJ | pack)
+    else
+        nativeclaims.release(ctx, pack)
+    end
+
+    return leave(ctx, thread, given, use)
+end
+
+--- Goes on with `thread` where it waits, whose call there gives `first`.
+export function proceed(ctx: voidptr, thread: uint64, first: uint64, use: uint64): uint64
+    enter(ctx, thread)
+    local chain = native.load64(bodyOf(thread), native.fieldOffset<threads.Thread>("segment"))
+    native.store64(bodyOf(thread), native.fieldOffset<threads.Thread>("segment"), 0ULL)
+
+    return leave(ctx, thread, resume(ctx, chain, first, 0ULL), use)
+end
+
+-- Forgets what the last call to suspend had for whoever takes it.
+local function dismiss(ctx: voidptr): nil
+    @unsafe do
+        local s = nativestate.of(ctx)
+        if s.reason == nativestate.YIELDED then
+            nativeclaims.release(ctx, s.waiting)
+        end
+        s.waiting = 0ULL
+        s.reason = 0ULL
+    end
+end
+
+--- Ends `thread` where it waits, whose functions only clean up. Answers 0, or the error
+--- a cleanup failed with.
+export function drop(ctx: voidptr, thread: uint64): uint64
+    enter(ctx, thread)
+    local chain = native.load64(bodyOf(thread), native.fieldOffset<threads.Thread>("segment"))
+    native.store64(bodyOf(thread), native.fieldOffset<threads.Thread>("segment"), 0ULL)
+    while chain ~= 0ULL do
+        resume(ctx, chain, 0ULL, nativestate.DROPPED)
+        chain = 0ULL
+        if nativestate.statusOf(ctx) == nativestate.SUSPENDED then
+            -- Nobody is left to go on with a cleanup that waits.
+            chain = continuation.take(ctx)
+            dismiss(ctx)
+        end
+    end
+    local status = nativestate.statusOf(ctx)
+    nativestate.setStatus(ctx, 0ULL)
+    back(ctx, thread)
+    finish(ctx, thread)
+    if status <= nativestate.DROPPED then
+        return 0ULL
+    end
+
+    return status
+end
+
+--- Ends the coroutines that wait and that nobody has a claim on any more.
+export function unwind(ctx: voidptr): nil
+    @unsafe do
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        while q.unwinding ~= 0ULL do
+            local thread = values.TAG_OBJ | q.unwinding
+            local body = bodyOf(thread)
+            q.unwinding = native.load64(body, native.fieldOffset<threads.Thread>("resumer"))
+            native.store64(body, native.fieldOffset<threads.Thread>("resumer"), values.NIL)
+            local error_ = drop(ctx, thread)
+            if error_ ~= 0ULL then
+                failure.lost(ctx, error_)
+            end
+            nativeclaims.releaseAny(ctx, thread)
+        end
+    end
+end

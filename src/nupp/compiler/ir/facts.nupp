@@ -6,6 +6,7 @@ which are packs, how many results it gives, and its signature.
 
 const {type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
 const {type Records} = require("nupp.compiler.vm.checkednames")
+const {type Source as Line} = require("nupp.core.ir.unit")
 const graphs = require("nupp.core.ir.graph")
 const records = require("nupp.compiler.ir.records")
 const corelibrary = require("nupp.compiler.vm.corelibrary")
@@ -38,6 +39,12 @@ export record Kinds
 
     --- The records that are objects, by key.
     shapes: {[string]: records.Shape}
+
+    --- The lines of the source that operations are from, and the number of each by its
+    --- file and line.
+    lines: {Line}
+
+    numbered: {[string]: {[integer]: integer}}
 
     any: integer
     error: integer
@@ -76,15 +83,29 @@ for _, subject in ipairs(corelibrary.subjects()) do
     end
 end
 
+-- One that leaves its results in the running thread's one pack is, in the IR, the call
+-- that gives a pack of its own.
+for _, subject in ipairs(corelibrary.subjects()) do
+    for _, call in ipairs(subject.calls) do
+        local filling = corelibrary.filled(call.packs)
+        if filling ~= nil then
+            LIBRARY[filling as integer] = call
+        end
+    end
+end
+
 -- Whether each library call takes a pack, by the place of that operand from 1.
 const PACK_OPERANDS: {[integer]: integer} = {[corelibrary.id("PACK_COPY")] = 1, [corelibrary.id("PACK_NAMED")] = 1}
 
-export function kinds(all: Types): Kinds
+--- The numbers of the types of `all`, for a program whose lines go into `lines`.
+export function kinds(all: Types, lines: {Line}): Kinds
     local any = graphs.typeOf(all, "any")
 
     return Kinds(
         all = all,
         shapes = {},
+        lines = lines,
+        numbered = {},
         any = any,
         error = graphs.typeOf(all, "error"),
         pack = graphs.typeOf(all, "pack"),
@@ -97,6 +118,40 @@ export function kinds(all: Types): Kinds
         bool = graphs.typeOf(all, "bool"),
         none = graphs.typeOf(all, "nil")
     )
+end
+
+-- The longest name of a file an error gives whole, and how much it gives of the end of
+-- a longer one.
+const NAME_BYTES = 59
+const NAME_END_BYTES = 56
+
+--- The number of the line of `source` that its position `at` is on, or 0 where it has
+--- none.
+export function lineOf(k: Kinds, source: Source, at: integer): integer
+    local position: any = (source.graph.positions or {})[at]
+    if position == nil or position.line == nil then
+        return 0
+    end
+    local from = position.source or source.graph.source
+    if from == nil then
+        return 0
+    end
+    -- A file's chunk name names the file, as Lua shortens one. Any other source is
+    -- named by its path.
+    local chunk: string? = from.chunkname
+    local file: string = chunk ~= nil and (chunk as string):sub(1, 1) == "@" and (chunk as string):sub(2) or from.path
+    if #file > NAME_BYTES then
+        file = "..." .. file:sub(-NAME_END_BYTES)
+    end
+    local numbers = k.numbered[file] or {}
+    k.numbered[file] = numbers
+    local number = numbers[position.line]
+    if number == nil then
+        number = #k.lines + 1
+        k.lines[number], numbers[position.line] = {file = file, line = position.line}, number
+    end
+
+    return number as integer
 end
 
 --- The number of the type exacttypes writes as `text`.
@@ -168,7 +223,7 @@ local function packsOf(source: Source): {[integer]: boolean}
             if op == "LibCall" then
                 local id = corelibrary.split(block.args[at][1])
                 local call = LIBRARY[id]
-                if call ~= nil and (call.packs ~= nil or call.name == "SELECT_ALL" or call.name == "PACK_COPY") then
+                if call ~= nil and (call.packs ~= nil or call.name == "SELECT_ALL") then
                     found[block.dst[at]] = true
                 end
                 if PACK_OPERANDS[id] ~= nil then

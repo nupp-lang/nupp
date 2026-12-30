@@ -116,6 +116,17 @@ export type Immediates = {
     point: integer?
 }
 
+--- What a variable of the source holds at a suspension point: `value`, or, where that
+--- is 0, the constant in `constant`. `which` tells it from the others of the `among`
+--- variables of the function that have its name, by the order of their declaration.
+export type Label = {
+    name: string,
+    which: integer,
+    among: integer,
+    value: integer,
+    constant: {value: any}?
+}
+
 export type Graph = {
     name: string,
     signature: Signature,
@@ -148,6 +159,9 @@ export type Graph = {
     edgeCounts: {integer},
     positions: {integer},
     immediates: {[integer]: Immediates},
+
+    --- For an operation with a suspension point: the source's variables there.
+    labels: {[integer]: {Label}},
 
     -- Edges: the block each goes to and the run of what it passes.
     targets: {integer},
@@ -302,6 +316,7 @@ export function new(name: string, signature: Signature): Graph
         edgeCounts = {},
         positions = {},
         immediates = {},
+        labels = {},
         targets = {},
         passedStarts = {},
         passedCounts = {},

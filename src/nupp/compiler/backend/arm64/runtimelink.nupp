@@ -21,6 +21,11 @@ end
 
 -- Build-time local Nupp calls only. Typed callers and targets are checked by
 -- the graph sink before selection; this layer resolves code offsets and extent.
+--
+-- A body that comes back to itself has a `depth`: how many of its frames may stand at
+-- once where it calls itself, other than as its last step. A longer way round isn't
+-- counted, so the arena of a program with one needs a guard. The runtime's own bodies
+-- have none.
 local function measure(
     roots: {any},
     functions: {[string]: any},
@@ -42,9 +47,11 @@ local function measure(
         end
         visiting[code] = true
         local frame: integer = code.frameBytes
-        local extent = frame
-        assert(extent >= 0 and extent % 16 == 0, "core link frame alignment")
-        assert(frame <= available, spillError)
+        assert(frame >= 0 and frame % 16 == 0, "core link frame alignment")
+        local depth: integer = code.depth or 1
+        local standing = frame * depth
+        local extent = standing
+        assert(standing <= available, spillError)
         for at, kind in ipairs(code.fixupKind) do
             if kind == selector.IMPORT_LOAD then
                 assert(
@@ -57,8 +64,11 @@ local function measure(
                 assert(kind == selector.B26 or kind == selector.BL26, "core link non-Nupp fixup")
                 local target = functions[code.fixupName[at]]
                 assert(target, "core link unresolved function")
+                if visiting[target] and (target.depth or target == code and kind == selector.B26) then
+                    continue
+                end
                 local child = height(target)
-                local held = kind == selector.BL26 and frame or 0
+                local held = kind == selector.BL26 and standing or standing - frame
                 assert(child <= available - held, spillError)
                 local needed = child + held
                 if needed > extent then

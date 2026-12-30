@@ -3,7 +3,9 @@
 
 const ir = require("nupp.compiler.backend.ir")
 const operations = require("nupp.core.ir.operations")
-const {type Graph, type Immediates, type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
+const {type Immediates, type Passed, type Signature} = require("nupp.core.ir.graph")
+const {type Types} = require("nupp.core.lowering.own.typed.shapes")
+const {type Graph} = require("nupp.core.lowering.own.typed.reading")
 const {type Point} = require("nupp.core.ir.points")
 const reading = require("nupp.core.lowering.own.typed.reading")
 
@@ -11,6 +13,10 @@ const reading = require("nupp.core.lowering.own.typed.reading")
 export type Layout = {
     --- Where in a context a function leaves what no register gives.
     results: integer,
+
+    --- Where in a context the running service's scope is, which every function of the
+    --- runtime takes last: it keeps what the runtime itself fails with.
+    scope: integer,
 
     --- Where in a context the address of the unit's constants is: a run of words, each
     --- a string's or a function's address, or the storage of the module's variables.
@@ -24,6 +30,9 @@ export type Layout = {
 
     --- Where in the module's storage its variable of that number is, in bytes.
     variableAt: function(number: integer): integer,
+
+    --- What the runtime knows a type of the unit as: the number of its layout, from 1.
+    typeAt: function(type_: integer): integer,
 
     --- The types of what the function of that name captures.
     capturesOf: function(name: string): {integer}
@@ -201,18 +210,19 @@ export function signatureOf(l: Lowering, at: integer): Signature
     end
     local g = l.g
 
-    local function passed(run: {integer}, start: integer, count: integer): {Passed}
+    local function passed(value: function(Graph, integer): integer, start: integer, count: integer): {Passed}
         local all: {Passed} = {}
         for place = start, start + count - 1 do
-            all[#all + 1] = {type = reading.typeOf(g, run[place]), mode = reading.modeOf(g, run[place]), from = 0}
+            local id = value(g, place)
+            all[#all + 1] = {type = reading.typeOf(g, id), mode = reading.modeOf(g, id), from = 0}
         end
 
         return all
     end
 
     return {
-        parameters = passed(g.operands, reading.operandsFrom(g, at), reading.operandCount(g, at)),
-        results = passed(g.defined, reading.resultsFrom(g, at), reading.resultCount(g, at)),
+        parameters = passed(reading.valueAt, reading.operandsFrom(g, at), reading.operandCount(g, at)),
+        results = passed(reading.definedAt, reading.resultsFrom(g, at), reading.resultCount(g, at)),
         fails = true,
         suspends = true,
         frees = true
@@ -337,13 +347,25 @@ export function operand(l: Lowering, at: integer, index: integer): integer
     return valueOf(l, operandId(l, at, index))
 end
 
+-- Adds the machine values of value `id` to `into`.
+local function addValue(l: Lowering, id: integer, into: {integer}): nil
+    for part = 1, #partsOf(l, reading.typeOf(l.g, id)) do
+        into[#into + 1] = part == 1 and valueOf(l, id) or l.held[l.named[id] + part - 1]
+    end
+end
+
+--- The machine values of value `id`.
+export function valuesOf(l: Lowering, id: integer): {integer}
+    local parts: {integer} = {}
+    addValue(l, id, parts)
+
+    return parts
+end
+
 --- Adds the machine values of the `count` values from `start` of the runs to `into`.
 export function addValues(l: Lowering, start: integer, count: integer, into: {integer}): nil
     for place = start, start + count - 1 do
-        local id = reading.valueAt(l.g, place)
-        for part = 1, #partsOf(l, reading.typeOf(l.g, id)) do
-            into[#into + 1] = part == 1 and valueOf(l, id) or l.held[l.named[id] + part - 1]
-        end
+        addValue(l, reading.valueAt(l.g, place), into)
     end
 end
 
@@ -433,6 +455,11 @@ end
 export function go(l: Lowering, label: integer, passes: {integer}): nil
     ir.edge(l.f, ir.append(l.f, ir.OP_JUMP, 0, 0, 0, 0, 0, 0, 0, 0), label, passes)
     finish(l)
+end
+
+--- What the runtime knows type `type_` as.
+export function typeWord(l: Lowering, type_: integer): integer
+    return word(l, l.layout.typeAt(type_))
 end
 
 --- What `FAILURE` is given for operation `at` failing for `reason`.

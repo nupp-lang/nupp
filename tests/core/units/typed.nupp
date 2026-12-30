@@ -1,0 +1,943 @@
+-- Programs in the portable typed IR (nupp.core.ir.graph), linked with the runtime into
+-- an executable by Nupp's backend and run in the runtime's own heap. What each gives is
+-- worked out here on its own, and nothing may be left in the heap.
+--
+--   cd tests/core/units && NUPP_COMPILER_ROOT=$PWD/../../.. ../../../bin/nupp run typed.nupp [normal|spill|all] [TARGET]
+--
+-- TARGET is a platform such as x86_64-unknown-linux-gnu, and this one without it.
+-- NUPP_CORE_BRIDGE is what runs the executable, if this machine doesn't.
+local loader: any = require
+-- Files and pipes as Lua handles them, which this script opens freely.
+local io: any = io
+local arg: any = io.cli.args
+local nativeprogram: any = loader("nupp.core.nativeprogram")
+local transport: any = loader("nupp.core.transportbundle")
+local sharedcache: any = loader("nupp.core.sharedcache")
+local ROOT: any = loader("nupp.core.compilerroot").resolve(arg[0], arg)
+local graph: any = loader("nupp.core.ir.graph")
+local adapters: any = loader("nupp.core.lowering.own.typed.adapters")
+local machine: any = loader("nupp.compiler.backend.ir")
+local reader: any = loader("nupp.compiler.backend.reader")
+local state: any = loader("nupp.core.lowering.own.typed.state")
+local trial: any = loader("nupp.core.lowering.own.typed.trial")
+local trialheap: any = loader("nupp.core.lowering.own.typed.trialheap")
+local memories: any = loader("nupp.core.ir.memory")
+local modules: any = loader("nupp.core.ir.module")
+local seal: any = loader("nupp.core.ir.seal")
+local typedruns: any = loader("typedruns")
+local BUILD: any = ROOT .. "/build/core-units"
+local UNIT = "nupp.core.typedunits"
+local WAITS = "nupp.core.typedwaits"
+
+local begin: any, emit: any, raising: any, takes: any = trialheap.begin, trialheap.emit, trialheap.raising, trialheap.takes
+local own: any, plain: any = trial.own, trial.plain
+
+-- Where a context has the status of what it entered.
+const STATUS: any = loader("nupp.runtime.core.nativestate").STATUS as integer
+
+local kinds: any = trial.world()
+local all: any = kinds.all
+local i64: any, f64: any, bool: any = trial.number(
+    kinds,
+    "i64"
+), trial.number(kinds, "f64"), trial.number(kinds, "bool")
+local i32: any, u32: any = trial.number(kinds, "i32"), trial.number(kinds, "u32")
+local anything: any = graph.typeOf(all, "any")
+
+-- A node owns the next one, and names another without keeping it.
+const SIZE = 1
+const NEXT = 2
+const BACK = 3
+local node: any = graph.intern(all, {
+    kind = "record",
+    name = "tests.Node",
+    of = {},
+    lanes = 0,
+    holds = "plain",
+    fields = {}
+})
+local maybe: any = graph.typeOf(all, "optional", {node})
+local nodes: any = graph.typeOf(all, "list", {node}, "own")
+all.rows[
+    node
+].fields = {
+    {id = SIZE, name = "size", type = i64, holds = "plain"},
+    {id = NEXT, name = "next", type = maybe, holds = "own"},
+    {id = BACK, name = "back", type = maybe, holds = "weak"}
+}
+
+local programs: any = {}
+
+-- Begins program `name`, which takes two integers and gives one, or fails.
+local function program(name: any, waits: any): ...any
+    local g: any, p: any = begin(
+        "typed." .. name,
+        {takes(i64, graph.PLAIN), takes(i64, graph.PLAIN)},
+        {takes(i64, graph.PLAIN)},
+        true
+    )
+    g.signature.suspends = waits == true
+    programs[#programs + 1] = g
+
+    return g, p
+end
+
+local function constant(g: any, value: any): any
+    return emit(g, "const", i64, {}, {plain(i64)}, {constant = value})
+end
+
+local function compared(g: any, order: any, a: any, b: any): any
+    return emit(g, "compare", i64, {a, b}, {plain(bool)}, {order = order})
+end
+
+local function jump(g: any, to: any, passes: any): nil
+    emit(g, "jump", 0, {}, {}, nil, {{to = to, passes = passes}})
+end
+
+local function branch(g: any, test: any, yes: any, no: any): nil
+    emit(g, "branch", 0, {test}, {}, nil, {yes, no})
+end
+
+local function block(g: any, parameters: any): any
+    local _: any, p: any = graph.block(g, parameters)
+    return p
+end
+
+-- Makes a node with the owned `next` and a number.
+local function made(g: any, size: any, next: any, edge: any): any
+    local out: any = emit(g, "new", node, {}, {own(node)}, {owner = "unique"}, {edge})
+    emit(g, "init", i64, {out, size}, {}, {path = {SIZE}})
+    emit(g, "init", maybe, {out, next}, {}, {path = {NEXT}})
+    local nobody: any = emit(g, "const.nil", maybe, {}, {own(maybe)})
+    emit(g, "init", maybe, {out, nobody}, {}, {path = {BACK}})
+    emit(g, "seal", node, {out}, {})
+
+    return out
+end
+
+-- The sum of `a` numbers of `b` each times its place.
+do
+    local g: any, p: any = program("sum")
+    jump(g, 2, {p[1], p[2], constant(g, 0)})
+    local q: any = block(g, {plain(i64), plain(i64), plain(i64)})
+    branch(g, compared(g, "lt", constant(g, 0), q[1]), {to = 3, passes = q}, {to = 4, passes = {q[3]}})
+    local r: any = block(g, {plain(i64), plain(i64), plain(i64)})
+    local lost: any = {{to = 5, passes = {}}}
+    local product: any = emit(g, "mul.checked", i64, {r[1], r[2]}, {plain(i64)}, nil, lost)
+    local sum: any = emit(g, "add.checked", i64, {r[3], product}, {plain(i64)}, nil, lost)
+    jump(g, 2, {emit(g, "sub.wrapping", i64, {r[1], constant(g, 1)}, {plain(i64)}), r[2], sum})
+    emit(g, "return", 0, {block(g, {plain(i64)})[1]}, {})
+    raising(kinds, g)
+end
+
+-- Fibonacci's numbers, by calling itself.
+do
+    local g: any, p: any = program("fib")
+    branch(g, compared(g, "lt", p[1], constant(g, 2)), {to = 2, passes = {p[1]}}, {to = 3, passes = p})
+    emit(g, "return", 0, {block(g, {plain(i64)})[1]}, {})
+    local q: any = block(g, {plain(i64), plain(i64)})
+    local parts: any = {}
+    for less = 1, 2 do
+        local before: any = emit(g, "sub.wrapping", i64, {q[1], constant(g, less)}, {plain(i64)})
+        parts[less] = emit(g, "call", 0, {before, q[2]}, {plain(i64)}, {name = "typed.fib", signature = g.signature}, {
+            {to = 4, passes = {}}
+        })
+    end
+    emit(g, "return", 0, {emit(g, "add.checked", i64, parts, {plain(i64)}, nil, {{to = 4, passes = {}}})}, {})
+    raising(kinds, g)
+end
+
+-- Euclid's divisor, whose last remainder is by 0 where it is asked to go on.
+do
+    local g: any, p: any = program("gcd")
+    local rest: any = emit(g, "mod.floor", i64, p, {plain(i64)}, nil, {{to = 4, passes = {}}})
+    branch(g, compared(g, "eq", rest, constant(g, 0)), {to = 2, passes = {p[2]}}, {to = 3, passes = {p[2], rest}})
+    emit(g, "return", 0, {block(g, {plain(i64)})[1]}, {})
+    local q: any = block(g, {plain(i64), plain(i64)})
+    emit(
+        g,
+        "return",
+        0,
+        {
+            emit(g, "call", 0, q, {plain(i64)}, {name = "typed.gcd", signature = g.signature}, {
+                {to = 4, passes = {}}
+            })
+        },
+        {}
+    )
+    raising(kinds, g)
+end
+
+-- Leibniz's sum for pi over `a` terms, times `b`, rounded down.
+do
+    local function float(g: any, value: any): any
+        return emit(g, "const", f64, {}, {plain(f64)}, {constant = value})
+    end
+
+    local g: any, p: any = program("leibniz")
+    jump(g, 2, {p[1], p[2], float(g, 0.0), float(g, 1.0), float(g, 4.0)})
+    local q: any = block(g, {plain(i64), plain(i64), plain(f64), plain(f64), plain(f64)})
+    branch(g, compared(g, "lt", constant(g, 0), q[1]), {to = 3, passes = q}, {to = 4, passes = {q[2], q[3]}})
+    local r: any = block(g, {plain(i64), plain(i64), plain(f64), plain(f64), plain(f64)})
+    local term: any = emit(g, "div.float", f64, {r[5], r[4]}, {plain(f64)})
+    jump(g, 2, {
+        emit(g, "sub.wrapping", i64, {r[1], constant(g, 1)}, {
+            plain(i64)
+        }),
+        r[2],
+        emit(g, "add.float", f64, {r[3], term}, {plain(f64)}),
+        emit(g, "add.float", f64, {r[4], float(g, 2.0)}, {plain(f64)}),
+        emit(g, "neg.float", f64, {r[5]}, {plain(f64)})
+    })
+    local s: any = block(g, {plain(i64), plain(f64)})
+    local scaled: any = emit(g, "mul.float", f64, {s[2], emit(g, "to.float", f64, {s[1]}, {plain(f64)})}, {plain(f64)})
+    local down: any = emit(g, "floor", f64, {scaled}, {plain(f64)})
+    emit(g, "return", 0, {emit(g, "to.int.checked", i64, {down}, {plain(i64)}, nil, {{to = 5, passes = {}}})}, {})
+    raising(kinds, g)
+end
+
+-- Links `a` nodes, each `b` more than the one after it, and adds them up on the way
+-- back, letting go of each.
+do
+    local g: any, p: any = program("chain")
+    jump(g, 2, {p[1], p[2], constant(g, 0), emit(g, "const.nil", maybe, {}, {own(maybe)})})
+    local q: any = block(g, {plain(i64), plain(i64), plain(i64), own(maybe)})
+    branch(g, compared(g, "lt", q[3], q[1]), {to = 3, passes = q}, {to = 4, passes = {q[4], constant(g, 0)}})
+    local r: any = block(g, {plain(i64), plain(i64), plain(i64), own(maybe)})
+    local size: any = emit(g, "mul.wrapping", i64, {r[2], r[3]}, {plain(i64)})
+    local out: any = made(g, size, r[4], {to = 8, passes = {r[4]}})
+    jump(g, 2, {
+        r[1],
+        r[2],
+        emit(g, "add.wrapping", i64, {r[3], constant(g, 1)}, {
+            plain(i64)
+        }),
+        emit(g, "some", node, {out}, {own(maybe)})
+    })
+    local s: any = block(g, {own(maybe), plain(i64)})
+    branch(g, emit(g, "is.some", node, {s[1]}, {plain(bool)}), {to = 5, passes = s}, {to = 6, passes = s})
+    local t: any = block(g, {own(maybe), plain(i64)})
+    local held: any = emit(g, "unwrap", node, {t[1]}, {own(node)}, nil, {{to = 8, passes = {t[1]}}})
+    local more: any = emit(g, "load", i64, {held}, {plain(i64)}, {path = {SIZE}})
+    local after: any = emit(g, "take", maybe, {held}, {own(maybe)}, {path = {NEXT}})
+    emit(g, "release", node, {held}, {})
+    jump(g, 4, {after, emit(g, "add.wrapping", i64, {t[2], more}, {plain(i64)})})
+    local u: any = block(g, {own(maybe), plain(i64)})
+    emit(g, "release", maybe, {u[1]}, {})
+    jump(g, 7, {u[2]})
+    emit(g, "return", 0, {block(g, {plain(i64)})[1]}, {})
+    raising(kinds, g, {maybe})
+end
+
+-- Links `a` nodes and drops the first, which frees them all.
+do
+    local g: any, p: any = program("drop")
+    jump(g, 2, {p[1], constant(g, 0), emit(g, "const.nil", maybe, {}, {own(maybe)})})
+    local q: any = block(g, {plain(i64), plain(i64), own(maybe)})
+    branch(g, compared(g, "lt", q[2], q[1]), {to = 3, passes = q}, {to = 4, passes = {q[3], q[2]}})
+    local r: any = block(g, {plain(i64), plain(i64), own(maybe)})
+    local out: any = made(g, r[2], r[3], {to = 5, passes = {r[3]}})
+    jump(g, 2, {
+        r[1],
+        emit(g, "add.wrapping", i64, {r[2], constant(g, 1)}, {
+            plain(i64)
+        }),
+        emit(g, "some", node, {out}, {
+            own(maybe)
+        })
+    })
+    local s: any = block(g, {own(maybe), plain(i64)})
+    emit(g, "release", maybe, {s[1]}, {})
+    emit(g, "return", 0, {s[2]}, {})
+    raising(kinds, g, {maybe})
+end
+
+-- Puts `a` nodes in a list, which grows, and reads the one at `b`, which may not be
+-- there.
+do
+    local g: any, p: any = program("list")
+    local none: any = constant(g, 0)
+    local list: any = emit(g, "new.list", node, {none}, {own(nodes)}, {owner = "unique"}, {{to = 6, passes = {}}})
+    jump(g, 2, {p[1], p[2], none, list})
+    local q: any = block(g, {plain(i64), plain(i64), plain(i64), own(nodes)})
+    branch(g, compared(g, "lt", q[3], q[1]), {to = 3, passes = q}, {to = 4, passes = {q[2], q[4]}})
+    local r: any = block(g, {plain(i64), plain(i64), plain(i64), own(nodes)})
+    local lost: any = {to = 5, passes = {r[4]}}
+    local nobody: any = emit(g, "const.nil", maybe, {}, {own(maybe)})
+    local size: any = emit(g, "mul.wrapping", i64, {r[3], r[3]}, {plain(i64)})
+    local out: any = made(g, size, nobody, {to = 7, passes = {r[4], nobody}})
+    emit(g, "list.push", node, {r[4], out}, {}, nil, {lost})
+    jump(g, 2, {r[1], r[2], emit(g, "add.wrapping", i64, {r[3], constant(g, 1)}, {plain(i64)}), r[4]})
+    local s: any = block(g, {plain(i64), own(nodes)})
+    local found: any = emit(g, "load", i64, {s[2], s[1]}, {plain(i64)}, {path = {graph.AT, SIZE}}, {
+        {to = 5, passes = {s[2]}}
+    })
+    local length: any = emit(g, "length", nodes, {s[2]}, {plain(i64)})
+    emit(g, "release", nodes, {s[2]}, {})
+    emit(g, "return", 0, {emit(g, "add.wrapping", i64, {found, length}, {plain(i64)})}, {})
+    raising(kinds, g, {nodes})
+    raising(kinds, g)
+    raising(kinds, g, {nodes, maybe})
+end
+
+-- A node that names another without keeping it. The other goes first where `b` is 0,
+-- and the name with it. Gives what the name leads to, or -1.
+do
+    local g: any, p: any = program("weak")
+    local none: any = emit(g, "const.nil", maybe, {}, {own(maybe)})
+    local first: any = made(g, p[1], none, {to = 7, passes = {none}})
+    none = emit(g, "const.nil", maybe, {}, {own(maybe)})
+    local second: any = made(g, p[2], none, {to = 6, passes = {first, none}})
+    local kept: any = emit(g, "some", node, {first}, {own(maybe)})
+    emit(g, "weak.store", node, {second, kept}, {}, {path = {BACK}})
+    branch(g, compared(g, "eq", p[2], constant(g, 0)), {to = 2, passes = {kept, second}}, {
+        to = 3,
+        passes = {kept, second}
+    })
+    local q: any = block(g, {own(maybe), own(node)})
+    emit(g, "release", maybe, {q[1]}, {})
+    jump(g, 3, {emit(g, "const.nil", maybe, {}, {own(maybe)}), q[2]})
+    local r: any = block(g, {own(maybe), own(node)})
+    local named: any = emit(g, "weak.load", node, {r[2]}, {own(maybe)}, {path = {BACK}})
+    emit(g, "release", node, {r[2]}, {})
+    emit(g, "release", maybe, {r[1]}, {})
+    branch(g, emit(g, "is.some", node, {named}, {plain(bool)}), {to = 4, passes = {named}}, {to = 5, passes = {named}})
+    local there: any = block(g, {own(maybe)})[1]
+    local held: any = emit(g, "unwrap", node, {there}, {own(node)}, nil, {{to = 7, passes = {there}}})
+    local size: any = emit(g, "load", i64, {held}, {plain(i64)}, {path = {SIZE}})
+    emit(g, "release", node, {held}, {})
+    emit(g, "return", 0, {size}, {})
+    emit(g, "release", maybe, {block(g, {own(maybe)})[1]}, {})
+    emit(g, "return", 0, {constant(g, -1)}, {})
+    raising(kinds, g, {node, maybe})
+    raising(kinds, g, {maybe})
+end
+
+-- An i32 as a dynamic value: 1 for being one, 2 for being a u32, and what it was, times
+-- 4.
+do
+    local g: any, p: any = program("dynamic")
+    local small: any = emit(g, "narrow.wrapping", i32, {p[1]}, {plain(i32)})
+    local held: any = emit(g, "any.of", i32, {small}, {own(anything)}, {owner = "unique"})
+    local total: any = constant(g, 0)
+    for bit, type_ in ipairs({i32, u32}) do
+        local is: any = emit(g, "any.is", anything, {held}, {plain(bool)}, {type = type_})
+        local more: any = emit(g, "add.wrapping", i64, {total, constant(g, bit)}, {plain(i64)})
+        total = emit(g, "select", i64, {is, more, total}, {plain(i64)})
+    end
+    local back: any = emit(g, "any.to", i32, {held}, {plain(i32)}, nil, {{to = 2, passes = {held}}})
+    local whole: any = emit(g, "extend", i32, {back}, {plain(i64)})
+    local times: any = emit(g, "mul.wrapping", i64, {whole, constant(g, 4)}, {plain(i64)})
+    emit(g, "return", 0, {emit(g, "add.wrapping", i64, {times, total}, {plain(i64)})}, {})
+    raising(kinds, g, {anything})
+end
+
+-- Waits once a turn for `a` turns, with a node that it owns and a sum that it goes on
+-- with.
+do
+    local g: any, p: any = program("waits", true)
+    local nobody: any = emit(g, "const.nil", maybe, {}, {own(maybe)})
+    local held: any = made(g, p[2], nobody, {to = 7, passes = {nobody}})
+    jump(g, 2, {p[1], constant(g, 0), held})
+    local q: any = block(g, {plain(i64), plain(i64), own(node)})
+    branch(g, compared(g, "lt", constant(g, 0), q[1]), {to = 3, passes = q}, {to = 4, passes = {q[2], q[3]}})
+    local r: any = block(g, {plain(i64), plain(i64), own(node)})
+    local ends: any = {{to = 5, passes = {r[3]}}, {to = 6, passes = {r[3]}}}
+    emit(g, "poll", 0, {}, {}, {point = 1}, ends)
+    local size: any = emit(g, "load", i64, {r[3]}, {plain(i64)}, {path = {SIZE}})
+    emit(g, "poll", 0, {}, {}, {point = 2}, ends)
+    local product: any = emit(g, "mul.wrapping", i64, {size, r[1]}, {plain(i64)})
+    local sum: any = emit(g, "add.checked", i64, {r[2], product}, {plain(i64)}, nil, {ends[1]})
+    jump(g, 2, {emit(g, "sub.wrapping", i64, {r[1], constant(g, 1)}, {plain(i64)}), sum, r[3]})
+    local s: any = block(g, {plain(i64), own(node)})
+    emit(g, "release", node, {s[2]}, {})
+    emit(g, "return", 0, {s[1]}, {})
+    raising(kinds, g, {node})
+    emit(g, "release", node, {block(g, {own(node)})[1]}, {})
+    emit(g, "dropped", 0, {}, {})
+    raising(kinds, g, {maybe})
+end
+
+-- Calls that one twice, so two functions wait at once.
+do
+    local signature: any = programs[#programs].signature
+    local g: any, p: any = program("outer", true)
+    local sums: any = {}
+    for point = 1, 2 do
+        sums[
+            point
+        ] = emit(g, "call", 0, p, {plain(i64)}, {name = "typed.waits", signature = signature, point = point}, {
+            {to = 2, passes = {}},
+            {to = 3, passes = {}}
+        })
+    end
+    emit(g, "return", 0, {emit(g, "sub.wrapping", i64, {sums[1], constant(g, 1)}, {plain(i64)})}, {})
+    raising(kinds, g)
+    block(g, {})
+    emit(g, "dropped", 0, {}, {})
+end
+
+-- What the programs after this one need is only in a linked one: the constants of the
+-- unit and its module variables.
+const PLAIN_PROGRAMS = #programs
+const NAME = 2
+local text: any = graph.typeOf(all, "string")
+local named: any = graph.typeOf(all, "optional", {text})
+local callable: any = graph.typeOf(all, "function")
+local pack: any = graph.typeOf(all, "pack")
+const VARIABLES: any = {anything, named}
+
+-- Functions that the programs call as values.
+local helpers: any = {}
+
+local function helper(name: any): ...any
+    local g: any, p: any = begin("typed." .. name, {takes(i64, graph.PLAIN)}, {takes(i64, graph.PLAIN)}, true)
+    helpers[#helpers + 1] = g
+
+    return g, p
+end
+
+-- The length of a string of the unit, times `a`, and that of one kept in a variable,
+-- times `b`. Each run ends with the variable nil again.
+do
+    local g: any, p: any = program("text")
+    local hello: any = emit(g, "const.string", 0, {}, {trialheap.ref(text, 0)}, {constant = "héllo"})
+    local size: any = emit(g, "length", text, {hello}, {plain(i64)})
+    local kept: any = emit(g, "const.string", 0, {}, {trialheap.ref(text, 0)}, {
+        constant = ("a long string "):rep(20) .. "\0"
+    })
+    local own_: any = emit(g, "claim", text, {kept}, {own(text)})
+    emit(g, "module.replace", named, {emit(g, "some", text, {own_}, {own(named)})}, {}, {field = NAME})
+    local after: any = emit(g, "module.load", named, {}, {trialheap.ref(named, 0, true)}, {field = NAME})
+    local there: any = emit(g, "unwrap.ref", text, {after}, {trialheap.ref(text, 0, true)}, nil, {
+        {to = 2, passes = {}}
+    })
+    local long: any = emit(g, "length", text, {there}, {plain(i64)})
+    local one: any = emit(g, "mul.wrapping", i64, {p[1], size}, {plain(i64)})
+    local other: any = emit(g, "mul.wrapping", i64, {p[2], long}, {plain(i64)})
+    emit(g, "module.replace", named, {emit(g, "const.nil", named, {}, {own(named)})}, {}, {field = NAME})
+    emit(g, "return", 0, {emit(g, "add.wrapping", i64, {one, other}, {plain(i64)})}, {})
+    raising(kinds, g)
+end
+
+-- A function that captures nothing and one that has the program's `b` and a node, both
+-- as values.
+do
+    local double: any, d: any = helper("double")
+    emit(
+        double,
+        "return",
+        0,
+        {
+            emit(double, "mul.checked", i64, {d[1], constant(double, 2)}, {plain(i64)}, nil, {
+                {to = 2, passes = {}}
+            })
+        },
+        {}
+    )
+    raising(kinds, double)
+
+    local adds: any, e: any = helper("adds")
+    local more: any = emit(adds, "capture", i64, {}, {plain(i64)}, {field = 1})
+    local with: any = emit(adds, "capture", node, {}, {trialheap.ref(node, 0)}, {field = 2})
+    local size: any = emit(adds, "load", i64, {with}, {plain(i64)}, {path = {SIZE}})
+    local first: any = emit(adds, "add.wrapping", i64, {e[1], more}, {plain(i64)})
+    emit(adds, "return", 0, {emit(adds, "add.wrapping", i64, {first, size}, {plain(i64)})}, {})
+
+    local g: any, p: any = program("called")
+    local nobody: any = emit(g, "const.nil", maybe, {}, {own(maybe)})
+    local held: any = made(g, constant(g, 1000), nobody, {to = 5, passes = {nobody}})
+    local plainly: any = emit(g, "const.function", 0, {}, {trialheap.ref(callable, 0)}, {
+        name = "typed.double",
+        signature = double.signature
+    })
+    local value: any = emit(
+        g,
+        "closure",
+        0,
+        {p[2], held},
+        {own(callable)},
+        {
+            name = "typed.adds",
+            owner = "shared",
+            signature = {
+                parameters = {takes(i64, graph.PLAIN), takes(node, graph.OWN)},
+                results = {},
+                fails = false,
+                suspends = false,
+                frees = false
+            }
+        },
+        {{to = 4, passes = {}}}
+    )
+    local does: any = double.signature
+    local twice: any = emit(g, "call.value", 0, {plainly, p[1]}, {plain(i64)}, {signature = does}, {
+        {to = 3, passes = {value}}
+    })
+    local whole: any = emit(g, "call.value", 0, {value, twice}, {plain(i64)}, {signature = does}, {
+        {to = 3, passes = {value}}
+    })
+    jump(g, 2, {whole, value})
+    local q: any = block(g, {plain(i64), own(callable)})
+    emit(g, "release", callable, {q[2]}, {})
+    emit(g, "return", 0, {q[1]}, {})
+    raising(kinds, g, {callable})
+    raising(kinds, g)
+    raising(kinds, g, {maybe})
+end
+
+-- Calls a function that captures something through a dynamic value, with a pack.
+do
+    local calls: any = {
+        parameters = {takes(pack, graph.REF)},
+        results = {takes(pack, graph.OWN)},
+        fails = true,
+        suspends = false,
+        frees = true
+    }
+    local g: any, p: any = program("packed")
+    local nobody: any = emit(g, "const.nil", maybe, {}, {own(maybe)})
+    local held: any = made(g, constant(g, 1000), nobody, {to = 2, passes = {nobody}})
+    local value: any = emit(
+        g,
+        "closure",
+        0,
+        {p[2], held},
+        {own(callable)},
+        {
+            name = "typed.adds",
+            owner = "shared",
+            signature = {
+                parameters = {takes(i64, graph.PLAIN), takes(node, graph.OWN)},
+                results = {},
+                fails = false,
+                suspends = false,
+                frees = false
+            }
+        },
+        {{to = 3, passes = {}}}
+    )
+    local called: any = emit(g, "any.of", callable, {value}, {own(anything)}, {owner = "shared"})
+    local first: any = emit(g, "any.of", i64, {p[1]}, {own(anything)}, {owner = "shared"})
+    local given: any = emit(g, "pack.make", 0, {first}, {own(pack)}, {owner = "shared"})
+    local gave: any = emit(g, "call.dynamic", 0, {called, given}, {own(pack)}, {signature = calls}, {
+        {to = 4, passes = {called, given}}
+    })
+    local result: any = emit(g, "pack.get", 0, {gave, constant(g, 0)}, {trialheap.ref(anything, gave)})
+    local whole: any = emit(g, "claim", anything, {result}, {own(anything)})
+    emit(g, "release", pack, {gave}, {})
+    local number: any = emit(g, "any.to", i64, {whole}, {plain(i64)}, nil, {{to = 5, passes = {whole, called, given}}})
+    emit(g, "release", anything, {called}, {})
+    emit(g, "release", pack, {given}, {})
+    emit(g, "return", 0, {number}, {})
+    raising(kinds, g, {maybe})
+    raising(kinds, g)
+    raising(kinds, g, {anything, pack})
+    raising(kinds, g, {anything, anything, pack})
+end
+
+-- Reads the number of a node by its name, and reads it again once that is `a`.
+do
+    local gets: any = {
+        parameters = {takes(anything, graph.REF), takes(anything, graph.REF)},
+        results = {takes(anything, graph.OWN)},
+        fails = true,
+        suspends = false,
+        frees = true
+    }
+    local sets: any = {
+        parameters = {takes(anything, graph.REF), takes(anything, graph.OWN), takes(anything, graph.OWN)},
+        results = {},
+        fails = true,
+        suspends = false,
+        frees = true
+    }
+    local g: any, p: any = program("fields")
+
+    local function name(): any
+        local constant_: any = emit(g, "const.string", 0, {}, {trialheap.ref(text, 0)}, {constant = "size"})
+        local claimed: any = emit(g, "claim", text, {constant_}, {own(text)})
+
+        return emit(g, "any.of", text, {claimed}, {own(anything)}, {owner = "shared"})
+    end
+
+    local nobody: any = emit(g, "const.nil", maybe, {}, {own(maybe)})
+    local held: any = made(g, p[2], nobody, {to = 2, passes = {nobody}})
+    local object: any = emit(g, "any.of", node, {held}, {own(anything)}, {owner = "shared"})
+    local key: any = name()
+    local lost: any = {{to = 3, passes = {object, key}}}
+    local before: any = emit(g, "table.get", 0, {object, key}, {own(anything)}, {signature = gets}, lost)
+    local one: any = emit(g, "any.to", i64, {before}, {plain(i64)}, nil, {{to = 4, passes = {before, object, key}}})
+    local new: any = emit(g, "any.of", i64, {p[1]}, {own(anything)}, {owner = "shared"})
+    emit(g, "table.set", 0, {object, name(), new}, {}, {signature = sets}, lost)
+    local after: any = emit(g, "table.get", 0, {object, key}, {own(anything)}, {signature = gets}, lost)
+    local two: any = emit(g, "any.to", i64, {after}, {plain(i64)}, nil, {{to = 4, passes = {after, object, key}}})
+    emit(g, "release", anything, {object}, {})
+    emit(g, "release", anything, {key}, {})
+    local thousand: any = emit(g, "mul.wrapping", i64, {one, constant(g, 1000)}, {plain(i64)})
+    emit(g, "return", 0, {emit(g, "add.wrapping", i64, {thousand, two}, {plain(i64)})}, {})
+    raising(kinds, g, {maybe})
+    raising(kinds, g, {anything, anything})
+    raising(kinds, g, {anything, anything, anything})
+end
+
+-- `a` calls that each wait for the next one.
+do
+    local g: any, p: any = program("deep")
+    branch(g, compared(g, "lt", p[1], constant(g, 1)), {to = 2, passes = {p[2]}}, {to = 3, passes = p})
+    emit(g, "return", 0, {block(g, {plain(i64)})[1]}, {})
+    local q: any = block(g, {plain(i64), plain(i64)})
+    local less: any = emit(g, "sub.wrapping", i64, {q[1], constant(g, 1)}, {plain(i64)})
+    local rest: any = emit(g, "call", 0, {less, q[2]}, {plain(i64)}, {name = "typed.deep", signature = g.signature}, {
+        {to = 4, passes = {}}
+    })
+    emit(g, "return", 0, {emit(g, "add.wrapping", i64, {rest, q[1]}, {plain(i64)})}, {})
+    raising(kinds, g)
+end
+
+-- Those of tests/helpers/typedruns.nupp, which the interpreter runs too.
+local shared: any, methods: any = typedruns.programs(all)
+do
+    local runs: any = {}
+    for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
+        for _, case in ipairs(cases) do
+            runs["runs." .. case.name] = true
+        end
+    end
+    for _, g in ipairs(shared) do
+        local list: any = runs[g.name] and programs or helpers
+        list[#list + 1] = g
+    end
+end
+
+-- A function in the text of the machine IR, called `name`, that takes `count` words. It
+-- goes to `callees[N]` where the word `picks` says is N, with the words `passes`, gives
+-- its result and leaves its status in the context.
+local function dispatching(name: any, count: any, picks: any, passes: any, callees: any): any
+    local lines: any, blocks: any = {}, {}
+    local parameters: any, words: any = {}, {}
+    for index = 0, count do
+        parameters[#parameters + 1] = "v" .. index .. ": i64"
+        words[#words + 1] = "i64"
+    end
+    local passed: any = {}
+    for index in ipairs(passes) do
+        passed[index] = "i64"
+    end
+    lines[1] = ("function %%%s(%s) -> i64 tail {"):format(name, table.concat(words, ", "))
+    lines[2] = ("sig0 = (%s) -> (i64, i64) tail"):format(table.concat(passed, ", "))
+    for at, callee in ipairs(callees) do
+        lines[#lines + 1] = ("fn%d = %%%s sig0"):format(at, callee[2])
+    end
+    lines[#lines + 1] = ("block0(%s):"):format(table.concat(parameters, ", "))
+    local value = 100
+    for at, callee in ipairs(callees) do
+        lines[#lines + 1] = ("v%d = iconst.i64 %d"):format(value, callee[1])
+        lines[#lines + 1] = ("v%d = icmp eq %s, v%d"):format(value + 1, picks, value)
+        lines[#lines + 1] = ("brif v%d, block%d(), block%d()"):format(value + 1, 2 * at - 1, 2 * at)
+        lines[#lines + 1] = ("block%d:"):format(2 * at - 1)
+        lines[#lines + 1] = ("v%d, v%d = call fn%d(%s)"):format(value + 2, value + 3, at, table.concat(passes, ", "))
+        lines[#lines + 1] = ("store.i64 v%d, v0+%d"):format(value + 3, STATUS)
+        lines[#lines + 1] = ("return v%d"):format(value + 2)
+        lines[#lines + 1] = ("block%d:"):format(2 * at)
+        value += 4
+    end
+    lines[#lines + 1] = "trap user1"
+    lines[#lines + 1] = "}"
+    local f: any = reader.read(table.concat(lines, "\n") .. "\n")[1]
+    -- The reader takes a function outside the text for one of C's.
+    for _, signature in ipairs(f.signatures) do
+        signature.convention = machine.INTERNAL
+    end
+
+    return f
+end
+
+-- A function called `name` that takes `count` words and gives what `callee` does for
+-- them.
+local function forwarding(name: any, count: any, callee: any): any
+    local parameters: any, words: any, passes: any = {}, {}, {}
+    for index = 1, count do
+        parameters[index], words[index], passes[index] = ("v%d: i64"):format(index - 1), "i64", "v" .. index - 1
+    end
+    local f: any = reader.read(
+        table.concat(
+            {
+                ("function %%%s(%s) -> i64 tail {"):format(name, table.concat(words, ", ")),
+                ("sig0 = (%s) -> i64 tail"):format(table.concat(words, ", ")),
+                ("fn1 = %%%s sig0"):format(callee),
+                ("block0(%s):"):format(table.concat(parameters, ", ")),
+                ("v100 = call fn1(%s)"):format(table.concat(passes, ", ")),
+                "return v100",
+                "}"
+            },
+            "\n"
+        ) .. "\n"
+    )[1]
+    for _, signature in ipairs(f.signatures) do
+        signature.convention = machine.INTERNAL
+    end
+
+    return f
+end
+
+-- The module of every program, and the adapters of the functions it has objects of.
+local function module(): (any, any)
+    local functions: any = {}
+    for _, list in ipairs({programs, helpers}) do
+        for _, g in ipairs(list) do
+            functions[#functions + 1] = g
+        end
+    end
+
+    local unit: any = {
+        module = "typed",
+        types = all,
+        functions = functions,
+        entry = "",
+        methods = methods,
+        imports = {},
+        variables = VARIABLES,
+        features = {}
+    }
+    local called: any = adapters.add(unit)
+
+    return modules.open(memories.ofString(seal.seal(unit)), {}), called
+end
+
+-- The code beside the module's: what goes to a program, and what stands in for the
+-- runtime's `poll`.
+local function around(): any
+    local starts: any = {}
+    for id, g in ipairs(programs) do
+        starts[id] = {id, g.name}
+    end
+    local start: any, poll: any = UNIT .. ".program", "nupp.runtime.core.nativetasks.poll"
+
+    return {
+        [start] = {machine = dispatching(start, 4, "v1", {"v0", "v2", "v3"}, starts), depth = 1},
+        [poll] = {machine = forwarding(poll, 2, WAITS .. ".poll"), depth = 1}
+    }
+end
+
+-- An error is the reason with this added (nupp.core.typedunits).
+const FAILED = 4096
+
+-- What runs: a program, its arguments, how often its polls wait, its result, and the
+-- reason it fails for, where it does.
+local CASES: any = {
+    {"sum", 100, 3, 0, 15150},
+    {"sum", 3, 1 << 62, 0, 0, "overflow"},
+    {"fib", 20, 0, 0, 6765},
+    {"gcd", 1071, 462, 0, 21},
+    {"gcd", 7, 0, 0, 0, "zero"},
+    {"leibniz", 100000, 10000, 0, 31415},
+    {"chain", 1000, 3, 0, 1498500},
+    {"drop", 100000, 0, 0, 100000},
+    {"list", 1000, 31, 0, 1961},
+    {"list", 1000, 1000, 0, 0, "index"},
+    {"list", 0, 0, 0, 0, "index"},
+    {"weak", 41, 1, 0, 41},
+    {"weak", 41, 0, 0, -1},
+    {"dynamic", 7, 0, 0, 29},
+    {"dynamic", -7, 0, 0, -27},
+    {"waits", 10, 5, 0, 275},
+    {"waits", 10, 5, 1, 275},
+    {"waits", 10, 5, 7, 275},
+    {"waits", 10, 5, 20, 275},
+    {"waits", 3, 1 << 62, 3, 0, "overflow"},
+    {"outer", 6, 4, 0, 83},
+    {"outer", 6, 4, 13, 83},
+    {"outer", 6, 4, 24, 83},
+    {"text", 1, 0, 0, 6},
+    {"text", 3, 2, 0, 580},
+    {"called", 21, 7, 0, 1049},
+    {"called", 1 << 62, 7, 0, 0, "overflow"},
+    {"chain", 100000, 1, 0, 4999950000},
+    {"packed", 21, 7, 0, 1028},
+    {"fields", 5, 7, 0, 7005},
+    {"deep", 500000, 1, 0, 125000250001},
+    {"deep", 1 << 40, 1, 0, 0, "arena"}
+}
+
+-- A reason that isn't one of a failed check, which only has to be there.
+const ANY_REASON = "any"
+
+for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
+    for _, case in ipairs(cases) do
+        local reason: any = case.gives == nil and ANY_REASON or nil
+        CASES[#CASES + 1] = {"runs." .. case.name, case.a, case.b, case.polls, case.gives or 0, reason}
+    end
+end
+
+-- How native/corec/nativearena.h ends a program whose calls fill the arena.
+const ARENA_OVERFLOW_STATUS = 70
+
+local function quote(value: any): any
+    return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+end
+
+local function write(path: any, bytes: any): nil
+    local file: any = assert(io.open(path, "wb"))
+    file:write(bytes)
+    file:close()
+end
+
+-- Windows starts a command with a shell of its own, so there the text goes to sh in a
+-- file.
+const WINDOWS = package.config:sub(1, 1) == "\\"
+local COMMAND: any = WINDOWS and os.tmpname():gsub("\\", "/") or nil
+
+local function shell(command: any): ...any
+    local whole: any = command .. " 2>&1; echo __exit__:$?"
+    if WINDOWS then
+        write(COMMAND, whole)
+        whole = "sh " .. COMMAND
+    end
+    local pipe: any = assert(io.popen(whole))
+    local output: any = pipe:read("*a")
+    pipe:close()
+
+    return math.tointeger(tonumber(output:match("__exit__:(%d+)%s*$"))), (output:gsub("__exit__:%d+%s*$", ""))
+end
+
+local function read(path: any): any
+    local file: any = io.open(path, "rb")
+    if not file then
+        return nil
+    end
+    local bytes: any = file:read("*a")
+    file:close()
+
+    return bytes
+end
+
+local function packed(values: any): any
+    local out: any = {}
+    for _, value in ipairs(values) do
+        for at = 0, 7 do
+            out[#out + 1] = string.char(value >> at * 8 & 255)
+        end
+    end
+
+    return table.concat(out)
+end
+
+local function wordAt(bytes: any, index: any): any
+    local value: any = 0
+    for at = 8, 1, -1 do
+        value = value << 8 | bytes:byte((index - 1) * 8 + at)
+    end
+
+    return value
+end
+
+local HERE: any = ROOT .. "/tests/core/units/nupp/core/"
+local fixtures: any = {}
+for name, file in pairs({[UNIT] = "typedunits.nupp", [WAITS] = "typedwaits.nupp"}) do
+    fixtures[#fixtures + 1] = {moduleName = name, path = HERE .. file, include = "tests/core/units"}
+end
+
+-- This machine's platform.
+local function host(): any
+    local status: any, name: any = shell("uname -sm")
+    local system: any, processor: any = name:match("^(%S+) (%S+)")
+    assert(status == 0 and system ~= nil, "a platform is needed: " .. name)
+    if WINDOWS then
+        return "x86_64-pc-windows-msvc"
+    end
+
+    return (
+        processor == "arm64" and "aarch64" or processor
+    ) .. (system == "Darwin" and "-apple-darwin" or "-unknown-linux-gnu")
+end
+
+local target: any = arg[2] or host()
+
+-- The command that runs the programs made for `mode`, and the bundle it is given.
+local function linked(mode: any): (any, any)
+    local bundle: any = BUILD .. "/typed-" .. mode .. ".bundle"
+    local directory: any = BUILD .. "/typed-" .. mode .. "-" .. target
+    shell("mkdir -p " .. quote(directory))
+    local lines: any = {}
+    local m: any, called: any = module()
+    nativeprogram.emit(
+        {
+            module = m,
+            adapters = called,
+            modules = fixtures,
+            roots = {{UNIT, "run"}, {WAITS, "poll"}},
+            code = around(),
+            entries = {UNIT .. ".run"}
+        },
+        target,
+        mode,
+        sharedcache.directory("kernels"),
+        function(text: any): nil
+            lines[#lines + 1] = text
+        end
+    )
+    write(directory .. "/runtime.s", table.concat(lines))
+    write(directory .. "/runtime-layout.h", "")
+    write(directory .. "/entry.c", read(ROOT .. "/tests/core/units/typedentry.c"))
+    local linker: any = os.getenv("NUPP_CORE_PROGRAM_LINK") or "sh " .. quote(ROOT .. "/scripts/core-bridge")
+    local status: any, output: any = shell(
+        ("NUPP_CORE_BRIDGE_DIR=%s %s --program=%s"):format(quote(directory .. "/bridge"), linker, quote(directory))
+    )
+    assert(status == 0, "program link failed: " .. output)
+    write(bundle, transport.encode("catalog", 0, ("\0"):rep(8), ("\0"):rep(8), 1048576, 2))
+    local built: any = assert(output:match("([^\r\n]+)\r?\n?$"), "program link gave no path") .. "/nupp-core"
+    local runs: any = os.getenv("NUPP_CORE_BRIDGE")
+
+    return (runs and runs ~= "" and quote(runs) .. " " or "") .. quote(built), bundle
+end
+
+local numbers: any = {}
+for id, g in ipairs(programs) do
+    numbers[g.name:gsub("^typed%.", "")] = id
+end
+local passed, failures = 0, 0
+local asked: any = arg[1] or "all"
+for _, mode in ipairs(asked == "all" and {"normal", "spill"} or {asked}) do
+    local tool: any, bundle: any = linked(mode)
+    for _, case in ipairs(CASES) do
+        local reason: any = case[6]
+        local code: any = state.REASONS[reason or ""] or 0
+        local wants: any = {case[5], reason and reason ~= "arena" and FAILED + code or 0, 0}
+        for what, want in ipairs(wants) do
+            local label: any = ("typed %s %s(%d, %d) waiting %d"):format(mode, case[1], case[2], case[3], case[4])
+            local input: any, output: any = bundle .. ".in", bundle .. ".out"
+            write(input, packed({0, numbers[case[1]], case[2], case[3], case[4], what - 1}))
+            os.remove(output)
+            local status: any, text: any = shell(
+                ("%s %s %s %s"):format(tool, quote(bundle), quote(input), quote(output))
+            )
+            local bytes: any = read(output)
+            if reason == "arena" then
+                local ended: any = status == ARENA_OVERFLOW_STATUS and text:find("stack overflow", 1, true) ~= nil
+                passed += ended and 1 or 0
+                failures += ended and 0 or 1
+                if not ended then
+                    print(("FAIL %s: bridge %s %s"):format(label, tostring(status), text))
+                end
+                break
+            end
+            local kind: any = ({"result", "status", "objects left"})[what]
+            if status ~= 0 or not bytes or #bytes ~= 16 then
+                failures += 1
+                print(("FAIL %s: bridge %s %s"):format(label, tostring(status), text))
+            elseif what == 1 and reason or what == 2 and reason == ANY_REASON and wordAt(bytes, 1) >= FAILED then
+                passed += 1
+            elseif wordAt(bytes, 1) ~= want or wordAt(bytes, 2) ~= 0 then
+                failures += 1
+                print(
+                    ("FAIL %s: %s %d, not %d (error %d)"):format(label, kind, wordAt(bytes, 1), want, wordAt(bytes, 2))
+                )
+            else
+                passed += 1
+            end
+        end
+    end
+end
+print(("%d passed, %d failed"):format(passed, failures))
+os.exit(failures == 0 and 0 or 1)

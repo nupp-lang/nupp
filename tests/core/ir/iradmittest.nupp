@@ -1,0 +1,222 @@
+--[[
+Which functions of a typed IR module are verified before one of them runs
+(nupp.core.ir.admit): all that it can reach, whatever way that is, and no others.
+]]
+local loader: any = require
+local test = require("assert")
+local typedbytes = require("tests.helpers.typedbytes")
+local typedir = require("tests.helpers.typedir")
+local admit: any = loader("nupp.core.ir.admit")
+local interpret: any = loader("nupp.core.ir.interpret")
+local ir: any = loader("nupp.core.ir.graph")
+local layout: any = loader("nupp.core.ir.layout")
+local memory: any = loader("nupp.core.ir.memory")
+local modules: any = loader("nupp.core.ir.module")
+local seal: any = loader("nupp.core.ir.seal")
+
+local M = {}
+const plain, own, passed = typedir.plain, typedir.own, typedir.passed
+const signature, declare, value, effect = typedir.signature, typedir.declare, typedir.value, typedir.effect
+
+-- A function that gives what `calls` gives, or a number.
+local function answers(w: any, name: string, calls: string?): any
+    local g = declare(w, name, {}, {passed(w.i64, ir.PLAIN)})
+    ir.block(g, {})
+    local answer: integer = 0
+    if calls == nil then
+        answer = typedir.number(g, w, 7)
+    else
+        local takes = signature({}, {passed(w.i64, ir.PLAIN)})
+        answer = value(g, "call", 0, {}, plain(w.i64), {name = calls, signature = takes})
+    end
+    effect(g, "return", 0, {answer})
+
+    return g
+end
+
+local function opened(bytes: string): any
+    return admit.new(modules.open(memory.ofString(bytes), {}))
+end
+
+-- The names of what is admitted in `a`.
+local function names(a: any): string
+    local out: {string} = {}
+    for _, v in pairs(a.views) do
+        out[#out + 1] = v.name
+    end
+    table.sort(out)
+    test.eq(#out, a.count)
+
+    return table.concat(out, " ")
+end
+
+local function refused(a: any, name: string, says: string): nil
+    local ok, why = pcall(admit.named, a, name)
+    test.eq(ok, false, says)
+    test(tostring(why):find(says, 1, true) ~= nil, tostring(why))
+end
+
+function M.anEntryIsAdmittedWithWhatItReaches(): nil
+    local w = typedir.world()
+    typedir.declareNode(w)
+    typedir.declareFibonacci(w)
+    typedir.declareDrop(w)
+    answers(w, "first", "second")
+    answers(w, "second", "third")
+    answers(w, "third", nil)
+    -- Two that call each other.
+    answers(w, "ping", "pong")
+    answers(w, "pong", "ping")
+    local a = opened(seal.seal(w.unit))
+    test.eq(names(a), "")
+    admit.named(a, "second")
+    test.eq(names(a), "second third")
+    admit.named(a, "first")
+    test.eq(names(a), "first second third")
+    admit.named(a, "pong")
+    test.eq(names(a), "first ping pong second third")
+    -- A node is made in it, so its drop can run.
+    admit.named(a, "node")
+    test.eq(names(a), "drop first node ping pong second third")
+    test.eq(admit.named(a, "missing"), nil)
+    admit.all(a)
+    test.eq(a.count, #w.unit.functions)
+end
+
+function M.aProgramAdmitsWhatItStarts(): nil
+    local w = typedir.world()
+    typedir.declareFibonacci(w)
+    answers(w, "first", "second")
+    answers(w, "second", nil)
+    local program = typedir.program(w.unit, {})
+    test.eq(names(program.admitted), "")
+    local task = interpret.start(program, "first", {})
+    test.eq(names(program.admitted), "first second")
+    test.eq(interpret.run(task), "done")
+    test.eq(task.gives[1], 7)
+    test.eq(names(program.admitted), "first second")
+end
+
+-- A closure's function is reached where the closure is made, and a method of an
+-- interface by its name.
+function M.indirectCallsReachWhatTheyCanCall(): nil
+    local w = typedir.world()
+    typedir.declareNode(w)
+    answers(w, "captured", nil)
+    answers(w, "size of a node", nil)
+    answers(w, "size of a text", nil)
+    w.unit.methods[1] = {type = w.node, member = "size", calls = "size of a node"}
+    w.unit.methods[2] = {type = w.string, member = "size", calls = "size of a text"}
+    local kind = ir.typeOf(w.all, "function")
+    local g = declare(w, "makes", {}, {passed(kind, ir.OWN)}, {fails = true})
+    ir.block(g, {})
+    local made = value(g, "closure", 0, {}, own(kind), {name = "captured", owner = "shared"}, {{to = 2, passes = {}}})
+    effect(g, "return", 0, {made})
+    typedir.raising(g, w, {})
+    local asks = declare(w, "asks", {passed(w.node, ir.REF)}, {passed(w.i64, ir.PLAIN)})
+    local _, p = ir.block(asks, {typedir.ref(w.node, -1)})
+    -- What it is called on isn't in the signature.
+    local takes = signature({}, {passed(w.i64, ir.PLAIN)})
+    effect(asks, "return", 0, {
+        value(asks, "call.interface", 0, {p[1]}, plain(w.i64), {
+            name = "size",
+            signature = takes
+        })
+    })
+    local a = opened(seal.seal(w.unit))
+    admit.named(a, "makes")
+    test.eq(names(a), "captured makes")
+    admit.named(a, "asks")
+    test.eq(names(a), "asks captured makes size of a node size of a text")
+end
+
+-- A module's variables have what its entry gave them.
+function M.readingAVariableReachesTheEntry(): nil
+    local w = typedir.world()
+    w.unit.variables[1] = w.i64
+    local g = declare(w, "reads", {}, {passed(w.i64, ir.PLAIN)})
+    ir.block(g, {})
+    effect(g, "return", 0, {value(g, "module.load", w.i64, {}, plain(w.i64), {field = 1})})
+    local runs = declare(w, "main", {}, {}, {frees = true})
+    ir.block(runs, {})
+    effect(runs, "module.replace", w.i64, {typedir.number(runs, w, 1)}, {field = 1})
+    effect(runs, "return", 0, {})
+    w.unit.entry = "main"
+    local a = opened(seal.seal(w.unit))
+    admit.named(a, "reads")
+    test.eq(names(a), "main reads")
+end
+
+-- What a bad function is part of isn't admitted, and the rest of the module is.
+function M.aBadFunctionStopsWhatReachesIt(): nil
+    local w = typedir.world()
+    answers(w, "first", "second")
+    answers(w, "alone", nil)
+    local g = declare(w, "second", {}, {passed(w.i64, ir.PLAIN)})
+    ir.block(g, {})
+    effect(g, "return", 0, {typedir.text(g, w, "no number")})
+    local a = opened(seal.seal(w.unit))
+    refused(a, "first", "second: ")
+    test.eq(names(a), "")
+    refused(a, "second", "second: ")
+    admit.named(a, "alone")
+    test.eq(names(a), "alone")
+end
+
+function M.aCallKeepsTheSignatureOfWhatItCalls(): nil
+    local w = typedir.world()
+    answers(w, "first", "second")
+    local g = declare(w, "second", {}, {passed(w.f64, ir.PLAIN)})
+    ir.block(g, {})
+    effect(g, "return", 0, {value(g, "const", w.f64, {}, plain(w.f64), {constant = -0.5})})
+    answers(w, "outward", "tests.answer")
+    w.unit.imports[1] = {name = "tests.answer", kind = "library", signature = signature({}, {passed(w.f64, ir.PLAIN)})}
+    local a = opened(seal.seal(w.unit))
+    refused(a, "first", "calls second by another signature")
+    refused(a, "outward", "calls tests.answer by another signature")
+end
+
+-- The list in a function's row is only what somebody wrote there.
+function M.theListOfNeedsHasToBeTheBodys(): nil
+    local w = typedir.world()
+    answers(w, "first", "second")
+    answers(w, "second", nil)
+    answers(w, "third", nil)
+    local bytes = seal.seal(w.unit)
+    local _, needs, length = typedbytes.section(bytes, layout.NEEDS)
+    test.eq(length, 8)
+    test.eq(typedbytes.word(bytes, needs // 4 + 1), 1)
+    local other = typedbytes.fitted(typedbytes.spliced(bytes, needs + 4, typedbytes.put(2)))
+    refused(opened(other), "first", "needs what its row doesn't say")
+
+    -- With the list given to a function that needs nothing.
+    local _, rows = typedbytes.section(bytes, layout.FUNCTIONS)
+    local stride: integer = layout.SECTIONS[layout.FUNCTIONS + 1].stride
+    local at = rows + layout.FUNCTION_NEEDS * 4 as integer
+    local moved = typedbytes.spliced(bytes, at, typedbytes.put(0) .. typedbytes.put(0))
+    moved = typedbytes.spliced(moved, at + stride, typedbytes.put(0) .. typedbytes.put(1))
+    local a = opened(typedbytes.fitted(moved))
+    refused(a, "first", "needs what its row doesn't say")
+    refused(a, "second", "doesn't need all that its row says")
+    admit.named(a, "third")
+    test.eq(names(a), "third")
+end
+
+-- Only the bodies that are reached are read.
+function M.aLargeModuleIsReadInPart(): nil
+    local w = typedir.world()
+    for number = 0, 299 do
+        answers(w, "f" .. tostring(number), number % 3 > 0 and "f" .. tostring(number - 1) or nil)
+    end
+    local whole = memory.ofString(seal.seal(w.unit))
+    local a = admit.new(modules.open(whole, {}))
+    local before: integer = whole.copied
+    admit.named(a, "f299")
+    test.eq(names(a), "f297 f298 f299")
+    local one: integer = (whole.copied as integer) - before
+    admit.all(a)
+    local all: integer = (whole.copied as integer) - before
+    test(one * 50 < all, ("%d bytes of %d copied"):format(one, all))
+end
+
+return M

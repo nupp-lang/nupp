@@ -1,0 +1,204 @@
+--[[
+Whether a frame saved in one version of a function goes on in another
+(nupp.core.ir.schema): by the names of its variables, their types and their owners.
+]]
+local loader: any = require
+local test = require("assert")
+local typedir = require("tests.helpers.typedir")
+local ir: any = loader("nupp.core.ir.graph")
+local memories: any = loader("nupp.core.ir.memory")
+local modules: any = loader("nupp.core.ir.module")
+local schema: any = loader("nupp.core.ir.schema")
+local seals: any = loader("nupp.core.ir.seal")
+local view: any = loader("nupp.core.ir.view")
+
+local M = {}
+
+const own, ref, plain, effect, value = typedir.own, typedir.ref, typedir.plain, typedir.effect, typedir.value
+
+-- A variable as a point has it: its name, and its value or, for a constant, 0.
+local function label(name: string, held: integer, constant: any?, which: integer?, among: integer?): any
+    return {
+        name = name,
+        which = which or 1,
+        among = among or 1,
+        value = held,
+        constant = constant ~= nil and {value = constant} or nil
+    }
+end
+
+-- The frame of a function at its one point, a call that waits. Its block is given a
+-- claim on a string, a number and a claim on a node. `write` adds what comes ahead of
+-- the call to the graph, and answers the call's labels and what is read after it.
+local function frame(write: function(any, any, {integer}): (any, {integer})): any
+    local w = typedir.world()
+    local g = typedir.declare(w, "tests.step", {}, {}, {fails = true, suspends = true, frees = true})
+    local _, p = ir.block(g, {own(w.string), plain(w.i64), own(w.node)})
+    local labels, after = write(g, w, p)
+    -- A claim that is still there is saved, whoever reads it.
+    for _, each in ipairs(p) do
+        local kept = g.modes[each] ~= ir.OWN
+        for _, other in ipairs(after) do
+            kept = kept or other == each
+        end
+        if not kept then
+            effect(g, "release", 0, {each})
+        end
+    end
+    effect(
+        g,
+        "call",
+        0,
+        {},
+        {
+            name = "snapshot.point",
+            signature = typedir.signature({}, {}, {
+                suspends = true
+            }),
+            point = 1
+        },
+        {{to = ir.UNWIND, passes = {}}}
+    )
+    g.labels[#g.kinds] = labels
+    effect(g, "jump", 0, {}, nil, {{to = 2, passes = after}})
+    local kept: any = {}
+    for index, each in ipairs(after) do
+        kept[index] = {type = g.types[each], mode = g.modes[each], origin = 0, loaned = false}
+    end
+    ir.block(g, kept)
+    effect(g, "dropped", 0, {})
+    -- What `write` made may have no release here, so the verifier isn't asked.
+    local module = modules.open(memories.ofString(seals.graph(g, w.all)), {})
+
+    return schema.of(view.open(module, 0), schema.labelsOf(g))[1]
+end
+
+-- The frame of `title`, `count` and `node`, in the order `order` has them.
+local function usual(order: {integer}): any
+    const NAMES = {"title", "count", "node"}
+
+    return frame(function(_: any, _: any, p: {integer}): (any, {integer})
+        local labels: any, after: {integer} = {}, {}
+        for index, each in ipairs(order) do
+            labels[index], after[index] = label(NAMES[each], p[each]), p[each]
+        end
+
+        return labels, after
+    end)
+end
+
+local function refused(old: any, new: any, why: string): nil
+    local found, reason = schema.match(old, new)
+    test.eq(found, nil)
+    test.eq(reason, why)
+end
+
+function M.aFrameGoesOnAsItself(): nil
+    local found, why = schema.match(usual({1, 2, 3}), usual({1, 2, 3}))
+    test.eq(why, nil)
+    test.eq(#found.entries, 3)
+    test.eq(#found.released, 0)
+    for index, source in ipairs(found.entries) do
+        test.eq(source.from, index)
+        test.eq(source.claims, false)
+    end
+end
+
+function M.whatTheNewVersionDoesNotReadIsReleased(): nil
+    local found = schema.match(usual({1, 2, 3}), usual({2, 3}))
+    test.eq(#found.entries, 2)
+    test.eq(found.entries[1].from, 2)
+    test.eq(table.concat(found.released, " "), "1")
+end
+
+function M.aVariableItNeedsHasToBeThere(): nil
+    refused(usual({1, 3}), usual({1, 2, 3}), "count isn't in the saved frame")
+end
+
+function M.aConstantIsMadeAgain(): nil
+    local old = frame(function(_: any, _: any, p: {integer}): (any, {integer})
+        return {label("title", p[1]), label("count", 0, 7)}, {p[1]}
+    end)
+    local found = schema.match(old, usual({1, 2}))
+    test.eq(found.entries[2].from, 0)
+    test.eq(found.entries[2].constant.value, 7)
+    local wrong = frame(function(_: any, _: any, p: {integer}): (any, {integer})
+        return {label("title", p[1]), label("count", 0, "seven")}, {p[1]}
+    end)
+    local none, why = schema.match(wrong, usual({1, 2}))
+    test.eq(none, nil)
+    test.contains(why, "was always seven")
+end
+
+function M.anotherTypeIsRefused(): nil
+    local old = frame(function(_: any, _: any, p: {integer}): (any, {integer})
+        return {label("count", p[1])}, {p[1]}
+    end)
+    local _, why = schema.match(old, usual({2}))
+    test.contains(why, "count was string")
+end
+
+-- Two variables of one name are told apart by their order, which says nothing once
+-- there are more or fewer of them.
+function M.anotherVariableOfTheNameIsRefused(): nil
+    local one = frame(function(_: any, _: any, p: {integer}): (any, {integer})
+        return {label("title", p[1], nil, 1, 2)}, {p[1]}
+    end)
+    refused(one, usual({1}), "title isn't in the saved frame")
+end
+
+function M.aValueWithNoNameIsRefused(): nil
+    local old = frame(function(_: any, _: any, p: {integer}): (any, {integer})
+        return {}, {p[1]}
+    end)
+    refused(old, old, "a value with no name isn't in the saved frame")
+end
+
+-- `held` is `title` in the old version and a claim of its own in the new one.
+function M.aSecondClaimIsAdded(): nil
+    local old = frame(function(_: any, _: any, p: {integer}): (any, {integer})
+        return {label("title", p[1]), label("held", p[1])}, {p[1]}
+    end)
+    local new = frame(function(g: any, w: any, p: {integer}): (any, {integer})
+        local held = value(g, "claim", w.string, {p[1]}, own(w.string))
+
+        return {label("title", p[1]), label("held", held)}, {p[1], held}
+    end)
+    local found = schema.match(old, new)
+    test.eq(found.entries[1].claims, false)
+    test.eq(found.entries[2].from, 1)
+    test.eq(found.entries[2].claims, true)
+    refused(new, old, "title and held are one value now and were not")
+end
+
+function M.aBorrowKeepsItsOwner(): nil
+    local function borrows(owner: string): any
+        return frame(function(g: any, w: any, p: {integer}): (any, {integer})
+            local name = value(g, "load", w.string, {p[3]}, ref(w.string, p[3]), {path = {typedir.NAME}})
+
+            return {label(owner, p[3]), label("name", name)}, {p[3], name}
+        end)
+    end
+
+    local found = schema.match(borrows("node"), borrows("node"))
+    test.eq(#found.entries, 2)
+    refused(borrows("node"), borrows("other"), "other isn't in the saved frame")
+end
+
+function M.anUnfinishedObjectHasTheSameFields(): nil
+    local function making(filled: boolean): any
+        return frame(function(g: any, w: any, p: {integer}): (any, {integer})
+            local made = value(g, "new", w.node, {}, own(w.node), {owner = "unique"})
+            if filled then
+                effect(g, "init", w.string, {made, p[1]}, {path = {typedir.NAME}})
+            end
+
+            return {label("made", made)}, {made}
+        end)
+    end
+
+    test.eq(making(true).entries[1].filled[1], "name")
+    refused(making(false), making(true), "made has other fields filled")
+end
+
+return M

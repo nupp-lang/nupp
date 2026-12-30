@@ -19,7 +19,6 @@ hands each what the one before it gave, whether that is a result, an error, or
 const calls = require("nupp.core.lowering.own.typed.calls")
 const ir = require("nupp.compiler.backend.ir")
 const objects = require("nupp.core.lowering.own.typed.objects")
-const points = require("nupp.core.ir.points")
 const reading = require("nupp.core.lowering.own.typed.reading")
 const state = require("nupp.core.lowering.own.typed.state")
 const {type Lowering} = require("nupp.core.lowering.own.typed.state")
@@ -35,7 +34,7 @@ const WORD_BYTES = state.WORD_BITS // state.BYTE_BITS
 local function pointAt(l: Lowering, at: integer): Point
     if l.points == nil then
         local made: {[integer]: Point} = {}
-        for _, point in ipairs(points.of(l.g)) do
+        for _, point in ipairs(reading.pointsOf(l.g)) do
             made[point.at] = point
         end
         l.points = made
@@ -58,7 +57,7 @@ local function addSaves(l: Lowering): nil
         end
         local values: {integer} = {}
         for _, id in ipairs(pointAt(l, at).saved) do
-            if id == points.CLOSURE then
+            if id == reading.CLOSURE then
                 values[#values + 1] = l.closure
                 continue
             end
@@ -66,20 +65,9 @@ local function addSaves(l: Lowering): nil
                 values[#values + 1] = calls.wordOf(l, l.held[l.named[id] + part - 1], kind)
             end
         end
-        local import = calls.importOf(
-            l,
-            SAVE,
-            ir.Signature(
-                params = {state.POINTER, ir.I64, ir.I64, ir.I64},
-                results = {state.POINTER},
-                convention = ir.INTERNAL
-            )
-        )
         local point = state.word(l, state.immediatesOf(l, at).point as integer)
         local id, count = state.word(l, l.id), state.word(l, #values)
-        l.last += 1
-        local frame = l.last
-        ir.instruction(f, ir.OP_CALL, frame, state.POINTER, {l.context, id, point, count}, 0, import)
+        local frame = calls.run(l, SAVE, {id, point, count}, true)
         for index, value in ipairs(values) do
             ir.append(f, ir.OP_STORE, 0, 0, 2, value, frame, 0, (index - 1) * WORD_BYTES, 0)
         end
@@ -103,7 +91,7 @@ local function goOn(l: Lowering, at: integer, frame: integer, given: integer, st
     local f = l.f
     local offset: integer = 0
     for _, id in ipairs(pointAt(l, at).saved) do
-        if id == points.CLOSURE then
+        if id == reading.CLOSURE then
             -- `enter` took it for all of the points.
             offset += WORD_BYTES
             continue
@@ -197,7 +185,7 @@ local function after(l: Lowering, at: integer): {integer}
     local g = l.g
     local ids: {integer} = {}
     for _, id in ipairs(pointAt(l, at).saved) do
-        if id ~= points.CLOSURE then
+        if id ~= reading.CLOSURE then
             ids[#ids + 1] = id
         end
     end
