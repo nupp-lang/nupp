@@ -1,14 +1,15 @@
 --[[
 What the code of some of a program's functions asks of the rest of the program
 (nupp.core.nativeprogram), so that several processes can each write a part of a large one.
+The parts take turns in the run of constants: the nth constant of each is among the nth
+places. So none has to know how many another has, and hardly any place is left empty.
+
 Its text is a word for each thing and then its bytes, as a constant's name can have any.
 ]]
 
+const codesizes = require("nupp.core.codesizes")
+const {type Sizes} = require("nupp.core.codesizes")
 const {type Constant} = require("nupp.core.lowering.own.typed.unit")
-
---- How many constants the functions of one part can read: the run of constants has this
---- many places for each part but the last.
-export const PLACES = 0x40000
 
 export type Found = {
     --- The constants the code reads, in the order of their places.
@@ -18,7 +19,10 @@ export type Found = {
     called: {string},
 
     --- The numbers of the functions that can suspend, from 1.
-    goesOn: {integer}
+    goesOn: {integer},
+
+    --- What the code is for.
+    sizes: Sizes?
 }
 
 local function put(out: {string}, kind: string, text: string): nil
@@ -36,6 +40,10 @@ export function write(found: Found): string
     end
     for _, id in ipairs(found.goesOn) do
         put(out, "suspends", tostring(id))
+    end
+
+    if found.sizes ~= nil then
+        put(out, "sizes", codesizes.write(found.sizes as Sizes))
     end
 
     return table.concat(out)
@@ -57,6 +65,8 @@ export function read(text: string): Found
         at = from + (length as integer) + 1
         if what == "call" then
             found.called[#found.called + 1] = body
+        elseif what == "sizes" then
+            found.sizes = codesizes.read(body)
         elseif what == "suspends" then
             found.goesOn[#found.goesOn + 1] = math.tointeger(tonumber(body)) as integer
         else

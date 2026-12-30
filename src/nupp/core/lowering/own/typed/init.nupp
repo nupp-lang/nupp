@@ -32,6 +32,7 @@ and how the function goes on is in nupp.core.lowering.own.typed.continuations.
 
 const calls = require("nupp.core.lowering.own.typed.calls")
 const cleanup = require("nupp.core.lowering.own.typed.cleanup")
+const codesizes = require("nupp.core.codesizes")
 const continuations = require("nupp.core.lowering.own.typed.continuations")
 const crossings = require("nupp.core.lowering.own.typed.crossing")
 const dynamic = require("nupp.core.lowering.own.typed.dynamic")
@@ -174,6 +175,7 @@ local function terminator(l: Lowering, at: integer, name: string): boolean
 end
 
 local function operation(l: Lowering, at: integer): nil
+    ir.because(l.f, reading.operationAt(l.g, at))
     local name = state.nameOf(l, at)
     local argument = reading.argumentOf(l.g, at)
     local kind = argument >= 0 and state.kindOf(l, argument) or ""
@@ -349,6 +351,7 @@ local function lowerBlock(l: Lowering, block: integer, resumes: integer): intege
     local frame: integer = 0
     local number = state.place(l, state.towards(block))
     l.naming = crossings.FIRST
+    ir.because(l.f, codesizes.ENTERING)
     if block == 1 then
         entered(l, number)
         if resumes ~= 0 then

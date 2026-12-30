@@ -223,6 +223,12 @@ export record Function
     -- Whether nothing outside names the function's blocks, instructions or values,
     -- so the allocator may number them again.
     renumbers: boolean?
+    -- What the instructions being added are for, as their number in what lowers to
+    -- them, and that of each one there is (nupp.core.codesizes).
+    cause: integer
+    causes: {integer}
+    -- How many times each was begun.
+    begun: {[integer]: integer}
     signatures: {Signature}
     importNames: {string}
     importSignatures: {integer}
@@ -281,6 +287,9 @@ export function new(name: string, signature: Signature): Function
     return Function(
         name = name,
         signature = signature,
+        cause = 0,
+        causes = {},
+        begun = {},
         signatures = {},
         importNames = {},
         importSignatures = {},
@@ -335,7 +344,7 @@ export function instruction(
 ): integer
     local at = #f.op + 1
     assert(at <= 1000000 and opNames[op] ~= nil, "S0: instruction limit or opcode")
-    f.op[at], f.result[at], f.kind[at] = op, result, kind
+    f.op[at], f.result[at], f.kind[at], f.causes[at] = op, result, kind, f.cause
     f.result2[at], f.kind2[at] = 0, 0
     f.firstArg[at], f.nargs[at] = #f.args + 1, #args
     f.imm[at], f.aux[at] = imm, aux
@@ -348,6 +357,12 @@ export function instruction(
     end
 
     return at
+end
+
+--- Says that the instructions from here on are for `cause`.
+export function because(f: Function, cause: integer): nil
+    f.cause = cause
+    f.begun[cause] = (f.begun[cause] or 0) + 1
 end
 
 --- Appends an instruction with the first `count` of three arguments, as `instruction`
@@ -368,7 +383,7 @@ export function append(
     assert(at <= 1000000, "S0: instruction limit")
     local args = f.args
     local start = #args + 1
-    f.op[at], f.result[at], f.kind[at] = op, result, kind
+    f.op[at], f.result[at], f.kind[at], f.causes[at] = op, result, kind, f.cause
     f.result2[at], f.kind2[at] = 0, 0
     f.firstArg[at], f.nargs[at] = start, count
     f.imm[at], f.aux[at] = imm, aux

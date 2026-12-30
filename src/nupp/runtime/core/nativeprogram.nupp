@@ -6,8 +6,9 @@ A program brings a description (nupp.core.nativeprogram writes it), which is all
 where the layouts of its types are, where its run of constants is, the layout numbers of an
 error and of a pack, what nupp.runtime.core.members is to read, where the lines of its
 source are, where the groups of its types are and whether a store that may close a cycle of
-owners is only counted, how many things there are to make, and four words for each: what it is, the
-place in the run it goes to, and two more that depend on what it is.
+owners is only counted, where the bytes of its strings are and the words of its function
+objects, how many things there are to make, and each of those
+(nupp.runtime.core.programdata).
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
@@ -26,8 +27,10 @@ const ownershipcheck = require("nupp.runtime.core.ownershipcheck")
 const strings = require("nupp.runtime.core.corestrings")
 
 const WORD_BYTES: uint64 = 8ULL
-const ENTRY_WORDS: uint64 = 4ULL
-const FIRST_ENTRY: uint64 = 72ULL
+const ENTRY_WORDS: uint64 = 2ULL
+const FIRST_ENTRY: uint64 = 88ULL
+const KIND_MASK: uint64 = 0xffULL
+const FIRST_MASK: uint64 = 0xffffffffULL
 
 -- Where in the room `open` is given the instances of the modules are, past the context.
 const WORLD: uint64 = 4096ULL
@@ -47,26 +50,32 @@ local function start(ctx: voidptr, description: uint64): nil
     objects.describe(ctx, wordAt(description, 4ULL))
     local run = wordAt(description, 1ULL)
     native.store64(ctx, nativestate.CONSTANTS, run)
-    local count = wordAt(description, 8ULL)
+    local texts, closures = wordAt(description, 8ULL), wordAt(description, 9ULL)
+    local count = wordAt(description, 10ULL)
     local index: uint64 = 0ULL
     while index < count do
         local entry = description + FIRST_ENTRY + index * ENTRY_WORDS * WORD_BYTES
-        local kind = wordAt(entry, 0ULL)
-        local place = run + wordAt(entry, 1ULL) * WORD_BYTES
-        local a, b = wordAt(entry, 2ULL), wordAt(entry, 3ULL)
+        local first, second = wordAt(entry, 0ULL), wordAt(entry, 1ULL)
+        local kind = first & KIND_MASK
+        local place = run + (first >> data.PLACE) * WORD_BYTES
+        local a, b = second & FIRST_MASK, second >> data.SECOND
         if kind == data.SAME then
             native.store64(native.pointer(place), 0, wordAt(run, a))
-        elseif kind == data.WORD then
-            native.store64(native.pointer(wordAt(place, 0ULL) + a), 0, b)
+        elseif kind == data.NIL then
+            local to, last = wordAt(place, 0ULL) + a, wordAt(place, 0ULL) + a + b * WORD_BYTES
+            while to < last do
+                native.store64(native.pointer(to), 0, values.NIL)
+                to = to + WORD_BYTES
+            end
         else
             local made: uint64 = 0ULL
             if kind == data.STRING or kind == data.NAME then
                 @unsafe do
                     local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-                    made = strings.make(h, a, b) & values.PAYLOAD
+                    made = strings.make(h, texts + a, b) & values.PAYLOAD
                 end
             elseif kind == data.FUNCTION then
-                made = objects.makeClosure(ctx, a)
+                made = objects.makeClosure(ctx, closures + a)
             else
                 made = objects.make(ctx, a)
             end

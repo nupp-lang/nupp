@@ -78,10 +78,14 @@ export struct State
     --- The errors nothing could raise, the first as a chain of what was added to it.
     lost: uint64
 
-    --- The lines of the source, or 0: their count and then for each the address of its
-    --- file's name, how many bytes that has, and its number.
+    --- The lines of the source, or 0: their count, and then a word for each. That has
+    --- its number, and above bit `LINE_BITS` where its file is from the count: how many
+    --- bytes the file's name has, and those.
     sources: uint64
 end
+
+--- How many bits of a line's word in `State.sources` are its number's.
+export const LINE_BITS = 32
 
 --- What there is for the context `ctx`.
 export function of(ctx: voidptr): State*
