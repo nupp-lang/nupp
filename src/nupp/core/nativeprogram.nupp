@@ -10,6 +10,7 @@ an interface, and the code that goes on from each function's points.
 
 const lowering = require("nupp.core.lowering.own.typed.unit")
 const machine = require("nupp.compiler.backend.ir")
+const programparts = require("nupp.core.programparts")
 const programtext = require("nupp.core.programtext")
 const reader = require("nupp.compiler.backend.reader")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
@@ -23,6 +24,7 @@ const failure = require("nupp.runtime.core.failure")
 const context = require("nupp.runtime.core.context")
 const units = require("nupp.core.ir.unit")
 const values = require("nupp.runtime.vm.values")
+const {type Found} = require("nupp.core.programparts")
 const {type Constant, type Lowered} = require("nupp.core.lowering.own.typed.unit")
 const {type Table} = require("nupp.core.lowering.own.typed.shapes")
 const {type Module} = require("nupp.core.ir.module")
@@ -69,6 +71,10 @@ const ENTRIES: {
 const RUN = "nupp_program_constants"
 const LAYOUTS = "nupp_program_layouts"
 const MEMBERS = "nupp_program_members"
+const LINES = "nupp_program_lines"
+
+-- The constants that the running program makes, each once.
+const MADE: {[string]: boolean} = {string = true, ["function"] = true, module = true}
 
 -- What the names of the runtime's functions start with, and where their source is.
 const RUNTIME = "nupp.runtime."
@@ -130,14 +136,15 @@ local function bytes(text: string): string
     return table.concat(lines)
 end
 
--- The function that goes on with a frame: into the code the table at place `at` of the
--- constants has for the frame's function.
+-- The function that goes on with a frame: into the frame's function, which the table at
+-- place `at` of the constants has, and which looks for what it goes on with where this
+-- leaves that. Its own parameters mean nothing then.
 local function entering(at: integer): machine.Function
     return reader.read(
         (
             [[
 function %%%s(i64, i64, i64, i64, i64, i64, i64) -> i64 tail {
-sig0 = (i64, i64, i64, i64, i64) -> (i64, i64) tail
+sig0 = (i64) -> (i64, i64) tail
 block0(v0: i64, v1: i64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64):
 v7 = load.i64 v0+%d
 v8 = load.i64 v7+%d
@@ -145,12 +152,25 @@ v9 = iconst.i64 3
 v10 = ishl v1, v9
 v11 = iadd v8, v10
 v12 = load.i64 v11
-v13, v14 = call_indirect sig0, v12(v0, v2, v3, v4, v5)
+store.i64 v2, v0+%d
+store.i64 v3, v0+%d
+store.i64 v4, v0+%d
+store.i64 v5, v0+%d
+v13, v14 = call_indirect sig0, v12(v0)
 store.i64 v14, v0+%d
 return v13
 }
 ]]
-        ):format(ENTER, nativestate.CONSTANTS as integer, at * WORD_BYTES, nativestate.STATUS as integer)
+        ):format(
+            ENTER,
+            nativestate.CONSTANTS as integer,
+            at * WORD_BYTES,
+            nativestate.RESUMING as integer,
+            nativestate.RESUMING as integer + WORD_BYTES,
+            nativestate.RESUMING as integer + 2 * WORD_BYTES,
+            nativestate.RESUMING as integer + 3 * WORD_BYTES,
+            nativestate.STATUS as integer
+        )
     )[1]
 end
 
@@ -219,12 +239,12 @@ local function starting(name: string): machine.Function
             (
                 [[
 function %%%s(i64) -> i64 tail {
-sig0 = (i64) -> i64 tail
+sig0 = (i64) -> (i64, i64) tail
 fn1 = %%%s sig0
 block0(v0: i64):
-v1 = call fn1(v0)
-store.i64 v1, v0+%d
-return v1
+v1, v2 = call fn1(v0)
+store.i64 v2, v0+%d
+return v2
 }
 ]]
             ):format(START_MAIN, name, nativestate.STATUS as integer)
@@ -362,6 +382,28 @@ local function constantOf(d: Data, constant: Constant, at: integer): integer | s
     end
 end
 
+-- The lines of the source by number, as `nativestate.locate` takes them.
+local function linesOf(d: Data): string
+    local files: {[string]: string}, count = {}, 0
+    local words: {integer | string} = {modules.count(d.m, layouts.SOURCES)}
+    for place = 1, words[1] as integer do
+        local source = modules.source(d.m, place) as units.Source
+        local file = units.shown(source.file)
+        local label = files[file]
+        if label == nil then
+            count += 1
+            label = d.symbol("file") .. "_" .. count
+            files[file] = label
+            addText(d, label, bytes(file .. "\0"))
+        end
+        words[#words + 1] = label as string
+        words[#words + 1] = #file
+        words[#words + 1] = source.line
+    end
+
+    return quads(words)
+end
+
 -- The data as text, for the platform `target`.
 local function dataText(d: Data, target: string): string
     local prefix = target:find("darwin", 1, true) and "_" or ""
@@ -380,11 +422,12 @@ local function dataText(d: Data, target: string): string
         addText(d, label, bytes(name .. "\0"))
         addEntry(d, start.NAME, #d.run + place - 1, label, #name)
     end
-    local description: {integer | string} = {LAYOUTS, RUN, d.errors, d.packs, MEMBERS, #d.entries // ENTRY_WORDS}
+    local description: {integer | string} = {LAYOUTS, RUN, d.errors, d.packs, MEMBERS, LINES, #d.entries // ENTRY_WORDS}
     for _, word in ipairs(d.entries) do
         description[#description + 1] = word
     end
     local name = prefix .. DESCRIPTION
+    addText(d, LINES, linesOf(d))
 
     return table.concat({
         ".data\n",
@@ -393,6 +436,7 @@ local function dataText(d: Data, target: string): string
         quads(words),
         (".p2align 3\n%s:\n"):format(RUN),
         quads(d.run),
+        prefix ~= "" and ".alt_entry " .. MEMBERS .. "\n" or "",
         MEMBERS .. ":\n",
         quads(described.words),
         (".p2align 3\n.globl %s\n%s:\n"):format(name, name),
@@ -418,7 +462,11 @@ export type Source = {
     modules: {any},
     roots: {{string}},
     code: {machine.Function},
-    entries: {string}
+    entries: {string},
+
+    --- What each part of the program's functions asks for, in order, where `emitPart`
+    --- wrote those.
+    found: {Found}?
 }
 
 -- Adds the functions of the runtime among those `called`, less the program's `own`, and
@@ -453,9 +501,103 @@ local function addCalled(called: {[string]: boolean}, own: {[string]: boolean}, 
     end
 end
 
+local function none(_: integer): boolean
+    return false
+end
+
+-- The module of `source` to be lowered, all of it or the functions that are `mine`.
+local function begun(source: Source, mine: (function(id: integer): boolean)?, first: integer): lowering.Begun
+    return lowering.begin(
+        source.module,
+        nativestate.RESULTS as integer,
+        context.SERVICE_SCOPE as integer,
+        nativestate.CONSTANTS as integer,
+        nativestate.RESUMING as integer,
+        layoutOf,
+        mine,
+        first
+    )
+end
+
+-- Writes the functions of `b` that are `mine`, and answers what they ask of the rest.
+local function functions(b: lowering.Begun, text: programtext.Writer, mine: (function(id: integer): boolean)?): Found
+    local whole = b.lowered
+    local found: Found = {constants = whole.constants, called = {}, goesOn = {}}
+    local called: {[string]: boolean} = {}
+    for id in ipairs(b.views) do
+        if mine == nil or mine(id) then
+            local fine, problem = pcall(lowering.add, b, id)
+            if not fine then
+                error(b.views[id].name .. ": " .. tostring(problem), 0)
+            end
+            local f = whole.functions[id] as machine.Function
+            whole.functions[id] = nil
+            for _, name in ipairs(f.importNames) do
+                if not called[name] then
+                    called[name] = true
+                    found.called[#found.called + 1] = name
+                end
+            end
+            if whole.goesOn[id] then
+                found.goesOn[#found.goesOn + 1] = id
+            end
+            text.add({machine = f, depth = 1})
+        end
+    end
+
+    return found
+end
+
+--- Writes part `part` of the `parts` that the functions of `source` are written in,
+--- from 1, for the platform `target`. `emit` takes what they all answer.
+--- @raises string when a function holds something with no machine form yet
+export function emitPart(
+    source: Source,
+    target: string,
+    mode: string,
+    part: integer,
+    parts: integer,
+    write: function(text: string): nil
+): Found
+    local function mine(id: integer): boolean
+        return id % parts == part - 1
+    end
+
+    local text = programtext.open(target, mode, nil, write)
+    local found = functions(begun(source, mine, (part - 1) * programparts.PLACES), text, mine)
+    assert(#found.constants <= programparts.PLACES, "a part of the program has too many constants")
+    text.close()
+
+    return found
+end
+
+-- The run of constants, whose places before each part's are empty where the one ahead
+-- has fewer. A string, function or module that a part ahead has is the same one.
+local function constantsOf(d: Data, found: {Found}): nil
+    local known: {[string]: integer} = {}
+    for index, part in ipairs(found) do
+        local first = (index - 1) * programparts.PLACES
+        while #d.run < first do
+            d.run[#d.run + 1] = 0
+        end
+        for offset, constant in ipairs(part.constants) do
+            local place, name = first + offset - 1, constant.kind .. " " .. constant.key
+            local before = known[name]
+            if before ~= nil and MADE[constant.kind] then
+                addEntry(d, start.SAME, place, before, 0)
+                d.run[place + 1] = 0
+            else
+                known[name] = place
+                d.run[place + 1] = constantOf(d, constant, place)
+            end
+        end
+    end
+end
+
 --- Writes `source` for the platform `target`, one function at a time. Answers how many
 --- bytes of the arena the runtime's longest chain of calls takes, but for one that
---- comes back to itself. `mode` is "normal", or "spill" to keep no value in a register.
+--- comes back to itself. Where other processes wrote the program's functions, it writes
+--- the rest. `mode` is "normal", or "spill" to keep no value in a register.
 --- @raises string when a function holds something with no machine form yet
 export function emit(
     source: Source,
@@ -466,16 +608,28 @@ export function emit(
 ): integer
     local m = source.module
     local errors_, packs = modules.typeNamed(m, "error"), modules.typeNamed(m, "pack")
-    local begun = lowering.begin(
-        m,
-        nativestate.RESULTS as integer,
-        context.SERVICE_SCOPE as integer,
-        nativestate.CONSTANTS as integer,
-        layoutOf
-    )
-    local whole = begun.lowered
     local text = programtext.open(target, mode, cacheDirectory, write)
+    local found = source.found
+    local b = begun(source, found ~= nil and none or nil, 0)
+    local whole = b.lowered
+    if found == nil then
+        found = {functions(b, text, nil)}
+    end
     local own: {[string]: boolean}, called: {[string]: boolean} = {}, {}
+    -- A frame has its function's number, from 1.
+    local resumes: {integer | string} = {0}
+    for id, g in ipairs(b.views) do
+        own[g.name] = true
+        resumes[id + 1] = 0
+    end
+    for _, part in ipairs(found as {Found}) do
+        for _, name in ipairs(part.called) do
+            called[name] = true
+        end
+        for _, id in ipairs(part.goesOn) do
+            resumes[id + 1] = programtext.symbolOf(b.views[id].name, target)
+        end
+    end
 
     local function add(f: machine.Function): nil
         own[f.name] = true
@@ -485,20 +639,6 @@ export function emit(
         text.add({machine = f, depth = 1})
     end
 
-    -- A frame has its function's number, from 1.
-    local resumes: {integer | string} = {0}
-    for id in ipairs(begun.views) do
-        lowering.add(begun, id)
-        local f = whole.functions[id] as machine.Function
-        local resumed: machine.Function? = whole.resumed[id]
-        whole.functions[id], whole.resumed[id] = nil, nil
-        add(f)
-        resumes[id + 1] = 0
-        if resumed ~= nil then
-            add(resumed as machine.Function)
-            resumes[id + 1] = programtext.symbolOf(resumed.name, target)
-        end
-    end
     local tables, numbers = laidOut(whole, m, source.adapters)
     local d = Data(
         whole = whole,
@@ -514,9 +654,7 @@ export function emit(
             return programtext.symbolOf(name, target)
         end
     )
-    for index, constant in ipairs(whole.constants) do
-        d.run[index] = constantOf(d, constant, index - 1)
-    end
+    constantsOf(d, found as {Found})
     local entered: {integer | string} = {}
     for number = 0, #tables do
         entered[number + 1] = 0
@@ -545,6 +683,15 @@ export function emit(
     addCalled(called, own, roots, sources)
     for _, entry in ipairs(ENTRIES) do
         entries[#entries + 1] = table.concat(entry, ".")
+    end
+
+    if source.found ~= nil then
+        -- The other files call these too.
+        for name in pairs(called) do
+            if not own[name] then
+                entries[#entries + 1] = name
+            end
+        end
     end
 
     local others: {string} = {}

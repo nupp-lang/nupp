@@ -17,6 +17,7 @@ const librarytexts = require("nupp.runtime.core.librarytexts")
 const nativeclaims = require("nupp.runtime.core.claims")
 const nativestate = require("nupp.runtime.core.nativestate")
 const objects = require("nupp.runtime.core.objects")
+const servicescope = require("nupp.runtime.core.servicescope")
 const strings = require("nupp.runtime.core.strings")
 
 --- Where after its header an error has its value, the next error, and its place and
@@ -63,6 +64,8 @@ const COLON_SPACE: uint64 = 0x203aULL
 -- The text `value` with the line at `position` ahead of it, for the claim on it, or
 -- `value` where it isn't a text or the program has no such line.
 local function located(ctx: voidptr, value: uint64, position: uint64): uint64
+    -- What is on the stack is made before the first branch.
+    local state = corestrings.Builder(0ULL, 0ULL)
     @unsafe do
         local lines = nativestate.of(ctx).sources
         local text = corestrings.header(value)
@@ -71,7 +74,6 @@ local function located(ctx: voidptr, value: uint64, position: uint64): uint64
         end
         local line = native.pointer(lines + LINES + (position - 1ULL) * LINE_BYTES)
         local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-        local state = corestrings.Builder(0ULL, 0ULL)
         local guard = corestrings.open(h, state as corestrings.Builder*)
         local builder = state as corestrings.Builder*
         local refused = corestrings.append(h, builder, native.load64(line, 0), native.load64(line, NAME_LENGTH))
@@ -257,12 +259,23 @@ export function add(ctx: voidptr, first: uint64, second: uint64): uint64
     return first
 end
 
---- Ends a call of a function of the runtime that answered `status`, at `position`. It
---- raised where `failed` isn't 0, and that is made an error here. Answers the status,
---- whose error has a place.
-export function caught(ctx: voidptr, status: uint64, failed: uint64, position: uint64): uint64
+--- Whether the last function of the runtime that native code called raised, which it
+--- has not afterwards.
+export function raising(ctx: voidptr): boolean
+    local scope = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    if native.load64(scope, native.fieldOffset<servicescope.ServiceScope>("error")) == 0ULL then
+        return false
+    end
+    native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("error"), 0ULL)
+
+    return true
+end
+
+--- Ends a call that answered `status`, at `position`, or `failed`, which is made an
+--- error here. Answers the status, whose error has a place.
+export function ended(ctx: voidptr, status: uint64, failed: boolean, position: uint64): uint64
     @unsafe do
-        if failed ~= 0ULL then
+        if failed then
             local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
             local held = native.load64(services, native.fieldOffset<guestscope.Services>("raised"))
             local level = native.load64(services, native.fieldOffset<guestscope.Services>("raisedLevel"))
@@ -288,6 +301,12 @@ export function caught(ctx: voidptr, status: uint64, failed: uint64, position: u
 
         return status
     end
+end
+
+--- Ends a call of a function of the runtime that answered `status`, or raised, as
+--- `ended` does.
+export function caught(ctx: voidptr, status: uint64, position: uint64): uint64
+    return ended(ctx, status, raising(ctx), position)
 end
 
 --- Keeps an error that nothing can raise for the report at the end of the program.

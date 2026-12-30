@@ -312,12 +312,17 @@ local function entered(l: Lowering, number: integer): nil
     end
 end
 
--- Lowers block `block` of the graph.
-local function lowerBlock(l: Lowering, block: integer): nil
+-- Lowers block `block` of the graph. The first goes to `resumes`, unless that is 0,
+-- where the function goes on with a frame, whose address this then answers.
+local function lowerBlock(l: Lowering, block: integer, resumes: integer): integer
     local g = l.g
+    local frame: integer = 0
     local number = state.place(l, state.towards(block))
-    if block == 1 and not l.resuming then
+    if block == 1 then
         entered(l, number)
+        if resumes ~= 0 then
+            frame = continuations.enter(l, resumes)
+        end
     else
         for place = reading.parametersFrom(
             g,
@@ -331,18 +336,29 @@ local function lowerBlock(l: Lowering, block: integer): nil
             state.hold(l, id, parts)
         end
     end
-    local last = reading.firstOf(g, block) + reading.lengthOf(g, block) - 1
-    for at = reading.firstOf(g, block), last do
+    local start = reading.firstOf(g, block)
+    local last = start + reading.lengthOf(g, block) - 1
+
+    local function lower(at: integer): nil
         operation(l, at)
     end
-    if state.nameOf(l, last) == "raise" or state.nameOf(l, last) == "dropped" then
-        l.cold[number] = true
+
+    for at = start, last do
+        operation(l, at)
+        continuations.divide(l, at, start, last, lower)
     end
+    if state.nameOf(l, last) == "raise" or state.nameOf(l, last) == "dropped" then
+        for made = number, #l.f.blockStart do
+            l.cold[made] = true
+        end
+    end
+
+    return frame
 end
 
--- The state of lowering `g` into a function called `name`.
-local function starting(g: Graph, layout: Layout, id: integer, name: string, resuming: boolean): Lowering
-    local f = ir.new(name, continuations.convention())
+-- The state of lowering `g`, which is function `id` of the program.
+local function starting(g: Graph, layout: Layout, id: integer): Lowering
+    local f = ir.new(g.name, ir.Signature(params = {}, results = {}, convention = ir.INTERNAL))
     f.renumbers = true
 
     return {
@@ -363,26 +379,51 @@ local function starting(g: Graph, layout: Layout, id: integer, name: string, res
         saves = {},
         detours = {},
         losses = {},
+        joins = {},
         raises = false,
         cold = {},
         label = -(reading.blocks(g) + 1),
         numbers = {},
         id = id,
-        resuming = resuming,
         points = nil
     }
 end
 
--- Lowers the blocks reached from the operations `from`, adds those a check or a call
--- goes to seldom, and gives each edge its target's number.
-local function finish(l: Lowering, from: {integer}): ir.Function
+--- Whether the function `g` can suspend, so that it is called again to go on.
+export function goesOn(g: Graph): boolean
+    return #reading.pointsOf(g) > 0
+end
+
+--- The machine IR of the verified function `g`, which is function `id` of the program.
+--- It has the blocks that can be reached, those a check or a call goes to seldom, and
+--- where it can suspend, what goes on with its frame, whose words are those of
+--- nupp.core.ir.points.
+--- @raises string when it holds something with no machine form yet
+export function lower(g: Graph, layout: Layout, id: integer): ir.Function
+    local l = starting(g, layout, id)
     local f = l.f
+    f.signature = calls.convention(l, g.signature, false, state.closes(l))
+    f.signatures[1] = f.signature
+    local found: {Point} = reading.pointsOf(g)
+    local from: {integer} = {1}
+    for index, point in ipairs(found) do
+        from[index + 1] = point.at + 1
+    end
+    local resumes = #found > 0 and state.named(l) or 0
+    local frame: integer = 0
     for block, seen in ipairs(reached(l, from)) do
-        if seen or block == 1 and not l.resuming then
-            lowerBlock(l, block)
+        if block == 1 then
+            frame = lowerBlock(l, block, resumes)
+        elseif seen then
+            lowerBlock(l, block, 0)
         end
     end
     continuations.addSeldom(l)
+    if resumes ~= 0 then
+        continuations.goOnFrom(l, resumes, frame, found, function(at: integer): nil
+            operation(l, at)
+        end)
+    end
     calls.addRaising(l)
     for edge, target in ipairs(f.edgeTarget) do
         if target < 0 then
@@ -392,36 +433,4 @@ local function finish(l: Lowering, from: {integer}): ir.Function
     f.cold = l.cold
 
     return f
-end
-
---- The machine IR of the verified function `g`. It is function
---- `id` of the program.
---- @raises string when it holds something with no machine form yet
-export function lower(g: Graph, layout: Layout, id: integer): ir.Function
-    local l = starting(g, layout, id, g.name, false)
-    l.f.signature = calls.convention(l, g.signature, false, state.closes(l))
-    l.f.signatures[1] = l.f.signature
-
-    return finish(l, {1})
-end
-
---- The machine IR of what goes on from the suspension points of `g`, or nil where it
---- has none. What a frame holds is in nupp.core.ir.points.
---- @raises string when it holds something with no machine form yet
-export function resume(g: Graph, layout: Layout, id: integer): ir.Function?
-    local found: {Point} = reading.pointsOf(g)
-    if #found == 0 then
-        return nil
-    end
-    local l = starting(g, layout, id, g.name .. ".resume", true)
-    l.f.signatures[1] = l.f.signature
-    local after: {integer} = {}
-    for index, point in ipairs(found) do
-        after[index] = point.at + 1
-    end
-    continuations.enter(l, found, function(at: integer): nil
-        operation(l, at)
-    end)
-
-    return finish(l, after)
 end

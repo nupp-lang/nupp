@@ -79,6 +79,13 @@ local function registered(these: {integer}, places: {integer}): {integer}
     return kept
 end
 
+-- Whether a function that gives `kinds` does so in two registers, as whole words: the
+-- first of them and the last, which is its status where it has one. One with a status
+-- always does, as what goes on with its frame knows nothing else of it.
+local function isPair(signature: Signature, kinds: {integer}): boolean
+    return #kinds > 1 or signature.fails or signature.suspends
+end
+
 --- The machine signature of `signature`. The call of a method takes its object ahead of
 --- the rest, and that of a function value what it runs after them.
 export function convention(l: Lowering, signature: Signature, object: boolean, closure: boolean): ir.Signature
@@ -95,8 +102,7 @@ export function convention(l: Lowering, signature: Signature, object: boolean, c
         params[#params + 1] = state.POINTER
     end
     local kinds = given(l, signature)
-    -- Two registers are of one kind, so with a status a float goes as a word.
-    local results = #kinds > 1 and {ir.isFloat(kinds[1]) and ir.I64 or kinds[1], kinds[#kinds]} or kinds
+    local results = isPair(signature, kinds) and {ir.I64, ir.I64} or kinds
 
     return ir.Signature(params = registered(params, inContext(params)), results = results, convention = ir.INTERNAL)
 end
@@ -138,64 +144,52 @@ export function parameterAt(l: Lowering, number: integer, kind: integer): intege
     return partOf(l, word, kind)
 end
 
---- Returns `values`, which are all the function gives. The code that goes on from a
---- suspension gives the first as a word and always a status, as what called it knows
---- nothing of the function.
+--- Returns `values`, which are all the function gives.
 export function returning(l: Lowering, values: {integer}): nil
-    local kinds = given(l, l.g.signature)
+    local signature = l.g.signature
+    local kinds = given(l, signature)
     for index = 2, #values - 1 do
         local whole = wordOf(l, values[index], kinds[index])
         ir.append(l.f, ir.OP_STORE, 0, 0, 2, whole, l.context, 0, resultPlace(l, index), 0)
     end
-    local count, first = math.min(#values, 2), values[1] or 0
-    if l.resuming then
-        count, first = 2, #values > 1 and wordOf(l, first, kinds[1]) or state.word(l, 0)
-    elseif count == 2 and ir.isFloat(kinds[1]) then
-        first = wordOf(l, first, kinds[1])
+    if not isPair(signature, kinds) then
+        ir.append(l.f, ir.OP_RETURN, 0, 0, #values, values[1] or 0, 0, 0, 0, 0)
+        return
     end
-    ir.append(l.f, ir.OP_RETURN, 0, 0, count, first, count == 2 and values[#values] or 0, 0, 0, 0)
+    local first = #values > 1 and wordOf(l, values[1], kinds[1]) or state.word(l, 0)
+    ir.append(l.f, ir.OP_RETURN, 0, 0, 2, first, wordOf(l, values[#values], kinds[#kinds]), 0, 0, 0)
 end
 
 --- Returns `status`, which isn't 0, and something for each result, which nobody reads.
 export function ending(l: Lowering, status: integer): nil
     local kinds = given(l, l.g.signature)
-    if l.resuming then
+    if isPair(l.g.signature, kinds) then
         ir.append(l.f, ir.OP_RETURN, 0, 0, 2, state.word(l, 0), status, 0, 0, 0)
-    elseif #kinds == 1 then
-        ir.append(l.f, ir.OP_RETURN, 0, 0, 1, status, 0, 0, 0, 0)
     else
-        ir.append(
-            l.f,
-            ir.OP_RETURN,
-            0,
-            0,
-            2,
-            state.literal(l, ir.isFloat(kinds[1]) and ir.I64 or kinds[1], 0),
-            status,
-            0,
-            0,
-            0
-        )
+        ir.append(l.f, ir.OP_RETURN, 0, 0, 1, status, 0, 0, 0, 0)
     end
 end
 
+-- What the names of the runtime's functions for dynamic values start with.
+const DYNAMIC = "nupp.runtime.core.dynamic."
+
 -- `math.floor`, which has no number among the library's functions.
 const FLOOR = "nupp.runtime.core.dynamic.unary.floor"
+
+-- Whether two dynamic values are equal without asking any metamethod, as a word.
+const SAME = "nupp.runtime.core.dynamic.binary.same"
 
 --- Calls function `id` of the core library, whose arguments are where a function leaves
 --- its results. It takes how many there are, and gives a word for `LIBRARY_END`.
 export const LIBRARY = "nupp.runtime.core.library.enter"
 
---- Ends such a call. It takes that word, whether the runtime failed, and what is
---- expected with the call's position above it, and gives the call's status.
+--- Ends such a call. It takes that word, and what is expected with the call's position
+--- above it, and gives the call's status.
 const LIBRARY_END = "nupp.runtime.core.library.settle"
 
---- Takes the status a function of the runtime gave, whether it failed instead, and the
---- operation's position, and gives the operation's status.
+--- Takes the status a function of the runtime gave and the operation's position, and
+--- gives the operation's status, which is an error where the function raised instead.
 export const CAUGHT = "nupp.runtime.core.failure.caught"
-
--- Where in the scope of the running service what the runtime failed with is.
-const SCOPE_ERROR = 8
 
 -- What `LIBRARY_END` is to make of a result, by its type's kind, and any other as it
 -- is.
@@ -260,26 +254,18 @@ local function enterRuntime(l: Lowering, name: string, arguments: {integer}, ans
     ir.instruction(l.f, ir.OP_CALL, answer, answer ~= 0 and state.POINTER or 0, arguments, 0, import)
 end
 
--- What the runtime failed with in its last call, or 0, which it is afterwards.
-local function runtimeFailure(l: Lowering): integer
-    local f = l.f
-    l.last += 2
-    local scope, failed = l.last - 1, l.last
-    ir.append(f, ir.OP_LOAD, scope, state.POINTER, 1, l.context, 0, 0, l.layout.scope, 0)
-    ir.append(f, ir.OP_LOAD, failed, ir.I64, 1, scope, 0, 0, SCOPE_ERROR, 0)
-    ir.append(f, ir.OP_STORE, 0, 0, 2, state.word(l, 0), scope, 0, SCOPE_ERROR, 0)
-
-    return failed
-end
-
---- What operation `at` gives, which is a call of a function that gives `kinds`: `first`
---- and what the function left in the context.
-export function receive(l: Lowering, at: integer, kinds: {integer}, first: integer): nil
+--- What operation `at` gives, which is a call of a function that gives `kinds`:
+--- `first`, what the function left in the context, and `last`, unless that is the
+--- function's status, for which it is 0.
+export function receive(l: Lowering, at: integer, kinds: {integer}, first: integer, last: integer): nil
     local parts: {integer} = {first}
     for index = 2, #kinds - 1 do
         l.last += 1
         parts[index] = l.last
         ir.append(l.f, ir.OP_LOAD, l.last, kinds[index], 1, l.context, 0, 0, resultPlace(l, index), 0)
+    end
+    if last ~= 0 then
+        parts[#kinds] = partOf(l, last, kinds[#kinds])
     end
     state.giveAll(l, at, parts)
 end
@@ -307,11 +293,11 @@ end
 local function invoke(l: Lowering, at: integer, target: Target, arguments: {integer}): nil
     local f, signature = l.f, state.signatureOf(l, at)
     local kinds = given(l, signature)
+    local pair = isPair(signature, kinds)
     local first = #kinds > 0 and l.last + 1 or 0
-    l.last += math.min(#kinds, 2)
+    l.last += pair and 2 or #kinds
     local status = l.last
-    local float = #kinds > 1 and ir.isFloat(kinds[1])
-    local kind = float and ir.I64 or kinds[1] or 0
+    local kind = pair and ir.I64 or kinds[1] or 0
     local made: integer
     local goal = target.signature
     if goal == nil then
@@ -321,10 +307,11 @@ local function invoke(l: Lowering, at: integer, target: Target, arguments: {inte
         table.insert(arguments, 1, target.address)
         made = ir.instruction(f, ir.OP_CALL_INDIRECT, first, kind, arguments, 0, #f.signatures)
     end
-    if #kinds > 1 then
-        ir.secondResult(f, made, status, kinds[#kinds])
+    if pair then
+        ir.secondResult(f, made, status, ir.I64)
     end
-    receive(l, at, kinds, float and partOf(l, first, kinds[1]) or first)
+    local last = not signature.fails and not signature.suspends and pair and status or 0
+    receive(l, at, kinds, #kinds > 1 and partOf(l, first, kinds[1]) or first, last)
     tell(l, at, signature, status)
 end
 
@@ -359,36 +346,58 @@ export function call(l: Lowering, at: integer, name: string): nil
     invoke(l, at, {import = importOf(l, name, signature), address = 0, signature = nil}, arguments)
 end
 
+-- Loads the first `count` of the values of `kinds` that a function left in the context.
+local function left(l: Lowering, kinds: {integer}, count: integer): {integer}
+    local parts: {integer} = {}
+    for index = 1, count do
+        l.last += 1
+        parts[index] = l.last
+        ir.append(l.f, ir.OP_LOAD, l.last, kinds[index], 1, l.context, 0, 0, resultPlace(l, index + 1), 0)
+    end
+
+    return parts
+end
+
 --- Calls the runtime's function `name` for operation `at` with all it takes. It gives
 --- its value as a word, or where it can fail or wait, its status, with the value's
---- words from `layout.results` on.
+--- words from `layout.results` on. One for dynamic values gives the latter always,
+--- though the IR may know that this call of it can't fail.
 export function callRuntime(l: Lowering, at: integer, name: string): nil
     local signature = state.signatureOf(l, at)
     local kinds = given(l, signature)
     local tells = signature.fails or signature.suspends
-    if not tells and #kinds > 1 then
+    local dynamic = name:sub(1, #DYNAMIC) == DYNAMIC
+    if not tells and not dynamic and #kinds > 1 then
         state.unsupported("a runtime function with several results, " .. name)
     end
     local arguments = passing(l, at)
-    l.last += #kinds > 0 and 1 or 0
-    local answer = #kinds > 0 and l.last or 0
+    local answers = dynamic or #kinds > 0
+    l.last += answers and 1 or 0
+    local answer = answers and l.last or 0
     enterRuntime(l, name, arguments, answer)
     if tells then
-        local failed, position = runtimeFailure(l), state.word(l, reading.positionOf(l.g, at))
+        local position = state.word(l, reading.positionOf(l.g, at))
         l.last += 1
         local status = l.last
-        enterRuntime(l, CAUGHT, {l.context, answer, failed, position}, status)
-        local parts: {integer} = {}
-        for index = 1, #kinds - 1 do
-            l.last += 1
-            parts[index] = l.last
-            ir.append(l.f, ir.OP_LOAD, l.last, kinds[index], 1, l.context, 0, 0, resultPlace(l, index + 1), 0)
-        end
-        state.giveAll(l, at, parts)
+        enterRuntime(l, CAUGHT, {l.context, answer, position}, status)
+        state.giveAll(l, at, left(l, kinds, #kinds - 1))
         tell(l, at, signature, status)
+    elseif dynamic then
+        state.giveAll(l, at, left(l, kinds, #kinds))
     elseif #kinds > 0 then
         state.giveAll(l, at, {partOf(l, answer, kinds[1])})
     end
+end
+
+--- Calls the runtime function `name` with the context and the words `takes`, and
+--- answers the word it gives, or 0 where `gives` is false.
+export function run(l: Lowering, name: string, takes: {integer}, gives: boolean): integer
+    local arguments: {integer} = {l.context, table.unpack(takes)}
+    l.last += gives and 1 or 0
+    local made = gives and l.last or 0
+    enterRuntime(l, name, arguments, made)
+
+    return made
 end
 
 --- Calls function `name` of the core library for operation `at`, with its operands as
@@ -399,6 +408,11 @@ export function callLibrary(l: Lowering, at: integer, name: string): nil
         return
     end
     local g, signature = l.g, state.signatureOf(l, at)
+    if name == "RAWEQUAL" and not signature.fails then
+        local same = run(l, SAME, {state.operand(l, at, 1), state.operand(l, at, 2)}, true)
+        state.give(l, at, partOf(l, same, ir.I8))
+        return
+    end
     local kinds, count = given(l, signature), reading.operandCount(g, at)
     for index = 1, count do
         local value, kind = state.operand(
@@ -418,12 +432,11 @@ export function callLibrary(l: Lowering, at: integer, name: string): nil
     l.last += 1
     local answer = l.last
     enterRuntime(l, LIBRARY, {l.context, state.word(l, id), state.word(l, counted)}, answer)
-    local failed = runtimeFailure(l)
     local gives = GIVES[state.kindOf(l, signature.results[1].type)] or codes.GIVES_ANY as integer
     local place = state.word(l, reading.positionOf(g, at) << GIVES_BITS | gives)
     l.last += 1
     local status = l.last
-    enterRuntime(l, LIBRARY_END, {l.context, answer, failed, place}, status)
+    enterRuntime(l, LIBRARY_END, {l.context, answer, place}, status)
     l.last += 1
     local result = l.last
     ir.append(l.f, ir.OP_LOAD, result, kinds[1], 1, l.context, 0, 0, resultPlace(l, 2), 0)
@@ -445,17 +458,6 @@ end
 export function callMethod(l: Lowering, at: integer, entry: integer): nil
     local convened = convention(l, state.signatureOf(l, at), true, false)
     invoke(l, at, {import = 0, address = entry, signature = convened}, placed(l, passing(l, at)))
-end
-
---- Calls the runtime function `name` with the context and the words `takes`, and
---- answers the word it gives, or 0 where `gives` is false.
-export function run(l: Lowering, name: string, takes: {integer}, gives: boolean): integer
-    local arguments: {integer} = {l.context, table.unpack(takes)}
-    l.last += gives and 1 or 0
-    local made = gives and l.last or 0
-    enterRuntime(l, name, arguments, made)
-
-    return made
 end
 
 -- Makes the error of a check that failed, given its place and reason as a word.
