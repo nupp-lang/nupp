@@ -17,3 +17,6 @@ export const WORD: uint64 = 4ULL
 
 --- A string's dynamic value: the same two words as a string.
 export const NAME: uint64 = 5ULL
+
+--- What another place has, which was made before: that place.
+export const SAME: uint64 = 6ULL

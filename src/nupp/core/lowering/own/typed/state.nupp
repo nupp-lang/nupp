@@ -18,6 +18,12 @@ export type Layout = {
     --- runtime takes last: it keeps what the runtime itself fails with.
     scope: integer,
 
+    --- Where in a context what goes on with a frame is, for the function that is called
+    --- to do so: four words, which are the address of the frame's words, or 0 where a
+    --- function is called to start, the point, and the first part and the status of
+    --- what the call it waits for gave.
+    resuming: integer,
+
     --- Where in a context the address of the unit's constants is: a run of words, each
     --- a string's or a function's address, or the storage of the module's variables.
     constants: integer,
@@ -148,9 +154,13 @@ export type Lowering = {
     saves: {Save},
     detours: {Detour},
 
-    -- In the code that goes on from suspension points, the calls that may not have
-    -- succeeded.
+    -- Where the function goes on from its suspension points, the calls that may not
+    -- have succeeded.
     losses: {Save},
+
+    -- By suspending operation, the block that what follows it is in, once it was
+    -- lowered.
+    joins: {[integer]: integer},
 
     -- Whether a check goes to the function's block for raising.
     raises: boolean,
@@ -162,10 +172,8 @@ export type Lowering = {
     label: integer,
     numbers: {[integer]: integer},
 
-    -- The function's number in the program, and whether this is the code that goes on
-    -- from its suspension points.
+    -- The function's number in the program.
     id: integer,
-    resuming: boolean,
 
     -- By suspending operation, what it keeps, once something asked.
     points: {[integer]: Point}?

@@ -95,6 +95,9 @@ const KNOWN: {
 -- An i64 that is 0, which is what a number the word holds whole is made of.
 const ZERO = values.TAG_INTEGER as integer
 
+-- Below this and not below its negative, an integer fits beside its tag.
+const SMALLEST = 1 << 47
+
 -- What is above the bits of a small number of type `kind`.
 local function smallOf(kind: string): integer
     return SMALL_TAG << TYPE_BITS | SMALL[kind] as integer
@@ -148,6 +151,17 @@ local function boxed(l: Lowering, type_: integer, parts: {integer}): integer
     end
 
     return calls.run(l, BOX, {value, state.word(l, KNOWN[kind] as integer)}, true)
+end
+
+-- The word of an integer operand `at` has first that is known and fits beside its tag,
+-- or nil.
+local function known(l: Lowering, at: integer): integer?
+    local value = l.constants[state.operandId(l, at, 1)]
+    if needsBox(l, reading.argumentOf(l.g, at)) and value is integer and value >= -SMALLEST and value < SMALLEST then
+        return ZERO | value & PAYLOAD
+    end
+
+    return nil
 end
 
 -- Whether the dynamic value `value` doesn't hold what type `type_` is.
@@ -223,7 +237,8 @@ export function dynamic(l: Lowering, at: integer, name: string): boolean
         case "any.of" -> do
             local parts: {integer} = {}
             state.addValues(l, reading.operandsFrom(l.g, at), 1, parts)
-            state.give(l, at, boxed(l, type_, parts))
+            local word = known(l, at)
+            state.give(l, at, word ~= nil and state.word(l, word) or boxed(l, type_, parts))
             yield true
         end
         case "any.view" -> do
