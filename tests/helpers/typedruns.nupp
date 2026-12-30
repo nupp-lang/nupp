@@ -4,7 +4,7 @@ native code calls: strings, the core library, packs, errors, dynamic values, fun
 with captures, methods and waits. Each takes two integers and gives one, or fails.
 
 The interpreter runs them in the suite irprogramstest, and native code in
-tests/core/units/typed.nupp, both held to `CASES`.
+tests/core/units/typed.nupp, both held to the cases of tests/helpers/typedcases.nupp.
 ]]
 local loader: any = require
 local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
@@ -13,16 +13,6 @@ local owned: any = loader("nupp.compiler.ir.ownedblocks")
 local operations: any = loader("nupp.core.ir.operations")
 
 const PLAIN, OWN, REF = ir.PLAIN, ir.OWN, ir.REF
-
---- A case: the program, its two arguments, how many polls wait, and what it gives, or
---- that it fails.
-export type Case = {
-    name: string,
-    a: integer,
-    b: integer,
-    polls: integer,
-    gives: integer?
-}
 
 -- The numbers of the types the programs use, by kind.
 local type Kinds = any
@@ -979,88 +969,3 @@ export function programs(all: any, prefix: string): ({any}, {any})
 
     return out, {{type = square, member = "tests.Shape.area", calls = prefix .. "area"}}
 end
-
-local function case(name: string, a: integer, b: integer, gives: integer?, polls: integer?): Case
-    return {name = name, a = a, b = b, polls = polls or 0, gives = gives}
-end
-
---- What each program does with some arguments, worked out by hand.
-export const CASES: {
-    Case
-} = {
-    case("text", 4, 7, -3),
-    case("text", -3, 0, nil),
-    case("repeated", 3, 5, 7),
-    case("repeated", 0, 0, 0),
-    case("repeated", 1, 9, 0),
-    case("packs", 0, 5, 44002),
-    case("packs", 1, 5, 43000),
-    case("packs", 2, 1 << 60, 42002),
-    case("packs", 4, 5, 40000),
-    case("wide", -9007199254740993, 9007199254740995, 18014398509481988),
-    case("wide", math.mininteger, 3, math.mininteger + 3),
-    case("operators", 3, 2, 60),
-    case("operators", -5, 1, -69),
-    case("operators", 5, -4, 31),
-    case("wrapping", 5, 3, 13),
-    case("wrapping", math.mininteger, 1, math.mininteger + 1),
-    case("sum", 9007199254740993, 2, 9007199254740995),
-    case("sum", math.maxinteger, 1, nil),
-    case("fails", 6, 6, 6),
-    case("fails", 6, 7, nil),
-    case("caught", 6, 6, 6),
-    case("caught", 6, 7, 3),
-    case("closure", 10, -20, -6),
-    case("dynamic", 10, -20, -6),
-    case("dynamic", 1 << 62, 1, (1 << 62) + 5),
-    case("mistaken", 1, 2, nil),
-    case("uncallable", 1, 2, nil),
-    case("turns", 3, 5, 15),
-    case("turns", 3, 5, 15, 2),
-    case("rounds", 4, 5, 90),
-    case("rounds", 4, 5, 90, 1),
-    case("rounds", 4, 5, 90, 2),
-    case("rounds", 0, -5, -8, 1),
-    case("greater", 5, 3, 55),
-    case("greater", 3, 5, 53, 1),
-    case("greater", -5, -3, -35),
-    case("greater", -5, -3, -35, 1),
-    case("greater", -5, -3, -35, 2),
-    case("waits", 3, 5, 36),
-    case("waits", 3, 5, 36, 1),
-    case("waits", 3, 5, 36, 4),
-    case("method", -7, 2, 51),
-    case("itself", 5, 2, 7),
-    case("chained", 5, 2, 7),
-    case("ringed", 5, 2, nil)
-}
-
---- Those that only native code runs, as the interpreter has no coroutines of the
---- library.
-export const NATIVE_CASES: {
-    Case
-} = {
-    case("ring", 4, 25, 100),
-    case("ring", 0, 3, 0),
-    case("generator", 3, -5, 60040),
-    case("generator", 0, 1, 10),
-    case("abandoned", 7, 0, 14),
-    case("closed", 3, 1, 610),
-    case("task", 5, 40, 3100045),
-    case("nested", 5, 40, 3100045),
-    case("services", -7, 12, -388),
-    case("services", 8, -3, 397),
-    case("methodical", 5, 10, 8015),
-    case("methodical", 1, 3, 8003),
-    case("classed", 5, 10, 108105),
-    case("fields", 5, 10, 1540),
-    case("handled", 5, 10, 1005),
-    case("stored", 5, 10, 510),
-    case("numbered", 5, 0, 52),
-    case("inserted", 0, 0, 606),
-    case("inserted", 4, 0, 1422),
-    case("replaced", 3, 5, 100),
-    case("moved", 0, 0, 404),
-    case("copied", 0, 0, 604),
-    case("matched", 3, 0, 105)
-}

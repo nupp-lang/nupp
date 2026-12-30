@@ -6,6 +6,7 @@ programs run as native code in tests/core/units/typed.nupp.
 local loader: any = require
 local test = require("assert")
 local typedir = require("tests.helpers.typedir")
+local typedcases = require("tests.helpers.typedcases")
 local typedcross = require("tests.helpers.typedcross")
 local typedruns = require("tests.helpers.typedruns")
 local adapters: any = loader("nupp.core.lowering.own.typed.adapters")
@@ -40,7 +41,7 @@ const LIBRARY: any = {
 }
 
 -- What a case gives, or nil where it fails, and how many objects it leaves.
-local function run(program: any, prefix: string, case: typedruns.Case): (integer?, integer)
+local function run(program: any, prefix: string, case: typedcases.Case): (integer?, integer)
     local task = interpret.start(program, prefix .. case.name, {case.a, case.b})
     local polls = case.polls
     local status: string = ""
@@ -65,7 +66,7 @@ local function hold(unwinds: boolean): nil
     for _, g in ipairs(unit.functions) do
         checker.graph(g, unit.types)
     end
-    for _, case in ipairs(typedruns.CASES) do
+    for _, case in ipairs(typedcases.CASES) do
         local program = typedir.program(unit, LIBRARY)
         local called = ("%s(%d, %d) with %d waits"):format(case.name, case.a, case.b, case.polls)
         local gives, left = run(program, unwinds and "unwinds." or "runs.", case)
