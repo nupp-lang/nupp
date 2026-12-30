@@ -7,8 +7,9 @@ core-design-values.md): integer `+ - *` wrap at 64 bits, `/` and `^` produce
 floats, `//` and `%` keep integers for two integer operands, floats stay floats
 and keep their signed zero, mixed integer and float comparisons are exact past
 2^53, and a computed NaN is the canonical quiet NaN. The host's integers and
-floats already follow every one of these but the last, so a fold computes on
-the host and canonicalizes what it produced.
+floats follow every one of these but two: a compiler that is native code raises where
+an integer sum passes 64 bits, so a fold of two integers computes on words, and what
+a fold produced is canonicalized.
 
 The rules here also say how a comparison between an unknown integer and a
 known float, or an unknown float and a known integer, becomes an exact
@@ -16,6 +17,7 @@ comparison of two values of one kind, which is what the evaluator emits.
 ]]
 
 local floatparts = require("nupp.compiler.floatparts")
+const scalars = require("nupp.core.ir.scalars")
 
 -- The quiet NaN with no payload, `0x7ff8000000000000`: the one NaN a fold
 -- produces and the bits every materialized NaN carries.
@@ -96,15 +98,20 @@ export function truthy(v: any): boolean
     return v ~= nil and v ~= false
 end
 
+-- Whether `a` and `b` are integers, whose sums, differences and products wrap.
+local function whole(a: any, b: any): boolean
+    return math.type(a) == "integer" and math.type(b) == "integer"
+end
+
 local BINARY: any = {
     ["+"] = function(a: any, b: any): any
-        return a + b
+        return whole(a, b) and scalars.plus(a, b) or a + b
     end,
     ["-"] = function(a: any, b: any): any
-        return a - b
+        return whole(a, b) and scalars.minus(a, b) or a - b
     end,
     ["*"] = function(a: any, b: any): any
-        return a * b
+        return whole(a, b) and scalars.times(a, b) or a * b
     end,
     ["/"] = function(a: any, b: any): any
         return a / b
@@ -173,7 +180,7 @@ end
 --- `op a` for a unary operator of the core form.
 export function unary(op: string, a: any): any
     if op == "-" then
-        return canonical(-a)
+        return math.type(a) == "integer" and scalars.minus(0, a as integer) or canonical(-a)
     elseif op == "not" then
         return not a
     elseif op == "#" then
@@ -199,20 +206,19 @@ export function overflows(node: any, op: string, a: any, b: any): boolean
     if b == nil then
         return op == "-" and a == math.mininteger
     end
-    -- Left `any`, so that what is computed here wraps in a typed compiler too.
-    local left: any, right: any = a, b
+    local left, right = a as integer, b as integer
     if op == "+" then
-        local sum = left + right
+        local sum = scalars.plus(left, right)
         return (left ~ sum) & (right ~ sum) < 0
     elseif op == "-" then
-        return (left ~ right) & (left ~ left - right) < 0
+        return (left ~ right) & (left ~ scalars.minus(left, right)) < 0
     elseif op == "*" then
         if left == 0 or right == 0 then
             return false
         elseif left == -1 or right == -1 then
             return left == math.mininteger or right == math.mininteger
         end
-        local product = left * right
+        local product = scalars.times(left, right)
         return product // right ~= left or product % right ~= 0
     end
 
