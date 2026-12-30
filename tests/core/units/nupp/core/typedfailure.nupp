@@ -1,0 +1,12 @@
+-- Stands in for nupp.runtime.core.failure in the programs of typed.nupp: an error is a
+-- number that has the reason of the failed check (nupp.core.lowering.own.typed.state).
+const claims = require("nupp.runtime.core.claims")
+
+export const FIRST: uint64 = 4096ULL
+
+export function made(ctx: voidptr, why: uint64): uint64
+    -- A last claim on nothing, so this is a call that can't go in place.
+    claims.releaseAny(ctx, 0ULL)
+
+    return FIRST + (why & 15ULL)
+end
