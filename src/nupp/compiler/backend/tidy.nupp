@@ -94,13 +94,46 @@ export function usedParameters(f: ir.Function): {boolean}
     return used
 end
 
+-- By block, whether another block reads one of its parameters.
+local function readElsewhere(f: ir.Function, resolved: function(integer): integer): {boolean}
+    local definitions, args, firstArg, nargs = f.definitions, f.args, f.firstArg, f.nargs
+    local firstEdge, nedges, edgeArgs = f.firstEdge, f.nedges, f.edgeArgs
+    local read: {boolean} = {}
+
+    local function note(value: integer, block: integer): nil
+        local definition = definitions[resolved(value)]
+        if definition < 0 and definition ~= -block then
+            read[-definition] = true
+        end
+    end
+
+    for b in ipairs(f.blockStart) do
+        read[b] = false
+    end
+    for b, start in ipairs(f.blockStart) do
+        for i = start, f.blockEnd[b] do
+            for p = firstArg[i], firstArg[i] + nargs[i] - 1 do
+                note(args[p], b)
+            end
+            for e = firstEdge[i], firstEdge[i] + nedges[i] - 1 do
+                for p = f.edgeFirstArg[e], f.edgeFirstArg[e] + f.edgeNargs[e] - 1 do
+                    note(edgeArgs[p], b)
+                end
+            end
+        end
+    end
+
+    return read
+end
+
 -- Threads edges through blocks that only branch on one of their parameters
 -- (`and`/`or` conditions merge that way): an edge carrying the branch it
 -- leaves by's own condition into such a block knows where it goes, and goes
 -- there; a jump into one becomes the branch itself. `resolved` names values
 -- through the aliases made so far. A jump's old edge stays in the columns,
 -- named by no instruction, and so does a branch's when it was the last into
--- its block, which keeps the block ordered.
+-- its block, which keeps the block ordered. A block whose parameters other
+-- blocks read isn't passed by: it has to come ahead of those.
 local function thread(f: ir.Function, resolved: function(integer): integer): nil
     local op, args, firstArg, firstEdge = f.op, f.args, f.firstArg, f.firstEdge
     local blockStart, blockEnd, params, firstParam, nparams = f.blockStart, f.blockEnd, f.params, f.firstParam, f.nparams
@@ -121,6 +154,15 @@ local function thread(f: ir.Function, resolved: function(integer): integer): nil
     end
     if not any then
         return
+    end
+
+    -- What an edge passes on in a block's place was read by the block it leaves or the
+    -- one it passed by, so threading makes no other block's parameters read elsewhere.
+    local read = readElsewhere(f, resolved)
+    for b in ipairs(tested) do
+        if read[b] then
+            tested[b] = -1
+        end
     end
 
     -- Appends the arguments of block `m`'s edge `taken` as edge `e` (into
@@ -193,7 +235,7 @@ local function thread(f: ir.Function, resolved: function(integer): integer): nil
                     args[#args + 1] = resolved(edgeArgs[edgeFirstArg[e] + position])
                     op[i], firstArg[i], f.nargs[i] = BRIF, #args, 1
                     firstEdge[i], f.nedges[i] = edges, 2
-                    if tested[b] < 0 and blockStart[b] == i and b ~= 1 then
+                    if tested[b] < 0 and not read[b] and blockStart[b] == i and b ~= 1 then
                         local condition = args[#args]
                         for p = nparams[b] - 1, 0, -1 do
                             if params[firstParam[b] + p] == condition then
