@@ -292,7 +292,8 @@ export function new(rootDir: string, opts: table?): Inc
             -- Depending on the parse only on a miss is the point: on a hit the header
             -- depends on the text alone, which is all it was ever computed from.
             local parsed: parser.ParseResult?
-            if headerParses then
+            if headerParses or letting and openPaths[path] then
+                -- An open document is checked next, which wants the same parse.
                 parsed = self:get("parse", path)
             else
                 parsed = parser.parse(self:get("fileText", path), path)
