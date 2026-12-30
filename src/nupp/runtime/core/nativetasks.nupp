@@ -29,6 +29,8 @@ const nativestate = require("nupp.runtime.core.nativestate")
 const packs = require("nupp.runtime.core.packs")
 const threads = require("nupp.runtime.core.threads")
 
+-- A thread's `segment` has the frames it waits with.
+
 local function runningAt(ctx: voidptr): voidptr
     return native.offset(
         native.loadPointer(ctx, context.SERVICE_SCOPE),
@@ -191,7 +193,7 @@ export function resume(ctx: voidptr, chain: uint64, first: uint64, status: uint6
                     enter(ctx, thread)
                     local inner = native.load64(bodyOf(thread), native.fieldOffset<threads.Thread>("segment"))
                     native.store64(bodyOf(thread), native.fieldOffset<threads.Thread>("segment"), 0ULL)
-                    answer = leave(ctx, thread, resume(ctx, inner, answer, 0ULL), point)
+                    answer = leave(ctx, thread, continuation.again(ctx, inner, answer, 0ULL), point)
                 end
                 nativeclaims.releaseAny(ctx, thread)
             elseif id == continuation.OWN then

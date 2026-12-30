@@ -17,9 +17,9 @@ export type Source = {
     modules: {any},
     roots: {{string}},
 
-    --- The program's own functions by name. They stand in place of a module's function
-    --- of that name.
-    code: {[string]: runner.Given},
+    --- The names of the program's own functions, which `Writer` wrote. They stand in
+    --- place of a module's function of that name.
+    others: {string},
 
     --- The functions the C around it calls.
     entries: {string},
@@ -43,58 +43,89 @@ export function symbolOf(name: string, target: string): string
     return prefixOf(target) .. SYMBOL_PREFIX .. spelled
 end
 
---- Writes `source` for the platform `target` and answers how many bytes of the arena
---- its longest chain of calls takes, but for one that comes back to itself. `mode` is
---- "normal", or "spill" to keep no value in a register.
-export function emit(
-    source: Source,
-    target: string,
-    mode: string,
-    cacheDirectory: string?,
-    write: function(text: string): nil
-): integer
-    local place = runner.placeOf(target)
-    local built = service.buildUnits(source.modules, source.roots, nil, place.checked)
-    local codes: {[string]: any} = runner.select(
-        built,
-        mode,
-        cacheDirectory,
-        nil,
-        function(_: string): nil
-        end,
-        nil,
-        nil,
-        place
-    ).codes
-    for name, given in pairs(source.code) do
-        local code = runner.selectCode(given, mode, place)
-        code.depth = given.depth
-        codes[name] = code
-    end
-    local symbols: {[string]: string}, exported: {[string]: boolean} = {}, {}
-    local used: {[string]: string} = {}
-    for name in pairs(codes) do
-        local symbol = symbolOf(name, target)
-        assert(used[symbol] == nil, "two functions have the symbol " .. symbol)
-        used[symbol], symbols[name] = name, symbol
-    end
-    for _, name in ipairs(source.entries) do
-        exported[name] = true
-    end
-    local text: RuntimeCode = {
-        functions = codes,
-        symbols = symbols,
-        exported = exported,
-        c = function(name: string): string
-            return prefixOf(target) .. name
+-- One symbol for each name.
+local function symbols(target: string): function(string): string
+    local known: {[string]: string}, used: {[string]: string} = {}, {}
+
+    return function(name: string): string
+        local symbol = known[name]
+        if symbol == nil then
+            symbol = symbolOf(name, target)
+            local other = used[symbol as string]
+            assert(other == nil, "two functions have the symbol " .. (symbol as string))
+            known[name], used[symbol as string] = symbol as string, name
         end
-    }
 
-    local extent = place.backend.runtime.assembly(text, place.options, write)
-    write(source.data or "")
-    if target:find("linux", 1, true) then
-        write(".section .note.GNU-stack,\"\",@progbits\n")
+        return symbol as string
+    end
+end
+
+--- Writes a program's own functions, each as it is given, so none has to be kept.
+export type Writer = {
+    --- Writes the function `given`.
+    add: function(given: runner.Given): nil,
+
+    --- Writes what they call of the runtime, and the rest. Answers how many bytes of
+    --- the arena the runtime's longest chain of calls takes, but for one that comes
+    --- back to itself.
+    finish: function(source: Source): integer
+}
+
+--- Starts the text of a program for the platform `target`. `mode` is "normal", or
+--- "spill" to keep no value in a register.
+export function open(target: string, mode: string, cacheDirectory: string?, write: function(text: string): nil): Writer
+    local place = runner.placeOf(target)
+    local symbol = symbols(target)
+    local own: {[string]: boolean}, exported: {[string]: boolean} = {}, {}
+
+    local function add(given: runner.Given): nil
+        local name = given.machine.name
+        assert(own[name] == nil, "two functions are called " .. name)
+        own[name] = true
+        write(place.backend.runtime.text(symbol(name), runner.selectCode(given, mode, place), true, symbol))
     end
 
-    return extent
+    local function finish(source: Source): integer
+        local built = service.buildUnits(source.modules, source.roots, nil, place.checked)
+        local codes: {[string]: any} = runner.select(
+            built,
+            mode,
+            cacheDirectory,
+            nil,
+            function(_: string): nil
+            end,
+            nil,
+            nil,
+            place
+        ).codes
+        local others: {[string]: string}, names: {[string]: string} = {}, {}
+        for _, name in ipairs(source.others) do
+            codes[name], others[name] = nil, symbol(name)
+        end
+        for name in pairs(codes) do
+            names[name] = symbol(name)
+        end
+        for _, name in ipairs(source.entries) do
+            exported[name] = true
+        end
+        local text: RuntimeCode = {
+            functions = codes,
+            symbols = names,
+            exported = exported,
+            others = others,
+            c = function(name: string): string
+                return prefixOf(target) .. name
+            end
+        }
+
+        local extent = place.backend.runtime.assembly(text, place.options, write)
+        write(source.data or "")
+        if target:find("linux", 1, true) then
+            write(".section .note.GNU-stack,\"\",@progbits\n")
+        end
+
+        return extent
+    end
+
+    return {add = add, finish = finish}
 end

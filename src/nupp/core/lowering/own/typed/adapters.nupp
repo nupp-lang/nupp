@@ -95,15 +95,15 @@ local function argument(to: Writing, pack: integer, index: integer, passed: Pass
     return w.g.modes[held] == REF and passed.mode == OWN and owned.claim(w, s, held) or held
 end
 
--- `given`, of which `passed` says what it is, as a dynamic value with a claim.
-local function dynamic(to: Writing, given: integer, passed: Passed): integer
-    local w, s = to.w, to.s
+--- `given`, of which `passed` says what it is, as a dynamic value with a claim.
+export function dynamic(w: Writer, s: Open, given: integer, passed: Passed): integer
+    local any_ = graphs.typeOf(w.types, "any")
     local mine = w.g.modes[given] == REF and owned.claim(w, s, given) or given
-    if passed.type == to.any then
+    if passed.type == any_ then
         return mine
     end
 
-    return one(to, "any.of", passed.type, {mine}, {mine}, owned.defined(w, to.any, OWN), {owner = "shared"})
+    return owned.one(w, s, "any.of", passed.type, {mine}, {mine}, owned.defined(w, any_, OWN), {owner = "shared"})
 end
 
 --- The adapter called `name` for functions with `signature`.
@@ -164,7 +164,7 @@ export function adapter(types: Types, name: string, signature: Signature): Graph
             if passed.type == pack then
                 last = passed.mode == OWN and results[index] or owned.claim(w, s, results[index])
             else
-                ahead[#ahead + 1] = dynamic(to, results[index], passed)
+                ahead[#ahead + 1] = dynamic(w, s, results[index], passed)
             end
         end
         local answer = last

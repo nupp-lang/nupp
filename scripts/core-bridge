@@ -8,7 +8,8 @@ test=0
 # code a bundle carries.
 c_runtime=
 owned_runtime=
-# A program's own text and entry (nupp.core.programtext), linked in place of a runtime.
+# A program's own text and entry (nupp.core.programtext), linked with native/program in
+# place of a runtime.
 program=
 win64_mode=
 for argument in "$@"; do
@@ -51,7 +52,7 @@ if [ -n "$owned_runtime" ]; then
     owned_sources="entry.c edges.c ownedruntime.c ownedcall.S releasecalls.c releasesites.c nativecode.c nativelinked.c"
     if [ -n "$program" ]; then
         [ -r "$owned_runtime/entry.c" ] || die 'the program directory lacks entry.c'
-        owned_sources="ownedcall.S nativearena.c nativeprogram.c"
+        owned_sources="edges.c ownedcall.S"
     fi
 fi
 if [ "$sanitize" = thread ]; then
@@ -82,9 +83,12 @@ compile_owned() {
     done
     "$CC" "$@" -g0 -c "$owned_runtime/runtime.s" -o "$objects/runtime.s.o"
     if [ -n "$program" ]; then
-        # shellcheck disable=SC2086 # the defines are a list of words
-        "$CC" "$@" -std=c11 -O2 -g0 -Wall -Wextra -Werror $owned_defines -I"$owned_runtime" \
-            -I"$ROOT/native/corec" -I"$ROOT/native/corebridge" -c "$owned_runtime/entry.c" -o "$objects/program.c.o"
+        for source in "$ROOT"/native/program/native*.c "$owned_runtime/entry.c"; do
+            # shellcheck disable=SC2086 # the defines are a list of words
+            "$CC" "$@" -std=c11 -O2 -g0 -Wall -Wextra -Werror $owned_defines -I"$owned_runtime" \
+                -I"$ROOT/native/corec" -I"$ROOT/native/corebridge" -I"$ROOT/native/program" \
+                -c "$source" -o "$objects/program-$(basename "$source").o"
+        done
     fi
 }
 
@@ -431,7 +435,7 @@ if [ "$test" = 1 ]; then
     check_floor "$OUT/nupp-release-contracts$pending"
     mv "$OUT/nupp-release-contracts$pending" "$OUT/nupp-release-contracts"
     "$OUT/nupp-release-contracts" >&2
-    compile "$ROOT/tests/core/arenacontracts.c" "$ROOT/native/corec/nativearena.c" \
+    compile "$ROOT/tests/core/arenacontracts.c" "$ROOT/native/program/nativearena.c" \
         ${defaults:+"$defaults"} -o "$OUT/nupp-arena-contracts$pending"
     check_floor "$OUT/nupp-arena-contracts$pending"
     mv "$OUT/nupp-arena-contracts$pending" "$OUT/nupp-arena-contracts"

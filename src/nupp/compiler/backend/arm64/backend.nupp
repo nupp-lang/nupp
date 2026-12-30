@@ -20,6 +20,7 @@ const unitentry = require("nupp.compiler.backend.arm64.unitentry")
 
 const NAME = "aarch64"
 const WORD_BYTES = 4
+const NOP = 0xd503201f
 
 -- The most arena a chain of the runtime's calls may spill in.
 const RUNTIME_SPILL = 1048576
@@ -77,13 +78,13 @@ local function body(
     code: select.Code,
     words: {integer},
     start: integer,
-    labels: {[string]: string}
+    label: function(name: string): string
 ): string
     local lines: {string} = {symbol .. ":"}
     local branches: {[integer]: string} = {}
     for index, kind in ipairs(code.fixupKind) do
         if kind == select.B26 or kind == select.BL26 then
-            local callee = assert(labels[code.fixupName[index]], "ARM64 assembler callee")
+            local callee = label(code.fixupName[index])
             branches[code.fixupWord[index]] = (kind == select.B26 and "  b " or "  bl ") .. callee
         end
     end
@@ -94,8 +95,34 @@ local function body(
     return table.concat(lines, "\n") .. "\n"
 end
 
+-- The text of one function that calls nothing but others.
+local function text(symbol: string, code: select.Code, exported: boolean, label: function(name: string): string): string
+    for _, kind in ipairs(code.fixupKind) do
+        assert(kind == select.B26 or kind == select.BL26, "arm64: a relocation other than a call")
+    end
+
+    return table.concat({
+        ".text\n.p2align 2\n",
+        exported and ".globl " .. symbol .. "\n" or "",
+        body(symbol, code, code.words, 0, label)
+    })
+end
+
+-- What stands in for a function whose text is written elsewhere as the others are
+-- linked: one instruction that is written nowhere.
+local function elsewhere(): select.Code
+    return {words = {NOP}, frameBytes = 0, fixupWord = {}, fixupKind = {}, fixupName = {}, fixupAddend = {}} as any
+end
+
 local function assembly(runtime: RuntimeCode, _: Options, write: function(text: string): nil): integer
-    local linked = runtimelink.assembleTrusted({}, {}, runtime.functions, RUNTIME_SPILL)
+    local all: {[string]: any} = {}
+    for name, code in pairs(runtime.functions) do
+        all[name] = code
+    end
+    for name in pairs(runtime.others or {} as {[string]: string}) do
+        all[name] = elsewhere()
+    end
+    local linked = runtimelink.assembleTrusted({}, {}, all, RUNTIME_SPILL)
     local names: {string} = {}
     for name in pairs(runtime.functions) do
         names[#names + 1] = name
@@ -113,7 +140,9 @@ local function assembly(runtime: RuntimeCode, _: Options, write: function(text: 
                 runtime.functions[name] as select.Code,
                 linked.words,
                 (linked.named[name] as integer) // WORD_BYTES,
-                runtime.symbols
+                function(name_: string): string
+                    return assert(runtime.symbols[name_] or (runtime.others or {} as {[string]: string})[name_])
+                end
             )
         )
     end
@@ -148,7 +177,7 @@ export const backend: Backend = {
     allocate = {target = allocatorTarget, run = allocateRegisters},
     encode = {run = encode},
     write = {place = placing.place, join = placing.join, extent = placing.extent},
-    runtime = {select = selectRuntime, assembly = assembly},
+    runtime = {select = selectRuntime, assembly = assembly, text = text},
     guest = {
         select = selectGuest,
         link = runtimelink.assembleTrusted,

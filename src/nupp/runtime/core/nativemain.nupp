@@ -1,0 +1,52 @@
+--[[
+Runs a program of native code from its start to its end (nupp.core.nativeprogram).
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const claims = require("nupp.runtime.vm.claims")
+const nativeclaims = require("nupp.runtime.core.claims")
+const continuation = require("nupp.runtime.core.continuation")
+const failure = require("nupp.runtime.core.failure")
+const guestreport = require("nupp.runtime.core.guestreport")
+const nativestate = require("nupp.runtime.core.nativestate")
+const nativetasks = require("nupp.runtime.core.nativetasks")
+
+-- How many objects are freed at once as the program ends.
+const DRAINED: uint64 = 1000ULL
+
+--- Runs the program's first function and leaves its status in the context. What builds
+--- an image puts its own in place of this.
+export function start(ctx: voidptr): uint64
+    return failure.made(ctx, 0ULL)
+end
+
+-- Reports what the program failed with, whose claim this takes.
+local function report(ctx: voidptr, error_: uint64): nil
+    local value = failure.value(ctx, error_)
+    guestreport.plain(ctx, value)
+    nativeclaims.releaseAny(ctx, value)
+end
+
+--- Runs the program that `nupp.runtime.core.nativeprogram.open` opened in `ctx`.
+--- Answers 0, or 1 where it failed, which is reported.
+export function run(ctx: voidptr): uint64
+    local _ = start(ctx)
+    local status = nativestate.statusOf(ctx)
+    if status == nativestate.SUSPENDED then
+        -- Nothing here can end its wait yet, so the program is dropped.
+        local _ = nativetasks.resume(ctx, continuation.take(ctx), 0ULL, nativestate.DROPPED)
+        status = nativestate.DROPPED
+    elseif status > nativestate.DROPPED then
+        report(ctx, status)
+    end
+    nativetasks.unwind(ctx)
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        while claims.drain(h, q, DRAINED) do
+        end
+    end
+
+    return native.chooseWord(status == 0ULL, 0ULL, 1ULL)
+end

@@ -90,7 +90,10 @@ export function apply(ctx: voidptr, use: uint64, held: uint64, given: uint64): u
             result = packs.first(ctx, given)
             if use == continuation.TRUTH then
                 local value = result
-                result = native.asWord(value ~= values.NIL and value ~= values.FALSE)
+                result = values.TRUE
+                if value == values.NIL or value == values.FALSE then
+                    result = values.FALSE
+                end
                 nativeclaims.releaseAny(ctx, value)
             elseif use == continuation.TEXT and strings.header(result) ~= 0ULL then
                 result = strings.header(result)

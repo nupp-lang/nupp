@@ -108,5 +108,5 @@ export const backend: Backend = {
     allocate = {target = allocatorTarget, run = allocateRegisters},
     encode = {run = encode},
     write = {place = place, join = join, extent = extent},
-    runtime = {select = selectRuntime, assembly = assembly}
+    runtime = {select = selectRuntime, assembly = assembly, text = runtimelink.alone}
 }

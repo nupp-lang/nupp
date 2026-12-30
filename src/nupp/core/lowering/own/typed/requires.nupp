@@ -40,6 +40,7 @@ const BY_NAME = "require"
 const REQUIRE = "require "
 const PUBLISH = "publish "
 const NAMES = "names"
+const START = "start"
 
 -- What the library's calls are, before what they add to their names.
 const CONSTANT_NAME = "REQUIRE"
@@ -495,4 +496,28 @@ export function add(unit: units.Unit, modules: {Module}): nil
         unit.variables[field] = k.any
         addByName(unit, k, modules, field)
     end
+end
+
+--- Adds the function a program of `unit` starts with, once `add` has added its
+--- requires, and gives its name. It requires the module that the unit's entry sets up
+--- and lets go of what that gives.
+export function start(unit: units.Unit): string
+    local k = kindsOf(unit)
+    local signature: Signature = {parameters = {}, results = {}, fails = true, suspends = true, frees = true}
+    function_(unit, k, START, signature, function(to: Writing, _: {integer}): nil
+        one(
+            to,
+            "call",
+            0,
+            {},
+            {},
+            given(to, k.any, OWN),
+            {name = REQUIRE .. unit.module, signature = runs(k, {}), point = owned.point(to.w)},
+            to.ways
+        )
+        owned.releaseAll(to.w, to.s, {})
+        owned.operate(to.w, to.s, "return", 0, {}, {}, {})
+    end)
+
+    return START
 end
