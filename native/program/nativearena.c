@@ -34,6 +34,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <sys/ucontext.h>
 #include <unistd.h>
 
 #endif
@@ -184,10 +185,51 @@ static struct sigaction earliersegv;
 static struct sigaction earlierbus;
 
 /* Whether a process sent the signal, so running on doesn't raise it again. */
-static bool sent (const siginfo_t *info) {
+#ifdef __APPLE__
+
+/* macOS gives a signal that was sent the code of a fault too. What last
+ * stopped the thread tells them apart, except for one sent from outside
+ * between two system calls. */
+static bool sent (const siginfo_t *info, const void *context) {
+  const ucontext_t *thread = context;
+  (void)info;
+
+#ifdef __aarch64__
+
+  /* The classes of an instruction or data abort and of a misaligned one. */
+  enum { CLASS_SHIFT = 26, FIRST_FAULT = 0x20, LAST_FAULT = 0x26 };
+
+  uint32_t class = (uint32_t)thread->uc_mcontext->__es.__esr >> CLASS_SHIFT;
+
+  return class < FIRST_FAULT || class > LAST_FAULT;
+
+#else
+
+  /* From an invalid task segment to a page fault, and a misaligned access. */
+  enum { FIRST_FAULT = 10, LAST_FAULT = 14, MISALIGNED = 17 };
+
+  unsigned trap = thread->uc_mcontext->__es.__trapno;
+
+  return (trap < FIRST_FAULT || trap > LAST_FAULT) && trap != MISALIGNED;
+
+#endif
+}
+
+/* So one that ends the process is always sent again. */
+enum { ENDS_BY_SENDING = true };
+
+#else
+
+static bool sent (const siginfo_t *info, const void *context) {
+  (void)context;
+
   return info->si_code <= 0 || info->si_code == SI_USER ||
          info->si_code == SI_QUEUE;
 }
+
+enum { ENDS_BY_SENDING = false };
+
+#endif
 
 /* Does with a fault what would have been done without this file. */
 static void forward (int number, siginfo_t *info, void *context) {
@@ -209,7 +251,7 @@ static void forward (int number, siginfo_t *info, void *context) {
     return;
   }
 
-  if (sent(info) && !function && earlier->sa_handler == SIG_IGN) {
+  if (sent(info, context) && !function && earlier->sa_handler == SIG_IGN) {
     return;
   }
 
@@ -217,7 +259,7 @@ static void forward (int number, siginfo_t *info, void *context) {
    * as the earlier action has it, with the fault's own address in a core. */
   sigaction(number, earlier, NULL);
 
-  if (sent(info)) {
+  if (sent(info, context) || (ENDS_BY_SENDING && !function)) {
     raise(number);
   }
 }
@@ -225,7 +267,7 @@ static void forward (int number, siginfo_t *info, void *context) {
 static void onfault (int number, siginfo_t *info, void *context) {
   const struct nativearena *arena = pthread_getspecific(current);
 
-  if (sent(info) || !overflowed(arena, (uintptr_t)info->si_addr)) {
+  if (sent(info, context) || !overflowed(arena, (uintptr_t)info->si_addr)) {
     forward(number, info, context);
 
     return;
