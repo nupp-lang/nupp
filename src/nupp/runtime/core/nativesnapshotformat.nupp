@@ -231,7 +231,7 @@ export struct Work
 
     --- For saving: the objects met, by place and by address; the place of each type,
     --- from 1; and the parts of the snapshot. `removed` has where a removed key is to
-    --- go and its address.
+    --- go, its address, its table's entries and its place in them.
     met: scratch.Run
 
     places: scratch.WordMap

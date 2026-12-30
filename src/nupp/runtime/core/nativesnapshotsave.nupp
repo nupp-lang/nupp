@@ -23,6 +23,7 @@ const hashes = require("nupp.runtime.vm.objecttable")
 const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 const nativeclaims = require("nupp.runtime.core.claims")
 const continuation = require("nupp.runtime.core.continuation")
+const strings = require("nupp.runtime.core.corestrings")
 const scratch = require("nupp.runtime.core.snapshotscratch")
 const checking = require("nupp.runtime.core.nativesnapshotcheck")
 const format = require("nupp.runtime.core.nativesnapshotformat")
@@ -295,6 +296,8 @@ local function entries(w: voidptr, address: uint64, count: uint64): nil
                 -- does is known at the end.
                 scratch.push(removedOf(w), scratch.runLength(out))
                 scratch.push(removedOf(w), key & values.PAYLOAD)
+                scratch.push(removedOf(w), native.address(map as voidptr))
+                scratch.push(removedOf(w), position)
                 key = values.NIL
             end
             key = dynamic(w, key)
@@ -451,8 +454,9 @@ local function note(w: voidptr): nil
     end
 end
 
--- Gives entries that were removed the keys that something still has. Not a long text's,
--- since another entry may have the same.
+-- Gives entries that were removed the keys that something still has. Another object can
+-- be at the address of a key that is gone. It is the key only if the table finds it at
+-- that entry. A long text isn't given back, since another entry may have the same.
 local function giveKeys(w: voidptr): nil
     local removed = removedOf(w)
     local index: uint64 = 0ULL
@@ -462,7 +466,12 @@ local function giveKeys(w: voidptr): nil
         if place ~= 0ULL then
             @unsafe do
                 local o = native.pointer(address) as heap.Header*
-                if o.kind as uint64 ~= heap.KIND_STR or o.auxLen <= values.INTERN_LIMIT then
+                local map = native.pointer(scratch.wordAt(removed, index + 2ULL)) as heap.ValueTable*
+                local key = values.TAG_OBJ | address
+                strings.prepare(key)
+                if (o.kind as uint64 ~= heap.KIND_STR or o.auxLen <= values.INTERN_LIMIT)
+                    and hashes.coreposition(map, key) == scratch.wordAt(removed, index + 3ULL)
+                then
                     native.store64(
                         native.pointer(scratch.runBase(objectsOut(w)) + scratch.wordAt(removed, index)),
                         0,
@@ -471,12 +480,12 @@ local function giveKeys(w: voidptr): nil
                 end
             end
         end
-        index = index + 2ULL
+        index = index + 4ULL
     end
 end
 
 -- Puts the parts together in `out`.
-local function assemble(w: voidptr, out: voidptr, strings: uint64, roots: uint64): nil
+local function assemble(w: voidptr, out: voidptr, methods: uint64, roots: uint64): nil
     local types = scratch.runLength(typesOut(w))
     local objects = scratch.runLength(objectsOut(w))
     local rest = scratch.runLength(rootsOut(w))
@@ -493,7 +502,7 @@ local function assemble(w: voidptr, out: voidptr, strings: uint64, roots: uint64
     )
     native.store64(head, native.index(format.OBJECTS_AT), scratch.words(metOf(w)))
     native.store64(head, native.index(format.ROOTS_AT), roots)
-    native.store64(head, native.index(format.STRINGS_AT), strings)
+    native.store64(head, native.index(format.STRINGS_AT), methods)
     local at = base + format.HEAD_BYTES
     scratch.copy(at, scratch.runBase(typesOut(w)), types)
     at = at + types
@@ -534,7 +543,7 @@ end
 local function write(w: voidptr, q: claims.Queue*, roots: uint64, count: uint64, out: voidptr): uint64
     local work = @unsafe native.pointer(native.address(w)) as format.Work*
     note(w)
-    local strings = reference(w, @unsafe q.strings)
+    local methods = reference(w, @unsafe q.strings)
     local index: uint64 = 0ULL
     while index < count do
         local form = word(roots + index * 2ULL * WORD)
@@ -556,7 +565,7 @@ local function write(w: voidptr, q: claims.Queue*, roots: uint64, count: uint64,
     if @unsafe work.status ~= format.OK then
         return @unsafe work.status
     end
-    assemble(w, out, strings, count)
+    assemble(w, out, methods, count)
 
     return verify(w, out)
 end
