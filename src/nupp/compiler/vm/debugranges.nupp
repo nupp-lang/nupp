@@ -385,8 +385,14 @@ export function ranges(lowered: Lowered): {Variable}
             end)
         end
     end
+    local shown: {Variable} = {}
+    for _, item in ipairs(out) do
+        if item.declared.kind ~= "control" then
+            shown[#shown + 1] = item
+        end
+    end
 
-    return out
+    return shown
 end
 
 --- For each instruction, the line and column it came from, and whether it is

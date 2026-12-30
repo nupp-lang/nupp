@@ -11,6 +11,7 @@ const ownedblocks = require("nupp.compiler.ir.ownedblocks")
 const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
 const graphs = require("nupp.core.ir.graph")
 const {type Defined} = require("nupp.core.ir.graph")
+const {type Making} = require("nupp.compiler.ir.standing")
 
 const PLAIN = graphs.PLAIN
 const REF = graphs.REF
@@ -33,6 +34,11 @@ export record Scope
     -- one of its operations on. Both are set from outside, since they need this module.
     ways: function(Place): Ways
     run: function(Place, integer): nil
+
+    -- What makes each value that is the same wherever it is read, and makes it for a
+    -- block that reads it.
+    standing: {[integer]: Making}
+    again: function(Place, Making): integer
 
     -- By block of the graph read: the function's parameters it or a later one reads,
     -- and where it last reads each value.
@@ -136,6 +142,27 @@ export function floatOf(bits: integer): number
     end
 
     return sign * (1.0 + mantissa / 4503599627370496.0) * 2.0 ^ (exponent - 1023)
+end
+
+--- What constant `its` of a graph is.
+export function literal(its: any): any
+    local _ = switch its.kind do
+        case "true", "false" -> do
+            return its.kind == "true"
+        end
+        case "str" -> do
+            return its.value
+        end
+        case "int64" -> do
+            return wordOf(its.value)
+        end
+        case "num" -> do
+            return floatOf(wordOf(its.value))
+        end
+        else -> nil
+    end
+
+    return nil
 end
 
 --- The integer `value` is a constant of, or nil.
@@ -273,6 +300,10 @@ export function held(p: Place, value: integer): integer
         p.at[value] = one(p, "pack.make", 0, parts as {integer}, parts as {integer}, defined(p, p.of.k.pack, OWN), {
             owner = "shared"
         })
+    end
+    local making = p.at[value] == nil and p.of.standing[value] or nil
+    if making ~= nil then
+        p.at[value] = convert(p, p.of.again(p, making as Making), typeOf(p, value), false, true)
     end
     local found = p.at[value]
     if found == nil then
