@@ -699,7 +699,9 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
     if book then
         countReads(self, made, 1)
         retire(self, entry, made)
-        if #self.stack == 0 then
+        -- What asked for it reads it once it is done itself, unless it gives up.
+        local readers = self.readers[name]
+        if not (readers and readers[key]) then
             markUnread(self, name, key)
         end
     end

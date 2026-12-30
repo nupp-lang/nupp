@@ -28,7 +28,9 @@ local function session(files: {[string]: string}): any
         revisions.enter(before)
         inc.finish()
         revisions.release(asked)
-        assert(ok, value)
+        if not ok then
+            error(value, 0)
+        end
 
         return value
     end
@@ -282,6 +284,52 @@ export const source = io
     assert(goneIn(s.inc.env.bundled) == nil, tostring(goneIn(s.inc.env.bundled)))
     s.edit("uses", USES)
     testAssert.eq(said(s.check("uses")), before)
+end
+
+-- A check given up at any of the points where it can be leaves nothing of itself.
+function M.aCancelledCheckLeavesNothing(): nil
+    local s = session({first = first(0), second = SECOND, reader = READER})
+    local left: integer = -1
+    local host: any = {cancellation = {}}
+    host.pump = function(): nil
+    end
+    host.cancelled = function(): boolean
+        left -= 1
+
+        return left == 0
+    end
+    s.inc.env.host = host
+
+    local function settled(edit: integer): (integer, integer)
+        s.edit("first", first(edit))
+        for _, name in ipairs({"first", "second", "reader"}) do
+            s.check(name)
+        end
+
+        return revisions.counts() as integer, s.inc.q.claims.standing
+    end
+
+    settled(27)
+    local types, standing = settled(48)
+    local cancelled: integer = 0
+    for point = 1, 200 do
+        s.edit("first", first(point))
+        left = point
+        local ok, err = pcall(s.check, "reader")
+        local reached = left <= 0
+        left = -1
+        if not reached then
+            break
+        end
+        assert(not ok, "the check was given up at point " .. point)
+        testAssert.eq(err, host.cancellation)
+        cancelled += 1
+        assert(goneIn(s.inc.q.memo) == nil, "point " .. point .. " left " .. tostring(goneIn(s.inc.q.memo)))
+        local nowTypes, nowStanding = settled(48)
+        testAssert.eq(nowTypes, types, "types after a check given up at point " .. point)
+        testAssert.eq(nowStanding, standing, "claims after a check given up at point " .. point)
+    end
+    assert(cancelled > 1 and cancelled < 200, cancelled .. " points")
 end
 
 return M
