@@ -44,7 +44,7 @@ local function requiring(
     local w = owned.writer(g, types)
 
     local function give(s: Open): nil
-        local held = owned.one(w, s, "module.load", 0, {}, {}, owned.defined(w, any_, REF), {field = value})
+        local held = owned.one(w, s, "module.load", any_, {}, {}, owned.defined(w, any_, REF), {field = value})
         local mine = owned.claim(w, s, held)
         owned.operate(w, s, "return", 0, {mine}, {mine}, {})
     end
@@ -55,7 +55,7 @@ local function requiring(
     end
     owned.reserve(w, function(): nil
         local s = owned.open(w, parameters)
-        local ready = owned.one(w, s, "module.load", 0, {}, {}, owned.defined(w, bool, PLAIN), {field = loaded})
+        local ready = owned.one(w, s, "module.load", bool, {}, {}, owned.defined(w, bool, PLAIN), {field = loaded})
         local known: Edge = {
             to = owned.reserve(w, function(): nil
                 give((owned.open(w, {})))
@@ -93,9 +93,9 @@ local function requiring(
                     owned.waysOf(w, made.signature, ways)
                 )
                 local given = adapters.dynamic(w, open, results[1], made.signature.results[1])
-                owned.operate(w, open, "module.replace", 0, {given}, {given}, {}, {field = value})
+                owned.operate(w, open, "module.replace", any_, {given}, {given}, {}, {field = value})
                 local yes = owned.one(w, open, "const", bool, {}, {}, owned.defined(w, bool, PLAIN), {constant = true})
-                owned.operate(w, open, "module.replace", 0, {yes}, {}, {}, {field = loaded})
+                owned.operate(w, open, "module.replace", bool, {yes}, {}, {}, {field = loaded})
                 give(open)
             end),
             passes = {}

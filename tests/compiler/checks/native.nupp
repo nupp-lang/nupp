@@ -173,4 +173,4 @@ for _, row in ipairs(reasons) do
     print(("%6d %s (%s)"):format(row.count, row.reason, row.example))
 end
 counts.refused = reasons
-print(json.encodevalue(counts))
+print(json.encode(counts))
