@@ -1709,6 +1709,70 @@ UNITS[#UNITS + 1] = {
     end
 }
 
+-- Snapshots of native code's heap: random programs that go on in another heap, and
+-- snapshots that are damaged or refused.
+UNITS[#UNITS + 1] = {
+    name = "nativesnapshotunits",
+    modules = {
+        "nativesnapshotunits",
+        "unitentry",
+        "nupp.runtime.vm.claims",
+        "nupp.runtime.vm.weaklinks",
+        "nupp.runtime.vm.nativeobjects",
+        "nupp.runtime.core.claims",
+        "nupp.runtime.core.claimtables",
+        "nupp.runtime.core.coretables",
+        "nupp.runtime.core.objects",
+        "nupp.runtime.core.nativestate",
+        "nupp.runtime.core.continuation",
+        "nupp.runtime.core.snapshotscratch",
+        "nupp.runtime.core.nativesnapshotformat",
+        "nupp.runtime.core.nativesnapshotcheck",
+        "nupp.runtime.core.nativesnapshotsave",
+        "nupp.runtime.core.nativesnapshotrestore",
+        "nupp.runtime.core.nativesnapshot"
+    },
+    paths = {
+        ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
+        ["nupp.runtime.vm.weaklinks"] = ROOT .. "/src/nupp/runtime/vm/weaklinks.nupp",
+        ["nupp.runtime.vm.nativeobjects"] = ROOT .. "/src/nupp/runtime/vm/nativeobjects.nupp",
+        ["nupp.runtime.core.claims"] = ROOT .. "/src/nupp/runtime/core/claims.nupp",
+        ["nupp.runtime.core.claimtables"] = ROOT .. "/src/nupp/runtime/core/claimtables.nupp",
+        ["nupp.runtime.core.coretables"] = ROOT .. "/src/nupp/runtime/core/coretables.nupp",
+        ["nupp.runtime.core.objects"] = ROOT .. "/src/nupp/runtime/core/objects.nupp",
+        ["nupp.runtime.core.nativestate"] = ROOT .. "/src/nupp/runtime/core/nativestate.nupp",
+        ["nupp.runtime.core.continuation"] = ROOT .. "/src/nupp/runtime/core/continuation.nupp",
+        ["nupp.runtime.core.snapshotscratch"] = ROOT .. "/src/nupp/runtime/core/snapshotscratch.nupp",
+        ["nupp.runtime.core.nativesnapshotformat"] = ROOT .. "/src/nupp/runtime/core/nativesnapshotformat.nupp",
+        ["nupp.runtime.core.nativesnapshotcheck"] = ROOT .. "/src/nupp/runtime/core/nativesnapshotcheck.nupp",
+        ["nupp.runtime.core.nativesnapshotsave"] = ROOT .. "/src/nupp/runtime/core/nativesnapshotsave.nupp",
+        ["nupp.runtime.core.nativesnapshotrestore"] = ROOT .. "/src/nupp/runtime/core/nativesnapshotrestore.nupp",
+        ["nupp.runtime.core.nativesnapshot"] = ROOT .. "/src/nupp/runtime/core/nativesnapshot.nupp"
+    },
+    entries = {
+        {"nativesnapshotunits", "churned", 3},
+        {"nativesnapshotunits", "damaged", 3},
+        {"nativesnapshotunits", "corners", 1}
+    },
+    cases = function(): ...any
+        local cases: any = {}
+        for _, one in ipairs({{1, 0, 1}, {2, 5, 3}, {3, 40, 6}, {4, 300, 6}, {5, 3000, 4}}) do
+            cases[#cases + 1] = {"churned", one, 0}
+        end
+        for seed = 10, 60 do
+            cases[#cases + 1] = {"churned", {seed, 30, 4}, 0}
+        end
+        for seed = 1, 6 do
+            cases[#cases + 1] = {"damaged", {seed, seed * 5, 3}, 0}
+        end
+        for which = 1, 4 do
+            cases[#cases + 1] = {"corners", {which}, 0}
+        end
+
+        return cases
+    end
+}
+
 -- Weak tables and finalizers (gcweak, gcfinal): ephemeron chains,
 -- resurrection in full and minor collections, a carded table taking a weak
 -- mode, a frozen weak table, and storage views as weak values.
