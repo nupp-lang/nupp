@@ -124,7 +124,7 @@ export function install(c: state.Checker): Ops
 
             local function owned(node: any): nil
                 if cst.isToken(node) then
-                    if node.definition and node.definition.token == node then
+                    if cst.declaredBy(node.definition, node) then
                         own[node.definition] = true
                     end
                     return

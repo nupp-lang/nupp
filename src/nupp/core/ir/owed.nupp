@@ -155,25 +155,84 @@ local function exitOf(g: Graph, held: Held, failed: boolean): Exit
     return {claims = claims, filled = filled, error = error}
 end
 
+-- Has `held` gain the claims among `count` values from `start` on.
+local function gain(g: Graph, held: Held, start: integer, count: integer): nil
+    for value = start, start + count - 1 do
+        if view.modeOf(g, value) == OWN then
+            held.owed[value] = true
+            local fields = view.filledOf(g, value)
+            if fields ~= nil then
+                held.filled[value] = fields as {integer}
+            end
+        end
+    end
+end
+
+-- Notes in `starts` what edge `edge` leaves for its target, where no edge did before.
+local function arrive(g: Graph, held: Held, edge: integer, starts: {[integer]: {[integer]: boolean}}): nil
+    if view.unwinds(g, edge) or starts[view.targetOf(g, edge)] ~= nil then
+        return
+    end
+    local target = view.targetOf(g, edge)
+    local first, count = view.parametersOf(g, target)
+    local passed = view.passedCount(g, edge)
+    local left: {[integer]: boolean} = {}
+    for value in pairs(held.owed) do
+        left[value] = true
+    end
+    for index = 0, passed - 1 do
+        if view.modeOf(g, first + count - passed + index) == OWN then
+            left[view.passedBy(g, edge, index)] = nil
+        end
+    end
+    starts[target] = left
+end
+
+--- The claims that each block of `g` starts with besides its parameters, which every
+--- edge to it leaves where they are.
+export function starting(g: Graph): {[integer]: {[integer]: boolean}}
+    if g.starts ~= nil then
+        return g.starts as {[integer]: {[integer]: boolean}}
+    end
+    local starts: {[integer]: {[integer]: boolean}} = {}
+    for block = 0, g.blocks - 1 do
+        local held = Held(owed = {}, filled = {})
+        for value in pairs(starts[block] or {}) do
+            held.owed[value] = true
+        end
+        gain(g, held, view.parametersOf(g, block))
+        local first, last = view.operationsOf(g, block)
+        for at = first, last do
+            local edge, edges = view.edgesOf(g, at)
+            if edges > 0 and ROWS[view.kindOf(g, at)].effects.keeps then
+                -- Its one edge is its failure's, which leaves what it was given.
+                arrive(g, held, edge, starts)
+                edges = 0
+            end
+            taken(g, at, function(value: integer): nil
+                held.owed[value] = nil
+            end)
+            for each = edge, edge + edges - 1 do
+                arrive(g, held, each, starts)
+            end
+            gain(g, held, view.resultOf(g, at), view.resultCount(g, at))
+        end
+    end
+    g.starts = starts
+
+    return starts
+end
+
 --- What each operation `wanted` of block `block` leaves, by operation. With no `wanted`
 --- they are those that have an edge of the standard kind.
 export function of(g: Graph, block: integer, wanted: {[integer]: boolean}?): {[integer]: Exits}
     local held = Held(owed = {}, filled = {})
 
-    local function gain(start: integer, count: integer): nil
-        for value = start, start + count - 1 do
-            if view.modeOf(g, value) == OWN then
-                held.owed[value] = true
-                local fields = view.filledOf(g, value)
-                if fields ~= nil then
-                    held.filled[value] = fields as {integer}
-                end
-            end
-        end
+    for value in pairs(starting(g)[block] or {}) do
+        held.owed[value] = true
     end
-
     local out: {[integer]: Exits} = {}
-    gain(view.parametersOf(g, block))
+    gain(g, held, view.parametersOf(g, block))
     local first, last = view.operationsOf(g, block)
     for at = first, last do
         local row = ROWS[view.kindOf(g, at)]
@@ -191,7 +250,7 @@ export function of(g: Graph, block: integer, wanted: {[integer]: boolean}?): {[i
         if asked then
             out[at] = {failed = before or exitOf(g, held, true), dropped = exitOf(g, held, false)}
         end
-        gain(view.resultOf(g, at), view.resultCount(g, at))
+        gain(g, held, view.resultOf(g, at), view.resultCount(g, at))
         if row.name == "new" then
             local object = view.resultOf(g, at)
             if held.owed[object] then

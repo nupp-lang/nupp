@@ -596,29 +596,27 @@ placed("load", function(_, f, at, place, _)
 end)
 
 local function put(t: tasks.Task, f: tasks.Frame, at: integer, place: objects.Place, next: integer): nil
+    local value = objects.copied(operand(f, at, next))
     if view.modeOf(f.graph, view.operand(f.graph, at, next)) == graphs.OWN then
-        objects.settle(t.program.heap, place.owner, nil, operand(f, at, next))
+        objects.kept(t.program.heap, place.owner, value)
     end
-    place.fields[place.key] = objects.copied(operand(f, at, next))
+    place.fields[place.key] = value
 end
 
 placed("store", put)
 placed("init", put)
 placed("replace", function(t, f, at, place, next)
     local before = objects.read(place)
-    objects.settle(t.program.heap, place.owner, before, operand(f, at, next))
-    place.fields[place.key] = objects.copied(operand(f, at, next))
-    objects.release(t.program.heap, before)
+    place.fields[place.key] = objects.kept(t.program.heap, place.owner, objects.copied(operand(f, at, next)))
+    objects.release(t.program.heap, before, place.owner)
 end)
-placed("take", function(t, f, at, place, _)
-    objects.settle(t.program.heap, place.owner, objects.read(place), nil)
-    give(f, at, 0, objects.read(place))
+placed("take", function(_, f, at, place, _)
+    give(f, at, 0, objects.given(place.owner, objects.read(place)))
     place.fields[place.key] = objects.NIL
 end)
 placed("exchange", function(t, f, at, place, next)
-    objects.settle(t.program.heap, place.owner, objects.read(place), operand(f, at, next))
-    give(f, at, 0, objects.read(place))
-    place.fields[place.key] = objects.copied(operand(f, at, next))
+    give(f, at, 0, objects.given(place.owner, objects.read(place)))
+    place.fields[place.key] = objects.kept(t.program.heap, place.owner, objects.copied(operand(f, at, next)))
 end)
 placed("place", function(_, f, at, place, _)
     give(f, at, 0, place)
@@ -645,10 +643,11 @@ end)
 
 HANDLERS["list.push"] = function(t, f, at)
     local list = operand(f, at, 0) as objects.Object
+    local value = objects.copied(operand(f, at, 1))
     if list.shape.elements == "own" then
-        objects.settle(t.program.heap, list, nil, operand(f, at, 1))
+        objects.kept(t.program.heap, list, value)
     end
-    list.fields[list.count] = objects.copied(operand(f, at, 1))
+    list.fields[list.count] = value
     list.count += 1
 
     return nil
@@ -662,10 +661,11 @@ HANDLERS["list.pop"] = function(t, f, at)
         return nil
     end
     list.count -= 1
+    local last = list.fields[list.count]
     if list.shape.elements == "own" then
-        objects.settle(t.program.heap, list, list.fields[list.count], nil)
+        objects.given(list, last)
     end
-    give(f, at, 0, objects.Some(value = list.fields[list.count]))
+    give(f, at, 0, objects.Some(value = last))
     list.fields[list.count] = nil
 
     return nil
@@ -751,7 +751,7 @@ function HANDLERS.closure(t, f, at)
     made.code = immediatesOf(f, at).name as string
     local captures = ownOperands(f, at)
     for index, value in ipairs(captures) do
-        made.fields[index - 1] = value
+        made.fields[index - 1] = objects.kept(t.program.heap, made, value)
         made.types[index] = view.typeOf(g, view.operand(g, at, index - 1))
     end
     made.count = #captures
@@ -775,7 +775,7 @@ function HANDLERS.cell(t, f, at)
     local g = f.graph
     local shape = tasks.shapeOf(t.program, view.typeOf(g, view.resultOf(g, at)))
     local made = objects.make(t.program.heap, shape, regionOf(f, at))
-    made.fields[0], made.count = objects.copied(operand(f, at, 0)), 1
+    made.fields[0], made.count = objects.kept(t.program.heap, made, objects.copied(operand(f, at, 0))), 1
     give(f, at, 0, made)
 
     return nil

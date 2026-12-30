@@ -29,10 +29,12 @@ const NAMED: {
     thread = "thread"
 }
 
---- A field of a record: its name and the exact type its declaration gives it, or `any`.
+--- A field of a record: its name, the exact type its declaration gives it, or `any`,
+--- and whether it names its object without keeping it.
 export type Field = {
     name: string,
-    type: string
+    type: string,
+    weak: boolean?
 }
 
 --- The fields of records, in the order of their declaration, by the record's key.
@@ -104,7 +106,13 @@ describe = function(records: Records, key: string, declared: any): nil
     local fields: {Field} = {}
     records[key] = fields
     for index, name in ipairs(declared.fieldOrder or {}) do
-        fields[index] = {name = name, type = of(declared.byname[name], nil, records) or "any"}
+        fields[
+            index
+        ] = {
+            name = name,
+            type = of(declared.byname[name], nil, records) or "any",
+            weak = declared.weakFields?.[name] == true and true or nil
+        }
     end
 end
 

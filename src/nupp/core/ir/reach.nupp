@@ -1,0 +1,152 @@
+--[[
+Which values of a function of the portable typed IR are there in a block though an earlier
+one defines them: those that every way to the block defines first. Nothing in a file says
+so. It is worked out from the edges where a block first reads such a value.
+
+An operation can leave its block in the middle, by its failure's edge. So a block is cut
+after each operation that has edges, and the pieces are what dominates one another. A
+piece is only named by earlier ones on the shortest ways, so all that dominates it has a
+lower number.
+
+That a value was defined doesn't say that it is still there: its claim may have gone.
+]]
+
+const view = require("nupp.core.ir.view")
+
+--- `pieces` has the piece each block starts with, `made` the one that defines each
+--- value, and `parents` the one that immediately dominates each, or -1. `enters` and
+--- `leaves` number that tree.
+export type Reach = {
+    pieces: {[integer]: integer},
+    made: {[integer]: integer},
+    parents: {[integer]: integer},
+    enters: {[integer]: integer},
+    leaves: {[integer]: integer}
+}
+
+-- Cuts the blocks of `g` into pieces. It answers which pieces go to each block, and how
+-- many pieces there are.
+local function cut(g: view.View, r: Reach): ({[integer]: {integer}}, integer)
+    local from: {[integer]: {integer}} = {}
+    local piece: integer = 0
+    for block = 0, g.blocks - 1 do
+        r.pieces[block] = piece
+        local parameter, parameters = view.parametersOf(g, block)
+        for value = parameter, parameter + parameters - 1 do
+            r.made[value] = piece
+        end
+        local first, last = view.operationsOf(g, block)
+        for at = first, last do
+            local edge, edges = view.edgesOf(g, at)
+            for each = edge, edge + edges - 1 do
+                if not view.unwinds(g, each) then
+                    local target = view.targetOf(g, each)
+                    local into: {integer} = from[target] or {}
+                    into[#into + 1] = piece
+                    from[target] = into
+                end
+            end
+            if edges > 0 or at == last then
+                piece += 1
+            end
+            for value = view.resultOf(g, at), view.resultOf(g, at) + view.resultCount(g, at) - 1 do
+                r.made[value] = piece
+            end
+        end
+    end
+
+    return from, piece
+end
+
+-- The piece that dominates both `a` and `b`.
+local function common(parents: {[integer]: integer}, a: integer, b: integer): integer
+    local one, other = a, b
+    while one ~= other do
+        if one > other then
+            one = parents[one] as integer
+        else
+            other = parents[other] as integer
+        end
+    end
+
+    return one
+end
+
+-- Finds the immediate dominator of each piece. One in the middle of a block has the
+-- piece before it.
+local function dominators(g: view.View, r: Reach, from: {[integer]: {integer}}, count: integer): nil
+    local parents = r.parents
+    for piece = 1, count - 1 do
+        parents[piece] = piece - 1
+    end
+    parents[0] = -1
+    for block = 1, g.blocks - 1 do
+        parents[r.pieces[block] as integer] = nil
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for block = 1, g.blocks - 1 do
+            local piece = r.pieces[block] as integer
+            local parent: integer = -1
+            for _, each in ipairs(from[block] or {}) do
+                if each < piece or parents[piece] ~= nil then
+                    parent = parent < 0 and each or common(parents, parent, each)
+                end
+            end
+            if parent < 0 then
+                error(("%s: block %d is named by no earlier block"):format(g.name, block), 0)
+            elseif parents[piece] ~= parent then
+                parents[piece], changed = parent, true
+            end
+        end
+    end
+end
+
+-- Numbers the tree of dominators, whose parents have lower numbers than what they
+-- dominate: `leaves` is the last number among those.
+local function number(r: Reach, count: integer): nil
+    local under: {[integer]: integer} = {}
+    for piece = count - 1, 0, -1 do
+        under[piece] = (under[piece] or 0) + 1
+        local parent = r.parents[piece] as integer
+        if parent >= 0 then
+            under[parent] = (under[parent] or 0) + (under[piece] as integer)
+        end
+    end
+    local next: {[integer]: integer} = {}
+    for piece = 0, count - 1 do
+        local parent = r.parents[piece] as integer
+        local enters: integer = parent < 0 and 0 or next[parent] as integer
+        r.enters[piece] = enters
+        r.leaves[piece] = enters + (under[piece] as integer) - 1
+        next[piece] = enters + 1
+        if parent >= 0 then
+            next[parent] = enters + (under[piece] as integer)
+        end
+    end
+end
+
+--- What reaches the blocks of `g`.
+--- @raises string where no earlier block goes to one
+export function of(g: view.View): Reach
+    local r: Reach = {pieces = {}, made = {}, parents = {}, enters = {}, leaves = {}}
+    local from, count = cut(g, r)
+    dominators(g, r, from, count)
+    number(r, count)
+
+    return r
+end
+
+--- Whether every way to block `block` defines `value` before.
+export function reaches(r: Reach, value: integer, block: integer): boolean
+    local by, piece = r.made[value], r.pieces[block]
+    if by == nil or piece == nil then
+        return false
+    end
+    local enters = r.enters[piece as integer] as integer
+
+    return by ~= piece
+        and (r.enters[by as integer] as integer) <= enters
+        and enters <= (r.leaves[by as integer] as integer)
+end

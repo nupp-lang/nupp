@@ -297,7 +297,7 @@ function M.aFailurePassesOnWhatIsOwed(): nil
     local g, w = failing(true)
     checker.graph(g, w.all)
     g, w = failing(false)
-    refused(g, w, "leaves for block 1 with the claim value 0 still has")
+    refused(g, w, "leaves the function with the claim value 0 still has")
 end
 
 function M.aBorrowEndsWithWhatItIsFrom(): nil
@@ -603,7 +603,7 @@ function M.aCacheKeepsAClaimOfItsOwn(): nil
     local g, w = choosing("")
     checker.graph(g, w.all)
     for _, each in ipairs({
-        {"read", "which this block doesn't have"},
+        {"read", "after value 0, which it borrows from, went"},
         {"moved", "after its claim went"},
         {"twice", "as a claim it isn't"},
         {"kept", "leaves the function with the claim"}
@@ -725,14 +725,61 @@ function M.anEdgeTakesABorrowWithItsOwner(): nil
     refused(g, w, "without what it is from")
 end
 
-function M.aBlockReadsOnlyItsOwnValues(): nil
-    local g, w = owning(function(g: any, w: any, node: integer): nil
+-- A block has what every way to it defines, and the claims that every edge leaves.
+function M.aBlockReadsWhatDominatesIt(): nil
+    -- A block jumps on, or branches to two that meet. `arm` writes the first of those,
+    -- and `last` where they meet, given what the first made.
+    local function meeting(
+        arm: function(any, any, integer): integer,
+        last: function(any, any, integer, integer): nil
+    ): (any, any)
+        return owning(function(g: any, w: any, node: integer): nil
+            local _, truth = ir.emit(g, "const", w.bool, {}, {plain(w.bool)}, {constant = true})
+            ir.emit(g, "branch", 0, {truth[1]}, {}, nil, {{to = 2, passes = {}}, {to = 3, passes = {}}})
+            ir.block(g, {})
+            local made = arm(g, w, node)
+            ir.emit(g, "jump", 0, {}, {}, nil, {{to = 4, passes = {}}})
+            ir.block(g, {})
+            ir.emit(g, "jump", 0, {}, {}, nil, {{to = 4, passes = {}}})
+            ir.block(g, {})
+            last(g, w, node, made)
+            finish(g)
+        end)
+    end
+
+    local function one(g: any, w: any, _: integer): integer
+        local _, made = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 1})
+
+        return made[1]
+    end
+
+    local g, w = meeting(one, function(g: any, w: any, node: integer, _: integer): nil
+        release(g, w, node)
+    end)
+    checker.graph(g, w.all)
+    g, w = meeting(one, function(g: any, w: any, node: integer, made: integer): nil
+        ir.emit(g, "add.wrapping", w.i64, {made, made}, {plain(w.i64)})
+        release(g, w, node)
+    end)
+    refused(g, w, "which this block doesn't have")
+    g, w = meeting(
+        function(g: any, w: any, node: integer): integer
+            release(g, w, node)
+
+            return node
+        end,
+        function(g: any, w: any, node: integer, _: integer): nil
+            release(g, w, node)
+        end
+    )
+    refused(g, w, "leaves for block 3 with the claim value 0 still has, as another edge doesn't")
+    g, w = owning(function(g: any, w: any, node: integer): nil
         ir.emit(g, "jump", 0, {}, {}, nil, {{to = 2, passes = {node}}})
         ir.block(g, {own(w.node)})
         release(g, w, node)
         finish(g)
     end)
-    refused(g, w, "which this block doesn't have")
+    refused(g, w, "after its claim went")
 end
 
 function M.typesAndArityAreHeld(): nil

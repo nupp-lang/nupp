@@ -229,9 +229,19 @@ export function claim(value: any): nil
     end
 end
 
---- Ends one claim on what `value` holds.
-export function release(heap: Heap, value: any): nil
+-- Whether `object` is `holder`, or of the region it is of. An object has no claim on
+-- itself, nor a member of a region on that region, or it would never end.
+local function together(holder: Object?, object: Object): boolean
+    return holder ~= nil and keeper(holder as Object) == keeper(object)
+end
+
+--- Ends one claim on what `value` holds, but for what `holder`, which had it, has no
+--- claim on: itself, and what is of its own region.
+export function release(heap: Heap, value: any, holder: Object?): nil
     if value is Object then
+        if together(holder, value) then
+            return
+        end
         local held = keeper(value)
         if held.claims <= 0 then
             refuse("a release past the last claim")
@@ -243,44 +253,50 @@ export function release(heap: Heap, value: any): nil
     elseif value is Struct then
         -- The last one put there ends first, which is the last field.
         for _, id in ipairs(value.shape.owned) do
-            release(heap, value.fields[id])
+            release(heap, value.fields[id], holder)
         end
     elseif value is Some then
-        release(heap, value.value)
+        release(heap, value.value, holder)
     elseif value is Dynamic then
-        release(heap, value.value)
+        release(heap, value.value, holder)
     elseif value is Raised then
-        release(heap, value.value)
+        release(heap, value.value, holder)
     end
 end
 
---- Sets the claims right around a store in `holder`, nil for one that isn't known, for
---- where `before`, which leaves it, or `value`, which it gets, is that object or has
---- it. No object has a claim on itself: the one `value` came with ends, and `before`
---- gets the one its next holder counts on.
-export function settle(heap: Heap, holder: Object?, before: any, value: any): nil
-    if holder == nil then
-        return
-    end
-
-    local function visit(held: any, act: function(any): nil): nil
-        if held is Object then
-            if held == holder then
-                act(held)
-            end
-        elseif held is Struct then
-            for _, id in ipairs(held.shape.owned) do
-                visit(held.fields[id], act)
-            end
-        elseif held is Some or held is Dynamic then
-            visit(held.value, act)
+-- Calls `act` with each object in `value` that `holder` has no claim on.
+local function unclaimed(holder: Object, value: any, act: function(any): nil): nil
+    if value is Object then
+        if together(holder, value) then
+            act(value)
         end
+    elseif value is Struct then
+        for _, id in ipairs(value.shape.owned) do
+            unclaimed(holder, value.fields[id], act)
+        end
+    elseif value is Some or value is Dynamic or value is Raised then
+        unclaimed(holder, value.value, act)
+    end
+end
+
+--- `value`, whose claim is now `holder`'s.
+export function kept(heap: Heap, holder: Object?, value: any): any
+    if holder ~= nil then
+        unclaimed(holder as Object, value, function(held: any): nil
+            release(heap, held)
+        end)
     end
 
-    visit(before, claim)
-    visit(value, function(held: any): nil
-        release(heap, held)
-    end)
+    return value
+end
+
+--- `value`, which `holder` had and gives away with a claim.
+export function given(holder: Object?, value: any): any
+    if holder ~= nil then
+        unclaimed(holder as Object, value, claim)
+    end
+
+    return value
 end
 
 -- Calls `visit` with each value that `value` has a claim on, or for a region its
@@ -360,16 +376,14 @@ export function free(heap: Heap, object: Object): nil
     for _, id in ipairs(shape.owned) do
         local value = object.fields[id]
         if value ~= nil then
-            settle(heap, object, value, nil)
-            release(heap, value)
+            release(heap, value, object)
         end
     end
     if shape.elements == "own" then
         for at = 0, object.count - 1 do
             local value = object.fields[at]
             if value ~= nil then
-                settle(heap, object, value, nil)
-                release(heap, value)
+                release(heap, value, object)
             end
         end
     end
@@ -378,10 +392,10 @@ export function free(heap: Heap, object: Object): nil
     if entries ~= nil then
         local held = entries as Entries
         for place, key in ipairs(held.keys) do
-            release(heap, key)
-            release(heap, held.values[place])
+            release(heap, key, object)
+            release(heap, held.values[place], object)
         end
-        release(heap, heap.metatables[object])
+        release(heap, heap.metatables[object], object)
         heap.metatables[object], object.entries = nil, nil
     end
     object.fields = {}
