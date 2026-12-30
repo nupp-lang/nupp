@@ -3,8 +3,7 @@
 -- them to each other, with claims and without. It is saved now and then, restored in a
 -- second heap whose types, functions and constants have other numbers, and goes on in
 -- both. The heaps are compared object by object, by code that knows nothing of the
--- format. Damaged snapshots are read with nothing mapped after their last byte. Each
--- answers how many checks failed.
+-- format. Each answers how many checks failed.
 const native = require("nupp.runtime.vm.intrinsics")
 const os = require("nupp.runtime.vm.os")
 const arena = require("nupp.runtime.vm.arena")
@@ -493,8 +492,9 @@ local function newClosure(world: World*, number: uint64, strong: uint64, value: 
     end
 end
 
--- One step of the program. Answers what it saw, which has no address in it.
-local function step(world: World*, x: uint64): uint64
+-- One step of the program, which then frees with at most `most` steps. Answers what it
+-- saw, which has no address in it.
+local function step(world: World*, x: uint64, most: uint64): uint64
     @unsafe do
         local h = heapOf(world.ctx)
         local q = queueOf(world.ctx)
@@ -570,7 +570,7 @@ local function step(world: World*, x: uint64): uint64
                 claims.replace(h, q, root, below)
             end
         end
-        nativeclaims.settle(h, q, (x >> 48ULL) & 31ULL)
+        nativeclaims.settle(h, q, most)
 
         return seen * 31ULL + h.liveCount * 1000003ULL + q.waiting * 101ULL
     end
@@ -860,15 +860,16 @@ local function empty(world: World*): nil
     end
 end
 
--- What is left of an emptied world but its three constants, and checks that failed.
+-- Empties a world, and answers whether more is left than its three constants.
 local function leftOf(world: World*): uint64
     empty(world)
     @unsafe do
-        return heapOf(
-            world.ctx
-        ).liveCount - 3ULL + claims.linksOf(
-            queueOf(world.ctx)
-        ).count + miss(queueOf(world.ctx).waiting == 0ULL and heapOf(world.ctx).released.count == 0ULL)
+        local h = heapOf(world.ctx)
+        local q = queueOf(world.ctx)
+
+        return miss(
+            h.liveCount == 3ULL
+        ) + miss(claims.linksOf(q).count == 0ULL) + miss(q.waiting == 0ULL and h.released.count == 0ULL)
     end
 end
 
@@ -907,6 +908,13 @@ local function same(one: uint64, other: uint64): boolean
     return true
 end
 
+local function finish(world: World*): nil
+    @unsafe do
+        objects.stop(native.pointer(world.ctx))
+        heap.destroy(heapOf(world.ctx))
+    end
+end
+
 local function following(x: uint64): uint64
     x = x ~ (x << 13ULL)
     x = x ~ (x >> 7ULL)
@@ -932,7 +940,7 @@ export function churned(seed: uint64, steps: uint64, rounds: uint64): uint64
             local i: uint64 = 0ULL
             while i < steps do
                 x = following(x)
-                step(one, x)
+                step(one, x, (x >> 48ULL) & 31ULL)
                 i = i + 1ULL
             end
             while rounds ~= 0ULL and bad == 0ULL do
@@ -956,7 +964,10 @@ export function churned(seed: uint64, steps: uint64, rounds: uint64): uint64
                 i = 0ULL
                 while i < steps and bad == 0ULL do
                     x = following(x)
-                    bad = bad + miss(step(one, x) == step(other, x))
+                    -- All is freed at each step. The claims of an object's weak entries
+                    -- go in an order that comes of addresses, so two heaps can have
+                    -- different ones left after a few steps.
+                    bad = bad + miss(step(one, x, ALL) == step(other, x, ALL))
                     i = i + 1ULL
                 end
                 -- The next goes the other way.
@@ -966,10 +977,440 @@ export function churned(seed: uint64, steps: uint64, rounds: uint64): uint64
                 nativeclaims.settle(heapOf(other.ctx), queueOf(other.ctx), ALL)
             end
             bad = bad + leftOf(one) + leftOf(other)
-            objects.stop(native.pointer(one.ctx))
-            objects.stop(native.pointer(other.ctx))
-            heap.destroy(heapOf(one.ctx))
-            heap.destroy(heapOf(other.ctx))
+            finish(one)
+            finish(other)
+        end
+    end
+
+    return bad
+end
+
+local function mapped(bytes: uint64): uint64
+    local base = os.mapPages(bytes)
+    if base == nil then
+        error("snapshot units: no pages")
+    end
+
+    return native.address(base)
+end
+
+-- The words after a damaged snapshot. What they are must not matter.
+const BEHIND: uint64 = 512ULL
+
+local function follow(bytes: uint64, length: uint64, value: uint64): nil
+    local at: uint64 = 0ULL
+    while at < BEHIND do
+        put(bytes + length + at, 0ULL, value)
+        at = at + 8ULL
+    end
+end
+
+-- Makes a changed snapshot one that says it has `length` bytes and is whole.
+local function seal(bytes: uint64, length: uint64): nil
+    put(bytes + format.LENGTH_AT, 0ULL, length)
+    put(bytes + format.HASH_AT, 0ULL, format.hashOf(bytes, length))
+end
+
+-- What a damaged word can be: a bit the other way, another word of the snapshot, a
+-- small number, one more or less, or a tag with it. The bit that says that nobody frees
+-- an object stays, since such an object is left.
+local function harmed(bytes: uint64, length: uint64, was: uint64, sort: uint64, x: uint64): uint64
+    local now = was
+    if sort == 0ULL then
+        now = was ~ (1ULL << (x & 63ULL))
+    elseif sort == 1ULL then
+        now = word(bytes + ((x >> 8ULL) % (length // 8ULL)) * 8ULL)
+    elseif sort == 2ULL then
+        now = (x >> 8ULL) & 15ULL
+    elseif sort == 3ULL then
+        now = was + 1ULL
+    elseif sort == 4ULL then
+        now = was - 1ULL
+    elseif sort == 5ULL then
+        now = values.TAG_OBJ | (was & 0xffULL)
+    elseif sort == 6ULL then
+        now = 0x7ffe000000000000ULL | (was & values.PAYLOAD)
+    else
+        now = was ~ (0xffULL << ((x & 3ULL) * 16ULL))
+    end
+
+    return (now & ~format.LASTING) | (was & format.LASTING)
+end
+
+-- Reads a snapshot that may be anything. Once it was taken it can be saved again, with
+-- the claims that its objects say they have, and all of it can go. Adds 1 to `taken`
+-- then.
+local function tried(world: World*, bytes: uint64, length: uint64, out: voidptr, taken: uint64): uint64
+    @unsafe do
+        local h = heapOf(world.ctx)
+        local before = h.liveCount
+        local bad: uint64 = 0ULL
+        local first = format.OK
+        local i: uint64 = 0ULL
+        while i < 2ULL do
+            follow(bytes, length, 0ULL - i)
+            local status = snapshot.restore(
+                native.pointer(world.ctx),
+                world.description,
+                bytes,
+                length,
+                0x100000ULL,
+                world.roots,
+                ALL_ROOTS
+            )
+            if i == 0ULL then
+                first = status
+            end
+            bad = bad + miss(status == first)
+            if status == format.OK then
+                put(taken, 0ULL, word(taken) + 1ULL)
+                bad = bad + miss(saved(world, out) == format.OK) + leftOf(world)
+                snapshot.drop(out)
+            end
+            bad = bad + miss(h.liveCount == before)
+            i = i + 1ULL
+        end
+
+        return bad
+    end
+end
+
+--- Saves what `steps` random steps make, and restores it cut off at each word, and with
+--- each word harmed in ways that the seed picks, `rounds` a word, both as it is, which
+--- is always refused, and as someone would who wants it to be read.
+export function damaged(seed: uint64, steps: uint64, rounds: uint64): uint64
+    local bad: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        local b = arena.open(16777216ULL)
+        local first = room(a, 24ULL)
+        local again = room(a, 32ULL)
+        @unsafe do
+            local one = native.pointer(worldIn(a, heap.create(a), 0ULL)) as World*
+            local other = native.pointer(worldIn(b, heap.create(b), 1ULL)) as World*
+            local x = 88172645463325252ULL + seed * 0x9e3779b97f4a7c15ULL
+            local i: uint64 = 0ULL
+            while i < steps do
+                x = following(x)
+                step(one, x, (x >> 48ULL) & 31ULL)
+                i = i + 1ULL
+            end
+            park(one, x)
+            bad = miss(saved(one, native.pointer(first)) == format.OK)
+            local bytes = word(first)
+            local length = word(first + 8ULL)
+            local pages = length + BEHIND + BEHIND
+            local to = mapped(pages)
+            scratch.copy(to, bytes, length)
+            local taken = again + 24ULL
+            local out = native.pointer(again)
+            local cut: uint64 = 0ULL
+            while cut < length do
+                -- What was cut off is still there, and then isn't.
+                bad = bad + miss(restored(other, to, cut) == format.DAMAGED)
+                if cut >= format.HEAD_BYTES then
+                    seal(to, cut)
+                    bad = bad + miss(restored(other, to, cut) == format.DAMAGED)
+                    bad = bad + tried(other, to, cut, out, taken) + miss(word(taken) == 0ULL)
+                end
+                scratch.copy(to, bytes, length)
+                cut = cut + 8ULL
+            end
+            bad = bad + miss(restored(other, to, length + 1ULL) == format.DAMAGED)
+            local at: uint64 = 0ULL
+            while at < length do
+                i = 0ULL
+                while i < rounds do
+                    x = following(x)
+                    local was = word(to + at)
+                    local now = harmed(bytes, length, was, (x >> 32ULL) & 7ULL, x)
+                    if now ~= was then
+                        put(to + at, 0ULL, now)
+                        bad = bad + miss(restored(other, to, length) == format.DAMAGED)
+                        if at ~= format.HASH_AT and at ~= format.LENGTH_AT then
+                            put(to + format.HASH_AT, 0ULL, format.hashOf(to, length))
+                            bad = bad + tried(other, to, length, out, taken)
+                        end
+                        put(to + at, 0ULL, was)
+                        put(to + format.HASH_AT, 0ULL, word(bytes + format.HASH_AT))
+                    end
+                    i = i + 1ULL
+                end
+                at = at + 8ULL
+            end
+            -- What wasn't harmed is still good, and some harm, as to a number, can't
+            -- show.
+            bad = bad + miss(restored(other, to, length) == format.OK) + differ(one, other)
+            bad = bad + miss(word(taken) ~= 0ULL)
+            os.unmapPages(native.pointer(to), pages)
+            snapshot.drop(native.pointer(first))
+            bad = bad + leftOf(one) + leftOf(other)
+            finish(one)
+            finish(other)
+        end
+    end
+
+    return bad
+end
+
+local function set(world: World*, index: uint64, value: uint64): nil
+    @unsafe do
+        claims.replace(heapOf(world.ctx), queueOf(world.ctx), rootAt(world, index), value)
+    end
+end
+
+-- A node with a claim on `strong` and none of its own yet but the caller's.
+local function node(world: World*, number: uint64, strong: uint64): uint64
+    local made = fresh(world, 8ULL, number)
+    fill(world, (made & values.PAYLOAD) + heap.HEADER_BYTES, number, strong, values.NIL, values.NIL)
+
+    return made
+end
+
+-- The status of saving `one`, or of restoring that in `other`.
+local function moved(one: World*, other: World*, out: voidptr): uint64
+    local status = saved(one, out)
+    if status == format.OK then
+        status = restored(other, native.load64(out, 0), native.load64(out, 8))
+    end
+    snapshot.drop(out)
+
+    return status
+end
+
+-- How many words of the bytes at `bytes` are `was`, which it makes `now`.
+local function exchange(bytes: uint64, length: uint64, was: uint64, now: uint64): uint64
+    local count: uint64 = 0ULL
+    local at = format.HEAD_BYTES
+    while at < length do
+        if word(bytes + at) == was then
+            put(bytes + at, 0ULL, now)
+            count = count + 1ULL
+        end
+        at = at + 8ULL
+    end
+    put(bytes + format.HASH_AT, 0ULL, format.hashOf(bytes, length))
+
+    return count
+end
+
+-- Objects that claim each other, and claims that nothing accounts for.
+local function rings(one: World*, other: World*, out: voidptr): uint64
+    @unsafe do
+        local h = heapOf(one.ctx)
+        local q = queueOf(one.ctx)
+        -- A node that claims itself, and two that claim each other.
+        set(one, 0ULL, node(one, 1ULL, values.NIL))
+        local first = word(rootAt(one, 0ULL))
+        local at = (first & values.PAYLOAD) + heap.HEADER_BYTES + STRONG
+        claims.retain(q, first)
+        put(at, 0ULL, addressOf(first))
+        local bad = miss(moved(one, other, out) == format.RING)
+        claims.replaceAddress(h, q, at, 0ULL)
+        local second = node(one, 2ULL, first)
+        put(at, 0ULL, addressOf(second))
+        bad = bad + miss(moved(one, other, out) == format.RING)
+        claims.replaceAddress(h, q, at, 0ULL)
+        bad = bad + miss(moved(one, other, out) == format.OK) + differ(one, other)
+        -- Something has a claim that no root says.
+        claims.retain(q, first)
+        bad = bad + miss(moved(one, other, out) == format.HELD)
+        claims.release(h, q, first)
+        -- An object that nobody frees stays one.
+        local o = native.pointer(addressOf(first)) as heap.Header*
+        o.epoch = nativeobjects.IMMORTAL
+        leave(other)
+        bad = bad + miss(moved(one, other, out) == format.OK) + differ(one, other)
+        o.epoch = 1ULL
+        (native.pointer(addressOf(word(rootAt(other, 0ULL)))) as heap.Header*).epoch = 1ULL
+
+        return bad
+    end
+end
+
+-- A program whose types, constants or roots are others, and too little room.
+local function strangers(one: World*, other: World*, out: voidptr): uint64
+    @unsafe do
+        set(one, 0ULL, node(one, 1ULL, values.NIL))
+        local held = other.description + 40ULL + (numberOf(other, NODE) - 1ULL) * 24ULL
+        local identity = word(held)
+        put(held, 0ULL, 0x77ULL)
+        local bad = miss(moved(one, other, out) == format.MISSING)
+        put(held, 0ULL, identity)
+        local layouts = queueOf(other.ctx).layouts
+        local layout = nativeobjects.layoutOf(layouts, numberOf(other, NODE))
+        local size = word(layout)
+        put(layout, 0ULL, size + 8ULL)
+        bad = bad + miss(moved(one, other, out) == format.MISSING)
+        put(layout, 0ULL, size)
+        put(other.description + 200ULL, 0ULL, 0x77ULL)
+        bad = bad + miss(moved(one, other, out) == format.OK)
+        leave(other)
+        put(other.description + 248ULL, 0ULL, 0x77ULL)
+        bad = bad + miss(moved(one, other, out) == format.MISSING)
+        put(other.description + 200ULL, 0ULL, 0xabc2ULL)
+        put(other.description + 248ULL, 0ULL, 0xabc0ULL)
+        -- The nodes' reference may be a list by what the types say.
+        put(held, 2ULL, 384ULL)
+        put(other.description + 384ULL, 0ULL, numberOf(other, LIST) << 32ULL)
+        bad = bad + miss(moved(one, other, out) == format.OK)
+        leave(other)
+        set(one, 1ULL, node(one, 2ULL, word(rootAt(one, 0ULL))))
+        bad = bad + miss(moved(one, other, out) == format.DAMAGED)
+        put(other.description + 384ULL, 0ULL, numberOf(other, NODE) << 32ULL)
+        bad = bad + miss(moved(one, other, out) == format.OK)
+        leave(other)
+        put(other.description + 384ULL, 0ULL, format.FILLED)
+        bad = bad + miss(moved(one, other, out) == format.DAMAGED)
+        put(held, 2ULL, 0ULL)
+        put(other.roots, 4ULL, format.PLAIN)
+        bad = bad + miss(moved(one, other, out) == format.OTHER_ROOTS)
+        put(other.roots, 4ULL, format.VALUE)
+        bad = bad + miss(saved(one, out) == format.OK)
+        local ctx = native.pointer(other.ctx)
+        local bytes = native.load64(out, 0)
+        local length = native.load64(out, 8)
+        bad = bad + miss(
+            snapshot.restore(
+                ctx,
+                other.description,
+                bytes,
+                length,
+                ENOUGH,
+                other.roots,
+                ALL_ROOTS - 1ULL
+            ) == format.OTHER_ROOTS
+        )
+        bad = bad + miss(
+            snapshot.restore(ctx, other.description, bytes, length, 100ULL, other.roots, ALL_ROOTS) == format.TOO_LARGE
+        )
+        snapshot.drop(out)
+
+        return bad
+    end
+end
+
+-- Tables: keys that no table has, a traversal that stopped at an entry that was
+-- removed, and the table of the texts' methods.
+local function tabled(one: World*, other: World*, out: voidptr): uint64
+    @unsafe do
+        local h = heapOf(one.ctx)
+        local q = queueOf(one.ctx)
+        local table = objects.makeTable(native.pointer(one.ctx), 0ULL, 0ULL)
+        set(one, 0ULL, values.TAG_OBJ | table)
+        local i: uint64 = 0ULL
+        while i < 20ULL do
+            set(one, 1ULL + (i & 3ULL), node(one, i, values.NIL))
+            local key = word(rootAt(one, 1ULL + (i & 3ULL)))
+            claims.retain(q, key)
+            claimtables.store(h, q, table, key, 0x4059000000000000ULL + i)
+            i = i + 1ULL
+        end
+        -- The last four keys have a root. The second of them is removed.
+        claims.retain(q, word(rootAt(one, 2ULL)))
+        claimtables.store(h, q, table, word(rootAt(one, 2ULL)), values.NIL)
+        local bad = miss(moved(one, other, out) == format.OK) + differ(one, other)
+        local k = heapOf(other.ctx)
+        local r = queueOf(other.ctx)
+        local copy = addressOf(word(rootAt(other, 0ULL)))
+        local after = claimtables.following(h, q, table, word(rootAt(one, 2ULL)))
+        local twin = claimtables.following(k, r, copy, word(rootAt(other, 2ULL)))
+        bad = bad + miss(after == word(rootAt(one, 3ULL)) and twin == word(rootAt(other, 3ULL)))
+        claims.release(h, q, after)
+        claims.release(k, r, twin)
+        leave(other)
+        -- A key that would be taken for a removed one's, one twice, and one that is no
+        -- key.
+        bad = bad + miss(saved(one, out) == format.OK)
+        local bytes = native.load64(out, 0)
+        local length = native.load64(out, 8)
+        local at: uint64 = 0ULL
+        while word(bytes + at) ~= 0x4059000000000000ULL do
+            at = at + 8ULL
+        end
+        local place = word(bytes + at - 8ULL)
+        bad = bad + miss(exchange(bytes, length, place, 0x7ffe000500000001ULL) == 1ULL)
+        bad = bad + miss(restored(other, bytes, length) == format.DAMAGED)
+        exchange(bytes, length, 0x7ffe000500000001ULL, values.QNAN)
+        bad = bad + miss(restored(other, bytes, length) == format.DAMAGED)
+        exchange(bytes, length, values.QNAN, 0x3ff0000000000000ULL)
+        bad = bad + miss(restored(other, bytes, length) == format.DAMAGED)
+        snapshot.drop(out)
+        -- The texts' methods.
+        q.strings = objects.makeTable(native.pointer(one.ctx), 0ULL, 0ULL)
+        claims.retain(q, word(rootAt(one, 1ULL)))
+        claimtables.store(h, q, q.strings, values.TRUE, word(rootAt(one, 1ULL)))
+        i = 0ULL
+        while i < 2ULL do
+            -- The second time there is one already.
+            leave(other)
+            bad = bad + miss(moved(one, other, out) == format.OK) + differ(one, other)
+            bad = bad + miss(r.strings ~= 0ULL and tables.get(r.strings, values.TRUE) == word(rootAt(other, 1ULL)))
+            i = i + 1ULL
+        end
+        claims.releaseAddress(h, q, q.strings)
+        claims.releaseAddress(k, r, r.strings)
+        q.strings = 0ULL
+        r.strings = 0ULL
+
+        return bad
+    end
+end
+
+-- Restores one snapshot twice in one heap: the objects are others each time, the short
+-- texts are the same, and what changes in one doesn't in the other.
+local function twice(one: World*, other: World*, out: voidptr): uint64
+    @unsafe do
+        local h = heapOf(other.ctx)
+        local q = queueOf(other.ctx)
+        local list = objects.makeList(native.pointer(one.ctx), numberOf(one, LIST), 2ULL)
+        set(one, 0ULL, values.TAG_OBJ | list)
+        set(one, 1ULL, fresh(one, 3ULL, 1ULL))
+        fill(one, push(one, list), 1ULL, values.NIL, word(rootAt(one, 0ULL)), word(rootAt(one, 1ULL)))
+        local bad = miss(saved(one, out) == format.OK)
+        bad = bad + miss(restored(other, native.load64(out, 0), native.load64(out, 8)) == format.OK)
+        local old = word(rootAt(other, 0ULL))
+        local text = word(rootAt(other, 1ULL))
+        bad = bad + miss(restored(other, native.load64(out, 0), native.load64(out, 8)) == format.OK)
+        snapshot.drop(out)
+        local new = word(rootAt(other, 0ULL))
+        bad = bad + miss(new ~= old and word(rootAt(other, 1ULL)) == text)
+        bad = bad + miss((native.pointer(addressOf(text)) as heap.Header*).epoch == 4ULL)
+        put(fieldsOf(other, old), 0ULL, 5ULL)
+        bad = bad + miss(word(fieldsOf(other, new)) == 1ULL)
+        bad = bad + miss(word(fieldsOf(other, old) + WEAKLY) == addressOf(old))
+        bad = bad + miss(word(fieldsOf(other, new) + WEAKLY) == addressOf(new))
+        claims.release(h, q, old)
+        claims.release(h, q, text)
+        nativeclaims.settle(h, q, ALL)
+
+        return bad + differ(one, other)
+    end
+end
+
+--- Snapshots that are refused, and corners that the random programs don't reach.
+export function corners(which: uint64): uint64
+    local bad: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        local b = arena.open(16777216ULL)
+        local run = room(a, 24ULL)
+        @unsafe do
+            local out = native.pointer(run)
+            local one = native.pointer(worldIn(a, heap.create(a), 0ULL)) as World*
+            local other = native.pointer(worldIn(b, heap.create(b), 1ULL)) as World*
+            if which == 1ULL then
+                bad = rings(one, other, out)
+            elseif which == 2ULL then
+                bad = strangers(one, other, out)
+            elseif which == 3ULL then
+                bad = tabled(one, other, out)
+            else
+                bad = twice(one, other, out)
+            end
+            bad = bad + leftOf(one) + leftOf(other)
+            finish(one)
+            finish(other)
         end
     end
 

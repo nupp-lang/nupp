@@ -1630,7 +1630,11 @@ UNITS[#UNITS + 1] = {
         ["nupp.runtime.core.nativesnapshotrestore"] = ROOT .. "/src/nupp/runtime/core/nativesnapshotrestore.nupp",
         ["nupp.runtime.core.nativesnapshot"] = ROOT .. "/src/nupp/runtime/core/nativesnapshot.nupp"
     },
-    entries = {{"nativesnapshotunits", "churned", 3}},
+    entries = {
+        {"nativesnapshotunits", "churned", 3},
+        {"nativesnapshotunits", "damaged", 3},
+        {"nativesnapshotunits", "corners", 1}
+    },
     cases = function(): ...any
         local cases: any = {}
         for _, one in ipairs({{1, 0, 1}, {2, 5, 3}, {3, 40, 6}, {4, 300, 6}, {5, 3000, 4}}) do
@@ -1638,6 +1642,12 @@ UNITS[#UNITS + 1] = {
         end
         for seed = 10, 60 do
             cases[#cases + 1] = {"churned", {seed, 30, 4}, 0}
+        end
+        for seed = 1, 6 do
+            cases[#cases + 1] = {"damaged", {seed, seed * 5, 3}, 0}
+        end
+        for which = 1, 4 do
+            cases[#cases + 1] = {"corners", {which}, 0}
         end
 
         return cases
