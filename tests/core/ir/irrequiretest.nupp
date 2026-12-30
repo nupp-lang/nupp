@@ -1,0 +1,180 @@
+--[[
+Modules of a program in the typed IR that require each other
+(nupp.core.lowering.own.typed.requires), held to the verifier and run by the interpreter.
+]]
+local loader: any = require
+local test = require("assert")
+local typedir = require("tests.helpers.typedir")
+local checker: any = loader("nupp.core.ir.verify")
+local dynamic: any = loader("nupp.core.ir.dynamic")
+local interpret: any = loader("nupp.core.ir.interpret")
+local ir: any = loader("nupp.core.ir.graph")
+local requires: any = loader("nupp.core.lowering.own.typed.requires")
+local tasks: any = loader("nupp.core.ir.task")
+
+local M = {}
+const own, ref, passed = typedir.own, typedir.ref, typedir.passed
+const declare, value, effect, raising = typedir.declare, typedir.value, typedir.effect, typedir.raising
+
+const DOES = {fails = true, suspends = true, frees = true}
+
+-- Calls the library's `name`, which can fail or wait: the blocks after the first are
+-- for those.
+local function library(w: any, g: any, name: string, operand: integer, takes: any): integer
+    return value(
+        g,
+        "call.library",
+        0,
+        {operand},
+        own(w.any),
+        {name = name, signature = typedir.signature({passed(takes, ir.REF)}, {passed(w.any, ir.OWN)}, DOES), point = 1},
+        {{to = 2, passes = {}}, {to = 3, passes = {}}}
+    )
+end
+
+local function ending(w: any, g: any): nil
+    raising(g, w, {})
+    ir.block(g, {})
+    effect(g, "dropped", 0, {})
+end
+
+local function constant(w: any, g: any, text: string): integer
+    return value(g, "const.string", 0, {}, ref(w.string, 0), {constant = text})
+end
+
+-- A module `name` that tells the host it ran and gives what it requires of `needs`, or
+-- its name, or nothing.
+local function declareModule(w: any, name: string, needs: string?, gives: boolean): nil
+    local g = declare(w, name .. ".chunk", {}, {passed(w.any, ir.OWN)}, DOES)
+    ir.block(g, {})
+    effect(g, "call.library", 0, {constant(w, g, name)}, {
+        name = "tests.tell",
+        signature = typedir.signature({passed(w.string, ir.REF)}, {}, {})
+    })
+    local out: integer = 0
+    if needs ~= nil then
+        out = library(w, g, "REQUIRE", constant(w, g, needs as string), w.string)
+    elseif gives then
+        out = value(g, "any.of", w.string, {typedir.text(g, w, name)}, own(w.any), {owner = "shared"})
+    else
+        out = value(g, "const.nil", w.any, {}, own(w.any))
+    end
+    effect(g, "return", 0, {out})
+    if needs ~= nil then
+        ending(w, g)
+    end
+end
+
+-- A program of `modules`, and those that ran, in order.
+local function program(w: any, names: {string}): (any, {string})
+    local ran: {string}, modules: {any} = {}, {}
+    w.host["tests.tell"] = function(_: any, given: {any}): {any}
+        ran[#ran + 1] = given[1]
+
+        return {}
+    end
+    for index, name in ipairs(names) do
+        modules[index] = {name = name, calls = name .. ".chunk"}
+    end
+    requires.add(w.unit, modules)
+    for _, g in ipairs(w.unit.functions) do
+        checker.graph(g, w.all)
+    end
+
+    return typedir.program(w.unit, w.host), ran
+end
+
+local function run(running: any, name: string, arguments: {any}): (string, any)
+    local task = interpret.start(running, name, arguments)
+    local status = interpret.run(task)
+    if status == "failed" then
+        return status, tasks.describe(running, task.gives[1])
+    end
+
+    return status, dynamic.bare(task.gives[1])
+end
+
+function M.aModuleRunsOnceWhereItIsRequired(): nil
+    local w = typedir.world()
+    declareModule(w, "a", "b", true)
+    declareModule(w, "b", nil, true)
+    declareModule(w, "c", nil, false)
+    local running, ran = program(w, {"a", "b", "c"})
+    for _ = 1, 2 do
+        local status, gave = run(running, "require a", {})
+        test.eq(status, "done")
+        test.eq(gave, "b")
+        local _, nothing = run(running, "require c", {})
+        test.eq(nothing, true)
+    end
+    test.eq(table.concat(ran, " "), "a b c")
+end
+
+-- A module that publishes what it gives can require one that requires it.
+function M.aModuleIsThereOnceItIsPublished(): nil
+    local w = typedir.world()
+    local g = declare(w, "a.chunk", {}, {passed(w.any, ir.OWN)}, DOES)
+    ir.block(g, {})
+    local mine = value(g, "any.of", w.string, {typedir.text(g, w, "early")}, own(w.any), {owner = "shared"})
+    local out = library(w, g, "MODULE_PUBLISH", mine, w.any)
+    g.targets[#g.targets - 1], g.targets[#g.targets] = 2, 3
+    for back = 0, 1 do
+        g.passedStarts[#g.targets - back], g.passedCounts[#g.targets - back] = #g.operands + 1, 1
+        g.operands[#g.operands + 1] = mine
+    end
+    effect(g, "release", w.any, {mine})
+    local again = value(
+        g,
+        "call.library",
+        0,
+        {constant(w, g, "b")},
+        own(w.any),
+        {
+            name = "REQUIRE",
+            signature = typedir.signature({passed(w.string, ir.REF)}, {passed(w.any, ir.OWN)}, DOES),
+            point = 2
+        },
+        {{to = 2, passes = {out}}, {to = 3, passes = {out}}}
+    )
+    effect(g, "release", w.any, {out})
+    effect(g, "return", 0, {again})
+    raising(g, w, {w.any})
+    local _, dropped = ir.block(g, {own(w.any)})
+    effect(g, "release", w.any, {dropped[1]})
+    effect(g, "dropped", 0, {})
+    declareModule(w, "b", "a", true)
+    local running, ran = program(w, {"a", "b"})
+    local _, gave = run(running, "require a", {})
+    test.eq(gave, "early")
+    test.eq(table.concat(ran, " "), "b")
+end
+
+function M.aComputedNameFindsItsModule(): nil
+    local w = typedir.world()
+    declareModule(w, "a", nil, true)
+    declareModule(w, "b", nil, true)
+    local g = declare(w, "finds", {passed(w.any, ir.REF)}, {passed(w.any, ir.OWN)}, DOES)
+    local _, p = ir.block(g, {ref(w.any, -1)})
+    effect(g, "return", 0, {library(w, g, "MODULE_REQUIRE", p[1], w.any)})
+    ending(w, g)
+    local running, ran = program(w, {"a", "b"})
+    for _, name in ipairs({"b", "a", "b"}) do
+        local status, gave = run(running, "finds", {tasks.textOf(running, name)})
+        test.eq(status, "done")
+        test.eq(gave, name)
+    end
+    test.eq(table.concat(ran, " "), "b a")
+    local status, why = run(running, "finds", {tasks.textOf(running, "c")})
+    test.eq(status, "failed")
+    test(why:find("module 'c' not found", 1, true) ~= nil, why)
+end
+
+function M.aModuleThatIsntThereIsRefused(): nil
+    local w = typedir.world()
+    declareModule(w, "a", "b", true)
+    local ok, why = pcall(requires.add, w.unit, {{name = "a", calls = "a.chunk"}})
+    test.eq(ok, false)
+    test(tostring(why):find("requires b", 1, true) ~= nil, tostring(why))
+end
+
+return M

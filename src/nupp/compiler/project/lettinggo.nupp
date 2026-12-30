@@ -1,0 +1,131 @@
+--[[
+Lets the types of old answers go, in a session that lives through many edits
+(`nupp.compiler.project.claims`).
+
+Every answer has a claim on the types it names. Two things are kept beyond what other
+answers read: the answers about a file, while the file is in the project, and what the
+last check of a module that parsed needs. That check fills the module's declarations,
+which anything in the project can still name while the file does not parse.
+]]
+
+local claims = require("nupp.compiler.project.claims")
+local handedout = require("nupp.compiler.project.handedout")
+local query = require("nupp.compiler.project.query")
+local revisions = require("nupp.compiler.types.revisions")
+
+-- Answers about one file, named by its path.
+const OF_FILE: {
+    [string]: boolean
+} = {
+    checkModule = true,
+    fileText = true,
+    generatedSource = true,
+    headerKey = true,
+    parse = true,
+    projectHeader = true,
+    typedModule = true,
+}
+
+--- What a session does as its checks and requests end.
+export type Letting = {
+    --- Holds what the check of a module hands out. Called as the check ends.
+    checked: function(path: string, name: string?, checked: any, entries: {any}): nil,
+
+    --- Ends a request: what no answer and no reader needs any more is released.
+    finish: function(inProject: function(path: string): boolean): nil,
+
+    --- Drops every answer, for a session that is not asked again.
+    close: function(): nil
+}
+
+-- Runs `make` with no revision open, so the types it makes stay for good.
+local function outside(make: function(): any): any
+    local before = revisions.enter(nil)
+    local ok, made = pcall(make)
+    revisions.enter(before)
+    if not ok then
+        error(made, 0)
+    end
+
+    return made
+end
+
+--- The environment `make` returns, whose own types stay for good, and so do those of
+--- the library's modules, which it loads when a check first asks for one and then
+--- keeps.
+export function environment(make: function(): any): any
+    local env = outside(make)
+    local load = env.loadBundledModule
+    env.loadBundledModule = function(name: string): any
+        return outside(|| -> load(name))
+    end
+
+    return env
+end
+
+--- Has `q` let old answers go. Called before it answers anything.
+export function new(q: query.Q): Letting
+    q:letGo({open = revisions.open, enter = revisions.enter, release = revisions.release})
+    -- The modules checked since the last request ended, and what the last check of each
+    -- that parsed needs.
+    local recent: {string} = {}
+    local filled: {[string]: claims.Claim} = {}
+
+    local function checked(path: string, name: string?, result: any, entries: {any}): nil
+        local handed: {any} = {}
+        if result.moduleType then
+            handed[1] = result.moduleType
+        end
+        for _, each in ipairs({"types", "values"}) do
+            handed[#handed + 1] = result.exports and result.exports[each] or nil
+        end
+        for _, entry in ipairs(entries) do
+            handed[#handed + 1] = entry.type
+        end
+        local owners: {[string]: boolean} = {[path] = true}
+        if name then
+            owners[name] = true
+        end
+        handedout.hold(handed, owners, revisions.use)
+        recent[#recent + 1] = path
+    end
+
+    local function finish(inProject: function(path: string): boolean): nil
+        q.stays = function(name: string, key: any): boolean
+            return name == "bundledModule" or OF_FILE[name] == true and inProject(key as string)
+        end
+        for _, path in ipairs(recent) do
+            local byPath = q.memo.checkModule
+            local memo = byPath and byPath[path]
+            local value = memo and memo.value
+            if value and value.moduleType then
+                local before = filled[path]
+                filled[path] = assert(q:hold("checkModule", path))
+                q:unhold(before)
+            end
+        end
+        recent = {}
+        local readers = q.readers.checkModule
+        for path, claim in pairs(filled) do
+            if not inProject(path) and not (readers and readers[path]) then
+                filled[path] = nil
+                q:unhold(claim)
+                for name in pairs(OF_FILE) do
+                    q:evict(name, path)
+                end
+            end
+        end
+        q:finish()
+    end
+
+    local function close(): nil
+        for path, claim in pairs(filled) do
+            filled[path] = nil
+            q:unhold(claim)
+        end
+        recent = {}
+        q:close()
+    end
+
+    return {checked = checked, finish = finish, close = close}
+end

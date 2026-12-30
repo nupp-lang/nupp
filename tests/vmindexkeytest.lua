@@ -591,7 +591,7 @@ return Probe
     local api = compile("nupp.fixtures.vmindexkeytest.signedLiteralFallbacks.fragment", source)
     -- A hex literal wraps to its low 64 bits and a boxed one is exact, both
     -- integer constants; the float a cast asserts to be an integer stays the
-    -- float it is.
+    -- float it is, and the sum stops where it would be given as an integer.
     local functions = listed("nupp.fixtures.vmindexkeytest.signedLiteralFallbacks.fragment", source).byName
     assert(program.holds(assert(functions["Probe.hex"]), "int64", "1"), "a hex literal is an integer")
     assert(program.holds(assert(functions["Probe.oversizedHex"]), "int64", "1"), "an oversized one wraps")
@@ -601,7 +601,7 @@ return Probe
     test.eq(api.oversizedHex(7), 8)
     test.eq(tostring(api.boxed()), "9007199254740993")
     test.eq(api.unsigned(), "0")
-    test.eq(pcall(api.cast, 7), true)
+    test.eq(pcall(api.cast, 7), false)
 end
 
 function M.signedLiteralHintsPreserveOperandEffectsAndSnapshots()

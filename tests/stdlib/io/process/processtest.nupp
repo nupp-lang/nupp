@@ -53,7 +53,7 @@ function M.plainLuaInputsAreValidatedBeforeTheyReachTheProvider(): nil
     local child = spawnOn(backend, {args = {"echo"}})
     local result, reason = child:communicate({maxoutputbytes = 1.5})
     testAssert.eq(result, nil, "a fractional byte limit is rejected")
-    assert(tostring(reason):find("non%-negative integer") ~= nil, tostring(reason))
+    assert(tostring(reason):find("no integer representation", 1, true) ~= nil, tostring(reason))
     child:_drop()
 end
 

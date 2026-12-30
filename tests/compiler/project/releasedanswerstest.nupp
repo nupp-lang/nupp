@@ -233,4 +233,24 @@ function M.aHeldCheckKeepsItsTypes(): nil
     )
 end
 
+-- A module of the library loads during the first check that asks for it, and outlives
+-- it.
+function M.theLibrarysTypesOutliveTheCheckThatLoadedThem(): nil
+    const USES = [[
+const io = require("nupp.io")
+
+export const source = io
+]]
+    local s = session({uses = USES})
+    local before = said(s.check("uses"))
+    assert(s.inc.env.bundled["nupp.io"], "the library has the module")
+    for edit = 1, 20 do
+        s.edit("uses", "export const edited" .. edit .. " = " .. edit .. "\n")
+        s.check("uses")
+    end
+    assert(goneIn(s.inc.env.bundled) == nil, tostring(goneIn(s.inc.env.bundled)))
+    s.edit("uses", USES)
+    testAssert.eq(said(s.check("uses")), before)
+end
+
 return M

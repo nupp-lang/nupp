@@ -56,6 +56,10 @@ export const KIND_CORE_VIEW: uint64 = 14
 --- that counts claims holds one.
 export const KIND_NATIVE: uint64 = 15
 
+--- What the object of a function of native code has as `auxLen`, where a list has how
+--- many elements there are.
+export const FUNCTION_MARK: uint64 = 0xffffffffffffffffULL
+
 export const OBJECT_KIND_COUNT: uint64 = 16ULL
 
 -- A bit for each kind that holds no reference: strings, bytes, storage and boxed

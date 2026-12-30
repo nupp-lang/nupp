@@ -17,7 +17,7 @@ declaration site, so a recheck preserves their identity.
 
 local diagnosticMod = require("nupp.compiler.diagnostic")
 local fs = require("nupp.compiler.fs")
-local handedout = require("nupp.compiler.project.handedout")
+local lettinggo = require("nupp.compiler.project.lettinggo")
 local query = require("nupp.compiler.project.query")
 local cutoffs = require("nupp.compiler.project.cutoffs")
 local parser = require("nupp.compiler.syntax.parser")
@@ -27,9 +27,9 @@ local envMod = require("nupp.compiler.project.env")
 local builtinExtensions = require("nupp.compiler.builtinextensions")
 local storeMod = require("nupp.compiler.project.store")
 local T = require("nupp.compiler.types")
-local typeRevisions = require("nupp.compiler.types.revisions")
 local bodyrecords = require("nupp.compiler.project.bodyrecords")
 local dependencies = require("nupp.compiler.project.dependencies")
+local session = require("nupp.compiler.project.session")
 local views = require("nupp.compiler.project.views")
 local interfacehash = require("nupp.compiler.project.interfacehash")
 local metatable = require("nupp.internal.metatable")
@@ -41,213 +41,13 @@ local function hostServices(): any
     return require("nupp.compiler." .. name)
 end
 
-----------------------------------------------------------------------------
--- What the index holds
-----------------------------------------------------------------------------
+export type Header = session.Header
 
---- What a file declares, which `nupp.compiler.project.header` reads from it.
-export type Header = envMod.Header
+export type CheckResult = session.CheckResult
 
---- The result of checking a module.
----
---- `syntax` marks a parse that failed, `missing` a file that was not there; in both
---- cases there is nothing to say about the module's type.
-export type CheckResult = {
-    --- Everything to report for this file, parse errors included.
-    diags: {any},
+export type Inc = session.Inc
 
-    --- The module's exported type, interned, so dependents compare it by identity.
-    --- Absent when the file did not get far enough to have one.
-    moduleType: any,
-
-    --- Compile-time types and runtime declarations the module publishes.
-    exports: any,
-
-    --- The modules the check read, by the query it read them through.
-    reads: {[string]: {[string]: boolean}}?,
-
-    --- Set when the file did not parse.
-    syntax: boolean?,
-
-    --- Set when the file was not found.
-    missing: boolean?,
-
-    --- The parse this was checked from, kept so callers need not reparse.
-    result: any,
-
-    --- The cycle roots whose unfinished interface this check read, directly or
-    --- through another module that did, by path. Absent when it read none.
-    partial: {[string]: boolean}?,
-
-    --- Set when this check, or one it read, is `partial`, so a type here may be one
-    --- that was not finished: a record without its cleanup, or `any`.
-    unsettled: boolean?,
-
-    --- What the session's `treeFacts` took of the tree, when it keeps no trees.
-    --- `result` then has the source, the module's name and its effects, and no tree.
-    treeFacts: any?,
-
-    --- The functions of other modules whose facts this one's calls were compiled
-    --- against, when the tree that lists them was let go.
-    optimizationDependencies: {[string]: any}?
-}
-
---- The compiler's query graph, with the editor and build entry points that read it.
-export record Inc
-    --- Module resolution, project layout, bundled declarations.
-    env: any
-
-    --- The query database everything below goes through.
-    q: query.Q
-
-    --- What each function's check found, kept for the next check of its file, in a
-    --- session opened with `bodies = true`.
-    bodies: bodyrecords.Records?
-
-    --- Records an open editor buffer and its text, which takes precedence over what is
-    --- on disk.
-    openDocument: function(path: string, text: string)
-
-    --- Installs a compiler-generated replacement of already checked source.
-    openGeneratedDocument: function(path: string, text: string)
-
-    --- Puts a build's copy of a compiler-carried module on its staged path. When the
-    --- copy is the carried source itself, it is read from there without joining the
-    --- project; see `answeringPath`.
-    stageCarriedDocument: function(name: string, path: string, text: string)
-
-    --- The same thing: an edit is just the newest text for a path.
-    changeDocument: function(path: string, text: string)
-
-    --- Drops the overlay, so the file on disk is authoritative again.
-    closeDocument: function(path: string)
-
-    --- Ends a request, in a session opened with `letsGo`: what no answer and no reader
-    --- needs any more is released. Nothing may be running.
-    finish: function(): nil
-
-    --- Drops every answer, for a session that is not asked again.
-    close: function(): nil
-
-    --- Reacts to a file-watcher event. `changeType` is the LSP code, where 3 means the
-    --- file was deleted.
-    diskChanged: function(path: string, changeType: integer)
-
-    --- Parse and check diagnostics for a file, plus the parse itself.
-    checkFile: function(path: string): CheckResult
-
-    --- Checks a module whose dependencies the caller has already made ready.
-    checkReadyFile: function(path: string): CheckResult
-
-    --- The overlay-aware project declaration and module index.
-    projectIndex: function(): any
-
-    --- Every file in the project, on disk or open.
-    projectFiles: function(): {string}
-
-    --- The text a file's parse saw: its open overlay, or disk.
-    fileText: function(path: string): string?
-
-    --- Bytes of a non-module filesystem input observed by a checker query.
-    externalFile: function(path: string): string?
-
-    --- The exported declaration header for a file.
-    projectHeader: function(path: string): Header?
-
-    --- A header already cached for the file's current bytes and module name.
-    cachedHeader: function(path: string): Header?
-
-    --- Keeps a syntax header scanned from a file with the given content digest.
-    rememberHeader: function(header: Header, sourceHash: string): boolean
-
-    --- Offers an unchecked parse to this session for its next read of those bytes.
-    rememberParse: function(path: string, parsed: parser.ParseResult): nil
-
-    --- Counts parses supplied by the source scan instead of repeated locally.
-    reusedParses: function(): integer
-
-    --- Where a module name resolves to, or nil when nothing provides it.
-    modulePath: function(name: string): string?
-
-    --- The module names this file requires, sorted. Read from the recorded query edges,
-    --- so the build planner need not know how memos are laid out.
-    moduleDependencies: function(path: string): {string}
-
-    --- The module names whose interface or exports checking this file read, sorted:
-    --- its requires and type-only imports, and the modules a type-side lookup
-    --- (a builtin extension, an indexed declaration) reached without one.
-    moduleReads: function(path: string): {string}
-
-    --- The checked interface a dependency worker needs to consume this module.
-    moduleSemantic: function(name: string, path: string?): any
-
-    --- Installs checked dependencies as a query revision.
-    importModules: function(semantics: {[string]: any}, headers: {Header}?, workspaceImports: {[string]: any}?)
-
-    --- Keyed project-index reads made while checking this module. Persisted by the
-    --- build so a later process can reuse the module when unrelated declarations move.
-    projectDependencies: function(path: string): {any}
-
-    --- The current semantic digest of a keyed project-index answer.
-    projectDependencyFingerprint: function(name: string, key: string): string?
-
-    --- Whether an answer recorded with fingerprint `was` still stands: the fingerprint
-    --- to keep for it, or nil.
-    projectDependencyStands: function(name: string, key: string, was: string): string?
-
-    --- Source paths that contributed to one keyed project-index answer.
-    projectDependencyPaths: function(name: string, key: string): {string}
-
-    --- The non-module files checking this module read -- a `cheader` header and
-    --- what it includes, the candidates tried before it, a derive provider's
-    --- inputs -- each with a digest of what was there. Persisted by the build,
-    --- because nothing else a later process can see changes when only one of them
-    --- does.
-    externalInputs: function(path: string): {{
-        path: string,
-        fingerprint: string
-    }}
-
-    --- The current digest of an external input, in the terms `externalInputs`
-    --- recorded it: absent and present-but-empty are different results.
-    externalInputFingerprint: function(path: string): string
-
-    --- Checks `parsed`, text standing in for the file at `path`, through the query
-    --- graph as a module of the project: what the check found, and the queries it
-    --- read. `overrides` may name the module, strictness and lints. Nothing is
-    --- memoized; the file's own check is untouched.
-    checkParsed: function(path: string, parsed: any, overrides: any): (CheckResult, {any})
-
-    --- What dependency `name`/`key` (one of the queries a check reads) answers now,
-    --- as a digest under `digest`, or nil for a module's interface or exports and
-    --- for a query this cannot fingerprint.
-    dependencyFingerprint: function(name: string, key: any, digest: function(string): string): string?
-
-    --- Writes back what this run worked out that the next one can reuse.
-    ---
-    --- Nothing depends on it being called: skipping it costs the next command the work
-    --- this one did, and costs correctness nothing.
-    persist: function()
-
-    --- The header store, for tests that need to see hits and misses rather than infer
-    --- them from a stopwatch.
-    headerStore: any
-
-    --- Derive recipe executions, memo hits, equal cutoffs and module checks.
-    deriveStats: function(): any
-end
-
---- Told when a module is actually checked, for a caller reporting what a run is doing.
----
---- The pair brackets the check, and checks nest: a module's check reaches its
---- dependencies through the query graph, so `checking` for those arrives before this
---- one's `checked`. That nesting is the whole point -- an observer that wants a
---- module's own cost rather than its closure's reads it off the pairs -- and a memo hit
---- announces nothing, because nothing was checked.
-export type Observer = {
-    checking: function(path: string): nil,
-    checked: function(path: string): nil
-}
+export type Observer = session.Observer
 
 --- Builds a query graph rooted at `rootDir`.
 ---
@@ -259,24 +59,12 @@ export type Observer = {
 export function new(rootDir: string, opts: table?): Inc
     opts = opts or {}
     opts.compilerServices = opts.compilerServices or hostServices()
-    -- Set by a host that lives through many edits and ends each request with
-    -- `q:finish`. What the environment itself makes is the process's.
+    -- Set by a host that lives through many edits and ends each request with `finish`.
     local letsGo = opts.letsGo == true
-    local outer = letsGo and typeRevisions.enter(nil) or nil
-    local env = envMod.new(rootDir, opts)
-    if letsGo then
-        typeRevisions.enter(outer)
-    end
+    local env = letsGo and lettinggo.environment(|| -> envMod.new(rootDir, opts)) or envMod.new(rootDir, opts)
     local functionInspection = opts.functionInspection == true
     local q = query.new()
-    if letsGo then
-        q:letGo({open = typeRevisions.open, enter = typeRevisions.enter, release = typeRevisions.release})
-    end
-    -- The modules checked since the last request ended, and what the last check of each
-    -- that parsed needs. Its declarations are filled by that check, and anything in the
-    -- project can name them while the file does not parse.
-    local justChecked: {string} = {}
-    local filled: {[string]: any} = {}
+    local letting = letsGo and lettinggo.new(q) or nil
     local activeModules = {}
     -- The innermost running module check; each links to the check that reached it.
     local innermostCheck: any = nil
@@ -1074,24 +862,9 @@ export function new(rootDir: string, opts: table?): Inc
         end
 
         local checked = self:get("typedModule", path)()
-        if letsGo then
-            local handed: {any} = {}
-            if checked.moduleType then
-                handed[1] = checked.moduleType
-            end
-            for _, each in ipairs({"types", "values"}) do
-                handed[#handed + 1] = checked.exports and checked.exports[each] or nil
-            end
-            for _, entry in ipairs(self:unrecorded("projectPathEntries", path) or {}) do
-                handed[#handed + 1] = entry.type
-            end
-            local owners: {[string]: boolean} = {[path] = true}
-            local name = envMod.moduleNameForPath(env, path)
-            if name then
-                owners[name] = true
-            end
-            handedout.hold(handed, owners, typeRevisions.use)
-            justChecked[#justChecked + 1] = path
+        if letting then
+            local entries = self:unrecorded("projectPathEntries", path) or {}
+            letting.checked(path, envMod.moduleNameForPath(env, path), checked, entries)
         end
         if treeFacts == nil then
             return checked
@@ -1385,63 +1158,16 @@ export function new(rootDir: string, opts: table?): Inc
         q:setInput("generatedSource", path, true)
     end
 
-    -- Answers about one file. A file of the project keeps them.
-    const OF_FILE: {
-        [string]: boolean
-    } = {
-        checkModule = true,
-        fileText = true,
-        generatedSource = true,
-        headerKey = true,
-        parse = true,
-        projectHeader = true,
-        typedModule = true,
-    }
-
-    local function inProject(path: string): boolean
-        return openPaths[path] ~= nil or diskPaths[path] ~= nil
-    end
-
-    q.stays = function(name: string, key: any): boolean
-        return name == "bundledModule" or OF_FILE[name] == true and inProject(key as string)
-    end
-
-    -- Ends a request, in a session that lets old answers go.
     local function apiFinish(): nil
-        if not letsGo then
-            return
+        if letting then
+            letting.finish(|path| -> openPaths[path] ~= nil or diskPaths[path] ~= nil)
         end
-        for _, path in ipairs(justChecked) do
-            local byPath = q.memo.checkModule
-            local memo = byPath and byPath[path]
-            local value = memo and memo.value
-            if value and value.moduleType then
-                local before = filled[path]
-                filled[path] = q:hold("checkModule", path)
-                q:unhold(before)
-            end
-        end
-        justChecked = {}
-        for path, claim in pairs(filled) do
-            local readers = q.readers.checkModule
-            if not inProject(path) and not (readers and readers[path]) then
-                filled[path] = nil
-                q:unhold(claim)
-                for name in pairs(OF_FILE) do
-                    q:evict(name, path)
-                end
-            end
-        end
-        q:finish()
     end
 
     local function apiClose(): nil
-        for path, claim in pairs(filled) do
-            filled[path] = nil
-            q:unhold(claim)
+        if letting then
+            letting.close()
         end
-        justChecked = {}
-        q:close()
     end
 
     local function apiCloseDocument(path: string)
@@ -1675,17 +1401,8 @@ export function new(rootDir: string, opts: table?): Inc
         if #q.stack > 0 or not result then
             return result
         end
-        -- A module of its cycle that was checked before was held to this one's old
-        -- interface while this one was checked. One that does not stand against the new
-        -- interface is checked again, and then this one is, if that moved what it read.
-        -- Each pass carries a change one reader further round the cycle, and a written
-        -- signature that did not change stops it.
-        for _ = 1, 8 do
-            if not q:proveOpen() then
-                break
-            end
-            result = q:get("checkModule", path)
-        end
+        -- One held to its old interface while it was checked may have to be again.
+        result = q:settleOpen("checkModule", path, result)
         -- A session that settles every file asked of it settles these too. The one a
         -- cycle was entered at reads members checked before it finished, and nothing
         -- asks for it again once they are settled.

@@ -150,7 +150,7 @@ function M.portableWideIntegersUseFixedOperations(): nil
     local source = [[
 local a: int64 = 9223372036854775807LL
 local b: int64 = 2LL
-local c = (a + b) * b
+local c = (a // 4LL + b) * b
 local wide: uint64 = 68719476735
 local bit: uint64 = 4294967296
 local decimal: uint64 = 1.0 as uint64
