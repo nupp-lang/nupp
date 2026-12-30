@@ -1420,6 +1420,7 @@ export type Queries = {
     visible: function(summary: any): (boolean, string?),
     free: function(summary: any, kinds: {string}): (boolean, string?),
     known: function(token: any): any,
+    declared: function(definition: any): any,
     callee: function(call: any): any,
     body: function(body: any): any
 }
@@ -1468,11 +1469,12 @@ local function bindQueries(facts: Facts?): Queries?
     --- @param token the name a call is made through
     --- @return the callee's record, carrying `summary`, `paramNames` and `body`
     function bound.known(token: any): any
-        return token
-            and token.definition
-            and not token.definition.callFactsUnstable
-            and facts.byDefinition[token.definition]
-            or nil
+        return token and bound.declared(token.definition) or nil
+    end
+
+    --- `known` for the declaration `definition` itself.
+    function bound.declared(definition: any): any
+        return definition and not definition.callFactsUnstable and facts.byDefinition[definition] or nil
     end
 
     --- What a checked call resolves to, including a selected constructor overload.

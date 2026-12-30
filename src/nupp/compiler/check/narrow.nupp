@@ -831,7 +831,7 @@ export function install(c: state.Checker): Ops
 
         local function writtenLater(entry: state.Binding, path: string): boolean
             local token = entry and entry.definition and entry.definition.token or nil
-            return token ~= nil and mutation.writtenAfter(token, offset, path)
+            return token ~= nil and mutation.writtenAfter(c.declaringTokens[token] or token, offset, path)
         end
 
         local sc = c.scope
