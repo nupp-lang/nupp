@@ -653,13 +653,25 @@ function HANDLERS.claim(_, f, at)
     return nil
 end
 
-local function release(t: tasks.Task, f: tasks.Frame, at: integer): string?
-    local value = operand(f, at, 0)
+local function releaseOne(t: tasks.Task, f: tasks.Frame, value: any): nil
     -- An error that is released is on its way no more.
     if value is objects.Raised and rawequal(value, f.raised) then
         f.raised = nil
     end
     objects.release(t.program.heap, value)
+end
+
+local function release(t: tasks.Task, f: tasks.Frame, at: integer): string?
+    releaseOne(t, f, operand(f, at, 0))
+
+    return nil
+end
+
+HANDLERS["release.all"] = function(t, f, at)
+    -- What ends waits in a pile, so the last one put there is dropped first.
+    for index = 0, f.graph.operandCounts[at] - 1 do
+        releaseOne(t, f, operand(f, at, index))
+    end
 
     return nil
 end
