@@ -28,12 +28,13 @@ const RECORD: {
 const FUNCTION_KIND = 1
 -- The opcodes the replacements are made of (corebytecode).
 const OPCODE: {
+    enter: integer,
     ret: integer,
     getIdx: integer,
     dataGet: integer,
     dataPut: integer,
     dataNew: integer
-} = {ret = 56, getIdx = 59, dataGet = 244, dataPut = 245, dataNew = 246}
+} = {enter = 12, ret = 56, getIdx = 59, dataGet = 244, dataPut = 245, dataNew = 246}
 
 local file = assert(io.open(path, "rb"))
 local chunk: string = file:read("a") or ""
@@ -83,10 +84,11 @@ for id = 0, word(HEADER + DESCRIPTOR.owners * WORD) - 1 do
         entry = id
     end
 end
-assert(entry >= 0 and word(recordAt(entry, RECORD.instructions)) >= 5)
+assert(entry >= 0 and word(recordAt(entry, RECORD.instructions)) >= 6)
 
 -- The chunk with its entry's code starting with `code`, the key in register
--- 1 and a window of six registers at least.
+-- 1 and a window of six registers at least. A typed entry keeps the first
+-- instruction, which says what its windows are.
 local function replaced(code: {string}): string
     local wide = put(
         chunk,
@@ -94,7 +96,12 @@ local function replaced(code: {string}): string
         bytes(math.max(word(recordAt(entry, RECORD.values)), 6), WORD)
     )
 
-    return put(wide, HEADER + word(recordAt(entry, RECORD.code)), table.concat(code))
+    local at = HEADER + word(recordAt(entry, RECORD.code))
+    if chunk:byte(at + 1) == OPCODE.enter then
+        at = at + INSTRUCTION
+    end
+
+    return put(wide, at, table.concat(code))
 end
 
 -- In a coroutine, which has data stacks: what the chunk's entry answers.

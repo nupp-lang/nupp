@@ -9,9 +9,14 @@ local function raises(text: string, f: function(): any): boolean
     return not ok and string.find(tostring(problem), text, 1, true) ~= nil
 end
 
+-- Tables that nothing else holds live in their frame, which the count leaves
+-- out, so these are kept where the heap holds them.
+local kept: {any} = {}
+
 local function countsTableBacking(): boolean
     local array: {any} = {}
     local hash: {[integer]: any} = {}
+    kept[1], kept[2] = array, hash
     local before = collectgarbage("count")
     for index = 1, 256 do
         array[index] = index

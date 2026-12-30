@@ -31,16 +31,27 @@ local record Single
         self.count = select("#", ...)
     end
 end
-local single: any = invoke(Single, false, nil, "extra")
+local single: any = invoke(Single, 5, nil, "extra")
+
+-- A constructor holds a dynamic call's arguments to its parameters' types, as
+-- a function does.
+local function refuses(got: string, ...: any): boolean
+    local ok, problem = pcall(invoke, Single, ...)
+    local text = "bad argument #1 (number expected, got " .. got .. ")"
+
+    return not ok and string.find(tostring(problem), text, 1, true) ~= nil
+end
+
 local record Numeric
     answer: integer
     constructor(self, value: integer)
         self.answer = value + 1
     end
 end
-if single.first == false
+if single.first == 5
     and single.count == 2
-    and invoke(Single).first == nil
+    and refuses("boolean", false, nil, "extra")
+    and refuses("nil")
     and invoke(Numeric, 6).answer == 7
     and not pcall(invoke, Numeric, false)
 then

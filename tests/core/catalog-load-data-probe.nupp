@@ -26,10 +26,11 @@ const RECORD: {
 const FUNCTION_KIND = 1
 -- The opcodes the replacements are made of (corebytecode).
 const OPCODE: {
+    enter: integer,
     ret: integer,
     getIdx: integer,
     libCall: integer
-} = {ret = 56, getIdx = 59, libCall = 251}
+} = {enter = 12, ret = 56, getIdx = 59, libCall = 251}
 -- The probe's LibCall id (corelibrary) and its push operation (datasnapshot).
 const PROBE = 255
 const PUSH = 0
@@ -82,10 +83,11 @@ for id = 0, word(HEADER + DESCRIPTOR.owners * WORD) - 1 do
         entry = id
     end
 end
-assert(entry >= 0 and word(recordAt(entry, RECORD.instructions)) >= 5)
+assert(entry >= 0 and word(recordAt(entry, RECORD.instructions)) >= 6)
 
 -- The chunk's entry, with its code starting with `code`: the key in
--- register 1, the item in register 2, a window of six registers at least.
+-- register 1, the item in register 2, a window of six registers at least. A
+-- typed entry keeps the first instruction, which says what its windows are.
 local function replaced(code: {string}): any
     local wide = put(
         chunk,
@@ -93,9 +95,11 @@ local function replaced(code: {string}): any
         bytes(math.max(word(recordAt(entry, RECORD.values)), 6), WORD)
     )
 
-    local made: any = assert(
-        load(put(wide, HEADER + word(recordAt(entry, RECORD.code)), table.concat(code)), "=probe", "b")
-    )
+    local at = HEADER + word(recordAt(entry, RECORD.code))
+    if chunk:byte(at + 1) == OPCODE.enter then
+        at = at + INSTRUCTION
+    end
+    local made: any = assert(load(put(wide, at, table.concat(code)), "=probe", "b"))
 
     return made
 end
