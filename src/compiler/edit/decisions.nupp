@@ -26,6 +26,7 @@ local type Owner = {
     plan: Plan,
     buckets: {[integer]: {integer}},
     keys: {string},
+    computed: {[string]: integer},
     budget: integer,
     collide: boolean,
     share: boolean
@@ -107,21 +108,69 @@ local function selectNode(o: Owner, test: Node, yes: integer, no: integer): inte
     if yes == no then
         return yes
     end
+    -- The unique table shares the result. This separate computed table
+    -- avoids expanding an identical if-then-else subproblem twice.
+    local predicate = rank(test)
+    local key = predicate .. "/" .. tostring(yes) .. "/" .. tostring(no)
+    local cached = o.computed[key]
+    if cached then
+        return cached
+    end
     local a, b = o.plan.nodes[yes], o.plan.nodes[no]
     local top = rank(a) < rank(b) and a or b
     local first = rank(top)
-    if rank(test) <= first then
-        return split(o, test, restrict(o, yes, rank(test), true), restrict(o, no, rank(test), false))
+    local result: integer
+    if predicate <= first then
+        result = split(o, test, restrict(o, yes, predicate, true), restrict(o, no, predicate, false))
+    else
+        local positive = selectNode(o, test, restrict(o, yes, first, true), restrict(o, no, first, true))
+        local negative = selectNode(o, test, restrict(o, yes, first, false), restrict(o, no, first, false))
+        result = split(o, top, positive, negative)
     end
-    local positive = selectNode(o, test, restrict(o, yes, first, true), restrict(o, no, first, true))
-    local negative = selectNode(o, test, restrict(o, yes, first, false), restrict(o, no, first, false))
+    o.computed[key] = result
 
-    return split(o, top, positive, negative)
+    return result
+end
+
+-- Reduction can leave dead intermediate cofactors in the unique table.
+-- Visit only the final root, numbering children before parents in a fixed
+-- order. Dead predecessors must never enter the native flags meet.
+local function reachable(plan: Plan): Plan
+    local ids: {[integer]: integer}, nodes: {Node} = {}, {}
+
+    local function visit(old: integer): integer
+        local known = ids[old]
+        if known then
+            return known
+        end
+        local node = plan.nodes[old]
+        if node.yes ~= 0 then
+            local yes = visit(node.yes)
+            local no = visit(node.no)
+            node.yes, node.no = yes, no
+        end
+        local id = #nodes + 1
+        nodes[id], ids[old] = node, id
+
+        return id
+    end
+
+    local root = visit(plan.root)
+
+    return {nodes = nodes, root = root, exhausted = false}
 end
 
 local function build(b: rows.Body, share: boolean, collide: boolean, budget: integer): Plan
     local plan: Plan = {nodes = {}, root = 0, exhausted = false}
-    local o: Owner = {plan = plan, buckets = {}, keys = {}, budget = budget, collide = collide, share = share}
+    local o: Owner = {
+        computed = {},
+        plan = plan,
+        buckets = {},
+        keys = {},
+        budget = budget,
+        collide = collide,
+        share = share
+    }
     local roots: {integer} = {}
     local values: {Input} = {}
     for i = 1, b.arity do
@@ -159,7 +208,7 @@ local function build(b: rows.Body, share: boolean, collide: boolean, budget: int
     end
     plan.root = roots[1]
 
-    return plan
+    return share and reachable(plan) or plan
 end
 
 export function reduce(b: rows.Body, share: boolean, collide: boolean, budget: integer): Plan

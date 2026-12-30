@@ -300,4 +300,90 @@ function M.onlyLiveScalarsSurviveSuspension(): nil
     assert(f.status == task.DONE and f.result == -5)
 end
 
+-- Represent a Boolean function by the eight bits of its truth table.
+-- These assignments are symbolic, including combinations that no pair
+-- of concrete integers can give the three comparisons.
+local function decisionTree(order: string): rows.Body
+    local conditions = {"x < 0", "y < 0", "x == y"}
+
+    local function tree(depth: integer, mask: integer): string
+        if depth == 4 then
+            return "return " .. tostring(mask + 8)
+        end
+        local index = order:byte(depth) - 48
+        local yes = tree(depth + 1, mask | (1 << (index - 1)))
+        local no = tree(depth + 1, mask)
+
+        return "if " .. conditions[index] .. " then " .. yes .. " else " .. no .. " end"
+    end
+
+    local text = "local function f(x: integer, y: integer): integer " .. tree(1, 0) .. " end"
+
+    return assert(checked(text).f)
+end
+
+local function shape(plan: decisions.Plan, bits: integer): string
+    assert(not plan.exhausted)
+    local labels: {string}, ranks: {integer} = {}, {}
+    local seen: {[string]: boolean} = {}
+    local used: {[integer]: boolean} = {[plan.root] = true}
+    for i, n in ipairs(plan.nodes) do
+        if n.order == "return" then
+            assert(n.left.parameter == -1 and n.yes == 0 and n.no == 0)
+            ranks[i], labels[i] = 4, tostring(n.left.literal)
+        else
+            assert(n.yes < i and n.no < i and n.yes ~= n.no)
+            if n.order == "lt" then
+                assert(n.right.parameter == -1 and n.right.literal == 0)
+                ranks[i] = n.left.parameter + 1
+            else
+                assert(n.order == "eq" and n.left.parameter == 0 and n.right.parameter == 1)
+                ranks[i] = 3
+            end
+            assert(ranks[i] < ranks[n.yes] and ranks[i] < ranks[n.no])
+            used[n.yes], used[n.no] = true, true
+            labels[i] = ("%d:%d:%d"):format(ranks[i], n.yes, n.no)
+        end
+        assert(not seen[labels[i]], "duplicate decision or terminal")
+        seen[labels[i]] = true
+    end
+    for id = 1, #plan.nodes do
+        assert(used[id], "unreachable cofactor")
+    end
+    for assignment = 0, 7 do
+        local id = plan.root
+        while ranks[id] ~= 4 do
+            local n = plan.nodes[id]
+            id = (assignment & (1 << (ranks[id] - 1))) ~= 0 and n.yes or n.no
+        end
+        assert(plan.nodes[id].left.literal == ((bits >> assignment) & 1))
+    end
+
+    return table.concat(labels, "|")
+end
+
+function M.shannonExpansionIsCanonicalAcrossOrders(): nil
+    local canonical: {[integer]: string} = {}
+    for _, order in ipairs({"123", "132", "213", "231", "312", "321"}) do
+        local b = decisionTree(order)
+        local leaves: {[integer]: integer} = {}
+        for i, n in pairs(b.numbers) do
+            if n >= 8 then
+                leaves[i] = n - 8
+            end
+        end
+        for bits = 0, 255 do
+            for i, offset in pairs(leaves) do
+                b.numbers[i] = (bits >> offset) & 1
+            end
+            local plan = decisions.reduce(b, true, order == "321", 8192)
+            local actual = shape(plan, bits)
+            if order == "123" then
+                canonical[bits] = actual
+            end
+            assert(canonical[bits] == actual, "noncanonical order " .. order .. " for " .. tostring(bits))
+        end
+    end
+end
+
 return M
