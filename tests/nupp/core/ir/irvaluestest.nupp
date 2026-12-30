@@ -1,5 +1,6 @@
 -- What Nupp's backend makes of function values, the unit's constants, module variables,
 -- dynamic values and packs in the portable typed IR (nupp.core.lowering.own.typed).
+const backend = require("nupp.compiler.backend.ir")
 const continuations = require("nupp.core.lowering.own.typed.continuations")
 const dynamic = require("nupp.core.lowering.own.typed.dynamic")
 const functions = require("nupp.core.lowering.own.typed.functions")
@@ -8,6 +9,7 @@ const lowering = require("nupp.core.lowering.own.typed")
 const memories = require("nupp.core.ir.memory")
 const modules = require("nupp.core.ir.module")
 const corelibrary = require("nupp.compiler.vm.corelibrary")
+const objects = require("nupp.core.lowering.own.typed.objects")
 const oracle = require("nupp.compiler.backend.oracle")
 const seal = require("nupp.core.ir.seal")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
@@ -548,6 +550,34 @@ function M.textIsJoinedAndTheLibraryCalled(): nil
     )
 end
 
+-- Lowers the module of the functions `whole` and variables of these types.
+local function lowered(k: any, whole: {Graph}, variables: {integer}): unit.Lowered
+    return unit.lower(
+        modules.open(
+            memories.ofString(
+                seal.seal({
+                    types = k.all,
+                    module = "tests",
+                    functions = whole,
+                    entry = "",
+                    methods = {},
+                    imports = {},
+                    variables = variables,
+                    features = {}
+                })
+            ),
+            {}
+        ),
+        512,
+        624,
+        640,
+        480,
+        function(type_: integer): integer
+            return type_ + 1
+        end
+    )
+end
+
 -- A unit's functions share the run of constants, and each is lowered with what the
 -- others capture.
 function M.aUnitIsLoweredWhole(): nil
@@ -582,30 +612,7 @@ function M.aUnitIsLoweredWhole(): nil
     )
     emit(outer, "return", 0, {made}, {})
     raising(k, outer)
-    local whole = unit.lower(
-        modules.open(
-            memories.ofString(
-                seal.seal({
-                    types = k.all,
-                    module = "tests",
-                    functions = {inner, outer},
-                    entry = "",
-                    methods = {},
-                    imports = {},
-                    variables = {i64, text},
-                    features = {}
-                })
-            ),
-            {}
-        ),
-        512,
-        624,
-        640,
-        480,
-        function(type_: integer): integer
-            return type_ + 1
-        end
-    )
+    local whole = lowered(k, {inner, outer}, {i64, text})
     test.eq(#whole.functions, 2)
     test.eq(whole.goesOn[1], false)
     test.eq(whole.goesOn[2], false)
@@ -613,6 +620,44 @@ function M.aUnitIsLoweredWhole(): nil
     test.eq(whole.constants[1].kind .. " " .. whole.constants[1].key, "closure inner")
     test.eq(whole.variables[2] - whole.variables[1], 8)
     test.eq((whole.captures.inner as shapes.Table).size, shapes.CAPTURES + 16)
+end
+
+-- What a variable is given once as its module is set up lasts, and nothing else does.
+function M.aModulesConstantLasts(): nil
+    local k = world()
+    local text, truth = number(k, "string"), number(k, "bool")
+    local g, p = begin("tests#1 <init>", {takes(truth, graph.PLAIN)}, {}, false)
+
+    local function store(to: Graph, field: integer): nil
+        local hello = emit(to, "const.string", 0, {}, {ref(text, 0)}, {constant = "hello"})
+        emit(to, "module.replace", text, {emit(to, "claim", text, {hello}, {own(text)})}, {}, {field = field})
+    end
+
+    -- The first alone is stored into once: the second has another store, the third is
+    -- in a loop, and the fourth in a function that may run again.
+    store(g, 1)
+    store(g, 2)
+    emit(g, "jump", 0, {}, {}, nil, {{to = 2, passes = {p[1]}}})
+    local _, again = graph.block(g, {plain(truth)})
+    store(g, 3)
+    emit(g, "branch", 0, {again[1]}, {}, nil, {{to = 2, passes = {again[1]}}, {to = 3, passes = {}}})
+    graph.block(g, {})
+    emit(g, "return", 0, {}, {})
+    local other = begin("other", {}, {}, false)
+    store(other, 2)
+    store(other, 4)
+    emit(other, "return", 0, {}, {})
+    local whole = lowered(k, {g, other}, {text, text, text, text})
+    for index, count in ipairs({1, 0}) do
+        local f = whole.functions[index]
+        local found = 0
+        for at, op in ipairs(f.op) do
+            if op == backend.OP_CALL and f.importNames[f.aux[at]] == objects.LAST then
+                found += 1
+            end
+        end
+        test.eq(found, count)
+    end
 end
 
 return M

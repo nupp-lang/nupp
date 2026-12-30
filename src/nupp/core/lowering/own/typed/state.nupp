@@ -37,6 +37,10 @@ export type Layout = {
     --- Where in the module's storage its variable of that number is, in bytes.
     variableAt: function(number: integer): integer,
 
+    --- Whether that variable keeps the one thing its module stores there as it is set
+    --- up.
+    lasts: function(number: integer): boolean,
+
     --- What the runtime knows a type of the unit as: the number of its layout, from 1.
     typeAt: function(type_: integer): integer,
 
