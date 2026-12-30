@@ -183,9 +183,23 @@ local function memory(): number
     return collectgarbage("count") as number
 end
 
+-- What the server does once its last document closed.
+local function letTreesGo(s: any): nil
+    s.request(function(): any
+        for _, name in ipairs({"checkModule", "typedModule", "parse"}) do
+            for path in pairs(s.inc.q.memo[name] or {}) do
+                s.inc.q:release(name, path)
+            end
+        end
+
+        return nil
+    end)
+end
+
 -- Edits `first` 300 times. What is kept after the last is what was kept after the 48th,
--- whose text differs in one function's name.
-local function staysFlat(files: {[string]: string}, open: {string}): nil
+-- whose text differs in one function's name. With `idles`, the trees go after each edit
+-- and the files are checked again, as when the last document closes and another opens.
+local function staysFlat(files: {[string]: string}, open: {string}, idles: boolean?): nil
     local s = session(files)
     local early: {[string]: integer} = {}
     local types: integer = 0
@@ -195,6 +209,12 @@ local function staysFlat(files: {[string]: string}, open: {string}): nil
         s.edit("first", first(edit))
         for _, name in ipairs(open) do
             s.check(name)
+        end
+        if idles then
+            letTreesGo(s)
+            for _, name in ipairs(open) do
+                s.check(name)
+            end
         end
         if edit == 48 then
             early, types, standing = entries(s.inc.q), revisions.counts() as integer, s.inc.q.claims.standing
@@ -226,6 +246,9 @@ local function staysFlat(files: {[string]: string}, open: {string}): nil
         for _, name in ipairs(open) do
             s.check(name)
         end
+        if idles then
+            letTreesGo(s)
+        end
         if edit % 12 == 0 or edit == 1 then
             files.first = text
             local fresh = session(files)
@@ -248,6 +271,10 @@ end
 
 function M.editsInsideAnImportCycleStayFlat(): nil
     staysFlat({first = first(0), second = SECOND, reader = READER}, {"first", "second", "reader"})
+end
+
+function M.checksAfterTheTreesWentStayFlat(): nil
+    staysFlat({first = first(0), second = SECOND, reader = READER}, {"first", "second", "reader"}, true)
 end
 
 -- What a reader holds is whole for as long as it holds it.

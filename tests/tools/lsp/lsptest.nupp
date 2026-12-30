@@ -797,6 +797,64 @@ function M.queuedRequestsCanBeCancelledWhileComptimeIsInFlight(): nil
     assert(responseWithId(out, 10).error.code == -32800, "queued request is answered as cancelled")
 end
 
+function M.onlyRequestedFilesKeepTreesAndTheLastCloseReleasesThem(): nil
+    local dir = projectUsingShared()
+    local uri = fileUri(dir .. "/shared.nupp")
+    local host = stubHost()
+    local graph: any = nil
+    host.observeGraph = function(_, inc)
+        graph = inc
+    end
+    local client = inProcessSession(dir, host)
+    client.dispatch({jsonrpc = "2.0", id = 1, method = "initialize", params = {}})
+
+    local function open(version: integer): nil
+        client.dispatch({
+            jsonrpc = "2.0",
+            method = "textDocument/didOpen",
+            params = {textDocument = {uri = uri, languageId = "nupp", version = version, text = SHARED}}
+        })
+    end
+
+    open(1)
+
+    local function held(name: string): integer
+        local count: integer = 0
+        for _, entry in pairs(graph.q.memo[name] or {}) do
+            if entry.value ~= nil then
+                count += 1
+            end
+        end
+
+        return count
+    end
+
+    for path, entry in pairs(graph.q.memo.parse) do
+        assert(not path:match("use%d.nupp$") or entry.value == nil, "a header kept its parse")
+    end
+    local puts = graph.headerStore.stats.puts
+    client.dispatch({
+        jsonrpc = "2.0",
+        method = "textDocument/didChange",
+        params = {textDocument = {uri = uri, version = 2}, contentChanges = {{text = "-- edit\n" .. SHARED}}}
+    })
+    assert(graph.headerStore.stats.puts == puts, "an unsaved header went into the project store")
+    assert(held("typedModule") > 0 and held("checkModule") > 0, "the open file was checked")
+    client.dispatch({jsonrpc = "2.0", method = "textDocument/didClose", params = {textDocument = {uri = uri}}})
+    for _, name in ipairs({"checkModule", "typedModule", "parse"}) do
+        assert(held(name) == 0, name .. " kept a tree after the last close")
+    end
+    open(3)
+    client.dispatch({
+        jsonrpc = "2.0",
+        id = 3,
+        method = "textDocument/references",
+        params = {textDocument = {uri = uri}, position = SHARED_POSITION, context = {includeDeclaration = true}}
+    })
+    assert(#client.answer(3).result > 1, "the reopened file sees the references on disk")
+    loader("tests.helpers.scratchdir").remove(dir)
+end
+
 -- Cancelling a request that is already being answered stops the work rather
 -- than waiting it out. References run over every project file that spells the
 -- name, so the answer is made of module checks, and each one is a point the
