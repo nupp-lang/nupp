@@ -36,13 +36,13 @@ export const GROW = "nupp.runtime.core.objects.grow"
 
 --- `MAKE` and `MAKE_LIST` in a region, which they take last. `OPEN` gives a region, and
 --- `CLOSE` ends one with all that is in it.
-export const MAKE_WITHIN = "nupp.runtime.core.objects.makeWithin"
+const MAKE_WITHIN = "nupp.runtime.core.objects.makeWithin"
 
-export const MAKE_LIST_WITHIN = "nupp.runtime.core.objects.makeListWithin"
+const MAKE_LIST_WITHIN = "nupp.runtime.core.objects.makeListWithin"
 
 --- Frees an object that isn't finished. A field that isn't filled is 0, so it lets go
 --- of what each holds, the last field first, and runs no drop of the object's type.
-export const DISCARD = "nupp.runtime.core.objects.discard"
+const DISCARD = "nupp.runtime.core.objects.discard"
 
 export const OPEN = "nupp.runtime.core.objects.openRegion"
 export const CLOSE = "nupp.runtime.core.objects.closeRegion"

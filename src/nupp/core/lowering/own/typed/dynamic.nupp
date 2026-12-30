@@ -27,7 +27,7 @@ export const BOX = "nupp.runtime.core.dynamic.box"
 
 export const IS = "nupp.runtime.core.dynamic.is"
 export const UNBOX = "nupp.runtime.core.dynamic.unbox"
-export const PEEK = "nupp.runtime.core.dynamic.peek"
+const PEEK = "nupp.runtime.core.dynamic.peek"
 
 --- What the source calls a name for has this ahead of it: the operation's own, with the
 --- operator's code for one that has any.
@@ -38,21 +38,21 @@ export const DYNAMIC = "nupp.runtime.core.dynamic."
 export const PACK = "nupp.runtime.core.packs.make"
 
 export const JOIN = "nupp.runtime.core.packs.join"
-export const REST = "nupp.runtime.core.packs.rest"
+const REST = "nupp.runtime.core.packs.rest"
 export const TABLE = "nupp.runtime.core.objects.makeTable"
 
 --- `ERROR_OF` takes a dynamic value, a level and the source position, `ERROR_VALUE` an
 --- error, whose claim it ends, `ERROR_LOST` as well, and `ERROR_CODE` the `code`
 --- constant and the source position.
-export const ERROR_OF = "nupp.runtime.core.failure.of"
+const ERROR_OF = "nupp.runtime.core.failure.of"
 
-export const ERROR_VALUE = "nupp.runtime.core.failure.value"
-export const ERROR_LOST = "nupp.runtime.core.failure.lost"
+const ERROR_VALUE = "nupp.runtime.core.failure.value"
+const ERROR_LOST = "nupp.runtime.core.failure.lost"
 
 --- Takes two errors and gives the first with the text of the second.
-export const ERROR_ADD = "nupp.runtime.core.failure.add"
+const ERROR_ADD = "nupp.runtime.core.failure.add"
 
-export const ERROR_CODE = "nupp.runtime.core.failure.raised"
+const ERROR_CODE = "nupp.runtime.core.failure.raised"
 
 --- What a wait has ahead of its operation's name.
 export const TASKS = "nupp.runtime.core.tasks."
