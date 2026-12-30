@@ -3218,7 +3218,7 @@ export function inventory(caseName: string): any
 end
 
 --- A case's whole program as the graphs that the portable typed IR is made of
---- (`nupp.compiler.ir.program.of`), with nothing taken from an earlier build.
+--- (nupp.core.typedbuild), with nothing taken from an earlier build.
 export function graphs(caseName: string): any
     local case = assert(CASES[caseName], "unknown guest case: " .. caseName)
     local catalog = programCatalog(caseName, caseFixture(case), case.version, coretarget.capture(), true)

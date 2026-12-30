@@ -38,6 +38,7 @@ local function runningAt(ctx: voidptr): voidptr
     )
 end
 
+-- Where the fields of `thread` are. The frames it waits with are in `segment`.
 local function bodyOf(thread: uint64): voidptr
     return native.pointer((thread & values.PAYLOAD) + heap.HEADER_BYTES)
 end
