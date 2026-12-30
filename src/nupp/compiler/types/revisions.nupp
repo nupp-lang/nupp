@@ -14,10 +14,11 @@ parameters. So a type only names the applications it leads to, and a revision th
 the type holds those too, with all that their members lead to. An application holds its
 members. What holds what then has no cycle, and counting is enough.
 
-A type made while no revision is open belongs to the process, and so does all that it is
-made of from then on. A command that checks once opens none, and pays one comparison for each type it
-asks for. A declaration belongs to its place in the project and isn't held here
-either.
+A type made or asked for while no revision is open belongs to the process, and so does
+all that it is made of from then on. A command that checks once opens none, and pays one
+comparison for each type it asks for. A declaration belongs to its place in the project,
+so releasing the revision that made it doesn't empty it: the revision only stops being
+its owner.
 ]]
 
 local metatables = require("nupp.internal.metatable")
@@ -38,6 +39,9 @@ local type Place = {
 --- One check's hold on the types it asked for.
 export record Revision
     @private held: {[any]: boolean}
+
+    -- The declarations made in it.
+    @private declared: {any}
 end
 
 -- What is known of one type that isn't the process's.
@@ -74,17 +78,17 @@ export record State
 end
 
 --- What a caller on a hot path reads before it calls `use` or `recall`, which do
---- nothing until a revision is open.
+--- nothing until a revision was open.
 export const state: State = State()
 
 -- What the process holds of what a revision made. It is never released.
-local process = Revision(held = {})
+local process = Revision(held = {}, declared = {})
 
 const NONE: {any} = {}
 
 --- Opens a revision that holds nothing yet.
 export function open(): Revision
-    return Revision(held = {})
+    return Revision(held = {}, declared = {})
 end
 
 --- Makes `revision` the one that holds what is asked for from here on, or none with
@@ -118,9 +122,13 @@ local function hold(revision: Revision, made: any): nil
     end
 end
 
---- Holds `made`, which a table already had, in the open revision.
+--- Holds `made`, which a table already had, in the open revision. With none open it is
+--- the process that asks, which may keep `made` for good.
 export function use(made: any): any
     local revision = state.open
+    if revision == nil and entries[made] ~= nil then
+        revision = process
+    end
     if revision ~= nil and not revision.held[made] then
         hold(revision, made)
     end
@@ -128,8 +136,17 @@ export function use(made: any): any
     return made
 end
 
---- What a table that holds nothing remembers, held in the open revision, or nil when it
---- has gone.
+--- Makes the open revision the owner of `made`, which it has just made. A type is
+--- counted by `added` or `applied`, so this keeps only declarations.
+export function own(made: any): nil
+    if made.tag == "nominal" then
+        local declared = assert(state.open).declared
+        declared[#declared + 1] = made
+    end
+end
+
+--- What a table that holds nothing remembers, held as `use` does, or nil when it has
+--- gone.
 export function recall(made: any): any
     if made == nil or gone[made] then
         return nil
@@ -356,6 +373,7 @@ export function release(revision: Revision): nil
         end
     end
     revision.held = {}
+    revision.declared = {}
     letGo(held)
     for _, run in ipairs(afterwards) do
         run()
