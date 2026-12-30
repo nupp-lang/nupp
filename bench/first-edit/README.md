@@ -31,11 +31,11 @@ checks each declaration key. The linker visits only the changed slots.
 | Revision | Bodies checked | Fragments selected | ARM64 bytes written | x64 bytes written |
 | --- | --- | ---: | ---: | ---: |
 | Empty cache | All four | 4 | 4096 | 4096 |
-| Private edit | `sign` | 1 | 36 | 38 |
+| Private edit | `sign` | 1 | 32 | 34 |
 | Same source | None | 0 | 0 | 0 |
-| Undo | None | 0 | 36 | 38 |
+| Undo | None | 0 | 32 | 34 |
 | Add an unused parameter to `run` | `run` | 1 | 0 | 0 |
-| Repeat the edit after reopening | None | 0 | 36 | 38 |
+| Repeat the edit after reopening | None | 0 | 32 | 34 |
 
 Each declaration occupies a 1024-byte development slot. Apple `ld` places
 the text on the first link. An edit clones the executable on APFS, patches
@@ -61,13 +61,15 @@ the original decisions. Tests force a constant hash and exhaust the budget.
 
 | Function | ARM64 off | ARM64 on | x64 off | x64 on |
 | --- | ---: | ---: | ---: | ---: |
-| `sign` | 52 | 36 | 54 | 38 |
+| `sign` | 44 | 32 | 46 | 34 |
 | `run` | 4 | 4 | 5 | 5 |
 | `same` | 40 | 32 | 35 | 29 |
 | `boundary` | 48 | 48 | 31 | 31 |
 
 These are instruction bytes before padding. In `sign`, the nested
-`0 > x` disappears under `x < 0`. The equality test remains distinct.
+`0 > x` disappears under `x < 0`. Both remaining branches read the flags
+from one comparison. At a join the compiler reuses flags only if all
+predecessors establish them with the same instructions.
 In `same`, the two paths returning 5 reach the same code.
 
 ```bash
@@ -77,13 +79,13 @@ otool -tvV .nupp/edit_x86_64.next.o
 
 ## Edit latency
 
-Measurements use commit `95fec2be64607005d4e812384713b2f03492e388`
+Measurements use commit `69d26ac58b4585f5f88ff2670d709070d9ab4fea`
 based on `852ec465cf5ad077fdd10d26fd2ad1edbdce47b0` and main
 `5cf43b1d4e0fd67db3ffdcd532bd3cdc9079c4ac`. The host is a MacBook Pro
 with an Apple M5 Pro, 48 GiB and macOS 26.6 (25G72). The checkout uses
 the pinned `v0.0.15-core-seed.15` for `aarch64-apple-darwin`, SHA-256
 `d345a7fd4035d8ee72d4672d77ed332684b32e35c7f6786d84083e5cadb7bfdc`.
-The benchmark ran under the worktree helper's existing compiler with
+The benchmark ran under the rebuilt bootstrap compiler with
 `NUPP_CORE_AUTO_REBUILD=0` and the host's exclusive heavy job lock.
 
 Each sample starts with an empty declaration cache inside a running
@@ -95,18 +97,18 @@ and OS caches stay warm.
 
 | Execution | Worker limit | Step | Median ms | p95 ms | 95% interval for p95, ms |
 | --- | ---: | --- | ---: | ---: | ---: |
-| ARM64 native | 1 | Empty cache | 146.5 | 153.6 | 150.7 to 157.0 |
-| ARM64 native | 1 | Edit | 144.0 | 152.3 | 148.8 to 152.3 |
-| ARM64 native | 1 | Unchanged | 9.2 | 10.6 | 10.0 to 15.2 |
-| ARM64 native | 4 | Empty cache | 224.4 | 231.1 | 226.5 to 242.3 |
-| ARM64 native | 4 | Edit | 117.7 | 126.3 | 120.3 to 127.5 |
-| ARM64 native | 4 | Unchanged | 10.1 | 10.9 | 10.3 to 11.0 |
-| x64 Rosetta | 1 | Empty cache | 259.9 | 267.4 | 263.7 to 271.3 |
-| x64 Rosetta | 1 | Edit | 261.0 | 271.5 | 263.4 to 338.5 |
-| x64 Rosetta | 1 | Unchanged | 13.8 | 15.4 | 14.2 to 18.4 |
-| x64 Rosetta | 4 | Empty cache | 340.6 | 355.4 | 345.0 to 357.4 |
-| x64 Rosetta | 4 | Edit | 222.3 | 230.0 | 224.1 to 298.0 |
-| x64 Rosetta | 4 | Unchanged | 13.9 | 14.7 | 14.3 to 14.7 |
+| ARM64 native | 1 | Empty cache | 147.7 | 168.1 | 151.3 to 178.9 |
+| ARM64 native | 1 | Edit | 141.1 | 147.4 | 143.6 to 155.3 |
+| ARM64 native | 1 | Unchanged | 10.1 | 10.6 | 10.4 to 10.9 |
+| ARM64 native | 4 | Empty cache | 220.0 | 232.2 | 225.5 to 246.4 |
+| ARM64 native | 4 | Edit | 114.0 | 119.2 | 117.6 to 123.1 |
+| ARM64 native | 4 | Unchanged | 9.8 | 10.5 | 10.2 to 14.0 |
+| x64 Rosetta | 1 | Empty cache | 260.5 | 270.1 | 265.9 to 271.3 |
+| x64 Rosetta | 1 | Edit | 259.0 | 267.1 | 262.6 to 274.7 |
+| x64 Rosetta | 1 | Unchanged | 13.2 | 14.0 | 13.8 to 14.2 |
+| x64 Rosetta | 4 | Empty cache | 341.8 | 353.2 | 348.0 to 360.5 |
+| x64 Rosetta | 4 | Edit | 220.0 | 224.4 | 222.0 to 236.1 |
+| x64 Rosetta | 4 | Unchanged | 13.0 | 14.5 | 13.4 to 17.3 |
 
 Each row summarizes 20 observations. The p95 is the 19th sorted time.
 The intervals use the 2.5th and 97.5th percentiles of 5000 bootstrap
@@ -115,11 +117,35 @@ worker setting. Process startup and variation across runs remain
 unmeasured. One edited function uses only the calling thread under
 either limit. The measurements cannot establish a parallel speedup.
 
-With one worker, median ARM64 edit time includes 0.066 ms for decision
-sharing, 0.028 ms for encoding, 4.46 ms for linking, 15.83 ms for signing
-and verification, and 120.14 ms for checking the final file and running
+With one worker, median ARM64 edit time includes 0.074 ms for decision
+sharing, 0.037 ms for encoding, 4.27 ms for linking, 16.34 ms for signing
+and verification, and 117.43 ms for checking the final file and running
 the executable. The driver prints these last five times after total
 milliseconds in each tab-separated row.
+
+## Bootstrap boundaries
+
+The [source contract](../../specs/design/planning/rewrite-core/language-core.md#numbers)
+uses `i64`. The fixture uses the bootstrap name `integer`. The parser
+accepts that name and `int64` as aliases during migration. The signed
+minimum literal has a direct test in replacement source text because
+the bootstrap reads the magnitude alone as a float. The executable
+receives the minimum as an argument.
+
+The leaf ABI passes plain signed 64-bit values in `x0` and `x1` on ARM64
+and in `rdi` and `rsi` on x64. Results use `x0` and `rax` respectively.
+A tail branch preserves the return address. The probe calls `write` in
+`libSystem` once. The native code uses no runtime value tags, allocation
+or collector. The compiler itself still runs on the bootstrap host.
+
+| Dependency | Decision | Replacement check |
+| --- | --- | --- |
+| Portable IR v1 | Keep | Admit the 16-byte operation records with the existing verifier and compare interpreted results |
+| Existing parser and checker | Replace | Check accepted and rejected sources with the new parser alone |
+| Existing native lowering | Replace | Compare both target executables with IR evaluation and byte-check reused fragments |
+| Bootstrap file mapping | Isolate | Exercise mapped reopen and corrupted caches before switching the host ABI |
+| Existing public compiler API | Keep | Run its clients on the replacement before changing the facade |
+| Existing VM | Retire after self-hosting | Require native fixpoint, conformance and the rollback seed |
 
 ## Limits
 
