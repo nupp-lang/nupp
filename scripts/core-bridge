@@ -51,7 +51,7 @@ if [ -n "$owned_runtime" ]; then
     owned_sources="entry.c edges.c ownedruntime.c ownedcall.S releasecalls.c releasesites.c nativecode.c nativelinked.c"
     if [ -n "$program" ]; then
         [ -r "$owned_runtime/entry.c" ] || die 'the program directory lacks entry.c'
-        owned_sources="ownedcall.S"
+        owned_sources="ownedcall.S nativearena.c"
     fi
 fi
 if [ "$sanitize" = thread ]; then
@@ -431,6 +431,11 @@ if [ "$test" = 1 ]; then
     check_floor "$OUT/nupp-release-contracts$pending"
     mv "$OUT/nupp-release-contracts$pending" "$OUT/nupp-release-contracts"
     "$OUT/nupp-release-contracts" >&2
+    compile "$ROOT/tests/core/arenacontracts.c" "$ROOT/native/corec/nativearena.c" \
+        ${defaults:+"$defaults"} -o "$OUT/nupp-arena-contracts$pending"
+    check_floor "$OUT/nupp-arena-contracts$pending"
+    mv "$OUT/nupp-arena-contracts$pending" "$OUT/nupp-arena-contracts"
+    "$OUT/nupp-arena-contracts" >&2
     compile -Wl,-rpath,"$rpath" -iquote "$common" "$ROOT/tests/core/workercontracts.c" \
         "$common/worker.c" "$common/channel.c" "$common/reports.c" \
         ${defaults:+"$defaults"} "$stage/lib/$uv_name" -o "$OUT/nupp-worker-contracts$pending"
