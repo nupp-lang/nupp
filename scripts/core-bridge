@@ -238,7 +238,8 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
                 "$common/main.c" "$stage_native"/runtime/*.o -o "$stage_native/nupp-core.exe"
         elif [ -n "$owned_runtime" ]; then
             CC=clang
-            compile_owned "$stage/runtime" --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll
+            compile_owned "$stage/runtime" --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll \
+                -D_CRT_SECURE_NO_WARNINGS
             # shellcheck disable=SC2086 # the defines are a list of words
             link_http -g0 -Xlinker -Brepro -Xlinker -DEBUG:NONE $owned_defines \
                 "$common/main.c" "$stage_native"/runtime/*.o -o "$stage_native/nupp-core.exe"

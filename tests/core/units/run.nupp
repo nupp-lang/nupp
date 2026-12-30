@@ -17,33 +17,37 @@ local runner: any = loader("nupp.core.unitrunner")
 local sharedcache: any = loader("nupp.core.sharedcache")
 local kernelcompiler: any = loader("nupp.core.kernelcompiler")
 
-local function cwd(): ...any
-    local pipe: any = assert(io.popen("pwd"))
-    local path: any = pipe:read("*l")
-    pipe:close()
-    return path
-end
-
-local HERE: any = debug.getinfo(1, "S").source:match("^@(/.*)/[^/]*$") or cwd()
 -- Another spelling of the root runs this again under its own (compilerroot).
 local ROOT: any = loader("nupp.core.compilerroot").resolve(arg[0], arg)
+local HERE: any = ROOT .. "/tests/core/units"
 local BUILD: any = ROOT .. "/build/core-units"
 
 local function quote(value: any): ...any
     return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
 end
 
-local function shell(command: any): ...any
-    local pipe: any = assert(io.popen(command .. " 2>&1; echo __exit__:$?"))
-    local output: any = pipe:read("*a")
-    pipe:close()
-    return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
-end
-
 local function write(path: any, bytes: any): nil
     local file: any = assert(io.open(path, "wb"))
     file:write(bytes)
     file:close()
+end
+
+-- Windows starts a command with a shell of its own, so there the text goes to sh in a
+-- file.
+const WINDOWS = package.config:sub(1, 1) == "\\"
+local COMMAND: any = WINDOWS and os.tmpname():gsub("\\", "/") or nil
+
+local function shell(command: any): ...any
+    local whole: any = command .. " 2>&1; echo __exit__:$?"
+    if WINDOWS then
+        write(COMMAND, whole)
+        whole = "sh " .. COMMAND
+    end
+    local pipe: any = assert(io.popen(whole))
+    local output: any = pipe:read("*a")
+    pipe:close()
+
+    return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
 end
 
 local function read(path: any): ...any
@@ -2183,7 +2187,7 @@ if arg[1] == "generate" then
     os.exit(0)
 end
 
-os.execute("mkdir -p " .. quote(BUILD))
+shell("mkdir -p " .. quote(BUILD))
 local modes: any = (arg[1] and arg[1] ~= "all") and {arg[1]} or {"normal", "spill"}
 local tool: any = bridge()
 local failures: any, passed: any = 0, 0
@@ -2256,7 +2260,7 @@ for _, unit in ipairs(UNITS) do
         cbridge = assert(built:match("([^\r\n]+)\r?\n?$"))
         relocated = BUILD .. "/relocated loader é"
         assert(
-            os.execute(
+            shell(
                 "mkdir -p " .. quote(
                     BUILD .. "/lib"
                 ) .. " " .. quote(relocated .. "/lib") .. " " .. quote(BUILD .. "/unrelated-cwd")
@@ -2277,9 +2281,7 @@ for _, unit in ipairs(UNITS) do
         )
         assert(status == 0, built)
         assert(
-            os.execute(
-                "cp " .. quote(BUILD .. "/lib/libnuppbridgefixture.dylib") .. " " .. quote(relocated .. "/lib/")
-            ) == 0
+            shell("cp " .. quote(BUILD .. "/lib/libnuppbridgefixture.dylib") .. " " .. quote(relocated .. "/lib/")) == 0
         )
     end
     local fixtures: any, fixtureNames: any = {}, {}

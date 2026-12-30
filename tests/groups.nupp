@@ -208,7 +208,7 @@ aotdifferentialtest aotexpressiontest aotincrementaltest aotmixedwidthtest aotna
 aotsimdconditiontest aotsymboltest aotvectorfieldtest apiidentitytest 
 effectregiontest effecttransporttest eventschecktest ownershiptest comptimetest foldtest rendertest
 deriveprovidertest materializeirtest cdeftest cheadertest importctest
-perfbudgettest cachestamptest declaredmoduletest importtest incrementaltest edgestest parallelchecktest
+perfbudgettest cachestamptest declaredmoduletest importtest incrementaltest releasedanswerstest edgestest parallelchecktest
 preludecachetest projectlinktest projecttest targetprofiletest
 fixedwidthtest browserhosttest browserprovidertest browserworkerstest lua51compattest
 evalstest selfhosttest timerstest fleettest
@@ -228,7 +228,7 @@ serdecontracttest benchprojectstest benchrunnertest bctest absoluteentrytest
 clitest duplicateclitest coveragereporttest coveragetest clidoctest
 diagnosticgoldentest doctest examplestest explaintest
 referencetest fmtclitest fmtcorpustest inlinepathtest fmttreetest
-debugprogramtest associatedtoolingtest lspclitest lsptest sharedservertest sharedstatetest repositoryscriptstest
+debugprogramtest associatedtoolingtest brokendocumenttest lspclitest lsptest sharedservertest sharedstatetest repositoryscriptstest
 runnertest testtimingstest buildprogresstest buildtest
 ]]
 ):gmatch("%S+") do

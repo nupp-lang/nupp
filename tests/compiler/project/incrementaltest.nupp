@@ -1862,6 +1862,249 @@ function M.aDenseCycleIsValidatedOnce(): nil
     testAssert.eq(q:get("checked", 7).text, "moved")
 end
 
+-- A stand-in for the types: each computation asks for one, named by what it is for.
+local function letting(): (any, any)
+    local side: any = {open = 0, released = {}, current = nil, running = false}
+    local q = query.new()
+    q:letGo({
+        open = function(): any
+            side.open += 1
+
+            return {number = side.open}
+        end,
+        enter = function(revision: any): any
+            local before = side.current
+            side.current = revision
+
+            return before
+        end,
+        release = function(revision: any): nil
+            assert(side.current == nil, "released while a computation runs")
+            assert(not side.released[revision], "released twice")
+            side.released[revision] = true
+        end,
+    })
+
+    return q, side
+end
+
+-- Every answer left, and all it was made from, still has its types.
+local function standsWhole(side: any, value: any): nil
+    if value ~= nil then
+        assert(not side.released[value.made], "an answer names a type that was released")
+        for _, part in ipairs(value.parts or {}) do
+            standsWhole(side, part)
+        end
+    end
+end
+
+local function wholeMemo(q: any, side: any): nil
+    for _, entries in pairs(q.memo) do
+        for _, entry in pairs(entries) do
+            standsWhole(side, entry.value)
+        end
+    end
+end
+
+function M.oldAnswersGoWhenNothingNeedsThem(): nil
+    local q, side = letting()
+    q:define(
+        "leaf",
+        function(self: any, key: any): any
+            return {text = self:get("text", key), made = side.current}
+        end,
+        function(a: any, b: any): boolean
+            return a.text == b.text
+        end
+    )
+    q:define("tree", function(self: any, key: any): any
+        return {made = side.current, own = self:get("own", key), parts = {self:get("leaf", key)}}
+    end)
+    q:setInput("text", "a", 0)
+    q:setInput("own", "a", 0)
+    q:get("tree", "a")
+    q:finish()
+    testAssert.eq(q.claims.standing, 2)
+    for edit = 1, 50 do
+        q:setInput("text", "a", edit)
+        q:get("tree", "a")
+        q:finish()
+        wholeMemo(q, side)
+        testAssert.eq(q.claims.standing, 2, "nothing of an old answer is left")
+    end
+    -- The leaf is worked out again and equals the old one, whose value is kept.
+    local before = q:get("leaf", "a").made
+    q:setInput("text", "a", 50)
+    q:setInput("own", "a", 1)
+    q:get("tree", "a")
+    q:finish()
+    wholeMemo(q, side)
+    testAssert.eq(q:get("leaf", "a").made, before)
+    testAssert.eq(q.claims.standing, 2)
+
+    local held = q:hold("tree", "a")
+    local old = q:get("tree", "a")
+    for edit = 60, 70 do
+        q:setInput("text", "a", edit)
+        q:get("tree", "a")
+        q:finish()
+        standsWhole(side, old)
+        testAssert.eq(q.claims.standing, 4, "a reader keeps one answer and what it was made from")
+    end
+    q:unhold(held)
+    q:finish()
+    testAssert.eq(q.claims.standing, 2)
+    q:evict("tree", "a")
+    q:evict("leaf", "a")
+    q:finish()
+    testAssert.eq(q.claims.standing, 0)
+end
+
+function M.aComputationThatRaisesLeavesNothing(): nil
+    local q, side = letting()
+    q:define("leaf", function(self: any, key: any): any
+        return {made = side.current, text = self:get("text", key)}
+    end)
+    q:define("tree", function(self: any, key: any): any
+        local leaf = self:get("leaf", key)
+        assert(leaf.text ~= "bad", "refused")
+
+        return {made = side.current, parts = {leaf}}
+    end)
+    q:setInput("text", "a", "bad")
+    for edit = 1, 5 do
+        q:setInput("text", "a", "bad")
+        testAssert.eq((pcall(q.get, q, "tree", "a")), false)
+        testAssert.eq(side.current, nil)
+        q:finish()
+        testAssert.eq(q.claims.standing, 1, "only the leaf stands")
+    end
+end
+
+-- What a computation read before it gave up is read by nothing, so it goes too.
+function M.whatAComputationThatGaveUpReadGoes(): nil
+    local q, side = letting()
+    q:define("leaf", function(self: any, key: any): any
+        return {made = side.current, text = self:get("text", key)}
+    end)
+    q:define("tree", function(self: any, key: any): any
+        self:get("leaf", self:get("names", key))
+        error("refused", 0)
+    end)
+    for edit = 1, 20 do
+        q:setInput("text", "leaf" .. edit, "text")
+        q:setInput("names", "a", "leaf" .. edit)
+        testAssert.eq((pcall(q.get, q, "tree", "a")), false)
+        q:finish()
+        testAssert.eq(q.claims.standing, 1, "only the last leaf stands")
+    end
+end
+
+-- Each of two that read each other can name what the other made while it ran.
+function M.aCyclesAnswersStandWhole(): nil
+    local q, side = letting()
+    const OTHER: {[string]: string} = {a = "b", b = "a"}
+    local running: {[string]: any} = {}
+    q:defineKept("checked", function(self: any, key: any): any
+        local mine = {made = side.current, text = self:get("text", key), parts = {}}
+        running[key] = mine
+        local other = OTHER[key] as string
+        local read = self:get("checked", other)
+        if running[other] then
+            self:shares(other)
+            mine.names = running[other].made
+        end
+        mine.reads = read and read.made
+        mine.parts[1] = read and {made = read.made} or nil
+        running[key] = nil
+
+        return mine
+    end)
+    q:setInput("text", "a", 0)
+    q:setInput("text", "b", 0)
+    local most: integer = 0
+    for edit = 1, 60 do
+        q:setInput("text", edit % 3 == 0 and "b" or "a", edit)
+        q:get("checked", edit % 2 == 0 and "a" or "b")
+        q:proveOpen()
+        q:get("checked", "a")
+        q:get("checked", "b")
+        q:finish()
+        wholeMemo(q, side)
+        for _, entry in pairs(q.memo.checked) do
+            assert(not side.released[entry.value.names], "a type of the check it ran inside was released")
+        end
+        if edit == 10 then
+            most = side.open
+            for _ in pairs(side.released) do
+                most -= 1
+            end
+        end
+    end
+    local left: integer = side.open
+    for _ in pairs(side.released) do
+        left -= 1
+    end
+    assert(left <= most, "after 60 edits " .. left .. " revisions stand, and after 10 " .. most)
+end
+
+-- The module checked inside another's check stands when only the other is replaced, and
+-- still names a type the replaced check made while it ran.
+function M.aCheckRunInsideAnotherKeepsItsTypes(): nil
+    local q, side = letting()
+    local running: {[string]: any} = {}
+    q:define("face", function(self: any, key: any): any
+        local checked = self:get("checked", key)
+
+        return checked and {made = side.current, text = checked.face, parts = {{made = checked.made}}} or nil
+    end)
+    -- What a reader that names one thing of a module depends on.
+    q:define("view", function(self: any, key: any): any
+        local face = self:get("face", key)
+
+        return face and face.text
+    end)
+    q:defineKept("checked", function(self: any, key: any): any
+        local mine: any = {made = side.current, body = self:get("text", key), face = "same"}
+        running[key] = mine
+        local other = key == "a" and "b" or "a"
+        self:unrecorded("face", other)
+        self:get("view", other)
+        if running[other] then
+            self:shares(other)
+            mine.names = running[other].made
+        end
+        running[key] = nil
+
+        return mine
+    end)
+    q:setInput("text", "a", 0)
+    q:setInput("text", "b", 0)
+    q:get("face", "a")
+    q:get("face", "b")
+    -- With an interface to go by from the last time, each stands on what it reads.
+    q:setInput("text", "a", "moved")
+    q:setInput("text", "b", "moved")
+    q:get("face", "a")
+    q:proveOpen()
+    q:finish()
+    local inner = q:get("checked", "b")
+    assert(inner.names, "b was checked while a was")
+    for edit = 1, 20 do
+        q:setInput("text", "a", edit)
+        q:get("face", "a")
+        q:proveOpen()
+        q:finish()
+        if q:get("checked", "b") ~= inner then
+            break
+        end
+        assert(q:get("checked", "a").body == edit)
+        assert(not side.released[inner.names], "a type of the check it ran inside was released")
+    end
+    testAssert.eq(q:get("checked", "b"), inner, "b stands through an edit to the body of a")
+    assert(q.claims.standing <= 8, "old answers stand: " .. q.claims.standing)
+end
+
 function M.validationTerminatesOnADependencyCycle(): nil
     local q = query.new()
     q:setInput("text", "a", 1)

@@ -6,6 +6,10 @@ A program that puts every object of a record type into a list that only grows, a
 interning table does, frees none of them. The program itself is then their owner. No
 reference to one needs a claim, so none can hold a cycle of owners together.
 
+A type that a check of the compiler makes doesn't last, but its revision owns it in the
+same way (`nupp.compiler.types.revisions`): what the revision made goes together, and
+nothing else has to keep it. So handing an object to the revision counts as keeping it.
+
 A module says which record types it makes, and whether it keeps every object it makes of
 each. Only a whole program can say that a type lasts: another module may make one and
 let go of it.
@@ -22,6 +26,10 @@ export type Made = {[string]: boolean}
 const KEPT = 1
 const LOST = 2
 
+-- By module, the functions that make something other than the caller the owner of their
+-- first argument.
+const OWNERS: {[string]: {[string]: boolean}} = {["nupp.compiler.types.revisions"] = {own = true}}
+
 -- The most calls a value is followed through.
 const MAX_DEPTH: integer = 4
 
@@ -32,6 +40,18 @@ local function bare(node: any): any
     end
 
     return node
+end
+
+-- Whether a call hands its first argument to an owner.
+local function handsOver(call: any): boolean
+    local callee = call.obj
+    if call.kind ~= "call" or callee == nil or callee.kind ~= "dotIndex" then
+        return false
+    end
+    local module = storeeffects.definition(callee.obj)
+    local functions = module ~= nil and module.requiredModule ~= nil and OWNERS[module.requiredModule] or nil
+
+    return functions ~= nil and functions[callee.name.text] == true
 end
 
 -- Whether `target` is the place after the last element of the list it names, and which
@@ -155,6 +175,8 @@ export function find(
     local function callKeeps(call: any, index: integer, depth: integer): boolean
         if depth == 0 or not storeeffects.callKinds[call.kind] or storeeffects.dispatches(call) then
             return false
+        elseif index == 1 and handsOver(call) then
+            return true
         end
         local callee = resolve(call)
         local contents = callee and callee.body and contentsOf(callee.body) or nil
@@ -185,7 +207,24 @@ export function find(
         return false
     end
 
+    -- Whether each way through an `if` keeps what `binding` holds.
+    local function everyArm(stat: any, binding: any, depth: integer): boolean
+        if stat.elseClause == nil or not keptFrom(stat.elseClause.body.stats or {}, 1, binding, depth) then
+            return false
+        end
+        for _, clause in ipairs(stat.clauses) do
+            if not keptFrom(clause.body.stats or {}, 1, binding, depth) then
+                return false
+            end
+        end
+
+        return true
+    end
+
     local function told(stat: any, binding: any, depth: integer): integer
+        if stat.kind == "ifStmt" and everyArm(stat, binding, depth) then
+            return KEPT
+        end
         if stat.kind == "assignStmt" and #stat.targets == 1 and #stat.exprs == 1 then
             local list = appendedTo(stat.targets[1])
             if list ~= nil and lists[list] and storeeffects.definition(stat.exprs[1]) == binding then

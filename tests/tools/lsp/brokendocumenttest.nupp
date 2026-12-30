@@ -1,0 +1,123 @@
+local loader: any = require
+local io: any = io
+local testAssert = require("assert")
+local json: any = loader("testjson")
+local fs: any = loader("nupp.compiler.fs")
+local lsp: any = loader("nupp.tools.lsp")
+local revisions: any = loader("nupp.compiler.types.revisions")
+
+const M = {}
+
+const GOOD = [[
+export record Point
+    first: integer
+    second: string
+end
+
+export function total(it: Point): integer
+    return it.first
+end
+]]
+
+-- The same with a half-written line, which no edit here finishes.
+local function broken(edit: integer): string
+    return (GOOD:gsub("return it%.first", "local size" .. edit .. " =\n    return it."))
+end
+
+-- A server over an empty project, with what it answered by request.
+local function server(): any
+    local root = os.tmpname()
+    os.remove(root)
+    assert(fs.mkdir(root))
+    root = (root:gsub("\\", "/"))
+    local manifest = assert(io.open(root .. "/nupp.lua", "wb"))
+    manifest:write("return {include = {\".\"}}\n")
+    manifest:close()
+    local answers: {[integer]: any} = {}
+    local s: any = {uri = "file://" .. (root:match("^%a:") and "/" or "") .. root .. "/point.nupp"}
+    local session = lsp.newSession(root, function(message: any): nil
+        if message.id then
+            answers[message.id as integer] = message
+        end
+    end)
+    local asked: integer = 0
+
+    function s.ask(method: string, params: any): any
+        asked += 1
+        session.dispatch({jsonrpc = "2.0", id = asked, method = method, params = params})
+        local answer = assert(answers[asked], method .. " was answered")
+        assert(answer.error == nil, method .. " failed: " .. json.encode(answer.error or {}))
+
+        return answer.result
+    end
+
+    function s.tell(method: string, params: any): nil
+        session.dispatch({jsonrpc = "2.0", method = method, params = params})
+    end
+
+    local version: integer = 1
+
+    function s.open(text: string, uri: string?): nil
+        s.tell("textDocument/didOpen", {
+            textDocument = {uri = uri or s.uri, languageId = "nupp", version = version, text = text}
+        })
+    end
+
+    function s.change(text: string): nil
+        version += 1
+        s.tell("textDocument/didChange", {
+            textDocument = {uri = s.uri, version = version},
+            contentChanges = {{text = text}}
+        })
+    end
+
+    function s.at(method: string, line: integer, character: integer): string
+        return json.encode(
+            s.ask(method, {
+                textDocument = {uri = s.uri},
+                position = {line = line, character = character}
+            })
+        )
+    end
+
+    s.ask("initialize", {capabilities = {}})
+
+    return s
+end
+
+local function held(): integer
+    local live = revisions.counts()
+
+    return live as integer
+end
+
+-- A document that has not parsed for a while still completes a member, from its last
+-- tree that did. What that tree needs goes once the document parses again, or closes.
+function M.aDocumentThatStaysBrokenStillCompletes(): nil
+    local s = server()
+    s.open(GOOD)
+    s.change(broken(0))
+    s.change(GOOD)
+    local whole = held()
+    local offered = ""
+    for edit = 1, 20 do
+        s.change(broken(edit))
+        local now = s.at("textDocument/completion", 7, 14)
+        if edit == 1 then
+            offered = now
+            assert(now:find("\"first\"", 1, true) and now:find("\"second\"", 1, true), now)
+        end
+        testAssert.eq(now, offered, "completion after " .. edit .. " broken texts")
+    end
+    s.change(GOOD)
+    testAssert.eq(held(), whole, "types once it parses again")
+    for edit = 21, 40 do
+        s.change(broken(edit))
+    end
+    s.tell("textDocument/didClose", {textDocument = {uri = s.uri}})
+    -- The project's index is worked out again when the next document asks for it.
+    s.open("export const other = 1\n", (s.uri:gsub("point%.nupp$", "other.nupp")))
+    assert(held() < whole, "closing lets the last good tree's types go: " .. held() .. " of " .. whole)
+end
+
+return M

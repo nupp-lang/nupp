@@ -278,11 +278,12 @@ end
 
 -- Two declarations that name each other: the later one keeps the earlier, and nothing
 -- keeps the later one but its module.
-function M.declarationsKeepOnlyThoseBeforeThem(): nil
+-- What the first of two declarations that refer to each other knows of them, once
+-- nothing else holds the second. A function of its own leaves no slot that holds it.
+local function targetsAlone(earlier: any): any
     local namespace: any = {}
     loader("nupp.compiler.runtime.typewitness").install(namespace)
     local links: any = namespace.__reflect
-    local earlier: any = {}
     local kept: any = {later = {}}
     links.link(earlier, links.declaration("earlier"), {links.reference("later", nil)})
     links.link(kept.later, links.declaration("later"), {links.reference("earlier", nil), links.reference("later", nil)})
@@ -292,14 +293,22 @@ function M.declarationsKeepOnlyThoseBeforeThem(): nil
     test.eq(#legacy.rawget(earlier, links.heldKey), 0)
     test.eq(#legacy.rawget(kept.later, links.heldKey), 1)
     test.eq(legacy.rawget(kept.later, links.heldKey)[1], earlier)
-    kept.later = nil
+
+    return targets
+end
+
+function M.declarationsKeepOnlyThoseBeforeThem(): nil
+    local earlier: any = {}
+    local targets = targetsAlone(earlier)
     collectgarbage("collect")
     collectgarbage("collect")
+    test.eq(targets.earlier[1], earlier)
     test.eq(targets.later[1], nil)
 end
 
 -- A derived declaration holds its entry, which leads back to it weakly.
-function M.aDerivedDeclarationIsNotKeptByItsEntry(): nil
+-- The entry of a declaration that nothing else holds.
+local function entryAlone(): any
     local namespace: any = {}
     local derive: any = loader("nupp.derive")
     derive.install(namespace)
@@ -307,7 +316,12 @@ function M.aDerivedDeclarationIsNotKeptByItsEntry(): nil
     local entry = namespace.__derive.register("fixture", kept.declaration, {data = {}})
     test.eq(derive.entry(kept.declaration), entry)
     test.eq(entry.declaration[1], kept.declaration)
-    kept.declaration = nil
+
+    return entry
+end
+
+function M.aDerivedDeclarationIsNotKeptByItsEntry(): nil
+    local entry = entryAlone()
     collectgarbage("collect")
     collectgarbage("collect")
     test.eq(entry.declaration[1], nil)

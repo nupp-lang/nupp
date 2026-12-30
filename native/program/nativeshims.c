@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "nativecode.h"
 #include "osimports.h"
 #include "releasecalls.h"
 
@@ -22,6 +23,36 @@ void nuppownedsite (struct handlerstate *state, uint64_t site) {
 
 uint64_t nuppsitehandler (uint64_t site) {
   (void)site;
+
+  return 0;
+}
+
+/* No image's code runs in a native program, whose own code is all it has. */
+size_t nuppnativebytes (const void *section) {
+  (void)section;
+
+  return 0;
+}
+
+void nuppnativecopy (const void *section, void *code) {
+  (void)section;
+  (void)code;
+}
+
+uint64_t nuppnativeidentity (const void *section) {
+  (void)section;
+
+  return 0;
+}
+
+const void *nuppnativelinkedcode (const void *section) {
+  (void)section;
+
+  return NULL;
+}
+
+int nuppnativeislinked (const void *code) {
+  (void)code;
 
   return 0;
 }
