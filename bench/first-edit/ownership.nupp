@@ -1,0 +1,107 @@
+-- Three encodings of the same verified body. The native loop excludes
+-- compilation, linking and signing. Compare every launch with the IR.
+import compiler.edit.binary
+import compiler.edit.cleanup
+import compiler.edit.flow
+import compiler.edit.frame
+import compiler.edit.link
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.source
+import compiler.edit.store
+import compiler.edit.task
+
+local text = link.read("bench/first-edit/owned.nupp")
+local alias = [[export function sum(x: integer, y: integer) yields() resumes(): integer
+    local first: {integer} = {x}
+    local other = first
+    local saved = other[1]
+    first[1] = y
+    local second: {integer} = {saved + y, other[1], saved - y}
+    own.drop(other)
+    local third: {integer} = {second[2]}
+    coroutine.yield()
+    return second[1] - third[1]
+end]]
+local labels = {"original", "scalar", "data"}
+
+local function measure(target: native.Target, input: string, label: string, probes: {macho.Probe}, forks: integer): nil
+    local b = flow.lower(source.parse(input)[1])
+    local plan = assert(cleanup.analyze(b, false, 8192))
+    local reference = ""
+    for _, p in ipairs(probes) do
+        local t = task.start(b, p.x, p.y)
+        task.step(t, false)
+        if t.status == task.WAITING and p.mode ~= "pause" then
+            task.step(t, p.mode == "cancel")
+        end
+        reference ..= binary.wide(
+            t.result
+        ) .. binary.wide(t.status) .. binary.wide(t.drops) .. binary.wide(t.discarded) .. binary.wide(t.site)
+        if t.status == task.WAITING then
+            task.step(t, true)
+        end
+        assert(next(t.objects) == nil)
+    end
+
+    local paths: {string} = {}
+    local variants = {
+        frame.encode(target, b),
+        frame.promoted(target, b, false, false),
+        frame.promoted(target, b, true, false)
+    }
+    assert(frame.selectFrame(target, b, true).code == variants[3].code)
+    for i, fragment in ipairs(variants) do
+        local revision = session.compile(input, target, store.new(), nil, false, 1)
+        assert(revision.entries[1].code == variants[1].code)
+        revision.entries[1].code = fragment.code
+        local path = ".nupp/claims_" .. target .. "_" .. label .. "_" .. labels[i]
+        local exe = link.update(path, revision, probes, nil)
+        link.verify(exe)
+        paths[i] = path
+        print("size", target, label, labels[i], #fragment.code, #exe.contents, plan.owners, #plan.tails, #plan.data)
+    end
+
+    -- All six orders occur equally often in a block of six forks.
+    for fork = 0, forks do
+        for step = 0, 2 do
+            local i = 1 + ((fork + (fork % 2 == 0 and step or -step)) % 3)
+            local path = paths[i]
+            local command = path .. " > " .. path .. ".out"
+            local start = os.monotonic()
+            assert(os.execute(command) == 0)
+            local elapsed = os.monotonic() - start
+            assert(link.read(path .. ".out") == reference, label .. " " .. labels[i])
+            if fork > 0 then
+                print("time", target, label, fork, labels[i], elapsed)
+            end
+        end
+    end
+end
+
+local function run(target: native.Target): nil
+    local checks: {
+        macho.Probe
+    } = {
+        {name = "sum", x = 11, y = 3, mode = "resume", report = true},
+        {name = "sum", x = 11, y = 3, mode = "pause", report = true},
+        {name = "sum", x = 11, y = 3, mode = "cancel", report = true},
+        {name = "sum", x = math.maxinteger, y = 1, mode = "resume", report = true},
+        {name = "sum", x = math.mininteger, y = 2, mode = "resume", report = true},
+        {name = "sum", x = math.maxinteger, y = -1, mode = "resume", report = true},
+        {name = "sum", x = 0, y = math.mininteger, mode = "resume", report = true}
+    }
+    measure(target, text, "owned", checks, 0)
+    measure(target, alias, "alias", checks, 0)
+    local pilot = os.getenv("PILOT")
+    local forks: integer = pilot and 6 or 24
+    for _, index in ipairs({1, 3, 4}) do
+        local p = checks[index]
+        p.iterations = pilot and 2000000 or 10000000
+        measure(target, text, index == 1 and "success" or index == 3 and "cancel" or "partial", {p}, forks)
+    end
+end
+
+run("arm64")
+run("x86_64")

@@ -14,21 +14,26 @@ export type Probe = {
     x: integer,
     y: integer,
     report: boolean?,
+    iterations: integer?,
     mode: ("pause" | "resume" | "cancel" | "finish")?
 }
 
 local function entry(target: native.Target, slots: native.Slots, probes: {Probe}): (string, integer)
     local arm = target == "arm64"
     local size: integer = 0
-    local framed = false
+    local framed, repeated = false, false
     for _, probe in ipairs(probes) do
         if probe.mode then
             framed = true
         end
+        if probe.iterations then
+            repeated = true
+        end
         size += probe.report and 40 or (probe.mode and 32 or 8)
     end
     local scratch = ((size + 15) // 16) * 16
-    local room = scratch + (framed and frame.BYTES or 0)
+    local counter = scratch + (framed and frame.BYTES or 0)
+    local room = counter + (repeated and 16 or 0)
     assert(#probes > 0 and room <= 1024)
     local code = arm and words({
         0xa9bf7bfd,
@@ -56,6 +61,15 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
     end
 
     for _, probe in ipairs(probes) do
+        -- The benchmark repeats a full invocation, including frame setup
+        -- and resume, inside the linked executable. Save only the last row.
+        local iterations = probe.iterations
+        if iterations then
+            assert(iterations > 0 and iterations <= 0x7fffffff)
+            code ..= native.load(target, 0, iterations)
+            code ..= arm and word(0xf90003e0 | ((counter // 8) << 10)) or byte(0x48, 0x89, 0x84, 0x24) .. word(counter)
+        end
+        local loop = #code
         if probe.mode then
             code ..= arm and word(0x910003e2 | (scratch << 10)) or byte(0x48, 0x8d, 0x94, 0x24) .. word(scratch)
             if arm then
@@ -91,6 +105,16 @@ local function entry(target: native.Target, slots: native.Slots, probes: {Probe}
             if probe.mode == "pause" then
                 -- Record the suspended state before destroying the task.
                 resume(dest, true)
+            end
+        end
+        if iterations then
+            if arm then
+                local offset = (counter // 8) << 10
+                code ..= words({0xf94003e9 | offset, 0xf1000529, 0xf90003e9 | offset})
+                code ..= word(0x54000001 | ((((loop - #code) // 4) & 0x7ffff) << 5))
+            else
+                code ..= byte(0x48, 0xff, 0x8c, 0x24) .. word(counter)
+                code ..= byte(0x0f, 0x85) .. word(loop - #code - 6)
             end
         end
     end

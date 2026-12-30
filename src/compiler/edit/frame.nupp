@@ -2,6 +2,8 @@
 -- The fourth is nonzero only when dropping a suspended task. A terminal
 -- call returns its result again without re-entering the cleanup path.
 import compiler.edit.binary
+import compiler.edit.cleanup
+import compiler.edit.capacity
 import compiler.edit.flow
 import compiler.edit.native
 import compiler.edit.rows
@@ -16,25 +18,28 @@ local type Patch = {
     at: integer,
     label: string,
     arm: integer,
-    intel: integer
+    intel: integer,
+    recordId: integer?
 }
 local type Exit = {
     label: string,
     status: integer,
     drops: {integer},
+    index: integer,
     partial: integer
 }
 
-export function encode(target: native.Target, b: rows.Body): native.Fragment
-    flow.verify(b)
+local function emit(target: native.Target, b: rows.Body, plan: cleanup.Plan?, compact: boolean): native.Fragment
     local arm = target == "arm64"
     local code = ""
     local labels: {[string]: integer}, patches: {Patch}, exits: {Exit} = {}, {}, {}
-    local widths, cleanup = assert(b.widths), assert(b.cleanup)
+    local widths, paths = assert(b.widths), assert(b.cleanup)
     local bases: {[integer]: integer} = {}
     local nextField = HEADER + flow.MAX_VALUES
     local initialized: integer = 0
-    local live = flow.liveAcrossYield(b)
+    local values = plan and plan.values or nil
+    local live = flow.liveAcrossYield(b, values)
+    local descriptors = compact and plan or nil
     local temporaryBytes = ((#b.types * 8 + 15) // 16) * 16
     local restore = arm and word(0x910003ff | (temporaryBytes << 10)) or byte(0x48, 0x81, 0xc4) .. word(temporaryBytes)
 
@@ -68,20 +73,50 @@ export function encode(target: native.Target, b: rows.Body): native.Fragment
         put(arm and word(0) or byte(0x0f, x) .. word(0))
     end
 
-    local function finish(status: integer): nil
-        put(native.load(target, 0, status))
-        store(0, 0)
-        load(3, 0)
+    local function readValue(id: integer, reg: integer): nil
+        load(HEADER + (values and values[id] or id), reg)
+    end
+
+    local function leave(): nil
         put(restore)
         put(arm and word(0xd65f03c0) or byte(0xc3))
     end
 
+    local function finish(status: integer, index: integer): nil
+        if descriptors and status == task.DONE then
+            -- Keep the result in x0 / rax. Both the count and status
+            -- are constants and may even share the same register.
+            put(native.load(target, 1, descriptors.owners))
+            store(1, 1)
+            if descriptors.owners ~= status then
+                put(native.load(target, 1, status))
+            end
+            store(0, 1)
+            leave()
+            return
+        end
+        if descriptors and (status ~= task.WAITING or descriptors.exits[index]) then
+            -- adr x1, record / lea rsi, [rip + record]
+            local recordId = assert(descriptors.exits[index])
+            put(arm and word(0) or byte(0x48, 0x8d, 0x35) .. word(0))
+            patches[#patches + 1] = {at = #code, label = "decode", arm = 0, intel = 0, recordId = recordId}
+            put(native.jump(target, 0, false))
+            return
+        end
+        put(native.load(target, 0, status))
+        store(0, 0)
+        load(3, 0)
+        leave()
+    end
+
     local function drop(id: integer, partial: integer): nil
-        local base = assert(bases[id])
-        local width = partial >= 0 and partial or assert(widths[id])
-        put(native.load(target, 0, 0))
-        for j = 1, width do
-            store(base + j - 1, 0)
+        if not plan then
+            local base = assert(bases[id])
+            local width = partial >= 0 and partial or assert(widths[id])
+            put(native.load(target, 0, 0))
+            for j = 1, width do
+                store(base + j - 1, 0)
+            end
         end
         load(1, 0)
         put(arm and word(0x91000400) or byte(0x48, 0xff, 0xc0))
@@ -95,22 +130,26 @@ export function encode(target: native.Target, b: rows.Body): native.Fragment
     -- Include the complete cleanup path in the identity of an uncommon
     -- exit. Equal destinations alone cannot justify merging two drops.
     local function edge(i: integer, status: integer): string
-        local drops = assert(cleanup[i])
+        local drops = assert(paths[i])
         local label = tostring(status) .. ":" .. tostring(initialized)
-        for _, id in ipairs(drops) do
-            label ..= ":" .. tostring(id)
+        if descriptors then
+            label = tostring(assert(descriptors.exits[i]))
+        else
+            for _, id in ipairs(drops) do
+                label ..= ":" .. tostring(id)
+            end
         end
         if labels[label] == nil then
             labels[label] = -1
-            exits[#exits + 1] = {label = label, status = status, drops = drops, partial = initialized}
+            exits[#exits + 1] = {label = label, status = status, drops = drops, index = i, partial = initialized}
         end
 
         return label
     end
 
     local function checked(i: integer, op: rows.Operation): nil
-        load(HEADER + op.x, 0)
-        load(HEADER + op.y, arm and 1 or 6)
+        readValue(op.x, 0)
+        readValue(op.y, arm and 1 or 6)
         -- x10 and rcx are scratch here. The successful path needs no
         -- store and every failure can still use the same cleanup tail.
         put(native.load(target, arm and 10 or 1, flow.site(b, i)))
@@ -165,28 +204,34 @@ export function encode(target: native.Target, b: rows.Body): native.Fragment
             bases[op.result] = nextField
             nextField += assert(widths[op.result])
         elseif k == flow.INIT or k == flow.STORE then
-            load(HEADER + y, 0)
-            store(assert(bases[x]) + b.numbers[i], 0)
+            if not plan then
+                load(HEADER + y, 0)
+                store(assert(bases[x]) + b.numbers[i], 0)
+            end
             if k == flow.INIT then
                 initialized += 1
             end
         elseif k == flow.SEAL then
             initialized = 0
         elseif k == flow.LOAD then
-            load(assert(bases[x]) + y, 0)
-            store(HEADER + op.result, 0)
+            if not plan then
+                load(assert(bases[x]) + y, 0)
+                store(HEADER + op.result, 0)
+            end
         elseif k == flow.RELEASE then
-            drop(x, -1)
+            if not descriptors then
+                drop(x, -1)
+            end
         elseif k == flow.YIELD then
-            finish(task.WAITING)
+            finish(task.WAITING, 0)
             labels.resume = #code
             put(arm and word(0xf100007f) or byte(0x48, 0x85, 0xc9))
             jump(edge(i, task.CANCELLED), 1, 0x85)
         else
             assert(k == 127)
-            load(HEADER + x, 0)
+            readValue(x, 0)
             store(3, 0)
-            finish(task.DONE)
+            finish(task.DONE, i)
         end
     end
     for _, exit in ipairs(exits) do
@@ -194,23 +239,73 @@ export function encode(target: native.Target, b: rows.Body): native.Fragment
         if exit.status == task.OVERFLOW then
             store(4, arm and 10 or 1)
         end
-        for _, id in ipairs(exit.drops) do
-            drop(id < 0 and -id or id, id < 0 and exit.partial or -1)
+        if not descriptors then
+            for _, id in ipairs(exit.drops) do
+                drop(id < 0 and -id or id, id < 0 and exit.partial or -1)
+            end
         end
-        finish(exit.status)
+        finish(exit.status, exit.index)
     end
-    if suspends then
+    if descriptors and #descriptors.data > 0 then
+        labels.decode = #code
+        for field = 0, 2 do
+            -- Zero-extend the status, ended and discarded bytes.
+            put(arm and word(0x39400020 | (field << 10)) or byte(0x0f, 0xb6, 0x46, field))
+            store(field, 0)
+        end
+    end
+    if suspends or descriptors and #descriptors.data > 0 then
         labels.finished = #code
         load(3, 0)
-        put(restore)
-        put(arm and word(0xd65f03c0) or byte(0xc3))
+        leave()
+    end
+    local start = #code
+    if descriptors then
+        code ..= table.concat(descriptors.data)
+        if arm then
+            code = binary.pad(code, ((#code + 3) // 4) * 4)
+        end
     end
     for _, p in ipairs(patches) do
         local offset = assert(labels[p.label]) - p.at
-        local bytes_ = arm and word(0x54000000 | (((offset // 4) & 0x7ffff) << 5) | p.arm)
+        if p.recordId then
+            local record = start + 3 * (p.recordId - 1)
+            local distance = record - p.at + 4
+            local address = arm and word(0x10000001 | ((distance & 3) << 29) | ((distance >> 2) << 5))
+                or byte(0x48, 0x8d, 0x35) .. word(record - p.at)
+            code = code:sub(1, p.at - #address) .. address .. code:sub(p.at + 1)
+        end
+        local bytes_ = p.recordId and native.jump(target, offset, false)
+            or arm and word(0x54000000 | (((offset // 4) & 0x7ffff) << 5) | p.arm)
             or byte(0x0f, p.intel) .. word(offset - 6)
         code = code:sub(1, p.at) .. bytes_ .. code:sub(p.at + #bytes_ + 1)
     end
 
     return {code = code, nodes = #b.operations, tests = 0, comparisons = 0, branches = #patches, exhausted = false}
+end
+
+export function encode(target: native.Target, b: rows.Body): native.Fragment
+    flow.verify(b)
+    return emit(target, b, nil, false)
+end
+
+export function promoted(target: native.Target, b: rows.Body, compact: boolean, collide: boolean): native.Fragment
+    local plan = cleanup.analyze(b, collide, capacity.WORK)
+    return emit(target, b, plan, compact)
+end
+
+export function selectFrame(target: native.Target, b: rows.Body, share: boolean): native.Fragment
+    if not share then
+        return encode(target, b)
+    end
+    local plan = cleanup.analyze(b, false, capacity.WORK)
+    local direct = emit(target, b, plan, false)
+    if plan then
+        local packed = emit(target, b, plan, true)
+        if #packed.code < #direct.code then
+            return packed
+        end
+    end
+
+    return direct
 end

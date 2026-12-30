@@ -1,6 +1,7 @@
 -- The existing reader is an independent wire oracle only. No production
 -- compiler.edit module loads it or asks it to compile a rejected program.
 import compiler.edit.binary
+import compiler.edit.cleanup
 import compiler.edit.decisions
 import compiler.edit.egraph
 import compiler.edit.expressions
@@ -218,6 +219,74 @@ end]]
     assert(not pcall(build, cold))
     files["query.kinds"] = "import missing"
     assert(not pcall(build, cold))
+end
+
+function M.internsCleanupAfterForwardingFields(): nil
+    local b = assert(checked(link.read("bench/first-edit/owned.nupp")).sum)
+    local plan = assert(cleanup.analyze(b, false, 8192))
+    local collision = assert(cleanup.analyze(b, true, 8192))
+    assert(cleanup.analyze(b, true, 0) == nil)
+    assert(plan.owners == 2 and #plan.tails == 3 and #plan.data == 3)
+    assert(table.concat(plan.data) == table.concat(collision.data))
+    local heads: {integer} = {}
+    for i, op in ipairs(b.operations) do
+        local head = plan.heads[i]
+        if head then
+            heads[#heads + 1] = head
+            assert(head == collision.heads[i])
+            local row = plan.data[assert(plan.exits[i])]
+            local status = op.kind == flow.YIELD and task.CANCELLED or task.OVERFLOW
+            assert(row == string.char(status, 2, op.kind == flow.ADD and 1 or 0))
+        end
+    end
+    assert(#heads == 4 and heads[2] == heads[3] and heads[2] == heads[4])
+    local partial, full = plan.tails[heads[1]], plan.tails[heads[2]]
+    assert(partial.partial == 1 and full.partial == -1)
+    assert(partial.owner == full.owner and partial.rest == full.rest and full.rest ~= 0)
+    assert(plan.exits[0] == nil)
+
+    local function verify(target: native.Target): nil
+        local direct = frame.promoted(target, b, false, false)
+        local packed = frame.promoted(target, b, true, false)
+        assert(#packed.code < #direct.code and #direct.code < #frame.encode(target, b).code)
+        assert(packed.code == frame.promoted(target, b, true, true).code)
+        assert(packed.code == frame.selectFrame(target, b, true).code)
+    end
+
+    verify("arm64")
+    verify("x86_64")
+end
+
+function M.promotionKeepsPreviousLoadsAndExplicitEnds(): nil
+    local b = assert(
+        checked(
+            [[export function f(x: integer, y: integer) yields() resumes(): integer
+        local a: {integer} = {x}
+        local alias = a
+        local saved = a[1]
+        alias[1] = y
+        local other: {integer} = {saved, alias[1]}
+        own.drop(alias)
+        coroutine.yield()
+        return other[1] - other[2] end]]
+        ).f
+    )
+    local plan = assert(cleanup.analyze(b, true, 8192))
+    local live = flow.liveAcrossYield(b, plan.values)
+    assert(live[0] and live[1])
+    assert(plan.data[assert(plan.exits[0])] == string.char(task.WAITING, 1, 0))
+    for i, op in ipairs(b.operations) do
+        if op.kind == flow.YIELD or op.kind == flow.SUB then
+            local row = plan.data[assert(plan.exits[i])]
+            assert(row == string.char(op.kind == flow.YIELD and task.CANCELLED or task.OVERFLOW, 2, 0))
+        end
+    end
+    local tiny = assert(
+        checked([[export function f(x: integer): integer
+        local a: {integer} = {x}
+        return a[1] + x end]]).f
+    )
+    assert(frame.selectFrame("arm64", tiny, true).code == frame.promoted("arm64", tiny, false, false).code)
 end
 
 function M.ownedValuesEndOnEveryExit(): nil

@@ -343,8 +343,9 @@ export function verify(b: rows.Body): nil
 end
 
 -- Only scalar uses after a yield whose definitions precede it escape
--- the native call. Aggregate fields already belong to their owner.
-export function liveAcrossYield(b: rows.Body): {[integer]: boolean}
+-- the native call. After promotion a field read uses the SSA value
+-- saved by the last write, and the write itself needs no runtime slot.
+export function liveAcrossYield(b: rows.Body, forwarded: {[integer]: integer}?): {[integer]: boolean}
     local needed: {[integer]: boolean} = {}
     for i = #b.operations, 1, -1 do
         local op = b.operations[i]
@@ -356,10 +357,10 @@ export function liveAcrossYield(b: rows.Body): {[integer]: boolean}
             needed[op.result] = nil
         end
         if k == 127 or k >= ADD and k <= MUL then
-            needed[op.x] = true
+            needed[forwarded and forwarded[op.x] or op.x] = true
         end
-        if k == INIT or k == STORE or k >= ADD and k <= MUL then
-            needed[op.y] = true
+        if not forwarded and (k == INIT or k == STORE) or k >= ADD and k <= MUL then
+            needed[forwarded and forwarded[op.y] or op.y] = true
         end
     end
 

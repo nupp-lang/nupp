@@ -25,9 +25,9 @@ export function selectBody(job: Job): Result
     if job.body.framed then
         local body = job.share and expressions.reduce(job.body, false, capacity.WORK) or job.body
         local ready = os.monotonic()
-        local code = frame.encode(job.target, body)
+        local code = frame.selectFrame(job.target, body, job.share)
         if body ~= job.body then
-            local baseline = frame.encode(job.target, job.body)
+            local baseline = frame.selectFrame(job.target, job.body, job.share)
             if #baseline.code <= #code.code then
                 code = baseline
             end
