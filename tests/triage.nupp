@@ -522,6 +522,7 @@ irowedtest                    | keep        | -                     | what a blo
 irnativetest                  | keep        | -                     | the machine code of the portable typed IR: each operation on numbers against another way to work it out, checks, calls, loops and switches, before and after registers are given out
 irobjecttest                  | keep        | -                     | the machine code of the portable typed IR for objects, places, claims, optionals and lists, on a heap that checks each claim
 irvaluestest                  | keep        | -                     | the machine code of the portable typed IR for function values, constants, module variables, dynamic values and packs
+ircleanuptest                 | keep        | -                     | what the ways out of a block of the portable typed IR share as they end its claims
 irlowertest                   | keep        | -                     | the lowering of checked programs to the portable typed IR, and that the verifier takes it
 irinterprettest               | keep        | -                     | the interpreter of the portable typed IR: calls, loops, objects, claims and waits
 irdynamictest                 | keep        | -                     | the interpreter of the portable typed IR for tables, dynamic operators and the metamethods they call
