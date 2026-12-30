@@ -69,7 +69,7 @@ local function identity(
     share: boolean,
     effects: integer
 ): string
-    local parts: {string} = {"i64-frame-v3", target, tostring(share), tostring(effects), d.text}
+    local parts: {string} = {"i64-frame-v4", target, tostring(share), tostring(effects), d.text}
     for _, input in ipairs(d.inputs) do
         parts[#parts + 1] = input
     end

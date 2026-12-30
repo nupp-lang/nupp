@@ -19,6 +19,36 @@ for _, name in ipairs({"run", "same", "boundary"}) do
     end
 end
 
+-- Keep the timed workload stable. Check additional pairs against the
+-- bootstrap execution of the same source outside the measurement.
+local function edges(): ({macho.Probe}, string)
+    -- A host chunk has no module exports. Preserve the function bodies
+    -- and return the three entries explicitly.
+    local text = original:gsub(
+        "export function",
+        "local function"
+    ) .. "\nreturn { run = run, same = same, boundary = boundary }"
+    local chunk = assert(load(text, "@terminal.nupp"))
+    local fixture: {
+        run: function(integer): integer,
+        same: function(integer, integer): integer,
+        boundary: function(integer, integer): integer
+    } = chunk()
+    local cases: {macho.Probe} = {}
+    local bytes_ = ""
+    for _, x in ipairs({math.mininteger, -1, 0, 1, math.maxinteger}) do
+        cases[#cases + 1] = {name = "run", x = x, y = 0}
+        bytes_ ..= binary.wide(fixture.run(x))
+        for _, y in ipairs({x, ~x}) do
+            cases[#cases + 1] = {name = "same", x = x, y = y}
+            cases[#cases + 1] = {name = "boundary", x = x, y = y}
+            bytes_ ..= binary.wide(fixture.same(x, y)) .. binary.wide(fixture.boundary(x, y))
+        end
+    end
+
+    return cases, bytes_
+end
+
 local function expected(text: string): string
     local known: ir.Signatures, program: {[string]: rows.Body} = {}, {}
     for _, d in ipairs(source.parse(text)) do
@@ -138,6 +168,10 @@ local function exercise(target: native.Target): nil
     for i, entry in ipairs(on.entries) do
         print("bytes", target, entry.name, #off.entries[i].code, #entry.code)
     end
+    local cases, answers = edges()
+    assert(run(link.update(path .. "_edges_off", off, cases, nil)) == answers)
+    assert(run(link.update(path .. "_edges_on", on, cases, nil)) == answers)
+    print("source", target, #cases, "sharing off and on")
     local restored = link.update(path, on, probes, nil)
     assert(run(restored) == expected(original))
 end

@@ -26,8 +26,21 @@ export function selectBody(job: Job): Result
         return {fragment = code, optimizeMs = 0, encodeMs = os.monotonic() - started}
     end
     local plan = decisions.reduce(job.body, job.share, false, capacity.WORK)
+    -- A fixed order can duplicate entire subgraphs. Price both layouts
+    -- after branch relaxation and flag reuse, before slot padding.
+    local original: decisions.Plan? = nil
+    if job.share and not plan.exhausted and plan.nodes[plan.root].yes ~= 0 then
+        original = decisions.reduce(job.body, false, false, 0)
+    end
     local selected = os.monotonic()
     local fragment = native.encode(job.target, plan, job.base, job.slots)
+
+    if original then
+        local baseline = native.encode(job.target, original, job.base, job.slots)
+        if #baseline.code < #fragment.code then
+            fragment = baseline
+        end
+    end
 
     return {fragment = fragment, optimizeMs = selected - started, encodeMs = os.monotonic() - selected}
 end

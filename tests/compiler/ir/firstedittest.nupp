@@ -8,6 +8,7 @@ import compiler.edit.ir
 import compiler.edit.native
 import compiler.edit.modules
 import compiler.edit.link
+import compiler.edit.selection
 import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.store
@@ -300,7 +301,58 @@ function M.onlyLiveScalarsSurviveSuspension(): nil
     assert(f.status == task.DONE and f.result == -5)
 end
 
--- Represent a Boolean function by the eight bits of its truth table.
+function M.chooseSmallerNativeLayout(): nil
+    -- Moving x < 0 above equality duplicates the equality decision.
+    local program = checked(
+        [[local function f(x: integer, y: integer): integer
+        if x == y then return 1 end
+        if x < 0 then return 2 end
+        return 3 end]]
+    )
+    local b = assert(program.f)
+
+    local function verify(target: native.Target): nil
+        local raw = native.encode(target, decisions.reduce(b, false, false, 0), 0, {})
+        local ordered = native.encode(target, decisions.reduce(b, true, false, 8192), 0, {})
+        assert(ordered.tests == 3 and raw.tests == 2 and #ordered.code > #raw.code)
+        local chosen = selection.selectBody({target = target, body = b, base = 0, share = true, slots = {}})
+        assert(chosen.fragment.code == raw.code)
+    end
+
+    verify("arm64")
+    verify("x86_64")
+end
+
+function M.relaxLocalBranchesAndPreserveTailOffsets(): nil
+    local program = checked(PROGRAM)
+
+    local function emit(b: rows.Body): string
+        return native.encode("x86_64", decisions.reduce(b, true, false, 8192), 0, {}).code
+    end
+
+    local sign = emit(assert(program.sign))
+    local same = emit(assert(program.same))
+    assert(#sign == 26 and sign:byte(5) == 0x7c and sign:byte(7) == 0x74)
+    assert(#same == 21 and same:byte(5) == 0x7c and same:byte(16) == 0x74 and same:byte(17) == 245)
+
+    -- The first branch must jump over a long false arm. Widening that
+    -- branch changes the final PC of the transfer back to the first slot.
+    local cases = ""
+    for i = 1, 18 do
+        cases ..= "if x == " .. tostring(i) .. " then return " .. tostring(i) .. " end "
+    end
+    local text = "local function leaf(x: integer): integer return x end "
+        .. "local function f(x: integer): integer if x < 0 then return leaf(x) end "
+        .. cases
+        .. "return 0 end"
+    local f = assert(checked(text).f)
+    local code = native.encode("x86_64", decisions.reduce(f, false, false, 0), 1024, {leaf = 0}).code
+    assert(code:sub(5, 6) == string.char(0x0f, 0x8c))
+    assert(code:sub(7, 10) == binary.word(#code - 15))
+    assert(code:sub(-5) == native.jump("x86_64", -1024 - (#code - 5), false))
+end
+
+-- Each base-k digit selects one of k terminals for that assignment.
 -- These assignments are symbolic, including combinations that no pair
 -- of concrete integers can give the three comparisons.
 local function decisionTree(order: string): rows.Body
@@ -322,7 +374,7 @@ local function decisionTree(order: string): rows.Body
     return assert(checked(text).f)
 end
 
-local function shape(plan: decisions.Plan, bits: integer): string
+local function shape(plan: decisions.Plan, outcomes: {integer}): string
     assert(not plan.exhausted)
     local labels: {string}, ranks: {integer} = {}, {}
     local seen: {[string]: boolean} = {}
@@ -356,13 +408,13 @@ local function shape(plan: decisions.Plan, bits: integer): string
             local n = plan.nodes[id]
             id = (assignment & (1 << (ranks[id] - 1))) ~= 0 and n.yes or n.no
         end
-        assert(plan.nodes[id].left.literal == ((bits >> assignment) & 1))
+        assert(plan.nodes[id].left.literal == outcomes[assignment + 1])
     end
 
     return table.concat(labels, "|")
 end
 
-function M.shannonExpansionIsCanonicalAcrossOrders(): nil
+local function exhaustive(radix: integer, count: integer): nil
     local canonical: {[integer]: string} = {}
     for _, order in ipairs({"123", "132", "213", "231", "312", "321"}) do
         local b = decisionTree(order)
@@ -372,18 +424,29 @@ function M.shannonExpansionIsCanonicalAcrossOrders(): nil
                 leaves[i] = n - 8
             end
         end
-        for bits = 0, 255 do
+        for index = 0, count - 1 do
+            local outcomes: {integer} = {}
+            local remaining = index
+            for assignment = 1, 8 do
+                outcomes[assignment] = remaining % radix
+                remaining = remaining // radix
+            end
             for i, offset in pairs(leaves) do
-                b.numbers[i] = (bits >> offset) & 1
+                b.numbers[i] = outcomes[offset + 1]
             end
             local plan = decisions.reduce(b, true, order == "321", 8192)
-            local actual = shape(plan, bits)
+            local actual = shape(plan, outcomes)
             if order == "123" then
-                canonical[bits] = actual
+                canonical[index] = actual
             end
-            assert(canonical[bits] == actual, "noncanonical order " .. order .. " for " .. tostring(bits))
+            assert(canonical[index] == actual, "noncanonical order " .. order .. " for " .. tostring(index))
         end
     end
+end
+
+function M.shannonExpansionIsCanonicalAcrossOrders(): nil
+    exhaustive(2, 256)
+    exhaustive(3, 6561)
 end
 
 return M
