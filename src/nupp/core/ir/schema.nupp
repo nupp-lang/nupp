@@ -88,8 +88,11 @@ export type Match = {
 const RUNNING = "(function)"
 const OPERAND = "(operand %d)"
 
--- Writes type `number`, and the fields of the records it names to `known`.
-local function typeText(all: Types, number: integer, known: {[string]: string}): string
+const WAIT = operations.numberOf("wait")
+
+--- Type `number` in words that hold in any program. The fields of the records it names
+--- go to `known`.
+export function typeText(all: Types, number: integer, known: {[string]: string}): string
     local row = all.rows[number]
     if row.kind == "record" or row.kind == "struct" then
         if known[row.name] == nil then
@@ -122,6 +125,26 @@ local function passedText(all: Types, signature: Signature, known: {[string]: st
     end
 
     return table.concat(parts, ", ")
+end
+
+--- What `g` takes, gives and may do, in words that hold in any program.
+export function signatureText(g: Graph): string
+    local all, signature = g.module.types, g.signature
+    local known: {[string]: string} = {}
+    local takes: {string} = {}
+    for index, each in ipairs(signature.parameters) do
+        takes[index] = ("%d %d %s"):format(each.mode, each.from, typeText(all, each.type, known))
+    end
+
+    return (
+        "(%s) (%s) %s %s %s"
+    ):format(
+        table.concat(takes, ", "),
+        passedText(all, signature, known),
+        tostring(signature.fails),
+        tostring(signature.suspends),
+        tostring(signature.frees)
+    )
 end
 
 local function namesOf(g: Graph, labels: Labels, at: integer, value: integer): {Name}
@@ -186,6 +209,18 @@ local function callOf(g: Graph, at: integer): string
     return operations.OPERATIONS[view.kindOf(g, at)].name .. " " .. (name ~= nil and name as string or "")
 end
 
+-- What the point `at` gives when it goes on, and what it waits for.
+local function givesOf(g: Graph, at: integer, known: {[string]: string}): string
+    local all = g.module.types
+    local signature = (view.immediatesOf(g, at) as Immediates).signature
+    local gives = signature ~= nil and passedText(all, signature as Signature, known) or ""
+    if view.kindOf(g, at) == WAIT then
+        return gives .. " for " .. typeText(all, view.typeOf(g, view.operand(g, at, 0)), known)
+    end
+
+    return gives
+end
+
 --- The labels of `g`, a graph that is yet to be sealed, as `of` takes them.
 export function labelsOf(g: graphs.Graph): Labels
     local out: Labels = {}
@@ -245,7 +280,7 @@ export function of(g: Graph, labels: Labels): {Frame}
         ] = {
             calls = g.name,
             point = {name = name, which = which, among = 0},
-            gives = passedText(all, (view.immediatesOf(g, point.at) as Immediates).signature as Signature, known),
+            gives = givesOf(g, point.at, known),
             entries = entries,
             constants = constants,
             records = known
@@ -258,7 +293,8 @@ export function of(g: Graph, labels: Labels): {Frame}
     return out
 end
 
-local function sameName(a: Name, b: Name): boolean
+--- Whether two names are the same one of as many.
+export function sameName(a: Name, b: Name): boolean
     return a.name == b.name and a.which == b.which and a.among == b.among
 end
 

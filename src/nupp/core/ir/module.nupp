@@ -9,12 +9,12 @@ is used, and nothing is made room for by a count alone. What is made of the byte
 it is first asked for and kept: a string, a type or a signature, each once, however many
 operations name it.
 ]]
+local constants = require("nupp.core.ir.constant")
 local graphs = require("nupp.core.ir.graph")
 local layout = require("nupp.core.ir.layout")
 local memories = require("nupp.core.ir.memory")
 local metatable = require("nupp.internal.metatable")
 local records = require("nupp.core.ir.records")
-local scalars = require("nupp.core.ir.scalars")
 local units = require("nupp.core.ir.unit")
 local wire = require("nupp.core.ir.wire")
 
@@ -353,16 +353,9 @@ export function labels(m: Module, id: integer): {[integer]: {graphs.Label}}
         local name = among(m, layout.LABELS, row, 2, count(m, layout.STRINGS), "string")
         local what = among(m, layout.LABELS, row, 5, layout.LABEL_STRING + 1, "constant")
         local held = cell(m, layout.LABELS, row, 6) | cell(m, layout.LABELS, row, 7) << 32
-        local constant: any = nil
-        if what == layout.LABEL_BOOLEAN then
-            constant = held == 1
-        elseif what == layout.LABEL_INTEGER then
-            constant = held
-        elseif what == layout.LABEL_FLOAT then
-            constant = scalars.floatOf("f64", held)
-        elseif what == layout.LABEL_STRING then
-            constant = text(m, among(m, layout.LABELS, row, 6, count(m, layout.STRINGS), "string"))
-        end
+        local constant = constants.decode(what, held, function(_: integer): string
+            return text(m, among(m, layout.LABELS, row, 6, count(m, layout.STRINGS), "string"))
+        end)
         local listed: {graphs.Label} = out[at] or {}
         listed[
             #listed + 1

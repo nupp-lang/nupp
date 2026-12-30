@@ -19,6 +19,7 @@ depend on what was kept and never on what was tried.
 Each function's words are held apart until `finish`, which can't be taken back. A function
 that is named doesn't have to be there yet: `module` finds which it is.
 ]]
+local constants = require("nupp.core.ir.constant")
 local graphs = require("nupp.core.ir.graph")
 local layout = require("nupp.core.ir.layout")
 local operations = require("nupp.core.ir.operations")
@@ -230,20 +231,9 @@ export function label(b: Body, label_: graphs.Label): nil
     if constant == nil then
         word = label_.value - 1
     else
-        local held = (constant as {value: any}).value
-        if held == nil then
-            what = layout.LABEL_NIL
-        elseif type(held) == "boolean" then
-            what, word = layout.LABEL_BOOLEAN, held and 1 or 0
-        elseif math.type(held) == "integer" then
-            what, word = layout.LABEL_INTEGER, held as integer
-        elseif type(held) == "number" then
-            what, word = layout.LABEL_FLOAT, scalars.bitsOf("f64", held as number)
-        elseif type(held) == "string" then
-            what, word = layout.LABEL_STRING, text(e, held as string)
-        else
-            error(("%s: has %s as a constant %s"):format(b.name, label_.name, type(held)), 0)
-        end
+        what, word = constants.encode((constant as {value: any}).value, function(value: string): integer
+            return text(e, value)
+        end)
     end
     for _, each in ipairs({
         #e.done,
