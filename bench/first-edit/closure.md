@@ -24,42 +24,10 @@ SAMPLE=1 ./bin/nupp run bench/first-edit/closure.nupp
 
 ## Sharing
 
-The [selector](../../src/compiler/edit/decisions.nupp) constructs a
-multi-terminal reduced ordered binary decision diagram per pure function.
-The terminals are integer returns and opaque tail transfers. A test
-compares plain signed integers. Normalization orders equality operands
-and uses branch polarity for negated tests. Signed less-than precedes
-equality. Operand identities break ties deterministically.
-
-For a decision with test P and children A and B, choose the earliest
-predicate V among P and the roots of A and B. If V is P, the true edge
-takes A restricted to P true, and the false edge takes B restricted to
-P false. Otherwise, recursively select P with both children restricted
-to V true, then again with both restricted to V false. Join those two
-results under V. This is Shannon expansion. Because each child is
-ordered, restricting by the earliest variable needs to inspect only
-the child's root.
-
-A unique table interns a predicate ID and two successor IDs after a
-full comparison. Equal successors eliminate the test. A separate table
-memoizes the selection problem using three 20-bit IDs. The limits on
-construction keep the fields disjoint. The compiler visits the result
-from the root and numbers the reachable nodes in a fixed order before
-analyzing machine flags. This keeps discarded paths out of joins.
-
-[Smithy’s BDD builder](https://github.com/smithy-lang/smithy/blob/3109c8e7815d26375dc8f123afc6edff31f8defc/smithy-rules-engine/src/main/java/software/amazon/smithy/rulesengine/logic/bdd/BddBuilder.java#L369-L420)
-uses the same separation between node uniqueness and memoized
-if-then-else operations. Its complemented edges support Boolean
-subgraphs. Nupp uses normalized branch polarity for these comparisons.
-A return value or tail call has no Boolean complement.
-
-The [graph test](../../tests/compiler/ir/firstedittest.nupp) compiles
-all 256 truth tables over three symbolic predicates in all six source
-orders. It compares the numbered graphs, checks strict ordering and
-uniqueness, and evaluates all 12,288 symbolic outcomes. One order
-forces all node hashes to collide. These tests establish equivalence
-over Boolean assignments. No arithmetic solver relates the predicates.
-An exhausted work or node budget preserves the original control flow.
+The [decision graph walkthrough](decisions.md) follows a pair of
+branches through Shannon expansion, hash-consing and native selection.
+It also explains the limits of the canonical form and how the compiler
+handles effects.
 
 ## Frame and exits
 

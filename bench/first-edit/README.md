@@ -54,7 +54,8 @@ the serialized rows and code retained in a session.
 
 ## Decision sharing
 
-The [decision pass](../../src/compiler/edit/decisions.nupp) orders pure
+The [decision graph walkthrough](decisions.md) shows how an example
+becomes a reduced graph. The [decision pass](../../src/compiler/edit/decisions.nupp) orders pure
 predicates within a function and interns each node by full structural
 equality. An exhausted budget of 8192 work units or 2048 nodes restores
 the original decisions. Tests force a constant hash and exhaust the budget.
