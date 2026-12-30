@@ -97,6 +97,13 @@ end
 -- The declarations that the process keeps, though a revision made them.
 local lasting: {[any]: boolean} = {}
 
+-- The text `value` has under `name`, or nil.
+local function textOf(value: table, name: string): string?
+    local held: any = value[name]
+
+    return held is string and held or nil
+end
+
 -- What the process holds of what a revision made. It is never released.
 local process = Revision(held = {}, declared = {})
 
@@ -155,7 +162,7 @@ end
 --- Makes the open revision the owner of `made`, which it has just made. A type is
 --- counted by `added` or `applied`, so this keeps only declarations.
 export function own(made: any): nil
-    if made.tag == "nominal" then
+    if textOf(made as table, "tag") == "nominal" then
         local declared = assert(state.open).declared
         declared[#declared + 1] = made
     end
@@ -173,13 +180,13 @@ end
 
 -- Adds the types in `value` that aren't the process's to `parts`, each once.
 local function collect(value: any, depth: integer, parts: {any}, met: {[any]: boolean}): nil
-    if type(value) ~= "table" or met[value] then
+    if not (value is table) or met[value] then
         return
     end
     met[value] = true
     if entries[value] ~= nil then
         parts[#parts + 1] = value
-    elseif depth > 0 and not (type(value.tag) == "string" and type(value.id) == "string") then
+    elseif depth > 0 and (textOf(value, "tag") == nil or textOf(value, "id") == nil) then
         for _, each in pairs(value) do
             collect(each, depth - 1, parts, met)
         end
@@ -252,12 +259,12 @@ export function added(built: any): nil
     if state.open ~= nil then
         local parts: {any} = {}
         local met: {[any]: boolean} = {[built] = true}
-        for _, each in pairs(built) do
+        for _, each in pairs(built as table) do
             collect(each, DEPTH - 1, parts, met)
         end
         add(built, parts, nil)
     else
-        for _, each in pairs(built) do
+        for _, each in pairs(built as table) do
             pin(each, built)
         end
     end
@@ -265,13 +272,13 @@ end
 
 --- Keeps `made` for as long as the process runs.
 export function keep(made: any): nil
-    if made.tag == "nominal" and state.tracks then
+    if textOf(made as table, "tag") == "nominal" and state.tracks then
         lasting[made] = true
     end
     if entries[made] ~= nil then
         hold(process, made)
     else
-        for _, each in pairs(made) do
+        for _, each in pairs(made as table) do
             pin(each, made)
         end
     end
@@ -327,7 +334,7 @@ local function letGo(parts: {any}, emptied: {any}): nil
             for _, at in ipairs(entry.places) do
                 if at.list then
                     for index, other in ipairs(at.from as {any}) do
-                        if other == at.key then
+                        if rawequal(other, at.key) then
                             table.remove(at.from as {any}, index)
                             break
                         end

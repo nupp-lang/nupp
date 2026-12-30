@@ -9,8 +9,10 @@ which anything in the project can still name while the file does not parse.
 ]]
 
 local claims = require("nupp.compiler.project.claims")
+local {type Entry, type Env} = require("nupp.compiler.project.env")
 local handedout = require("nupp.compiler.project.handedout")
 local query = require("nupp.compiler.project.query")
+local {type CheckResult} = require("nupp.compiler.project.session")
 local revisions = require("nupp.compiler.types.revisions")
 
 -- Answers about one file, named by its path.
@@ -29,7 +31,7 @@ const OF_FILE: {
 --- What a session does as its checks and requests end.
 export type Letting = {
     --- Holds what the check of a module hands out. Called as the check ends.
-    checked: function(path: string, name: string?, checked: any, entries: {any}): nil,
+    checked: function(path: string, name: string?, checked: CheckResult, entries: {Entry}): nil,
 
     --- Ends a request: what no answer and no reader needs any more is released.
     finish: function(inProject: function(path: string): boolean): nil,
@@ -39,7 +41,7 @@ export type Letting = {
 }
 
 -- Runs `make` with no revision open, so the types it makes stay for good.
-local function outside(make: function(): any): any
+local function outside<T>(make: function(): T): T
     local before = revisions.enter(nil)
     local ok, made = pcall(make)
     revisions.enter(before)
@@ -47,15 +49,15 @@ local function outside(make: function(): any): any
         error(made, 0)
     end
 
-    return made
+    return made as T
 end
 
 --- The environment `make` returns, whose own types stay for good, and so do those of
 --- the library's modules, which it loads when a check first asks for one and then
 --- keeps.
-export function environment(make: function(): any): any
+export function environment(make: function(): Env): Env
     local env = outside(make)
-    local load = env.loadBundledModule
+    local load = assert(env.loadBundledModule)
     env.loadBundledModule = function(name: string): any
         return outside(|| -> load(name))
     end
@@ -71,13 +73,14 @@ export function new(q: query.Q): Letting
     local recent: {string} = {}
     local filled: {[string]: claims.Claim} = {}
 
-    local function checked(path: string, name: string?, result: any, entries: {any}): nil
+    local function checked(path: string, name: string?, result: CheckResult, entries: {Entry}): nil
         local handed: {any} = {}
         if result.moduleType then
             handed[1] = result.moduleType
         end
+        local exports = result.exports as {[string]: any}?
         for _, each in ipairs({"types", "values"}) do
-            handed[#handed + 1] = result.exports and result.exports[each] or nil
+            handed[#handed + 1] = exports and exports[each] or nil
         end
         for _, entry in ipairs(entries) do
             handed[#handed + 1] = entry.type
@@ -97,7 +100,7 @@ export function new(q: query.Q): Letting
         for _, path in ipairs(recent) do
             local byPath = q.memo.checkModule
             local memo = byPath and byPath[path]
-            local value = memo and memo.value
+            local value = memo and memo.value as CheckResult?
             if value and value.moduleType then
                 local before = filled[path]
                 filled[path] = assert(q:hold("checkModule", path))

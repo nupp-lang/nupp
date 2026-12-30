@@ -15,12 +15,23 @@ each. Only a whole program can say that a type lasts: another module may make on
 let go of it.
 ]]
 
+const {type Definition} = require("nupp.compiler.check.state")
+
 local cst = require("nupp.compiler.syntax.cst")
 local storeeffects = require("nupp.compiler.storeeffects")
+local T = require("nupp.compiler.types")
 
 --- For each record type a module makes, by the name the caller gives it: whether the
 --- module keeps every one.
 export type Made = {[string]: boolean}
+
+--- What this reads of a function that a call runs.
+export type Callee = {
+    body: cst.Node?,
+
+    --- The place of each parameter, by its binding.
+    params: {[Definition]: integer}?
+}
 
 -- What a statement list does with a binding, read from one statement on.
 const KEPT = 1
@@ -33,53 +44,79 @@ const OWNERS: {[string]: {[string]: boolean}} = {["nupp.compiler.types.revisions
 -- The most calls a value is followed through.
 const MAX_DEPTH: integer = 4
 
+-- The binding an expression names.
+local function bindingOf(node: cst.Node?): Definition?
+    return storeeffects.definition(node) as Definition?
+end
+
 -- The expression under parentheses and casts.
-local function bare(node: any): any
-    while node ~= nil and (node.kind == "paren" or node.kind == "castExpr") do
-        node = node.expr
+local function bare(expr: cst.Node?): cst.Node?
+    local node = expr
+    while node ~= nil do
+        if node.kind == "paren" then
+            node = node.expr
+        elseif node.kind == "castExpr" then
+            node = node.expr
+        else
+            break
+        end
     end
 
     return node
 end
 
+-- The statements of a block, or none for anything else.
+local function statsOf(node: cst.Node?): {cst.Node}
+    return node ~= nil and node.kind == "block" and node.stats or {}
+end
+
 -- Whether a call hands its first argument to an owner.
-local function handsOver(call: any): boolean
-    local callee = call.obj
-    if call.kind ~= "call" or callee == nil or callee.kind ~= "dotIndex" then
+local function handsOver(call: cst.Node): boolean
+    local callee = call.kind == "call" and call.obj or nil
+    if callee == nil or callee.kind ~= "dotIndex" then
         return false
     end
-    local module = storeeffects.definition(callee.obj)
-    local functions = module ~= nil and module.requiredModule ~= nil and OWNERS[module.requiredModule] or nil
+    local module = bindingOf(callee.obj)
+    local required = module ~= nil and module.requiredModule or nil
+    local functions = required ~= nil and OWNERS[required] or nil
+    local name = callee.name
 
-    return functions ~= nil and functions[callee.name.text] == true
+    return functions ~= nil and name ~= nil and functions[name.text] == true
+end
+
+-- Whether `node` is the length of what `list` names, written `#list`.
+local function lengthOf(node: cst.Node?, list: Definition): boolean
+    if node == nil or node.kind ~= "unop" then
+        return false
+    end
+    local op = node.op
+
+    return op ~= nil and op.kind == "#" and rawequal(bindingOf(node.operand), list)
 end
 
 -- Whether `target` is the place after the last element of the list it names, and which
 -- binding that is.
-local function appendedTo(target: any): any
+local function appendedTo(target: cst.Node): Definition?
     if target.kind ~= "bracketIndex" then
         return nil
     end
-    local list = storeeffects.definition(target.obj)
+    local list = bindingOf(target.obj)
     local key = bare(target.expr)
-    if list == nil or key == nil or key.kind ~= "binop" or key.op.kind ~= "+" then
+    if list == nil or key == nil or key.kind ~= "binop" then
         return nil
     end
-    local length, one = bare(key.lhs), bare(key.rhs)
-    local counts = length ~= nil
-        and length.kind == "unop"
-        and length.op.kind == "#"
-        and storeeffects.definition(length.operand) == list
-        and one ~= nil
-        and one.kind == "number"
-        and one.token.text == "1"
+    local op, one = key.op, bare(key.rhs)
+    if op == nil or op.kind ~= "+" or one == nil or one.kind ~= "number" then
+        return nil
+    end
+    local digits = one.token
 
-    return counts and list or nil
+    return digits ~= nil and digits.text == "1" and lengthOf(bare(key.lhs), list) and list or nil
 end
 
 -- Whether running `node` may leave the statements around it, by a way that a function
 -- inside it doesn't take.
-local function mayLeave(node: any): boolean
+local function mayLeave(node: cst.Child): boolean
     if cst.isToken(node) then
         return false
     end
@@ -98,6 +135,34 @@ local function mayLeave(node: any): boolean
     return false
 end
 
+-- The object that an index expression reads, or nil for anything else.
+local function indexed(node: cst.Node): cst.Node?
+    if node.kind == "dotIndex" then
+        return node.obj
+    elseif node.kind == "bracketIndex" then
+        return node.obj
+    end
+
+    return nil
+end
+
+-- The values that a statement alone evaluates.
+local function valuesOf(stat: cst.Node): {cst.Node}
+    if stat.kind == "callStmt" then
+        return stat.expr ~= nil and {stat.expr} or {}
+    elseif stat.kind == "localStmt" then
+        return stat.exprs or {}
+    elseif stat.kind == "assignStmt" then
+        return stat.exprs
+    elseif stat.kind == "returnStmt" then
+        return stat.exprs
+    elseif stat.kind == "forinStmt" then
+        return stat.exprs
+    end
+
+    return {}
+end
+
 --- Finds the record types that a module makes, and whether it keeps them.
 ---
 --- @param root the module's syntax, once it is analyzed
@@ -105,63 +170,67 @@ end
 --- @param contentsOf the syntax a body runs
 --- @param nameOf what a program calls a record type, or nil for any other type
 export function find(
-    root: any,
-    resolve: function(any): any,
-    contentsOf: function(any): any,
-    nameOf: function(any): string?
+    root: cst.Node,
+    resolve: function(cst.Node): Callee?,
+    contentsOf: function(cst.Node): cst.Node?,
+    nameOf: function(T.Type?): string?
 ): Made
     -- The module's own lists, and whether each has only been appended to so far.
-    local lists: {[any]: boolean} = {}
-    for _, block in ipairs(root.blocks or {root}) do
-        for _, stat in ipairs(block.stats or {}) do
+    local lists: {[Definition]: boolean} = {}
+    for _, block in ipairs(root.kind == "chunk" and root.blocks or {root} as {cst.Node}) do
+        for _, stat in ipairs(statsOf(block)) do
             if stat.kind == "localStmt" then
-                for _, each in ipairs(stat.names or {}) do
-                    if each.definition ~= nil and not each.definition.reassigned then
-                        lists[each.definition] = true
+                for _, name in ipairs(stat.names) do
+                    local binding = name.definition as Definition?
+                    if binding ~= nil and not binding.reassigned then
+                        lists[binding] = true
                     end
                 end
             end
         end
     end
 
-    local function lose(node: any): nil
-        local binding = storeeffects.definition(node)
+    local function lose(node: cst.Node?): nil
+        local binding = bindingOf(node)
         if binding ~= nil and lists[binding] then
             lists[binding] = false
         end
     end
 
-    -- Whether `node` only reads one of the lists or its length.
-    local function onlyReads(node: any): any
-        if node.kind == "bracketIndex" and lists[storeeffects.definition(node.obj)] ~= nil then
-            return node.obj
-        elseif node.kind == "unop" and node.op.kind == "#" then
-            return node.operand
+    -- The operand of `node` that names a list, where it only reads the list or its
+    -- length.
+    local function onlyReads(node: cst.Node): cst.Node?
+        local operand: cst.Node? = nil
+        if node.kind == "bracketIndex" then
+            local binding = bindingOf(node.obj)
+            operand = binding ~= nil and lists[binding] ~= nil and node.obj or nil
+        elseif node.kind == "unop" and node.op ~= nil and node.op.kind == "#" then
+            operand = node.operand
         end
 
-        return nil
+        return bindingOf(operand) ~= nil and operand or nil
     end
 
     -- Any other use of a list but an append may let go of an element, or hand the list
     -- to something that does.
-    local function watch(node: any): nil
+    local function watch(node: cst.Child): nil
         if cst.isToken(node) then
             return
         elseif node.kind == "name" then
             lose(node)
             return
-        end
-        local targets = node.kind == "assignStmt" and node.targets
-            or node.kind == "compoundAssign" and {node.target}
-            or {}
-        for _, target in ipairs(targets as {any}) do
-            if appendedTo(target) == nil or #targets ~= 1 or node.kind ~= "assignStmt" then
-                lose(target.obj)
+        elseif node.kind == "assignStmt" then
+            for _, target in ipairs(node.targets) do
+                if #node.targets ~= 1 or appendedTo(target) == nil then
+                    lose(indexed(target))
+                end
             end
+        elseif node.kind == "compoundAssign" and node.target ~= nil then
+            lose(indexed(node.target))
         end
         local read = onlyReads(node)
         for _, child in ipairs(node) do
-            if child ~= read or storeeffects.definition(child) == nil then
+            if read == nil or not rawequal(child, read) then
                 watch(child)
             end
         end
@@ -169,18 +238,19 @@ export function find(
 
     watch(root)
 
-    local keptFrom: function({any}, integer, any, integer): boolean
+    local keptFrom: function({cst.Node}, integer, Definition, integer): boolean
 
     -- Whether a call keeps the argument at `index` for good.
-    local function callKeeps(call: any, index: integer, depth: integer): boolean
+    local function callKeeps(call: cst.Node, index: integer, depth: integer): boolean
         if depth == 0 or not storeeffects.callKinds[call.kind] or storeeffects.dispatches(call) then
             return false
         elseif index == 1 and handsOver(call) then
             return true
         end
         local callee = resolve(call)
-        local contents = callee and callee.body and contentsOf(callee.body) or nil
-        if contents == nil or contents.stats == nil then
+        local body = callee ~= nil and callee.body or nil
+        local contents = body ~= nil and contentsOf(body) or nil
+        if callee == nil or contents == nil or contents.kind ~= "block" then
             return false
         end
         for binding, place in pairs(callee.params or {}) do
@@ -192,14 +262,14 @@ export function find(
         return false
     end
 
-    -- Whether evaluating `node` keeps what `binding` holds.
-    local function passes(node: any, binding: any, depth: integer): boolean
-        node = bare(node)
+    -- Whether evaluating `expr` keeps what `binding` holds.
+    local function passes(expr: cst.Node, binding: Definition, depth: integer): boolean
+        local node = bare(expr)
         if node == nil or not storeeffects.callKinds[node.kind] then
             return false
         end
-        for index, each in ipairs(storeeffects.arguments(node) or {}) do
-            if storeeffects.definition(each) == binding and callKeeps(node, index, depth) then
+        for index, each in ipairs((storeeffects.arguments(node) or {}) as {cst.Node}) do
+            if rawequal(bindingOf(each), binding) and callKeeps(node, index, depth) then
                 return true
             end
         end
@@ -208,12 +278,16 @@ export function find(
     end
 
     -- Whether each way through an `if` keeps what `binding` holds.
-    local function everyArm(stat: any, binding: any, depth: integer): boolean
-        if stat.elseClause == nil or not keptFrom(stat.elseClause.body.stats or {}, 1, binding, depth) then
+    local function everyArm(stat: cst.IfStmt, binding: Definition, depth: integer): boolean
+        local otherwise = stat.elseClause
+        if otherwise == nil
+            or otherwise.kind ~= "elseClause"
+            or not keptFrom(statsOf(otherwise.body), 1, binding, depth)
+        then
             return false
         end
         for _, clause in ipairs(stat.clauses) do
-            if not keptFrom(clause.body.stats or {}, 1, binding, depth) then
+            if not keptFrom(statsOf(clause.body), 1, binding, depth) then
                 return false
             end
         end
@@ -221,18 +295,18 @@ export function find(
         return true
     end
 
-    local function told(stat: any, binding: any, depth: integer): integer
-        if stat.kind == "ifStmt" and everyArm(stat, binding, depth) then
-            return KEPT
-        end
-        if stat.kind == "assignStmt" and #stat.targets == 1 and #stat.exprs == 1 then
-            local list = appendedTo(stat.targets[1])
-            if list ~= nil and lists[list] and storeeffects.definition(stat.exprs[1]) == binding then
+    local function told(stat: cst.Node, binding: Definition, depth: integer): integer
+        if stat.kind == "ifStmt" then
+            if everyArm(stat, binding, depth) then
+                return KEPT
+            end
+        elseif stat.kind == "assignStmt" and #stat.targets == 1 and #stat.exprs == 1 then
+            local list = appendedTo(stat.targets[1] as cst.Node)
+            if list ~= nil and lists[list] and rawequal(bindingOf(stat.exprs[1]), binding) then
                 return KEPT
             end
         end
-        local exprs = stat.kind == "callStmt" and {stat.expr} or stat.exprs or {}
-        for _, each in ipairs(exprs as {any}) do
+        for _, each in ipairs(valuesOf(stat)) do
             if passes(each, binding, depth) then
                 return KEPT
             end
@@ -242,9 +316,9 @@ export function find(
     end
 
     -- Whether the statements from `first` on always keep what `binding` holds.
-    keptFrom = function(stats: {any}, first: integer, binding: any, depth: integer): boolean
+    keptFrom = function(stats: {cst.Node}, first: integer, binding: Definition, depth: integer): boolean
         for index = first, #stats do
-            local said = told(stats[index], binding, depth)
+            local said = told(stats[index] as cst.Node, binding, depth)
             if said ~= 0 then
                 return said == KEPT
             end
@@ -253,21 +327,19 @@ export function find(
         return false
     end
 
-    -- Whether the statement at `index` of `stats` always keeps what `made` makes, given
-    -- that it makes it.
-    local function keeps(made: any, parent: any, stats: {any}?, index: integer): boolean
-        local stat = stats and stats[index] or nil
-        if stat == nil or parent == nil then
+    -- Whether the statement at `index` of `stats` always keeps what an expression that
+    -- stands alone in `parent` makes, given that it makes it.
+    local function keeps(parent: cst.Node?, stats: {cst.Node}?, index: integer): boolean
+        local stat = stats ~= nil and stats[index] or nil
+        if stats == nil or stat == nil or parent == nil or not rawequal(parent, stat) then
             return false
         end
-        if parent.kind == "localStmt" and parent == stat and #parent.names == 1 then
-            local binding = parent.names[1].definition
-            return binding ~= nil and not binding.reassigned and keptFrom(stats as {any}, index + 1, binding, MAX_DEPTH)
-        elseif parent.kind == "assignStmt" and parent == stat and #parent.targets == 1 then
-            local list = appendedTo(parent.targets[1])
-            if list ~= nil then
-                return lists[list] == true
-            end
+        if parent.kind == "localStmt" and #parent.names == 1 then
+            local binding = assert(parent.names[1]).definition as Definition?
+            return binding ~= nil and not binding.reassigned and keptFrom(stats, index + 1, binding, MAX_DEPTH)
+        elseif parent.kind == "assignStmt" and #parent.targets == 1 then
+            local list = appendedTo(parent.targets[1] as cst.Node)
+            return list ~= nil and lists[list] == true
         end
 
         return false
@@ -275,37 +347,43 @@ export function find(
 
     local out: Made = {}
 
-    local function walk(node: any, parents: {any}, stats: {any}?, index: integer): nil
+    -- Whether what `node` makes is kept, given the nodes around it.
+    local function isKept(node: cst.Node, parents: {cst.Node}, stats: {cst.Node}?, index: integer): boolean
+        local depth = #parents
+        local value = node
+        local parent = parents[depth]
+        while parent ~= nil and (parent.kind == "paren" or parent.kind == "castExpr") do
+            value = parent
+            depth -= 1
+            parent = parents[depth]
+        end
+        local call = parent ~= nil and parent.kind == "args" and parents[depth - 1] or nil
+        if call == nil then
+            return keeps(parent, stats, index)
+        end
+        for place, each in ipairs((storeeffects.arguments(call) or {}) as {cst.Node}) do
+            if rawequal(each, value) and callKeeps(call, place, MAX_DEPTH) then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    local function walk(node: cst.Child, parents: {cst.Node}, stats: {cst.Node}?, index: integer): nil
         if cst.isToken(node) then
             return
         end
         local builds = storeeffects.builds(node) or node.constructorEntry ~= nil or node.kind == "tableExpr"
-        local name = builds and nameOf(node.inferredType) or nil
+        local name = builds and nameOf(node.inferredType as T.Type?) or nil
         if name ~= nil then
-            local depth = #parents
-            local value = node
-            while depth > 0 and (parents[depth].kind == "paren" or parents[depth].kind == "castExpr") do
-                value = parents[depth]
-                depth -= 1
-            end
-            local parent = parents[depth]
-            local kept: boolean
-            local call = parent ~= nil and parent.kind == "args" and parents[depth - 1] or nil
-            if call ~= nil then
-                kept = false
-                for place, each in ipairs(storeeffects.arguments(call) or {}) do
-                    kept = kept or each == value and callKeeps(call, place, MAX_DEPTH)
-                end
-            else
-                kept = keeps(value, parent, stats, index)
-            end
-            out[name] = out[name] ~= false and kept
+            out[name] = out[name] ~= false and isKept(node, parents, stats, index)
         end
         parents[#parents + 1] = node
-        local own: {any}? = node.kind == "block" and node.stats or nil
+        local own: {cst.Node}? = node.kind == "block" and node.stats or nil
         local at: integer = 0
         for _, child in ipairs(node) do
-            if own ~= nil and child == own[at + 1] then
+            if own ~= nil and rawequal(child, own[at + 1]) then
                 at += 1
             end
             walk(child, parents, own or stats, own ~= nil and at or index)
