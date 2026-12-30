@@ -527,6 +527,7 @@ irinterprettest               | keep        | -                     | the interp
 irdynamictest                 | keep        | -                     | the interpreter of the portable typed IR for tables, dynamic operators and the metamethods they call
 irscalarstest                 | keep        | -                     | the numbers of the portable typed IR in the interpreter: each width, conversions and failures
 irwiretest                    | keep        | -                     | the bytes of a typed IR module: read where they are, the same each time, and refused where they are damaged
+iremittest                    | keep        | -                     | a module of the typed IR written as its functions are made: the bytes, what is taken back, and revisions
 iradmittest                   | keep        | -                     | which functions of a typed IR module are verified before one runs, and what a damaged list of them does
 irexampletest                 | keep        | -                     | the worked examples of the typed IR's design
 irunwindtest                  | keep        | -                     | what a function of the typed IR ends, in which order and with which error, where it unwinds the standard way

@@ -21,6 +21,7 @@ one operand itself. A word nothing uses is 0, as is the start of a run of none.
 local layout = require("nupp.core.ir.layout")
 local memories = require("nupp.core.ir.memory")
 local operations = require("nupp.core.ir.operations")
+local words = require("nupp.core.ir.words")
 
 const word = memories.word
 
@@ -111,16 +112,15 @@ end
 --- there, which count from 1. `flags` has those of its details.
 export function write(
     shape: Layout,
-    put: function(out: {string}, value: integer): nil,
-    out: {string},
-    pool: {string},
+    out: words.Words,
+    pool: words.Words,
     kind: integer,
     flags: integer,
     result: integer,
     results: integer,
     operands: {integer}
 ): nil
-    local count = #operands
+    local put, count = words.put, #operands
     local pooled = counts(shape, kind, count)
     put(out, kind | flags | (pooled and POOLED or 0))
     put(out, result)
@@ -129,13 +129,13 @@ export function write(
     end
     if not pooled and inline(shape, count) then
         for index = 1, shape.inlined do
-            put(out, index <= count and operands[index] or 0)
+            put(out, index <= count and operands[index] - 1 or 0)
         end
 
         return
     end
     local counted = pooled and shape.words == 3
-    put(out, (count > 0 or counted) and #pool or 0)
+    put(out, (count > 0 or counted) and pool.count or 0)
     if counted then
         put(pool, count)
     elseif shape.words > 3 then
@@ -145,7 +145,7 @@ export function write(
         put(out, 0)
     end
     for _, each in ipairs(operands) do
-        put(pool, each)
+        put(pool, each - 1)
     end
 end
 

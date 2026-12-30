@@ -430,10 +430,26 @@ local record Used
 
     -- Where the immediates that were checked start.
     starts: {[integer]: boolean}
+
+    -- Where the fields of each value that isn't finished end, by where they start, and
+    -- how many of those there are still to come.
+    fields: {[integer]: integer}
+
+    lists: integer
+end
+
+-- Goes past the fields of values that are next among the side words.
+local function pass(used: Used): nil
+    local after = used.fields[used.side.at]
+    while after ~= nil do
+        used.side.at, used.lists = after as integer, used.lists - 1
+        after = used.fields[used.side.at]
+    end
 end
 
 local function checkValues(v: View, used: Used): nil
     local memory = v.memory
+    local fields = Cursor(v = v, at = v.side)
     for value = 0, v.values - 1 do
         local row = v.valueRows + value * layout.VALUE_WORDS
         local flags, origin = word(memory, row + 1), word(memory, row + 2)
@@ -453,10 +469,14 @@ local function checkValues(v: View, used: Used): nil
         elseif origin >= limit then
             bad(v, row + 2, ("has value %d with the origin %d"):format(value, origin))
         elseif from == layout.ORIGIN_FILLED then
-            if v.side + origin ~= used.side.at then
-                bad(v, row + 2, ("has value %d with fields that aren't the next side words"):format(value))
+            local start = v.side + origin
+            if start < fields.at then
+                bad(v, row + 2, ("has value %d with fields that aren't after the last ones"):format(value))
             end
-            skip(used.side, among(used.side, ANY, "count"))
+            fields.at = start
+            skip(fields, among(fields, ANY, "count"))
+            used.fields[start] = fields.at
+            used.lists += 1
         end
     end
 end
@@ -534,6 +554,7 @@ local function checkDetails(v: View, used: Used, at: integer, flags: integer): n
         end
     end
     if flags & records.IMMEDIATES ~= 0 and not used.starts[side] then
+        pass(used)
         if v.side + side ~= used.side.at then
             bad(v, row + 3, "has immediates that aren't the next side words")
         end
@@ -597,7 +618,9 @@ local function check(v: View): nil
         pool = 0,
         details = 0,
         side = Cursor(v = v, at = v.side),
-        starts = {}
+        starts = {},
+        fields = {},
+        lists = 0
     )
     checkValues(v, used)
     for block = 0, v.blocks - 1 do
@@ -615,7 +638,9 @@ local function check(v: View): nil
             checkOperation(v, used, at)
         end
     end
+    pass(used)
     if used.values ~= v.values
+        or used.lists ~= 0
         or used.operations ~= v.operations
         or used.edges ~= v.edges
         or v.pool + used.pool ~= v.side
