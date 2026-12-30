@@ -1,5 +1,6 @@
-/* osimports.h: the table of functions the bridge gives the core through the entry
-   packet, and what edges.c has, which needs nothing else of the runtime. */
+/* osimports.h: the table of functions the bridge gives the core through the
+   entry packet, and what edges.c has, which needs nothing else of the runtime.
+ */
 #ifndef OSIMPORTS_H
 #define OSIMPORTS_H
 
@@ -27,7 +28,8 @@ enum {
 /* The visitor a foreign walk calls back (a libffi closure), in edges.c. */
 void nupp_collector (void *cif, void *ret, void **args, void *userdata);
 
-/* The address of `symbol` in `library`. It ends the program where there is none. */
+/* The address of `symbol` in `library`. It ends the program where there is
+ * none. */
 void *nupp_resolve (const char *library, const char *symbol);
 
 #endif
