@@ -231,7 +231,8 @@ end
 
 export function returned(p: Place, term: any): nil
     local sc, k = p.of, p.of.k
-    local given: {integer} = term.values or {term.value}
+    -- One that only passes a pack on has it as its value too.
+    local given: {integer} = term.values or term.spread == nil and {term.value} or {}
     local out: {integer} = {}
     if sc.its.packed then
         out[1] = argumentPack(p, given, 1, #given, term.spread)
@@ -258,9 +259,13 @@ export function raising(p: Place, args: {integer}): nil
     operate(p, "jump", 0, {}, {raised}, {}, nil, {
         fails = function(s: Open): Edge
             local edge = (p.of.ways(p).fails as function(Open): Edge)(s)
-            table.insert(edge.passes, 1, raised)
+            -- The block it goes to is still to be made from the edge's own list.
+            local passes: {integer} = {raised}
+            for _, value in ipairs(edge.passes) do
+                passes[#passes + 1] = value
+            end
 
-            return edge
+            return {to = edge.to, passes = passes}
         end,
         drops = nil
     })
@@ -289,6 +294,9 @@ export function destroy(p: Place, args: {integer}): nil
 
     -- Ends the block of `q` by going to the rest with just what it reads.
     local function join(q: Place): nil
+        for value in pairs(sc.standing) do
+            q.at[value] = nil
+        end
         sweep(q)
         local carried = carry(q, after)
         if handed == nil then

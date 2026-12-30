@@ -1,0 +1,498 @@
+--[[
+Requiring modules in a program of the typed IR.
+
+A program is lowered with its modules' functions beside each other, and calls the core
+library where it requires one. Native code has the whole program, so `add` turns those
+calls into calls of functions it adds to the unit:
+
+- `require NAME` gives what module NAME gave, and runs its function first where that
+  hasn't been. What it gave is a variable of the unit; nil is kept as true.
+- `publish NAME` sets that variable before the module's function returns, for the modules
+  it requires that require it.
+- `require` finds a module by a name that is computed.
+]]
+const graphs = require("nupp.core.ir.graph")
+const operations = require("nupp.core.ir.operations")
+const owned = require("nupp.compiler.ir.ownedblocks")
+const units = require("nupp.core.ir.unit")
+const {
+    type Defined,
+    type Edge,
+    type Graph,
+    type Immediates,
+    type Passed,
+    type Signature
+} = require("nupp.core.ir.graph")
+const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
+
+const PLAIN, OWN, REF = graphs.PLAIN, graphs.OWN, graphs.REF
+const CALL, LIBRARY = operations.numberOf("call"), operations.numberOf("call.library")
+
+--- A module and the name of the function that sets it up.
+export type Module = {
+    name: string,
+    calls: string
+}
+
+-- What the functions here are named by, which no function of a program is.
+const BY_NAME = "require"
+
+const REQUIRE = "require "
+const PUBLISH = "publish "
+const NAMES = "names"
+
+-- What the library's calls are, before what they add to their names.
+const CONSTANT_NAME = "REQUIRE"
+
+const COMPUTED_NAME = "MODULE_REQUIRE"
+const PUBLISHES = "MODULE_PUBLISH"
+const LISTS = "MODULE_NAMES"
+
+-- What a function is being written with.
+local type Kinds = {
+    any: integer,
+    bool: integer,
+    closure: integer,
+    i64: integer,
+    none: integer,
+    pack: integer,
+    string: integer,
+    table: integer
+}
+
+local type Writing = {
+    unit: units.Unit,
+    w: Writer,
+    s: Open,
+    ways: Ways,
+    k: Kinds
+}
+
+local function passed(type_: integer, mode: integer): Passed
+    return {type = type_, mode = mode, from = 0}
+end
+
+local function kindsOf(unit: units.Unit): Kinds
+    local all = unit.types
+
+    return {
+        any = graphs.typeOf(all, "any"),
+        bool = graphs.typeOf(all, "bool"),
+        closure = graphs.typeOf(all, "function"),
+        i64 = graphs.typeOf(all, "i64"),
+        none = graphs.typeOf(all, "nil"),
+        pack = graphs.typeOf(all, "pack"),
+        string = graphs.typeOf(all, "string"),
+        table = graphs.typeOf(all, "table")
+    }
+end
+
+-- An operation of one result, whose type is `type_` and which ends the claims `taken`.
+local function one(
+    to: Writing,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    taken: {integer},
+    gives: Defined,
+    immediates: Immediates?,
+    ways: Ways?
+): integer
+    local _, results = owned.operate(to.w, to.s, name, argument, operands, taken, {gives}, immediates, ways)
+
+    return results[1]
+end
+
+local function finish(to: Writing, result: integer): nil
+    owned.releaseAll(to.w, to.s, {[result] = true})
+    owned.operate(to.w, to.s, "return", 0, {result}, {result}, {})
+end
+
+local function given(to: Writing, type_: integer, mode: integer, origin: integer?): Defined
+    return owned.defined(to.w, type_, mode, origin)
+end
+
+-- A module's variable, to read until something runs.
+local function loaded(to: Writing, field: integer): integer
+    local gives = given(to, to.k.any, REF, 0)
+    gives.loaned = true
+
+    return one(to, "module.load", to.k.any, {}, {}, gives, {field = field})
+end
+
+-- Goes to `yes` with the claims `passes` where `value` is nil, and else to `no`.
+local function branchOnNil(to: Writing, value: integer, yes: integer, no: integer, passes: {integer}): nil
+    local none = one(to, "any.is", to.k.any, {value}, {}, given(to, to.k.bool, PLAIN), {type = to.k.none})
+    local edges: {Edge} = {{to = yes, passes = passes}, {to = no, passes = passes}}
+    for _, each in ipairs(passes) do
+        owned.gone(to.s, each)
+    end
+    graphs.emit(to.w.g, "branch", 0, {none}, {}, nil, edges)
+end
+
+-- A claim on `held` as a dynamic value.
+local function dynamic(to: Writing, held: integer): integer
+    local type_ = to.w.g.types[held]
+    if to.w.g.modes[held] == REF then
+        held = owned.claim(to.w, to.s, held)
+    end
+    if type_ == to.k.any then
+        return held
+    end
+
+    return one(to, "any.of", type_, {held}, {held}, given(to, to.k.any, OWN), {owner = "shared"})
+end
+
+-- The first value of the pack `pack`, with a claim.
+local function firstOf(to: Writing, pack: integer): integer
+    local zero = one(to, "const", to.k.i64, {}, {}, given(to, to.k.i64, PLAIN), {constant = 0})
+    local held = one(to, "pack.get", 0, {pack, zero}, {}, given(to, to.k.any, REF, pack))
+
+    return owned.claim(to.w, to.s, held)
+end
+
+-- Adds the function `name` to the unit. `writes` adds its first block's operations.
+local function function_(
+    unit: units.Unit,
+    k: Kinds,
+    name: string,
+    signature: Signature,
+    writes: function(Writing, {integer}): nil
+): nil
+    local g = graphs.new(name, signature)
+    local w = owned.writer(g, unit.types)
+    owned.reserve(w, function(): nil
+        local parameters: {Defined} = {}
+        for index, each in ipairs(signature.parameters) do
+            parameters[index] = owned.defined(w, each.type, each.mode, -index)
+        end
+        local s, values = owned.open(w, parameters)
+        local ways: Ways = {
+            fails = function(open: Open): Edge
+                return owned.failing(w, open)
+            end,
+            drops = function(open: Open): Edge
+                return owned.dropping(w, open)
+            end
+        }
+        writes({unit = unit, w = w, s = s, ways = ways, k = k}, values)
+    end)
+    owned.write(w)
+    unit.functions[#unit.functions + 1] = g
+end
+
+-- A block of the function `from` is in, with claims of the types `types`. Answers its
+-- number.
+local function block(from: Writing, types: {integer}, writes: function(Writing, {integer}): nil): integer
+    return owned.reserve(from.w, function(): nil
+        local parameters: {Defined} = {}
+        for index, type_ in ipairs(types) do
+            parameters[index] = owned.defined(from.w, type_, OWN)
+        end
+        local s, values = owned.open(from.w, parameters)
+        writes({unit = from.unit, w = from.w, s = s, ways = from.ways, k = from.k}, values)
+    end)
+end
+
+-- What a function that can run a module gives and does.
+local function runs(k: Kinds, parameters: {Passed}): Signature
+    return {parameters = parameters, results = {passed(k.any, OWN)}, fails = true, suspends = true, frees = true}
+end
+
+-- Writes what a module gave, which is the claim `value`, and returns it.
+local function keep(to: Writing, field: integer, value: integer): nil
+    local kept = owned.claim(to.w, to.s, value)
+    owned.operate(to.w, to.s, "module.replace", to.k.any, {kept}, {kept}, {}, {field = field})
+    finish(to, value)
+end
+
+-- Adds `require NAME` for the module whose value is variable `field`.
+local function addRequire(unit: units.Unit, k: Kinds, module: Module, does: Signature, field: integer): nil
+    function_(unit, k, REQUIRE .. module.name, runs(k, {}), function(to: Writing, _: {integer}): nil
+        local ready = block(to, {}, function(at: Writing, _: {integer}): nil
+            finish(at, owned.claim(at.w, at.s, loaded(at, field)))
+        end)
+        local nothing = block(to, {k.any}, function(at: Writing, held: {integer}): nil
+            owned.release(at.w, at.s, held[1])
+            local yes = one(at, "const", k.bool, {}, {}, given(at, k.bool, PLAIN), {constant = true})
+            keep(at, field, dynamic(at, yes))
+        end)
+        local something = block(to, {k.any}, function(at: Writing, held: {integer}): nil
+            keep(at, field, held[1])
+        end)
+        local starts = block(to, {}, function(at: Writing, _: {integer}): nil
+            local gives: {Defined} = {}
+            for index, each in ipairs(does.results) do
+                gives[index] = given(at, each.type, each.mode, 0)
+            end
+            local _, results = owned.operate(
+                at.w,
+                at.s,
+                "call",
+                0,
+                {},
+                {},
+                gives,
+                {name = module.calls, signature = does, point = does.suspends and owned.point(at.w) or nil},
+                owned.waysOf(at.w, does, at.ways)
+            )
+            local value: integer = 0
+            if results[1] == nil then
+                value = one(at, "const.nil", k.any, {}, {}, given(at, k.any, OWN))
+            elseif does.results[1].type == k.pack then
+                value = firstOf(at, results[1])
+            else
+                value = dynamic(at, results[1])
+            end
+            for _, each in ipairs(results) do
+                if each ~= value and owned.owes(at.s, each) then
+                    owned.release(at.w, at.s, each)
+                end
+            end
+            branchOnNil(at, value, nothing, something, {value})
+        end)
+        branchOnNil(to, loaded(to, field), starts, ready, {})
+    end)
+end
+
+-- Adds `publish NAME`, which takes a borrow of what the module gives and gives it back.
+local function addPublish(unit: units.Unit, k: Kinds, module: Module, field: integer): nil
+    local signature: Signature = {
+        parameters = {passed(k.any, REF)},
+        results = {passed(k.any, OWN)},
+        fails = false,
+        suspends = false,
+        frees = true
+    }
+    function_(unit, k, PUBLISH .. module.name, signature, function(to: Writing, values: {integer}): nil
+        keep(to, field, owned.claim(to.w, to.s, values[1]))
+    end)
+end
+
+-- Adds the function that takes a computed name. It keeps a table of the functions of
+-- `modules` by name in the variable `field`, which it makes when it is first called.
+local function addByName(unit: units.Unit, k: Kinds, modules: {Module}, field: integer): nil
+    local access: Signature = {
+        parameters = {passed(k.any, REF), passed(k.any, REF)},
+        results = {passed(k.any, OWN)},
+        fails = true,
+        suspends = true,
+        frees = true
+    }
+    local sets: Signature = {
+        parameters = {passed(k.any, REF), passed(k.any, OWN), passed(k.any, OWN)},
+        results = {},
+        fails = true,
+        suspends = true,
+        frees = true
+    }
+
+    local function text(to: Writing, constant: string): integer
+        return one(to, "const.string", 0, {}, {}, given(to, k.string, REF, 0), {constant = constant})
+    end
+
+    function_(unit, k, BY_NAME, runs(k, {passed(k.any, REF)}), function(to: Writing, values: {integer}): nil
+        -- The name goes along with a claim, as every block starts with only those.
+        local name = owned.claim(to.w, to.s, values[1])
+        local missing = block(to, {k.any, k.any}, function(at: Writing, held: {integer}): nil
+            local said = held[1]
+            for _, part in ipairs({"module '", "' not found:\n\tno module of that name in the program"}) do
+                local other = dynamic(at, text(at, part))
+                local first = part:sub(1, 1) == "m"
+                said = one(
+                    at,
+                    "dynamic.binary",
+                    0,
+                    first and {other, said} or {said, other},
+                    {},
+                    given(at, k.any, OWN),
+                    {code = "concat", signature = access, point = owned.point(at.w)},
+                    at.ways
+                )
+            end
+            local level = one(at, "const", k.i64, {}, {}, given(at, k.i64, PLAIN), {constant = 1})
+            local failure = one(
+                at,
+                "error.of",
+                0,
+                {said, level},
+                {said},
+                given(at, graphs.typeOf(unit.types, "error"), OWN)
+            )
+            owned.releaseAll(at.w, at.s, {[failure] = true})
+            at.w.doing.fails = true
+            owned.operate(at.w, at.s, "raise", 0, {failure}, {failure}, {})
+        end)
+        local found = block(to, {k.any, k.any}, function(at: Writing, held: {integer}): nil
+            local none = one(at, "pack.make", 0, {}, {}, given(at, k.pack, OWN), {owner = "shared"})
+            local called: Signature = {
+                parameters = {passed(k.pack, REF)},
+                results = {passed(k.pack, OWN)},
+                fails = true,
+                suspends = true,
+                frees = true
+            }
+            local gave = one(
+                at,
+                "call.dynamic",
+                0,
+                {held[2], none},
+                {},
+                given(at, k.pack, OWN),
+                {signature = called, point = owned.point(at.w)},
+                at.ways
+            )
+            finish(at, firstOf(at, gave))
+        end)
+        local looks = block(to, {k.any}, function(at: Writing, held: {integer}): nil
+            local all = owned.claim(at.w, at.s, loaded(at, field))
+            local value = one(
+                at,
+                "table.get",
+                0,
+                {all, held[1]},
+                {},
+                given(at, k.any, OWN),
+                {signature = access, point = owned.point(at.w)},
+                at.ways
+            )
+            owned.release(at.w, at.s, all)
+            branchOnNil(at, value, missing, found, {held[1], value})
+        end)
+        local makes = block(to, {k.any}, function(at: Writing, held: {integer}): nil
+            local sizes: {integer} = {}
+            for index, size in ipairs({0, #modules}) do
+                sizes[index] = one(at, "const", k.i64, {}, {}, given(at, k.i64, PLAIN), {constant = size})
+            end
+            local all = one(at, "table.new", 0, sizes, {}, given(at, k.table, OWN), {owner = "shared"}, {
+                fails = at.ways.fails
+            })
+            local whole = dynamic(at, all)
+            for _, module in ipairs(modules) do
+                local key = dynamic(at, text(at, module.name))
+                local starts = one(at, "const.function", 0, {}, {}, given(at, k.closure, REF, 0), {
+                    name = REQUIRE .. module.name
+                })
+                local value = dynamic(at, starts)
+                owned.operate(
+                    at.w,
+                    at.s,
+                    "table.set",
+                    0,
+                    {whole, key, value},
+                    {key, value},
+                    {},
+                    {signature = sets, point = owned.point(at.w)},
+                    at.ways
+                )
+            end
+            owned.operate(at.w, at.s, "module.replace", k.any, {whole}, {whole}, {}, {field = field})
+            owned.gone(at.s, held[1])
+            graphs.emit(at.w.g, "jump", 0, {}, {}, nil, {{to = looks, passes = {held[1]}}})
+        end)
+        branchOnNil(to, loaded(to, field), makes, looks, {name})
+    end)
+end
+
+-- Adds the function that takes the table of names the program makes for its host, which
+-- nothing needs here.
+local function addNames(unit: units.Unit, k: Kinds): nil
+    local signature: Signature = {
+        parameters = {passed(k.any, REF)},
+        results = {passed(k.any, OWN)},
+        fails = false,
+        suspends = false,
+        frees = false
+    }
+    function_(unit, k, NAMES, signature, function(to: Writing, _: {integer}): nil
+        finish(to, one(to, "const.nil", k.any, {}, {}, given(to, k.any, OWN)))
+    end)
+end
+
+-- The text the string constant `value` of `g` is, whose operation comes before `at`.
+local function textOf(g: Graph, at: integer, value: integer): string?
+    for before = at - 1, 1, -1 do
+        if g.resultCounts[before] == 1 and g.defined[g.resultStarts[before]] == value then
+            return g.immediates[before]?.constant as string?
+        end
+    end
+
+    return nil
+end
+
+-- Makes operation `at` of `g` a call of the unit's function `name`, which leaves by the
+-- edges the operation has.
+local function redirect(g: Graph, at: integer, name: string, signature: Signature): nil
+    local before = g.immediates[at] as Immediates
+    g.kinds[at] = CALL
+    g.operandCounts[at] = #signature.parameters
+    g.immediates[at] = {name = name, signature = signature, point = before.point}
+end
+
+--- Adds to `unit` the functions its requires of `modules` need, and has them called.
+--- @raises string when it requires a module by a constant name that isn't one of them
+export function add(unit: units.Unit, modules: {Module}): nil
+    local k = kindsOf(unit)
+    local signatures: {[string]: Signature} = {}
+    for _, g in ipairs(unit.functions) do
+        signatures[g.name] = g.signature
+    end
+    local fields: {[string]: integer}, chunks: {[string]: string} = {}, {}
+    for _, module in ipairs(modules) do
+        local field = #unit.variables + 1
+        unit.variables[field] = k.any
+        fields[module.name], chunks[module.calls] = field, module.name
+    end
+    local publishes: {[string]: boolean}, computed: boolean, lists: boolean = {}, false, false
+    local own = #unit.functions
+    for index = 1, own do
+        local g = unit.functions[index]
+        for at = 1, #g.kinds do
+            local name = g.kinds[at] == LIBRARY and ((g.immediates[at] as Immediates).name as string):match("^[%w_]+")
+            local signature = name and (g.immediates[at] as Immediates).signature as Signature or nil
+            if name == CONSTANT_NAME then
+                local wanted = textOf(g, at, g.operands[g.operandStarts[at]])
+                if wanted == nil or fields[wanted as string] == nil then
+                    error(("%s requires %s, which the program doesn't have"):format(g.name, tostring(wanted)), 0)
+                end
+                redirect(g, at, REQUIRE .. (wanted as string), runs(k, {}))
+            elseif name == COMPUTED_NAME then
+                computed = true
+                redirect(g, at, BY_NAME, runs(k, {passed(k.any, REF)}))
+            elseif name == PUBLISHES or name == LISTS then
+                local called = NAMES
+                if name == PUBLISHES then
+                    local module = chunks[g.name]
+                    if module == nil then
+                        error(g.name .. " publishes a module and isn't one's function", 0)
+                    end
+                    publishes[module as string] = true
+                    called = PUBLISH .. (module as string)
+                else
+                    lists = true
+                end
+                -- The call says of itself what the library's did, which is more than
+                -- the function does.
+                redirect(g, at, called, signature as Signature)
+                signatures[called] = signature as Signature
+            end
+        end
+    end
+    for _, module in ipairs(modules) do
+        local field = fields[module.name] as integer
+        addRequire(unit, k, module, signatures[module.calls] as Signature, field)
+        if publishes[module.name] then
+            addPublish(unit, k, module, field)
+            unit.functions[#unit.functions].signature = signatures[PUBLISH .. module.name] as Signature
+        end
+    end
+    if lists then
+        addNames(unit, k)
+        unit.functions[#unit.functions].signature = signatures[NAMES] as Signature
+    end
+    if computed then
+        local field = #unit.variables + 1
+        unit.variables[field] = k.any
+        addByName(unit, k, modules, field)
+    end
+end

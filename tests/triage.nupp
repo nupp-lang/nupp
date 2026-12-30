@@ -536,6 +536,7 @@ irunwindtest                  | keep        | -                     | what a fun
 irsavetest                    | keep        | -                     | tasks of the typed IR that are saved, go on elsewhere, and are refused where the program or the bytes changed
 iradaptertest                 | keep        | -                     | how a function of the typed IR is called through a dynamic value: arguments, packs, results, failures and waits
 irprogramstest                | keep        | -                     | programs of the typed IR that use strings, the library, packs, errors, dynamic calls, closures, methods and waits, in the interpreter
+irrequiretest                 | keep        | -                     | modules of a typed IR program that require each other, by a constant or a computed name, once each
 typedforeigntest              | keep        | -                     | calls of the C library from typed code, by what they pass and answer
 storeeffectstest              | keep        | -                     | the compiler: what a function stores, and where, is inferred from its body and its callees
 storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type

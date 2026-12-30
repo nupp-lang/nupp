@@ -12,7 +12,11 @@ const seal = require("nupp.core.ir.seal")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
 const state = require("nupp.core.lowering.own.typed.state")
 const unit = require("nupp.core.lowering.own.typed.unit")
+<<<<<<< HEAD
+const runtime = require("nupp.runtime.core.dynamic")
+=======
 const codes = require("nupp.runtime.core.nativecodes")
+>>>>>>> origin/typed-ir-view
 const {type Graph} = require("nupp.core.ir.graph")
 const {
     begin,
@@ -285,7 +289,11 @@ function M.aDynamicValueKeepsWhatItHolds(): nil
     end
 
     local function holds(h: Heap, word: integer, type_: integer): boolean
+<<<<<<< HEAD
+        return type_ == runtime.STRING as integer and word >> 48 == 0x7ffd and h.of[word & 0xffffffffffff] == text
+=======
         return type_ == codes.STRING as integer and word >> 48 == 0x7ffd and h.of[word & 0xffffffffffff] == text
+>>>>>>> origin/typed-ir-view
     end
 
     local heap: Heap? = nil
@@ -294,7 +302,11 @@ function M.aDynamicValueKeepsWhatItHolds(): nil
             return holds(heap as Heap, arguments[1], arguments[2]) and 1 or 0, 0
         end,
         [dynamic.BOX] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+<<<<<<< HEAD
+            test.eq(arguments[2], runtime.INTEGER as integer)
+=======
             test.eq(arguments[2], codes.INTEGER as integer)
+>>>>>>> origin/typed-ir-view
 
             return arguments[1] + 1000, 0
         end,

@@ -6,7 +6,11 @@ local loader: any = require
 local test = require("assert")
 local typedir = require("tests.helpers.typedir")
 local ir: any = loader("nupp.core.ir.graph")
+local memories: any = loader("nupp.core.ir.memory")
+local modules: any = loader("nupp.core.ir.module")
 local schema: any = loader("nupp.core.ir.schema")
+local seals: any = loader("nupp.core.ir.seal")
+local view: any = loader("nupp.core.ir.view")
 
 local M = {}
 
@@ -31,6 +35,16 @@ local function frame(write: function(any, any, {integer}): (any, {integer})): an
     local g = typedir.declare(w, "tests.step", {}, {}, {fails = true, suspends = true, frees = true})
     local _, p = ir.block(g, {own(w.string), plain(w.i64), own(w.node)})
     local labels, after = write(g, w, p)
+    -- A claim that is still there is saved, whoever reads it.
+    for _, each in ipairs(p) do
+        local kept = g.modes[each] ~= ir.OWN
+        for _, other in ipairs(after) do
+            kept = kept or other == each
+        end
+        if not kept then
+            effect(g, "release", 0, {each})
+        end
+    end
     effect(
         g,
         "call",
@@ -47,8 +61,16 @@ local function frame(write: function(any, any, {integer}): (any, {integer})): an
     )
     g.labels[#g.kinds] = labels
     effect(g, "jump", 0, {}, nil, {{to = 2, passes = after}})
+    local kept: any = {}
+    for index, each in ipairs(after) do
+        kept[index] = {type = g.types[each], mode = g.modes[each], origin = 0, loaned = false}
+    end
+    ir.block(g, kept)
+    effect(g, "dropped", 0, {})
+    -- What `write` made may have no release here, so the verifier isn't asked.
+    local module = modules.open(memories.ofString(seals.graph(g, w.all)), {})
 
-    return schema.of(g, w.all)[1]
+    return schema.of(view.open(module, 0), schema.labelsOf(g))[1]
 end
 
 -- The frame of `title`, `count` and `node`, in the order `order` has them.
