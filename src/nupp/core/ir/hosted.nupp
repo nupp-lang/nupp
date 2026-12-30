@@ -24,6 +24,7 @@ const operations = require("nupp.core.ir.operations")
 const owed = require("nupp.core.ir.owed")
 const scalars = require("nupp.core.ir.scalars")
 const view = require("nupp.core.ir.view")
+const recordmakers = require("nupp.compiler.ir.recordmakers")
 const {type Module} = require("nupp.core.ir.module")
 const {type Source} = require("nupp.core.ir.unit")
 
@@ -47,6 +48,10 @@ local record Program
     frames: {[any]: {Frame}}
 
     library: {[string]: any}
+
+    -- What makes the running program's own record of each record type, by the type's
+    -- number, or false where that program has none like it.
+    makers: {[integer]: any}
 end
 
 -- A call of a function: the values it has, which the closure captured, and the
@@ -584,6 +589,40 @@ local function put(p: Program, f: Frame, value: any): nil
     end
 end
 
+-- What makes a record of type `number` that the running program's own functions take,
+-- or false where a table is what they take.
+local function makerOf(p: Program, number: integer): any
+    local maker = p.makers[number]
+    if maker == nil then
+        local row = p.m.types.rows[number]
+        local loader: function(string): any = require
+        local found, makers = pcall(loader, recordmakers.MODULE)
+        maker = found and row.kind == "record" and makers[recordmakers.keyOf(row)] or false
+        p.makers[number] = maker
+    end
+
+    return maker
+end
+
+-- Finishes the object `f`'s operation names. Nothing else has it yet, so a record of
+-- the running program's takes its place. One that isn't as its fields are declared
+-- stays the table it is.
+local function finish(p: Program, f: Frame): nil
+    local object = operand(f, 0)
+    local maker = makerOf(p, view.typeOf(f.g, view.operand(f.g, f.at, 0)))
+    if not maker then
+        return
+    end
+    local class: any = getmetatable(object)
+    setmetatable(object, nil)
+    local fine, made = pcall(maker, class, object)
+    if fine then
+        f.held[view.operand(f.g, f.at, 0)] = made
+    else
+        setmetatable(object, class)
+    end
+end
+
 -- Goes along edge number `index` of the operation `f` is at, which passes `raised`
 -- ahead of its own values.
 local function follow(f: Frame, index: integer, raised: Raised?): nil
@@ -799,7 +838,7 @@ local function step(p: Program, f: Frame): Values?
             give(f, table.concat(parts))
             yield nil
         end
-        case "release", "release.all", "region.close", "forget", "seal", "discard", "error.lost", "poll" -> nil
+        case "release", "release.all", "region.close", "forget", "discard", "error.lost", "poll" -> nil
         case "region.open" -> do
             -- The running program frees what nothing has.
             give(f, true)
@@ -809,11 +848,12 @@ local function step(p: Program, f: Frame): Values?
             give(f, Cell(value = operand(f, 0)))
             yield nil
         end
-        case "load", "take" -> do
+        case "seal" -> finish(p, f)
+        case "load", "take", "weak.load" -> do
             give(f, taken(p, f))
             yield nil
         end
-        case "store", "replace", "init" -> do
+        case "store", "replace", "init", "weak.store" -> do
             put(p, f, operand(f, 1))
             yield nil
         end
@@ -1053,7 +1093,8 @@ export function load(bytes: string, name: string, library: {[string]: any}?): an
             functions = functions,
             variables = {},
             frames = metatables.weak("k"),
-            library = library or {}
+            library = library or {},
+            makers = {}
         )
 
         return functionOf(p, m.entry, {})()
