@@ -2068,7 +2068,9 @@ function constructors.union(members: {Type}): Type
     end
     local made = unionOf(members)
     if not known then
-        known = metatables.weak("k") as {[Type]: Type}
+        -- A union leads to its members, and can be one, so it is weak here too. What
+        -- holds it is the arena.
+        known = metatables.weak("kv") as {[Type]: Type}
         unionPairs[first] = known
     end
     known[second] = made
@@ -4509,6 +4511,26 @@ export function nominal(name: string, declKind: string, declarationKey: string?)
 
     return t
 end
+
+-- What stays of a declaration that was taken apart, for a message that names it.
+const NAMES: {[string]: boolean} = {id = true, tag = true, name = true, declKind = true, declarationKey = true}
+
+-- Takes `made` apart, whose check is gone, so that nothing it leads to leads back to
+-- it. The project's index and a worker keep theirs.
+local function emptied(made: any): nil
+    if made.indexedPath ~= nil or declaredNominals[made.declarationKey or ""] == made then
+        return
+    end
+    for key in pairs(made) do
+        if not NAMES[key] then
+            made[key] = nil
+        end
+    end
+    made.byname, made.writeByname, made.staticByname, made.staticWriteByname = {}, {}, {}, {}
+    made.metamethods, made.nestedTypes = {}, {}
+end
+
+revisions.emptiedBy(emptied)
 
 --- The nominal this process already allocated for `declarationKey`, or nil when it
 --- has none. Only a worker keeps keyed declarations, so outside one this is nil.
