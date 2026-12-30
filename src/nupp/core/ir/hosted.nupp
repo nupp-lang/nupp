@@ -122,6 +122,27 @@ const OPERATORS: {[string]: function(a: any, b: any): any} = {
     mul = function(a, b)
         return a * b
     end,
+    ["add.wrapping"] = function(a, b)
+        if math.type(a) == "integer" and math.type(b) == "integer" then
+            return scalars.plus(a as integer, b as integer)
+        end
+
+        return a + b
+    end,
+    ["sub.wrapping"] = function(a, b)
+        if math.type(a) == "integer" and math.type(b) == "integer" then
+            return scalars.minus(a as integer, b as integer)
+        end
+
+        return a - b
+    end,
+    ["mul.wrapping"] = function(a, b)
+        if math.type(a) == "integer" and math.type(b) == "integer" then
+            return scalars.times(a as integer, b as integer)
+        end
+
+        return a * b
+    end,
     div = function(a, b)
         return a / b
     end,

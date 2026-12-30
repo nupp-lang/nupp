@@ -189,6 +189,24 @@ export function dynamic(p: Place, name: string, code: string, args: {integer}): 
     return call(p, name, {}, operands, signature, nil, code)[1]
 end
 
+--- A sum, difference or product, `code`, that isn't known to be of numbers. `wraps` is
+--- whether it is known to be an integer where it wraps at 64 bits, as a `uint64` one
+--- does.
+export function arithmetic(p: Place, code: string, args: {integer}, wraps: boolean?): integer
+    if wraps == nil then
+        return dynamic(p, "dynamic.binary", code, args)
+    elseif not wraps then
+        return dynamic(p, "dynamic.binary", code .. ".wrapping", args)
+    end
+    local i64 = p.of.k.i64
+    local operands: {integer} = {}
+    for index, value in ipairs(args) do
+        operands[index] = borrow(p, value, i64)
+    end
+
+    return one(p, code .. ".wrapping", i64, operands, {}, defined(p, i64, PLAIN))
+end
+
 --- Whether `value` is nil, for a comparison with one.
 export function isNil(p: Place, value: integer): integer
     local k = p.of.k

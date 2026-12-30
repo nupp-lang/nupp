@@ -161,6 +161,25 @@ return taken(whole), taken(none)
     test.eq(results[2], 0)
 end
 
+-- A `uint64` that `and` and `or` choose is dynamic where they meet, and its sums wrap
+-- as any other's do.
+function M.aChosenWordWraps(): nil
+    local unit = lowered(
+        [[
+local function lowest(first: boolean): uint64
+    local chosen = first and 0ULL or 1ULL
+    return chosen - 1ULL
+end
+return lowest(true) as integer, lowest(false) as integer
+]]
+    )
+    local results = given(unit)
+    test.eq(results[1], -1)
+    test.eq(results[2], 0)
+    test.eq(count(named(unit, "lowest"), "sub.wrapping"), 1)
+    test.eq(count(named(unit, "lowest"), "dynamic.binary"), 0)
+end
+
 -- What a call gives is passed on as it is, not as one value.
 function M.aComparisonWithTextIsATruth(): nil
     local g = named(
