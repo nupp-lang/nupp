@@ -47,8 +47,11 @@ export function start(ctx: voidptr, layouts: uint64): nil
         end
         local q = native.pointer(base) as claims.Queue*
         q.layouts = layouts
-        -- Nothing here searches for garbage.
-        (native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*).automatic = false
+        -- Nothing here searches for garbage, or lists what is young for that.
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        h.automatic = false
+        h.generational = 0ULL
+        h.claims = base
         native.store64(services, native.fieldOffset<guestscope.Services>("claims"), base)
     end
 end
@@ -63,6 +66,7 @@ end
 export function stop(ctx: voidptr): nil
     @unsafe do
         weaklinks.discard(claims.linksOf(native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*))
+        (native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*).claims = 0ULL
         native.store64(
             native.loadPointer(ctx, context.SERVICE_SCOPE),
             native.fieldOffset<guestscope.Services>("claims"),
@@ -156,8 +160,9 @@ export function makeTable(ctx: voidptr, sequence: uint64, entries: uint64): uint
     end
     @unsafe do
         local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-        local table = claimtables.make(h, sequence, entries)
-        pay(h, native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*, 0ULL)
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local table = claimtables.make(h, q, sequence, entries)
+        pay(h, q, 0ULL)
 
         return table
     end

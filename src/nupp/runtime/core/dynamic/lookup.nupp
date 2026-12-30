@@ -202,12 +202,12 @@ end
 local function present(ctx: voidptr, base: uint64, key: uint64): boolean
     @unsafe do
         return tables.meta(base & values.PAYLOAD) == values.NIL
-            or claimtables.peek(
+            or claimtables.has(
                 native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
                 native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*,
                 base & values.PAYLOAD,
                 key
-            ) ~= values.NIL
+            )
     end
 end
 
