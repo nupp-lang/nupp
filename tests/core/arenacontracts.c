@@ -6,10 +6,11 @@
  * after another stands in for a native function that calls itself. What ends
  * the process does so in a forked child.
  */
+
 /* fork and sigaltstack are not in ISO C. */
 #define _GNU_SOURCE
 
-#include "../../native/corec/nativearena.h"
+#include "../../native/program/nativearena.h"
 
 #include <assert.h>
 #include <pthread.h>

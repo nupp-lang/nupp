@@ -11,6 +11,7 @@ const nativeclaims = require("nupp.runtime.core.claims")
 const bitlibrary = require("nupp.runtime.core.bitlibrary")
 const call = require("nupp.runtime.core.dynamic.call")
 const dynamicvalues = require("nupp.runtime.core.dynamic")
+const wide = require("nupp.runtime.core.coreintegers")
 const guestarith = require("nupp.runtime.core.guestarith")
 const guesterrors = require("nupp.runtime.core.guesterrors")
 const guestmeta = require("nupp.runtime.core.guestmeta")
@@ -28,9 +29,12 @@ local function gives(ctx: voidptr, value: uint64): uint64
 end
 
 local function tells(ctx: voidptr, truth: boolean): uint64
-    native.store64(ctx, nativestate.resultAt(0ULL), native.asWord(truth))
+    local value: uint64 = values.FALSE
+    if truth then
+        value = values.TRUE
+    end
 
-    return 0ULL
+    return gives(ctx, value)
 end
 
 local function wrong(ctx: voidptr, fault: uint64, a: uint64, b: uint64): uint64
@@ -51,7 +55,10 @@ end
 local function arithmetic(ctx: voidptr, operation: uint64, left: uint64, right: uint64): uint64
     local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
     local result = guestarith.arithmetic(operation, a, b)
-    if result == values.NIL then
+    if result == values.NIL and operation <= guestarith.MUL and wide.isInteger(a) and wide.isInteger(b) then
+        -- One past the end fails, as it does for integers whose types are known.
+        return gives(ctx, numbers.checkedArithmetic(ctx, operation, a, b))
+    elseif result == values.NIL then
         result = guestarith.wideresult(ctx, operation, a, b)
     end
     if result == values.FALSE then

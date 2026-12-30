@@ -30,6 +30,11 @@ export const RELEASE = "nupp.runtime.core.claims.release"
 export const CLAIM_ANY = "nupp.runtime.core.claims.claimAny"
 export const RELEASE_ANY = "nupp.runtime.core.claims.releaseAny"
 export const WEAKEN = "nupp.runtime.core.claims.weaken"
+
+--- Ends the claims on `SEVERAL` dynamic values, in their order.
+export const RELEASE_SEVERAL = "nupp.runtime.core.nativecleanup.release"
+
+const SEVERAL = 6
 export const MAKE = "nupp.runtime.core.objects.make"
 export const MAKE_LIST = "nupp.runtime.core.objects.makeList"
 export const GROW = "nupp.runtime.core.objects.grow"
@@ -431,6 +436,28 @@ local function pop(l: Lowering, at: integer): nil
     state.giveAll(l, at, parts)
 end
 
+-- Releases what operation `at` takes, the last value first. That is on a way out that
+-- is seldom gone, so it is short and not fast.
+local function releaseEach(l: Lowering, at: integer): nil
+    local words: {integer} = {}
+    for index = reading.operandCount(l.g, at), 1, -1 do
+        local parts = partsAt(l, at, index)
+        local type_ = reading.typeOf(l.g, state.operandId(l, at, index))
+        for _, each in ipairs(shapes.claimedBy(l.types, type_, "own")) do
+            local value = parts[each.part]
+            words[#words + 1] = each.dynamic and value
+                or state.binary(l, ir.OP_BOR, value, state.word(l, values.TAG_OBJ as integer))
+        end
+    end
+    for first = 1, #words, SEVERAL do
+        local takes: {integer} = {}
+        for index = first, first + SEVERAL - 1 do
+            takes[#takes + 1] = words[index] or state.word(l, values.NIL as integer)
+        end
+        calls.run(l, RELEASE_SEVERAL, takes, false)
+    end
+end
+
 --- Lowers an operation that makes, claims or releases, and answers whether `at` is one.
 export function owning(l: Lowering, at: integer, name: string): boolean
     local type_ = reading.argumentOf(l.g, at)
@@ -468,6 +495,10 @@ export function owning(l: Lowering, at: integer, name: string): boolean
         end
         case "release" -> do
             countAll(l, type_, "own", partsAt(l, at, 1), false)
+            yield true
+        end
+        case "release.all" -> do
+            releaseEach(l, at)
             yield true
         end
         case "list.push" -> do
