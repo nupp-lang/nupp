@@ -8,6 +8,7 @@ local test = require("assert")
 local typedir = require("tests.helpers.typedir")
 local check: any = loader("nupp.compiler.check")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local across: any = loader("nupp.compiler.ir.across")
 local ownedblocks: any = loader("nupp.compiler.ir.ownedblocks")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local recordfactory: any = loader("tests.helpers.recordfactory")
@@ -21,8 +22,9 @@ local interpret: any = loader("nupp.core.ir.interpret")
 
 local M = {}
 
--- The form of a lowered program that leaves by the standard unwind, by the other form.
-local unwinding: {[any]: any} = {}
+-- The other forms of a lowered program: one that leaves by the standard unwind, and one
+-- whose blocks read across as well.
+local others: {[any]: {any}} = {}
 
 -- The program `text`, each of whose functions the verifier has taken.
 local function lowered(text: string): any
@@ -38,15 +40,16 @@ local function lowered(text: string): any
     local module: any = {name = "sample", path = "sample.nupp", parsed = tree, diagnostics = diagnostics}
     local compiled = program.compile(recordfactory.describe({module}, "sample"), route.profile())
     local units: {any} = {}
-    for index, unwinds in ipairs({false, true}) do
-        local before = ownedblocks.unwinding(unwinds)
+    for index, form in ipairs({{false, false}, {true, false}, {true, true}}) do
+        local unwound, crossed = ownedblocks.unwinding(form[1]), across.crossing(form[2])
         units[index] = programs.of(compiled).unit
-        ownedblocks.unwinding(before)
+        ownedblocks.unwinding(unwound)
+        across.crossing(crossed)
         for _, g in ipairs(units[index].functions) do
             verifier.graph(g, units[index].types)
         end
     end
-    unwinding[units[1]] = units[2]
+    others[units[1]] = {units[2], units[3]}
 
     return units[1]
 end
@@ -98,15 +101,29 @@ return sums(3, 0.5)
     test.eq(g.signature.frees, false)
 end
 
--- What the entry of `unit` gives, run as it is. Its other form gives as much.
+-- A result as text, where two runs can have it.
+local function shown(value: any): string
+    if type(value) == "table" then
+        return value.value ~= nil and shown(value.value) or "an object"
+    end
+
+    return tostring(value)
+end
+
+-- What the entry of `unit` gives, run as it is. Its other forms give as much, and leave
+-- as much behind.
 local function given(unit: any): {any}
-    local other = unwinding[unit]
-    local u = interpret.start(typedir.program(other, {}), other.entry, {})
-    test.eq(interpret.run(u), "done")
     local t = interpret.start(typedir.program(unit, {}), unit.entry, {})
     test.eq(interpret.run(t), "done")
-    test.eq(#u.gives, #t.gives)
-    test.eq(u.program.heap.live, t.program.heap.live)
+    for _, other in ipairs(others[unit] or {}) do
+        local u = interpret.start(typedir.program(other, {}), other.entry, {})
+        test.eq(interpret.run(u), "done")
+        test.eq(#u.gives, #t.gives)
+        for index, value in ipairs(t.gives) do
+            test.eq(shown(u.gives[index]), shown(value))
+        end
+        test.eq(u.program.heap.live, t.program.heap.live)
+    end
 
     return t.gives
 end

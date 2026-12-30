@@ -1,0 +1,266 @@
+--[[
+Has the blocks of a typed IR function read values of the blocks that dominate them. The
+lowering passes a block all it reads. Here a parameter that every edge gives the same value
+goes, and what read it reads that value. The ones that are left merge something. A claim
+that went that way isn't passed either: the block starts with it, whichever edge is taken.
+]]
+
+const {type Defined, type Edge, type Graph, type Label} = require("nupp.core.ir.graph")
+const graphs = require("nupp.core.ir.graph")
+const operations = require("nupp.core.ir.operations")
+
+const REF = graphs.REF
+
+-- Whether blocks read across.
+local across: boolean = os.getenv("NUPP_IR_ACROSS") == "1"
+
+--- Has what is lowered from now on read values of earlier blocks or not. It answers
+--- whether it did before.
+export function crossing(on: boolean): boolean
+    local before = across
+    across = on
+
+    return before
+end
+
+-- A value an edge passes, and the parameter it is for.
+local type Pass = {
+    value: integer,
+    parameter: integer
+}
+
+-- Each value passed for a parameter that may go. Others are put into `stays`: those of
+-- the first block, what an edge gives itself, an unfinished object, whose fields are
+-- said where it is passed, and what is or takes a loan.
+local function passesOf(g: Graph, stays: {[integer]: boolean}): {Pass}
+    for block = 1, #g.firsts do
+        local first = g.parameterStarts[block]
+        for place = first, first + g.parameterCounts[block] - 1 do
+            local parameter = g.defined[place]
+            if block == 1 or g.loaned[parameter] or g.filled[parameter] ~= nil then
+                stays[parameter] = true
+            end
+        end
+    end
+    local out: {Pass} = {}
+    for edge, target in ipairs(g.targets) do
+        if target ~= graphs.UNWIND then
+            local first, count = g.parameterStarts[target], g.passedCounts[edge]
+            local ahead = g.parameterCounts[target] - count
+            for place = first, first + ahead - 1 do
+                stays[g.defined[place]] = true
+            end
+            for index = 0, count - 1 do
+                local value = g.operands[g.passedStarts[edge] + index]
+                local parameter = g.defined[first + ahead + index]
+                if g.loaned[value] then
+                    stays[parameter] = true
+                end
+                out[#out + 1] = {value = value, parameter = parameter}
+            end
+        end
+    end
+
+    return out
+end
+
+-- What each parameter that goes stands for. The others stand for themselves.
+local function standsFor(g: Graph): {[integer]: integer}
+    local stays: {[integer]: boolean} = {}
+    local passes = passesOf(g, stays)
+    local found: {[integer]: integer} = {}
+    local parameters: {integer} = {}
+    local isParameter: {[integer]: boolean} = {}
+    for block = 1, #g.firsts do
+        local first = g.parameterStarts[block]
+        for place = first, first + g.parameterCounts[block] - 1 do
+            local parameter = g.defined[place]
+            parameters[#parameters + 1] = parameter
+            isParameter[parameter] = true
+        end
+    end
+    for parameter in pairs(stays) do
+        found[parameter] = parameter
+    end
+
+    -- Whether `parameter` borrows from one that stays, so it has to as well.
+    local function bound(parameter: integer): boolean
+        local origin = g.origins[parameter]
+
+        return g.modes[parameter] == REF and origin > 0 and found[origin] == origin
+    end
+
+    -- Each starts as whatever the first edge gives it, and stays once two differ.
+    local changed = true
+    while changed do
+        changed = false
+        local meets: {[integer]: integer} = {}
+        for _, pass in ipairs(passes) do
+            local parameter = pass.parameter
+            if found[parameter] ~= parameter then
+                local value = isParameter[pass.value] and found[pass.value] or pass.value
+                if isParameter[pass.value] and found[pass.value] == nil then
+                    value = 0
+                end
+                local met = meets[parameter]
+                if value ~= 0 then
+                    meets[parameter] = (met == nil or met == value) and value or parameter
+                end
+            end
+        end
+        for parameter, value in pairs(meets) do
+            local next = bound(parameter) and parameter or value
+            if found[parameter] ~= next then
+                found[parameter], changed = next, true
+            end
+        end
+    end
+
+    local function last(value: integer): integer
+        local at = value
+        while isParameter[at] and found[at] ~= nil and found[at] ~= at do
+            at = found[at]
+        end
+
+        return at
+    end
+
+    -- One that stayed for what another only seemed to be may go after all.
+    changed = true
+    while changed do
+        changed = false
+        local meets: {[integer]: integer} = {}
+        for _, pass in ipairs(passes) do
+            local parameter = pass.parameter
+            if not stays[parameter] and found[parameter] == parameter then
+                local value, met = last(pass.value), meets[parameter]
+                if value ~= parameter then
+                    meets[parameter] = (met == nil or met == value) and value or parameter
+                end
+            end
+        end
+        for _, parameter in ipairs(parameters) do
+            local value = meets[parameter]
+            if value ~= nil and value ~= parameter and not bound(parameter) and last(value) ~= parameter then
+                found[parameter], changed = value, true
+            end
+        end
+    end
+    local out: {[integer]: integer} = {}
+    for _, parameter in ipairs(parameters) do
+        out[parameter] = last(parameter)
+    end
+
+    return out
+end
+
+-- `labels` where the values have the numbers `numbers` gives.
+local function relabeled(labels: {Label}, numbers: {integer}): {Label}
+    local out: {Label} = {}
+    for index, label in ipairs(labels) do
+        out[
+            index
+        ] = {
+            name = label.name,
+            which = label.which,
+            among = label.among,
+            value = label.value > 0 and numbers[label.value] or label.value,
+            constant = label.constant
+        }
+    end
+
+    return out
+end
+
+--- `g`, or the same function whose blocks read across, where that is wanted.
+export function of(g: Graph): Graph
+    if not across then
+        return g
+    end
+    local stand = standsFor(g)
+    local out = graphs.new(g.name, g.signature)
+    local numbers: {integer} = {}
+
+    local function defines(value: integer): Defined
+        return {
+            type = g.types[value],
+            mode = g.modes[value],
+            origin = 0,
+            loaned = g.loaned[value],
+            filled = g.filled[value]
+        }
+    end
+
+    local function run(first: integer, count: integer): {integer}
+        local values: {integer} = {}
+        for index = 1, count do
+            values[index] = numbers[g.operands[first + index - 1]]
+        end
+
+        return values
+    end
+
+    -- An origin can be a later parameter of the block, so they are set at the end.
+    local made: {integer} = {}
+    for block = 1, #g.firsts do
+        local kept: {integer}, parameters: {Defined} = {}, {}
+        local first = g.parameterStarts[block]
+        for place = first, first + g.parameterCounts[block] - 1 do
+            local parameter = g.defined[place]
+            if stand[parameter] == parameter then
+                kept[#kept + 1], parameters[#parameters + 1] = parameter, defines(parameter)
+            else
+                numbers[parameter] = numbers[stand[parameter] as integer]
+            end
+        end
+        local _, ids = graphs.block(out, parameters)
+        for index, parameter in ipairs(kept) do
+            numbers[parameter], made[ids[index]] = ids[index], parameter
+        end
+        for at = g.firsts[block], g.firsts[block] + g.counts[block] - 1 do
+            local edges: {Edge} = {}
+            for edge = g.edgeStarts[at], g.edgeStarts[at] + g.edgeCounts[at] - 1 do
+                local target, passed = g.targets[edge], {} as {integer}
+                if target ~= graphs.UNWIND then
+                    local count = g.passedCounts[edge]
+                    local ahead = g.parameterStarts[target] + g.parameterCounts[target] - count
+                    for index = 0, count - 1 do
+                        local parameter = g.defined[ahead + index]
+                        if stand[parameter] == parameter then
+                            passed[#passed + 1] = numbers[g.operands[g.passedStarts[edge] + index]]
+                        end
+                    end
+                end
+                edges[#edges + 1] = {to = target, passes = passed}
+            end
+            local results: {Defined} = {}
+            for index = 1, g.resultCounts[at] do
+                results[index] = defines(g.defined[g.resultStarts[at] + index - 1])
+            end
+            local number, given = graphs.emit(
+                out,
+                operations.OPERATIONS[g.kinds[at]].name,
+                g.arguments[at],
+                run(g.operandStarts[at], g.operandCounts[at]),
+                results,
+                g.immediates[at],
+                edges,
+                g.positions[at]
+            )
+            for index, id in ipairs(given) do
+                local value = g.defined[g.resultStarts[at] + index - 1]
+                numbers[value], made[id] = id, value
+            end
+            local labels = g.labels[at]
+            if labels ~= nil then
+                out.labels[number] = relabeled(labels as {Label}, numbers)
+            end
+        end
+    end
+    for id, value in ipairs(made) do
+        local origin = g.origins[value]
+        out.origins[id] = origin > 0 and numbers[origin] or origin
+    end
+
+    return out
+end

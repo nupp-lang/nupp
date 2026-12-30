@@ -277,8 +277,8 @@ export function raising(p: Place, args: {integer}): nil
         ownedblocks.raise(p.of.w, p.s, raised, p.s.pending)
     else
         local passes: {integer} = {raised}
-        for _, passed in ipairs(edge.passes) do
-            passes[#passes + 1] = passed
+        for _, each in ipairs(edge.passes) do
+            passes[#passes + 1] = each
         end
         operate(p, "jump", 0, {}, {}, {}, nil, {
             fails = function(_: Open): Edge

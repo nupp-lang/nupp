@@ -8,6 +8,7 @@ so a program has the same functions here as it has in an image.
 
 const contracts = require("nupp.compiler.vm.coregraphcontracts")
 const exacttypes = require("nupp.compiler.vm.exacttypes")
+const across = require("nupp.compiler.ir.across")
 const lower = require("nupp.compiler.ir.lower")
 const programtyping = require("nupp.compiler.vm.programtyping")
 const {type Graph} = require("nupp.core.ir.graph")
@@ -72,7 +73,7 @@ export function of(compiled: any): Program
     local unit = units.new("")
     local functions = lower.lower(unit.types, sources, normalized.contracts, declared, unit.sources as {Line})
     for index, source in ipairs(sources) do
-        unit.functions[index] = functions[source.id] as Graph
+        unit.functions[index] = across.of(functions[source.id] as Graph)
     end
     local modules: {Module} = {}
     for index, module in ipairs(compiled.header.modules as {any}) do
