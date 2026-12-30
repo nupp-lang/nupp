@@ -1,320 +1,176 @@
 -- The allocations a file's typed bytecode leaves on the collected heap
-local linetable = require("nupp.compiler.vm.linetable")
 -- (nupp.compiler.vm.fallbackreport), as `nupp bc --fallbacks` lists them.
-local linetable = require("nupp.compiler.vm.linetable")
 local M = {}
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 local loader: any = require
-local linetable = require("nupp.compiler.vm.linetable")
 local coreinspect: any = loader("nupp.compiler.vm.coreinspect")
-local linetable = require("nupp.compiler.vm.linetable")
+local linetable: any = loader("nupp.compiler.vm.linetable")
 local fallbackreport: any = loader("nupp.compiler.vm.fallbackreport")
-local linetable = require("nupp.compiler.vm.linetable")
 local scratchdir: any = loader("tests.helpers.scratchdir")
-local linetable = require("nupp.compiler.vm.linetable")
 local test = loader("assert")
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 const SOURCE = [[
-local linetable = require("nupp.compiler.vm.linetable")
 export record Point
-local linetable = require("nupp.compiler.vm.linetable")
     x: number
-local linetable = require("nupp.compiler.vm.linetable")
     y: number
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 export function stays(): number
-local linetable = require("nupp.compiler.vm.linetable")
     local point = Point(x = 1.0, y = 2.0)
-local linetable = require("nupp.compiler.vm.linetable")
     return point.x + point.y
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 export function returned(): Point
-local linetable = require("nupp.compiler.vm.linetable")
     return Point(x = 1.0, y = 3.0)
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 export function items(n: integer): integer
-local linetable = require("nupp.compiler.vm.linetable")
     local found: {integer} = {}
-local linetable = require("nupp.compiler.vm.linetable")
     found[1] = n
-local linetable = require("nupp.compiler.vm.linetable")
     return found[1]
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 export function joined(a: string, b: string): string
-local linetable = require("nupp.compiler.vm.linetable")
     return a .. b
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 export function counts(a: integer, b: integer): integer
-local linetable = require("nupp.compiler.vm.linetable")
     return a + b
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 export record Batch
-local linetable = require("nupp.compiler.vm.linetable")
     samples: {integer}
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 export function batch(a: integer, b: integer): Batch
-local linetable = require("nupp.compiler.vm.linetable")
     local samples: {integer} = {a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b, a, b}
-local linetable = require("nupp.compiler.vm.linetable")
     return Batch(samples = samples)
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 export function adder(base: integer): function(integer): integer
-local linetable = require("nupp.compiler.vm.linetable")
     return function(n: integer): integer
-local linetable = require("nupp.compiler.vm.linetable")
         return n + base
-local linetable = require("nupp.compiler.vm.linetable")
     end
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 export function summing(base: integer): function(integer): integer
-local linetable = require("nupp.compiler.vm.linetable")
     local total = base
-local linetable = require("nupp.compiler.vm.linetable")
     return function(n: integer): integer
-local linetable = require("nupp.compiler.vm.linetable")
         total += n
-local linetable = require("nupp.compiler.vm.linetable")
         return total
-local linetable = require("nupp.compiler.vm.linetable")
     end
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 local sub = string.sub
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 export function begins(text: string, with: string): boolean
-local linetable = require("nupp.compiler.vm.linetable")
     return sub(text, 1, 1) == with
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 export function lasts(text: string): boolean
-local linetable = require("nupp.compiler.vm.linetable")
     return "." ~= sub(text, -1)
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 ]]
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 -- The line of SOURCE each function the report names starts on.
-local linetable = require("nupp.compiler.vm.linetable")
 const STARTS: {[string]: integer} = {returned = 11, joined = 21, batch = 33, adder = 38, summing = 44}
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 -- The report of SOURCE: each function's lines and reasons.
-local linetable = require("nupp.compiler.vm.linetable")
 local function reported(): {[string]: string}
-local linetable = require("nupp.compiler.vm.linetable")
     local dir = scratchdir.holding({["nupp.lua"] = "return {include = {\".\"}}\n", ["sample.nupp"] = SOURCE})
-local linetable = require("nupp.compiler.vm.linetable")
     local ok, found, problem = pcall(coreinspect.fallbacks, dir, dir .. "/sample.nupp")
-local linetable = require("nupp.compiler.vm.linetable")
     scratchdir.remove(dir)
-local linetable = require("nupp.compiler.vm.linetable")
     assert(ok, tostring(found))
-local linetable = require("nupp.compiler.vm.linetable")
     assert(found, problem and problem.message)
-local linetable = require("nupp.compiler.vm.linetable")
     local out: {[string]: string} = {}
-local linetable = require("nupp.compiler.vm.linetable")
     for _, fallback in ipairs(found) do
-local linetable = require("nupp.compiler.vm.linetable")
         test.eq(fallback.firstLine, STARTS[fallback.name], fallback.name .. " starts on its first line")
-local linetable = require("nupp.compiler.vm.linetable")
         local row = ("%d %s"):format(fallback.line, fallback.reason)
-local linetable = require("nupp.compiler.vm.linetable")
         local before = out[fallback.name]
-local linetable = require("nupp.compiler.vm.linetable")
         out[fallback.name] = before and before .. "; " .. row or row
-local linetable = require("nupp.compiler.vm.linetable")
     end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
     return out
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 function M.listsWhatTheBytecodeLeavesOnTheCollectedHeap(): nil
-local linetable = require("nupp.compiler.vm.linetable")
     local found = reported()
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(found.stays, nil, "a record in frame storage")
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(found.counts, nil, "a function that allocates nothing")
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(found.begins, nil, "a substring that is only compared")
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(found.lasts, nil, "a substring that is only compared, on the right")
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(found.returned, "12 a record: it is returned")
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(found.joined, "22 a string: it is returned")
-local linetable = require("nupp.compiler.vm.linetable")
     -- Twenty elements alone would go on the raw stack, which the return frees.
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(found.batch, "34 an array: it is used as a value; 35 a record: it is returned")
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(found.items, nil, "an array in frame storage")
-local linetable = require("nupp.compiler.vm.linetable")
     test(not (found.adder or ""):find("a local a closure captures", 1, true), "a captured value takes no cell")
-local linetable = require("nupp.compiler.vm.linetable")
     test((found.summing or ""):find("45 a local a closure captures", 1, true), "a captured variable shares one")
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 function M.leavesOutWhatTheLoweringAdds(): nil
-local linetable = require("nupp.compiler.vm.linetable")
     for name in pairs(reported()) do
-local linetable = require("nupp.compiler.vm.linetable")
         test.eq(SOURCE:find("function " .. name, 1, true) ~= nil, true, name)
-local linetable = require("nupp.compiler.vm.linetable")
     end
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 -- A callee that builds its result where the call says leaves the answer to the call.
-local linetable = require("nupp.compiler.vm.linetable")
 function M.aCallThatGivesNoStorageIsReported(): nil
-local linetable = require("nupp.compiler.vm.linetable")
     local catalog = {
-local linetable = require("nupp.compiler.vm.linetable")
         modules = {{parsed = {root = {}, analysis = {functions = {}, byDefinition = {}, bodies = {}}}}},
-local linetable = require("nupp.compiler.vm.linetable")
         owners = {{name = "make", kind = "function"}, {name = "use", kind = "function"}}
-local linetable = require("nupp.compiler.vm.linetable")
     }
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
     local function report(destination: integer, result: integer): any
-local linetable = require("nupp.compiler.vm.linetable")
         return fallbackreport.of(
-local linetable = require("nupp.compiler.vm.linetable")
             {
-local linetable = require("nupp.compiler.vm.linetable")
                 functions = {
-local linetable = require("nupp.compiler.vm.linetable")
                     {
-local linetable = require("nupp.compiler.vm.linetable")
                         owner = 0,
-local linetable = require("nupp.compiler.vm.linetable")
                         instructions = {{"ENTER", 0, 0, 0, 1, 1 << 32 | result << 40}, {"NEW.RESULT", 0, 0, 1, 1}},
-local linetable = require("nupp.compiler.vm.linetable")
                         lines = linetable.pack({2, 2})
-local linetable = require("nupp.compiler.vm.linetable")
                     },
-local linetable = require("nupp.compiler.vm.linetable")
-                    {owner = 1, instructions = {{"CALLT", 0, 0, 0, destination << 8, 0}, {"Ret", 0}}, lines = linetable.pack({5, 5})}
-local linetable = require("nupp.compiler.vm.linetable")
+                    {
+                        owner = 1,
+                        instructions = {{"CALLT", 0, 0, 0, destination << 8, 0}, {"Ret", 0}},
+                        lines = linetable.pack({5, 5})
+                    }
                 }
-local linetable = require("nupp.compiler.vm.linetable")
             },
-local linetable = require("nupp.compiler.vm.linetable")
             catalog
-local linetable = require("nupp.compiler.vm.linetable")
         )
-local linetable = require("nupp.compiler.vm.linetable")
     end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
     local found = report(0, 1)
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(#found, 1)
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(found[1].name, "use")
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(found[1].reason, "the record make builds for this call, which keeps no storage for it")
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(#report(1, 1), 0, "a call for frame storage")
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(#report(0, 0), 0, "a call with no object result")
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 -- An instruction this list does not know must not pass for one that allocates nothing.
-local linetable = require("nupp.compiler.vm.linetable")
 function M.aLibraryCallNobodyListedIsReported(): nil
-local linetable = require("nupp.compiler.vm.linetable")
     local catalog = {
-local linetable = require("nupp.compiler.vm.linetable")
         modules = {{parsed = {root = {}, analysis = {functions = {}, byDefinition = {}, bodies = {}}}}},
-local linetable = require("nupp.compiler.vm.linetable")
         owners = {{name = "f", kind = "function"}}
-local linetable = require("nupp.compiler.vm.linetable")
     }
-local linetable = require("nupp.compiler.vm.linetable")
-    local code = {functions = {{owner = 0, instructions = {{"LibCall", 0, 65535, 0, 0}, {"Ret", 0}}, lines = linetable.pack({3, 4})}}}
-local linetable = require("nupp.compiler.vm.linetable")
+    local code = {
+        functions = {
+            {
+                owner = 0,
+                instructions = {{"LibCall", 0, 65535, 0, 0}, {"Ret", 0}},
+                lines = linetable.pack({
+                    3,
+                    4
+                })
+            }
+        }
+    }
     local found = fallbackreport.of(code, catalog)
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(#found, 1)
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(found[1].line, 3)
-local linetable = require("nupp.compiler.vm.linetable")
     test.eq(found[1].reason, "the library call UNKNOWN may allocate its result")
-local linetable = require("nupp.compiler.vm.linetable")
 end
-local linetable = require("nupp.compiler.vm.linetable")
 
-local linetable = require("nupp.compiler.vm.linetable")
 return M
-local linetable = require("nupp.compiler.vm.linetable")

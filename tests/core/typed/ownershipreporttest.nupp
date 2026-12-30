@@ -4,6 +4,7 @@ local M = {}
 
 local loader: any = require
 local coreinspect: any = loader("nupp.compiler.vm.coreinspect")
+local linetable: any = loader("nupp.compiler.vm.linetable")
 local ownershipreport: any = loader("nupp.compiler.vm.ownershipreport")
 local functionfacts: any = loader("tests.helpers.functionfacts")
 local scratchdir: any = loader("tests.helpers.scratchdir")
@@ -211,7 +212,6 @@ end
             "sample.nupp"
         ] = [[
 local points = require("points")
-local linetable = require("nupp.compiler.vm.linetable")
 local kept: {[integer]: points.Point} = {}
 export function takes(): number
     local point = points.make(1.0)

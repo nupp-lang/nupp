@@ -1,7 +1,8 @@
 -- The source lines of a function's instructions, kept as an artifact holds them.
 
 local test = require("assert")
-local linetable = require("nupp.compiler.vm.linetable")
+local loader: any = require
+local linetable: any = loader("nupp.compiler.vm.linetable")
 
 export function eachLineIsAWord(): nil
     const packed = linetable.pack({1, 1, 0, 258, 70000, 16909060})
