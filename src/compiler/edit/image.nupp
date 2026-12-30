@@ -1,6 +1,7 @@
 -- NUPPIR v1 for the plain integer subset. The two plain types and the
 -- one- and two-parameter signatures have the same IDs in every module.
 import compiler.edit.binary
+import compiler.edit.rows
 import compiler.edit.ir
 
 const word = binary.word
@@ -24,7 +25,7 @@ local function intern(index: Index, name: string): integer
     return nextId
 end
 
-local function body(b: ir.Body, index: Index): string
+local function body(b: rows.Body, index: Index): string
     local values: {string}, blocks: {string}, edges: {string} = {}, {}, {}
     for i, kind in ipairs(b.types) do
         values[i] = words({kind, 0, 0})
@@ -95,12 +96,17 @@ local function assemble(sections: {string}): string
         sections[i] = binary.pad(section, (#section + 7) // 8 * 8)
         offset += #sections[i]
     end
-    local rows = table.concat(directory)
+    local directoryBytes = table.concat(directory)
 
-    return "NUPPIR\0\1" .. words({1, 0, #sections, offset}) .. digest(rows) .. rows .. table.concat(sections)
+    return "NUPPIR\0\1" .. words({
+        1,
+        0,
+        #sections,
+        offset
+    }) .. digest(directoryBytes) .. directoryBytes .. table.concat(sections)
 end
 
-export function write(program: {[string]: ir.Body}): string
+export function write(program: {[string]: rows.Body}): string
     local order: {string} = {}
     local signatures: ir.Signatures = {}
     for name, b in pairs(program) do
@@ -121,6 +127,7 @@ export function write(program: {[string]: ir.Body}): string
         local b = assert(program[name])
         local start = #needs
         local used: {[string]: boolean} = {}
+        assert(not b.framed, "effectful body requires frame metadata")
         ir.verify(b, signatures)
         for at, op in ipairs(b.operations) do
             local callee = b.names[at]

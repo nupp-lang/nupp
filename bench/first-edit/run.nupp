@@ -1,5 +1,6 @@
 import compiler.edit.source
 import compiler.edit.native
+import compiler.edit.rows
 import compiler.edit.ir
 import compiler.edit.macho
 import compiler.edit.binary
@@ -19,7 +20,7 @@ for _, name in ipairs({"run", "same", "boundary"}) do
 end
 
 local function expected(text: string): string
-    local known: ir.Signatures, program: {[string]: ir.Body} = {}, {}
+    local known: ir.Signatures, program: {[string]: rows.Body} = {}, {}
     for _, d in ipairs(source.parse(text)) do
         local body = ir.check(text, d, known)
         ir.verify(body, known)

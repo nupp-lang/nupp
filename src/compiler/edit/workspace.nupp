@@ -1,0 +1,118 @@
+-- An editor publishes one completed revision at a time. Staging prevents
+-- cancellation or a diagnostic from evicting the last good fragments.
+import compiler.edit.modules
+import compiler.edit.native
+import compiler.edit.session
+import compiler.edit.store
+
+export type Workspace = {
+    root: string,
+    target: native.Target,
+    workers: integer,
+    cache: store.Cache,
+    files: modules.Sources,
+    current: session.Revision?,
+    generation: integer
+}
+
+export function open(root: string, target: native.Target, workers: integer, cache: store.Cache?): Workspace
+    return {
+        root = root,
+        target = target,
+        workers = workers,
+        cache = cache or store.new(),
+        files = {},
+        current = nil,
+        generation = 0
+    }
+end
+
+export function close(w: Workspace): nil
+    w.generation += 1
+    w.current, w.files, w.cache = nil, {}, store.new()
+end
+
+local function equal(a: modules.Sources, b: modules.Sources): boolean
+    for path, text in pairs(a) do
+        if b[path] ~= text then
+            return false
+        end
+    end
+    for path in pairs(b) do
+        if a[path] == nil then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function unchanged(r: session.Revision): session.Revision
+    return {
+        parent = r.entries,
+        entries = r.entries,
+        target = r.target,
+        effects = r.effects,
+        checked = {},
+        selected = {},
+        changed = {},
+        layoutChanged = false,
+        optimizeMs = 0,
+        encodeMs = 0
+    }
+end
+
+export function refresh(w: Workspace, changes: modules.Sources, cancelled: (function(): boolean)?): session.Revision?
+    w.generation += 1
+    local generation = w.generation
+
+    local function checkpoint(): nil
+        if cancelled and cancelled() or w.generation ~= generation then
+            error("edit cancelled", 0)
+        end
+    end
+
+    local function build(): session.Revision
+        checkpoint()
+        local previous = w.current
+        if previous and equal(w.files, changes) then
+            return unchanged(previous)
+        end
+        local files: modules.Sources = {}
+        for path, text in pairs(changes) do
+            files[path] = text
+        end
+        local staged = store.new()
+        local saved = w.cache
+        staged.lookup = function(key: string): string?
+            return saved.entries[key] or saved.lookup(key)
+        end
+        local declarations = modules.resolve(w.root, files)
+        local nextRevision = session.compileDeclarations(
+            declarations,
+            w.target,
+            staged,
+            previous,
+            true,
+            w.workers,
+            checkpoint
+        )
+        checkpoint()
+        for _, key in ipairs(staged.order) do
+            store.remember(saved, key, assert(staged.entries[key]))
+        end
+        w.files, w.current = files, nextRevision
+
+        return nextRevision
+    end
+
+    local ok, value = pcall(build)
+    if ok then
+        return value
+    end
+    if value ~= "edit cancelled" then
+        error(value, 0)
+    end
+
+    return nil
+end

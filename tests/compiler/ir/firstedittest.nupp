@@ -3,6 +3,7 @@
 import compiler.edit.binary
 import compiler.edit.decisions
 import compiler.edit.image
+import compiler.edit.rows
 import compiler.edit.ir
 import compiler.edit.native
 import compiler.edit.modules
@@ -10,6 +11,8 @@ import compiler.edit.link
 import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.store
+import compiler.edit.task
+import compiler.edit.workspace
 
 local M = {}
 const PROGRAM = [[local function sign(x: integer): integer
@@ -26,8 +29,8 @@ export function same(x: integer, y: integer): integer
     return y
 end]]
 
-local function checked(text: string): {[string]: ir.Body}
-    local known: ir.Signatures, program: {[string]: ir.Body} = {}, {}
+local function checked(text: string): {[string]: rows.Body}
+    local known: ir.Signatures, program: {[string]: rows.Body} = {}, {}
     for _, d in ipairs(source.parse(text)) do
         local b = ir.check(text, d, known)
         ir.verify(b, known)
@@ -40,7 +43,7 @@ end
 function M.portableImageAndSignedBoundaries(): nil
     local program = checked(PROGRAM)
     local data = image.write(program)
-    local shuffled: {[string]: ir.Body} = {}
+    local shuffled: {[string]: rows.Body} = {}
     for _, key in ipairs({"sign", "same", "run"}) do
         shuffled[key] = assert(program[key])
     end
@@ -56,8 +59,8 @@ function M.portableImageAndSignedBoundaries(): nil
     for _, x in ipairs({math.mininteger, -1, 0, 1, math.maxinteger}) do
         local got = ir.evaluate(program, "run", x, 0)
         assert(got == (x < 0 and -7 or x))
-        local task = interpret.start(oracle, "run", {x})
-        assert(interpret.run(task) == "done" and task.gives[1] == got)
+        local execution = interpret.start(oracle, "run", {x})
+        assert(interpret.run(execution) == "done" and execution.gives[1] == got)
         assert(ir.evaluate(program, "same", x, x) == 5)
     end
     local extremes = checked(
@@ -68,7 +71,7 @@ function M.portableImageAndSignedBoundaries(): nil
     assert(ir.evaluate(extremes, "f", 0, 0) == math.maxinteger)
 end
 
-local function compare(target: native.Target, b: ir.Body, tests: integer, nodes: integer): nil
+local function compare(target: native.Target, b: rows.Body, tests: integer, nodes: integer): nil
     local function emit(share: boolean, collide: boolean, budget: integer): native.Fragment
         return native.encode(target, decisions.reduce(b, share, collide, budget), 0, {})
     end
@@ -104,7 +107,7 @@ function M.canonicalTestsAndSharedTails(): nil
         return 5 end]]
     )
 
-    local function canonical(b: ir.Body): string
+    local function canonical(b: rows.Body): string
         return native.encode("arm64", decisions.reduce(b, true, true, 8192), 0, {}).code
     end
 
@@ -131,7 +134,7 @@ function M.aSharedComparisonNeedsMatchingFlagsOnBothPaths(): nil
 end
 
 function M.rejectsUnsupportedTextAndBadGraphs(): nil
-    for _, fragment in ipairs({"missing", "12 + 3", "9223372036854775808", "-9223372036854775809", "false"}) do
+    for _, fragment in ipairs({"missing", "12 / 3", "9223372036854775808", "-9223372036854775809", "false"}) do
         local ok, reason = pcall(checked, "local function f(x: integer): integer\n  return " .. fragment .. "\nend")
         assert(not ok and tostring(reason):match("^2:%d+:"))
     end
@@ -210,6 +213,91 @@ end]]
     assert(not pcall(build, cold))
     files["query.kinds"] = "import missing"
     assert(not pcall(build, cold))
+end
+
+function M.ownedValuesEndOnEveryExit(): nil
+    local text = link.read("bench/first-edit/owned.nupp")
+    local b = assert(checked(text).sum)
+
+    local function finish(x: integer, y: integer, cancel: boolean, status: integer, discarded: integer): integer
+        local frame = task.start(b, x, y)
+        task.step(frame, false)
+        if frame.status == task.WAITING then
+            assert(frame.drops == 0)
+            task.step(frame, cancel)
+        end
+        assert(frame.status == status and frame.drops == 2 and frame.discarded == discarded)
+        assert(next(frame.objects) == nil and not pcall(task.step, frame, false))
+
+        return frame.result
+    end
+
+    assert(finish(11, 3, false, task.DONE, 0) == 5)
+    finish(11, 3, true, task.CANCELLED, 0)
+    finish(math.maxinteger, 1, false, task.OVERFLOW, 1)
+    finish(0, math.mininteger, false, task.OVERFLOW, 0)
+    finish(math.mininteger, 2, false, task.OVERFLOW, 0)
+    local invalid = text:gsub("coroutine.yield%(%)", "own.drop(numbers)")
+    local ok, reason = pcall(checked, invalid)
+    assert(not ok and tostring(reason):find("use after drop", 1, true))
+    local invalidAlias = text:gsub("alias.value = copied.left", "own.drop(alias)")
+    assert(not pcall(checked, invalidAlias))
+    for _, drops in pairs(assert(b.cleanup)) do
+        if #drops > 0 then
+            table.remove(drops)
+            break
+        end
+    end
+    assert(not pcall(ir.verify, b, {}))
+end
+
+function M.cancelDoesNotPublishOrEvict(): nil
+    local w = workspace.open("app", "arm64", 1, nil)
+    local files: modules.Sources = {
+        app = [[import job
+export function run(x: integer): integer return job.get(x) end]],
+        job = "export function get(x: integer): integer return x end"
+    }
+    local initial = assert(workspace.refresh(w, files))
+    assert(#initial.checked == 2 and initial.effects["app.run"] == 0)
+    local snapshot = store.snapshot(w.cache)
+    files.job = "export function get(x: integer): integer coroutine.yield() return x end"
+    local polls: integer = 0
+
+    local function cancel(): boolean
+        polls += 1
+        return polls == 5
+    end
+
+    assert(workspace.refresh(w, files, cancel) == nil and polls == 5)
+    assert(w.current == initial and store.snapshot(w.cache) == snapshot)
+    local suspended = assert(workspace.refresh(w, files))
+    assert(table.concat(suspended.checked, ",") == "job.get,app.run")
+    assert(assert(suspended.effects["app.run"]) & session.SUSPENDS ~= 0)
+    assert(#suspended.changed == 1)
+    local stable = assert(workspace.refresh(w, files))
+    assert(stable.entries == suspended.entries and #stable.selected == 0)
+    files.job = "export function get(x: integer): integer return missing end"
+    assert(not pcall(workspace.refresh, w, files))
+    assert(w.current == suspended)
+    workspace.close(w)
+    assert(w.current == nil and w.cache.size == 0 and next(w.files) == nil)
+    assert(#initial.entries == 2)
+end
+
+function M.onlyLiveScalarsSurviveSuspension(): nil
+    local program = checked(
+        [[export function hold(x: integer, y: integer): integer
+        local temp = x + y
+        coroutine.yield()
+        return temp - x
+    end]]
+    )
+    local f = task.start(assert(program.hold), 12, -5)
+    task.step(f, false)
+    assert(f.values[1] == 12 and f.values[2] == nil and f.values[3] == 7)
+    task.step(f, false)
+    assert(f.status == task.DONE and f.result == -5)
 end
 
 return M

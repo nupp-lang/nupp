@@ -1,0 +1,26 @@
+local struct Pair
+    left: integer
+    right: integer
+end
+
+local record Cell<T>
+    value: T
+end
+
+export function sum(x: integer, y: integer) yields() resumes(): integer
+    local pair = Pair(x, y)
+    local copied = pair
+    copied.left = y
+    local cell = Cell(value = pair.left)
+    local alias = cell
+    alias.value = copied.left
+    local numbers: {integer} = {cell.value, pair.left + pair.right}
+    numbers[1] = numbers[1] * y
+    coroutine.yield()
+
+    return numbers[2] - numbers[1]
+end
+
+export function run(x: integer, y: integer) yields() resumes(): integer
+    return sum(x, y)
+end

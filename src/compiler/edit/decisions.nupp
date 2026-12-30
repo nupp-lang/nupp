@@ -1,5 +1,6 @@
 -- Function-local instruction selection graph. Only total i64 comparisons
 -- enter the ordered decision diagram. A call is an opaque terminal.
+import compiler.edit.rows
 import compiler.edit.ir
 import compiler.edit.capacity
 import compiler.edit.limits
@@ -118,7 +119,7 @@ local function selectNode(o: Owner, test: Node, yes: integer, no: integer): inte
     return split(o, top, positive, negative)
 end
 
-local function build(b: ir.Body, share: boolean, collide: boolean, budget: integer): Plan
+local function build(b: rows.Body, share: boolean, collide: boolean, budget: integer): Plan
     local plan: Plan = {nodes = {}, root = 0, exhausted = false}
     local o: Owner = {plan = plan, buckets = {}, keys = {}, budget = budget, collide = collide, share = share}
     local roots: {integer} = {}
@@ -161,7 +162,8 @@ local function build(b: ir.Body, share: boolean, collide: boolean, budget: integ
     return plan
 end
 
-export function reduce(b: ir.Body, share: boolean, collide: boolean, budget: integer): Plan
+export function reduce(b: rows.Body, share: boolean, collide: boolean, budget: integer): Plan
+    assert(not b.framed, "a decision cannot cross an effect")
     local ok, result = pcall(build, b, share, collide, limits.budget(budget))
     if ok then
         return result

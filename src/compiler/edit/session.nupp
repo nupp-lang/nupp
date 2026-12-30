@@ -1,6 +1,6 @@
--- The only callable summary in this slice is a total, non-suspending
--- plain-i64 function. No claims, inlining, or compile-time body reads.
--- Only the callee signature and the relative slot enter a caller's key.
+-- Only a callee's signature, frame requirements and relative slot enter
+-- the caller key. A body change can change suspension without a type edit.
+import compiler.edit.flow
 import compiler.edit.binary
 import compiler.edit.selection
 import compiler.edit.ir
@@ -19,6 +19,7 @@ export type Revision = {
     parent: {Entry}?,
     target: native.Target,
     entries: {Entry},
+    effects: {[string]: integer},
     changed: {integer},
     checked: {string},
     selected: {string},
@@ -27,15 +28,48 @@ export type Revision = {
     encodeMs: number
 }
 
+export const FRAMED = 1
+export const FAILS = 2
+export const SUSPENDS = 4
+
+local function summary(d: source.Declaration, effects: {[string]: integer}): integer
+    local flags = #d.actions > 0 and FRAMED or 0
+    for _, a in ipairs(d.actions) do
+        if a.kind == "yield" then
+            flags = flags | SUSPENDS
+        end
+        for _, arg in ipairs(a.args) do
+            if arg.op ~= "" then
+                flags = flags | FAILS
+            end
+        end
+    end
+    for _, s in ipairs(d.body) do
+        if flow.arithmetic(s.op) ~= 0 then
+            flags = flags | FRAMED | FAILS
+        end
+        if s.op == "call" then
+            local called = effects[s.left.text] or 0
+            if called ~= 0 and #d.body ~= 1 then
+                source.reject(d.source, s.left.at, "a framed call requires an unconditional tail transfer")
+            end
+            flags = flags | called
+        end
+    end
+
+    return flags
+end
+
 local function identity(
     d: source.Declaration,
     known: ir.Signatures,
     slots: native.Slots,
     base: integer,
     target: native.Target,
-    share: boolean
+    share: boolean,
+    effects: integer
 ): string
-    local parts: {string} = {"i64-plain-v2", target, tostring(share), d.text}
+    local parts: {string} = {"i64-frame-v2", target, tostring(share), tostring(effects), d.text}
     for _, input in ipairs(d.inputs) do
         parts[#parts + 1] = input
     end
@@ -78,10 +112,19 @@ local function dispatch(work: {Work}, results: {selection.Result}, i: integer, l
     results[i] = task:await()
 end
 
-local function selectAll(r: Revision, cache: store.Cache, work: {Work}, workers: integer): nil
+local function selectAll(
+    r: Revision,
+    cache: store.Cache,
+    work: {Work},
+    workers: integer,
+    checkpoint: (function(): nil)?
+): nil
     local results: {selection.Result} = {}
     for i = 1, #work, workers do
         dispatch(work, results, i, math.min(#work, i + workers - 1))
+        if checkpoint then
+            checkpoint()
+        end
     end
     for i, item in ipairs(work) do
         accept(r, cache, item.index, results[i])
@@ -94,16 +137,19 @@ export function compileDeclarations(
     cache: store.Cache,
     previous: Revision?,
     share: boolean,
-    workers: integer?
+    workers: integer?,
+    checkpoint: (function(): nil)?
 ): Revision
     local limit = limits.workers(workers or 1)
     assert(limit > 0, "invalid worker count")
     local known: ir.Signatures, slots: native.Slots, work: {Work} = {}, {}, {}
+    local effects: {[string]: integer} = {}
     local revision: Revision = {
         parent = previous and previous.entries,
         target = target,
         changed = {},
         entries = {},
+        effects = effects,
         checked = {},
         selected = {},
         optimizeMs = 0,
@@ -111,8 +157,13 @@ export function compileDeclarations(
         layoutChanged = previous == nil or previous.target ~= target or #previous.entries ~= #declarations
     }
     for i, d in ipairs(declarations) do
+        if checkpoint then
+            checkpoint()
+        end
         local base = i * macho.SLOT
-        local key = identity(d, known, slots, base, target, share)
+        local flags = summary(d, effects)
+        effects[d.name] = flags
+        local key = identity(d, known, slots, base, target, share, flags)
         local code = cache.entries[key] or cache.lookup(key)
         if code == nil then
             local body = ir.check(d.source, d, known)
@@ -141,7 +192,7 @@ export function compileDeclarations(
         revision.entries[i] = {name = d.name, key = key, code = code or ""}
         known[d.name], slots[d.name] = #d.parameters, base
     end
-    selectAll(revision, cache, work, limit)
+    selectAll(revision, cache, work, limit, checkpoint)
     if previous ~= nil and not revision.layoutChanged then
         local patch: {integer} = {}
         for _, i in ipairs(revision.changed) do

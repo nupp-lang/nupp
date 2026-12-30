@@ -1,4 +1,7 @@
+compiler.edit.flow arithmetic
 compiler.edit.ir evaluate
+compiler.edit.limits budget
+compiler.edit.limits workers
 debug.log callback
 debug.log level
 debug.log levelname

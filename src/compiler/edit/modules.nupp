@@ -1,7 +1,6 @@
 -- Resolve a closed set of source buffers. Names in IR and native slots
 -- are package qualified. Only referenced constant values enter body keys.
 import compiler.edit.source
-import compiler.edit.ir
 
 export type Sources = {[string]: string}
 local type Scope = {
@@ -24,8 +23,10 @@ local function bind(d: source.Declaration, names: Scope): nil
         return false
     end
 
+    local locals: {[string]: boolean} = {}
+
     local function resolve(t: source.Token): source.Token
-        if parameter(t.text) or t.text:match("^%-?%d+$") then
+        if locals[t.text:match("^[%a_][%w_]*") or ""] or parameter(t.text) or t.text:match("^%-?%d+$") then
             return t
         end
         local value = names.constants[t.text]
@@ -37,6 +38,17 @@ local function bind(d: source.Declaration, names: Scope): nil
         return {at = t.at, text = value}
     end
 
+    for _, action in ipairs(d.actions) do
+        for _, arg in ipairs(action.args) do
+            arg.left = resolve(arg.left)
+            if arg.op ~= "" then
+                arg.right = resolve(arg.right)
+            end
+        end
+        if action.kind ~= "write" and action.kind ~= "drop" and action.kind ~= "yield" then
+            locals[action.key.text] = true
+        end
+    end
     for _, s in ipairs(d.body) do
         if s.op == "call" then
             local fn = names.functions[s.left.text]
@@ -85,7 +97,7 @@ export function resolve(root: string, files: Sources): {source.Declaration}
             end
         end
         for _, item in ipairs(unit.constants) do
-            local value = tostring(ir.integerValue(text, item.value))
+            local value = tostring(source.integerValue(text, item.value))
             names.constants[item.name.text] = value
             if item.public then
                 public.constants[item.name.text] = value
