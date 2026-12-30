@@ -9,6 +9,7 @@ nothing and answers the name of its error (nupp.core.ir.errors).
 local errors = require("nupp.core.ir.errors")
 local graphs = require("nupp.core.ir.graph")
 local objects = require("nupp.core.ir.objects")
+local dynamic = require("nupp.core.ir.dynamic")
 local scalars = require("nupp.core.ir.scalars")
 local tasks = require("nupp.core.ir.task")
 local view = require("nupp.core.ir.view")
@@ -396,6 +397,27 @@ local function anyTo(t: tasks.Task, f: tasks.Frame, at: integer): string?
     return nil
 end
 
+HANDLERS["any.number"] = function(t, f, at)
+    local held = operand(f, at, 0)
+    local value: any = held is objects.Dynamic and held.value or nil
+    if type(value) ~= "number" then
+        return errors.WRONG_TYPE
+    elseif t.program.types.rows[view.argumentOf(f.graph, at)].kind == "f64" then
+        give(f, at, 0, (value as number) + 0.0)
+    else
+        local whole, problem = scalars.toInteger(scalars.WIDTHS.i64 as scalars.Width, (value as number) + 0.0)
+        if math.type(value) == "integer" then
+            whole, problem = value as integer, nil
+        end
+        if problem ~= nil then
+            return problem
+        end
+        give(f, at, 0, whole)
+    end
+
+    return nil
+end
+
 HANDLERS["any.to"] = anyTo
 HANDLERS["any.ref"] = anyTo
 
@@ -675,6 +697,12 @@ HANDLERS["release.all"] = function(t, f, at)
     for index = 0, view.operandCount(f.graph, at) - 1 do
         releaseOne(t, f, operand(f, at, index))
     end
+
+    return nil
+end
+
+HANDLERS["table.put"] = function(t, f, at)
+    dynamic.set(t.program, operand(f, at, 0), operand(f, at, 1), operand(f, at, 2))
 
     return nil
 end

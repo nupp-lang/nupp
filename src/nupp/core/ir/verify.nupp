@@ -59,6 +59,7 @@ const SETS: {
     narrow = {"i8", "i16", "i32", "u8", "u16", "u32"},
     signed = {"i8", "i16", "i32", "i64"},
     float = {"f32", "f64"},
+    wide = {"i64", "f64"},
     scalar = {"i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64", "bool"},
     vector = {"vector"},
     ref = {

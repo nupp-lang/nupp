@@ -1,0 +1,98 @@
+--[[
+The tables that nothing but the function that makes them has seen yet, as a constructor's
+hasn't been. Such a table has no metatable, so a store into it runs no code of a program's
+and is one operation of its own (`table.put`), which ends no block.
+]]
+
+const facts = require("nupp.compiler.ir.facts")
+const records = require("nupp.compiler.ir.records")
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+const {type Source} = require("nupp.compiler.ir.facts")
+
+--- Which operations store into such a table, by block and place in it.
+export type Stores = {[integer]: {[integer]: boolean}}
+
+-- Marks what no longer is unseen once the operation `op` has `args`. Reading a table or
+-- storing into it shows it to nothing.
+local function show(unseen: {[integer]: boolean}, op: string, args: {integer}): nil
+    local first = (facts.IMMEDIATES[op] or 0) + 1
+    if op == "SetIdx" or op == "GetIdx" then
+        first = 2
+    end
+    for index = first, #args do
+        unseen[args[index]] = nil
+    end
+end
+
+local function showAll(unseen: {[integer]: boolean}, values: {integer}?): nil
+    for _, value in ipairs(values or {}) do
+        unseen[value] = nil
+    end
+end
+
+-- Goes through block `id`, whose parameters `seen` are not such tables, and marks the
+-- parameters of others that it passes anything else to. Says whether it marked one, and
+-- gives `stores` the block's own.
+local function through(g: any, id: integer, seen: {[integer]: boolean}, stores: Stores): boolean
+    local block = g.blocks[id]
+    local unseen: {[integer]: boolean}, found: {[integer]: boolean} = {}, {}
+    for _, value in ipairs(block.params) do
+        if not seen[value] then
+            unseen[value] = true
+        end
+    end
+    for at, op in ipairs(block.op) do
+        local args = block.args[at]
+        show(unseen, op, args)
+        if op == "NewTable" or op == "LibCall" and records.MAKERS[corelibrary.split(args[1])] then
+            unseen[block.dst[at]] = true
+        elseif op == "SetIdx" and unseen[args[1]] then
+            found[at] = true
+        end
+    end
+    stores[id] = found
+    local term = block.term
+    showAll(unseen, term.args)
+    showAll(unseen, term.values)
+    showAll(unseen, {term.value or 0, term.callee or 0, term.spread or 0})
+    local marked = false
+    for _, edge in ipairs(term.edges or {}) do
+        local params = g.blocks[edge.target].params
+        local ahead = #params - #edge.args
+        local times: {[integer]: integer} = {}
+        for _, value in ipairs(edge.args) do
+            times[value] = (times[value] or 0) + 1
+        end
+        for index, param in ipairs(params) do
+            local value = edge.args[index - ahead]
+            -- A table under two names could be shown by one and stored into by the
+            -- other.
+            if not seen[param] and (value == nil or not unseen[value] or times[value] ~= 1) then
+                seen[param], marked = true, true
+            end
+        end
+    end
+
+    return marked
+end
+
+--- The stores of `source` that go into a table nothing else has seen.
+export function of(source: Source): Stores
+    local g = source.graph
+    local seen: {[integer]: boolean}, stores: Stores = {}, {}
+    for _, value in ipairs(g.blocks[1].params) do
+        seen[value] = true
+    end
+    for value = 1, g.nparams do
+        seen[value] = true
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for id = 1, #g.blocks do
+            changed = through(g, id, seen, stores) or changed
+        end
+    end
+
+    return stores
+end

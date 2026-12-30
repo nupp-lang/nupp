@@ -7,10 +7,23 @@ const ENDIANNESS = 2
 const POINTER_BITS = 3
 const PARALLELISM = 4
 
+-- The field that only the runtime of native code answers.
+const NATIVE = 5
+
 export const platform = calls.systemtext(PLATFORM)
 export const architecture = calls.systemtext(ARCHITECTURE)
 export const endianness = calls.systemtext(ENDIANNESS)
 export const pointerbits = calls.systeminteger(POINTER_BITS)
+
+-- Whether the runtime answers `NATIVE`. Any other refuses it.
+local function answersNative(): boolean
+    return calls.systeminteger(NATIVE) == 1
+end
+
+const answered, isNative = pcall(answersNative)
+
+--- Whether this program runs as native code. Such a program can't load bytecode.
+export const native = answered and isNative == true
 
 export function availableparallelism(): integer
     return calls.systeminteger(PARALLELISM)
