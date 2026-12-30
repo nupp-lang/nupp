@@ -2,6 +2,7 @@
 -- are the locations of declarations that the body calls.
 import compiler.edit.decisions
 import compiler.edit.ir
+import compiler.edit.capacity
 import compiler.edit.native
 
 export type Job = {
@@ -19,7 +20,7 @@ export type Result = {
 
 export function selectBody(job: Job): Result
     local started = os.monotonic()
-    local plan = decisions.reduce(job.body, job.share, false, 8192)
+    local plan = decisions.reduce(job.body, job.share, false, capacity.WORK)
     local selected = os.monotonic()
     local fragment = native.encode(job.target, plan, job.base, job.slots)
 

@@ -5,6 +5,8 @@ import compiler.edit.decisions
 import compiler.edit.image
 import compiler.edit.ir
 import compiler.edit.native
+import compiler.edit.modules
+import compiler.edit.link
 import compiler.edit.session
 import compiler.edit.source
 import compiler.edit.store
@@ -44,11 +46,11 @@ function M.portableImageAndSignedBoundaries(): nil
     end
     assert(image.write(shuffled) == data)
     local loader: any = require
-    local modules: any = loader("nupp.core.ir.module")
+    local reader: any = loader("nupp.core.ir.module")
     local memory: any = loader("nupp.core.ir.memory")
     local admit: any = loader("nupp.core.ir.admit")
     local interpret: any = loader("nupp.core.ir.interpret")
-    local m = modules.open(memory.ofString(data), {})
+    local m = reader.open(memory.ofString(data), {})
     admit.all(admit.new(m))
     local oracle = interpret.program(m, {})
     for _, x in ipairs({math.mininteger, -1, 0, 1, math.maxinteger}) do
@@ -170,6 +172,44 @@ function M.declarationKeysAndCorruption(): nil
         local clean = store.restore(bad)
         assert(#session.compile(PROGRAM, "arm64", clean, nil, true).checked == 3)
     end
+end
+
+function M.transitiveImportsAndConstantReads(): nil
+    local files: modules.Sources = {
+        ["compiler.edit.capacity"] = link.read("src/compiler/edit/capacity.nupp"),
+        ["compiler.edit.limits"] = link.read("src/compiler/edit/limits.nupp"),
+        ["query.kinds"] = link.read("src/nupp/compiler/queries/kindnumbers.nupp"),
+        driver = [[import compiler.edit.limits
+import query.kinds
+export function threads(n: integer): integer return limits.workers(n) end
+export function kind(n: integer): integer
+    if n > kinds.COUNT then return 0 end
+    return n
+end]]
+    }
+    local cache = store.new()
+
+    local function build(previous: session.Revision?): session.Revision
+        return session.compileDeclarations(modules.resolve("driver", files), "arm64", cache, previous, true)
+    end
+
+    local cold = build(nil)
+    assert(#cold.checked == 4 and #build(cold).checked == 0)
+    local original = assert(files["compiler.edit.capacity"])
+    files["compiler.edit.capacity"] = original:gsub("WORKERS: integer = 4", "WORKERS: integer = 3")
+    local edit = build(cold)
+    assert(table.concat(edit.checked) == "compiler.edit.limits.workers")
+    assert(#edit.changed == 1 and edit.entries[3].code == cold.entries[3].code)
+    files["compiler.edit.capacity"] = original
+    assert(#build(edit).checked == 0)
+    files["query.kinds"] = assert(files["query.kinds"]):gsub("COUNT: integer = 7", "COUNT: integer = 8")
+    assert(table.concat(build(cold).checked) == "driver.kind")
+    files["query.kinds"] = "const COUNT: integer = 7"
+    assert(not pcall(build, cold))
+    files["query.kinds"] = "import driver"
+    assert(not pcall(build, cold))
+    files["query.kinds"] = "import missing"
+    assert(not pcall(build, cold))
 end
 
 return M

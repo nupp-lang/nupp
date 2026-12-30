@@ -45,15 +45,7 @@ local function emit(b: Body, kind: integer, x: integer, y: integer, token: sourc
     return result
 end
 
-local function value(text: string, d: source.Declaration, b: Body, t: source.Token): integer
-    for i, param in ipairs(d.parameters) do
-        if t.text == param then
-            return i - 1
-        end
-    end
-    if not t.text:match("^%-?%d+$") then
-        source.reject(text, t.at, "unknown integer " .. t.text)
-    end
+export function integerValue(text: string, t: source.Token): integer
     -- Accumulate negative digits so the minimum value is representable.
     local negative = t.text:sub(1, 1) == "-"
     local n: integer = 0
@@ -64,7 +56,20 @@ local function value(text: string, d: source.Declaration, b: Body, t: source.Tok
         end
         n = n * 10 - digit
     end
-    b.numbers[#b.operations + 1] = negative and n or -n
+
+    return negative and n or -n
+end
+
+local function value(text: string, d: source.Declaration, b: Body, t: source.Token): integer
+    for i, param in ipairs(d.parameters) do
+        if t.text == param then
+            return i - 1
+        end
+    end
+    if not t.text:match("^%-?%d+$") then
+        source.reject(text, t.at, "unknown integer " .. t.text)
+    end
+    b.numbers[#b.operations + 1] = integerValue(text, t)
 
     return emit(b, CONSTANT, 0, 0, t)
 end

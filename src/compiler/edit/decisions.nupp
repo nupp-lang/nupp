@@ -1,6 +1,8 @@
 -- Function-local instruction selection graph. Only total i64 comparisons
 -- enter the ordered decision diagram. A call is an opaque terminal.
 import compiler.edit.ir
+import compiler.edit.capacity
+import compiler.edit.limits
 
 export type Input = {
     parameter: integer,
@@ -65,7 +67,7 @@ local function intern(o: Owner, node: Node): integer
             return id
         end
     end
-    if #nodes >= 2048 then
+    if #nodes >= capacity.NODES then
         error("decision budget", 0)
     end
     local id = #nodes + 1
@@ -160,7 +162,7 @@ local function build(b: ir.Body, share: boolean, collide: boolean, budget: integ
 end
 
 export function reduce(b: ir.Body, share: boolean, collide: boolean, budget: integer): Plan
-    local ok, result = pcall(build, b, share, collide, budget)
+    local ok, result = pcall(build, b, share, collide, limits.budget(budget))
     if ok then
         return result
     end

@@ -18,7 +18,23 @@ export type Declaration = {
     parameters: {string},
     body: {Statement},
     text: string,
-    first: integer
+    first: integer,
+    source: string,
+    inputs: {string}
+}
+export type Import = {
+    path: string,
+    alias: Token
+}
+export type Constant = {
+    name: Token,
+    public: boolean,
+    value: Token
+}
+export type Module = {
+    imports: {Import},
+    constants: {Constant},
+    functions: {Declaration}
 }
 
 local type Cursor = {
@@ -41,8 +57,20 @@ local function advance(c: Cursor): Token
     local old = c.token
     local text = c.source
     local at = c.next
-    while at <= #text and text:sub(at, at):match("%s") do
-        at += 1
+    while at <= #text do
+        if text:sub(at, at):match("%s") then
+            at += 1
+        elseif text:sub(at, at + 3) == "--[[" then
+            local last = text:find("]]", at + 4, true)
+            if last == nil then
+                reject(text, at, "unterminated block comment")
+            end
+            at = last + 2
+        elseif text:sub(at, at + 1) == "--" then
+            at = text:find("\n", at + 2, true) or #text + 1
+        else
+            break
+        end
     end
     local word = text:match("^[%a_][%w_]*", at)
         or text:match("^%d+", at)
@@ -92,7 +120,12 @@ local function operand(c: Cursor): Token
         return advance(c)
     end
 
-    return name(c)
+    local first = name(c)
+    if take(c, ".") then
+        return {text = first.text .. "." .. name(c).text, at = first.at}
+    end
+
+    return first
 end
 
 const ORDERS: {
@@ -147,14 +180,43 @@ local function integerType(c: Cursor): nil
     end
 end
 
-export function parse(text: string): {Declaration}
+export function parseModule(text: string): Module
     local c: Cursor = {source = text, next = 1, token = {text = "", at = 1}}
     local known: {[string]: boolean} = {}
     local result: {Declaration} = {}
+    local imports: {Import}, constants: {Constant} = {}, {}
     advance(c)
+    while take(c, "import") do
+        local alias = name(c)
+        local path = alias.text
+        while take(c, ".") do
+            alias = name(c)
+            path ..= "." .. alias.text
+        end
+        if known[alias.text] then
+            reject(text, alias.at, "duplicate import name " .. alias.text)
+        end
+        known[alias.text] = true
+        imports[#imports + 1] = {path = path, alias = alias}
+    end
     while c.token.text ~= "" do
         local first = c.token.at
         local public = take(c, "export")
+        if take(c, "const") then
+            local key = name(c)
+            if known[key.text] then
+                reject(text, key.at, "duplicate declaration " .. key.text)
+            end
+            known[key.text] = true
+            integerType(c)
+            expect(c, "=")
+            local literal = operand(c)
+            if not literal.text:match("^%-?%d+$") then
+                reject(text, literal.at, "expected an integer constant")
+            end
+            constants[#constants + 1] = {name = key, public = public, value = literal}
+            continue
+        end
         if not public then
             expect(c, "local")
         end
@@ -188,12 +250,23 @@ export function parse(text: string): {Declaration}
             parameters = params,
             body = body,
             text = text:sub(first, last),
+            source = text,
+            inputs = {},
             first = first
         }
     end
-    if #result == 0 then
+
+    return {imports = imports, constants = constants, functions = result}
+end
+
+export function parse(text: string): {Declaration}
+    local unit = parseModule(text)
+    if #unit.imports > 0 or #unit.constants > 0 then
+        reject(text, 1, "use the module resolver for imports and constants")
+    end
+    if #unit.functions == 0 then
         reject(text, 1, "expected a function declaration")
     end
 
-    return result
+    return unit.functions
 end

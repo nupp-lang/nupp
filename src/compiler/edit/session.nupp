@@ -4,6 +4,7 @@
 import compiler.edit.binary
 import compiler.edit.selection
 import compiler.edit.ir
+import compiler.edit.limits
 import compiler.edit.macho
 import compiler.edit.native
 import compiler.edit.source
@@ -35,6 +36,9 @@ local function identity(
     share: boolean
 ): string
     local parts: {string} = {"i64-plain-v2", target, tostring(share), d.text}
+    for _, input in ipairs(d.inputs) do
+        parts[#parts + 1] = input
+    end
     for _, s in ipairs(d.body) do
         if s.op == "call" then
             local name = s.left.text
@@ -84,17 +88,16 @@ local function selectAll(r: Revision, cache: store.Cache, work: {Work}, workers:
     end
 end
 
-export function compile(
-    text: string,
+export function compileDeclarations(
+    declarations: {source.Declaration},
     target: native.Target,
     cache: store.Cache,
     previous: Revision?,
     share: boolean,
     workers: integer?
 ): Revision
-    local limit = workers or 1
-    assert(limit >= 1 and limit <= 4)
-    local declarations = source.parse(text)
+    local limit = limits.workers(workers or 1)
+    assert(limit > 0, "invalid worker count")
     local known: ir.Signatures, slots: native.Slots, work: {Work} = {}, {}, {}
     local revision: Revision = {
         parent = previous and previous.entries,
@@ -112,7 +115,7 @@ export function compile(
         local key = identity(d, known, slots, base, target, share)
         local code = cache.entries[key] or cache.lookup(key)
         if code == nil then
-            local body = ir.check(text, d, known)
+            local body = ir.check(d.source, d, known)
             ir.verify(body, known)
             revision.checked[#revision.checked + 1] = d.name
             local calls: native.Slots = {}
@@ -150,4 +153,15 @@ export function compile(
     end
 
     return revision
+end
+
+export function compile(
+    text: string,
+    target: native.Target,
+    cache: store.Cache,
+    previous: Revision?,
+    share: boolean,
+    workers: integer?
+): Revision
+    return compileDeclarations(source.parse(text), target, cache, previous, share, workers)
 end
