@@ -782,7 +782,7 @@ local function record(
 ): nil
     local kind = cursor.kind as integer == CURSOR_UNION and "union" or "struct"
     local name = spelling(cursor)
-    local placeholder: {[string]: any} = {kind = kind, id = id, name = name, fields = json.asArray({})}
+    local placeholder: {[string]: any} = {kind = kind, id = id, name = name, fields = json.asarray({})}
     measured(placeholder, size, -1)
     model.structs[id] = placeholder
     local fields: {any} = {}
@@ -831,7 +831,7 @@ local function record(
     end
     local declaration: {
         [string]: any
-    } = {kind = kind, id = id, name = name, fields = json.asArray(fields), anonymous = anonymous, unnamed = unnamed}
+    } = {kind = kind, id = id, name = name, fields = json.asarray(fields), anonymous = anonymous, unnamed = unnamed}
     measured(declaration, size, align)
     model.structs[id] = declaration
 end
@@ -908,7 +908,7 @@ typeModel = function(model: Model, given: Type, depth: integer): any
         end
         value = object({
             kind = "function",
-            params = json.asArray(params),
+            params = json.asarray(params),
             returns = typeModel(model, clang_getResultType(t), depth + 1),
             vararg = clang_isFunctionTypeVariadic(t) ~= 0
         })
@@ -1337,7 +1337,7 @@ local function declare(state: Registry, chunk: string): (Claims?, string?)
                             ] = {name = spelling(child), value = clang_getEnumConstantDeclValue(child)}
                         end
                     end
-                    value.values = json.asArray(values)
+                    value.values = json.asarray(values)
                     model.enums[value.id] = value
                 end
             end
@@ -1522,10 +1522,10 @@ local function inspect(state: Registry, input: any): (any, string?)
     order(functions, "name")
 
     return {
-        structs = json.asArray(structures),
-        functions = json.asArray(functions),
-        enums = json.asArray(enums),
-        rejected = json.asArray(rejected),
+        structs = json.asarray(structures),
+        functions = json.asarray(functions),
+        enums = json.asarray(enums),
+        rejected = json.asarray(rejected),
         declared = #texts
     }, nil
 end
@@ -1555,18 +1555,18 @@ local function execute(state: Registry, input: any): (any, string?)
     local operation = input.operation
     if operation == "declare" then
         local claims, problem = declare(state, spelled)
-        return claims and json.asObject(shallow(claims.functions)), problem
+        return claims and json.asobject(shallow(claims.functions)), problem
     elseif operation == "type" then
         return typeFromString(state, spelled)
     elseif operation == "struct" then
         local id = math.tointeger(input.id) or 0
         return state.model.structs[id] or json.NULL, nil
     elseif operation == "functions" then
-        return json.asObject(state.functions), nil
+        return json.asobject(state.functions), nil
     elseif operation == "float32" then
         return float32(spelled)
     elseif operation == "inspect" then
-        local decoded, problem = json.decode(spelled)
+        local decoded, problem = json.decodevalue(spelled)
         if decoded == nil then
             return nil, problem
         end
@@ -1581,9 +1581,9 @@ end
 --- Answers one JSON request as the VM's service does: {"ok":true,"value":…}
 --- or {"ok":false,"error":…}.
 export function request(spelled: string): string
-    local input, problem = json.decode(spelled)
+    local input, problem = json.decodevalue(spelled)
     if input == nil then
-        return json.encode({ok = false, error = problem or "invalid request"})
+        return json.encodevalue({ok = false, error = problem or "invalid request"})
     end
     local ok, value, failure = pcall(function(): (any, string?)
         if registry == nil then
@@ -1593,13 +1593,13 @@ export function request(spelled: string): string
     end)
     if not ok then
         local reason = type(value) == "table" and (value as any).cdecl or tostring(value)
-        return json.encode({ok = false, error = reason})
+        return json.encodevalue({ok = false, error = reason})
     end
     if failure ~= nil then
-        return json.encode({ok = false, error = failure})
+        return json.encodevalue({ok = false, error = failure})
     end
 
-    return json.encode({ok = true, value = value}, json.NULL)
+    return json.encodevalue({ok = true, value = value}, json.NULL)
 end
 
 --- Forgets every declaration, as a new process's service starts.

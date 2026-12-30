@@ -1,3 +1,7 @@
+import bytes.internal.allocatorcontract.{Allocator, Block}
+
+export bytes.internal.allocatorcontract.{Allocator, Block}
+
 local contract = require("bytes.internal.allocatorcontract")
 local span = require("bytes.span")
 local spans = require("nupp.mem.span")
@@ -5,9 +9,6 @@ local physical = require("nupp.runtime.storage")
 local pages = require("bytes.internal.allocatorpages")
 local type Page = pages.Page
 local type ArenaState = pages.ArenaState
-
-export type Block = contract.Block
-export type Allocator = contract.Allocator
 
 local storage = require("nupp.array.internal.storage") as {
     allocatebytes: @nosuspend function(integer, integer): (uint8[?], any),

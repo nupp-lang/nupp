@@ -287,17 +287,22 @@ local function made(g: any, op: string, args: {integer}, types: {string}): strin
     return name ~= nil and typeOf(class) or ANY
 end
 
+-- What a value is that the operation `op`, or a call with none, makes as `result` where
+-- the source has the construction `built`. A record nothing else sees may be gone, and
+-- what one of its fields was given be the value.
+local function builtAs(built: constructionsites.Construction?, op: string?, result: string): string
+    if built == nil or op ~= nil and op ~= "NewTable" and op ~= "LibCall" then
+        return result
+    end
+
+    return "record " .. built.key
+end
+
 -- Calls `visit` with each value of `g` something makes, and the type `typed` has it
 -- made as: by an operation, a parameter of the function or of a block, or a call.
 local function definitions(g: any, typed: Typed, visit: function(integer, string, any): nil): nil
     local types = typed.types
     local constructed = constructionsites.of(g)
-
-    local function from(value: integer, otherwise: string): string
-        local built = constructed[value]
-
-        return built ~= nil and "record " .. built.key or otherwise
-    end
 
     for value = 1, g.nparams as integer do
         visit(value, ANY, "the caller")
@@ -308,14 +313,14 @@ local function definitions(g: any, typed: Typed, visit: function(integer, string
             if dst ~= nil and dst ~= 0 then
                 local form = typed.forms[id][at]
                 local result = form ~= nil and form.makes or made(g, op, block.args[at], types)
-                visit(dst as integer, op ~= "Move" and from(dst as integer, result) or result, op)
+                visit(dst as integer, builtAs(constructed[dst as integer], op, result), op)
             end
         end
         for _, edge in ipairs(block.term.edges or {}) do
             local params = g.blocks[edge.target].params
             local results = #params - #edge.args
             for index = 1, results do
-                visit(params[index], from(params[index], ANY), "a call")
+                visit(params[index], builtAs(constructed[params[index]], nil, ANY), "a call")
             end
             for index, value in ipairs(edge.args) do
                 visit(params[results + index], types[value], "an edge")
@@ -409,12 +414,11 @@ export function of(
                 for index = (slotassignment.IMMEDIATE_OPERANDS[op] or 0) + 1, #args do
                     ready = ready and types[args[index]] ~= nil
                 end
-                if dst ~= nil and dst ~= 0 and constructed[dst as integer] ~= nil and op ~= "Move" then
-                    meet(dst, "record " .. (constructed[dst as integer] as constructionsites.Construction).key)
-                elseif form ~= nil then
+                if form ~= nil then
                     meet(dst, form.makes)
                 elseif ready then
-                    meet(dst, made(g, op, args, types as {string}))
+                    local result = made(g, op, args, types as {string})
+                    meet(dst, builtAs(constructed[dst or 0], op, result))
                 end
             end
             local test, holding = tested(block)
@@ -423,8 +427,7 @@ export function of(
                 -- A call's results lead the parameters, and hold anything.
                 local results = #params - #edge.args
                 for index = 1, results do
-                    local built = constructed[params[index]]
-                    meet(params[index], built ~= nil and "record " .. built.key or ANY)
+                    meet(params[index], builtAs(constructed[params[index]], nil, ANY))
                 end
                 for index, value in ipairs(edge.args) do
                     local incoming = types[value]

@@ -6,6 +6,28 @@ local bridge = require("nupp.serde.internal.documentcodec")
 
 -- Views retain a copyable owner. Reads observe its current state; snapshots
 -- reconstruct an independent value through the same explicit binding.
+
+--- A bound value presented as a document, without building the tree.
+---
+--- A codec reads the current value through the binding each time, so a view
+--- follows changes to its owner. `snapshot()` reconstructs a detached copy,
+--- and `document()` materializes the tree when one is wanted.
+---
+--- ```nupp
+--- local document = serde.document
+--- local json = serde.json
+--- local record Counter
+---     count: integer
+--- end
+--- local counters = serde.binding(Counter)
+--- local owner = Counter(count = 1)
+--- local live = document.view(counters, owner)
+--- local frozen = live:snapshot()
+--- owner.count = 2
+--- local views = document.viewadapter(counters)
+--- assert(json.encodedocument(views, live) == [[{"count":2}]])
+--- assert(json.encodedocument(views, frozen) == [[{"count":1}]])
+--- ```
 export record View<T is own.Copyable>
     --- The binding the view reads its value through.
     @readonly binding: core.Binding<T>
@@ -77,7 +99,7 @@ local record Adapter<T is own.Copyable> is core.DocumentAdapter<View<T>>
 
     function readcontents(self, exclusive reader: core.DocumentReader): View<T>
         local source = reader:context()
-        local logical = documents.documentAdapter():readcontents(reader)
+        local logical = documents.adapter():readcontents(reader)
         return View<T>(binding = self.binding, value = bridge.into(self.binding, logical), source = source)
     end
 
@@ -85,11 +107,22 @@ local record Adapter<T is own.Copyable> is core.DocumentAdapter<View<T>>
         local _copy = @unsafe own.release(value)
     end
 end
-export function of<T is own.Copyable>(binding: core.Binding<T>, value: T, context: core.Context?): View<T>
+
+--- Presents a Copyable value as a [](View).
+---
+--- @param binding the value's binding
+--- @param value the value, which the view keeps
+--- @param context the context to attach, or nil
+--- @return the view
+export function view<T is own.Copyable>(binding: core.Binding<T>, value: T, context: core.Context?): View<T>
     return View<T>(binding = binding, value = value, source = context)
 end
 
-export function adapter<T is own.Copyable>(binding: core.Binding<T>): core.DocumentAdapter<View<T>>
+--- Returns the document adapter for views of one binding.
+---
+--- @param binding the binding the views were made with
+--- @return the adapter
+export function viewadapter<T is own.Copyable>(binding: core.Binding<T>): core.DocumentAdapter<View<T>>
     local select = Select<T>(binding = binding)
     binding:accept(select, nil)
     return Adapter<T>(binding = binding, selected = assert2(select.result))

@@ -28,13 +28,12 @@ const RECORD: {
     code: integer,
     instructions: integer
 } = {words = 15, parent = 1, code = 5, instructions = 6}
--- The opcodes the alterations look for (corebytecode), and one the core
--- does not run.
+-- The opcode the alterations look for (corebytecode), and a number no opcode
+-- has.
 const OPCODE: {
-    k: integer,
     newClosure: integer,
     unknown: integer
-} = {k = 0, newClosure = 100, unknown = 200}
+} = {newClosure = 100, unknown = 240}
 
 local file = assert(io.open(path, "rb"))
 local chunk: string = file:read("a") or ""
@@ -93,7 +92,6 @@ end
 -- Two copies whose rows are the chunk's own, so they validate, and whose
 -- code admission refuses: an opcode the core does not run, and a closure
 -- of a function not nested in the one that makes it.
-const kAt = assert(find(OPCODE.k))
 const closureAt, closing = find(OPCODE.newClosure)
 local outside: integer = -1
 if closureAt ~= nil then
@@ -104,7 +102,10 @@ if closureAt ~= nil then
     end
 end
 assert(closureAt ~= nil and outside >= 0)
-const refused = {put(kAt, bytes(OPCODE.unknown, 1)), put(closureAt as integer + WORD, bytes(outside, WORD))}
+const refused = {
+    put(closureAt as integer, bytes(OPCODE.unknown, 1)),
+    put(closureAt as integer + WORD, bytes(outside, WORD))
+}
 
 -- The first copy installs and makes a closure.
 const first = assert(hostcalls.install(chunk))

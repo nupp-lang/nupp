@@ -2,7 +2,9 @@ local core = require("nupp.serde.internal.value")
 local publication = require("nupp.serde.internal.publication")
 local syntax = require("nupp.serde.internal.json.syntax")
 
-export record Name is core.WireField
+--- The wire field a JSON decoder reports for a member the model does not
+--- declare.
+export record FieldName is core.WireField
     --- The member name from the JSON object, with its escapes decoded.
     @readonly name: string
 
@@ -14,11 +16,15 @@ export record Name is core.WireField
     end
 end
 
-export function name(field: core.WireField): string
-    if not (field is Name) then
+--- Returns the JSON member name of a wire field.
+---
+--- @param field a wire field from a JSON decoder
+--- @return the name
+export function fieldname(field: core.WireField): string
+    if not (field is FieldName) then
         error("field identity is not a JSON name", 2)
     end
-    return (field as Name).name
+    return (field as FieldName).name
 end
 
 export record Contents is core.DocumentReader
@@ -190,7 +196,7 @@ export record Unknown is core.UnknownReader
         end
         local complete, problem = pcall(self.cursor.consumed, self.cursor, mark)
         if not complete then
-            error(publication.failure(adapter, result as D, problem), 0)
+            error(publication.discardfailed(adapter, result as D, problem), 0)
         end
 
         return result as D

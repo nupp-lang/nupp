@@ -1246,7 +1246,6 @@ export function install(c: state.Checker): Ops
                 c.diag("NUPP2810", site, refusal)
                 return
             end
-            n.initializerNeeded = true
             plan.initializer = "__nuppInit" .. tostring(entries[1] and entries[1].index or 1)
         end
     end

@@ -215,13 +215,13 @@ local function unpack(value: unknown, budget: Budget, depth: integer): documents
         elseif kind == "bytes" then
             return documents.bytes(scalar)
         elseif kind == "numberToken" then
-            return documents.numberToken(scalar)
+            return documents.numbertoken(scalar)
         else
-            return documents.bigInteger(scalar)
+            return documents.biginteger(scalar)
         end
     elseif kind == "boolean" then
         assert(size == 2 and type(node[2]) == "boolean", "invalid native boolean")
-        return documents.boolean(node[2] as boolean)
+        return documents.bool(node[2] as boolean)
     elseif kind == "integer" then
         assert(size == 4 and type(node[4]) == "boolean", "invalid native integer")
         local width = integer(node[3])
@@ -232,12 +232,12 @@ local function unpack(value: unknown, budget: Budget, depth: integer): documents
         local width = integer(node[3])
         assert(width == 32 or width == 64, "invalid native float width")
         return documents.float(
-            core.Float(value = numbers.floating(node[2] as number, width as(32 | 64), true), width = width as(32 | 64))
+            core.Float(value = numbers.float(node[2] as number, width as(32 | 64), true), width = width as(32 | 64))
         )
     elseif kind == "decimal" then
         assert(size == 3, "invalid native decimal")
         local coefficient = text(node[2])
-        documents.bigInteger(coefficient)
+        documents.biginteger(coefficient)
         return documents.decimal(core.Decimal(coefficient = coefficient, exponent = integer(node[3])))
     elseif kind == "timestamp" then
         assert(size == 3, "invalid native timestamp")
@@ -245,7 +245,7 @@ local function unpack(value: unknown, budget: Budget, depth: integer): documents
         return documents.timestamp(core.Timestamp(seconds = seconds, nanos = integer(node[3])))
     elseif kind == "document" then
         assert(size == 2, "invalid native document boundary")
-        return documents.document(unpack(node[2], budget, depth + 1))
+        return documents.boundary(unpack(node[2], budget, depth + 1))
     elseif kind == "structure" or kind == "union" then
         assert(size % 2 == 1 and (kind ~= "union" or size == 3), "invalid native named aggregate")
         local fields: {documents.Entry} = {}
@@ -315,7 +315,7 @@ local function validateTree(value: unknown, budget: Budget, depth: integer): nil
         assert(size == 2, "invalid native scalar")
         local scalar = text(node[2])
         if kind == "numberToken" then
-            json.numberToken(scalar)
+            json.numbertoken(scalar)
         elseif kind == "bigInteger" then
             assert(
                 scalar:match("^-?[0-9]+$") and (scalar == "0" or scalar == "-0" or scalar:match("^-?[1-9][0-9]*$")),
@@ -333,7 +333,7 @@ local function validateTree(value: unknown, budget: Budget, depth: integer): nil
         assert(size == 3 and type(node[2]) == "number", "invalid native float")
         local width = integer(node[3])
         assert(width == 32 or width == 64, "invalid native float width")
-        numbers.floating(node[2] as number, width as(32 | 64), true)
+        numbers.float(node[2] as number, width as(32 | 64), true)
     elseif kind == "decimal" then
         assert(size == 3, "invalid native decimal")
         local coefficient = text(node[2])
@@ -370,21 +370,21 @@ local function decodeValue<T>(binding: core.Binding<T>, bytes: string, scope: Sc
     local value = wire.decode(bytes:sub(#header + 1))
     validateTree(value, Budget(), 0)
 
-    return selected:read(value as bridge.Value, contexts.builder(identity, profile):freeze())
+    return selected:read(value as bridge.Value, contexts.contextbuilder(identity, profile):freeze())
 end
 
 local function decodeContents<D>(adapter: core.DocumentAdapter<D>, bytes: string): D
     requireNativeHost()
     assert(#bytes <= maxBytes and bytes:sub(1, #header) == header, "unsupported native persistence frame")
-    local value = documents.withContext(
+    local value = documents.withcontext(
         unpack(wire.decode(bytes:sub(#header + 1)), Budget(), 0),
-        contexts.builder(identity, profile):freeze()
+        contexts.contextbuilder(identity, profile):freeze()
     )
     local reader = readers.reader(value)
     local result = adapter:readcontents(reader)
     local complete, problem = pcall(reader.finish, reader)
     if not complete then
-        error(publication.failure(adapter, result, problem), 0)
+        error(publication.discardfailed(adapter, result, problem), 0)
     end
 
     return result

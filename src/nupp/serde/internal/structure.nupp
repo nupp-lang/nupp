@@ -2,9 +2,15 @@ const assert2 = require("assert")
 
 local core = require("nupp.serde.internal.value")
 
+--- Decides whether a field is written for a value.
 export type Has<T> = function(borrows value: T): boolean
+
+--- Reads a field by borrowing it from the value.
 export type BorrowGet<T, V is own.Copyable> = function(borrows value: T): V borrows (value)
+
+--- Reads a field by copying it out of the value.
 export type CopyGet<T, V is own.Copyable> = function(borrows value: T): V
+
 export record BorrowedGet<T, V is own.Copyable>
     --- Marks the reader as one that borrows the field from the value.
     @readonly kind: "borrowed" = "borrowed"
@@ -19,17 +25,27 @@ export record CopiedGet<T, V is own.Copyable>
     --- Returns the field as a copy, for a field computed rather than stored.
     @readonly read: CopyGet<T, V>
 end
+
+--- A field reader, borrowed or copied.
 export type Get<T, V is own.Copyable> = BorrowedGet<T, V> | CopiedGet<T, V>
-export function borrowedGet<T, V is own.Copyable>(read: BorrowGet<T, V>): Get<T, V>
+
+--- Wraps a borrowing field reader.
+export function borrowedget<T, V is own.Copyable>(read: BorrowGet<T, V>): Get<T, V>
     return BorrowedGet<T, V>(read = read)
 end
 
-export function copiedGet<T, V is own.Copyable>(read: CopyGet<T, V>): Get<T, V>
+--- Wraps a copying field reader, for a field computed rather than stored.
+export function copiedget<T, V is own.Copyable>(read: CopyGet<T, V>): Get<T, V>
     return CopiedGet<T, V>(read = read)
 end
 
+--- Stores a decoded field value into a structure's draft.
 export type Set<S, V is own.Copyable> = function(exclusive state: S, value: V): nil
 
+--- How a [](structure) opens and finishes the draft its fields are read into.
+---
+--- The draft is exclusive and Closeable, so a failed read drops it rather than
+--- leaking a half-built value.
 export interface Construction<T, S is own.Closeable>
     --- Opens an empty draft for one read.
     ---
@@ -47,6 +63,7 @@ export interface Construction<T, S is own.Closeable>
     finish: function(self, takes state: S): T
 end
 
+--- Visits one field of a structure with its value type recovered.
 export interface FieldConsumer<T, S is own.Closeable, M is core.Member, R>
     --- Receives one field's parts with its value type `V` in scope.
     ---
@@ -70,6 +87,7 @@ export interface FieldConsumer<T, S is own.Closeable, M is core.Member, R>
     ): R
 end
 
+--- A field built by [](field), with the operations a codec needs to plan it.
 export interface Field<T, S is own.Closeable, M is core.Member> is core.Child<M>
     --- Writes the field of a value, or nothing when the value leaves it out.
     ---
@@ -137,6 +155,22 @@ local record Projected<T, S is own.Closeable, V is own.Copyable, M is core.Membe
     end
 end
 
+--- One field of a [](structure).
+---
+--- `get` borrows the field from the value on write and `set` stores a decoded
+--- one into the draft on read. A `required` field must be present when
+--- reading; `hasdefault` tells codecs the construction supplies one, so the
+--- field may be absent. `present`, when given, decides per value whether the
+--- field is written at all.
+---
+--- @param member the member the field sits at
+--- @param get reads the field from a value
+--- @param set stores a decoded value into the draft
+--- @param adapter the field value's adapter
+--- @param required whether reading needs the field
+--- @param hasdefault whether construction supplies a default
+--- @param present decides whether to write the field; nil always writes it
+--- @return the field
 export function field<T, S is own.Closeable, V is own.Copyable, M is core.Member>(
     member: M,
     get: BorrowGet<T, V>,
@@ -148,7 +182,7 @@ export function field<T, S is own.Closeable, V is own.Copyable, M is core.Member
 ): Field<T, S, M>
     return Projected<T, S, V, M>(
         member = member,
-        get = borrowedGet<T, V>(get),
+        get = borrowedget<T, V>(get),
         present = present,
         set = set,
         adapter = adapter,
@@ -157,7 +191,8 @@ export function field<T, S is own.Closeable, V is own.Copyable, M is core.Member
     )
 end
 
-export interface Consumer<T, M is core.Member, R>
+--- Visits a structure adapter's fields and construction. See [](inspect).
+export interface StructureConsumer<T, M is core.Member, R>
     --- Receives a structure adapter's parts with its draft type `S` in scope.
     ---
     --- @param member the member the structure sits at
@@ -178,7 +213,7 @@ export interface Consumer<T, M is core.Member, R>
 end
 
 local interface Operations<T, M is core.Member>
-    inspect: function<R>(self, consumer: Consumer<T, M, R>): R
+    inspect: function<R>(self, consumer: StructureConsumer<T, M, R>): R
 end
 
 local record Description<M is core.Member> is core.Description<M>
@@ -247,7 +282,7 @@ local record Adapter<T, S is own.Closeable, M is core.Member> is core.Adapter<T,
         return self.construction:finish(state)
     end
 
-    function inspect<R>(self, consumer: Consumer<T, M, R>): R
+    function inspect<R>(self, consumer: StructureConsumer<T, M, R>): R
         return consumer:apply(
             self.description.member,
             self.fields,
@@ -258,7 +293,25 @@ local record Adapter<T, S is own.Closeable, M is core.Member> is core.Adapter<T,
     end
 end
 
-export function adapter<T, S is own.Closeable, M is core.Member>(
+--- A structure: named fields written in order, read in any order, and
+--- constructed through an exclusive draft.
+---
+--- Reading calls `construction:begin()`, applies each field's setter to the
+--- draft as the codec meets it, then hands the draft to
+--- `construction:finish()`. A wire field the model does not declare is passed
+--- to `unknown`, which rejects it when nil. `additional` emits extra members
+--- after the declared ones, such as preserved unknown fields.
+---
+--- @param member the member the structure sits at
+--- @param fields the fields, in write order; see [](field)
+--- @param construction how a draft is opened and finished
+--- @param unknown what to do with undeclared wire fields; nil rejects them
+--- @param additional extra members to write after the fields, or nil
+--- @param deferredconstruction whether setters may run after the input is validated, in
+---     field order
+--- @return the adapter
+--- @raises string when two fields share a member
+export function structure<T, S is own.Closeable, M is core.Member>(
     member: M,
     fields: const{Field<T, S, M>},
     construction: Construction<T, S>,
@@ -287,7 +340,13 @@ export function adapter<T, S is own.Closeable, M is core.Member>(
     )
 end
 
-export function inspect<T, M is core.Member, R>(selected: core.Adapter<T, M>, consumer: Consumer<T, M, R>): R?
+--- Opens a [](structure) adapter to a consumer, for a codec that plans its
+--- own field layout, such as one that assigns binary field numbers.
+---
+--- @param adapter any adapter
+--- @param consumer what to apply to the structure's fields
+--- @return the consumer's result, or nil when the adapter is not a structure
+export function inspect<T, M is core.Member, R>(selected: core.Adapter<T, M>, consumer: StructureConsumer<T, M, R>): R?
     if not (selected is Adapter<any, any, any>) then
         return nil
     end

@@ -10,13 +10,16 @@ statements it holds open. Columns and parameters are numbered as SQLite
 numbers them here: columns from zero, parameters from one.
 ]]
 
---- A storage class, as SQLite names the five.
+--- A storage class: `integer`, `float`, `text`, `blob` or `null`.
 export type StorageClass = "integer" | "float" | "text" | "blob" | "null"
 
 --- A value a column holds: nil for NULL.
 export type Column = integer | number | string
 
---- A failed SQLite call.
+--- A failed SQLite call: [](Error.code) is the extended result code,
+--- [](Error.primary) the primary one to compare with [](BUSY),
+--- [](CONSTRAINT) and the rest, [](Error.name) its symbolic name, and
+--- [](Error.offset) the byte offset of a syntax error in [](Error.sql).
 export record Error
     --- SQLite's extended result code, such as 2067 for
     --- `SQLITE_CONSTRAINT_UNIQUE`.

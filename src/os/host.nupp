@@ -143,6 +143,8 @@ a [cancellation](docs/learn/runtime/concurrency/suspension.md) inside it, so its
 cleanup runs before the application shuts down.
 ]]
 
+export nupp.runtime.contracts.{Late, Policy}
+
 local events = require("events")
 local contracts = require("nupp.runtime.contracts")
 
@@ -153,12 +155,6 @@ local suspensionContract = require("nupp.suspension.contracts")
 -- A plain thread rather than the VM's owned one: the pump keeps its parked
 -- task in a field across calls, which an affine thread cannot be stored in.
 local coroutines = require("nupp.suspension.internal.coroutines")
-
---- Called with the results of a call whose caller stopped waiting.
-export type Late = contracts.Late
-
---- What a full stream does with one more message.
-export type Policy = contracts.Policy
 
 --- An inbound stream's delivery to a bus; close it to stop.
 export record Route

@@ -60,12 +60,19 @@ base holds only what changed since, and a fresh process of the same build, which
 makes the same base, loads it.
 ]]
 
+import nupp.runtime.operations.{PendingOperation}
+import nupp.runtime.restorepolicies.{Capturable, Mode}
+import nupp.runtime.savesizes.{Size}
+
+export nupp.runtime.operations.{PendingOperation}
+export nupp.runtime.restorepolicies.{Capturable, Mode}
+export nupp.runtime.savesizes.{Size}
+
 const host = require("nupp.vm.snapshot")
 const files = require("nupp.vm.files")
 const restorepolicies = require("nupp.runtime.restorepolicies")
 const basedsave = require("nupp.runtime.basedsave")
 const compactsave = require("nupp.runtime.compactsave")
-const operations = require("nupp.runtime.operations")
 const savesizes = require("nupp.runtime.savesizes")
 
 --- Per-operation policy for one record shape: `shape` is a record value or its
@@ -91,11 +98,6 @@ export type Resource = {
     restore: function(placeholder: any, descriptor: string): nil,
     discard: (function(object: any): nil)?
 }
-
---- What a restore makes. `"resume"` continues the captured program, so every
---- identity is the one captured. `"fork"` makes another from the same image, so
---- the restore policy of an identity or a secret makes a new one, or refuses.
-export type Mode = restorepolicies.Mode
 
 --- A value as the program made it when it started, which `Options` names so that
 --- a save holds only what changed since.
@@ -460,12 +462,6 @@ export function section(bytes: string, name: string, options: DurableLoad): any
     return prepared:publish()
 end
 
---- What some of a save takes: `count` objects and, before the save is
---- compressed, `bytes` bytes. `name` is a root's name, a record type's or a kind
---- of value's, or a field path. A path stands for every entry of a sequence, as
---- `value.actors[].name` does, and its bytes include those of the paths under it.
-export type Size = savesizes.Size
-
 --- Where a save's bytes go, each list from the most bytes to the least.
 ---
 --- @field bytes the save's own length
@@ -559,16 +555,6 @@ end
 export function policy<T, D>(declared: restorepolicies.RestorePolicy<T, D>): restorepolicies.RestorePolicy<T, D>
     return declared
 end
-
---- An operation in flight: a file's (`"file"`, as a child process's is), a
---- network request (`"request"`), a network stream's next read (`"stream"`), an
---- `atomic` section (`"atomic"`), or another library's wait (`"wait"`).
-export type PendingOperation = operations.PendingOperation
-
---- A supervised game that `capture` can capture.
-export const Capturable = restorepolicies.Drainable
-
-export type Capturable = restorepolicies.Drainable
 
 --- What a drained capture left in flight, which `tostring` lists.
 ---

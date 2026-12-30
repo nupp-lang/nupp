@@ -61,13 +61,13 @@ local record Unknown is core.UnknownReader, own.Closeable
         self.used = true
         local value = self.materialize(self.value)
         if self.source ~= nil then
-            value = documents.withContext(value, self.source)
+            value = documents.withcontext(value, self.source)
         end
         local reader = readers.reader(value)
         local result = adapter:readcontents(reader)
         local complete, problem = pcall(reader.finish, reader)
         if not complete then
-            error(publication.failure(adapter, result, problem), 0)
+            error(publication.discardfailed(adapter, result, problem), 0)
         end
 
         return result
@@ -127,7 +127,7 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
 
     function readfloat(exclusive self, member: M, width: 32 | 64): number
         self:consume("float")
-        return numbers.floating(self.value[2] as number, width, true)
+        return numbers.float(self.value[2] as number, width, true)
     end
 
     function readbiginteger(exclusive self, member: M): string
@@ -170,13 +170,13 @@ local record Input<M is core.Member> is aggregates.Reader<M>, own.Closeable
         local contents = self.materialize(self.value[2])
         local context = self.source
         if contents:context() == nil and context ~= nil then
-            contents = documents.withContext(contents, context)
+            contents = documents.withcontext(contents, context)
         end
         local reader = readers.reader(contents)
         local result = adapter:readcontents(reader)
         local complete, problem = pcall(reader.finish, reader)
         if not complete then
-            error(publication.failure(adapter, result, problem), 0)
+            error(publication.discardfailed(adapter, result, problem), 0)
         end
 
         return result
@@ -291,7 +291,7 @@ local record Reconstruction<T, M is core.Member> is Decoder<T>
         local reader = input(value, self.selected, source, self.materialize)
         local result = self.adapter:read(reader)
         if not reader.used then
-            error(publication.failure(self.discard, result, "binding did not consume its value"), 0)
+            error(publication.discardfailed(self.discard, result, "binding did not consume its value"), 0)
         end
 
         return result

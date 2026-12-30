@@ -7,7 +7,7 @@ local cursors = require("serde.xml.internal.cursor")
 
 local type Cursor = cursors.Cursor
 
---- One attribute as written, with its namespace when names are resolved.
+--- One attribute of an [](Element).
 export record Attribute
     @readonly name: string
     @readonly localname: string
@@ -26,6 +26,12 @@ local function named(name: string, localname: string, space: string?, wanted: st
     return localname == wanted and space == wantedSpace
 end
 
+--- An element of a tree from [](parse): its names, attributes and nodes,
+--- with lookups by name.
+---
+--- Without `namespaces`, a lookup matches the qualified name as written, and
+--- one that passes a namespace URI raises, so feed code cannot match on a
+--- prefix another publisher spells differently.
 export record Element
     --- The qualified name as written.
     @readonly name: string
