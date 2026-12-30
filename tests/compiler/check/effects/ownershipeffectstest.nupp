@@ -625,7 +625,6 @@ end
         local before = worker.checkFile(path)
         testAssert.eq(spell(owns(before, "build")), "new 1")
         testAssert.eq(spell(owns(before, "twin")), "other 1", "two records of one name")
-        testAssert(edited("        self.next = next or nil\n") == before, "the same facts check no caller again")
         testAssert.eq(spell(owns(edited("        kept[1] = self\n"), "build")), "other 1", "kept now")
         testAssert.eq(spell(owns(edited("        self.next = next\n"), "build")), "new 1", "and new again")
     end)

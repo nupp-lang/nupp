@@ -43,10 +43,16 @@ before any value becomes a machine location. Solve ownership first. Emit
 initialization, transfers, borrows, releases and cleanup on every exit.
 Assign logical suspension points before target-dependent rewrites.
 
-The serializer writes this graph. Decoding validates it for the same
-compiler or interpreter. The backend may derive disposable machine IR.
+The compiler and interpreter read the same [mapped tables][mapped].
+Feed the selection pass from verified immutable rows by dense ID.
+A transformation can build private working data for the functions
+it changes. Track that work separately from loading. Keep relocations,
+binding indices and native addresses out of the portable mapping.
+The backend may derive disposable machine IR.
 Neither register allocation nor execution introduces a second portable
 language. The verifier also checks cached and imported functions.
+
+[mapped]: core-interpreter.md#mapped-access
 
 ### Native lowering
 
@@ -202,6 +208,7 @@ graph TD
     - Depends on spec: `core-interpreter`
     - Depends on spec: `nogc`
     - Inspect the build graph and emitted calls. Neither target consumes bytecode or builds a graph from handlers. The compiler rejects a missing operation implementation.
+    - Compile directly from mapped functions on both targets. Compare outputs with buffered and compiler-built views. The loader copies zero payload bytes. Account separately for machine IR and any mutable optimization tables.
     - Check history-enabled and ordinary builds. Exercise a shared update, raw store and vector write across a save and compare the portable deltas.
     - Run integer, float, aggregate, closure, generic, vector and foreign-call fixtures on ARM64 and x86-64. Compare results, errors, float bits and side effects with direct IR interpretation.
   - [ ] `native-continuations` Generate native resume entries (R5)
@@ -217,6 +224,7 @@ graph TD
 - [ ] `native-reuse` Rebuild only affected units (R6) (**PHASE**)
   - [ ] `native-objects` Persist per-function artifacts and bindings
     - Depends on spec: `incremental-core`
+    - Renumber a type and function after a declaration edit. Rebind imports, constants and resume entries by stable identity. Keep the old generation valid for suspended frames and release it after its final reader exits.
     - Compare warm and fresh artifact bytes after body, ownership, static argument and ABI changes. Verify single and parallel builds. Measure changed functions and total elapsed time to runnable output.
   - [ ] `native-reload` Install externally built replacements
     - Reject a stale inliner or missing continuation before publication. Verify old and new readers across a successful replacement.

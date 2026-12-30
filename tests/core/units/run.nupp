@@ -1498,7 +1498,8 @@ UNITS[#UNITS + 1] = {
         {"claimunits", "weakFields", 2},
         {"claimunits", "natives", 2},
         {"claimunits", "owned", 0},
-        {"claimunits", "paced", 1}
+        {"claimunits", "paced", 1},
+        {"claimunits", "regions", 2}
     },
     cases = function(): ...any
         local cases: any = {{"replaced", {}, 0}}
@@ -1524,6 +1525,8 @@ UNITS[#UNITS + 1] = {
         cases[#cases + 1] = {"weakChain", {20000, 3}, 1}
         cases[#cases + 1] = {"weakArray", {}, 310}
         cases[#cases + 1] = {"owned", {}, 0}
+        cases[#cases + 1] = {"regions", {1, 1}, 0}
+        cases[#cases + 1] = {"regions", {5000, 7}, 0}
         cases[#cases + 1] = {"paced", {10}, 5}
         cases[#cases + 1] = {"paced", {20000}, 10000}
         for _, steps in ipairs({100, 3000, 20000}) do

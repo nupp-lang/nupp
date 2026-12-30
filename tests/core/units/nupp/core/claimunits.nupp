@@ -850,3 +850,93 @@ export function paced(count: uint64): uint64
 
     return answer
 end
+
+--- A region of `count` records in one ring, and a list, which also hold an object
+--- outside it, weakly name a member, and are named weakly from outside. A claim on one
+--- member keeps them all when the region closes, and its end frees them all. Answers
+--- how many checks failed.
+export function regions(count: uint64, steps: uint64): uint64
+    local bad: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local ctx = native.pointer(contextOf(a, h))
+            local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+            local region = objects.openRegion(ctx)
+            local list = objects.makeListWithin(ctx, PAIR, 1ULL, region)
+            local top = native.pointer(list) as heap.Header*
+            local outside = pair(ctx)
+            local watcher = pair(ctx)
+            local start = objects.makeWithin(ctx, SINGLE, region)
+            local last = start
+            local i: uint64 = 0ULL
+            while i < count do
+                local made = objects.makeWithin(ctx, SINGLE, region)
+                -- A record's fields are an element's, from its header on.
+                native.store64(native.pointer(made + heap.HEADER_BYTES), 8, last)
+                nativeclaims.weaken(ctx, made + heap.HEADER_BYTES + WEAKLY, start)
+                if top.auxLen == word(list + nativeobjects.ROOM) then
+                    objects.grow(ctx, list)
+                end
+                local element = top.auxPtr + top.auxLen * ELEMENT_BYTES
+                native.store64(native.pointer(element), 8, made)
+                nativeclaims.claim(ctx, outside)
+                native.store64(native.pointer(element), 24, heap.objectValue(native.pointer(outside) as heap.Header*))
+                top.auxLen = top.auxLen + 1ULL
+                last = made
+                i = i + 1ULL
+            end
+            native.store64(native.pointer(start + heap.HEADER_BYTES), 8, last)
+            native.store64(
+                native.pointer(start + heap.HEADER_BYTES),
+                24,
+                heap.objectValue(native.pointer(last) as heap.Header*)
+            )
+            nativeclaims.weaken(ctx, fieldAt(watcher, WEAKLY), last)
+            local owner = native.pointer(region) as heap.Header*
+            local shared = native.pointer(outside) as heap.Header*
+            bad = bad + miss(claims.count(owner) == 1ULL and claims.count(shared) == count + 1ULL)
+            nativeclaims.claim(ctx, last)
+            objects.closeRegion(ctx, region)
+            finish(h, q)
+            bad = bad + miss(word(fieldAt(watcher, WEAKLY)) == last and claims.count(owner) == 1ULL)
+            nativeclaims.release(ctx, last)
+            bad = bad + miss(word(fieldAt(watcher, WEAKLY)) == 0ULL)
+            while claims.drain(h, q, steps) do
+            end
+            bad = bad + miss(claims.count(shared) == 1ULL and claims.linksOf(q).count == 0ULL)
+            nativeclaims.release(ctx, outside)
+            nativeclaims.release(ctx, watcher)
+            finish(h, q)
+            bad = bad + miss(h.liveCount == 0ULL and q.waiting == 0ULL)
+            -- An unfinished object lets go of what it was given, but a member does
+            -- later.
+            local open = objects.openRegion(ctx)
+            local half = objects.makeWithin(ctx, SINGLE, open)
+            native.store64(native.pointer(half + heap.HEADER_BYTES), 8, pair(ctx))
+            objects.discard(ctx, half)
+            finish(h, q)
+            bad = bad + miss(claims.count(native.pointer(open) as heap.Header*) == 1ULL)
+            objects.closeRegion(ctx, open)
+            local whole = objects.make(ctx, SINGLE)
+            native.store64(native.pointer(whole + heap.HEADER_BYTES), 8, pair(ctx))
+            objects.discard(ctx, whole)
+            finish(h, q)
+            bad = bad + miss(h.liveCount == 0ULL)
+            -- A function's object starts with its code.
+            local constant = room(a, 16ULL)
+            native.store64(native.pointer(constant), 0, 4096ULL)
+            native.store64(native.pointer(constant), 8, SINGLE)
+            local made = objects.makeClosure(ctx, constant)
+            bad = bad + miss(word(made + heap.HEADER_BYTES) == 4096ULL)
+            nativeclaims.release(ctx, made)
+            finish(h, q)
+            bad = bad + miss(h.liveCount == 0ULL)
+            objects.stop(ctx)
+            heap.destroy(h)
+        end
+    end
+
+    return bad
+end

@@ -251,24 +251,68 @@ local function nextWaiting(h: heap.Heap*, q: Queue*, cursor: childwalk.Cursor*):
     end
 end
 
---- Lets go of the next field of an object that native code laid out, and answers
---- whether there was one.
-local function forgetField(h: heap.Heap*, q: Queue*, o: heap.Header*, cursor: childwalk.Cursor*): boolean
-    local field = @unsafe nativeobjects.next(nativeobjects.layoutOf(q.layouts, o.aux as uint64), o, cursor)
-    if field == 0ULL then
-        return false
+--- Lets go of the next field of an object that native code laid out, which `region`
+--- owns unless it is 0, and answers whether there was one. A member has no claim on
+--- another.
+local function forgetField(
+    h: heap.Heap*,
+    q: Queue*,
+    o: heap.Header*,
+    region: uint64,
+    cursor: childwalk.Cursor*
+): boolean
+    @unsafe do
+        local field = nativeobjects.next(nativeobjects.layoutOf(q.layouts, o.aux as uint64), o, cursor)
+        if field == 0ULL then
+            return false
+        end
+        local slot = field & ~nativeobjects.FORM_MASK
+        local form = field & nativeobjects.FORM_MASK
+        if form == nativeobjects.WEAK then
+            weaklinks.leaveAddress(linksOf(q), slot)
+            return true
+        end
+        local held = native.load64(native.pointer(slot), 0)
+        if form == nativeobjects.REFERENCE and held ~= 0ULL then
+            held = heap.objectValue(native.pointer(held) as heap.Header*)
+        elseif form == nativeobjects.REFERENCE or not heap.isObject(held) then
+            return true
+        end
+        if native.address(nativeobjects.counted(heap.objectHeader(held)) as voidptr) ~= region then
+            release(h, q, held)
+        end
+
+        return true
     end
-    local slot = field & ~nativeobjects.FORM_MASK
-    local form = field & nativeobjects.FORM_MASK
-    if form == nativeobjects.WEAK then
-        weaklinks.leaveAddress(linksOf(q), slot)
-    elseif form == nativeobjects.VALUE then
-        release(h, q, native.load64(native.pointer(slot), 0))
-    else
-        releaseAddress(h, q, native.load64(native.pointer(slot), 0))
+end
+
+--- Lets go of the next field of a region's members, or gives back its next chunk, and
+--- answers whether it had either.
+local function forgetMember(h: heap.Heap*, q: Queue*, region: uint64, cursor: childwalk.Cursor*): boolean
+    @unsafe do
+        local member = nativeobjects.memberOf(region)
+        if member == 0ULL then
+            return nativeobjects.giveBackChunk(h, region)
+        end
+        if not forgetField(h, q, native.pointer(member) as heap.Header*, region, cursor) then
+            nativeobjects.leave(region)
+            cursor.phase = 0ULL
+            cursor.index = 0ULL
+        end
+
+        return true
+    end
+end
+
+-- `forgetField` for any object native code made.
+local function forgetNative(h: heap.Heap*, q: Queue*, o: heap.Header*, cursor: childwalk.Cursor*): boolean
+    @unsafe do
+        if o.aux as uint64 == nativeobjects.REGION then
+            return forgetMember(h, q, native.address(o as voidptr), cursor)
+        end
     end
 
-    return true
+    return forgetField(h, q, o, 0ULL, cursor)
 end
 
 --- Gives back the storage of the object `drain` has at hand, whose fields are done.
@@ -278,8 +322,8 @@ local function finish(h: heap.Heap*, q: Queue*, o: heap.Header*): nil
         q.waiting = q.waiting - 1ULL
         q.waitingBytes = q.waitingBytes - (o.size as uint64)
         if o.kind as uint64 == heap.KIND_NATIVE then
-            -- A list's elements. A record has nothing there.
-            nativeobjects.giveBack(h, o.auxPtr)
+            -- A list's elements. Nothing else has any.
+            nativeobjects.giveBack(h, o, o.auxPtr)
         end
         weak.release(h, o)
     end
@@ -298,7 +342,7 @@ export function drain(h: heap.Heap*, q: Queue*, steps: uint64): boolean
             if q.current ~= 0ULL then
                 local o = native.pointer(q.current) as heap.Header*
                 if o.kind as uint64 == heap.KIND_NATIVE then
-                    if not forgetField(h, q, o, cursor) then
+                    if not forgetNative(h, q, o, cursor) then
                         finish(h, q, o)
                     end
                 elseif childwalk.childNext(o, cursor) == 0ULL then

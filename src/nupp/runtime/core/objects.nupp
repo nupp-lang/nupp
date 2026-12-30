@@ -89,7 +89,7 @@ local function house(h: heap.Heap*, q: claims.Queue*, o: heap.Header*, room: uin
             end
             index = index + 1ULL
         end
-        nativeobjects.giveBack(h, before)
+        nativeobjects.giveBack(h, o, before)
         pay(h, q, places * room)
     end
 end
@@ -119,6 +119,69 @@ export function makeList(ctx: voidptr, number: uint64, room: uint64): uint64
         end
 
         return list
+    end
+end
+
+--- Makes the object of a function, with every capture zero and one claim that is the
+--- caller's. `constant` is where the unit has the address of the function's code and
+--- then the type number of its object, whose layout is what it captures.
+export function makeClosure(ctx: voidptr, constant: uint64): uint64
+    local made = make(ctx, native.load64(native.pointer(constant), 8))
+    native.store64(native.pointer(made + heap.HEADER_BYTES), 0, native.load64(native.pointer(constant), 0))
+
+    return made
+end
+
+--- Opens a region, and gives its address, with one claim that is the caller's.
+export function openRegion(ctx: voidptr): uint64
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local region = nativeobjects.open(h)
+        pay(h, q, 1ULL)
+
+        return region
+    end
+end
+
+--- Ends the claim of `openRegion`. Its members are freed with the last claim on any.
+export function closeRegion(ctx: voidptr, region: uint64): nil
+    nativeclaims.release(ctx, region)
+end
+
+--- `make` for an object that `region` owns, so the caller has no claim on it.
+export function makeWithin(ctx: voidptr, number: uint64, region: uint64): uint64
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local object = nativeobjects.makeWithin(h, q.layouts, number, region)
+        pay(h, q, nativeobjects.placesOf(nativeobjects.layoutOf(q.layouts, number)))
+
+        return object
+    end
+end
+
+--- `makeList` for a list that `region` owns, so the caller has no claim on it.
+export function makeListWithin(ctx: voidptr, number: uint64, room: uint64, region: uint64): uint64
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local list = nativeobjects.makeWithin(h, q.layouts, number, region)
+        if room ~= 0ULL then
+            house(h, q, native.pointer(list) as heap.Header*, room)
+        end
+
+        return list
+    end
+end
+
+--- Ends an object that wasn't finished, and what was put in it. A region keeps its own
+--- until it goes.
+export function discard(ctx: voidptr, object: uint64): nil
+    @unsafe do
+        if (native.pointer(object) as heap.Header*).epoch as uint64 ~= nativeobjects.ELSEWHERE then
+            nativeclaims.release(ctx, object)
+        end
     end
 end
 

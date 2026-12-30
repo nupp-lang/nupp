@@ -264,6 +264,7 @@ graph TD
     - Capture the [index builder](../../design/compiler/portable-ir-examples.md#continuations) after registration. Restore each outcome in a fresh world. Reject a missing source owner, forged initialized field, duplicate delivery or stale continuation. Compare cleanup and wait counts across targets.
   - [ ] `snapshot-portable-history` Export any retained checkpoint
     - Restore a keyframe and deltas on another architecture after page reuse and release of the original live owners. Reject a mismatched base. Compare each state and subsequent event with a full save.
+    - Restore with type, field, function and continuation IDs renumbered in an equivalent artifact. Check shared references and resume through the destination's bindings with the original mapping gone. Reject a reused numeric ID bound to an incompatible definition.
   - [ ] `snapshot-same-results` Compute the same bits on every platform
     - Door: one-way: `tostring` of a table, function or coroutine prints a number in place of an address.
     - An object printed before a save prints the same number after it is restored in a fresh process on another platform. An object first printed after the restore gets the next number, and no number is used twice. The program's text holds no address, in errors and `string.format` too.
