@@ -101,19 +101,16 @@ local function keyOf(value: any): any
     return held
 end
 
+--- The entries of an empty table.
+export function newEntries(): objects.Entries
+    return objects.Entries(places = {}, keys = {}, values = {}, live = 0, border = 0, metatable = nil, frozen = false)
+end
+
 --- An empty table, with one claim.
 export function newTable(p: tasks.Program): objects.Object
     local shape = tasks.shapeOf(p, tasks.typeNamed(p, "table"))
     local made = objects.make(p.heap, shape, nil)
-    made.entries = objects.Entries(
-        places = {},
-        keys = {},
-        values = {},
-        live = 0,
-        border = 0,
-        metatable = nil,
-        frozen = false
-    )
+    made.entries = newEntries()
 
     return made
 end
@@ -220,7 +217,7 @@ end
 
 -- The class of a typed object, or nil.
 local function classOf(p: tasks.Program, object: objects.Object): objects.Object?
-    local first = p.unit.types.rows[object.shape.type].fields[1]
+    local first = p.types.rows[object.shape.type].fields[1]
     if first == nil or first.id ~= graphs.CLASS or first.name ~= "" then
         return nil
     end
@@ -255,11 +252,11 @@ local function member(p: tasks.Program, object: objects.Object, key: any): any
     local name = keyOf(key)
     if object.shape.kind == "list" and math.type(name) == "integer" then
         local value = object.fields[name as integer - 1]
-        local row = p.unit.types.rows[object.shape.type]
+        local row = p.types.rows[object.shape.type]
 
         return value == nil and objects.NIL or tasks.dynamicOf(p, row.of[1], value)
     end
-    for _, field in ipairs(p.unit.types.rows[object.shape.type].fields) do
+    for _, field in ipairs(p.types.rows[object.shape.type].fields) do
         if name ~= "" and field.name == name then
             return tasks.dynamicOf(p, field.type, object.fields[field.id])
         end
@@ -276,7 +273,7 @@ end
 -- that can hold it. It takes the claims of both when there is.
 local function setMember(p: tasks.Program, object: objects.Object, key: any, value: any): boolean
     local name = keyOf(key)
-    for _, field in ipairs(p.unit.types.rows[object.shape.type].fields) do
+    for _, field in ipairs(p.types.rows[object.shape.type].fields) do
         if name ~= "" and field.name == name then
             local held = tasks.heldAs(p, field.type, value)
             if held == nil then
@@ -356,11 +353,7 @@ export function set(p: tasks.Program, base: any, key: any, value: any): Outcome
             local problem: string? = object ~= nil
                 and (
                     "a %s has no field %s for a %s"
-                ):format(
-                    p.unit.types.rows[(object as objects.Object).shape.type].name,
-                    tostring(bare(key)),
-                    typeName(value)
-                )
+                ):format(p.types.rows[(object as objects.Object).shape.type].name, tostring(bare(key)), typeName(value))
                 or ("attempt to index a %s value"):format(typeName(held))
             if entries ~= nil then
                 problem = rawSet(p.heap, entries as objects.Entries, key, value)

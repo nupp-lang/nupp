@@ -1,0 +1,78 @@
+--[[
+Tasks of native code (nupp.core.lowering.own.typed.dynamic): where one waits, and going on
+with it.
+
+`resume` goes on with a chain of frames (nupp.runtime.core.continuation). Each gets what
+the one before it gave: a result, an error, or `DROPPED` for a task that is only to clean
+up. A frame is freed once it has gone on. Where one suspends again, its new frames come
+ahead of those that hadn't gone on yet.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const context = require("nupp.runtime.core.context")
+const nativeclaims = require("nupp.runtime.core.claims")
+const continuation = require("nupp.runtime.core.continuation")
+const call = require("nupp.runtime.core.dynamic.call")
+const failure = require("nupp.runtime.core.failure")
+const nativestate = require("nupp.runtime.core.nativestate")
+
+--- Lets a task be cancelled where it goes on without waiting: 0, or the error.
+export function poll(ctx: voidptr): uint64
+    if native.load64(ctx, context.CANCELLED) ~= 0ULL then
+        return failure.raised(ctx, failure.CANCELLED, 0ULL)
+    end
+
+    return 0ULL
+end
+
+--- Suspends the task and gives out what `pack` holds, whose claim goes with it.
+export function yield(ctx: voidptr, pack: uint64): uint64
+    @unsafe nativestate.of(ctx).waiting = pack
+
+    return nativestate.SUSPENDED
+end
+
+--- Suspends the task until what `handle` is for is there.
+export function wait(ctx: voidptr, handle: uint64): uint64
+    @unsafe nativestate.of(ctx).waiting = handle
+
+    return nativestate.SUSPENDED
+end
+
+--- Goes on with the frames from `chain` on, whose innermost call gives `first` and
+--- `status`. Answers the first result of the outermost and leaves its status in the
+--- state. That is `SUSPENDED` where the task waits again, and `continuation.take` has
+--- its frames.
+export function resume(ctx: voidptr, chain: uint64, first: uint64, status: uint64): uint64
+    @unsafe do
+        local s = nativestate.of(ctx)
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local frame, answer = chain, first
+        s.status = status
+        while frame ~= 0ULL do
+            local at = native.pointer(frame)
+            local next = native.load64(at, continuation.NEXT)
+            local id, point = native.load64(at, continuation.FUNCTION), native.load64(at, continuation.POINT)
+            local words = frame + continuation.WORDS
+            if id == continuation.OWN then
+                answer = call.apply(ctx, point, native.load64(native.pointer(words), 0), answer)
+            else
+                answer = continuation.enter(ctx, id, words, point, answer, s.status)
+            end
+            heap.reclaim(h, native.pointer(frame) as heap.Header*)
+            if s.status == nativestate.SUSPENDED then
+                native.store64(native.pointer(s.last), continuation.NEXT, next)
+                while next ~= 0ULL do
+                    s.last = next
+                    next = native.load64(native.pointer(next), continuation.NEXT)
+                end
+
+                return answer
+            end
+            frame = next
+        end
+
+        return answer
+    end
+end

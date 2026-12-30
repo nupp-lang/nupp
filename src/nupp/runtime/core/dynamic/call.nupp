@@ -1,0 +1,188 @@
+--[[
+Calls of dynamic values from native code, and of the metamethods its operators run
+(nupp.core.lowering.own.typed.dynamic).
+
+A function that is called this way takes a pack and gives one. What builds an image has a
+piece of code for each signature that takes the pack apart, and puts its own `enter` here
+to find it.
+
+A call can suspend. Whoever it was for still has something to do with the pack it will
+give, or with its error, so a frame for that is left behind it (`continuation.saveOwn`).
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const nativeclaims = require("nupp.runtime.core.claims")
+const continuation = require("nupp.runtime.core.continuation")
+const dynamicvalues = require("nupp.runtime.core.dynamic")
+const failure = require("nupp.runtime.core.failure")
+const guestmeta = require("nupp.runtime.core.guestmeta")
+const nativestate = require("nupp.runtime.core.nativestate")
+const packs = require("nupp.runtime.core.packs")
+
+-- How many objects are called in place of others before that is an error.
+const CHAIN: uint64 = 100ULL
+
+--- Calls the function at `object` with a pack it borrows. Gives the pack of its results
+--- and leaves its status in the state. What builds an image puts its own in place of
+--- this.
+export function enter(ctx: voidptr, object: uint64, pack: uint64): uint64
+    error("native code: an image without dynamic calls")
+
+    return object + pack
+end
+
+-- The pack of `first` and then the values of `pack`, which are borrowed.
+local function ahead(ctx: voidptr, first: uint64, pack: uint64): uint64
+    local count = packs.countOf(pack)
+    local made = packs.make(ctx, count + 1ULL)
+    nativeclaims.claimAny(ctx, first)
+    native.store64(packs.placeOf(made, 0ULL), 0, first)
+    local index: uint64 = 0ULL
+    while index < count do
+        local value = native.load64(packs.placeOf(pack, index), 0)
+        nativeclaims.claimAny(ctx, value)
+        native.store64(packs.placeOf(made, index + 1ULL), 0, value)
+        index = index + 1ULL
+    end
+
+    return made
+end
+
+-- Calls `callee` with a pack it borrows, as `enter` does.
+local function run(ctx: voidptr, callee: uint64, pack: uint64): uint64
+    @unsafe do
+        local s = nativestate.of(ctx)
+        if dynamicvalues.callable(callee) then
+            return enter(ctx, callee & values.PAYLOAD, pack)
+        end
+        local target, passed, own = callee, pack, 0ULL
+        local depth: uint64 = 0ULL
+        while not dynamicvalues.callable(target) do
+            local method = guestmeta.binaryMeta(ctx, guestmeta.META_CALL, target, values.NIL)
+            if method == 0ULL or depth == CHAIN then
+                if own ~= 0ULL then
+                    nativeclaims.release(ctx, own)
+                end
+                s.status = failure.raised(ctx, failure.NOT_CALLABLE, 0ULL)
+
+                return 0ULL
+            end
+            local longer = ahead(ctx, target, passed)
+            if own ~= 0ULL then
+                nativeclaims.release(ctx, own)
+            end
+            target, passed, own = method, longer, longer
+            depth = depth + 1ULL
+        end
+        local given = enter(ctx, target & values.PAYLOAD, passed)
+        nativeclaims.release(ctx, own)
+
+        return given
+    end
+end
+
+--- What `given`, the pack of a call that ended with the status in the state, comes to
+--- for `use`. Takes the claims on that and on `held`.
+export function apply(ctx: voidptr, use: uint64, held: uint64, given: uint64): uint64
+    @unsafe do
+        local s = nativestate.of(ctx)
+        local result = given
+        if use == continuation.HANDLED then
+            if s.status > nativestate.DROPPED then
+                -- Nothing waits in a handler, and an error of its own takes the place
+                -- of the one it was given.
+                local pack = packs.make(ctx, 1ULL)
+                native.store64(packs.placeOf(pack, 0ULL), 0, failure.value(ctx, s.status))
+                local answer = run(ctx, held, pack)
+                nativeclaims.release(ctx, pack)
+                if s.status == 0ULL then
+                    s.status = failure.of(ctx, packs.first(ctx, answer), 0ULL, 0ULL)
+                end
+            end
+        elseif s.status == 0ULL then
+            result = packs.first(ctx, given)
+            if use == continuation.TRUTH then
+                local value = result
+                result = native.asWord(value ~= values.NIL and value ~= values.FALSE)
+                nativeclaims.releaseAny(ctx, value)
+            end
+        end
+        nativeclaims.releaseAny(ctx, held)
+
+        return result
+    end
+end
+
+-- Answers the status of the call that gave `given`, whose result goes where a call
+-- leaves it as `use` has it. A call that suspended does that when it goes on.
+local function finish(ctx: voidptr, given: uint64, use: uint64, held: uint64): uint64
+    @unsafe do
+        local s = nativestate.of(ctx)
+        if s.status == nativestate.SUSPENDED then
+            continuation.saveOwn(ctx, use, held)
+
+            return nativestate.SUSPENDED
+        end
+        local result = apply(ctx, use, held, given)
+        native.store64(ctx, nativestate.resultAt(0ULL), result)
+
+        return s.status
+    end
+end
+
+--- Calls `callee` with `pack`, which it borrows both, for a pack.
+export function dynamic(ctx: voidptr, callee: uint64, pack: uint64): uint64
+    local given = run(ctx, callee, pack)
+    native.store64(ctx, nativestate.resultAt(0ULL), given)
+
+    return @unsafe nativestate.of(ctx).status
+end
+
+--- The same, where the function `handler` makes another error of the one the call fails
+--- with. It runs once the call has unwound.
+export function handled(ctx: voidptr, callee: uint64, handler: uint64, pack: uint64): uint64
+    nativeclaims.claimAny(ctx, handler)
+
+    return finish(ctx, run(ctx, callee, pack), continuation.HANDLED, handler)
+end
+
+-- Calls `callee` with `count` of the values, whose claims it takes.
+local function passing(
+    ctx: voidptr,
+    callee: uint64,
+    count: uint64,
+    a: uint64,
+    b: uint64,
+    c: uint64,
+    use: uint64
+): uint64
+    local pack = packs.make(ctx, count)
+    native.store64(packs.placeOf(pack, 0ULL), 0, a)
+    if count > 1ULL then
+        native.store64(packs.placeOf(pack, 1ULL), 0, b)
+    end
+    if count > 2ULL then
+        native.store64(packs.placeOf(pack, 2ULL), 0, c)
+    end
+    local given = run(ctx, callee, pack)
+    if @unsafe nativestate.of(ctx).status == nativestate.SUSPENDED then
+        -- The function has only borrowed the pack, so that goes after it.
+        return finish(ctx, given, use, values.TAG_OBJ | pack)
+    end
+    nativeclaims.release(ctx, pack)
+
+    return finish(ctx, given, use, values.NIL)
+end
+
+--- Calls `callee` with `count` of the values, whose claims it takes, for its first
+--- result or nil.
+export function metamethod(ctx: voidptr, callee: uint64, count: uint64, a: uint64, b: uint64, c: uint64): uint64
+    return passing(ctx, callee, count, a, b, c, continuation.FIRST)
+end
+
+--- Calls `callee` with the two values, whose claims it takes, for whether its first
+--- result is true.
+export function truth(ctx: voidptr, callee: uint64, a: uint64, b: uint64): uint64
+    return passing(ctx, callee, 2ULL, a, b, values.NIL, continuation.TRUTH)
+end

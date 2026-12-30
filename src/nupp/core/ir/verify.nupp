@@ -22,38 +22,34 @@ written since, and a shift's count that is a constant or masked by one, are take
 ]]
 
 const graphs = require("nupp.core.ir.graph")
-const operations = require("nupp.core.ir.operations")
+const memories = require("nupp.core.ir.memory")
+const modules = require("nupp.core.ir.module")
 const savedpoints = require("nupp.core.ir.points")
+const rows = require("nupp.core.ir.rows")
+const seal = require("nupp.core.ir.seal")
+const view = require("nupp.core.ir.view")
 const {
     type Field,
-    type Graph,
     type Holding,
     type Immediates,
     type Passed,
     type Signature,
-    type Type,
-    type Types
+    type Type
 } = require("nupp.core.ir.graph")
+
+--- A function as it is verified.
+export type Graph = view.View
+
+local type Types = modules.Types
 
 const PLAIN = graphs.PLAIN
 const REF = graphs.REF
 const OWN = graphs.OWN
 
--- An operand or a result as its row spells it.
-local type Spelled = {
-    mode: integer,
-    type: string,
-    many: boolean
-}
+local type Spelled = rows.Spelled
+local type Row = rows.Row
 
-local type Row = {
-    name: string,
-    on: string,
-    takes: {Spelled},
-    gives: {Spelled},
-    effects: {[string]: boolean},
-    immediates: {[string]: boolean}
-}
+const ROWS = rows.ROWS
 
 -- The types an operation's type argument can be, by the name its row has for them.
 const SETS: {
@@ -100,48 +96,6 @@ const TAKING: {
 -- The bits of each integer.
 const WIDTHS: {[string]: integer} = {i8 = 8, i16 = 16, i32 = 32, i64 = 64, u8 = 8, u16 = 16, u32 = 32, u64 = 64}
 
-local function words(text: string): {[string]: boolean}
-    local out: {[string]: boolean} = {}
-    for word in text:gmatch("%S+") do
-        out[word as string] = true
-    end
-
-    return out
-end
-
-local function spelled(text: string): {Spelled}
-    local out: {Spelled} = {}
-    local mode: integer = PLAIN
-    for found in text:gmatch("%S+") do
-        local word = found as string
-        if word == "own" then
-            mode = OWN
-        elseif word == "ref" then
-            mode = REF
-        else
-            local many = word:sub(-3) == "..."
-            out[#out + 1] = {mode = mode, type = many and word:sub(1, -4) or word, many = many}
-            mode = PLAIN
-        end
-    end
-
-    return out
-end
-
-local ROWS: {Row} = {}
-for number, operation in ipairs(operations.OPERATIONS) do
-    ROWS[
-        number
-    ] = {
-        name = operation.name,
-        on = operation.on,
-        takes = spelled(operation.takes),
-        gives = spelled(operation.gives),
-        effects = words(operation.effects),
-        immediates = words(operation.immediates)
-    }
-end
-
 -- The operations that read or write a place, by what the place has to hold. The others
 -- take any.
 const PLACES: {
@@ -156,14 +110,31 @@ const PLACES: {
     ["weak.store"] = {weak = true}
 }
 
--- What is known in the block being checked.
 -- What can have an unfinished object.
 const FINISHING: {[string]: boolean} = {init = true, seal = true, discard = true}
 
+--- How much work is left. Every operation, operand and claim that is looked at takes
+--- from it, each time it is, so a function made to be slow is refused in the end.
+export record Budget
+    left: integer
+end
+
+--- The work a program can take to verify.
+export const WORK: integer = 400000000
+
+-- What is known in the block being checked.
 local record Block
     g: Graph
     types: Types
+    budget: Budget
     number: integer
+
+    -- Its first operation.
+    first: integer
+
+    -- What the operation `heldAt` has besides operands.
+    held: Immediates
+    heldAt: integer
 
     -- Whether each value is defined, whether each claim is still the block's, and which
     -- loans have ended.
@@ -180,8 +151,30 @@ local record Block
 end
 
 local function refuse(b: Block, at: integer, why: string): never
-    local name = at > 0 and ROWS[b.g.kinds[at]] ~= nil and ROWS[b.g.kinds[at]].name or "the block"
+    if at < 0 then
+        error(("%s: block %d: %s"):format(b.g.name, b.number, why), 0)
+    end
+    local name = ROWS[view.kindOf(b.g, at)].name
     error(("%s: block %d, operation %d (%s): %s"):format(b.g.name, b.number, at, name, why), 0)
+end
+
+-- Takes `count` from the work that is left.
+local function spend(g: Graph, budget: Budget, count: integer): nil
+    budget.left -= count
+    if budget.left < 0 then
+        error(g.name .. ": takes more work to verify than a program can", 0)
+    end
+end
+
+const NONE: Immediates = {}
+
+-- What operation `at` has besides operands.
+local function heldOf(b: Block, at: integer): Immediates
+    if b.heldAt ~= at then
+        b.held, b.heldAt = view.immediatesOf(b.g, at) or NONE, at
+    end
+
+    return b.held
 end
 
 local function kindOf(b: Block, number: integer): Type
@@ -190,7 +183,7 @@ end
 
 -- The claim that keeps what `value` is alive: itself for one, or its origin.
 local function ownerOf(b: Block, value: integer): integer
-    return b.g.modes[value] == OWN and value or b.g.origins[value]
+    return view.modeOf(b.g, value) == OWN and value or view.originOf(b.g, value)
 end
 
 -- Refuses a read of `value` where it isn't there any more.
@@ -198,12 +191,12 @@ local function readable(b: Block, at: integer, value: integer): nil
     if not b.here[value] then
         refuse(b, at, ("reads value %s, which this block doesn't have"):format(tostring(value)))
     end
-    local mode = b.g.modes[value]
+    local mode = view.modeOf(b.g, value)
     if mode == OWN and not b.owed[value] then
         refuse(b, at, ("reads value %d after its claim went"):format(value))
     elseif mode == REF then
-        local origin = b.g.origins[value]
-        if origin > 0 and not b.owed[origin] then
+        local origin = view.originOf(b.g, value)
+        if origin >= 0 and not b.owed[origin] then
             refuse(b, at, ("reads value %d after value %d, which it borrows from, went"):format(value, origin))
         elseif b.ended[value] then
             refuse(b, at, ("reads value %d after something that may have freed it"):format(value))
@@ -214,7 +207,7 @@ end
 -- Ends the claim `value` has.
 local function consume(b: Block, at: integer, value: integer): nil
     readable(b, at, value)
-    if b.g.modes[value] ~= OWN then
+    if view.modeOf(b.g, value) ~= OWN then
         refuse(b, at, ("takes value %d, which is no claim"):format(value))
     end
     b.owed[value] = nil
@@ -226,9 +219,9 @@ local function define(b: Block, at: integer, value: integer): nil
         refuse(b, at, ("defines value %d twice"):format(value))
     end
     b.here[value] = true
-    if b.g.modes[value] == OWN then
+    if view.modeOf(b.g, value) == OWN then
         b.owed[value] = true
-    elseif b.g.loaned[value] then
+    elseif view.loaned(b.g, value) then
         b.loans[#b.loans + 1] = value
     end
 end
@@ -280,14 +273,14 @@ local function expected(b: Block, at: integer, text: string, argument: integer, 
     if text == "T" then
         return argument, nil
     elseif text == "S" then
-        local row = argument > 0 and kindOf(b, argument) or nil
-        if place == 0 and row ~= nil and (row as Type).kind == "vector" then
+        local row = argument >= 0 and kindOf(b, argument) or nil
+        if place < 0 and row ~= nil and (row as Type).kind == "vector" then
             return (row as Type).of[1], nil
         end
 
-        return place > 0 and place or nil, nil
+        return place >= 0 and place or nil, nil
     elseif text == "T?" then
-        return graphs.typeOf(b.types, "optional", {argument}), nil
+        return nil, "optional"
     elseif text == "R" then
         return nil, nil
     end
@@ -302,7 +295,13 @@ local function matches(b: Block, at: integer, value: integer, item: Spelled, arg
     end
     local g = b.g
     local number, kind = expected(b, at, item.type, argument, place)
-    if number ~= nil and g.types[value] ~= number or kind ~= nil and kindOf(b, g.types[value]).kind ~= kind then
+    local row = kindOf(b, view.typeOf(g, value))
+    if item.type == "T?" and row.kind == "optional" and row.of[1] ~= argument then
+        refuse(b, at, ("has value %d of another type than %s"):format(value, item.type))
+    end
+    if number ~= nil and view.typeOf(g, value) ~= number
+        or kind ~= nil and kindOf(b, view.typeOf(g, value)).kind ~= kind
+    then
         refuse(b, at, ("has value %d of another type than %s"):format(value, item.type))
     end
 end
@@ -335,7 +334,7 @@ end
 -- Refuses to pass `value` as `parameter` unless both are finished or have the same
 -- fields.
 local function alike(b: Block, at: integer, value: integer, parameter: integer): nil
-    local has, wants = b.unfinished[value], b.g.filled[parameter]
+    local has, wants = b.unfinished[value], view.filledOf(b.g, parameter)
     local same = (has == nil) == (wants == nil)
     if same and has ~= nil then
         local count: integer = 0
@@ -356,30 +355,37 @@ end
 -- owns has to go with it.
 local function leave(b: Block, at: integer, edge: integer, first: {integer}): nil
     local g = b.g
-    local target = g.targets[edge]
-    if g.firsts[target] == nil or target == 1 then
+    local target = view.targetOf(g, edge)
+    if target == view.UNWIND then
+        -- All it owns ends there, in an order that nupp.core.ir.owed works out.
+        for _ in pairs(b.owed) do
+            spend(g, b.budget, 1)
+        end
+
+        return nil
+    elseif target == 0 then
         refuse(b, at, ("goes to block %s"):format(tostring(target)))
     end
     local values: {integer} = {}
     for _, value in ipairs(first) do
         values[#values + 1] = value
     end
-    for index = 0, g.passedCounts[edge] - 1 do
-        values[#values + 1] = g.operands[g.passedStarts[edge] + index]
+    for index = 0, view.passedCount(g, edge) - 1 do
+        values[#values + 1] = view.passedBy(g, edge, index)
     end
-    local start, count = g.parameterStarts[target], g.parameterCounts[target]
+    local start, count = view.parametersOf(g, target)
     if #values ~= count then
         refuse(b, at, ("passes %d values to block %d, which has %d"):format(#values, target, count))
     end
     -- Which parameter each claim goes to.
     local became: {[integer]: integer} = {}
     for index, value in ipairs(values) do
-        local parameter = g.defined[start + index - 1]
+        local parameter = start + index - 1
         -- What the edge itself gives, an error, is no value of this block.
         if index > #first then
             readable(b, at, value)
-            if g.modes[parameter] == OWN then
-                if g.modes[value] ~= OWN or became[value] ~= nil then
+            if view.modeOf(g, parameter) == OWN then
+                if view.modeOf(g, value) ~= OWN or became[value] ~= nil then
                     refuse(b, at, ("passes value %d as a claim it isn't"):format(value))
                 end
                 became[value] = parameter
@@ -388,26 +394,28 @@ local function leave(b: Block, at: integer, edge: integer, first: {integer}): ni
         if index > #first then
             alike(b, at, value, parameter)
         end
-        if index > #first and g.types[value] ~= g.types[parameter] then
+        if index > #first and view.typeOf(g, value) ~= view.typeOf(g, parameter) then
             refuse(b, at, ("passes value %d as another type"):format(value))
         end
     end
     for index = #first + 1, #values do
-        local value, parameter = values[index], g.defined[start + index - 1]
-        local mode = g.modes[parameter]
+        local value, parameter = values[index], start + index - 1
+        local mode = view.modeOf(g, parameter)
         if mode == REF then
             local owner = ownerOf(b, value)
-            local origin = owner > 0 and became[owner] or owner
-            if origin ~= g.origins[parameter] then
+            local origin = owner >= 0 and became[owner] or owner
+            if origin ~= view.originOf(g, parameter) then
                 refuse(b, at, ("passes a borrow, value %d, without what it is from"):format(value))
-            elseif g.loaned[value] and not g.loaned[parameter] then
+            elseif view.loaned(g, value) and not view.loaned(g, parameter) then
                 refuse(b, at, ("passes a loan, value %d, as more than one"):format(value))
             end
-        elseif mode == PLAIN and g.modes[value] ~= PLAIN then
+        elseif mode == PLAIN and view.modeOf(g, value) ~= PLAIN then
             refuse(b, at, ("passes value %d as a plain one"):format(value))
         end
     end
+    spend(g, b.budget, #values)
     for value in pairs(b.owed) do
+        spend(g, b.budget, 1)
         if became[value] == nil then
             refuse(b, at, ("leaves for block %d with the claim value %d still has"):format(target, value))
         end
@@ -418,17 +426,16 @@ end
 -- inside the list `at` reads.
 local function proved(b: Block, at: integer, proof: integer): boolean
     local g = b.g
-    if proof < g.firsts[b.number] or proof >= at or ROWS[g.kinds[proof]].name ~= "index.check" then
+    if proof < b.first or proof >= at or ROWS[view.kindOf(g, proof)].name ~= "index.check" then
         return false
     end
-    local index, length = g.operands[g.operandStarts[proof]], g.operands[g.operandStarts[proof] + 1]
-    for before = g.firsts[b.number], proof - 1 do
-        if ROWS[g.kinds[before]].name == "length" and g.defined[g.resultStarts[before]] == length then
-            local base = g.operands[g.operandStarts[before]]
+    spend(g, b.budget, proof - b.first)
+    local index, length = view.operand(g, proof, 0), view.operand(g, proof, 1)
+    for before = b.first, proof - 1 do
+        if ROWS[view.kindOf(g, before)].name == "length" and view.resultOf(g, before) == length then
+            local base = view.operand(g, before, 0)
 
-            return b.wrote < before
-                and g.operands[g.operandStarts[at]] == base
-                and g.operands[g.operandStarts[at] + 1] == index
+            return b.wrote < before and view.operand(g, at, 0) == base and view.operand(g, at, 1) == index
         end
     end
 
@@ -439,27 +446,30 @@ end
 -- inside the width: it is a constant, or what `and` leaves of a value with one.
 local function counted(b: Block, at: integer, proof: integer): boolean
     local g = b.g
-    if proof < g.firsts[b.number] or proof >= at or g.resultCounts[proof] ~= 1 then
+    if proof < b.first or proof >= at or view.resultCount(g, proof) ~= 1 then
         return false
     end
-    local width = WIDTHS[kindOf(b, g.arguments[at]).kind] or 0
+    local width = WIDTHS[kindOf(b, view.argumentOf(g, at)).kind] or 0
 
     -- Whether operation `each` is a constant below the width.
     local function small(each: integer): boolean
-        local held = (g.immediates[each] or {}).constant
+        local held = heldOf(b, each).constant
 
-        return ROWS[g.kinds[each]].name == "const" and math.type(held) == "integer" and held >= 0 and held < width
+        return ROWS[view.kindOf(g, each)].name == "const"
+            and math.type(held) == "integer"
+            and held >= 0
+            and held < width
     end
 
-    if g.defined[g.resultStarts[proof]] ~= g.operands[g.operandStarts[at] + 1] then
+    if view.resultOf(g, proof) ~= view.operand(g, at, 1) then
         return false
-    elseif ROWS[g.kinds[proof]].name ~= "and" then
+    elseif ROWS[view.kindOf(g, proof)].name ~= "and" then
         return small(proof)
     end
-    for each = g.firsts[b.number], proof - 1 do
-        local start = g.operandStarts[proof]
-        local value = g.resultCounts[each] == 1 and g.defined[g.resultStarts[each]] or 0
-        if (value == g.operands[start] or value == g.operands[start + 1]) and small(each) then
+    spend(g, b.budget, proof - b.first)
+    for each = b.first, proof - 1 do
+        local value = view.resultCount(g, each) == 1 and view.resultOf(g, each) or -1
+        if (value == view.operand(g, proof, 0) or value == view.operand(g, proof, 1)) and small(each) then
             return true
         end
     end
@@ -470,23 +480,23 @@ end
 -- What a call passes and gives, against its signature.
 local function calling(b: Block, at: integer, signature: Signature, skip: integer): nil
     local g = b.g
-    local start, count = g.operandStarts[at] + skip, g.operandCounts[at] - skip
-    if count ~= #signature.parameters or g.resultCounts[at] ~= #signature.results then
+    local count = view.operandCount(g, at) - skip
+    if count ~= #signature.parameters or view.resultCount(g, at) ~= #signature.results then
         refuse(b, at, "passes or takes another number of values than its signature")
     end
     for index, passed in ipairs(signature.parameters) do
-        local value = g.operands[start + index - 1]
-        if g.types[value] ~= passed.type or not fitting(b, passed.type, passed.mode) then
+        local value = view.operand(g, at, skip + index - 1)
+        if view.typeOf(g, value) ~= passed.type or not fitting(b, passed.type, passed.mode) then
             refuse(b, at, ("passes value %d as another type"):format(value))
         end
     end
     for index, passed in ipairs(signature.results) do
-        local value = g.defined[g.resultStarts[at] + index - 1]
-        if g.types[value] ~= passed.type or g.modes[value] ~= passed.mode then
+        local value = view.resultOf(g, at) + index - 1
+        if view.typeOf(g, value) ~= passed.type or view.modeOf(g, value) ~= passed.mode then
             refuse(b, at, ("gives value %d as its signature doesn't"):format(value))
         elseif passed.mode == REF then
-            local origin = passed.from > 0 and ownerOf(b, g.operands[start + passed.from - 1]) or 0
-            if g.origins[value] ~= origin then
+            local origin = passed.from > 0 and ownerOf(b, view.operand(g, at, skip + passed.from - 1)) or view.OUTLIVES
+            if view.originOf(g, value) ~= origin then
                 refuse(b, at, ("gives value %d another origin than its signature"):format(value))
             end
         end
@@ -497,21 +507,26 @@ end
 local function returning(b: Block, at: integer): nil
     local g = b.g
     local results = g.signature.results
-    if g.operandCounts[at] ~= #results then
+    if view.operandCount(g, at) ~= #results then
         refuse(b, at, "returns another number of values than its signature")
     end
     for index, passed in ipairs(results) do
-        local value = g.operands[g.operandStarts[at] + index - 1]
+        local value = view.operand(g, at, index - 1)
         readable(b, at, value)
-        if g.types[value] ~= passed.type then
+        if view.typeOf(g, value) ~= passed.type then
             refuse(b, at, ("returns value %d as another type"):format(value))
-        elseif passed.mode == REF and (ownerOf(b, value) ~= -passed.from or g.loaned[value]) then
+        elseif passed.mode == REF
+            and (
+                ownerOf(b, value) ~= (passed.from > 0 and view.OUTSIDE - (passed.from - 1) or view.OUTLIVES)
+                or view.loaned(g, value)
+            )
+        then
             refuse(b, at, ("returns a borrow, value %d, of what its signature doesn't name"):format(value))
         end
     end
     for index, passed in ipairs(results) do
         if passed.mode == OWN then
-            consume(b, at, g.operands[g.operandStarts[at] + index - 1])
+            consume(b, at, view.operand(g, at, index - 1))
         end
     end
 end
@@ -533,9 +548,9 @@ end
 -- both have one owner.
 local function within(b: Block, at: integer, base: integer): nil
     local g = b.g
-    local value = g.operands[g.operandStarts[at] + g.operandCounts[at] - 1]
+    local value = view.operand(g, at, view.operandCount(g, at) - 1)
     local owner = ownerOf(b, value)
-    if owner ~= 0 and owner ~= ownerOf(b, base) then
+    if owner ~= view.OUTLIVES and owner ~= ownerOf(b, base) then
         refuse(b, at, ("stores value %d of another owner without a claim"):format(value))
     end
 end
@@ -544,8 +559,8 @@ end
 -- of its type argument.
 local function listing(b: Block, at: integer, row: Row, argument: integer): boolean
     local g = b.g
-    local base = g.operands[g.operandStarts[at]]
-    local list = kindOf(b, g.types[base])
+    local base = view.operand(g, at, 0)
+    local list = kindOf(b, view.typeOf(g, base))
     if list.kind ~= "list" or list.of[1] ~= argument then
         refuse(b, at, "has a list of another type")
     elseif list.holds == "weak" or row.name == "list.pop" and list.holds == "inner" then
@@ -561,9 +576,9 @@ end
 -- The operands and results of a place's operation, against the place.
 local function placing(b: Block, at: integer, row: Row, items: {Spelled}): (integer, boolean)
     local g = b.g
-    local immediates: Immediates = g.immediates[at] or {}
-    local base = g.operands[g.operandStarts[at]]
-    local place, holds, indices = placeOf(b, at, g.types[base], immediates.path or {})
+    local immediates: Immediates = heldOf(b, at)
+    local base = view.operand(g, at, 0)
+    local place, holds, indices = placeOf(b, at, view.typeOf(g, base), immediates.path or {})
     local wanted: integer = 0
     for _, item in ipairs(items) do
         wanted += item.many and 1 or 0
@@ -588,32 +603,32 @@ end
 -- What `at` gives, against its row.
 local function giving(b: Block, at: integer, row: Row, argument: integer, place: integer): nil
     local g = b.g
-    local items = spread(row.gives, g.resultCounts[at])
+    local items = spread(row.gives, view.resultCount(g, at))
     if items == nil then
         refuse(b, at, "gives another number of values")
     end
     for index, item in ipairs(items as {Spelled}) do
-        local value = g.defined[g.resultStarts[at] + index - 1]
-        local mode = graphs.plain(b.types, g.types[value]) and PLAIN or item.mode
+        local value = view.resultOf(g, at) + index - 1
+        local mode = graphs.plain(b.types, view.typeOf(g, value)) and PLAIN or item.mode
         matches(b, at, value, item, argument, place)
-        local first = g.operandCounts[at] > 0 and g.operands[g.operandStarts[at]] or 0
+        local first = view.operandCount(g, at) > 0 and view.operand(g, at, 0) or -1
         -- An object in a region is the region's, so it is a borrow of that.
         if row.name == "new" or row.name == "new.list" then
             local region = first
-            if (g.immediates[at] or {}).owner == "region" then
-                region = g.operands[g.operandStarts[at] + g.operandCounts[at] - 1]
-                if g.modes[value] ~= REF or g.origins[value] ~= ownerOf(b, region) then
+            if heldOf(b, at).owner == "region" then
+                region = view.operand(g, at, view.operandCount(g, at) - 1)
+                if view.modeOf(g, value) ~= REF or view.originOf(g, value) ~= ownerOf(b, region) then
                     refuse(b, at, "gives an object of a region that isn't a borrow of it")
                 end
                 mode = REF
             end
         elseif mode == REF then
-            local origin = first > 0 and g.modes[first] ~= PLAIN and ownerOf(b, first) or 0
-            if g.origins[value] ~= origin then
+            local origin = first >= 0 and view.modeOf(g, first) ~= PLAIN and ownerOf(b, first) or view.OUTLIVES
+            if view.originOf(g, value) ~= origin then
                 refuse(b, at, ("gives value %d another origin"):format(value))
             end
         end
-        if g.modes[value] ~= mode then
+        if view.modeOf(g, value) ~= mode then
             refuse(b, at, ("gives value %d in another mode"):format(value))
         end
     end
@@ -622,7 +637,7 @@ end
 -- What `at` does to an unfinished object: fills a field, seals it or discards it.
 local function finishing(b: Block, at: integer, row: Row, path: {integer}): nil
     local g = b.g
-    local object = g.operands[g.operandStarts[at]]
+    local object = view.operand(g, at, 0)
     local has = b.unfinished[object]
     if has == nil then
         refuse(b, at, ("has value %d, which is finished"):format(object))
@@ -635,7 +650,7 @@ local function finishing(b: Block, at: integer, row: Row, path: {integer}): nil
         filled[path[1]] = true
         return
     elseif row.name == "seal" then
-        for _, field in ipairs(kindOf(b, g.types[object]).fields) do
+        for _, field in ipairs(kindOf(b, view.typeOf(g, object)).fields) do
             if not filled[field.id] then
                 refuse(b, at, "seals an object with an empty field")
             end
@@ -647,23 +662,23 @@ end
 -- Refuses the fields a parameter says it has, unless it is an object the block owns and
 -- they are some of its own, each once and in order.
 local function admitting(b: Block, value: integer): nil
-    local listed = b.g.filled[value]
+    local listed = view.filledOf(b.g, value)
     if listed == nil then
         return
     end
     local ids: {[integer]: boolean}, has: {[integer]: boolean} = {}, {}
-    for _, field in ipairs(kindOf(b, b.g.types[value]).fields) do
+    for _, field in ipairs(kindOf(b, view.typeOf(b.g, value)).fields) do
         ids[field.id] = true
     end
     local last: integer = 0
     for _, id in ipairs(listed as {integer}) do
         if not ids[id] or id <= last then
-            refuse(b, 0, ("has parameter %d with fields it can't have"):format(value))
+            refuse(b, -1, ("has parameter %d with fields it can't have"):format(value))
         end
         has[id], last = true, id
     end
-    if b.number == 1 or b.g.modes[value] ~= OWN then
-        refuse(b, 0, ("has parameter %d unfinished, which isn't its own to finish"):format(value))
+    if b.number == 0 or view.modeOf(b.g, value) ~= OWN then
+        refuse(b, -1, ("has parameter %d unfinished, which isn't its own to finish"):format(value))
     end
     b.unfinished[value] = has
 end
@@ -674,15 +689,15 @@ local function loan(b: Block, at: integer, row: Row): boolean
     if row.name == "module.load" then
         return true
     end
-    local first = g.operandCounts[at] > 0 and g.operands[g.operandStarts[at]] or 0
-    if first > 0 and g.modes[first] == REF and g.loaned[first] then
+    local first = view.operandCount(g, at) > 0 and view.operand(g, at, 0) or -1
+    if first >= 0 and view.modeOf(g, first) == REF and view.loaned(g, first) then
         return true
     end
     if row.name ~= "load" then
         return false
     end
-    local immediates: Immediates = g.immediates[at] or {}
-    local _, holds = placeOf(b, at, g.types[first], immediates.path or {})
+    local immediates: Immediates = heldOf(b, at)
+    local _, holds = placeOf(b, at, view.typeOf(g, first), immediates.path or {})
 
     return holds == "own"
 end
@@ -690,7 +705,7 @@ end
 -- How many edges the switch `at` has: one for each value it lists, and one for the
 -- rest.
 local function switching(b: Block, at: integer): integer
-    local listed: any = (b.g.immediates[at] or {}).constant
+    local listed: any = heldOf(b, at).constant
     if type(listed) ~= "table" then
         refuse(b, at, "lists no values")
     end
@@ -708,14 +723,14 @@ end
 -- Holds operation `at` to its row, and does to the block what it does.
 local function step(b: Block, at: integer, last: boolean, points: {[integer]: boolean}): nil
     local g = b.g
-    local row = ROWS[g.kinds[at]]
+    local row = ROWS[view.kindOf(g, at)]
     if row == nil then
         refuse(b, at, "has no such number")
     elseif (row.effects.terminator == true) ~= last then
         refuse(b, at, last and "ends the block and isn't a terminator" or "is in the middle of the block")
     end
-    local argument = g.arguments[at]
-    if (row.on ~= "") ~= (argument > 0) or argument > #b.types.rows then
+    local argument = view.argumentOf(g, at)
+    if (row.on ~= "") ~= (argument >= 0) then
         refuse(b, at, "has another type argument than it takes")
     elseif SETS[row.on] ~= nil then
         local kind, fits = kindOf(b, argument).kind, false
@@ -726,9 +741,10 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
             refuse(b, at, "isn't for a " .. kind)
         end
     end
-    local immediates: Immediates = g.immediates[at] or {}
+    local immediates: Immediates = heldOf(b, at)
     local signature = immediates.signature
-    local count = g.operandCounts[at]
+    local count = view.operandCount(g, at)
+    spend(g, b.budget, count + 1)
     local region = immediates.owner == "region"
     local items = spread(row.takes, region and count - 1 or count)
     if items == nil then
@@ -744,13 +760,13 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
         skip = 0
     end
     for index = 1, count do
-        local value = g.operands[g.operandStarts[at] + index - 1]
+        local value = view.operand(g, at, index - 1)
         readable(b, at, value)
         if b.unfinished[value] ~= nil and (index > 1 or not FINISHING[row.name]) then
             refuse(b, at, ("has value %d before it is sealed"):format(value))
         end
     end
-    local place: integer, inner = 0, false
+    local place: integer, inner = -1, false
     if row.immediates.path and row.name ~= "raw.address" then
         place, inner = placing(b, at, row, taken)
     elseif row.name == "list.push" or row.name == "list.pop" then
@@ -769,7 +785,7 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
         end
     else
         for index, item in ipairs(taken) do
-            matches(b, at, g.operands[g.operandStarts[at] + index - 1], item, argument, place)
+            matches(b, at, view.operand(g, at, index - 1), item, argument, place)
         end
         giving(b, at, row, argument, place)
     end
@@ -808,20 +824,23 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
     end
     -- What it takes goes now. With `keeps` a failure still has it.
     local before: {[integer]: boolean} = {}
-    for value in pairs(b.owed) do
-        before[value] = true
+    if row.effects.keeps then
+        for value in pairs(b.owed) do
+            spend(g, b.budget, 1)
+            before[value] = true
+        end
     end
     for index, mode in ipairs(modes) do
-        local value = g.operands[g.operandStarts[at] + index - 1]
-        if mode == OWN and row.name ~= "return" and not graphs.plain(b.types, g.types[value]) then
+        local value = view.operand(g, at, index - 1)
+        if mode == OWN and row.name ~= "return" and not graphs.plain(b.types, view.typeOf(g, value)) then
             consume(b, at, value)
         end
     end
     for index = 1, count do
-        local value = g.operands[g.operandStarts[at] + index - 1]
-        if modes[index] == REF and g.modes[value] ~= PLAIN then
+        local value = view.operand(g, at, index - 1)
+        if modes[index] == REF and view.modeOf(g, value) ~= PLAIN then
             local owner = ownerOf(b, value)
-            if owner > 0 and not b.owed[owner] then
+            if owner >= 0 and not b.owed[owner] then
                 refuse(b, at, ("borrows value %d and takes what it is from"):format(value))
             end
         end
@@ -833,7 +852,7 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
         end
     elseif row.effects.moves or row.effects.calls then
         for _, value in ipairs(b.loans) do
-            b.ended[value] = b.ended[value] or kindOf(b, g.types[value]).kind == "place"
+            b.ended[value] = b.ended[value] or kindOf(b, view.typeOf(g, value)).kind == "place"
         end
     end
     if frees or row.effects.writes or row.effects.calls then
@@ -860,7 +879,7 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
         refuse(b, at, "has a suspension point and never suspends")
     end
     -- The edges: a failure's, a drop's, then a terminator's own.
-    local edge = g.edgeStarts[at]
+    local edge, edges = view.edgesOf(g, at)
     local own: integer = 0
     if row.name == "jump" then
         own = 1
@@ -869,7 +888,7 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
     elseif row.name == "switch" then
         own = switching(b, at)
     end
-    if g.edgeCounts[at] ~= own + (fails and 1 or 0) + (suspends and 1 or 0) then
+    if edges ~= own + (fails and 1 or 0) + (suspends and 1 or 0) then
         refuse(b, at, "has another number of ways out than it needs")
     end
     if fails then
@@ -877,15 +896,18 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
         if row.effects.keeps then
             b.owed = before
         end
-        local target = g.targets[edge]
-        local parameter = g.parameterCounts[target] ~= nil
-            and g.parameterCounts[target] > 0
-            and g.defined[g.parameterStarts[target]]
-            or 0
-        if parameter == 0 or g.modes[parameter] ~= OWN or kindOf(b, g.types[parameter]).kind ~= "error" then
-            refuse(b, at, "fails to a block that doesn't take the error first")
+        local target, first: {integer} = view.targetOf(g, edge), {}
+        if target ~= view.UNWIND then
+            local parameter, parameters = view.parametersOf(g, target)
+            if parameters == 0
+                or view.modeOf(g, parameter) ~= OWN
+                or kindOf(b, view.typeOf(g, parameter)).kind ~= "error"
+            then
+                refuse(b, at, "fails to a block that doesn't take the error first")
+            end
+            first[1] = parameter
         end
-        leave(b, at, edge, {parameter})
+        leave(b, at, edge, first)
         b.owed = after
         edge += 1
     end
@@ -894,6 +916,9 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
         edge += 1
     end
     for index = 0, own - 1 do
+        if view.unwinds(g, edge + index) then
+            refuse(b, at, "unwinds, and neither fails nor is dropped there")
+        end
         leave(b, at, edge + index, {})
     end
     if row.name == "return" or row.name == "raise" or row.name == "dropped" then
@@ -902,22 +927,22 @@ local function step(b: Block, at: integer, last: boolean, points: {[integer]: bo
         end
     end
     local loaned = loan(b, at, row)
-    for index = 0, g.resultCounts[at] - 1 do
-        local value = g.defined[g.resultStarts[at] + index]
-        if g.modes[value] == REF and loaned ~= g.loaned[value] and not row.effects.calls then
+    for index = 0, view.resultCount(g, at) - 1 do
+        local value = view.resultOf(g, at) + index
+        if view.modeOf(g, value) == REF and loaned ~= view.loaned(g, value) and not row.effects.calls then
             refuse(b, at, ("gives value %d without saying whether it is a loan"):format(value))
         end
         define(b, at, value)
     end
     if row.name == "new" then
-        b.unfinished[g.defined[g.resultStarts[at]]] = {}
+        b.unfinished[view.resultOf(g, at)] = {}
     elseif FINISHING[row.name] then
         finishing(b, at, row, immediates.path or {})
     end
     -- An object of a region has no claim to pass on, so it is finished in its block.
     if last then
         for value in pairs(b.unfinished) do
-            if g.modes[value] == REF then
+            if view.modeOf(g, value) == REF then
                 refuse(b, at, ("leaves value %d unfinished in its region"):format(value))
             end
         end
@@ -928,16 +953,17 @@ end
 local function entering(b: Block): nil
     local g = b.g
     local parameters = g.signature.parameters
-    if g.parameterCounts[1] ~= #parameters then
-        refuse(b, 0, "has other parameters than the function")
+    local first, count = view.parametersOf(g, 0)
+    if count ~= #parameters then
+        refuse(b, -1, "has other parameters than the function")
     end
     for index, passed in ipairs(parameters) do
-        local value = g.defined[g.parameterStarts[1] + index - 1]
-        if g.types[value] ~= passed.type
-            or g.modes[value] ~= passed.mode
-            or passed.mode == REF and g.origins[value] ~= -index
+        local value = first + index - 1
+        if view.typeOf(g, value) ~= passed.type
+            or view.modeOf(g, value) ~= passed.mode
+            or passed.mode == REF and view.originOf(g, value) ~= view.OUTSIDE - (index - 1)
         then
-            refuse(b, 0, ("has parameter %d other than the function's"):format(index))
+            refuse(b, -1, ("has parameter %d other than the function's"):format(index))
         end
     end
 end
@@ -945,20 +971,21 @@ end
 -- Whether each block that is reached is after a drop. One is refused that is both, or
 -- that ends the function as the other kind does.
 local function dropping(g: Graph): nil
-    local after: {[integer]: boolean} = {[1] = false}
-    local pending: {integer} = {1}
+    local after: {[integer]: boolean} = {[0] = false}
+    local pending: {integer} = {0}
     while #pending > 0 do
         local number = table.remove(pending) as integer
         local held = after[number]
-        for at = g.firsts[number], g.firsts[number] + g.counts[number] - 1 do
-            local row = ROWS[g.kinds[at]]
-            local signature = (g.immediates[at] or {}).signature
-            local suspends = row.effects.suspends
-                or row.effects.calls and signature ~= nil and (signature as Signature).suspends
+        local first, last = view.operationsOf(g, number)
+        for at = first, last do
+            local row = ROWS[view.kindOf(g, at)]
+            local edge, edges = view.edgesOf(g, at)
             local dropEdge: integer = -1
-            if suspends then
+            if edges > 0
+                and (row.effects.suspends or row.effects.calls and view.immediatesOf(g, at)?.signature?.suspends)
+            then
                 -- After the failure's, where it has one.
-                dropEdge = g.edgeStarts[at] + g.edgeCounts[at] - 1
+                dropEdge = edge + edges - 1
             end
             if held and (row.name == "return" or row.name == "raise") or not held and row.name == "dropped" then
                 error(
@@ -968,9 +995,19 @@ local function dropping(g: Graph): nil
                     0
                 )
             end
-            for edge = g.edgeStarts[at], g.edgeStarts[at] + g.edgeCounts[at] - 1 do
-                local target, into = g.targets[edge], held or edge == dropEdge
-                if after[target] == nil then
+            for each = edge, edge + edges - 1 do
+                local target, into = view.targetOf(g, each), held or each == dropEdge
+                if target == view.UNWIND then
+                    -- After a drop the function ends as dropped, and raises nothing.
+                    if not into and not g.signature.fails then
+                        error(
+                            (
+                                "%s: block %d, operation %d (%s): fails a function that says it doesn't"
+                            ):format(g.name, number, at, row.name),
+                            0
+                        )
+                    end
+                elseif after[target] == nil then
                     after[target] = into
                     pending[#pending + 1] = target
                 elseif after[target] ~= into then
@@ -979,70 +1016,52 @@ local function dropping(g: Graph): nil
             end
         end
     end
+    g.dropped = after
 end
 
---- Refuses `g`, whose types are `types`, unless it holds to every rule.
---- @raises string that names the function, the block, the operation and the rule
-export function verify(g: Graph, types: Types): nil
-    local points: {[integer]: boolean} = {}
-    local seen: {[integer]: boolean} = {}
-    local next: integer = 1
-    for number = 1, #g.firsts do
-        local b = Block(
-            g = g,
-            types = types,
-            number = number,
-            here = {},
-            owed = {},
-            ended = {},
-            loans = {},
-            unfinished = {},
-            wrote = 0
-        )
-        if g.firsts[number] ~= next or g.counts[number] < 1 then
-            refuse(b, 0, "has no operations of its own")
+local function newBlock(g: Graph, budget: Budget, number: integer, first: integer): Block
+    return Block(
+        g = g,
+        types = g.module.types,
+        budget = budget,
+        number = number,
+        first = first,
+        held = NONE,
+        heldAt = -1,
+        here = {},
+        owed = {},
+        ended = {},
+        loans = {},
+        unfinished = {},
+        wrote = -1
+    )
+end
+
+-- The parameters of `b`, which it has from the start.
+local function parameters(b: Block): nil
+    local g = b.g
+    local first, count = view.parametersOf(g, b.number)
+    spend(g, b.budget, count)
+    for value = first, first + count - 1 do
+        if not fitting(b, view.typeOf(g, value), view.modeOf(g, value)) then
+            refuse(b, -1, ("has parameter %d in a mode its type can't have"):format(value))
         end
-        next += g.counts[number]
-        if number == 1 then
-            entering(b)
-        end
-        for index = 0, g.parameterCounts[number] - 1 do
-            local value = g.defined[g.parameterStarts[number] + index]
-            if seen[value] or types.rows[g.types[value]] == nil then
-                refuse(b, 0, ("has parameter %d of another block"):format(value))
-            elseif not fitting(b, g.types[value], g.modes[value]) then
-                refuse(b, 0, ("has parameter %d in a mode its type can't have"):format(value))
-            end
-            seen[value] = true
-            define(b, 0, value)
-            admitting(b, value)
-        end
-        for index = 0, g.parameterCounts[number] - 1 do
-            local value = g.defined[g.parameterStarts[number] + index]
-            local origin = g.origins[value]
-            if g.modes[value] == REF and origin > 0 and not b.owed[origin] then
-                refuse(b, 0, ("has parameter %d without what it borrows from"):format(value))
-            end
-        end
-        local first = g.firsts[number]
-        for at = first, first + g.counts[number] - 1 do
-            for index = 0, g.resultCounts[at] - 1 do
-                local value = g.defined[g.resultStarts[at] + index]
-                if seen[value] or types.rows[g.types[value]] == nil then
-                    refuse(b, at, ("defines value %d twice"):format(value))
-                end
-                seen[value] = true
-            end
-            step(b, at, at == first + g.counts[number] - 1, points)
+        define(b, -1, value)
+        admitting(b, value)
+    end
+    for value = first, first + count - 1 do
+        local origin = view.originOf(g, value)
+        if view.modeOf(g, value) == REF and origin >= 0 and not b.owed[origin] then
+            refuse(b, -1, ("has parameter %d without what it borrows from"):format(value))
         end
     end
-    if #g.firsts == 0 then
-        error(g.name .. ": has no blocks", 0)
-    end
-    dropping(g)
+end
+
+-- Refuses a point that would keep an address.
+local function addresses(g: Graph): nil
     for _, point in ipairs(savedpoints.of(g)) do
         for _, value in ipairs(point.saved) do
-            if value ~= savedpoints.CLOSURE and types.rows[g.types[value]].kind == "ptr" then
+            if value ~= savedpoints.CLOSURE and g.module.types.rows[view.typeOf(g, value)].kind == "ptr" then
                 error(
                     (
                         "%s: point %d keeps address %d, which means nothing after a wait"
@@ -1052,4 +1071,34 @@ export function verify(g: Graph, types: Types): nil
             end
         end
     end
+end
+
+--- Refuses `g` unless it holds to every rule. The work it takes comes out of `budget`.
+--- @raises string that names the function, the block, the operation and the rule
+export function verify(g: Graph, budget: Budget): nil
+    local points: {[integer]: boolean} = {}
+    for number = 0, g.blocks - 1 do
+        local first, last = view.operationsOf(g, number)
+        local b = newBlock(g, budget, number, first)
+        if number == 0 then
+            entering(b)
+        end
+        parameters(b)
+        for at = first, last do
+            step(b, at, at == last, points)
+        end
+    end
+    dropping(g)
+    addresses(g)
+end
+
+--- Refuses the graph `g`, whose types are `types`, as `verify` does. It is read as it
+--- will be when it is loaded: from the bytes it is sealed as, which it answers a view
+--- of.
+--- @raises string that names the function, the block, the operation and the rule
+export function graph(g: graphs.Graph, types: graphs.Types): Graph
+    local made = view.open(modules.open(memories.ofString(seal.graph(g, types)), {}), 0)
+    verify(made, Budget(left = WORK))
+
+    return made
 end

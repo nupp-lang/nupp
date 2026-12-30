@@ -1,56 +1,31 @@
 --[[
-What the writer and the reader of the typed IR's wire format share
-(specs/design/planning/rewrite-core/typed-bytecode.md, "Image format").
+How a save (nupp.core.ir.saveformat) is put together, which nupp.core.ir.writer writes and
+nupp.core.ir.reader reads. A module has a format of its own (nupp.core.ir.layout), as it is
+read where it is.
 
-Every number has 32 bits, the lowest byte first. A unit is a header, a table of sections and
+Every number has 32 bits, the lowest byte first. There is a header, a table of sections and
 the sections, one after another with nothing between them:
 
-    header    "NUPPIR", 0, 1 | format | sections
+    header    8 bytes that say what it is | major | minor | sections
     section   kind | flags | length | digest, 32 bytes
     ...       the sections' bytes, in the order of the table
 
 A digest is the SHA-256 of a section's bytes. A reader skips a section it doesn't know if
-`OPTIONAL` is set and refuses the unit if it isn't.
+`REQUIRED` isn't set and refuses the whole if it is. It refuses another major version, and
+reads a newer minor one, which can only have added sections that aren't required.
 
     STRINGS     count, then each one's length, then all their bytes
     TYPES       count, then each: kind, name, lanes, holds, `of`, fields
-    SIGNATURES  count, then each: flags, parameters, results
-    MANIFEST    module, entry, features, imports, methods, variables
-    FUNCTION    one function
 
-A text is its number among the strings, from 1, and a list its count and then its items. A
-function is its columns, each a run as long as a count ahead of them all:
-
-    name, signature
-    how many values, blocks, operations, edges, reads and immediates
-    values       type, mode and whether it is a loan, origin
-    blocks       parameters, operations
-    operations   number, type argument, operands, results, edges, position
-    edges        target, values passed
-    reads        the values of operands and edges, operation by operation
-    immediates   operation, which it has, and those
-
-Where a run starts isn't written: runs follow one another, so none can overlap another or
-leave the function. Values are numbered in the order they are defined, a block's parameters
-ahead of what its operations give. Types, signatures and strings are numbered in the order
-the unit first names them. So the bytes of a unit depend only on what it says.
+A text is its number among the strings, from 1, and a list its count and then its items.
+Types and strings are numbered in the order they are first named, so the bytes depend only
+on what they say.
 ]]
 
 local hash = require("nupp.compiler.hash")
 
-export const MAGIC = "NUPPIR\0\1"
-export const FORMAT = 1
-
---- The sections.
-export const STRINGS = 1
-
-export const TYPES = 2
-export const SIGNATURES = 3
-export const MANIFEST = 4
-export const FUNCTION = 5
-
 --- A section's flag.
-export const OPTIONAL = 1
+export const REQUIRED = 1
 
 --- The bytes of a number, of a digest, and of a section's row in the table.
 export const NUMBER_BYTES = 4
@@ -58,52 +33,7 @@ export const NUMBER_BYTES = 4
 export const DIGEST_BYTES = 32
 export const ROW_BYTES = 44
 
---- How a constant is written: its tag, and then its value.
-export const FALSE = 0
-
-export const TRUE = 1
-export const INTEGER = 2
-export const FLOAT = 3
-export const TEXT = 4
-export const LIST = 5
-
---- A signature's flags.
-export const FAILS = 1
-
-export const SUSPENDS = 2
-export const FREES = 4
-
---- Where a value's flags have whether it is a loan, above its mode.
-export const LOANED = 4
-
---- The immediates in the order they are written, each with its bit in the mask ahead of
---- them, and what it is.
-export type Part = {
-    name: string,
-    bit: integer,
-
-    --- `number`, `numbers`, `text`, `type`, `signature` or `constant`.
-    is: string
-}
-
-export const PARTS: {
-    Part
-} = {
-    {name = "path", bit = 1, is = "numbers"},
-    {name = "proof", bit = 2, is = "number"},
-    {name = "owner", bit = 4, is = "text"},
-    {name = "signature", bit = 8, is = "signature"},
-    {name = "name", bit = 16, is = "text"},
-    {name = "type", bit = 32, is = "type"},
-    {name = "constant", bit = 64, is = "constant"},
-    {name = "order", bit = 128, is = "text"},
-    {name = "lanes", bit = 256, is = "numbers"},
-    {name = "field", bit = 512, is = "number"},
-    {name = "code", bit = 1024, is = "text"},
-    {name = "point", bit = 2048, is = "number"}
-}
-
---- The digest of a section.
+--- The SHA-256 of `bytes`, as its 32 bytes.
 export function digest(bytes: string): string
     local out: {string} = {}
     for pair in hash.sha256(bytes):gmatch("%x%x") do

@@ -8,7 +8,8 @@ that order. The list is of the graph as its file has it: an optimizer may remove
 those values, but gives them again at the point.
 
 - A value is saved where something reads it after the point: a later operation of the
-  block, or an edge of one, or an edge of the point itself.
+  block, or an edge of one, or an edge of the point itself. A standard unwind reads all
+  it ends (nupp.core.ir.owed).
 - What a `const` of the block made isn't saved, as it is made again.
 - `CLOSURE` is first, for the function value that runs, where the function reads any
   capture. It is a borrow, which the caller lends.
@@ -30,10 +31,15 @@ that would wait fails. So a frame never has to say that it is one of those.
 ]]
 
 const operations = require("nupp.core.ir.operations")
-const {type Graph, type Immediates} = require("nupp.core.ir.graph")
+const owed = require("nupp.core.ir.owed")
+const view = require("nupp.core.ir.view")
+
+const {type Immediates} = require("nupp.core.ir.graph")
+
+local type Graph = view.View
 
 --- Stands in `Point.saved` for the function value that runs.
-export const CLOSURE = 0
+export const CLOSURE: integer = -1
 
 --- A point's number, its operation, and what a frame there holds.
 export type Point = {
@@ -52,8 +58,8 @@ const INIT = operations.numberOf("init")
 const SEAL = operations.numberOf("seal")
 
 local function readsCaptures(g: Graph): boolean
-    for _, kind in ipairs(g.kinds) do
-        if kind == CAPTURE then
+    for at = 0, g.operations - 1 do
+        if view.kindOf(g, at) == CAPTURE then
             return true
         end
     end
@@ -65,15 +71,17 @@ end
 -- unfinished objects have.
 local function fill(g: Graph, block: integer, points: {Point}): nil
     local filled: {[integer]: {integer}} = {}
-    for place = g.parameterStarts[block], g.parameterStarts[block] + g.parameterCounts[block] - 1 do
-        local listed = g.filled[g.defined[place]]
+    local parameter, count = view.parametersOf(g, block)
+    for value = parameter, parameter + count - 1 do
+        local listed = view.filledOf(g, value)
         if listed ~= nil then
-            filled[g.defined[place]] = listed as {integer}
+            filled[value] = listed as {integer}
         end
     end
     local next: integer = #points
-    for at = g.firsts[block], g.firsts[block] + g.counts[block] - 1 do
-        local kind = g.kinds[at]
+    local first, last = view.operationsOf(g, block)
+    for at = first, last do
+        local kind = view.kindOf(g, at)
         if next > 0 and points[next].at == at then
             for _, value in ipairs(points[next].saved) do
                 local has = filled[value]
@@ -83,50 +91,70 @@ local function fill(g: Graph, block: integer, points: {Point}): nil
             end
             next -= 1
         elseif kind == NEW then
-            filled[g.defined[g.resultStarts[at]]] = {}
+            filled[view.resultOf(g, at)] = {}
         elseif kind == INIT then
-            local object = g.operands[g.operandStarts[at]]
-            local more: {integer} = {((g.immediates[at] as Immediates).path as {integer})[1]}
+            local object = view.operand(g, at, 0)
+            local more: {integer} = {((view.immediatesOf(g, at) as Immediates).path as {integer})[1]}
             for _, id in ipairs(filled[object] or {}) do
                 more[#more + 1] = id
             end
             table.sort(more)
             filled[object] = more
         elseif kind == SEAL then
-            filled[g.operands[g.operandStarts[at]]] = nil
+            filled[view.operand(g, at, 0)] = nil
         end
     end
 end
 
+-- Whether operation `at` can have a point.
+local function waits(g: Graph, at: integer): integer?
+    local effects = operations.OPERATIONS[view.kindOf(g, at)].effects
+    if effects:find("suspends", 1, true) == nil and effects:find("calls", 1, true) == nil then
+        return nil
+    end
+
+    return view.pointAt(g, at)
+end
+
 -- Adds the points of `block` to `out`.
 local function gather(g: Graph, block: integer, closes: boolean, out: {Point}): nil
-    local first = g.firsts[block]
-    local last: integer = first + g.counts[block] - 1
+    local first, last = view.operationsOf(g, block)
     local found: {Point} = {}
     local again: {[integer]: boolean}, live: {[integer]: boolean} = {}, {}
     for at = first, last do
-        if g.kinds[at] == CONST then
-            again[g.defined[g.resultStarts[at]]] = true
+        if view.kindOf(g, at) == CONST then
+            again[view.resultOf(g, at)] = true
         end
     end
 
-    local function read(start: integer, count: integer): nil
-        for place = start, start + count - 1 do
-            local value = g.operands[place]
-            if not again[value] then
-                live[value] = true
-            end
+    local function read(value: integer): nil
+        if not again[value] then
+            live[value] = true
         end
     end
 
     for at = last, first, -1 do
-        for place = g.resultStarts[at], g.resultStarts[at] + g.resultCounts[at] - 1 do
-            live[g.defined[place]] = nil
+        for index = 0, view.resultCount(g, at) - 1 do
+            live[view.resultOf(g, at) + index] = nil
         end
-        for edge = g.edgeStarts[at], g.edgeStarts[at] + g.edgeCounts[at] - 1 do
-            read(g.passedStarts[edge], g.passedCounts[edge])
+        local start, edges = view.edgesOf(g, at)
+        for edge = start, start + edges - 1 do
+            if view.unwinds(g, edge) then
+                local exits = owed.at(g, at)
+                for _, exit in ipairs({exits.failed, exits.dropped}) do
+                    for _, value in ipairs(exit.claims) do
+                        read(value)
+                    end
+                    if exit.error >= 0 then
+                        read(exit.error)
+                    end
+                end
+            end
+            for index = 0, view.passedCount(g, edge) - 1 do
+                read(view.passedBy(g, edge, index))
+            end
         end
-        local number = g.immediates[at]?.point
+        local number = waits(g, at)
         if number ~= nil then
             local saved: {integer} = closes and {CLOSURE} or {}
             for value in pairs(live) do
@@ -135,7 +163,9 @@ local function gather(g: Graph, block: integer, closes: boolean, out: {Point}): 
             table.sort(saved)
             found[#found + 1] = {number = number, at = at, saved = saved, filled = {}}
         end
-        read(g.operandStarts[at], g.operandCounts[at])
+        for index = 0, view.operandCount(g, at) - 1 do
+            read(view.operand(g, at, index))
+        end
     end
     if #found > 0 then
         fill(g, block, found)
@@ -149,7 +179,7 @@ end
 export function of(g: Graph): {Point}
     local out: {Point} = {}
     local closes = readsCaptures(g)
-    for block = 1, #g.firsts do
+    for block = 0, g.blocks - 1 do
         gather(g, block, closes, out)
     end
     table.sort(out, function(a, b): boolean
