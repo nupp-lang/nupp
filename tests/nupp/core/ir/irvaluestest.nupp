@@ -42,6 +42,8 @@ const {
     own,
     plain,
     reason,
+    resuming,
+    unread,
     VARIABLES,
     world,
     type Answer,
@@ -446,7 +448,7 @@ function M.aFunctionValueGoesOnWithItsCaptures(): nil
     local more = emit(g, "capture", i64, {}, {plain(i64)}, {field = 1})
     local both = emit(g, "add.wrapping", i64, {more, q[1]}, {plain(i64)})
     emit(g, "return", 0, {emit(g, "add.wrapping", i64, {both, q[2]}, {plain(i64)})}, {})
-    local after = lowering.resume(read(k, g), LAYOUT, 12)
+    local after = lowering.lower(read(k, g), LAYOUT, 12)
     local stops = false
     each(
         k,
@@ -460,7 +462,8 @@ function M.aFunctionValueGoesOnWithItsCaptures(): nil
             test.eq(call({3, value}).failed, state.SUSPENDED)
             test.eq(get(h, 9000, 8), value)
             test.eq(get(h, 9008, 8), 3)
-            local made = oracle.run(after as any, {CONTEXT, 9000, 1, 0, 0}, h.memory, {} as any, FUEL)
+            resuming(h.memory, {9000, 1, 0, 0})
+            local made = oracle.run(after, unread(after), h.memory, {} as any, FUEL)
             test.eq(made.word, 402)
             test.eq(made.word2, 0)
         end,
@@ -598,12 +601,14 @@ function M.aUnitIsLoweredWhole(): nil
         512,
         624,
         640,
+        480,
         function(type_: integer): integer
             return type_ + 1
         end
     )
     test.eq(#whole.functions, 2)
-    test.eq(next(whole.resumed), nil)
+    test.eq(whole.goesOn[1], false)
+    test.eq(whole.goesOn[2], false)
     test.eq(#whole.constants, 1)
     test.eq(whole.constants[1].kind .. " " .. whole.constants[1].key, "closure inner")
     test.eq(whole.variables[2] - whole.variables[1], 8)

@@ -103,7 +103,7 @@ end
 
 --- The entries of an empty table.
 export function newEntries(): objects.Entries
-    return objects.Entries(places = {}, keys = {}, values = {}, live = 0, border = 0, metatable = nil, frozen = false)
+    return objects.Entries(places = {}, keys = {}, values = {}, live = 0, border = 0, frozen = false)
 end
 
 --- An empty table, with one claim.
@@ -227,17 +227,12 @@ end
 
 --- The metamethod `event` of a dynamic value, or nil.
 export function metamethod(p: tasks.Program, value: any, event: string): any
-    local entries = entriesOf(value)
     local metatable: objects.Object? = nil
-    if entries ~= nil then
-        metatable = (entries as objects.Entries).metatable
-    elseif type(bare(value)) == "string" then
+    local held = bare(value)
+    if type(held) == "string" then
         metatable = p.strings
-    else
-        local object = bare(value)
-        if object is objects.Object then
-            metatable = classOf(p, object)
-        end
+    elseif held is objects.Object then
+        metatable = entriesOf(value) ~= nil and p.heap.metatables[held] or classOf(p, held)
     end
     if metatable == nil then
         return nil

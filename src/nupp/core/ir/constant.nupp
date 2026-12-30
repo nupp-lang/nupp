@@ -1,0 +1,38 @@
+--- The constants a variable of the source can always be, as two numbers: what it is,
+--- one of the `LABEL` numbers of nupp.core.ir.layout, and a word of 64 bits.
+
+local layout = require("nupp.core.ir.layout")
+
+local scalars = require("nupp.core.ir.scalars")
+
+--- What `value` is and its word. `text` gives the number of a string.
+--- @raises string where no variable is always such a value
+export function encode(value: any, text: function(string): integer): (integer, integer)
+    if value == nil then
+        return layout.LABEL_NIL, 0
+    elseif type(value) == "boolean" then
+        return layout.LABEL_BOOLEAN, value and 1 or 0
+    elseif math.type(value) == "integer" then
+        return layout.LABEL_INTEGER, value as integer
+    elseif type(value) == "number" then
+        return layout.LABEL_FLOAT, scalars.bitsOf("f64", value as number)
+    elseif type(value) == "string" then
+        return layout.LABEL_STRING, text(value as string)
+    end
+    error("a " .. type(value) .. " can't be a constant", 0)
+end
+
+--- The value `encode` gave these for. `text` gives the string of a number.
+export function decode(what: integer, word: integer, text: function(integer): string): any
+    if what == layout.LABEL_BOOLEAN then
+        return word == 1
+    elseif what == layout.LABEL_INTEGER then
+        return word
+    elseif what == layout.LABEL_FLOAT then
+        return scalars.floatOf("f64", word)
+    elseif what == layout.LABEL_STRING then
+        return text(word)
+    end
+
+    return nil
+end

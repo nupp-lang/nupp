@@ -2,6 +2,7 @@
 -- and what they all name.
 
 const admit = require("nupp.core.ir.admit")
+const view = require("nupp.core.ir.view")
 const layouts = require("nupp.core.ir.layout")
 const lowering = require("nupp.core.lowering.own.typed")
 const modules = require("nupp.core.ir.module")
@@ -19,13 +20,13 @@ export type Constant = {
 }
 
 --- What the functions of a unit are and need. A function's number is its place in the
---- unit. `resumed` has the code that goes on from its suspension points, where it has
---- any. `variables` is where each module variable is in the module's storage and
+--- unit. `goesOn` says which can suspend, so that they are called again to go on.
+--- `variables` is where each module variable is in the module's storage and
 --- `storage` what that storage has to let go of. `captures` is that of a function's
 --- object, by name.
 export type Lowered = {
     functions: {ir.Function},
-    resumed: {[integer]: ir.Function},
+    goesOn: {boolean},
     constants: {Constant},
     variables: {integer},
     storage: Table,
@@ -55,27 +56,42 @@ local function capturesOf(views: {reading.Graph}): {[string]: {integer}}
 end
 
 --- A module whose functions are each to be lowered, and what they are lowered with.
-local type Begun = {
+export type Begun = {
     views: {reading.Graph},
     layout: Layout,
     lowered: Lowered
 }
 
---- Readies the functions of the module `m`, once each is verified. `results`, `scope`
---- and `constants` are the places in a context that `Layout` has by those names, and
---- `typeAt` what the runtime knows a type of the module as.
+--- Readies the functions of the module `m`, once each is verified. `results`, `scope`,
+--- `constants` and `resuming` are the places in a context that `Layout` has by those
+--- names, and `typeAt` what the runtime knows a type of the module as.
+---
+--- Where several processes lower a part of the module each, `mine` says which functions
+--- this one lowers, which are all it verifies, and `first` is the place of its first
+--- constant.
 export function begin(
     m: modules.Module,
     results: integer,
     scope: integer,
     constants: integer,
-    typeAt: function(type_: integer): integer
+    resuming: integer,
+    typeAt: function(type_: integer): integer,
+    mine: (function(id: integer): boolean)?,
+    first: integer?
 ): Begun
     local admitted = admit.new(m)
-    admit.all(admitted)
     local views: {reading.Graph}, variables: {integer} = {}, {}
+    if mine == nil then
+        admit.all(admitted)
+    end
     for id = 0, modules.count(m, layouts.FUNCTIONS) - 1 do
-        views[id + 1] = admitted.views[id] as reading.Graph
+        if mine == nil then
+            views[id + 1] = admitted.views[id] as reading.Graph
+        elseif mine(id + 1) then
+            views[id + 1] = admit.alone(admitted, id) as reading.Graph
+        else
+            views[id + 1] = view.open(m, id) as reading.Graph
+        end
     end
     for field = 1, modules.count(m, layouts.VARIABLES) do
         variables[field] = modules.variable(m, field)
@@ -84,7 +100,7 @@ export function begin(
     local storage = shapes.closureTable(m.types, variables)
     local made: Lowered = {
         functions = {},
-        resumed = {},
+        goesOn = {},
         constants = {},
         variables = {},
         storage = storage,
@@ -101,12 +117,14 @@ export function begin(
         results = results,
         scope = scope,
         constants = constants,
+        resuming = resuming,
         constantAt = function(kind: string, key: string): integer
             local name = kind .. " " .. key
             local place = known[name]
             if place == nil then
-                place = #made.constants
-                made.constants[place + 1], known[name] = {kind = kind, key = key}, place
+                made.constants[#made.constants + 1] = {kind = kind, key = key}
+                place = (first or 0) + #made.constants - 1
+                known[name] = place
             end
 
             return place as integer
@@ -128,10 +146,7 @@ end
 export function add(begun: Begun, id: integer): nil
     local g = begun.views[id]
     begun.lowered.functions[id] = lowering.lower(g, begun.layout, id)
-    local after = lowering.resume(g, begun.layout, id)
-    if after ~= nil then
-        begun.lowered.resumed[id] = after as ir.Function
-    end
+    begun.lowered.goesOn[id] = lowering.goesOn(g)
 end
 
 --- Lowers all functions of the module `m`, as `begin` has it.
@@ -141,9 +156,10 @@ export function lower(
     results: integer,
     scope: integer,
     constants: integer,
+    resuming: integer,
     typeAt: function(type_: integer): integer
 ): Lowered
-    local begun = begin(m, results, scope, constants, typeAt)
+    local begun = begin(m, results, scope, constants, resuming, typeAt)
     for id in ipairs(begun.views) do
         add(begun, id)
     end

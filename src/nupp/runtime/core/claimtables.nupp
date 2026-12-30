@@ -2,8 +2,9 @@
 Lua's tables in a heap that counts claims (nupp.runtime.vm.claims).
 
 A table claims every key and value it holds, except the sides of its entries that its weak
-mode says not to, which nupp.runtime.vm.weaklinks follows. What is stored brings its claim
-along, and what is read leaves with one of its own.
+mode says not to. nupp.runtime.core.coretables sees to that, whose callers lend what they
+store. Here what is stored brings its claim along, and what is read leaves with one of its
+own.
 
 A key is Lua's: a float that is whole is the integer it equals, and so is an integer of
 fewer bits. So a table gives such a key back as an integer of 64 bits.
@@ -12,13 +13,11 @@ fewer bits. So a table gives such a key back as an integer of 64 bits.
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
-const hashes = require("nupp.runtime.vm.objecttable")
-const collector = require("nupp.runtime.vm.collector")
 const claims = require("nupp.runtime.vm.claims")
-const weaklinks = require("nupp.runtime.vm.weaklinks")
 const corestorage = require("nupp.runtime.core.corestorage")
 const ints = require("nupp.runtime.core.coreintegers")
 const tables = require("nupp.runtime.core.coretables")
+const tableclaims = require("nupp.runtime.core.tableclaims")
 
 --- What `store` answers: that it did, or why the table can't take the entry. Then
 --- nothing changed.
@@ -32,9 +31,6 @@ export const NO_MEMORY: uint64 = 7ULL
 --- What `following` answers for a key the table doesn't have.
 export const ABSENT: uint64 = 0xffffffffffffffffULL
 
-const WORD_BYTES: uint64 = 8ULL
-const NO_BUCKET: uint64 = 0xffffffffffffffffULL
-
 -- A number of 32 bits or fewer in a word of its own: which type it is, from bit 32, and
 -- its bits below (nupp.core.lowering.own.typed.dynamic).
 const TAG_SMALL: uint64 = 0x7ffe000000000000ULL
@@ -42,26 +38,10 @@ const SMALL_TYPE: uint64 = 32ULL
 const SMALL_FLOAT: uint64 = 7ULL
 const FIRST_WIDTH: uint64 = 8ULL
 
-local function mapOf(table: uint64): heap.ValueTable*
-    @unsafe do
-        local body = table + heap.HEADER_BYTES
-        return native.pointer(body + native.word(native.fieldOffset<heap.TableBody>("hashPtr"))) as heap.ValueTable*
-    end
-end
-
 --- Claims `value` for the caller, who may just have made it: the first claim is its
 --- maker's, and what the runtime interns can be either.
 export function adopt(q: claims.Queue*, value: uint64): nil
-    if heap.isObject(value) then
-        @unsafe do
-            local o = heap.objectHeader(value)
-            if claims.count(o) == 0ULL then
-                claims.begin(o)
-            else
-                claims.retain(q, value)
-            end
-        end
-    end
+    claims.adopt(q, value)
 end
 
 -- The small number in `value` as an integer's or a float's word.
@@ -96,25 +76,12 @@ export function plain(key: uint64): uint64
     return settling
 end
 
--- The integer a whole float key equals, or 0 for one that isn't there and isn't made:
--- no table has it.
-local function whole(h: heap.Heap*, q: claims.Queue*, key: uint64, makes: boolean): uint64
-    local bits = ints.floatToBits(key)
-    if not makes then
-        return ints.find(h, bits)
-    end
-    local made = ints.make(h, bits)
-    adopt(q, made)
-
-    return made
-end
-
--- `key` as a table holds it. With `makes` the caller's claim goes over to it, and
--- without it is lent, and 0 when no table can hold it.
-local function settled(h: heap.Heap*, q: claims.Queue*, key: uint64, makes: boolean): uint64
+-- `key` as a table holds it, or 0 when no table has it: a whole float whose integer
+-- isn't there.
+local function settled(h: heap.Heap*, key: uint64): uint64
     local settling = plain(key)
     if settling & values.QNAN ~= values.QNAN and ints.integralFloat(settling) then
-        return whole(h, q, settling, makes)
+        return ints.find(h, ints.floatToBits(settling))
     end
 
     return settling
@@ -122,17 +89,18 @@ end
 
 --- Makes an empty table with room for `sequence` elements and `entries` others, and
 --- gives its address, with one claim that is the caller's.
-export function make(h: heap.Heap*, sequence: uint64, entries: uint64): uint64
+export function make(h: heap.Heap*, q: claims.Queue*, sequence: uint64, entries: uint64): uint64
     local made = tables.createSized(h, sequence, entries)
-    @unsafe claims.begin(native.pointer(made) as heap.Header*)
+    @unsafe claims.adopt(q, heap.objectValue(native.pointer(made) as heap.Header*))
 
     return made
 end
 
 --- What `table` has under `key`, or nil, for a caller that only looks while the table
---- stays as it is.
+--- stays as it is. A wide integer of a packed table is made for this, so only `read`
+--- can be asked for one.
 export function peek(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64): uint64
-    local held = settled(h, q, key, false)
+    local held = settled(h, key)
     if held == 0ULL or held == values.NIL or held == values.QNAN then
         return values.NIL
     end
@@ -143,183 +111,49 @@ end
 --- What `table` has under `key`, or nil, with a claim that is the caller's.
 export function read(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64): uint64
     local value = peek(h, q, table, key)
-    claims.retain(q, value)
+    adopt(q, value)
 
     return value
 end
 
-local function modeOf(table: uint64): uint64
-    @unsafe do
-        return ((native.pointer(table) as heap.Header*).aux as uint64) & (weaklinks.WEAK_KEYS | weaklinks.WEAK_VALUES)
-    end
-end
+--- Whether `table` has an entry under `key`.
+export function has(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64): boolean
+    local value = read(h, q, table, key)
+    claims.release(h, q, value)
 
--- Where the array part of `table` ends.
-local function lengthOf(table: uint64): uint64
-    @unsafe do
-        return (native.pointer(table) as heap.Header*).auxLen
-    end
+    return value ~= values.NIL
 end
 
 --- The position from 1 that a key names, or 0. `key` is an integer's word.
 export function positionOf(key: uint64): uint64
-    if key & values.TAG_MASK ~= values.TAG_INTEGER or key & 0x0000800000000000ULL ~= 0ULL then
-        return 0ULL
-    end
-
-    return key & values.PAYLOAD
-end
-
--- What links use for the entry of `table` under `key`, which is in the table.
-local function linkOf(table: uint64, key: uint64): uint64
-    local position = positionOf(key)
-    if position ~= 0ULL and position <= lengthOf(table) then
-        return weaklinks.arrayKey(position - 1ULL)
-    end
-
-    return key
-end
-
--- The key the entry under `key` was made with, which may be another string of the same
--- bytes.
-local function residentOf(table: uint64, key: uint64): uint64
-    if not heap.isObject(key) then
-        return key
-    end
-    @unsafe do
-        local map = mapOf(table)
-        local bucket = hashes.corebucket(map, key)
-        if bucket == NO_BUCKET then
-            return key
-        end
-
-        return native.load64(native.pointer(map.ptr + bucket * 16ULL), 0)
-    end
-end
-
--- Ends what `table` has of one side of an entry: its link where that is weak, else
--- answers that the caller owes a release.
-local function giveUp(q: claims.Queue*, table: uint64, side: uint64, link: uint64, value: uint64): boolean
-    return @unsafe weaklinks.forget(claims.linksOf(q), native.pointer(table) as heap.Header*, side, link, value)
-end
-
--- Releases the claim an entry has no use for, on a side of it that is weak and now
--- linked.
-local function lend(h: heap.Heap*, q: claims.Queue*, table: uint64, side: uint64, value: uint64): nil
-    if modeOf(table) & side ~= 0ULL and weaklinks.weakly(value) then
-        claims.release(h, q, value)
-    end
-end
-
--- Links the weak sides of the entry that `table` has under `key`.
-local function link(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64, value: uint64): nil
-    @unsafe do
-        weaklinks.bind(h, claims.linksOf(q), native.pointer(table) as heap.Header*, linkOf(table, key), value)
-    end
-end
-
--- Links the entries that moved from the hash part to the array part, from element
--- `first` on, by where they are now.
-local function relink(h: heap.Heap*, q: claims.Queue*, table: uint64, first: uint64): nil
-    @unsafe do
-        local o = native.pointer(table) as heap.Header*
-        local index = first
-        while index < o.auxLen do
-            local value = native.load64(native.pointer(o.auxPtr + index * WORD_BYTES), 0)
-            local key = values.TAG_INTEGER | (index + 1ULL)
-            local _ = giveUp(q, table, weaklinks.WEAK_VALUES, key, value)
-            link(h, q, table, key, value)
-            index = index + 1ULL
-        end
-    end
-end
-
--- Stores over `before`, which `table` has under `key`, or takes the entry out for nil.
-local function change(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64, before: uint64, value: uint64): nil
-    local resident = residentOf(table, key)
-    local named = linkOf(table, resident)
-    local owesKey = giveUp(q, table, weaklinks.WEAK_KEYS, named, resident)
-    local owesValue = giveUp(q, table, weaklinks.WEAK_VALUES, named, before)
-    if tables.set(h, table, resident, value) ~= tables.OK then
-        error("claim tables: an entry can't be stored over")
-    end
-    if value ~= values.NIL then
-        -- The table keeps the key it has, with its claim.
-        link(h, q, table, resident, value)
-        lend(h, q, table, weaklinks.WEAK_VALUES, value)
-    else
-        if heap.isObject(resident) then
-            -- The key's bits stay, for a traversal that is at this entry.
-            local bucket = hashes.corebucket(mapOf(table), resident)
-            @unsafe hashes.coredeadkeys(h, native.pointer(table) as heap.Header*, bucket, bucket + 1ULL)
-        end
-        if owesKey then
-            claims.release(h, q, resident)
-        end
-    end
-    if owesValue then
-        claims.release(h, q, before)
-    end
-end
-
--- Stores an entry that `table` doesn't have.
-local function add(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64, value: uint64): uint64
-    local length = lengthOf(table)
-    if tables.set(h, table, key, value) ~= tables.OK then
-        return NO_MEMORY
-    end
-    if modeOf(table) ~= 0ULL then
-        if modeOf(table) & weaklinks.WEAK_VALUES ~= 0ULL and lengthOf(table) > length + 1ULL then
-            relink(h, q, table, length + 1ULL)
-        end
-        link(h, q, table, key, value)
-        lend(h, q, table, weaklinks.WEAK_KEYS, key)
-        lend(h, q, table, weaklinks.WEAK_VALUES, value)
-    end
-
-    return STORED
+    return tableclaims.positionOf(key)
 end
 
 --- Stores `value` under `key`, or takes the entry out for nil, and answers `STORED` or
 --- why it can't. The table takes over the claims on both then, and else they stay the
 --- caller's.
 export function store(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64, value: uint64): uint64
-    local held = settled(h, q, key, true)
-    local status = STORED
     if tables.frozen(table) then
-        status = READONLY
-    elseif held == values.NIL then
-        status = NIL_KEY
+        return READONLY
+    end
+    local held = plain(key)
+    if held == values.NIL then
+        return NIL_KEY
     elseif held == values.QNAN then
-        status = NAN_KEY
-    else
-        local before = tables.get(table, held)
-        if before ~= values.NIL then
-            change(h, q, table, held, before, value)
-            claims.release(h, q, held)
-            return STORED
-        elseif value ~= values.NIL then
-            status = add(h, q, table, held, value)
-            if status == STORED then
-                return STORED
-            end
-        else
-            claims.release(h, q, held)
-            return STORED
-        end
+        return NAN_KEY
+    elseif tables.set(h, table, held, value) ~= tables.OK then
+        return NO_MEMORY
     end
-    if held ~= key then
-        -- The integer that a float is, made for this.
-        claims.release(h, q, held)
-    end
+    claims.release(h, q, key)
+    claims.release(h, q, value)
 
-    return status
+    return STORED
 end
 
 --- The key after `key` in a traversal of `table`, with a claim that is the caller's.
 --- Nil starts one and ends it. `ABSENT` when the table doesn't have `key`.
 export function following(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64): uint64
-    local held = settled(h, q, key, false)
+    local held = settled(h, key)
     if held == 0ULL then
         return ABSENT
     end
@@ -331,54 +165,11 @@ export function following(h: heap.Heap*, q: claims.Queue*, table: uint64, key: u
     return next
 end
 
--- Has `table` claim the weak side `side` of its entry under `key`, which loses its
--- link.
-local function strengthen(q: claims.Queue*, table: uint64, side: uint64, key: uint64, value: uint64): nil
-    if modeOf(table) & side ~= 0ULL and weaklinks.weakly(value) then
-        claims.retain(q, value)
-        local _ = giveUp(q, table, side, linkOf(table, key), value)
-    end
-end
-
--- Links the weak sides of an entry the table claims whole. Their claims end when the
--- table's other entries are done, as a death changes entries.
-local function weakenEntry(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64, value: uint64): nil
-    link(h, q, table, key, value)
-    @unsafe do
-        if modeOf(table) & weaklinks.WEAK_KEYS ~= 0ULL and weaklinks.weakly(key) then
-            heap.wordsPush(h.weak, key)
-        end
-        if modeOf(table) & weaklinks.WEAK_VALUES ~= 0ULL and weaklinks.weakly(value) then
-            heap.wordsPush(h.weak, value)
-        end
-    end
-end
-
--- Goes through the entries of `table`, which either lose their links or get them.
-local function eachEntry(h: heap.Heap*, q: claims.Queue*, table: uint64, linked: boolean): nil
-    local key = tables.nextKey(table, values.NIL)
-    while key ~= values.NIL do
-        local value = tables.get(table, key)
-        if linked then
-            weakenEntry(h, q, table, key, value)
-        else
-            strengthen(q, table, weaklinks.WEAK_VALUES, key, value)
-            strengthen(q, table, weaklinks.WEAK_KEYS, key, key)
-        end
-        key = tables.nextKey(table, key)
-    end
-end
-
 --- Gives `table` the metatable `meta`, whose claim it takes, or none for nil. `mode` is
 --- what that says of the table's entries: `weaklinks.WEAK_KEYS`, `WEAK_VALUES`, both or
 --- 0.
 export function setMeta(h: heap.Heap*, q: claims.Queue*, table: uint64, meta: uint64, mode: uint64): nil
-    local before = tables.meta(table)
     tables.setMeta(h, table, meta)
-    if mode ~= modeOf(table) then
-        eachEntry(h, q, table, false)
-        @unsafe collector.weakmode(h, native.pointer(table) as heap.Header*, mode)
-        eachEntry(h, q, table, true)
-    end
-    claims.release(h, q, before)
+    tables.setMode(h, table, mode)
+    claims.release(h, q, meta)
 end

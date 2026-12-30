@@ -40,9 +40,13 @@ wanted. A reader skips a section it doesn't know, unless its flags say `REQUIRED
     PLACES        where each function's run of POSITIONS starts
     POSITIONS     for each operation 0, or the row of SOURCES it is from, counted from 1
     SOURCES       file, line
+    LABELS        function, operation, name, which of that name, how many of it there are,
+                  what it is, and two words of that
 
-A run is where it starts and how many it has. The last three can be left out: nothing a
-program does or saves depends on them but the places its errors name.
+A run is where it starts and how many it has. The last four can be left out: nothing a
+program does depends on the first three of them but the places its errors name. `LABELS` says
+what the source calls the values at each suspension point, in the order of the operations. A
+save has the names, so it can go on in an edited function (nupp.core.ir.schema).
 
 # Bodies
 
@@ -100,6 +104,17 @@ export const BODIES = 15
 export const PLACES = 16
 export const POSITIONS = 17
 export const SOURCES = 18
+export const LABELS = 19
+
+--- What a row of `LABELS` says a variable is: a value, whose number is the first word,
+--- or always that constant.
+export const LABEL_VALUE = 0
+
+export const LABEL_NIL = 1
+export const LABEL_BOOLEAN = 2
+export const LABEL_INTEGER = 3
+export const LABEL_FLOAT = 4
+export const LABEL_STRING = 5
 
 --- A section's name for an error, the bytes of its rows, and whether it can be left
 --- out.
@@ -131,7 +146,8 @@ export const SECTIONS: {
     {name = "the bodies", stride = 4, optional = false},
     {name = "the places", stride = 4, optional = true},
     {name = "the positions", stride = 4, optional = true},
-    {name = "the sources", stride = 8, optional = true}
+    {name = "the sources", stride = 8, optional = true},
+    {name = "the labels", stride = 32, optional = true}
 }
 
 --- The words of a function's row.
