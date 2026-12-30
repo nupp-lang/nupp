@@ -276,4 +276,41 @@ function M.canonicalDescriptorKeysWinWithoutMergingUserData(): nil
     test.eq(source.fields[1].hasdefault, false)
 end
 
+-- Two declarations that name each other: the later one keeps the earlier, and nothing
+-- keeps the later one but its module.
+function M.declarationsKeepOnlyThoseBeforeThem(): nil
+    local namespace: any = {}
+    loader("nupp.compiler.runtime.typewitness").install(namespace)
+    local links: any = namespace.__reflect
+    local earlier: any = {}
+    local kept: any = {later = {}}
+    links.link(earlier, links.declaration("earlier"), {links.reference("later", nil)})
+    links.link(kept.later, links.declaration("later"), {links.reference("earlier", nil), links.reference("later", nil)})
+    local targets = legacy.rawget(earlier, links.targetsKey)
+    test.eq(targets.earlier[1], earlier)
+    test.eq(targets.later[1], kept.later)
+    test.eq(#legacy.rawget(earlier, links.heldKey), 0)
+    test.eq(#legacy.rawget(kept.later, links.heldKey), 1)
+    test.eq(legacy.rawget(kept.later, links.heldKey)[1], earlier)
+    kept.later = nil
+    collectgarbage("collect")
+    collectgarbage("collect")
+    test.eq(targets.later[1], nil)
+end
+
+-- A derived declaration holds its entry, which leads back to it weakly.
+function M.aDerivedDeclarationIsNotKeptByItsEntry(): nil
+    local namespace: any = {}
+    local derive: any = loader("nupp.derive")
+    derive.install(namespace)
+    local kept: any = {declaration = {}}
+    local entry = namespace.__derive.register("fixture", kept.declaration, {data = {}})
+    test.eq(derive.entry(kept.declaration), entry)
+    test.eq(entry.declaration[1], kept.declaration)
+    kept.declaration = nil
+    collectgarbage("collect")
+    collectgarbage("collect")
+    test.eq(entry.declaration[1], nil)
+end
+
 return M
