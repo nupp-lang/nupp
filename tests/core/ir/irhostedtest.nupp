@@ -193,6 +193,23 @@ function M.aCallRunsOnAfterOneThatFailed(): nil
     test.eq(divides(7, 2), 3)
 end
 
+-- A record the compiler can do without leaves its field's value, which is of the
+-- field's type.
+function M.aFieldOfARecordThatIsGoneIsItsValue(): nil
+    local given = run(
+        [[
+local record Box
+    value: string
+end
+local a = Box(value = "one")
+local b = a
+b.value = "two"
+return {value = a.value}
+]]
+    )
+    test.eq(given.value, "two")
+end
+
 -- A record of a type the running program has a function for is what that makes of it.
 -- One it can't make stays a table.
 function M.aRecordIsTheRunningPrograms(): nil
