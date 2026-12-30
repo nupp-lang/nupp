@@ -1,0 +1,108 @@
+--[[
+The library's calls that ask about a program's bytecode, for native code
+(nupp.runtime.core.library), which has none: no catalog, no frames and no diagnostics.
+
+What a program can do without gets the answer the language has for a function written in
+C. The rest raises.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const wide = require("nupp.runtime.core.coreintegers")
+const strings = require("nupp.runtime.core.corestrings")
+const debuglibrary = require("nupp.runtime.core.debuglibrary")
+const dynamicvalues = require("nupp.runtime.core.dynamic")
+const guestscope = require("nupp.runtime.core.guestscope")
+const texts = require("nupp.runtime.core.guesttexts")
+const guestvalues = require("nupp.runtime.core.guestvalues")
+const librarycalls = require("nupp.runtime.core.librarycalls")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
+const librarytexts = require("nupp.runtime.core.librarytexts")
+const loadlibrary = require("nupp.runtime.core.loadlibrary")
+const snapshotlibrary = require("nupp.runtime.core.snapshotlibrary")
+
+-- The levels the running functions have here: `debug.getinfo` itself and who called it.
+const LEVELS: uint64 = 2ULL
+
+const NO_LINE: uint64 = 0xffffffffffffffffULL
+
+--- Whether library call `id`, whose first argument is `a`, is one of these.
+export function has(id: uint64, a: uint64): boolean
+    return id == librarycalls.ARGUMENT_ERROR
+        or id == debuglibrary.DEBUG_INFO
+        or id == loadlibrary.MODULE_INSTALL
+        or id == loadlibrary.HOT_REPLACE
+        or id == snapshotlibrary.SNAPSHOT_CHUNK
+        or id == snapshotlibrary.SNAPSHOT_FUNCTION_ID
+        or id == snapshotlibrary.SNAPSHOT_NEW_OBJECT
+        or id == snapshotlibrary.SNAPSHOT_CODE_IDENTITY and a == values.NIL
+end
+
+-- Raises that argument `position` of the function `name` is bad, for `detail`.
+local function argumentError(ctx: voidptr, position: uint64, name: uint64, detail: uint64, level: uint64): nil
+    local state = strings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local h = guestvalues.guestheap(ctx)
+        local lifetime = strings.open(h, state as strings.Builder*)
+        local b = state as strings.Builder*
+        local refused = librarytexts.append(h, b, librarytexts.TEXT_BAD)
+            | strings.appendInteger(h, b, native.index(position))
+            | librarytexts.append(h, b, librarytexts.TEXT_TO)
+            | strings.appendString(h, b, strings.header(name))
+            | librarytexts.append(h, b, librarytexts.TEXT_OPEN)
+            | strings.appendString(h, b, strings.header(detail))
+            | librarytexts.append(h, b, librarytexts.TEXT_CLOSE)
+        if refused ~= 0ULL then
+            strings.release(b)
+            error("not enough memory")
+        end
+        guestscope.raise(ctx, values.TAG_OBJ | strings.finish(h, b), level + 1ULL)
+    end
+end
+
+-- Field `op` of `target`, a level or a function, as nupp.runtime.debugcalls has them.
+local function info(ctx: voidptr, op: uint64, target: uint64): uint64
+    if wide.isInteger(target) then
+        local level = wide.bitsOf(target)
+        if level == 0ULL or level > LEVELS then
+            return values.NIL
+        end
+    elseif not dynamicvalues.callable(target) then
+        return values.NIL
+    end
+    if op == librarylayouts.DEBUG_WHAT then
+        return texts.textvalue(ctx, librarytexts.TEXT_C)
+    elseif op == librarylayouts.DEBUG_SOURCE then
+        return texts.textvalue(ctx, librarytexts.TEXT_C_SOURCE)
+    elseif op == librarylayouts.DEBUG_SHORT then
+        return texts.textvalue(ctx, librarytexts.TEXT_C_SHORT)
+    elseif op == librarylayouts.DEBUG_LINE
+        or op == librarylayouts.DEBUG_DEFINED
+        or op == librarylayouts.DEBUG_LASTDEFINED
+    then
+        return guestscope.integer(ctx, NO_LINE)
+    elseif op == librarylayouts.DEBUG_FUNC and not wide.isInteger(target) then
+        return target
+    elseif op == librarylayouts.DEBUG_TAILCALL then
+        return values.FALSE
+    elseif op == librarylayouts.DEBUG_UPVALUES or op == librarylayouts.DEBUG_PARAMS then
+        return values.TAG_INTEGER
+    elseif op == librarylayouts.DEBUG_VARARG then
+        return values.TRUE
+    end
+
+    return values.NIL
+end
+
+--- Calls function `id` of the library.
+export function call(ctx: voidptr, id: uint64, a: uint64, b: uint64, c: uint64, d: uint64): uint64
+    if id == debuglibrary.DEBUG_INFO then
+        return info(ctx, wide.bitsOf(a), b)
+    elseif id == librarycalls.ARGUMENT_ERROR then
+        argumentError(ctx, wide.bitsOf(a), b, c, wide.bitsOf(d))
+        error("library error")
+    end
+    error("native code: this function of the library needs the program's bytecode")
+
+    return values.NIL
+end

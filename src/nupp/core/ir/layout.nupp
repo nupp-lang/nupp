@@ -38,9 +38,10 @@ wanted. A reader skips a section it doesn't know, unless its flags say `REQUIRED
     MANIFEST      module, whether there is an entry, the entry
     BODIES        the functions' bodies
     PLACES        where each function's run of POSITIONS starts
-    POSITIONS     where in the source each operation is from
+    POSITIONS     for each operation 0, or the row of SOURCES it is from, counted from 1
+    SOURCES       file, line
 
-A run is where it starts and how many it has. The last two can be left out: nothing a
+A run is where it starts and how many it has. The last three can be left out: nothing a
 program does or saves depends on them but the places its errors name.
 
 # Bodies
@@ -98,6 +99,7 @@ export const MANIFEST = 14
 export const BODIES = 15
 export const PLACES = 16
 export const POSITIONS = 17
+export const SOURCES = 18
 
 --- A section's name for an error, the bytes of its rows, and whether it can be left
 --- out.
@@ -128,7 +130,8 @@ export const SECTIONS: {
     {name = "the manifest", stride = 12, optional = false},
     {name = "the bodies", stride = 4, optional = false},
     {name = "the places", stride = 4, optional = true},
-    {name = "the positions", stride = 4, optional = true}
+    {name = "the positions", stride = 4, optional = true},
+    {name = "the sources", stride = 8, optional = true}
 }
 
 --- The words of a function's row.

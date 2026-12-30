@@ -63,6 +63,9 @@ export const RESUMED: uint64 = 5ULL
 
 export const DRIVEN: uint64 = 6ULL
 
+--- What waits needs the first result as a string.
+export const TEXT: uint64 = 7ULL
+
 --- What a frame of the runtime's own has as its function.
 export const OWN: uint64 = 0xffffffffffffffffULL
 

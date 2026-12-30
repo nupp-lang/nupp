@@ -48,7 +48,7 @@
 
 static const char message[] = "nupp: stack overflow\n";
 
-enum { MESSAGE_BYTES = sizeof(message) - 1, DECIMAL = 10 };
+enum { MESSAGE_BYTES = sizeof(message) - 1, NUMBERBASE = 10 };
 
 /* Whether `address` is in the guard of `arena` or of one it was opened in. */
 static bool overflowed (const struct nativearena *arena, uintptr_t address) {
@@ -72,7 +72,7 @@ static size_t arenabytes (size_t bytes, size_t page) {
     if (text && *text) {
       char *end;
       errno = 0;
-      unsigned long long asked = strtoull(text, &end, DECIMAL);
+      unsigned long long asked = strtoull(text, &end, NUMBERBASE);
 
       if (*text < '0' || *text > '9' || *end || errno || asked > SIZE_MAX) {
         return 0;

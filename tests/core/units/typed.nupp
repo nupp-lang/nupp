@@ -828,18 +828,28 @@ local function quote(value: any): any
     return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
 end
 
-local function shell(command: any): ...any
-    local pipe: any = assert(io.popen(command .. " 2>&1; echo __exit__:$?"))
-    local output: any = pipe:read("*a")
-    pipe:close()
-
-    return math.tointeger(tonumber(output:match("__exit__:(%d+)%s*$"))), (output:gsub("__exit__:%d+%s*$", ""))
-end
-
 local function write(path: any, bytes: any): nil
     local file: any = assert(io.open(path, "wb"))
     file:write(bytes)
     file:close()
+end
+
+-- Windows starts a command with a shell of its own, so there the text goes to sh in a
+-- file.
+const WINDOWS = package.config:sub(1, 1) == "\\"
+local COMMAND: any = WINDOWS and os.tmpname():gsub("\\", "/") or nil
+
+local function shell(command: any): ...any
+    local whole: any = command .. " 2>&1; echo __exit__:$?"
+    if WINDOWS then
+        write(COMMAND, whole)
+        whole = "sh " .. COMMAND
+    end
+    local pipe: any = assert(io.popen(whole))
+    local output: any = pipe:read("*a")
+    pipe:close()
+
+    return math.tointeger(tonumber(output:match("__exit__:(%d+)%s*$"))), (output:gsub("__exit__:%d+%s*$", ""))
 end
 
 local function read(path: any): any
@@ -879,13 +889,14 @@ for name, file in pairs({[UNIT] = "typedunits.nupp", [WAITS] = "typedwaits.nupp"
     fixtures[#fixtures + 1] = {moduleName = name, path = HERE .. file, include = "tests/core/units"}
 end
 
-os.execute("mkdir -p " .. quote(BUILD))
-
 -- This machine's platform.
 local function host(): any
     local status: any, name: any = shell("uname -sm")
     local system: any, processor: any = name:match("^(%S+) (%S+)")
     assert(status == 0 and system ~= nil, "a platform is needed: " .. name)
+    if WINDOWS then
+        return "x86_64-pc-windows-msvc"
+    end
 
     return (
         processor == "arm64" and "aarch64" or processor
@@ -898,7 +909,7 @@ local target: any = arg[2] or host()
 local function linked(mode: any): (any, any)
     local bundle: any = BUILD .. "/typed-" .. mode .. ".bundle"
     local directory: any = BUILD .. "/typed-" .. mode .. "-" .. target
-    os.execute("mkdir -p " .. quote(directory))
+    shell("mkdir -p " .. quote(directory))
     local lines: any = {}
     local m: any, called: any = module()
     nativeprogram.emit(

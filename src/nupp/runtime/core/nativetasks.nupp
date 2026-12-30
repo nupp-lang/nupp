@@ -187,7 +187,7 @@ export function resume(ctx: voidptr, chain: uint64, first: uint64, status: uint6
             local next = native.load64(at, continuation.NEXT)
             local id, point = native.load64(at, continuation.FUNCTION), native.load64(at, continuation.POINT)
             local words = frame + continuation.WORDS
-            if id == continuation.OWN and point >= continuation.RESUMED then
+            if id == continuation.OWN and (point == continuation.RESUMED or point == continuation.DRIVEN) then
                 local thread = native.load64(native.pointer(words), 0)
                 if nativestate.statusOf(ctx) == 0ULL then
                     enter(ctx, thread)
