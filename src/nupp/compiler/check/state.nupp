@@ -558,10 +558,10 @@ export record Checker
     --- How deep inside function bodies it is, which is how a capture is recognized.
     functionDepth: integer
 
-    --- Function bodies currently being checked, used to attach deferred JIT-boundary
+    --- The innermost function body being checked, used to attach deferred JIT-boundary
     --- findings to the function that must be disabled rather than to the callback it
     --- happens to pass.
-    functionBodies: {cst.Funcbody | cst.Shortfn}
+    functionBody: (cst.Funcbody | cst.Shortfn)?
 
     --- Hidden loop variables handed out so far, so each takes a distinct name.
     loopOwnerCount: integer?

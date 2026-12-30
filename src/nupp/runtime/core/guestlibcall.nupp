@@ -1,0 +1,614 @@
+--[[
+The library call: every function of the libraries the runtime carries, a metamethod one
+asks for, and those that switch threads, start a module or run finalizers.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const bitlibrary = require("nupp.runtime.core.bitlibrary")
+const context = require("nupp.runtime.core.context")
+const wide = require("nupp.runtime.core.coreintegers")
+const corestorage = require("nupp.runtime.core.corestorage")
+const strings = require("nupp.runtime.core.corestrings")
+const tables = require("nupp.runtime.core.coretables")
+const coreuserdata = require("nupp.runtime.core.coreuserdata")
+const frames = require("nupp.runtime.core.frames")
+const guestarith = require("nupp.runtime.core.guestarith")
+const basics = require("nupp.runtime.core.guestbasics")
+const catalog = require("nupp.runtime.core.guestcatalog")
+const guesterrors = require("nupp.runtime.core.guesterrors")
+const finalizers = require("nupp.runtime.core.guestfinalizers")
+const guestgc = require("nupp.runtime.core.guestgc")
+const guestindex = require("nupp.runtime.core.guestindex")
+const guestio = require("nupp.runtime.core.guestio")
+const landing = require("nupp.runtime.core.guestlanding")
+const guestlib = require("nupp.runtime.core.guestlib")
+const loader = require("nupp.runtime.core.guestloader")
+const guestmeta = require("nupp.runtime.core.guestmeta")
+const numbers = require("nupp.runtime.core.guestnumbers")
+const ops = require("nupp.runtime.core.guestops")
+const guestreplay = require("nupp.runtime.core.guestreplay")
+const guestscope = require("nupp.runtime.core.guestscope")
+const guestsetops = require("nupp.runtime.core.guestsetops")
+const gueststorage = require("nupp.runtime.core.gueststorage")
+const guesttables = require("nupp.runtime.core.guesttables")
+const texts = require("nupp.runtime.core.guesttexts")
+const librarycalls = require("nupp.runtime.core.librarycalls")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
+const librarytexts = require("nupp.runtime.core.librarytexts")
+const loadlibrary = require("nupp.runtime.core.loadlibrary")
+const modules = require("nupp.runtime.core.modules")
+const snapshotlibrary = require("nupp.runtime.core.snapshotlibrary")
+const storagelibrary = require("nupp.runtime.core.storagelibrary")
+const tablelibrary = require("nupp.runtime.core.tablelibrary")
+const tasks = require("nupp.runtime.core.tasks")
+const threads = require("nupp.runtime.core.threads")
+const wordlibrary = require("nupp.runtime.core.wordlibrary")
+const setoperations = require("nupp.runtime.setoperations")
+
+--- What a call answers in place of `guestindex.FAILED` and `guestindex.CALLED` when its
+--- result is in its slot and the program goes on after it.
+export const ANSWERED: uint64 = 0ULL
+
+-- The largest argument position and level a library call admits, as the
+-- library call reads them.
+const MAX_ARGUMENT_POSITION: uint64 = 0x7fffffffffffffffULL
+const MAX_ARGUMENT_LEVEL: uint64 = 0x7ffffffffffffffeULL
+
+const WORD: int64 = 8
+
+-- Value slot `index` of `frame`.
+local function slotOf(frame: voidptr, index: int64): uint64
+    return native.load64(native.loadPointer(frame, native.fieldOffset<frames.Frame>("values")), index * WORD)
+end
+
+local function setSlot(frame: voidptr, index: int64, value: uint64): nil
+    native.store64(native.loadPointer(frame, native.fieldOffset<frames.Frame>("values")), index * WORD, value)
+end
+
+--- Library function `library` called for the instruction at `pc` with the arguments
+--- after slot `base`, its result landing in slot `dst`. `counted` holds how many there
+--- are, and above that the method-form flag, for the call's errors.
+export function call(
+    ctx: voidptr,
+    frame: voidptr,
+    pc: voidptr,
+    dst: int64,
+    base: int64,
+    counted: uint64,
+    library: uint64
+): uint64
+    local count = counted & librarylayouts.COUNT_MASK
+    local libraryId = library
+    local valueCount = native.load64(frame, native.fieldOffset<frames.Frame>("valueCount"))
+    if native.word(dst) >= valueCount
+        or count < 1ULL
+        or count > librarylayouts.ARGUMENTS
+        or native.word(base) + count >= valueCount
+    then
+        ops.fail(ctx, frame, pc, ops.INVALID)
+        return guestindex.FAILED
+    end
+    local a = slotOf(frame, base + 1)
+    local b = values.NIL
+    local c = values.NIL
+    local d = values.NIL
+    if count >= 2ULL then
+        b = slotOf(frame, base + 2)
+    end
+    if count >= 3ULL then
+        c = slotOf(frame, base + 3)
+    end
+    if count >= 4ULL then
+        d = slotOf(frame, base + 4)
+    end
+    -- Set algebra, the in-place updates and a Set's display answer here or
+    -- through their metatable's route; a bitwise operator on non-Sets is
+    -- the bit library's.
+    local setOperation: uint64 = 0ULL
+    if libraryId == tablelibrary.SET_BITWISE then
+        setOperation = a & values.PAYLOAD
+        a, b = b, c
+        if setOperation == setoperations.UNION then
+            libraryId = bitlibrary.BOR
+        elseif setOperation == setoperations.INTERSECTION then
+            libraryId = bitlibrary.BAND
+        elseif setOperation == setoperations.SYMMETRIC_DIFFERENCE then
+            libraryId = bitlibrary.BXOR
+        else
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return guestindex.FAILED
+        end
+    elseif libraryId == tablelibrary.TABLE_SETUNION then
+        setOperation = setoperations.UNION_IN_PLACE
+    elseif libraryId == tablelibrary.TABLE_SETINTERSECT then
+        setOperation = setoperations.INTERSECT_IN_PLACE
+    elseif libraryId == tablelibrary.TABLE_SETSUBTRACT then
+        setOperation = setoperations.SUBTRACT_IN_PLACE
+    elseif libraryId == librarycalls.TOSTRING then
+        setOperation = setoperations.DISPLAY
+    end
+    local setRoute = values.NIL
+    if setOperation ~= 0ULL then
+        setRoute = guestsetops.route(ctx, setOperation, a, b)
+        if setoperations.mutates(setOperation) then
+            local destination = guestmeta.tableof(a)
+            if destination == 0ULL or not tables.isSet(destination) or setRoute == values.NIL then
+                error("set update requires a counted left set and a Set right operand")
+            end
+        end
+        if setRoute == values.TRUE then
+            setSlot(frame, dst, guestsetops.operate(ctx, setOperation, a, b))
+            return ANSWERED
+        end
+    end
+    -- Calls with a single metamethod result leave its answer in dst.
+    local which: uint64 = 0ULL
+    local word = libraryId
+    if word == librarycalls.CONCAT2 then
+        which = guestmeta.META_CONCAT
+    elseif word == librarycalls.DIVIDE then
+        which = guestmeta.META_DIV
+    elseif word == librarycalls.FLOOR_DIVIDE then
+        which = guestmeta.META_IDIV
+    elseif word == librarycalls.POW then
+        which = guestmeta.META_POW
+    elseif word == librarycalls.TOSTRING then
+        which = guestmeta.META_TOSTRING
+    elseif word == librarycalls.UNM then
+        which = guestmeta.META_UNM
+    elseif word == bitlibrary.BAND then
+        which = guestmeta.META_BAND
+    elseif word == bitlibrary.BOR then
+        which = guestmeta.META_BOR
+    elseif word == bitlibrary.BXOR then
+        which = guestmeta.META_BXOR
+    elseif word == bitlibrary.SHL then
+        which = guestmeta.META_SHL
+    elseif word == bitlibrary.SHR then
+        which = guestmeta.META_SHR
+    elseif word == bitlibrary.BNOT then
+        which = guestmeta.META_BNOT
+    elseif word == tablelibrary.TABLE_CONTAINS then
+        local receiver = guestmeta.tableof(a)
+        if receiver == 0ULL then
+            error("bad argument #1 to 'contains' (table expected)")
+        end
+        if not tables.isSet(receiver) then
+            which = guestmeta.META_CONTAINS
+        end
+    end
+    if which ~= 0ULL or setRoute ~= values.NIL then
+        local second = b
+        if word == librarycalls.TOSTRING or word == librarycalls.UNM or word == bitlibrary.BNOT then
+            second = a
+        end
+        local other = second
+        if word == tablelibrary.TABLE_CONTAINS then
+            other = values.NIL
+        end
+        local callee = setRoute
+        if callee == values.NIL then
+            callee = guestmeta.binaryMeta(ctx, which, a, other)
+        end
+        if callee ~= 0ULL then
+            if valueCount < 5ULL then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return guestindex.FAILED
+            end
+            local top = native.index(valueCount - 4ULL)
+            local nargs: uint64 = 2ULL
+            setSlot(frame, top, callee)
+            if setRoute ~= values.NIL then
+                setSlot(frame, top + 1, values.TAG_INTEGER | setOperation)
+                setSlot(frame, top + 2, a)
+                setSlot(frame, top + 3, b)
+                nargs = 3ULL
+            else
+                setSlot(frame, top + 1, a)
+                setSlot(frame, top + 2, second)
+            end
+            if ops.metaCall(ctx, frame, pc, nargs, native.word(dst), 0ULL) ~= 1ULL then
+                return guestindex.FAILED
+            end
+            return guestindex.CALLED
+        end
+    end
+    -- error(value [, level]) fails the entry here, so the failure records
+    -- the pc the message's position names.
+    if libraryId == librarycalls.RERAISE then
+        guestscope.raise(ctx, landing.takepending(ctx, native.address(frame)), 0ULL)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        return guestindex.FAILED
+    end
+    if libraryId == librarycalls.ARGUMENT_ERROR then
+        if count ~= 4ULL or catalog.diagnostics(native.loadPointer(ctx, context.CATALOG)) == 0ULL then
+            ops.fail(ctx, frame, pc, ops.INVALID)
+            return guestindex.FAILED
+        end
+        local bad, expected, value = 0ULL, 0ULL, a
+        if not wide.isInteger(a) then
+            bad, expected = 1ULL, librarytexts.TEXT_NUMBER
+        elseif wide.bitsOf(a) == 0ULL or wide.bitsOf(a) > MAX_ARGUMENT_POSITION then
+            bad = 1ULL
+        elseif strings.header(b) == 0ULL then
+            bad, expected, value = 2ULL, librarytexts.TEXT_STRING, b
+        elseif strings.header(c) == 0ULL then
+            bad, expected, value = 3ULL, librarytexts.TEXT_STRING, c
+        elseif not wide.isInteger(d) then
+            bad, expected, value = 4ULL, librarytexts.TEXT_NUMBER, d
+        elseif wide.bitsOf(d) > MAX_ARGUMENT_LEVEL then
+            bad, value = 4ULL, d
+        end
+        if bad ~= 0ULL then
+            -- This precedes librarySite. The explicit guest raise/fail names
+            -- this chunk PC without borrowing a previous library's context.
+            guestscope.raise(ctx, texts.checkedArgument(ctx, bad, expected, librarytexts.TEXT_VALUE_RANGE, value), 1ULL)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return guestindex.FAILED
+        end
+        texts.argumenterror(ctx, wide.bitsOf(a), b, c, wide.bitsOf(d))
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        return guestindex.FAILED
+    end
+    if libraryId == librarycalls.ERROR then
+        local level: uint64 = 1ULL
+        if count >= 2ULL then
+            level = guestlib.errorLevel(b)
+        end
+        guestscope.raise(ctx, a, level)
+        ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+        return guestindex.FAILED
+    end
+    -- rawequal(a, b): equality without __eq.
+    if libraryId == librarycalls.RAWEQUAL then
+        if guestarith.equal(a, b) == 1ULL then
+            setSlot(frame, dst, values.TRUE)
+        else
+            setSlot(frame, dst, values.FALSE)
+        end
+        return ANSWERED
+    end
+    -- assert(v [, message]): v when it holds; else the message, or
+    -- "assertion failed!" for none, raised as Lua 5.5's error raises it: a
+    -- string after the position of the line that called assert.
+    if libraryId == librarycalls.ASSERT then
+        if a == values.NIL or a == values.FALSE then
+            local message = b
+            if count < 2ULL then
+                message = texts.textvalue(ctx, librarytexts.TEXT_ASSERTION)
+            end
+            guestscope.raise(ctx, message, 1ULL)
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return guestindex.FAILED
+        end
+        setSlot(frame, dst, a)
+        return ANSWERED
+    end
+    guestscope.librarySite(ctx, frame, pc, count, counted >> librarylayouts.METHOD_SHIFT)
+    if (counted >> librarylayouts.FORWARD_SHIFT) & 1ULL == 1ULL then
+        guesterrors.callerSite(ctx, frame)
+    end
+    -- The coroutine library. Resume and yield switch threads: the context
+    -- then runs the other thread, from its active frame.
+    if libraryId >= librarycalls.COROUTINES_FIRST and libraryId <= librarycalls.COROUTINES_LAST
+        or libraryId == librarycalls.TASKS
+        or libraryId == snapshotlibrary.SNAPSHOT_STEP_THREAD
+    then
+        guestscope.nameLibrary(ctx, librarycalls.libraryname(libraryId))
+        local switched = true
+        if libraryId == librarycalls.COROUTINE_CLOSE and threads.istask(a) and tasks.closer(ctx) ~= 0ULL then
+            -- Closing a task asks its scheduler: cancellation requested, its
+            -- cleanups waited for, Lua's results.
+            guestscope.libraryReturned(ctx)
+            local top = native.index(valueCount - 4ULL)
+            setSlot(frame, top, tasks.closer(ctx))
+            setSlot(frame, top + 1, a)
+            if ops.metaCall(ctx, frame, pc, 1ULL, native.word(dst), 0ULL) ~= 1ULL then
+                return guestindex.FAILED
+            end
+        elseif libraryId == snapshotlibrary.SNAPSHOT_STEP_THREAD then
+            local answer = threads.step(ctx, frame, pc, a, b, native.word(dst))
+            if answer == threads.RAISED then
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return guestindex.FAILED
+            elseif answer == threads.BROKEN then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return guestindex.FAILED
+            end
+            switched = answer == threads.SWITCHED
+        elseif libraryId == librarycalls.TASKS then
+            -- The scheduler's primitives: running and parking switch threads.
+            local op = wide.bitsOf(a)
+            local answer = tasks.switching(ctx, frame, pc, op, b, c, native.word(dst))
+            if answer == threads.RAISED then
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return guestindex.FAILED
+            elseif answer == threads.BROKEN then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return guestindex.FAILED
+            elseif answer == threads.REFUSED then
+                -- A task that could not start has put its reason in dst.
+                if op ~= librarylayouts.TASK_RUN then
+                    setSlot(frame, dst, tasks.answer(ctx, op, b, c))
+                end
+                switched = false
+            end
+        elseif libraryId == librarycalls.COROUTINE_CLOSE then
+            -- Closing a suspended thread with cleanups runs it to unwind.
+            local answer = threads.close(ctx, frame, pc, a, native.word(dst))
+            if answer == threads.UNWIND then
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return guestindex.FAILED
+            elseif answer == threads.BROKEN then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return guestindex.FAILED
+            end
+            switched = answer == threads.SWITCHED
+        elseif libraryId ~= librarycalls.COROUTINE_RESUME and libraryId ~= librarycalls.COROUTINE_YIELD then
+            setSlot(frame, dst, threads.call(ctx, libraryId, a, b))
+            switched = false
+        elseif libraryId == librarycalls.COROUTINE_RESUME then
+            local answer = threads.resume(ctx, frame, pc, a, b, threads.MODE_PACK, native.word(dst) | (1ULL << 32ULL))
+            if answer == threads.RAISED then
+                ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                return guestindex.FAILED
+            elseif answer == threads.BROKEN then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return guestindex.FAILED
+            end
+            switched = answer == threads.SWITCHED
+        elseif threads.yield(ctx, frame, pc, native.word(dst), a) ~= 1ULL then
+            ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+            return guestindex.FAILED
+        end
+        guestscope.libraryReturned(ctx)
+        if switched then
+            return guestindex.CALLED
+        end
+        -- Otherwise dst has the answer: a refused resume's false and reason.
+        return ANSWERED
+    end
+    -- `require` of a computed name: the module the image holds by it, as a
+    -- static require of it answers or starts it. A loaded chunk's entry
+    -- (`load`) starts as a module does, by its id, and runs again each time
+    -- it is started: every start answers an instance of its own.
+    if libraryId == librarycalls.MODULE_REQUIRE or libraryId == loadlibrary.MODULE_START then
+        local target: uint64 = 0ULL
+        local loaded: uint64 = 0ULL
+        if libraryId == loadlibrary.MODULE_START then
+            if not wide.isInteger(a) or not loader.entry(ctx, wide.bitsOf(a)) then
+                ops.fail(ctx, frame, pc, ops.INVALID)
+                return guestindex.FAILED
+            end
+            target = wide.bitsOf(a)
+        else
+            guestscope.nameLibrary(ctx, librarytexts.NAME_REQUIRE)
+            if strings.header(a) == 0ULL then
+                texts.argumentError(ctx, 1ULL, librarytexts.TEXT_STRING, 0ULL, a)
+            end
+            local found = modules.named(ctx, a)
+            if found == 0ULL then
+                texts.moduleNotFound(ctx, a)
+            end
+            target = found - 1ULL
+            loaded = modules.cached(ctx, target)
+        end
+        guestscope.libraryReturned(ctx)
+        if loaded == 0ULL then
+            ops.checkpoint(ctx, frame, pc)
+            if modules.begin(ctx, frame, pc, target, native.word(dst)) ~= 1ULL then
+                if texts.overflow(ctx) == 1ULL then
+                    ops.fail(ctx, frame, pc, context.GUEST_ERROR_STATUS)
+                else
+                    ops.failure(ctx, ops.INVALID)
+                end
+                return guestindex.FAILED
+            end
+            return guestindex.CALLED
+        end
+        setSlot(frame, dst, loaded)
+        return ANSWERED
+    end
+    -- The data stack probe (datasnapshot.probe) is a test hook for
+    -- compiler-built programs: a loaded chunk is untrusted
+    -- (chunkadmission), and a reference it made could forge an object.
+    if libraryId == snapshotlibrary.SNAPSHOT_DATA_STACK
+        and native.load64(
+            frame,
+            native.fieldOffset<frames.Frame>("functionId")
+        ) >= catalog.initialOwners(native.loadPointer(ctx, context.CATALOG))
+    then
+        ops.fail(ctx, frame, pc, ops.INVALID)
+        return guestindex.FAILED
+    end
+    if libraryId == librarycalls.HOST_FILES
+        and wide.isInteger(a)
+        and wide.bitsOf(a) == librarylayouts.PROCESS_CLOSE
+    then
+        -- os.exit(code, true): every marked table's finalizer runs first,
+        -- the call running again as each returns (guestfinalizers.close).
+        local closed = finalizers.close(ctx, frame, pc)
+        if closed == finalizers.FAILED then
+            return guestindex.FAILED
+        elseif closed ~= finalizers.NONE then
+            guestscope.libraryReturned(ctx)
+            return guestindex.CALLED
+        end
+        setSlot(frame, dst, values.NIL)
+    elseif libraryId == librarycalls.HOST_FILES then
+        setSlot(frame, dst, guestio.files(ctx, a, b, c, d))
+    elseif libraryId == librarycalls.OS_MONOTONIC then
+        setSlot(frame, dst, guestio.monotonic())
+    elseif libraryId == librarycalls.COLLECTGARBAGE then
+        -- Its finalizers run before it answers, the call running again as
+        -- each returns (guestgc.call).
+        local answer = guestgc.call(ctx, frame, pc, a, b, c)
+        if answer == guestgc.PENDING then
+            local started = finalizers.step(ctx, frame, pc)
+            if started == finalizers.FAILED then
+                return guestindex.FAILED
+            elseif started ~= finalizers.NONE then
+                guestscope.libraryReturned(ctx)
+                return guestindex.CALLED
+            end
+            answer = guestgc.kept(ctx)
+        end
+        setSlot(frame, dst, answer)
+    elseif libraryId == librarycalls.HOST_RANDOM_BYTES then
+        setSlot(frame, dst, guestio.securebytes(ctx, a))
+    elseif libraryId == librarycalls.HOST_SYSTEM_TEXT then
+        setSlot(frame, dst, guestio.systemtext(ctx, a))
+    elseif libraryId == librarycalls.HOST_SYSTEM_INTEGER then
+        setSlot(frame, dst, guestio.systeminteger(ctx, a))
+    elseif libraryId == librarycalls.STRING_METATABLE then
+        setSlot(frame, dst, guestmeta.stringmeta(ctx, a))
+    elseif libraryId == librarycalls.HOST_ARGUMENTS then
+        setSlot(frame, dst, guestio.arguments(ctx))
+    elseif libraryId >= librarycalls.WIDTHS_FIRST and libraryId <= librarycalls.WIDTHS_LAST then
+        setSlot(frame, dst, numbers.widthcall(ctx, libraryId, a))
+    elseif libraryId >= librarycalls.SCALAR_FIRST and libraryId <= librarycalls.SCALAR_LAST
+        or libraryId >= wordlibrary.WORDS_FIRST and libraryId <= wordlibrary.WORDS_LAST
+    then
+        setSlot(frame, dst, numbers.scalarcall(ctx, libraryId, a, b))
+    elseif libraryId == librarycalls.SAR
+        or libraryId >= bitlibrary.BITS_FIRST and libraryId <= bitlibrary.BITS_LAST
+    then
+        setSlot(frame, dst, numbers.bitcall(ctx, libraryId, a, b))
+    elseif libraryId == librarycalls.FOR_LIMIT then
+        setSlot(frame, dst, numbers.forlimit(ctx, a))
+    elseif libraryId == librarycalls.TONUMBER_BASE then
+        setSlot(frame, dst, numbers.tonumberbase(ctx, a, b))
+    elseif libraryId == storagelibrary.STORAGE_ALLOCBYTES then
+        setSlot(frame, dst, gueststorage.allocate(ctx, values.TAG_INTEGER | corestorage.UINT8, a))
+    elseif libraryId == storagelibrary.STORAGE_ALIGNED then
+        setSlot(frame, dst, gueststorage.aligned(ctx, a, b, c))
+    elseif libraryId == storagelibrary.STORAGE_ALLOCATE then
+        setSlot(frame, dst, gueststorage.allocate(ctx, a, b))
+    elseif libraryId == storagelibrary.STORAGE_STORE_POINTER then
+        setSlot(frame, dst, gueststorage.storePointer(ctx, a, b))
+    elseif libraryId == storagelibrary.STORAGE_LOAD then
+        setSlot(frame, dst, gueststorage.loadat(ctx, a, b, c))
+    elseif libraryId == storagelibrary.STORAGE_STORE then
+        setSlot(frame, dst, gueststorage.storeat(ctx, a, b, c, d))
+    elseif libraryId == storagelibrary.POINTER_LOAD then
+        setSlot(frame, dst, gueststorage.pointerload(ctx, a, b, c))
+    elseif libraryId == storagelibrary.POINTER_STORE then
+        setSlot(frame, dst, gueststorage.pointerstore(ctx, a, b, c, d))
+    elseif libraryId == storagelibrary.POINTER_AT then
+        setSlot(frame, dst, gueststorage.pointerat(ctx, a, b, c))
+    elseif libraryId == storagelibrary.POINTER_BLOCK then
+        setSlot(frame, dst, gueststorage.pointerblock(ctx, a, b, c))
+    elseif libraryId == storagelibrary.STRUCT_NEW then
+        setSlot(frame, dst, gueststorage.newstruct(ctx, a, b, c))
+    elseif libraryId == storagelibrary.ELEMENT_LOAD then
+        setSlot(frame, dst, gueststorage.elementload(ctx, a, b, c))
+    elseif libraryId == storagelibrary.ELEMENT_STORE then
+        setSlot(frame, dst, gueststorage.elementstore(ctx, a, b, c, d))
+    elseif libraryId == storagelibrary.STORAGE_LEND then
+        setSlot(frame, dst, gueststorage.lend(ctx, a, b))
+    elseif libraryId == storagelibrary.STORAGE_LIST then
+        setSlot(frame, dst, gueststorage.newlist(ctx, a, b))
+    elseif libraryId == storagelibrary.STORAGE_RESIZE then
+        setSlot(frame, dst, gueststorage.resizelist(ctx, a, b))
+    elseif libraryId == storagelibrary.STRUCT_TYPED then
+        setSlot(frame, dst, gueststorage.typed(ctx, a, b))
+    elseif libraryId == storagelibrary.STRUCT_IS then
+        setSlot(frame, dst, gueststorage.istype(ctx, a, b))
+    elseif libraryId == storagelibrary.STRUCT_DECLARE then
+        setSlot(frame, dst, gueststorage.declarestruct(ctx, a, b))
+    elseif libraryId == librarycalls.TABLE_NEWARRAY then
+        setSlot(frame, dst, values.TAG_OBJ | guestscope.newpacked(ctx, a & values.PAYLOAD, b & values.PAYLOAD))
+    elseif libraryId == librarycalls.TABLE_PACKEDKIND then
+        local packed: uint64 = 0ULL
+        if guestmeta.tableof(a) ~= 0ULL then
+            packed = tables.packedkind(guestmeta.tableof(a))
+        end
+        setSlot(frame, dst, values.TAG_INTEGER | packed)
+    elseif libraryId == librarycalls.USERDATA_NEW then
+        if guestmeta.tableof(a) == 0ULL then
+            error("hostcalls.userdata: a metatable was expected")
+        end
+        setSlot(frame, dst, coreuserdata.create(ctx, a, b))
+    elseif libraryId == librarycalls.USERDATA_VALUE then
+        setSlot(frame, dst, coreuserdata.carried(a))
+    elseif libraryId == librarycalls.CLEANUP_SET then
+        setSlot(frame, dst, basics.cleanupset(ctx, a, b))
+    elseif libraryId == librarycalls.CLEANUP_GET then
+        setSlot(frame, dst, basics.cleanupget(ctx, a))
+    elseif libraryId == librarycalls.PROTECTED_COUNT then
+        setSlot(frame, dst, basics.protectedcount(ctx, a, b))
+    elseif libraryId >= librarycalls.VIEWS_FIRST and libraryId <= librarycalls.VIEWS_LAST then
+        setSlot(frame, dst, gueststorage.storagecall(ctx, libraryId, count, a, b, c, d))
+    elseif libraryId == librarycalls.NEXT or libraryId == librarycalls.NEXT_ALL then
+        guestscope.nameLibrary(ctx, librarytexts.NAME_NEXT)
+        local after = values.NIL
+        if count >= 2ULL then
+            after = b
+        end
+        setSlot(frame, dst, basics.rawnext(ctx, a, after, libraryId == librarycalls.NEXT_ALL))
+    elseif libraryId == tablelibrary.TABLE_CONTAINS then
+        local answer = values.FALSE
+        if guestmeta.rawGet(ctx, a, b) == values.TRUE then
+            answer = values.TRUE
+        end
+        setSlot(frame, dst, answer)
+    elseif libraryId == librarycalls.MODULE_NAMES then
+        -- A loaded chunk requires by name among the program's modules.
+        if not loader.installed(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId"))) then
+            modules.register(ctx, a)
+        end
+        setSlot(frame, dst, values.NIL)
+    elseif libraryId == librarycalls.MODULE_PUBLISH then
+        modules.store(ctx, native.load64(frame, native.fieldOffset<frames.Frame>("functionId")), a)
+        setSlot(frame, dst, a)
+    else
+        -- The table library over a table with a metatable runs in replay
+        -- (guestreplay.replaybegin): a function __index, __newindex or __len
+        -- it reaches is called here, and the call runs again once it answers.
+        local replay = guestreplay.REPLAY_NONE
+        if guesttables.replays(libraryId) then
+            replay = guestreplay.replaybegin(ctx, frame, slotOf(frame, dst), guesttables.reachesmeta(libraryId, a, b))
+        end
+        -- Run again, its arguments are its entry's: the metamethod's staging
+        -- overwrote the frame's.
+        if replay == guestreplay.REPLAY_START then
+            guestreplay.replaykeep(ctx, a, b, c, d)
+            guestreplay.replaysave(ctx, guesttables.stepstate(ctx, libraryId, a))
+            guesttables.copystate(ctx, libraryId, a, guestreplay.replaysaved(ctx))
+        elseif replay == guestreplay.REPLAY_AGAIN then
+            a = guestreplay.replayarg(ctx, 0ULL)
+            b = guestreplay.replayarg(ctx, 1ULL)
+            c = guestreplay.replayarg(ctx, 2ULL)
+            d = guestreplay.replayarg(ctx, 3ULL)
+            guesttables.copystate(ctx, libraryId, guestreplay.replaysaved(ctx), a)
+        end
+        local result = guestlib.call(ctx, libraryId, count, a, b, c, d)
+        guestscope.libraryReturned(ctx)
+        local kind: uint64 = 0ULL
+        if replay ~= guestreplay.REPLAY_NONE then
+            kind = guestreplay.replayend(ctx)
+        end
+        if kind ~= 0ULL then
+            local top = native.index(valueCount - 4ULL)
+            setSlot(frame, top, guestmeta.takeMeta(ctx))
+            setSlot(frame, top + 1, guestmeta.metaSelf(ctx))
+            setSlot(frame, top + 2, guestreplay.replaykey(ctx))
+            local nargs: uint64 = 2ULL
+            if kind == guestreplay.ACCESS_SET then
+                setSlot(frame, top + 3, guestreplay.replayvalue(ctx))
+                nargs = 3ULL
+            end
+            local child = ops.libraryCall(ctx, frame, pc, nargs, native.word(dst))
+            if child == 0ULL then
+                return guestindex.FAILED
+            end
+            guestreplay.replaywait(ctx, child)
+            return guestindex.CALLED
+        end
+        setSlot(frame, dst, result)
+    end
+    guestscope.libraryReturned(ctx)
+
+    return ANSWERED
+end

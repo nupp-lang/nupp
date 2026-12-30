@@ -103,6 +103,83 @@ return {link = link, made = Node}
     )
 end
 
+-- A body lets go of a fixed number of values for each object it makes, so that can't
+-- pile up, and `??=` lets go of nothing.
+function M.fillingAnObjectLetsGoOfNothing(): nil
+    expect(
+        NODE
+        .. [[
+local function grow(parent: Node, label: integer): Node
+    local child = made(label)
+    parent.children[#parent.children + 1] = child
+    child.children = {}
+    child.next = made(label)
+    parent.next ??= made(label)
+    child.parent = parent
+    return child
+end
+return grow
+]],
+        "parent; "
+    )
+end
+
+function M.aFunctionInsideOnlyReadsALocalNothingAssigns(): nil
+    expect(
+        NODE
+        .. [[
+local function grow(parent: Node, label: integer): function(): integer
+    local child = made(label)
+    child.next = made(label)
+    child.parent = parent
+    return function(): integer
+        return child.label
+    end
+end
+return grow
+]],
+        "parent; "
+    )
+end
+
+function M.aLocalAFunctionInsideAssignsMayHoldAnything(): nil
+    expect(
+        NODE
+        .. [[
+local function grow(parent: Node, label: integer): function(): nil
+    local child: Node
+    local function choose(): nil
+        child = parent
+    end
+    choose()
+    child.next = made(label)
+    child.parent = parent
+    return choose
+end
+return grow
+]],
+        "parent; parent"
+    )
+end
+
+function M.replacingInALoopLetsGoOfValues(): nil
+    expect(
+        NODE
+        .. [[
+local function grow(parent: Node, count: integer): nil
+    local child = made(count)
+    parent.children[1] = child
+    child.parent = parent
+    for label = 1, count do
+        child.next = made(label)
+    end
+end
+return grow
+]],
+        "parent; parent"
+    )
+end
+
 function M.lettingGoOfSingleMembersRefusesTheirLinks(): nil
     expect(
         NODE
@@ -177,23 +254,146 @@ return fill
     )
 end
 
+const MOVING = [[
+local function link(older: Node, newer: Node): nil
+    older.next = newer
+end
+]]
+
+function M.aMovedValueIsNotLetGoOf(): nil
+    expect(
+        NODE
+        .. MOVING
+        .. [[
+local record Frame
+    waiting: Node?
+    stack: {Node}
+end
+local function settle(frame: Frame, holder: Node): nil
+    local node = assert(frame.waiting, "nothing waits")
+    holder.children[#holder.children + 1] = node
+    frame.waiting = nil
+end
+local function unwind(frame: Frame, holder: Node): nil
+    local node = table.remove(frame.stack) as Node
+    if holder.label == 0 then
+        holder.label = 1
+    end
+    holder.children[#holder.children + 1] = node
+end
+return {link = link, settle = settle, unwind = unwind}
+]],
+        "[] [] next; "
+    )
+end
+
+function M.aValueThatMayNotMoveIsLetGoOf(): nil
+    expect(
+        NODE
+        .. MOVING
+        .. [[
+local function settle(frame: Node, holder: Node, wanted: boolean): nil
+    local node = frame.next
+    if wanted then
+        holder.previous = node
+    end
+    frame.next = nil
+end
+return {link = link, settle = settle}
+]],
+        "next previous; next previous"
+    )
+end
+
+const INTERNED = [[
+local record Name
+    next: Name?
+    others: {Name}
+end
+local every: {Name} = {}
+local function link(older: Name, newer: Name): nil
+    older.next = newer
+end
+local function forget(name: Name): nil
+    name.next = nil
+end
+]]
+
+-- A program that keeps every object lets go of none, so nothing piles up by it.
+function M.objectsKeptForGoodAreInNoFamily(): nil
+    expect(
+        INTERNED
+        .. [[
+local function keep(made: Name): Name
+    every[#every + 1] = made
+    return made
+end
+local function make(deep: boolean): Name
+    if deep then
+        return keep(Name(next = nil, others = {}))
+    end
+    local made = Name(next = nil, others = {})
+    made.others = {}
+    every[#every + 1] = made
+    return made
+end
+return {make = make, link = link, forget = forget, count = || -> #every}
+]],
+        "[] next; "
+    )
+end
+
+function M.oneObjectNotKeptMakesAFamily(): nil
+    expect(
+        INTERNED
+        .. [[
+local function make(kept: boolean): Name
+    local made = Name(next = nil, others = {})
+    if not kept then
+        return made
+    end
+    every[#every + 1] = made
+    return made
+end
+return {make = make, link = link, forget = forget}
+]],
+        "next; next"
+    )
+end
+
+function M.aListThatShrinksKeepsNothing(): nil
+    expect(
+        INTERNED
+        .. [[
+local function make(): nil
+    every[#every + 1] = Name(next = nil, others = {})
+end
+local function clear(): nil
+    table.remove(every)
+end
+return {make = make, link = link, forget = forget, clear = clear}
+]],
+        "next; next"
+    )
+end
+
 -- One module links, and another lets go of what it linked.
 function M.modulesAreComparedWithEachOther(): nil
     local function facts(offset: integer, links: integer, drops: integer): any
         local at = {offset = offset, length = 4, line = 1}
-        local out: any = {links = {}, drops = {}, unknown = 0}
+        local out: any = {links = {}, drops = {}, leads = {Node = {Node = "next"}}, made = {}, unknown = 0}
         for _ = 1, links do
             table.insert(out.links, {
                 at = at,
-                family = "Node",
+                from = {"Node"},
+                to = {Node = ""},
                 holder = "Node",
                 value = "Node",
-                field = "next",
-                back = {}
+                field = "next"
             })
         end
         for _ = 1, drops do
-            table.insert(out.drops, {at = at, family = "Node", held = "Node"})
+            table.insert(out.drops, {at = at, from = {"Node"}, to = {Node = ""}, held = "Node"})
         end
 
         return out

@@ -290,7 +290,13 @@ export type Stored = {
     fresh: boolean,
 
     --- Whether the holder is always one this body made and nothing holds yet.
-    private: boolean
+    private: boolean,
+
+    --- Whether the holder is always one this body made, and each run of the body
+    --- reaches the store at most once for it. What such a store replaces can't pile up:
+    --- each object loses no more values than the body has stores. Or it is a `??=`,
+    --- which replaces nothing.
+    bounded: boolean
 }
 
 --- The module's facts, as one body's calls read them.
@@ -338,6 +344,8 @@ export function infer(info: any, contents: any, reading: Reading): Owns
     local loopOf: {[any]: any} = {}
     -- What the functions written inside this one name.
     local captured: {any} = {}
+    -- The locals declared with a value. One without may get it from a function inside.
+    local given: {[any]: boolean} = {}
 
     local function declare(token: any): nil
         local binding = token and token.definition
@@ -365,6 +373,9 @@ export function infer(info: any, contents: any, reading: Reading): Owns
             if node.kind == "localStmt" or node.kind == "forinStmt" then
                 for _, each in ipairs(node.names or {}) do
                     declare(each)
+                    if each.definition ~= nil and #(node.exprs or {}) > 0 then
+                        given[each.definition] = true
+                    end
                 end
             elseif node.kind == "fornumStmt" then
                 declare(node.var)
@@ -408,8 +419,11 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         event: Stored,
         value: Origin,
         holder: Origin?,
-        place: integer
+        place: integer,
+        fills: boolean
     }} = {}
+    -- Whether the store at hand happens only where there is nil.
+    local fills = false
 
     local function share(origin: Origin): nil
         if holds ~= nil and origin.same & 1 ~= 0 then
@@ -434,10 +448,11 @@ export function infer(info: any, contents: any, reading: Reading): Owns
             stored[
                 #stored + 1
             ] = {
-                event = {at = at, holder = holder, value = value, fresh = false, private = false},
+                event = {at = at, holder = holder, value = value, fresh = false, private = false, bounded = false},
                 value = stores,
                 holder = into,
-                place = place
+                place = place,
+                fills = fills
             }
         end
     end
@@ -490,6 +505,10 @@ export function infer(info: any, contents: any, reading: Reading): Owns
     end
 
     local function resultOf(call: any, slot: integer): Origin
+        if slot > 1 and call.constructorEntry then
+            -- A constructor gives the one object it fills.
+            return nowhere()
+        end
         local args = storeeffects.arguments(call)
         if args == nil or slot > MAX_RESULTS or storeeffects.reads(call) then
             return anywhere()
@@ -705,8 +724,15 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         elseif kind == "assignStmt" then
             assignEach(node.targets or {}, node.exprs or {}, false)
         elseif kind == "compoundAssign" then
-            local copied = storeeffects.isCopied(node.target.inferredType)
-            assign(node.target, copied and nowhere() or anywhere(), node)
+            if node.op.text == "??=" then
+                -- It only fills what holds nil, so nothing is let go of.
+                fills = true
+                assign(node.target, evaluate(node.value, 1), node.value)
+                fills = false
+            else
+                local copied = storeeffects.isCopied(node.target.inferredType)
+                assign(node.target, copied and nowhere() or anywhere(), node)
+            end
         elseif kind == "forinStmt" then
             -- An iterator of the library's walks its first argument.
             local source = (node.exprs or {})[1]
@@ -751,11 +777,13 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         for _, binding in ipairs(captured) do
             local origin = origins[binding]
             if origin ~= nil then
-                -- A function inside this one may keep what it names, change it or
-                -- assign it.
+                -- A function inside this one may keep what it names, or change it, or
+                -- assign it when anything does.
                 share(origin)
                 replaces(origin, ANY)
-                changed = join(origin, anywhere()) or changed
+                if binding.reassigned or not given[binding] then
+                    changed = join(origin, anywhere()) or changed
+                end
             end
         end
         for index, node in ipairs(nodes) do
@@ -803,15 +831,18 @@ export function infer(info: any, contents: any, reading: Reading): Owns
             end
             local holder = each.holder
             event.private = sure and holder ~= nil and (onlyMade(holder) or onlySelf(holder))
+            event.bounded = event.private
             for _, place in ipairs(event.private and onlySelf(holder as Origin) and held[SELF] or {}) do
                 event.private = event.private and place > each.place
             end
             for site in pairs(holder and holder.made or {}) do
+                event.bounded = event.bounded and once(site, each.place)
                 event.private = event.private and once(site, each.place)
                 for _, place in ipairs(held[site] or {}) do
                     event.private = event.private and place > each.place
                 end
             end
+            event.bounded = event.bounded or each.fills
             told(event)
         end
     end

@@ -310,7 +310,7 @@ export function install(c: state.Checker): state.ExprHandlers
         end
         local other = target == T.uint32 and "int32" or "uint32"
         if leftTag == other or rightTag == other then
-            local body = c.functionBodies[#c.functionBodies]
+            local body = c.functionBody
             if body == nil or body.gpuKernel ~= true then
                 return nil
             end

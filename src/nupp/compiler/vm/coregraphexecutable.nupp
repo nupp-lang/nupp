@@ -7,6 +7,7 @@ local corelibrary = require("nupp.compiler.vm.corelibrary")
 local imagebytes = require("nupp.compiler.vm.imagebytes")
 local coretarget = require("nupp.compiler.vm.coretarget")
 local coretyping = require("nupp.compiler.vm.coretyping")
+local unboxreasons = require("nupp.compiler.vm.unboxreasons")
 const {type Entry as TypedEntry} = require("nupp.compiler.vm.typedentries")
 local typedentries = require("nupp.compiler.vm.typedentries")
 const genericversions = require("nupp.compiler.vm.genericversions")
@@ -185,7 +186,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         typedPlan = bodies[1]
     end
     local takesObjects = doubled or next(typedPlan.taken) ~= nil
-    local registers = functiontyping.registers(g, typedClass)
+    local registers = functiontyping.registers(g, typedClass, entry)
     if registers == nil then
         typedClass, registers = {}, functiontyping.Registers(ints = {}, floats = {}, intCount = 0, floatCount = 0)
     end
@@ -195,6 +196,15 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- compiled code can take it and a call into it stays in that code.
     local typedValues = typing ~= nil
     local wrapping: {[integer]: boolean} = typedValues and coretyping.wrapChecked(g, typing and typing.wraps) or {}
+    -- What an `UNBOX` that refuses a value says it was read for.
+    local reasons: {[integer]: integer} = typing and typing.reasons or {}
+
+    -- The instruction that unboxes the value in slot `slot` into register `into` of its
+    -- class, for `reason`.
+    local function unboxing(class: string?, into: integer, slot: integer, reason: integer?): {any}
+        return {class == "i" and "UNBOX.I" or "UNBOX.F", into, slot, reason or unboxreasons.ARITHMETIC}
+    end
+
     -- How often each value is read, and those that are minus one, for the
     -- opcodes that stand for more than one operation.
     local reads: {[integer]: integer} = typedValues and typedbranches.uses(g, immediateOperands) or {}
@@ -515,7 +525,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     -- `UNBOX` refuses where the checker was wrong.
     local function unboxMade(value: integer, position: integer): nil
         if typedClass[value] ~= nil then
-            emit({typedClass[value] == "i" and "UNBOX.I" or "UNBOX.F", register(value), physical(value)}, position)
+            emit(unboxing(typedClass[value], register(value), physical(value), reasons[value]), position)
         end
     end
 
@@ -541,7 +551,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             elseif typedClass[from] == raw then
                 emit({"STOREF." .. access.word .. class, physical(args[1]), register(from), access.offset}, position)
             else
-                emit({integer and "UNBOX.I" or "UNBOX.F", scratchRegister, valueIn(from, position)}, position)
+                emit(unboxing(raw, scratchRegister, valueIn(from, position), nil), position)
                 emit({"STOREF." .. access.word .. class, physical(args[1]), scratchRegister, access.offset}, position)
             end
         elseif access.kind == "load" then
@@ -561,18 +571,21 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
 
     -- Narrows tagged `value` into scratch register `spare` of its class, by `ANYCAST`
     -- where a test in `known` has proved it and by `UNBOX` where only the checker says
-    -- it.
+    -- it, for `reason`.
     local function narrowInto(
         value: integer,
         integer: boolean,
         spare: integer,
         known: {[integer]: string}?,
+        reason: integer?,
         position: integer
     ): integer
         local into = (integer and intScratch or floatScratch) + spare
-        local name = known ~= nil and known[value] ~= nil and "ANYCAST" or "UNBOX"
-        local width = name == "ANYCAST" and (integer and ".I64" or ".F64") or integer and ".I" or ".F"
-        emit({name .. width, into, physical(value)}, position)
+        if known ~= nil and known[value] ~= nil then
+            emit({integer and "ANYCAST.I64" or "ANYCAST.F64", into, physical(value)}, position)
+        else
+            emit(unboxing(integer and "i" or "f", into, physical(value), reason), position)
+        end
 
         return into
     end
@@ -675,7 +688,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 if typedClass[value] ~= nil then
                     from = register(value)
                 else
-                    from = narrowInto(value, integer, spare, known, position)
+                    from = narrowInto(value, integer, spare, known, unboxreasons.operand(op, args, index), position)
                 end
                 if converts and integer then
                     emit({"I2F", floatScratch + spare, from}, position)
@@ -727,15 +740,11 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 else
                     boxes[#boxes + 1] = {resultClass == "i" and "BOX.I" or "BOX.F", physical(param), from}
                     if typedClass[param] ~= nil then
-                        late[
-                            #late + 1
-                        ] = {typedClass[param] == "i" and "UNBOX.I" or "UNBOX.F", register(param), physical(param)}
+                        late[#late + 1] = unboxing(typedClass[param], register(param), physical(param), reasons[param])
                     end
                 end
             elseif typedClass[param] ~= nil then
-                unboxes[
-                    #unboxes + 1
-                ] = {typedClass[param] == "i" and "UNBOX.I" or "UNBOX.F", register(param), callBase + index}
+                unboxes[#unboxes + 1] = unboxing(typedClass[param], register(param), callBase + index, reasons[param])
             else
                 destinations[#destinations + 1], sources[#sources + 1] = physical(param), callBase + index
             end
@@ -752,7 +761,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 else
                     boxes[#boxes + 1] = boxing(physical(param), source)
                 end
-                late[#late + 1] = {into == "i" and "UNBOX.I" or "UNBOX.F", register(param), physical(param)}
+                late[#late + 1] = unboxing(into, register(param), physical(param), reasons[param])
             elseif into ~= nil then
                 local copy = typedCopies[into]
                 copy.to[#copy.to + 1], copy.from[#copy.from + 1] = register(param), register(source)
@@ -868,7 +877,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
 
             local function operand(value: integer, spare: integer): integer
                 return typedClass[value] ~= nil and register(value)
-                    or narrowInto(value, integer, spare, known, position)
+                    or narrowInto(value, integer, spare, known, reasons[value], position)
             end
 
             return emit({jump.op, operand(jump.left, 0), operand(jump.right, 1), 0}, position)
@@ -928,8 +937,23 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         if class == "v" then
             emit({"RET.V", callBase + 1}, 0)
         else
-            emit({class == "i" and "UNBOX.I" or "UNBOX.F", 0, callBase + 1}, 0)
+            emit(unboxing(class, 0, callBase + 1, nil), 0)
             emit({class == "i" and "RET.I" or "RET.F", 0}, 0)
+        end
+    end
+
+    -- Whether parameter `value` comes in a value slot and only the body holds it
+    -- unboxed.
+    local function settles(value: integer): boolean
+        return own ~= nil and typedClass[value] ~= nil and (own as TypedEntry).params[value] == "v"
+    end
+
+    -- Unboxes the parameters that `settles` says, past where typed calls enter.
+    local function settle(): nil
+        for value = 1, g.nparams as integer do
+            if settles(value) then
+                emit(unboxing(typedClass[value], register(value), assert(paramSlot[value]), reasons[value]), 1)
+            end
         end
     end
 
@@ -943,10 +967,10 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
             callReplacement()
         end
         for value = 1, ofGeneric and 0 or g.nparams as integer do
-            if typedClass[value] ~= nil then
+            if typedClass[value] ~= nil and not settles(value) then
                 -- What it raises is the function's, whose position a graph
                 -- records first.
-                emit({typedClass[value] == "i" and "UNBOX.I" or "UNBOX.F", register(value), value}, 1)
+                emit(unboxing(typedClass[value], register(value), value, unboxreasons.argument(value)), 1)
             end
         end
         if own ~= nil then
@@ -958,23 +982,39 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
                 end
             end
             entryAt = #instructions
+            settle()
         end
     end
 
     -- Where each block of the first body starts.
     local firstStarts: {[integer]: integer} = starts
 
-    -- Emits the return `term` to a typed call.
+    -- The scratch register of `class`.
+    local function scratchOf(class: string): integer
+        return class == "i" and intScratch or floatScratch
+    end
+
+    -- Emits the return `term` to a typed call, whose result is of the class the
+    -- declaration gives it: a value held another way is unboxed first, which checks it.
     local function typedReturn(term: any, position: integer): nil
         local value: integer = term.value
         local class = (own as TypedEntry).result
         if term.values and #term.values == 0 then
             emit({"Nil", callBase}, position)
+            if class ~= "v" then
+                emit(unboxing(class, scratchOf(class), callBase, unboxreasons.RESULT), position)
+                emit({class == "i" and "RET.I" or "RET.F", scratchOf(class)}, position)
+                return
+            end
             emit({"RET.V", callBase}, position)
         elseif class == "v" then
             emit({"RET.V", valueIn(value, position)}, position)
         else
-            emit({class == "i" and "RET.I" or "RET.F", register(value)}, position)
+            local from = typedClass[value] == class and register(value) or scratchOf(class)
+            if typedClass[value] ~= class then
+                emit(unboxing(class, from, valueIn(value, position), unboxreasons.RESULT), position)
+            end
+            emit({class == "i" and "RET.I" or "RET.F", from}, position)
         end
     end
 
@@ -1667,6 +1707,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
     firstStarts = starts
     if doubled then
         entryAt = #instructions
+        settle()
         typedPlan = bodies[2]
         emitBody(true)
     end

@@ -1,0 +1,69 @@
+--[[
+What turns a program's functions into native code (specs/todo/compiler/native-code.md,
+"Native lowering"). A release build (nupp.core.native.release) knows nothing else of
+how code is made. Nupp's own backend is the one it uses (nupp.core.lowering.own). A
+test can give it another to compare with, which no build names.
+
+A lowering is given each function's graph once every decision that isn't a processor's
+has been made, and afterward what it made of all of them.
+]]
+
+const {type Graph} = require("nupp.compiler.vm.graphflat")
+const {type Phases} = require("nupp.core.optimize.phases")
+const {type Target} = require("nupp.core.native.section")
+
+--- Where a frame holds the addresses of its integer and float windows.
+export type Windows = {
+    integers: integer,
+    floats: integer
+}
+
+--- A function to lower: its verified graph, how many instructions its bytecode has, and
+--- the bytes of those it can be entered at, in order. The seconds the lowering's steps
+--- take go in `spent`.
+export type Function = {
+    graph: Graph,
+    machine: string,
+    windows: Windows,
+    instructions: integer,
+    entries: {integer},
+    spent: Phases
+}
+
+--- What a lowering makes of a function. It is plain data that only the lowering reads,
+--- so it can be sent to another thread and kept from one build to the next.
+export type Made = any
+
+--- An image to put together: `made` has its functions that were lowered, by id from 1,
+--- out of `count`, and `sourceOf` answers which file each comes from. `platform` is
+--- linux, macos or windows, and `links` says whether the image's code is to be linked
+--- into the program rather than mapped.
+export type Image = {
+    target: Target,
+    platform: string,
+    windows: Windows,
+    made: {[integer]: Made},
+    count: integer,
+    sourceOf: function(integer): string,
+    links: boolean
+}
+
+--- An image's native code: its section (nupp.core.native.section), and by name the
+--- files to link where the code is linked. `bytes` is how much was written.
+export type Output = {
+    section: string,
+    files: {[string]: string},
+    bytes: integer
+}
+
+--- One way to make native code. What a build keeps is kept by its `name`.
+export type Lowering = {
+    name: string,
+
+    --- Lowers one function.
+    --- @raises string when it has no form for something the graph holds
+    lower: function(Function): Made,
+
+    --- Puts together what it lowered.
+    assemble: function(Image): Output
+}

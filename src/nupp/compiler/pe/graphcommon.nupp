@@ -8,9 +8,7 @@ a pass may ask for.
 local graph = require("nupp.compiler.vm.graph")
 local graphsignatures = require("nupp.compiler.vm.graphsignatures")
 
---- The handler ABI's parameters: the pc, and how many there are.
-export const PC = 1
-
+--- How many parameters the handler ABI has.
 export const PARAMS = 6
 
 --- Operations with no effect, which go when nothing reads their result.
@@ -90,7 +88,7 @@ export function append(b: any, op: string, dst: integer, args: any, pos: integer
     b.op[at], b.dst[at], b.args[at], b.pos[at], b.cert[at] = op, dst, args, pos or 0, 0
 end
 
-export function constantText(value: integer, kind: string): string
+local function constantText(value: integer, kind: string): string
     if kind == "int64" or value >= 0 then
         return tostring(value)
     end
@@ -211,61 +209,6 @@ export function copyInto(b: any, nb: any, map: any, to: any?): nil
         append(nb, op, b.dst[at] ~= 0 and map(b.dst[at]) or 0, mapped(op, b.args[at], map), b.pos[at])
     end
     nb.term = copiedTerm(b.term, map, to)
-end
-
---- Takes out of block `b` each instruction `gone` holds.
-export function remove(b: any, gone: {[integer]: boolean}): nil
-    local op, dst, args, pos, cert = {}, {}, {}, {}, {}
-    for i = 1, #b.op do
-        if not gone[i] then
-            local n = #op + 1
-            op[n], dst[n], args[n], pos[n], cert[n] = b.op[i], b.dst[i], b.args[i], b.pos[i], b.cert[i]
-        end
-    end
-    b.op, b.dst, b.args, b.pos, b.cert = op, dst, args, pos, cert
-end
-
---- Takes instruction `at` out of block `b`, whose result is `own` to
---- whatever of the block read it.
-export function replace(b: any, at: integer, own: integer): nil
-    local dst = b.dst[at]
-
-    local function renamed(v: integer): integer
-        return v == dst and own or v
-    end
-
-    for i, op in ipairs(b.op) do
-        b.args[i] = mapped(op, b.args[i], renamed)
-    end
-    remove(b, {[at] = true})
-    renameTerm(b.term, renamed)
-end
-
---- The instruction of block `b` that makes each value the block makes.
-export function madeIn(b: any): {[integer]: integer}
-    local made: {[integer]: integer} = {}
-    for at, v in ipairs(b.dst) do
-        if v ~= 0 then
-            made[v] = at
-        end
-    end
-
-    return made
-end
-
---- The literal value `v` is in block `b`, or nil.
-export function literalIn(b: any, v: integer): integer?
-    for k, dst in ipairs(b.dst) do
-        if dst == v then
-            if b.op[k] ~= "NativeConstant" then
-                return nil
-            end
-
-            return math.tointeger(tonumber(b.args[k][1]))
-        end
-    end
-
-    return nil
 end
 
 --- What is wrong with `g` as a closed-block graph, if anything: an edge to

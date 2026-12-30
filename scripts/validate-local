@@ -366,14 +366,6 @@ matrix() {
 
 backend() {
     ./bin/nupp test pegraphemittest --fresh
-    ./bin/nupp test --jobs=1 --fresh \
-        --case=pegraphstagetest/test_x64_encoding \
-        --case=pegraphstagetest/test_x64_scalar_abi \
-        --case=pegraphstagetest/test_x64_relocation \
-        --case=pegraphstagetest/test_x64_arena_return \
-        --case=pegraphstagetest/test_the_emitted_interpreter_agrees_with_the_shipped_handlers \
-        --case=pegraphstagetest/aFunctionCanExitAtEveryInstructionBoundary \
-        --case=pesafepointtest/aLoopParksAtItsBackEdgeEverySlice
 }
 
 # The driver is read from the trusted base. Keep the ordinary path when

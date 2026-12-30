@@ -1,6 +1,7 @@
 -- Code compiled ahead of time (nupp.core.native): every typed function of a program is
 -- compiled for both machines, its section says where each is and holds no address, the
--- next build compiles only what changed, and a program runs on its image's code.
+-- next build compiles only what changed, and a program runs on its image's code. For
+-- clang each is written once, and the section names the code that is linked in.
 local loader: any = require
 local test = require("assert")
 local projects = require("tests.helpers.tempproject")
@@ -9,9 +10,11 @@ local typedchunks = require("tests.helpers.typedchunks")
 local bytecode: any = loader("nupp.core.optimize.source")
 local commands: any = loader("tests.helpers.incli")
 local construct: any = loader("nupp.core.optimize.construct")
+local llvm: any = loader("nupp.compiler.llvm")
 local native: any = loader("nupp.core.native.section")
 local publish: any = loader("nupp.core.optimize.publish")
 local release: any = loader("nupp.core.native.release")
+local tempnames: any = loader("nupp.tools.test.tempnames")
 
 const MACHINES = {"aarch64", "x86_64"}
 
@@ -22,6 +25,7 @@ const INSTRUCTION_BYTES = 16
 const HALF = 4
 
 -- The words of a section's header, from 0.
+const BACKEND = 4
 const FUNCTIONS = 6
 const TABLE = 7
 const NAMES = 8
@@ -29,6 +33,7 @@ const NAME_COUNT = 9
 const CODE = 10
 const CODE_BYTES = 11
 const SLOTS = 12
+const IDENTITY = 13
 
 const SOURCE = [[
 local record Point
@@ -112,10 +117,10 @@ local function build(functions: {any}, machine: string, options: any?): (string,
     local asked = options or {}
     asked.machine = machine
     asked.runtime = publish.kitFor(machine).runtime
-    local piece, report, kept = release.build(functions, asked)
-    assert(piece, "no code")
+    local output, report, kept = release.build(functions, asked)
+    assert(output, "no code")
 
-    return native.encode(piece), report, kept
+    return output.section, report, kept
 end
 
 -- The instruction the native code of `code` starts at, from 0: its typed entry, or its
@@ -220,14 +225,84 @@ function M.theNextBuildCompilesOnlyWhatChanged(): nil
     end
 end
 
+-- A program that maps no code links the same functions from a file, and only when
+-- asked.
+function M.itsOwnCodeCanBeLinked(): nil
+    local functions = functionsOf(SOURCE)
+    if functions == nil then
+        return
+    end
+    for _, machine in ipairs(MACHINES) do
+        local options: any = {machine = machine, runtime = publish.kitFor(machine).runtime, platform = "linux"}
+        local mapped = release.build(functions, options)
+        test.eq(next(mapped.files), nil)
+        options.links = true
+        local linked = release.build(functions, options)
+        assert(linked.section == mapped.section, "the section holds the code either way")
+        test.eq(
+            field(linked.section, IDENTITY),
+            math.tointeger(tonumber(linked.files["code.s"]:match("nuppnativelinked:\n  .quad (%d+)")))
+        )
+    end
+end
+
 function M.anotherRuntimeGetsNoCode(): nil
     local functions = functionsOf(SOURCE)
     if functions == nil then
         return
     end
     local machine = MACHINES[1]
-    local piece = release.build(functions, {machine = machine, runtime = publish.kitFor(machine).runtime + 2})
-    test.eq(piece, nil)
+    local output = release.build(functions, {machine = machine, runtime = publish.kitFor(machine).runtime + 2})
+    test.eq(output, nil)
+end
+
+-- Clang gets each function once, in the file of the source it is from, the index says
+-- where each can be entered, and the section holds none of the code but names it.
+function M.clangGetsEachFunctionOfItsSource(): nil
+    local functions, ids = functionsOf(SOURCE)
+    if functions == nil then
+        return
+    end
+    for index, id in ipairs(ids) do
+        functions[id].source = index % 2 == 0 and "even.nupp" or "odd.nupp"
+    end
+    for _, machine in ipairs(MACHINES) do
+        local options: any = {
+            machine = machine,
+            runtime = publish.kitFor(machine).runtime,
+            lowering = llvm.lowering,
+            platform = "linux",
+            links = true
+        }
+        local program, report, kept = release.build(functions, options)
+        test.eq(table.concat(release.lines(report), "\n", 2), "", machine)
+        test.eq(report.compiled, #ids, machine)
+        local files: {[string]: string} = program.files
+        local index = files["index.s"] as string
+        for place, id in ipairs(ids) do
+            local define = "@nuppnative" .. id .. "("
+            for name, text in pairs(files) do
+                local own = name == (place % 2 == 0 and "module1.ll" or "module2.ll")
+                local _, count = text:gsub("\ndefine [^\n]*" .. define:gsub("%p", "%%%0"), "")
+                test.eq(count, own and 1 or 0, ("%s: function %d in %s"):format(machine, id, name))
+            end
+            local entry = ("Le%d_%d"):format(id, enteredAt(functions[id].code as string))
+            assert(index:find("\n" .. entry .. ":\n", 1, true), machine .. ": no " .. entry)
+        end
+        local section: string = program.section
+        test.eq(field(section, 2), #section)
+        test.eq(field(section, BACKEND), native.LINKED_BACKEND)
+        test.eq(field(section, NAME_COUNT), 0)
+        test.eq(field(section, IDENTITY), math.tointeger(tonumber(index:match("nuppnativelinked:\n  .quad (%d+)"))))
+        -- What was kept makes the same files, and other code has another name.
+        options.kept = kept
+        local again, second = release.build(functions, options)
+        test.eq(second.made, 0, machine)
+        assert(again.section == section, "kept functions make the same section")
+        functions[ids[1]].source = "other.nupp"
+        assert(release.build(functions, options).section ~= section, "other files have another name")
+        functions[ids[1]].source = "odd.nupp"
+    end
 end
 
 -- A program of one binary. Its module is of the compiler's own namespace, so it may ask
@@ -244,9 +319,11 @@ return {
 ]]
 
 -- What a build of `source` prints with `variables` set, and what the program it builds
--- prints then.
+-- prints then. A build that finds its program kept from an earlier run compiles nothing
+-- and says nothing of release code, so each has a source of its own.
 local function built(source: string, variables: {[string]: string}): (string, string)
-    local directory: string = projects.create({["nupp.lua"] = MANIFEST, ["src/nupp/probe.nupp"] = source})
+    local own = source .. "-- " .. tempnames.unique() .. "\n"
+    local directory: string = projects.create({["nupp.lua"] = MANIFEST, ["src/nupp/probe.nupp"] = own})
     local status, _, _, said = commands.run({"build"}, {cwd = directory, env = variables, merge = true})
     test.eq(status, 0, said)
     local program = directory .. "/build/app"

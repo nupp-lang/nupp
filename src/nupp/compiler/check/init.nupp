@@ -58,6 +58,7 @@ local redeclare = require("nupp.compiler.check.redeclare")
 local imports = require("nupp.compiler.check.imports")
 local publish = require("nupp.compiler.check.publish")
 local analysis = require("nupp.compiler.analysis")
+const constructors = require("nupp.compiler.constructors")
 local narrow = require("nupp.compiler.check.narrow")
 local fixedWidthCheck = require("nupp.compiler.check.fixedwidth")
 local calls = require("nupp.compiler.check.calls")
@@ -855,6 +856,32 @@ end
 -- Finalizing a run
 ----------------------------------------------------------------------------
 
+-- Adds what each constructor's body does to `published`, for the modules that build the
+-- record. Two records of one name share a key, so neither has an answer.
+local function publishConstructors(c: state.Checker, published: {[string]: any}): nil
+    const view = c.view
+    const shared: {[string]: boolean} = {}
+    for declared in pairs(c.nominalEffectOwners or {}) do
+        const owner = declared as T.Nominal
+        for index, entry in ipairs(owner.constructorEntries or {}) do
+            const key = constructors.factKey(owner.name, index)
+            const body = entry.declaration and S.field(view, entry.declaration, "body")
+            if published[key] ~= nil then
+                shared[key] = true
+            end
+            published[
+                key
+            ] = {
+                identity = (c.result.moduleName or c.filename or "<module>") .. "." .. key,
+                callableEffects = body and body.callableEffects or nil,
+            }
+        end
+    end
+    for key in pairs(shared) do
+        published[key] = nil
+    end
+end
+
 -- Definition-keyed sidecars keep inferred facts out of structural function types.
 local function finalizeCallGuarantees(c: state.Checker, queries: any, constantCallables: {[string]: any}?)
     local view = c.view
@@ -982,6 +1009,7 @@ local function finalizeCallGuarantees(c: state.Checker, queries: any, constantCa
     elseif returned then
         publish("$return", returned)
     end
+    publishConstructors(c, published)
     c.moduleExports.callGuarantees = published
 end
 
@@ -1332,7 +1360,6 @@ export function check(
         cleanupBindings = {},
         effectRegionDepths = {allocates = 0, raises = 0},
         functionDepth = 0,
-        functionBodies = {},
         temporaryOwners = {},
         scopedCaptureDepth = 0,
         closureCaptureStack = {},
@@ -3978,7 +4005,9 @@ export function check(
             end
             if S.kind(view, node) == "call" then
                 local callee = S.field(view, node, "obj")
-                local exact = callee
+                -- A constructor call names the record, whose export isn't what runs.
+                local exact = node.exactConstructor
+                    or callee
                     and (
                         callee.exactCallExport
                         or S.kind(view, callee) == "name"

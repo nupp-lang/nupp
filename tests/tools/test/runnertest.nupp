@@ -1342,11 +1342,11 @@ function M.unknownRunnerOptionIsRejectedBeforeDiscovery(): nil
 end
 
 function M.processStateSuitesUseTheFreshProcessLane(): nil
-    local suites = "fixedwidthtest pegraphstagetest hostfacadestest pathtest"
+    local suites = "fixedwidthtest partitionworkloadtest hostfacadestest pathtest"
     local isolated, isolatedRun = runRepositoryRunner(suites .. " --scope=all --lane=isolated --list-suites")
     test.eq(isolatedRun.status, 0, "isolated lane listing failed" .. evidence(isolatedRun))
     test.matches(isolated, "fixedwidthtest")
-    test.matches(isolated, "pegraphstagetest")
+    test.matches(isolated, "partitionworkloadtest")
     test.matches(isolated, "hostfacadestest")
     test.matches(isolated, "pathtest")
 

@@ -108,17 +108,6 @@ build_runtime() {
     rm -rf "$runtime_source" "$output/.bridge"
 }
 
-# Ahead-of-time entries use the bundled native handler ABI. An empty list
-# builds the same runtime with only its ordinary interpreter.
-build_bundled() {
-    "$@" __core-compiler "$output"
-    # Mach-O debug maps contain temporary object paths and timestamps.
-    bridge=$(NUPP_CORE_C_FLAGS="${NUPP_CORE_C_FLAGS:+$NUPP_CORE_C_FLAGS }-g0" \
-        NUPP_CORE_BRIDGE_DIR="$output/.bridge" sh "$ROOT/scripts/core-bridge")
-    publish_runtime "$bridge"
-    rm -rf "$output/.bridge"
-}
-
 # The runtime half: a kept one where its inputs are the same (core-runtime-store), else
 # built and then kept, unless an input changed while it was.
 stage_runtime() (
@@ -325,11 +314,7 @@ case "${1:-}" in
         NUPP_COMPILER_ROOT="$ROOT"
         export NUPP_COMPILER_ROOT NUPP_CORE_RUNTIME NUPP_CORE_COMPILER
         plan_workers
-        if [ "${NUPP_CORE_GUEST_AOT_OWNERS+x}" = x ]; then
-            export NUPP_CORE_CATALOG="bundled:$NUPP_CORE_GUEST_AOT_OWNERS"
-            export NUPP_CORE_SELF_BUILD_TARGET=1
-            build_bundled "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
-        elif "$NUPP_CORE_RUNTIME" --catalog-runtime >/dev/null 2>&1; then
+        if "$NUPP_CORE_RUNTIME" --catalog-runtime >/dev/null 2>&1; then
             export NUPP_CORE_CATALOG=1
             build_catalog "$NUPP_CORE_RUNTIME" "$NUPP_CORE_COMPILER" /dev/null /dev/null
         else

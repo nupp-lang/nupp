@@ -1,0 +1,77 @@
+--[[
+One file of LLVM IR as text: what its functions declare, each once, and the functions in
+the order they were added. This knows LLVM's syntax and nothing about Nupp's graphs.
+]]
+
+--- A file being written.
+export type Module = {
+    --- The target triple, or nil for the one clang is given.
+    triple: string?,
+
+    -- The declarations in the order first asked for, and each symbol's.
+    declarations: {string},
+    declared: {[string]: string},
+
+    -- The functions' text, and which symbols they define.
+    functions: {string},
+    defined: {[string]: boolean}
+}
+
+export function new(triple: string?): Module
+    return {triple = triple, declarations = {}, declared = {}, functions = {}, defined = {}}
+end
+
+--- `symbol` as a global's name, quoted where LLVM's syntax needs it.
+export function nameOf(symbol: string): string
+    if symbol:find("^[%a_$.][%w_$.]*$") ~= nil then
+        return "@" .. symbol
+    end
+
+    local quoted = symbol:gsub("[^%w_$. ]", function(byte: string): string
+        return ("\\%02X"):format(byte:byte() as integer)
+    end)
+
+    return "@\"" .. quoted .. "\""
+end
+
+--- Declares `symbol` with `signature`, its declaration after the word `declare`.
+--- @raises string when it is declared already with another
+export function declare(m: Module, symbol: string, signature: string): nil
+    local held = m.declared[symbol]
+    if held == nil then
+        m.declared[symbol] = signature
+        m.declarations[#m.declarations + 1] = symbol
+    elseif held ~= signature then
+        error(("llvm: %s is declared as `%s` and as `%s`"):format(symbol, held, signature), 0)
+    end
+end
+
+--- Adds the definition `text` of `symbol`.
+--- @raises string when there is one
+export function define(m: Module, symbol: string, text: string): nil
+    if m.defined[symbol] then
+        error("llvm: " .. symbol .. " is defined twice", 0)
+    end
+    m.defined[symbol] = true
+    m.functions[#m.functions + 1] = text
+end
+
+--- The file's text. It depends only on what was added and in which order.
+export function text(m: Module): string
+    local parts: {string} = {}
+    if m.triple ~= nil then
+        parts[1] = ("target triple = \"%s\"\n"):format(m.triple as string)
+    end
+    for _, symbol in ipairs(m.declarations) do
+        -- LLVM refuses the declaration of what the file defines.
+        if not m.defined[symbol] then
+            parts[#parts + 1] = "declare " .. (m.declared[symbol] as string) .. "\n"
+        end
+    end
+    for _, body in ipairs(m.functions) do
+        parts[#parts + 1] = "\n"
+        parts[#parts + 1] = body
+    end
+
+    return table.concat(parts)
+end

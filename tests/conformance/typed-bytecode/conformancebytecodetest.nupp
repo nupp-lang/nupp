@@ -89,8 +89,8 @@ end)
 
 -- A type parameter bounded by `number` is held unboxed where the body computes with it
 -- (nupp.compiler.vm.genericversions). Each such body returns twice: what it computed,
--- and what another value put in the generic's place answered. The chunk and `mixed`
--- return a float each.
+-- and what another value put in the generic's place answered. `mixed` returns
+-- a float, and the chunk, which declares nothing, a value.
 conformance.case("typed-bytecode#generic-instantiations", "a generic compiles once per instantiation", function(): nil
     local source = [[
 local function raised<T is number>(a: T, b: T): T
@@ -108,7 +108,7 @@ return mixed(5, 0.25)
     test.eq(conformance.run(source, true), 28.5)
     local counts = conformance.opcodes(source, true)
     test.eq(counts["RET.I"], 2, "both integer calls share one body")
-    test.eq(counts["RET.F"], 4, "both float calls share another")
+    test.eq(counts["RET.F"], 3, "both float calls share another")
 end)
 
 conformance.case("typed-bytecode#placement-in-the-bytecode", "an allocation opcode names its storage class", function(): nil

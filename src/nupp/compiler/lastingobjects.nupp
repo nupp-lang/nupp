@@ -1,0 +1,280 @@
+--[[
+Records that a program keeps for as long as it runs
+(specs/design/planning/rewrite-core/placement-and-collector.md#cycles).
+
+A program that puts every object of a record type into a list that only grows, as an
+interning table does, frees none of them. The program itself is then their owner. No
+reference to one needs a claim, so none can hold a cycle of owners together.
+
+A module says which record types it makes, and whether it keeps every object it makes of
+each. Only a whole program can say that a type lasts: another module may make one and
+let go of it.
+]]
+
+local cst = require("nupp.compiler.syntax.cst")
+local storeeffects = require("nupp.compiler.storeeffects")
+
+--- For each record type a module makes, by the name the caller gives it: whether the
+--- module keeps every one.
+export type Made = {[string]: boolean}
+
+-- What a statement list does with a binding, read from one statement on.
+const KEPT = 1
+const LOST = 2
+
+-- The most calls a value is followed through.
+const MAX_DEPTH: integer = 4
+
+-- The expression under parentheses and casts.
+local function bare(node: any): any
+    while node ~= nil and (node.kind == "paren" or node.kind == "castExpr") do
+        node = node.expr
+    end
+
+    return node
+end
+
+-- Whether `target` is the place after the last element of the list it names, and which
+-- binding that is.
+local function appendedTo(target: any): any
+    if target.kind ~= "bracketIndex" then
+        return nil
+    end
+    local list = storeeffects.definition(target.obj)
+    local key = bare(target.expr)
+    if list == nil or key == nil or key.kind ~= "binop" or key.op.kind ~= "+" then
+        return nil
+    end
+    local length, one = bare(key.lhs), bare(key.rhs)
+    local counts = length ~= nil
+        and length.kind == "unop"
+        and length.op.kind == "#"
+        and storeeffects.definition(length.operand) == list
+        and one ~= nil
+        and one.kind == "number"
+        and one.token.text == "1"
+
+    return counts and list or nil
+end
+
+-- Whether running `node` may leave the statements around it, by a way that a function
+-- inside it doesn't take.
+local function mayLeave(node: any): boolean
+    if cst.isToken(node) then
+        return false
+    end
+    local kind = node.kind
+    if kind == "returnStmt" or kind == "breakStmt" or kind == "gotoStmt" or kind == "continueStmt" then
+        return true
+    elseif storeeffects.nested[kind] then
+        return false
+    end
+    for _, child in ipairs(node) do
+        if mayLeave(child) then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- Finds the record types that a module makes, and whether it keeps them.
+---
+--- @param root the module's syntax, once it is analyzed
+--- @param resolve the visible callee of a call, or nil
+--- @param contentsOf the syntax a body runs
+--- @param nameOf what a program calls a record type, or nil for any other type
+export function find(
+    root: any,
+    resolve: function(any): any,
+    contentsOf: function(any): any,
+    nameOf: function(any): string?
+): Made
+    -- The module's own lists, and whether each has only been appended to so far.
+    local lists: {[any]: boolean} = {}
+    for _, block in ipairs(root.blocks or {root}) do
+        for _, stat in ipairs(block.stats or {}) do
+            if stat.kind == "localStmt" then
+                for _, each in ipairs(stat.names or {}) do
+                    if each.definition ~= nil and not each.definition.reassigned then
+                        lists[each.definition] = true
+                    end
+                end
+            end
+        end
+    end
+
+    local function lose(node: any): nil
+        local binding = storeeffects.definition(node)
+        if binding ~= nil and lists[binding] then
+            lists[binding] = false
+        end
+    end
+
+    -- Whether `node` only reads one of the lists or its length.
+    local function onlyReads(node: any): any
+        if node.kind == "bracketIndex" and lists[storeeffects.definition(node.obj)] ~= nil then
+            return node.obj
+        elseif node.kind == "unop" and node.op.kind == "#" then
+            return node.operand
+        end
+
+        return nil
+    end
+
+    -- Any other use of a list but an append may let go of an element, or hand the list
+    -- to something that does.
+    local function watch(node: any): nil
+        if cst.isToken(node) then
+            return
+        elseif node.kind == "name" then
+            lose(node)
+            return
+        end
+        local targets = node.kind == "assignStmt" and node.targets
+            or node.kind == "compoundAssign" and {node.target}
+            or {}
+        for _, target in ipairs(targets as {any}) do
+            if appendedTo(target) == nil or #targets ~= 1 or node.kind ~= "assignStmt" then
+                lose(target.obj)
+            end
+        end
+        local read = onlyReads(node)
+        for _, child in ipairs(node) do
+            if child ~= read or storeeffects.definition(child) == nil then
+                watch(child)
+            end
+        end
+    end
+
+    watch(root)
+
+    local keptFrom: function({any}, integer, any, integer): boolean
+
+    -- Whether a call keeps the argument at `index` for good.
+    local function callKeeps(call: any, index: integer, depth: integer): boolean
+        if depth == 0 or not storeeffects.callKinds[call.kind] or storeeffects.dispatches(call) then
+            return false
+        end
+        local callee = resolve(call)
+        local contents = callee and callee.body and contentsOf(callee.body) or nil
+        if contents == nil or contents.stats == nil then
+            return false
+        end
+        for binding, place in pairs(callee.params or {}) do
+            if place == index then
+                return not binding.reassigned and keptFrom(contents.stats, 1, binding, depth - 1)
+            end
+        end
+
+        return false
+    end
+
+    -- Whether evaluating `node` keeps what `binding` holds.
+    local function passes(node: any, binding: any, depth: integer): boolean
+        node = bare(node)
+        if node == nil or not storeeffects.callKinds[node.kind] then
+            return false
+        end
+        for index, each in ipairs(storeeffects.arguments(node) or {}) do
+            if storeeffects.definition(each) == binding and callKeeps(node, index, depth) then
+                return true
+            end
+        end
+
+        return false
+    end
+
+    local function told(stat: any, binding: any, depth: integer): integer
+        if stat.kind == "assignStmt" and #stat.targets == 1 and #stat.exprs == 1 then
+            local list = appendedTo(stat.targets[1])
+            if list ~= nil and lists[list] and storeeffects.definition(stat.exprs[1]) == binding then
+                return KEPT
+            end
+        end
+        local exprs = stat.kind == "callStmt" and {stat.expr} or stat.exprs or {}
+        for _, each in ipairs(exprs as {any}) do
+            if passes(each, binding, depth) then
+                return KEPT
+            end
+        end
+
+        return mayLeave(stat) and LOST or 0
+    end
+
+    -- Whether the statements from `first` on always keep what `binding` holds.
+    keptFrom = function(stats: {any}, first: integer, binding: any, depth: integer): boolean
+        for index = first, #stats do
+            local said = told(stats[index], binding, depth)
+            if said ~= 0 then
+                return said == KEPT
+            end
+        end
+
+        return false
+    end
+
+    -- Whether the statement at `index` of `stats` always keeps what `made` makes, given
+    -- that it makes it.
+    local function keeps(made: any, parent: any, stats: {any}?, index: integer): boolean
+        local stat = stats and stats[index] or nil
+        if stat == nil or parent == nil then
+            return false
+        end
+        if parent.kind == "localStmt" and parent == stat and #parent.names == 1 then
+            local binding = parent.names[1].definition
+            return binding ~= nil and not binding.reassigned and keptFrom(stats as {any}, index + 1, binding, MAX_DEPTH)
+        elseif parent.kind == "assignStmt" and parent == stat and #parent.targets == 1 then
+            local list = appendedTo(parent.targets[1])
+            if list ~= nil then
+                return lists[list] == true
+            end
+        end
+
+        return false
+    end
+
+    local out: Made = {}
+
+    local function walk(node: any, parents: {any}, stats: {any}?, index: integer): nil
+        if cst.isToken(node) then
+            return
+        end
+        local builds = storeeffects.builds(node) or node.constructorEntry ~= nil or node.kind == "tableExpr"
+        local name = builds and nameOf(node.inferredType) or nil
+        if name ~= nil then
+            local depth = #parents
+            local value = node
+            while depth > 0 and (parents[depth].kind == "paren" or parents[depth].kind == "castExpr") do
+                value = parents[depth]
+                depth -= 1
+            end
+            local parent = parents[depth]
+            local kept: boolean
+            local call = parent ~= nil and parent.kind == "args" and parents[depth - 1] or nil
+            if call ~= nil then
+                kept = false
+                for place, each in ipairs(storeeffects.arguments(call) or {}) do
+                    kept = kept or each == value and callKeeps(call, place, MAX_DEPTH)
+                end
+            else
+                kept = keeps(value, parent, stats, index)
+            end
+            out[name] = out[name] ~= false and kept
+        end
+        parents[#parents + 1] = node
+        local own: {any}? = node.kind == "block" and node.stats or nil
+        local at: integer = 0
+        for _, child in ipairs(node) do
+            if own ~= nil and child == own[at + 1] then
+                at += 1
+            end
+            walk(child, parents, own or stats, own ~= nil and at or index)
+        end
+        parents[#parents] = nil
+    end
+
+    walk(root, {}, nil, 0)
+
+    return out
+end

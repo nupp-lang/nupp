@@ -1,0 +1,191 @@
+--[[
+Places that let go of a value which moved somewhere else.
+
+`local key = frame.key`, a store of `key` into a new entry, and `frame.key = nil` leave
+the value with one owner fewer, but not without one. `nupp.compiler.ownershipcycles` asks
+here before it takes such a store for one that lets go of a value.
+
+Only what the statements of one block show counts: the value is read into a local that
+nothing assigns again, and the block then always stores that local or builds an object
+with it.
+]]
+
+local cst = require("nupp.compiler.syntax.cst")
+local heapfacts = require("nupp.compiler.heapfacts")
+local storeeffects = require("nupp.compiler.storeeffects")
+
+-- Where a statement stands.
+local record Standing
+    stats: {any}
+    index: integer
+end
+
+--- The statements of one module, by what lets go in them.
+export record Moves
+    --- For each index expression that a statement alone stores to, and for each call
+    --- that takes an element out of a list, the statement.
+    @private at: {[any]: Standing}
+end
+
+-- The expression under parentheses, casts and `assert`.
+local function bare(node: any): any
+    while node ~= nil do
+        if node.kind == "paren" or node.kind == "castExpr" then
+            node = node.expr
+        elseif node.kind == "call" and node.resolvedGlobal == "assert" and node.args.exprs then
+            node = node.args.exprs[1]
+        else
+            break
+        end
+    end
+
+    return node
+end
+
+local function text(node: any, out: {string}): {string}
+    if cst.isToken(node) then
+        out[#out + 1] = node.text
+    else
+        for _, child in ipairs(node) do
+            text(child, out)
+        end
+    end
+
+    return out
+end
+
+-- Whether `node` holds something that `is` accepts, outside the functions in it.
+local function holds(node: any, is: function(any): boolean): boolean
+    if cst.isToken(node) or storeeffects.nested[node.kind] then
+        return false
+    elseif is(node) then
+        return true
+    end
+    for _, child in ipairs(node) do
+        if holds(child, is) then
+            return true
+        end
+    end
+
+    return false
+end
+
+local function leaves(node: any): boolean
+    local kind = node.kind
+
+    return kind == "returnStmt" or kind == "breakStmt" or kind == "gotoStmt" or kind == "continueStmt"
+end
+
+-- Whether evaluating `node` always builds an object that holds `binding`.
+local function buildsWith(node: any, binding: any): boolean
+    node = bare(node)
+    if node == nil or node.kind ~= "tableExpr" and not storeeffects.builds(node) then
+        return false
+    end
+    for _, field in ipairs(node.fields or node.args and node.args.exprs or {}) do
+        local value = field.value or field
+        if storeeffects.definition(value) == binding or buildsWith(value, binding) then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Whether the statements from `first` on always store what `binding` holds.
+local function stores(stats: {any}, first: integer, binding: any): boolean
+    for index = first, #stats do
+        local stat = stats[index]
+        if stat.kind == "assignStmt" and #stat.targets == 1 and #stat.exprs == 1 then
+            local target, value = stat.targets[1], stat.exprs[1]
+            if storeeffects.indexKinds[target.kind]
+                and (storeeffects.definition(value) == binding or buildsWith(value, binding))
+            then
+                return true
+            end
+        end
+        if holds(stat, leaves) then
+            return false
+        end
+    end
+
+    return false
+end
+
+-- Whether running `stat` can change what the place written `place` holds.
+local function disturbs(stat: any, place: string): boolean
+    return holds(stat, function(node: any): boolean
+        if storeeffects.callKinds[node.kind] then
+            return not storeeffects.builds(node) and not storeeffects.reads(node) and node.resolvedGlobal ~= "assert"
+        end
+        for _, target in ipairs((node.kind == "assignStmt" and node.targets or {node.target}) as {any}) do
+            -- A store to what the place is read through moves the place.
+            local written = table.concat(text(target, {}), " ")
+            if place:sub(1, #written) == written then
+                return true
+            end
+        end
+
+        return false
+    end)
+end
+
+export function of(root: any): Moves
+    local moves = Moves(at = {})
+
+    local function walk(node: any): nil
+        if cst.isToken(node) then
+            return
+        end
+        if node.kind == "block" then
+            for index, stat in ipairs(node.stats) do
+                local standing = Standing(stats = node.stats, index = index)
+                if stat.kind == "assignStmt" and #stat.targets == 1 then
+                    moves.at[stat.targets[1]] = standing
+                elseif stat.kind == "localStmt" and #stat.names == 1 and #(stat.exprs or {}) == 1 then
+                    local value = bare(stat.exprs[1])
+                    if value ~= nil and heapfacts.libraryOf(value) == "table.remove" then
+                        moves.at[value] = standing
+                    end
+                end
+            end
+        end
+        for _, child in ipairs(node) do
+            walk(child)
+        end
+    end
+
+    walk(root)
+
+    return moves
+end
+
+--- Whether what `at` lets go of has moved: `at` is an index expression that nil is
+--- stored to, or a call that takes an element out of a list.
+export function moved(moves: Moves, at: any): boolean
+    local standing = moves.at[at]
+    if standing == nil then
+        return false
+    end
+    local stats, index = standing.stats, standing.index
+    if storeeffects.callKinds[at.kind] then
+        local taken = stats[index].names[1].definition
+        return taken ~= nil and not taken.reassigned and stores(stats, index + 1, taken)
+    end
+    local place = table.concat(text(at, {}), " ")
+    for before = index - 1, 1, -1 do
+        local stat = stats[before]
+        if stat.kind == "localStmt" and #stat.names == 1 and #(stat.exprs or {}) == 1 then
+            local value = bare(stat.exprs[1])
+            if storeeffects.indexKinds[value.kind] and table.concat(text(value, {}), " ") == place then
+                local taken = stat.names[1].definition
+                return taken ~= nil and not taken.reassigned and stores(stats, before + 1, taken)
+            end
+        end
+        if disturbs(stat, place) then
+            return false
+        end
+    end
+
+    return false
+end

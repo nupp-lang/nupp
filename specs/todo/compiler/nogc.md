@@ -316,7 +316,8 @@ can change a summary without changing a type. Recheck users of changed
 facts. Never treat a missing summary as a borrow.
 
 What a constructor returns is new unless its body stores `self` somewhere.
-A constructor another module declares has no summary there yet.
+A module publishes what its records' constructors do as it does for its
+functions, so this holds for a caller in any module.
 
 Use the existing effect paths, typed result operands and frame layout
 tables. Extend them to name the owner, drop point and exception behavior.

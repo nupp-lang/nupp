@@ -164,7 +164,7 @@ function M.instructionsKeepWhatTheySay(): nil
 end
 
 function M.failuresDropWhatTheySay(): nil
-    local body = {code("BOX.I", 1, 0), code("UNBOX.I", 0, 2), code("PANIC", 1)}
+    local body = {code("BOX.I", 1, 0), code("UNBOX.I", 0, 2, 0), code("PANIC", 1)}
     passes("what it holds", body, claims({runs = {{pc = 1, slots = {1}}, {pc = 2, slots = {}}}}))
     fails("nothing", "drops other claims", body, claims({}))
     fails("another slot", "drops other claims", body, claims({runs = {{pc = 1, slots = {2}}}}))
