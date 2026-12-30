@@ -50,6 +50,14 @@ export function program(m: modules.Module, host: {[string]: tasks.HostFunction})
         methods[method.type] = members
     end
 
+    -- Every other variable is written before it is read.
+    local variables: {[integer]: any}, bool = {}, modules.typeNamed(m, "bool")
+    for field = 1, modules.count(m, layout.VARIABLES) do
+        if modules.variable(m, field) == bool then
+            variables[field] = false
+        end
+    end
+
     return tasks.Program(
         module = m,
         types = m.types,
@@ -58,7 +66,7 @@ export function program(m: modules.Module, host: {[string]: tasks.HostFunction})
         host = host,
         methods = methods,
         shapes = {},
-        variables = {},
+        variables = variables,
         heap = objects.Heap(live = 0, ending = {}),
         strings = nil,
         named = {}

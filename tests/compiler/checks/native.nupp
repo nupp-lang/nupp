@@ -15,7 +15,7 @@ local loader: any = require
 local arg: any = io.cli.args
 local backends: any = loader("nupp.compiler.backend.list")
 local context: any = loader("nupp.runtime.core.context")
-local json: any = loader("nupp.codec.json")
+local json: any = loader("nupp.serde.internal.json.values")
 local memories: any = loader("nupp.core.ir.memory")
 local modules: any = loader("nupp.core.ir.module")
 local nativestate: any = loader("nupp.runtime.core.nativestate")
@@ -125,7 +125,9 @@ end
 -- The program `name` of the guest builder, sealed.
 local function compiled(name: any): any
     local graphs: any = loader("nupp.core.guestbuild").graphs(name)
-    local unit: any = loader("nupp.compiler.ir.program").of(graphs).unit
+    local program: any = loader("nupp.compiler.ir.program").of(graphs)
+    local unit: any = program.unit
+    loader("nupp.core.lowering.own.typed.required").add(unit, program.modules)
     loader("nupp.core.lowering.own.typed.adapters").add(unit)
     local bytes: any = seal.seal(unit)
     local keep: any = os.getenv("NUPP_NATIVE_KEEP")
@@ -171,4 +173,4 @@ for _, row in ipairs(reasons) do
     print(("%6d %s (%s)"):format(row.count, row.reason, row.example))
 end
 counts.refused = reasons
-print(json.encode(counts))
+print(json.encodevalue(counts))

@@ -1,0 +1,154 @@
+--[[
+How one module of a program requires another. The typed IR says so as a library call with
+the module's name (`REQUIRE`), and a host that loads modules answers it. A program that is
+compiled whole has them all, so `add` turns each of those calls into one of a function that
+runs the module the first time and keeps what it gives.
+]]
+const graphs = require("nupp.core.ir.graph")
+const adapters = require("nupp.core.lowering.own.typed.adapters")
+const operations = require("nupp.core.ir.operations")
+const owned = require("nupp.compiler.ir.ownedblocks")
+const units = require("nupp.core.ir.unit")
+const {type Edge, type Graph, type Signature} = require("nupp.core.ir.graph")
+const {type Defined} = require("nupp.core.ir.graph")
+const {type Open, type Ways} = require("nupp.compiler.ir.ownedblocks")
+
+const PLAIN, OWN, REF = graphs.PLAIN, graphs.OWN, graphs.REF
+const LIBRARY, CALL = operations.numberOf("call.library"), operations.numberOf("call")
+const TEXT = operations.numberOf("const.string")
+
+const REQUIRE = "REQUIRE"
+
+--- What the name of such a function starts with, which no function of a program has.
+export const NAMED = "require "
+
+--- A module and the name of the function that sets it up.
+export type Module = {
+    name: string,
+    calls: string
+}
+
+-- The function that requires a module, whose setting up is `made`. The module's
+-- variables `loaded` and `value` are whether it was, and what it gave.
+local function requiring(
+    unit: units.Unit,
+    name: string,
+    signature: Signature,
+    made: Graph,
+    loaded: integer,
+    value: integer
+): Graph
+    local types = unit.types
+    local any_, bool = graphs.typeOf(types, "any"), graphs.typeOf(types, "bool")
+    local g = graphs.new(name, signature)
+    local w = owned.writer(g, types)
+
+    local function give(s: Open): nil
+        local held = owned.one(w, s, "module.load", 0, {}, {}, owned.defined(w, any_, REF), {field = value})
+        local mine = owned.claim(w, s, held)
+        owned.operate(w, s, "return", 0, {mine}, {mine}, {})
+    end
+
+    local parameters: {Defined} = {}
+    for index, passed in ipairs(signature.parameters) do
+        parameters[index] = {type = passed.type, mode = passed.mode, origin = -index, loaned = false}
+    end
+    owned.reserve(w, function(): nil
+        local s = owned.open(w, parameters)
+        local ready = owned.one(w, s, "module.load", 0, {}, {}, owned.defined(w, bool, PLAIN), {field = loaded})
+        local known: Edge = {
+            to = owned.reserve(w, function(): nil
+                give((owned.open(w, {})))
+            end),
+            passes = {}
+        }
+        local first: Edge = {
+            to = owned.reserve(w, function(): nil
+                local open = owned.open(w, {})
+                local ways: Ways = {
+                    fails = function(left: Open): Edge
+                        return owned.failing(w, left)
+                    end,
+                    drops = function(left: Open): Edge
+                        return owned.dropping(w, left)
+                    end
+                }
+                local gives: {Defined} = {}
+                for index, passed in ipairs(made.signature.results) do
+                    gives[index] = owned.defined(w, passed.type, passed.mode)
+                end
+                local _, results = owned.operate(
+                    w,
+                    open,
+                    "call",
+                    0,
+                    {},
+                    {},
+                    gives,
+                    {
+                        name = made.name,
+                        signature = made.signature,
+                        point = made.signature.suspends and owned.point(w) or nil
+                    },
+                    owned.waysOf(w, made.signature, ways)
+                )
+                local given = adapters.dynamic(w, open, results[1], made.signature.results[1])
+                owned.operate(w, open, "module.replace", 0, {given}, {given}, {}, {field = value})
+                local yes = owned.one(w, open, "const", bool, {}, {}, owned.defined(w, bool, PLAIN), {constant = true})
+                owned.operate(w, open, "module.replace", 0, {yes}, {}, {}, {field = loaded})
+                give(open)
+            end),
+            passes = {}
+        }
+        graphs.emit(g, "branch", 0, {ready}, {}, nil, {known, first})
+    end)
+    owned.write(w)
+
+    return g
+end
+
+--- Changes the calls of `unit` that require one of `modules` into calls of functions
+--- that are added for those. Any other such call stays.
+--- @raises string when a module's setting up doesn't give one value
+export function add(unit: units.Unit, modules: {Module}): nil
+    local functions: {[string]: Graph} = {}
+    for _, g in ipairs(unit.functions) do
+        functions[g.name] = g
+    end
+    local sets: {[string]: Graph} = {}
+    for _, module in ipairs(modules) do
+        sets[module.name] = functions[module.calls] as Graph
+    end
+    local any_ = graphs.typeOf(unit.types, "any")
+    local bool = graphs.typeOf(unit.types, "bool")
+    local known: {[string]: boolean} = {}
+    for number = 1, #unit.functions do
+        local g = unit.functions[number]
+        local texts: {[integer]: string} = {}
+        for at = 1, #g.kinds do
+            local immediates = g.immediates[at]
+            if g.kinds[at] == TEXT and immediates ~= nil then
+                texts[g.defined[g.resultStarts[at]]] = immediates.constant as string
+            elseif g.kinds[at] == LIBRARY and immediates ~= nil and immediates.name == REQUIRE then
+                local wanted = texts[g.operands[g.operandStarts[at]]]
+                local made = wanted ~= nil and sets[wanted as string] or nil
+                if made ~= nil then
+                    local name = NAMED .. (wanted as string)
+                    if not known[name] then
+                        known[name] = true
+                        if #made.signature.results ~= 1 then
+                            error("typed IR: what sets up " .. (wanted as string) .. " gives no value", 0)
+                        end
+                        local loaded = #unit.variables + 1
+                        unit.variables[loaded], unit.variables[loaded + 1] = bool, any_
+                        unit.functions[
+                            #unit.functions + 1
+                        ] = requiring(unit, name, immediates.signature as Signature, made as Graph, loaded, loaded + 1)
+                    end
+                    g.kinds[at] = CALL
+                    immediates.name = name
+                end
+            end
+        end
+    end
+end
