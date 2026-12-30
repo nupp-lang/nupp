@@ -1,6 +1,7 @@
 -- `nupp export-c`: canonical C declarations for ordinary Nupp structs.
 
 local diagnosticMod = require("nupp.compiler.diagnostic")
+local lexer = require("nupp.compiler.syntax.lexer")
 local usageError = require("nupp.tools.cli.error").forCommand("export-c")
 local cliModule = require("io.cli")
 local packagemanifest = require("nupp.compiler.packagemanifest")
@@ -110,8 +111,9 @@ local function run(options: any): integer
             local qualified = (moduleName and moduleName .. "." or "") .. node.name.text
             functions[qualified], sites[qualified] = node.cAbiSignature, node
         elseif node.kind == "fieldDecl" and node.name and node.bitWidth then
-            bitfields[node.name] = node.bitWidth
-            bitfieldFiles[node.name] = context.path
+            local declared = lexer.placeOf(node.name)
+            bitfields[declared] = node.bitWidth
+            bitfieldFiles[declared] = context.path
         end
     end
 

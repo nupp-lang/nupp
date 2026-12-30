@@ -645,6 +645,13 @@ export function install(c: state.Checker, store: Store): Ops
             known = function(token: any): any
                 return note(token, queries.known(token))
             end,
+            declared = function(definition: any): any
+                if definition == nil then
+                    return nil
+                end
+
+                return note(c.declaringTokens[definition.token] or definition.token, queries.declared(definition))
+            end,
             callee = function(call: any): any
                 return note(call, queries.callee(call))
             end,

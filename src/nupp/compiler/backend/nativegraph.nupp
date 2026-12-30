@@ -131,7 +131,7 @@ local function contextLayout(scope: any): any
                 assert(
                     found == nil
                     and definition.filename == scope.path
-                    and definition.token.definition == definition
+                    and definition.token ~= nil
                     and definition.constant
                     and node.kind == "number"
                     and scope.exportedConstants[name] == node.token.text,

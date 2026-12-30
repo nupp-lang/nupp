@@ -466,9 +466,6 @@ export interface Hints
     --- The nominal a pre-pass created for a declaration.
     hoistedType: any
 
-    --- The alias a pre-pass bound for a `type` declaration.
-    hoistedAlias: any
-
     --- The declaration entry a pre-pass hoisted.
     hoistedEntry: Node?
 
@@ -2898,6 +2895,14 @@ export type Generic = Funcbody | Tfunc | TypeAlias | RecordDecl
 ----------------------------------------------------------------------------
 -- Reading a tree
 ----------------------------------------------------------------------------
+
+--- Whether `token` is the one that declares `definition`. The declaration names the
+--- token's place, not the token, which holds the declaration.
+export function declaredBy(definition: any, token: any): boolean
+    local held = definition ~= nil and definition.token or nil
+
+    return held ~= nil and token ~= nil and (rawequal(held, token) or rawequal(held, token.ownPlace))
+end
 
 --- True when `x` is a token rather than a node, which narrows it for the caller. Tokens
 --- are told apart by carrying trivia; this is the one place that test is asserted
