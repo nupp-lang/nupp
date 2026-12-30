@@ -183,18 +183,23 @@ export function release(w: Writer, s: Open, value: integer): nil
     operate(w, s, "release", w.g.types[value], {value}, {value}, {})
 end
 
---- Ends every claim the block has but the ones `kept`, the last one first.
+--- Ends every claim the block has but the ones `kept`, the last one first, and then the
+--- regions, as what they hold may be read until then.
 export function releaseAll(w: Writer, s: Open, kept: {[integer]: boolean}): nil
-    local ended: {integer} = {}
+    local ended: {integer}, regions: {integer} = {}, {}
     for _, value in ipairs(s.owed) do
         if not kept[value] then
-            ended[#ended + 1] = value
+            local into = w.types.rows[w.g.types[value]].kind == "region" and regions or ended
+            into[#into + 1] = value
         end
     end
     if #ended == 1 then
         release(w, s, ended[1])
     elseif #ended > 1 then
         operate(w, s, "release.all", 0, ended, ended, {})
+    end
+    for index = #regions, 1, -1 do
+        operate(w, s, "region.close", 0, {regions[index]}, {regions[index]}, {})
     end
 end
 
