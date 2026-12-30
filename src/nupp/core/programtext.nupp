@@ -94,7 +94,7 @@ export function open(target: string, mode: string, cacheDirectory: string?, writ
     local place = runner.placeOf(target)
     local symbol = symbols(target)
     local own: {[string]: boolean}, exported: {[string]: boolean} = {}, {}
-    local section, room = 0, 0
+    local section: integer, room: integer = 0, 0
 
     local function add(given: runner.Given): nil
         local name = given.machine.name
