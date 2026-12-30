@@ -54,6 +54,7 @@ end
 -- How many objects there are once every released one is gone.
 local function living(ctx: voidptr): uint64
     @unsafe do
+        nativetasks.unwind(ctx)
         local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
         local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
         while claims.drain(h, q, DRAINED) do

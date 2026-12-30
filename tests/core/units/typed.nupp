@@ -24,7 +24,7 @@ local trialheap: any = loader("nupp.core.lowering.own.typed.trialheap")
 local memories: any = loader("nupp.core.ir.memory")
 local modules: any = loader("nupp.core.ir.module")
 local seal: any = loader("nupp.core.ir.seal")
-local typedruns: any = loader("tests.helpers.typedruns")
+local typedruns: any = loader("typedruns")
 local BUILD: any = ROOT .. "/build/core-units"
 local UNIT = "nupp.core.typedunits"
 local WAITS = "nupp.core.typedwaits"
@@ -644,6 +644,25 @@ do
     raising(kinds, g)
 end
 
+-- Those of tests/helpers/typedruns.nupp, which the interpreter runs too.
+local shared: any, methods: any = typedruns.programs(all)
+do
+    local runs: any = {}
+    for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
+        for _, case in ipairs(cases) do
+            runs["runs." .. case.name] = true
+        end
+    end
+    for _, g in ipairs(shared) do
+        local list: any = runs[g.name] and programs or helpers
+        if runs[g.name] then
+            -- What starts a program takes a status from each.
+            g.signature.fails = true
+        end
+        list[#list + 1] = g
+    end
+end
+
 -- A function in the text of the machine IR, called `name`, that takes `count` words. It
 -- goes to `callees[N]` where the word `picks` says is N, with the words `passes`, gives
 -- its result and leaves its status in the context.
@@ -715,25 +734,6 @@ local function forwarding(name: any, count: any, callee: any): any
     return f
 end
 
--- What the names of the programs of tests/helpers/typedruns start with. The interpreter
--- runs those too.
-const RUNS = "runs."
-
-local shared: any, METHODS: any = typedruns.programs(all)
-local starts: any = {}
-for _, case in ipairs(typedruns.CASES) do
-    starts[RUNS .. case.name] = true
-end
-for _, g in ipairs(shared) do
-    -- What starts a program takes a status from each.
-    if starts[g.name] then
-        g.signature.fails = true
-        programs[#programs + 1] = g
-    else
-        helpers[#helpers + 1] = g
-    end
-end
-
 -- The module of every program, and the adapters of the functions it has objects of.
 local function module(): (any, any)
     local functions: any = {}
@@ -748,7 +748,7 @@ local function module(): (any, any)
         types = all,
         functions = functions,
         entry = "",
-        methods = METHODS,
+        methods = methods,
         imports = {},
         variables = VARIABLES,
         features = {}
@@ -811,10 +811,14 @@ local CASES: any = {
     {"deep", 1 << 40, 1, 0, 0, "arena"}
 }
 
-for _, case in ipairs(typedruns.CASES) do
-    CASES[
-        #CASES + 1
-    ] = {RUNS .. case.name, case.a, case.b, case.polls, case.gives or 0, case.gives == nil and "some" or nil}
+-- A reason that isn't one of a failed check, which only has to be there.
+const ANY_REASON = "any"
+
+for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
+    for _, case in ipairs(cases) do
+        local reason: any = case.gives == nil and ANY_REASON or nil
+        CASES[#CASES + 1] = {"runs." .. case.name, case.a, case.b, case.polls, case.gives or 0, reason}
+    end
 end
 
 -- How native/program/nativearena.h ends a program whose calls fill the arena.
@@ -938,7 +942,8 @@ for _, mode in ipairs(asked == "all" and {"normal", "spill"} or {asked}) do
     end
     for _, case in ipairs(CASES) do
         local reason: any = case[6]
-        local wants: any = {case[5], state.REASONS[reason] and FAILED + state.REASONS[reason] or 0, 0}
+        local code: any = state.REASONS[reason or ""] or 0
+        local wants: any = {case[5], reason and reason ~= "arena" and FAILED + code or 0, 0}
         for what, want in ipairs(wants) do
             local label: any = ("typed %s %s(%d, %d) waiting %d"):format(mode, case[1], case[2], case[3], case[4])
             local input: any, output: any = bundle .. ".in", bundle .. ".out"
@@ -961,7 +966,7 @@ for _, mode in ipairs(asked == "all" and {"normal", "spill"} or {asked}) do
             if status ~= 0 or not bytes or #bytes ~= 16 then
                 failures += 1
                 print(("FAIL %s: bridge %s %s"):format(label, tostring(status), text))
-            elseif what == 1 and reason or what == 2 and reason == "some" and wordAt(bytes, 1) ~= 0 then
+            elseif what == 1 and reason or what == 2 and reason == ANY_REASON and wordAt(bytes, 1) >= FAILED then
                 passed += 1
             elseif wordAt(bytes, 1) ~= want or wordAt(bytes, 2) ~= 0 then
                 failures += 1

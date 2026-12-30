@@ -211,14 +211,16 @@ export function caught(ctx: voidptr, status: uint64, failed: uint64, position: u
         if failed ~= 0ULL then
             local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
             local held = native.load64(services, native.fieldOffset<guestscope.Services>("raised"))
+            local level = native.load64(services, native.fieldOffset<guestscope.Services>("raisedLevel"))
             if held == 0ULL then
+                level = 1ULL
                 held = guesterrors.runtimeError(ctx)
             end
             native.store64(services, native.fieldOffset<guestscope.Services>("raised"), 0ULL)
             native.store64(services, native.fieldOffset<guestscope.Services>("libraryRaised"), 0ULL)
             native.store64(services, native.fieldOffset<guestscope.Services>("fault"), 0ULL)
 
-            return of(ctx, nativestate.taken(ctx, held), 1ULL, position)
+            return of(ctx, nativestate.taken(ctx, held), level, position)
         elseif status > nativestate.DROPPED then
             local place = native.load64(native.pointer(status), PLACE)
             if place >> CODE_BITS == 0ULL then

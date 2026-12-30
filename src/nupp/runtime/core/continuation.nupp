@@ -57,6 +57,12 @@ export const HANDLED: uint64 = 3ULL
 --- Only what was passed is let go of.
 export const KEPT: uint64 = 4ULL
 
+--- A coroutine runs, whose values go to who resumed it in a pack, or to its scheduler
+--- in a table.
+export const RESUMED: uint64 = 5ULL
+
+export const DRIVEN: uint64 = 6ULL
+
 --- What a frame of the runtime's own has as its function.
 export const OWN: uint64 = 0xffffffffffffffffULL
 
