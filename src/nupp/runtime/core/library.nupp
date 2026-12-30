@@ -285,17 +285,16 @@ export function enter(ctx: voidptr, id: uint64, counted: uint64): uint64
     end
 end
 
---- Ends a call that answered `value`, or raised where `failed` isn't 0. `how` has which
+--- Ends a call that answered `value`, or raised. `how` has which
 --- kind of result native code expects, and above that the call's position in the
 --- source. Answers 0 with the result where a call leaves it, an error, or `SUSPENDED`.
-export function settle(ctx: voidptr, value: uint64, failed: uint64, how: uint64): uint64
+export function settle(ctx: voidptr, value: uint64, how: uint64): uint64
+    -- What it raised is where every call of the runtime looks for a failure.
+    local raised = failure.raising(ctx)
     guestscope.libraryReturned(ctx)
-    if failed ~= 0ULL then
-        return failure.caught(ctx, 0ULL, failed, how >> codes.GIVES_BITS)
-    end
     local status = nativestate.statusOf(ctx)
-    if status ~= 0ULL then
-        return failure.caught(ctx, status, 0ULL, how >> codes.GIVES_BITS)
+    if raised or status ~= 0ULL then
+        return failure.ended(ctx, status, raised, how >> codes.GIVES_BITS)
     end
     local gives = how & GIVES_MASK
     local result = value
