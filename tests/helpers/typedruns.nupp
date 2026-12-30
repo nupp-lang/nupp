@@ -285,7 +285,7 @@ export function programs(all: any, prefix: string): ({any}, {any})
     local cell = ir.typeOf(all, "cell", {k.any}, "own")
     local node = ir.intern(all, {
         kind = "record",
-        name = "tests.Node",
+        name = "tests.Link",
         of = {},
         lanes = 0,
         holds = "plain",
