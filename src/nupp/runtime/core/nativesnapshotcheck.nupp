@@ -38,7 +38,7 @@ const MODE_MASK: uint64 = 15ULL
 export const TABLE_HEAD: uint64 = 40ULL
 
 export const LIST_HEAD: uint64 = 24ULL
-export const REGION_HEAD: uint64 = 40ULL
+const REGION_HEAD: uint64 = 40ULL
 
 -- The fewest bytes of an object, and the most of one in the heap.
 const LEAST: uint64 = 16ULL
@@ -104,7 +104,7 @@ end
 
 --- What the object at `address` is, a constant of the program: the number of its type,
 --- or its kind with `OF_KIND`.
-export function natureOf(address: uint64): uint64
+local function natureOf(address: uint64): uint64
     @unsafe do
         local o = native.pointer(address) as heap.Header*
         local kind = o.kind as uint64
