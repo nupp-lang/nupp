@@ -100,6 +100,10 @@ export function taken(g: Graph, at: integer, visit: function(integer): nil): nil
     then
         return
     end
+    -- A region that gets what is made comes last, and is only read.
+    if immediates.owner == "region" then
+        count = count - 1
+    end
     -- Where one item stands for many, the ones after it are the last operands.
     local items = row.takes
     local many: integer = 0

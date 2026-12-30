@@ -35,6 +35,10 @@ export const WEAKEN = "nupp.runtime.core.claims.weaken"
 --- program, so a ring of claims through it is no leak.
 export const LAST = "nupp.runtime.core.claims.last"
 
+--- Sets the claims right around a store in a region's member, whose region may own what
+--- is stored too. It takes that member, then what was there and what is stored.
+export const WITHIN = "nupp.runtime.core.claims.within"
+
 const LAST_ANY = "nupp.runtime.core.claims.lastAny"
 
 --- Ends the claims on `SEVERAL` dynamic values, in their order.
@@ -53,7 +57,7 @@ export const GROW = "nupp.runtime.core.objects.grow"
 
 --- `MAKE` and `MAKE_LIST` in a region, which they take last. `OPEN` gives a region, and
 --- `CLOSE` ends one with all that is in it.
-const MAKE_WITHIN = "nupp.runtime.core.objects.makeWithin"
+export const MAKE_WITHIN = "nupp.runtime.core.objects.makeWithin"
 
 const MAKE_LIST_WITHIN = "nupp.runtime.core.objects.makeListWithin"
 
@@ -68,8 +72,11 @@ export const CLOSE = "nupp.runtime.core.objects.closeRegion"
 -- that says how often the answer is no (native/program/entry.c).
 const ASKS = os.getenv("NUPP_OWNERSHIP_ASK") == "1"
 
+--- The count of a region's member.
+export const ELSEWHERE = 0xfffffffe
+
 --- The first count that is none.
-export const RESERVED = 0xfffffffe
+export const RESERVED = ELSEWHERE
 
 const COUNT_BITS = 32
 
@@ -353,10 +360,51 @@ export function keepLasting(l: Lowering, place: Place, parts: {integer}): nil
     end
 end
 
+-- Calls `WITHIN` for what `before` and `parts`, or nothing for either, have at `place`.
+-- `sure` is whether its holder is known to be a region's member. Another isn't asked
+-- about by the runtime.
+local function besideOthers(l: Lowering, place: Place, before: {integer}?, parts: {integer}?, sure: boolean): nil
+    local holder = place.holder
+    local claimed = shapes.claimedBy(l.types, place.type, place.holds)
+    if holder == nil or #claimed == 0 then
+        return
+    end
+    local claims: integer = 0
+    if not sure then
+        claims = load(l, ir.I64, holder, shapes.CLAIMS, COUNT_BITS, false)
+    end
+
+    local function wordOf(given: {integer}?, each: Claimed): integer
+        if given == nil then
+            return state.word(l, values.NIL as integer)
+        end
+        local value = given[each.part]
+
+        return each.dynamic and value or state.binary(l, ir.OP_BOR, value, state.word(l, values.TAG_OBJ as integer))
+    end
+
+    for _, each in ipairs(claimed) do
+        local takes = {holder, wordOf(before, each), wordOf(parts, each)}
+        if sure then
+            calls.run(l, WITHIN, takes, false)
+        else
+            local back = state.named(l)
+            apart(l, state.compare(l, state.EQUAL, claims, state.word(l, ELSEWHERE)), WITHIN, takes, back)
+            join(l, back, l.words)
+        end
+    end
+end
+
 --- `write` for parts whose claims the object with `place` takes over.
 export function put(l: Lowering, place: Place, parts: {integer}): nil
     asking(l, place, parts)
     write(l, place, parts)
+end
+
+--- `put` for a new member of a region.
+export function putWithin(l: Lowering, place: Place, parts: {integer}): nil
+    besideOthers(l, place, nil, parts, true)
+    put(l, place, parts)
 end
 
 -- The type of the first thing operation `at` gives.
@@ -377,6 +425,16 @@ local function weaken(l: Lowering, place: Place, object: integer): nil
     calls.run(l, WEAKEN, {addressOf(l, place), object}, false)
 end
 
+-- `besideOthers` for the store of operation `at`, where that is in a variable closures
+-- share. Its type doesn't say whether a region has it, as those that call each other
+-- do.
+local function shared(l: Lowering, at: integer, place: Place, before: {integer}?, parts: {integer}?): nil
+    local variable = state.operandId(l, at, 1)
+    if state.kindOf(l, reading.typeOf(l.g, variable)) == "cell" and place.holder == state.valueOf(l, variable) then
+        besideOthers(l, place, before, parts, false)
+    end
+end
+
 --- Lowers an operation on a place, and answers whether `at` is one.
 export function placing(l: Lowering, at: integer, name: string): boolean
     return switch name do
@@ -386,6 +444,7 @@ export function placing(l: Lowering, at: integer, name: string): boolean
         end
         case "store" -> do
             local place, value = placeOf(l, at), lastOf(l, at)
+            shared(l, at, place, nil, value)
             put(l, place, value)
             yield true
         end
@@ -403,20 +462,25 @@ export function placing(l: Lowering, at: integer, name: string): boolean
         case "replace" -> do
             local place = placeOf(l, at)
             local before, value = read(l, place), lastOf(l, at)
+            shared(l, at, place, before, value)
             put(l, place, value)
             countAll(l, place.type, "own", before, false)
             yield true
         end
         case "take" -> do
             local place = placeOf(l, at)
-            state.giveAll(l, at, read(l, place))
+            local before = read(l, place)
+            shared(l, at, place, before, nil)
+            state.giveAll(l, at, before)
             write(l, place, nothing(l, place.type))
             yield true
         end
         case "exchange" -> do
-            local place = placeOf(l, at)
-            state.giveAll(l, at, read(l, place))
-            put(l, place, lastOf(l, at))
+            local place, value = placeOf(l, at), lastOf(l, at)
+            local before = read(l, place)
+            shared(l, at, place, before, value)
+            state.giveAll(l, at, before)
+            put(l, place, value)
             yield true
         end
         case "place" -> do
@@ -440,18 +504,19 @@ export function placing(l: Lowering, at: integer, name: string): boolean
     end
 end
 
--- Makes an object for operation `at`, given what the runtime takes: it calls `name`, or
--- for one that is a region's, `within` with the region as well.
-local function construct(l: Lowering, at: integer, name: string, within: string, takes: {integer}): nil
+--- Makes an object for operation `at`, given what the runtime takes: it calls `name`,
+--- or for one that is a region's, `within` with the region as well.
+export function construct(l: Lowering, at: integer, name: string, within: string, takes: {integer}): integer
     local owner = state.immediatesOf(l, at).owner
     if owner == "region" then
         takes[#takes + 1] = state.operand(l, at, reading.operandCount(l.g, at))
-        state.give(l, at, make(l, at, within, takes))
+
+        return make(l, at, within, takes)
     elseif owner == "unique" or owner == "shared" then
-        state.give(l, at, make(l, at, name, takes))
-    else
-        state.unsupported("an object whose owner is " .. tostring(owner))
+        return make(l, at, name, takes)
     end
+
+    return state.unsupported("an object whose owner is " .. tostring(owner))
 end
 
 -- Puts a value at the end of the list, which grows apart where it is full.
@@ -533,12 +598,12 @@ export function owning(l: Lowering, at: integer, name: string): boolean
 
     return switch name do
         case "new" -> do
-            construct(l, at, MAKE, MAKE_WITHIN, {state.typeWord(l, type_)})
+            state.give(l, at, construct(l, at, MAKE, MAKE_WITHIN, {state.typeWord(l, type_)}))
             yield true
         end
         case "new.list" -> do
             local number = state.typeWord(l, givenType(l, at))
-            construct(l, at, MAKE_LIST, MAKE_LIST_WITHIN, {number, state.operand(l, at, 1)})
+            state.give(l, at, construct(l, at, MAKE_LIST, MAKE_LIST_WITHIN, {number, state.operand(l, at, 1)}))
             yield true
         end
         case "discard" -> do

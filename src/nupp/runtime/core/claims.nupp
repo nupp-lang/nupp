@@ -97,6 +97,22 @@ export function releaseAny(ctx: voidptr, value: uint64): nil
     end
 end
 
+--- Sets the claims right around a store in the object at `holder`, a region's member.
+--- What one region has is held there without a claim, so the claim `value` was brought
+--- with ends, and `before`, which leaves that place, gets the one its next holder
+--- counts on. Either may be nil, or an object at 0.
+export function within(ctx: voidptr, holder: uint64, before: uint64, value: uint64): nil
+    @unsafe do
+        local q = native.pointer(queueOf(ctx)) as claims.Queue*
+        if before & values.PAYLOAD ~= 0ULL and claims.together(holder, before) then
+            claims.retain(q, before)
+        end
+        if value & values.PAYLOAD ~= 0ULL and claims.together(holder, value) then
+            claims.release(native.pointer(heapOf(ctx)) as heap.Heap*, q, value)
+        end
+    end
+end
+
 --- Puts the object at `object`, or nil for 0, in the weak place at `slot`.
 export function weaken(ctx: voidptr, slot: uint64, object: uint64): nil
     @unsafe do

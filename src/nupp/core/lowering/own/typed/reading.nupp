@@ -82,6 +82,12 @@ export function operandCount(g: Graph, at: integer): integer
     return view.operandCount(g, at - 1)
 end
 
+--- How many values operation `at`, a `closure`, captures. A region that has it comes
+--- after those.
+export function capturedBy(g: Graph, at: integer): integer
+    return operandCount(g, at) - (immediatesOf(g, at).owner == "region" and 1 or 0)
+end
+
 --- The place of operation `at`'s first result, for `definedAt`.
 export function resultsFrom(g: Graph, at: integer): integer
     return view.resultOf(g, at - 1) + 1
