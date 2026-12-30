@@ -405,6 +405,13 @@ local function typePhrase(value: uint64): uint64
             return PHRASE_THREAD
         elseif kind == heap.KIND_CORE_STORAGE or kind == heap.KIND_CORE_VIEW or kind == heap.KIND_USERDATA then
             return PHRASE_USERDATA
+        elseif kind == heap.KIND_NATIVE then
+            local mark = native.load64(
+                native.pointer(value & values.PAYLOAD),
+                native.fieldOffset<heap.Header>("auxLen")
+            )
+
+            return native.chooseWord(mark == heap.FUNCTION_MARK, PHRASE_FUNCTION, PHRASE_TABLE)
         end
     end
 

@@ -55,7 +55,8 @@ local function capturesOf(views: {reading.Graph}): {[string]: {integer}}
 end
 
 --- Lowers the functions of the module `m`, once each is verified. `results`, `scope`
---- and `constants` are the places in a context that `Layout` has by those names.
+--- and `constants` are the places in a context that `Layout` has by those names, and
+--- `typeAt` what the runtime knows a type of the module as.
 --- @raises string when it holds something with no machine form yet
 export function lower(
     m: modules.Module,
@@ -107,6 +108,7 @@ export function lower(
         variableAt = function(number: integer): integer
             return made.variables[number]
         end,
+        typeAt = typeAt,
         capturesOf = function(name: string): {integer}
             return captures[name] or {}
         end

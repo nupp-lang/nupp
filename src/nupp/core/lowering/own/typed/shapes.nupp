@@ -226,8 +226,8 @@ local function emptyTable(size: integer): Table
     return {size = size, stride = 0, references = {}, weak = {}, dynamic = {}}
 end
 
---- What the runtime is to know of an object of type `number`: a record, a cell or a
---- list.
+--- What the runtime is to know of an object of type `number`: a record, a cell, a list,
+--- a pack or an error.
 export function tableOf(types: Types, number: integer): Table
     local row = types.rows[number]
     if row.kind == "list" then
@@ -235,6 +235,18 @@ export function tableOf(types: Types, number: integer): Table
         extend(made, types, row.of[1], row.holds)
         made.size, made.stride = ROOM + WORD_BYTES, strideOf(types, row.of[1])
         return made
+    end
+    if row.kind == "pack" then
+        return {size = ROOM + WORD_BYTES, stride = WORD_BYTES, references = {}, weak = {}, dynamic = {0}}
+    elseif row.kind == "error" then
+        -- Its value, what was added to it, and its place (nupp.runtime.core.failure).
+        return {
+            size = HEADER + 3 * WORD_BYTES,
+            stride = 0,
+            references = {HEADER + WORD_BYTES},
+            weak = {},
+            dynamic = {HEADER}
+        }
     end
     local made = emptyTable(HEADER)
     if row.kind == "cell" then

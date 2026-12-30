@@ -31,6 +31,9 @@ export type Layout = {
     --- Where in the module's storage its variable of that number is, in bytes.
     variableAt: function(number: integer): integer,
 
+    --- What the runtime knows a type of the unit as: the number of its layout, from 1.
+    typeAt: function(type_: integer): integer,
+
     --- The types of what the function of that name captures.
     capturesOf: function(name: string): {integer}
 }
@@ -452,6 +455,11 @@ end
 export function go(l: Lowering, label: integer, passes: {integer}): nil
     ir.edge(l.f, ir.append(l.f, ir.OP_JUMP, 0, 0, 0, 0, 0, 0, 0, 0), label, passes)
     finish(l)
+end
+
+--- What the runtime knows type `type_` as.
+export function typeWord(l: Lowering, type_: integer): integer
+    return word(l, l.layout.typeAt(type_))
 end
 
 --- What `FAILURE` is given for operation `at` failing for `reason`.

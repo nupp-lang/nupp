@@ -8,6 +8,7 @@ const allocate = require("nupp.compiler.backend.allocate")
 const allocationcheck = require("nupp.compiler.backend.allocationcheck")
 const backends = require("nupp.compiler.backend.list")
 const graph = require("nupp.core.ir.graph")
+const calls = require("nupp.core.lowering.own.typed.calls")
 const lowering = require("nupp.core.lowering.own.typed")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
 const state = require("nupp.core.lowering.own.typed.state")
@@ -65,15 +66,18 @@ export const LAYOUT: state.Layout = {
     variableAt = function(number_: integer): integer
         return (number_ - 1) * 16
     end,
+    typeAt = function(type_: integer): integer
+        return type_
+    end,
     capturesOf = function(name: string): {integer}
         return taken[name] or {}
     end
 }
 const MEMORY = 1024
 
--- What a context has as the running service's scope, and what the runtime's functions
--- have ahead of their names.
-const SCOPE = 77
+-- Where the running service's scope is, among what else of a context nothing uses, and
+-- what the runtime's functions have ahead of their names.
+const SCOPE = 128
 const RUNTIME = "nupp.runtime."
 
 --- An error is a number here: what `FAILURE` was given with this added.
@@ -193,6 +197,8 @@ export function answer(
         end
         if name == state.FAILURE then
             return oracle.OK, MADE + args[2], 0
+        elseif name == calls.CAUGHT then
+            return oracle.OK, args[2], 0
         end
         local callee = assert(callees[name], name)
         local first, second = callee({table.unpack(args, 2)}, memory)

@@ -222,7 +222,7 @@ end
 local function owedBy(l: Lowering, at: integer): {Owed}
     local g = l.g
     local owed: {Owed} = {}
-    reading.taken(g, l.types, at, function(id: integer): nil
+    reading.taken(g, at, function(id: integer): nil
         if #shapes.claimedBy(l.types, reading.typeOf(g, id), "own") > 0 then
             owed[#owed + 1] = {type = reading.typeOf(g, id), parts = state.valuesOf(l, id)}
         end
@@ -437,7 +437,7 @@ export function owning(l: Lowering, at: integer, name: string): boolean
 
     return switch name do
         case "new" -> do
-            construct(l, at, MAKE, MAKE_WITHIN, {state.word(l, type_)})
+            construct(l, at, MAKE, MAKE_WITHIN, {state.typeWord(l, type_)})
             yield true
         end
         case "new.list" -> do

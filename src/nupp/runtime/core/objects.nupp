@@ -122,6 +122,17 @@ export function makeList(ctx: voidptr, number: uint64, room: uint64): uint64
     end
 end
 
+--- Makes the object of a function, with every capture zero and one claim that is the
+--- caller's. `constant` is where the unit has the address of the function's code and
+--- then the type number of its object, whose layout is what it captures.
+export function makeClosure(ctx: voidptr, constant: uint64): uint64
+    local made = make(ctx, native.load64(native.pointer(constant), 8))
+    native.store64(native.pointer(made + heap.HEADER_BYTES), 0, native.load64(native.pointer(constant), 0))
+    @unsafe (native.pointer(made) as heap.Header*).auxLen = heap.FUNCTION_MARK
+
+    return made
+end
+
 --- Makes room for another element at the end of `list`, and gives how much it has.
 export function grow(ctx: voidptr, list: uint64): uint64
     @unsafe do
