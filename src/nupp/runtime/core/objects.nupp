@@ -1,5 +1,5 @@
 --[[
-The records and lists that native code makes (nupp.core.lowering.own.typed.objects).
+The records, lists and tables that native code makes (nupp.core.lowering.own.typed.objects).
 
 Making pays for freeing: each object made frees as much as it can hold itself, twice over.
 So what waits to be freed can't pile up, no pause is longer than what was asked for, and
@@ -15,12 +15,16 @@ const heap = require("nupp.runtime.vm.heap")
 const claims = require("nupp.runtime.vm.claims")
 const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 const weaklinks = require("nupp.runtime.vm.weaklinks")
+const claimtables = require("nupp.runtime.core.claimtables")
 const context = require("nupp.runtime.core.context")
 const guestscope = require("nupp.runtime.core.guestscope")
 const nativeclaims = require("nupp.runtime.core.claims")
 
 const WORD_BYTES: uint64 = 8ULL
 const FIRST_ROOM: uint64 = 4ULL
+
+-- The most room a table is made with. It grows past this as it fills.
+const MOST_ROOM: uint64 = 0x1000000ULL
 
 --- Readies a heap for the objects of native code whose types have the layouts at
 --- `layouts` (nupp.runtime.vm.nativeobjects). Nothing else here works before.
@@ -43,6 +47,8 @@ export function start(ctx: voidptr, layouts: uint64): nil
         end
         local q = native.pointer(base) as claims.Queue*
         q.layouts = layouts
+        -- Nothing here searches for garbage.
+        (native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*).automatic = false
         native.store64(services, native.fieldOffset<guestscope.Services>("claims"), base)
     end
 end
@@ -61,7 +67,7 @@ end
 
 -- Frees for having made something with `places` places.
 local function pay(h: heap.Heap*, q: claims.Queue*, places: uint64): nil
-    claims.drain(h, q, 2ULL * (places + 1ULL))
+    nativeclaims.settle(h, q, 2ULL * (places + 1ULL))
 end
 
 -- Gives list `o` room for `room` elements. Its weak places move, and what they name has
@@ -131,6 +137,24 @@ export function makeClosure(ctx: voidptr, constant: uint64): uint64
     @unsafe (native.pointer(made) as heap.Header*).auxLen = heap.FUNCTION_MARK
 
     return made
+end
+
+--- Makes a table with room for `sequence` elements and `entries` others, or for the
+--- most there is at first, and gives its address, with one claim that is the caller's.
+export function makeTable(ctx: voidptr, sequence: uint64, entries: uint64): uint64
+    if sequence > MOST_ROOM then
+        sequence = MOST_ROOM
+    end
+    if entries > MOST_ROOM then
+        entries = MOST_ROOM
+    end
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local table = claimtables.make(h, sequence, entries)
+        pay(h, native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*, 0ULL)
+
+        return table
+    end
 end
 
 --- Opens a region, and gives its address, with one claim that is the caller's.

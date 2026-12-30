@@ -1479,10 +1479,14 @@ UNITS[#UNITS + 1] = {
         "nupp.runtime.vm.weaklinks",
         "nupp.runtime.vm.nativeobjects",
         "nupp.runtime.core.claims",
+        "nupp.runtime.core.claimtables",
+        "nupp.runtime.core.coretables",
         "nupp.runtime.core.objects"
     },
     paths = {
         ["nupp.runtime.core.claims"] = ROOT .. "/src/nupp/runtime/core/claims.nupp",
+        ["nupp.runtime.core.claimtables"] = ROOT .. "/src/nupp/runtime/core/claimtables.nupp",
+        ["nupp.runtime.core.coretables"] = ROOT .. "/src/nupp/runtime/core/coretables.nupp",
         ["nupp.runtime.core.objects"] = ROOT .. "/src/nupp/runtime/core/objects.nupp",
         ["nupp.runtime.vm.nativeobjects"] = ROOT .. "/src/nupp/runtime/vm/nativeobjects.nupp",
         ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
@@ -1499,7 +1503,9 @@ UNITS[#UNITS + 1] = {
         {"claimunits", "natives", 2},
         {"claimunits", "owned", 0},
         {"claimunits", "paced", 1},
-        {"claimunits", "regions", 2}
+        {"claimunits", "regions", 2},
+        {"claimunits", "tabled", 1},
+        {"claimunits", "weakened", 1}
     },
     cases = function(): ...any
         local cases: any = {{"replaced", {}, 0}}
@@ -1527,6 +1533,12 @@ UNITS[#UNITS + 1] = {
         cases[#cases + 1] = {"owned", {}, 0}
         cases[#cases + 1] = {"regions", {1, 1}, 0}
         cases[#cases + 1] = {"regions", {5000, 7}, 0}
+        for _, steps in ipairs({40, 1000, 20000}) do
+            cases[#cases + 1] = {"tabled", {steps}, 0}
+        end
+        for _, count in ipairs({1, 2, 40, 1000}) do
+            cases[#cases + 1] = {"weakened", {count}, 0}
+        end
         cases[#cases + 1] = {"paced", {10}, 5}
         cases[#cases + 1] = {"paced", {20000}, 10000}
         for _, steps in ipairs({100, 3000, 20000}) do
