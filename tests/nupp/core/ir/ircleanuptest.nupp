@@ -1,0 +1,55 @@
+-- What the ways out of a block of the portable typed IR share as they end its claims
+-- (nupp.core.lowering.own.typed.cleanup).
+const cleanup = require("nupp.core.lowering.own.typed.cleanup")
+const {type Exit} = require("nupp.core.ir.owed")
+
+local test = require("assert")
+
+local M = {}
+
+local function exit(claims: {integer}, filled: {[integer]: {integer}}?): Exit
+    return {claims = claims, filled = filled or {}, error = 0}
+end
+
+-- The values that are ended from `step` on, in order.
+local function ended(plan: cleanup.Plan, step: integer): string
+    local values: {string} = {}
+    while step ~= 0 do
+        values[#values + 1] = tostring(plan.steps[step].value)
+        step = plan.steps[step].next
+    end
+
+    return table.concat(values, " ")
+end
+
+function M.aRestIsWrittenOnce(): nil
+    local plan = cleanup.plan()
+    test.eq(cleanup.towards(plan, exit({})), 0)
+    local all = cleanup.towards(plan, exit({9, 5, 2}))
+    test.eq(ended(plan, all), "9 5 2")
+    test.eq(#plan.steps, 3)
+    test.eq(cleanup.towards(plan, exit({5, 2})), plan.steps[all].next)
+    test.eq(cleanup.towards(plan, exit({9, 5, 2})), all)
+    test.eq(#plan.steps, 3)
+    -- What was ended in between is a rest of its own from there up.
+    test.eq(ended(plan, cleanup.towards(plan, exit({9, 2}))), "9 2")
+    test.eq(#plan.steps, 4)
+end
+
+-- An unfinished object ends another way with each field it gets, and as others do once
+-- it is sealed.
+function M.anUnfinishedObjectIsAnotherStep(): nil
+    local plan = cleanup.plan()
+    local empty = cleanup.towards(plan, exit({4, 1}, {[4] = {}}))
+    local named = cleanup.towards(plan, exit({4, 1}, {[4] = {2}}))
+    local whole = cleanup.towards(plan, exit({4, 1}))
+    test.ne(empty, named)
+    test.ne(named, whole)
+    test.ne(empty, whole)
+    test.eq(#plan.steps, 4)
+    test.eq(plan.steps[empty].next, plan.steps[whole].next)
+    test.eq(#(plan.steps[named].filled as {integer}), 1)
+    test.eq(plan.steps[whole].filled, nil)
+end
+
+return M
