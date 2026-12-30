@@ -166,6 +166,27 @@ return from, to, first, second, one, two]]
     test.eq(two, 97)
 end
 
+-- What a call gives goes after what a list has, also where nothing is known of the
+-- list.
+function M.aListEndsWithWhatACallGives(): nil
+    local lists = chunk(
+        [[
+local text = ...
+local function given(...)
+    return {0, ...}, select("#", ...)
+end
+local list, count = given(text:find("b", 1, true))
+return {text, text:find("b", 1, true)}, list, count, {given()}]]
+    )
+    local first, list, count, nested = lists("abc")
+    test.eq(table.concat(first, " "), "abc 2 2")
+    test.eq(table.concat(list, " "), "0 2 2")
+    test.eq(count, 2)
+    test.eq(#nested, 2)
+    test.eq(#nested[1], 1)
+    test.eq(nested[2], 0)
+end
+
 function M.aCallRunsOnAfterOneThatFailed(): nil
     local divides = chunk("local a, b = ...\nreturn a // b")
     test.eq(pcall(divides, 1, 0), false)

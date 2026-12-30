@@ -281,6 +281,17 @@ const LIBRARY: {[string]: any} = {
     PACK_COPY = function(...: any): any
         return {...}
     end,
+    PACK_APPEND = function(held: any, pack: any, first: integer, counted: any): any
+        local count: integer = pack[0]
+        for each = 1, count do
+            held[first + each - 1] = pack[each]
+        end
+        if counted == true then
+            held[0] = first - 1 + count
+        end
+
+        return held
+    end,
     TABLE_NEWARRAY = function(_kind: any, _room: any): any
         return {}
     end,
@@ -342,6 +353,9 @@ const PACK_AT: {
     TABLE_MOVE_PACK = 1,
     FOREIGN_CALL = 1
 }
+
+-- The calls in `LIBRARY` that take a pack as native code does, not its values.
+const WHOLE: {[string]: boolean} = {PACK_APPEND = true}
 
 -- The operations that compute on integers of one width and can fail.
 const CHECKED: {[string]: function(scalars.Width, integer, integer): (integer, string?)} = {
@@ -507,24 +521,28 @@ local function passedTo(p: Program, f: Frame, called: string): Values
     return out
 end
 
--- The operands of a call of the library's `called` as native code makes it: a pack that
--- it takes is a table with its count at 0.
+-- A pack as native code has one, which is a table with its count at 0.
+local function countedPack(pack: any): any
+    if pack[0] ~= nil then
+        return pack
+    end
+    local counted: {[integer]: any} = {[0] = pack.n}
+    for each = 1, pack.n do
+        counted[each] = pack[each]
+    end
+
+    return counted
+end
+
+-- The operands of a call of the library's `called` as native code makes it, with each
+-- pack among them as one.
 local function givenTo(p: Program, f: Frame, called: string): Values
     local place = PACK_AT[called]
-    if place == nil or place as integer >= view.operandCount(f.g, f.at) then
-        return spread(p, f, 0)
-    end
     local out = {n = view.operandCount(f.g, f.at)} as Values
     for index = 0, out.n - 1 do
-        out[index + 1] = operand(f, index)
-    end
-    local pack: any = out[place as integer + 1]
-    if pack[0] == nil then
-        local counted: {[integer]: any} = {[0] = pack.n}
-        for each = 1, pack.n do
-            counted[each] = pack[each]
-        end
-        out[place as integer + 1] = counted
+        local value: any = operand(f, index)
+        local kind = p.m.types.rows[view.typeOf(f.g, view.operand(f.g, f.at, index))].kind
+        out[index + 1] = (index == place or kind == "pack") and countedPack(value) or value
     end
 
     return out
@@ -1002,7 +1020,7 @@ local function step(p: Program, f: Frame): Values?
             elseif does == nil then
                 refuse(f, "calls the library's " .. called .. ", which code that is loaded as it runs has not")
             end
-            invoke(p, f, apply, does, passedTo(p, f, called))
+            invoke(p, f, apply, does, WHOLE[called] and givenTo(p, f, called) or passedTo(p, f, called))
             return nil
         end
         case "call" -> do
