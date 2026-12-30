@@ -23,6 +23,7 @@ const tables = require("nupp.runtime.core.coretables")
 const dynamicvalues = require("nupp.runtime.core.dynamic")
 const binary = require("nupp.runtime.core.dynamic.binary")
 const call_ = require("nupp.runtime.core.dynamic.call")
+const lookup = require("nupp.runtime.core.dynamic.lookup")
 const failure = require("nupp.runtime.core.failure")
 const guestarith = require("nupp.runtime.core.guestarith")
 const guestio = require("nupp.runtime.core.guestio")
@@ -238,7 +239,11 @@ local function answer(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uin
     elseif id == librarycalls.HOST_ARGUMENTS then
         return guestio.arguments(ctx)
     elseif id == librarycalls.STRING_METATABLE then
-        return guestmeta.stringmeta(ctx, a)
+        local kept = guestmeta.stringmeta(ctx, a)
+        nativeclaims.claimAny(ctx, a)
+        lookup.setStrings(ctx, a)
+
+        return kept
     elseif id >= librarycalls.WIDTHS_FIRST and id <= librarycalls.WIDTHS_LAST then
         return numbers.widthcall(ctx, id, a)
     elseif id >= librarycalls.SCALAR_FIRST and id <= librarycalls.SCALAR_LAST
@@ -364,17 +369,16 @@ export function enter(ctx: voidptr, id: uint64, counted: uint64): uint64
     end
 end
 
---- Ends a call that answered `value`, or raised where `failed` isn't 0. `how` has which
+--- Ends a call that answered `value`, or raised. `how` has which
 --- kind of result native code expects, and above that the call's position in the
 --- source. Answers 0 with the result where a call leaves it, an error, or `SUSPENDED`.
-export function settle(ctx: voidptr, value: uint64, failed: uint64, how: uint64): uint64
+export function settle(ctx: voidptr, value: uint64, how: uint64): uint64
+    -- What it raised is where every call of the runtime looks for a failure.
+    local raised = failure.raising(ctx)
     guestscope.libraryReturned(ctx)
-    if failed ~= 0ULL then
-        return failure.caught(ctx, 0ULL, failed, how >> codes.GIVES_BITS)
-    end
     local status = nativestate.statusOf(ctx)
-    if status ~= 0ULL then
-        return failure.caught(ctx, status, 0ULL, how >> codes.GIVES_BITS)
+    if raised or status ~= 0ULL then
+        return failure.ended(ctx, status, raised, how >> codes.GIVES_BITS)
     end
     if @unsafe nativestate.of(ctx).settled == 1ULL then
         return 0ULL

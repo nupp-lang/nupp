@@ -7,6 +7,7 @@ const graph = require("nupp.core.ir.graph")
 const lowering = require("nupp.core.lowering.own.typed")
 const memories = require("nupp.core.ir.memory")
 const modules = require("nupp.core.ir.module")
+const corelibrary = require("nupp.compiler.vm.corelibrary")
 const oracle = require("nupp.compiler.backend.oracle")
 const seal = require("nupp.core.ir.seal")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
@@ -41,6 +42,8 @@ const {
     own,
     plain,
     reason,
+    resuming,
+    unread,
     VARIABLES,
     world,
     type Answer,
@@ -238,7 +241,14 @@ function M.constantsAndVariablesAreTheUnits(): nil
     each(k, g, function(h: Heap, call: function({integer}): Answer): nil
         local hello_, held, new = object(h, text), object(h, text), object(h, text)
         set(h, hello_ + shapes.COUNT, 8, 5)
-        fill(h, {["string hello"] = hello_, ["module "] = VARIABLES, [("type %d"):format(text)] = 77})
+        local names: {[string]: integer} = {["string hello"] = hello_, ["module "] = VARIABLES}
+        for there, type_ in pairs(k.read) do
+            -- A constant has the number the module gives the type.
+            if type_ == text then
+                names[("type %d"):format(there)] = 77
+            end
+        end
+        fill(h, names)
         set(h, VARIABLES + 32, 8, held)
         local made = call({new}).values
         test.eq(made[1], held)
@@ -438,7 +448,7 @@ function M.aFunctionValueGoesOnWithItsCaptures(): nil
     local more = emit(g, "capture", i64, {}, {plain(i64)}, {field = 1})
     local both = emit(g, "add.wrapping", i64, {more, q[1]}, {plain(i64)})
     emit(g, "return", 0, {emit(g, "add.wrapping", i64, {both, q[2]}, {plain(i64)})}, {})
-    local after = lowering.resume(read(k, g), LAYOUT, 12)
+    local after = lowering.lower(read(k, g), LAYOUT, 12)
     local stops = false
     each(
         k,
@@ -452,7 +462,8 @@ function M.aFunctionValueGoesOnWithItsCaptures(): nil
             test.eq(call({3, value}).failed, state.SUSPENDED)
             test.eq(get(h, 9000, 8), value)
             test.eq(get(h, 9008, 8), 3)
-            local made = oracle.run(after as any, {CONTEXT, 9000, 1, 0, 0}, h.memory, {} as any, FUEL)
+            resuming(h.memory, {9000, 1, 0, 0})
+            local made = oracle.run(after, unread(after), h.memory, {} as any, FUEL)
             test.eq(made.word, 402)
             test.eq(made.word2, 0)
         end,
@@ -490,7 +501,7 @@ function M.textIsJoinedAndTheLibraryCalled(): nil
     local joined = emit(g, "string.concat", 0, {p[1], p[2], p[1]}, {own(text)}, {owner = "unique"}, {
         {to = 2, passes = {}}
     })
-    local size = emit(g, "call.library", 0, {p[2]}, {plain(f64)}, {name = "SIZE", signature = library}, {
+    local size = emit(g, "call.library", 0, {p[2]}, {plain(f64)}, {name = "TONUMBER", signature = library}, {
         {to = 3, passes = {joined}}
     })
     emit(g, "return", 0, {joined, size}, {})
@@ -522,7 +533,13 @@ function M.textIsJoinedAndTheLibraryCalled(): nil
 
                 return object(h, text), 0
             end,
-            ["nupp.runtime.core.library.SIZE.1"] = function(_: {integer}, _: oracle.Memory): (integer, integer)
+            ["nupp.runtime.core.library.enter"] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+                test.eq(arguments[1], corelibrary.id("TONUMBER"))
+                test.eq(arguments[2], 1)
+
+                return 0, 0
+            end,
+            ["nupp.runtime.core.library.settle"] = function(_: {integer}, _: oracle.Memory): (integer, integer)
                 set(heap as Heap, CONTEXT + LAYOUT.results, 8, oracle.encode(2.5, 6))
 
                 return fails and 77 or 0, 0
@@ -584,12 +601,14 @@ function M.aUnitIsLoweredWhole(): nil
         512,
         624,
         640,
+        480,
         function(type_: integer): integer
             return type_ + 1
         end
     )
     test.eq(#whole.functions, 2)
-    test.eq(next(whole.resumed), nil)
+    test.eq(whole.goesOn[1], false)
+    test.eq(whole.goesOn[2], false)
     test.eq(#whole.constants, 1)
     test.eq(whole.constants[1].kind .. " " .. whole.constants[1].key, "closure inner")
     test.eq(whole.variables[2] - whole.variables[1], 8)

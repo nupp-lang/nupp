@@ -4,8 +4,9 @@ runs, and closes it all. The data is what of its constants only the running prog
 
 A program brings a description (nupp.core.nativeprogram writes it), which is all words:
 where the layouts of its types are, where its run of constants is, the layout numbers of an
-error and of a pack, what nupp.runtime.core.members is to read, how many things there are to make, and four words for each: what it is,
-the place in the run it goes to, and two more that depend on what it is.
+error and of a pack, what nupp.runtime.core.members is to read, where the lines of its
+source are, how many things there are to make, and four words for each: what it is, the
+place in the run it goes to, and two more that depend on what it is.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
@@ -24,7 +25,7 @@ const strings = require("nupp.runtime.core.corestrings")
 
 const WORD_BYTES: uint64 = 8ULL
 const ENTRY_WORDS: uint64 = 4ULL
-const FIRST_ENTRY: uint64 = 48ULL
+const FIRST_ENTRY: uint64 = 56ULL
 
 -- Where in the room `open` is given the instances of the modules are, past the context.
 const WORLD: uint64 = 4096ULL
@@ -39,17 +40,20 @@ end
 local function start(ctx: voidptr, description: uint64): nil
     objects.start(ctx, wordAt(description, 0ULL))
     nativestate.start(ctx, wordAt(description, 2ULL), wordAt(description, 3ULL))
+    nativestate.locate(ctx, wordAt(description, 5ULL))
     objects.describe(ctx, wordAt(description, 4ULL))
     local run = wordAt(description, 1ULL)
     native.store64(ctx, nativestate.CONSTANTS, run)
-    local count = wordAt(description, 5ULL)
+    local count = wordAt(description, 6ULL)
     local index: uint64 = 0ULL
     while index < count do
         local entry = description + FIRST_ENTRY + index * ENTRY_WORDS * WORD_BYTES
         local kind = wordAt(entry, 0ULL)
         local place = run + wordAt(entry, 1ULL) * WORD_BYTES
         local a, b = wordAt(entry, 2ULL), wordAt(entry, 3ULL)
-        if kind == data.WORD then
+        if kind == data.SAME then
+            native.store64(native.pointer(place), 0, wordAt(run, a))
+        elseif kind == data.WORD then
             native.store64(native.pointer(wordAt(place, 0ULL) + a), 0, b)
         else
             local made: uint64 = 0ULL
