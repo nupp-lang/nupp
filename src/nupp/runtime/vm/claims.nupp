@@ -25,8 +25,8 @@ const weak = require("nupp.runtime.vm.gcweak")
 const weakindex = require("nupp.runtime.vm.weakindex")
 const weaklinks = require("nupp.runtime.vm.weaklinks")
 
--- The count of an object nobody frees: a constant of the image, or one that more
--- claims were taken on than the header can count.
+--- The count of an object nobody frees: a constant of the image, or one that more
+--- claims were taken on than the header can count.
 const IMMORTAL: uint64 = 0xffffffffULL
 
 --- What `release` and `drain` keep between calls. Zeroed storage is a fresh one.
@@ -47,7 +47,7 @@ export struct Queue
 
     cursor: childwalk.Cursor
 
-    --- The weak table entries that name each object.
+    --- The weak table entries and fields that name each object.
     links: weaklinks.Links
 end
 
@@ -144,6 +144,29 @@ export function replace(h: heap.Heap*, q: Queue*, slot: uint64, value: uint64): 
     release(h, q, old)
 end
 
+--- Puts a value in a `weak` field, or nil, and claims nothing.
+export function replaceWeak(h: heap.Heap*, q: Queue*, slot: uint64, value: uint64): nil
+    weaklinks.setField(h, linksOf(q), slot, value)
+end
+
+--- Reads a `weak` field with a claim on what it names, which the caller holds. Nil once
+--- the object's last claim is gone, as `release` empties the field.
+export function readWeak(q: Queue*, slot: uint64): uint64
+    local value = native.load64(native.pointer(slot), 0)
+    retain(q, value)
+
+    return value
+end
+
+--- Whether the field the cursor just answered is a weak one, which claimed nothing.
+--- Fields are the first words an object holds.
+local function weakField(q: Queue*, o: heap.Header*, cursor: childwalk.Cursor*): boolean
+    @unsafe do
+        return cursor.phase == 0ULL
+            and weaklinks.leaveField(linksOf(q), o.auxPtr + (cursor.index - 1ULL) * 8ULL, cursor.value)
+    end
+end
+
 --- Lets go of the entry of weak table `o` whose array value or hash key the cursor just
 --- answered. Both sides of a hash entry go at once: between them, the death of one
 --- would clear the entry and release the other again.
@@ -218,7 +241,7 @@ export function drain(h: heap.Heap*, q: Queue*, steps: uint64): boolean
                     weak.release(h, o)
                 elseif o.kind as uint64 == heap.KIND_TABLE and (o.aux as uint64) & 3ULL ~= 0ULL then
                     forgetEntry(h, q, o, cursor)
-                else
+                elseif not weakField(q, o, cursor) then
                     release(h, q, cursor.value)
                 end
             end

@@ -284,4 +284,19 @@ function M.formattingTypedCode(): nil
     end
 end
 
+function M.weakIsAWordOnlyBeforeAFieldsName(): nil
+    local entry = "local record Entry\n    weak older: Entry?\n    weak: Entry?\n    weak weak: Entry?\nend\n"
+    local fields = firstStat(entry).entries
+    testAssert.eq(#fields, 3)
+    testAssert.eq(fields[1].name.text, "older")
+    testAssert.eq(fields[1].weakTok.text, "weak")
+    testAssert.eq(fields[2].name.text, "weak")
+    testAssert.eq(fields[2].weakTok, nil)
+    testAssert.eq(fields[3].name.text, "weak")
+    assert(fields[3].weakTok, "a weak field named weak")
+    testAssert.eq((fmt.format(entry, "weak.nupp")), entry)
+    local foreign = parser.parse("cdef struct Entry\n    weak older: int32\nend\n", "weak.nupp")
+    assert(#foreign.errors > 0, "a C struct took a weak field")
+end
+
 return M

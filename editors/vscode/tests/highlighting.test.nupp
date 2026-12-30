@@ -20,6 +20,8 @@ local record Task
 --     ^^^^^^ support.type.builtin.nupp
    title: string?
 --        ^^^^^^ support.type.builtin.nupp
+   weak parent: Task?
+-- ^^^^ storage.modifier.weak.nupp
 end
 -- <- keyword.control.nupp
 

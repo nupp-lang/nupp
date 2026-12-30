@@ -349,8 +349,8 @@ local function given(body: Body, call: any, takes: function(index: integer, valu
     return reach
 end
 
--- The library function `call` runs, whatever local names it, or nil.
-local function libraryOf(call: any): string?
+--- The library function `call` runs, whatever local names it, or nil.
+export function libraryOf(call: any): string?
     if call.resolvedGlobal then
         return call.resolvedGlobal
     end

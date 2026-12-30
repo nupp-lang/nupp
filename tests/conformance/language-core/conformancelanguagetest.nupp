@@ -294,6 +294,85 @@ return a.value
 end)
 
 conformance.case(
+    "language-core#weak-fields-and-ownership-rings",
+    "a weak field gives nil once the last owner lets go",
+    function(): nil
+        local source = [[
+local record Entry
+    label: int64
+    weak older: Entry?
+end
+local first: Entry? = Entry(label = 1, older = nil)
+local second = Entry(label = 2, older = first)
+assert(second.older ~= nil)
+first = nil
+return second.older == nil
+]]
+        test.eq(conformance.run(source), true)
+    end,
+    COLLECTOR
+)
+
+conformance.case(
+    "language-core#weak-fields-and-ownership-rings",
+    "objects of one owner reference each other without annotations",
+    function(): nil
+        local source = [[
+local record Node
+    label: int64
+    parent: Node?
+    previous: Node?
+    next: Node?
+    children: {Node}
+end
+local root = Node(label = 0, parent = nil, previous = nil, next = nil, children = {})
+for label = 1, 3 do
+    local previous = root.children[#root.children]
+    local child = Node(label = label, parent = root, previous = previous, next = nil, children = {})
+    if previous ~= nil then
+        previous.next = child
+    end
+    root.children[#root.children + 1] = child
+end
+local middle = root.children[2]
+local last = root.children[3]
+return middle.parent == root and middle.next == last and last.previous == middle
+]]
+        test.eq(conformance.run(source), true)
+    end
+)
+
+-- Each side is replaced on its own, so an owner of both would keep every one
+-- that was ever let go.
+conformance.case(
+    "language-core#weak-fields-and-ownership-rings",
+    "separately owned objects can't own each other",
+    function(): nil
+        local source = [[
+local record Side
+    label: int64
+    %speer: Side?
+end
+local left = Side(label = 1, peer = nil)
+local right = Side(label = 2, peer = nil)
+local function replaceLeft(label: int64): nil
+    left = Side(label = label, peer = nil)
+end
+local function replaceRight(label: int64): nil
+    right = Side(label = label, peer = nil)
+end
+local function join(): nil
+    left.peer = right
+    right.peer = left
+end
+return {replaceLeft = replaceLeft, replaceRight = replaceRight, join = join}
+]]
+        conformance.refuses(source:format("weak "), source:format(""))
+    end,
+    COLLECTOR
+)
+
+conformance.case(
     "language-core#methods-follow-their-declaration",
     "a record's methods follow its declaration",
     function(): nil

@@ -85,6 +85,7 @@ export const productions: {
         token("bitWidth", "The integer width after a C bitfield's second colon."),
         node("defaultValue", "The constant value used when construction omits this field."),
         nodes("annotations", "Annotations attached to it."),
+        token("weakTok", "The `weak` before the name of a field that doesn't keep its object alive."),
     }),
     production("IndexerDecl", "indexerDecl", "`[K]: V` in a declaration.", {
         node("key"),

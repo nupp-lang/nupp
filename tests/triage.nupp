@@ -344,6 +344,7 @@ operatortest                  | keep        | -                     | the type s
 orexittest                    | keep        | -                     | the checker: `or return`, `or break` and `or continue`: the contextual exit suffixes
 overloaddoctest               | keep        | -                     | the tools: every overload guide example checks as documented
 ownedcallablestest            | retire-with | native-code           | checks owned callables in the old route's graph, which native-code deletes
+ownershipcyclestest           | keep        | -                     | the compiler: which stores link existing objects in a cycle, and which of those no bounded owner fits
 ownershipeffectstest          | keep        | -                     | the compiler: which results are new, fields or arguments, and which fields a call replaces, through its callees
 ownershipflowtest             | keep        | -                     | the checker: Table-driven capability laundering matrix
 ownershipregiontest           | keep        | -                     | the checker: cached multi owner regions keep independent state and partial acquisitions; module owner errors report their body line
@@ -592,6 +593,7 @@ vmopcodetabletest             | retire-with | native-code           | checks the
 vmqualifiedcleanuptest        | keep        | -                     | the compiler: generic method rearms a qualified export terminal; loaded checked module does not need its source
 vmspanaccesstest              | retire-with | native-code           | checks span access in the current core's graphs, which native-code deletes
 warntest                      | keep        | -                     | the standard library: starts enabled and concatenates without formatting; single control strings toggle warnings
+weakfieldstest                | keep        | -                     | the checker: a `weak` field is an optional shared reference of a record or struct
 weakmetatabletest             | keep        | -                     | the standard library: a weak table drops entries nothing else holds and keeps the rest
 windowtest                    | keep        | -                     | the standard library: frames run and end when the platform closes the window; size and scale changes raise the revision between frames
 workerreporttest              | keep        | -                     | the compiler: Process report transport controls through the ordinary installed CLI; keeps the process starts that test stdout and stderr

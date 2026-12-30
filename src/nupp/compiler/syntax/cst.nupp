@@ -1418,6 +1418,9 @@ export record FieldDecl is Hints
     --- Its type.
     type: Node?
 
+    --- The `weak` before the name of a field that doesn't keep its object alive.
+    weakTok: lexer.Token?
+
     --- The integer width after a C bitfield's second colon.
     bitWidth: lexer.Token?
 

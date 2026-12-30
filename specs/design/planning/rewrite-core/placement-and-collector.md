@@ -194,10 +194,11 @@ foreign operation fails admission before it can expose a dangling edge.
 Unknown calls must conservatively allow retention until verified.
 
 If no bounded common owner or valid order can be proved for a strong
-store, refuse it and explain the closing edge. Show where a weak field
-or shared owner could express the intended relationship. Test detachment
-after publication and cache eviction. Never coalesce a growing session
-at run time or silently weaken an edge.
+store, it is a compile error, even in a program that was legal before. The
+diagnostic explains the closing edge and shows where a weak field, a
+shared region or a different structure could express the intended
+relationship. Test detachment after publication and cache eviction. Never
+coalesce a growing session at run time or silently weaken an edge.
 
 ### Regions
 

@@ -11,6 +11,9 @@ What a cleared entry still claimed, such as the value under a weak key, is owed 
 release. It waits in the heap's list of weak tables, which only a collection uses
 otherwise, and `claims.drain` pays it. So a chain of weak entries needs no stack.
 
+A record's `weak` field uses the same links, by the address of its slot. The slot's
+bits don't say that it is weak, so freeing a record asks here for each field.
+
 A value that leads back to its own weak key keeps the key alive for as long as the
 table lives. A collection would free both, and a count can't see it. Such a value has
 to belong to the key itself instead.
@@ -33,12 +36,17 @@ const LINKED: uint64 = 4ULL
 --- looks like this.
 const ARRAY_ENTRY: uint64 = 0x7ffe000000000000ULL
 
+--- The holder of a link from a field, whose key is the address of the field's slot. No
+--- object is at this address.
+const FIELD_HOLDER: uint64 = 1ULL
+
 const LINK_WORDS: uint64 = 3ULL
 const LINK_BYTES: uint64 = 24ULL
 const FEWEST_LINKS: uint64 = 8ULL
 
 --- Links in open addressing by the object they name: its address, the table's and the
---- entry's key. An address of zero is an empty bucket. Zeroed storage holds none.
+--- entry's key, or `FIELD_HOLDER` and a field's slot. An address of zero is an empty
+--- bucket. Zeroed storage holds none.
 export struct Links
     base: uint64
     mask: uint64
@@ -162,12 +170,12 @@ local function link(h: heap.Heap*, links: Links*, value: uint64, holder: uint64,
     end
 end
 
---- Removes one link from `holder` to the object `value`. An object left with the mark
---- and no link costs one search when it dies.
-local function unlink(links: Links*, value: uint64, holder: uint64, key: uint64): nil
+--- Removes one link from `holder` to the object `value`, and answers whether there was
+--- one. An object left with the mark and no link costs one search when it dies.
+local function unlink(links: Links*, value: uint64, holder: uint64, key: uint64): boolean
     @unsafe do
         if links.base == 0ULL then
-            return
+            return false
         end
         local target = native.address(heap.objectHeader(value) as voidptr)
         local bucket = objecthash.slotHash(target) & links.mask
@@ -175,11 +183,39 @@ local function unlink(links: Links*, value: uint64, holder: uint64, key: uint64)
         while found ~= 0ULL do
             if found == target and word(links, bucket, 1ULL) == holder and word(links, bucket, 2ULL) == key then
                 eraseAt(links, bucket)
-                return
+
+                return true
             end
             bucket = (bucket + 1ULL) & links.mask
             found = word(links, bucket, 0ULL)
         end
+
+        return false
+    end
+end
+
+--- Whether the field at `slot` holds the object `value` weakly. Its link goes, as the
+--- field is about to be freed or stored again.
+export function leaveField(links: Links*, slot: uint64, value: uint64): boolean
+    if not heap.isObject(value) then
+        return false
+    end
+    @unsafe do
+        if heap.objectHeader(value).color as uint64 ~= LINKED then
+            return false
+        end
+    end
+
+    return unlink(links, value, FIELD_HOLDER, slot)
+end
+
+--- Stores a value the caller borrows, or nil, in the weak field at `slot`, and claims
+--- nothing. The slot stays where it is until `leaveField`.
+export function setField(h: heap.Heap*, links: Links*, slot: uint64, value: uint64): nil
+    leaveField(links, slot, native.load64(native.pointer(slot), 0))
+    native.store64(native.pointer(slot), 0, value)
+    if heap.isObject(value) then
+        link(h, links, value, FIELD_HOLDER, slot)
     end
 end
 
@@ -266,7 +302,20 @@ local function clearHashed(h: heap.Heap*, links: Links*, o: heap.Header*, t: hea
     end
 end
 
---- Clears every weak entry that names the object `o`, whose last claim just ended.
+--- Clears the entry of table `o` that a link names by `key`.
+local function clearEntry(h: heap.Heap*, links: Links*, o: heap.Header*, key: uint64): nil
+    @unsafe do
+        local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
+        if key & values.TAG_MASK == ARRAY_ENTRY then
+            clearArray(o, t, key & values.PAYLOAD)
+        else
+            clearHashed(h, links, o, t, key)
+        end
+    end
+end
+
+--- Clears every weak entry and field that names the object `o`, whose last claim just
+--- ended.
 export function clear(h: heap.Heap*, links: Links*, o: heap.Header*): nil
     @unsafe do
         if o.color as uint64 ~= LINKED then
@@ -281,14 +330,13 @@ export function clear(h: heap.Heap*, links: Links*, o: heap.Header*): nil
         local found = word(links, bucket, 0ULL)
         while found ~= 0ULL do
             if found == target then
-                local holder = native.pointer(word(links, bucket, 1ULL)) as heap.Header*
+                local holder = word(links, bucket, 1ULL)
                 local key = word(links, bucket, 2ULL)
                 eraseAt(links, bucket)
-                local t = native.pointer(native.address(holder as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
-                if key & values.TAG_MASK == ARRAY_ENTRY then
-                    clearArray(holder, t, key & values.PAYLOAD)
+                if holder == FIELD_HOLDER then
+                    native.store64(native.pointer(key), 0, values.NIL)
                 else
-                    clearHashed(h, links, holder, t, key)
+                    clearEntry(h, links, native.pointer(holder) as heap.Header*, key)
                 end
                 -- Erasing moved other links, so start this object's search again.
                 bucket = objecthash.slotHash(target) & links.mask

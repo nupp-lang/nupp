@@ -190,18 +190,27 @@ local function put(names: Names, name: string, given: Expression): nil
     names.gone[name] = alwaysNil(names, given)
 end
 
+-- Whether nothing that follows `body` runs after it.
+local function departs(body: {Statement}): boolean
+    local last = body[#body]
+
+    return last ~= nil and (last.kind == "return" or last.kind == "break" or last.kind == "continue")
+end
+
 -- Takes what `body`, which may have run, assigns out of what is known: a name stays nil
--- where the body gave it nil too.
-local function forget(names: Names, body: {Statement}): nil
+-- where the body gave it nil too, or left with what it gave it. The checker refuses to
+-- order a value that is always nil, even behind a test for nil.
+local function forget(names: Names, body: {Statement}, within: boolean?): nil
+    local left = within == true or departs(body)
     for _, each in ipairs(body) do
         if each.kind == "assign" then
             local name = each.names[1]
             local gone = names.gone[name] == true
             put(names, name, each.values[1])
-            names.gone[name] = gone and names.gone[name] == true
+            names.gone[name] = gone and (left or names.gone[name] == true)
         end
-        forget(names, each.body)
-        forget(names, each.otherwise)
+        forget(names, each.body, left)
+        forget(names, each.otherwise, left)
     end
 end
 

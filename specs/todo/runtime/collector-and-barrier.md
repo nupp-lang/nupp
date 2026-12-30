@@ -66,6 +66,11 @@ so an object held only by a dead one stays visible in a weak table until a
 drain reaches it. Drains must therefore run at fixed points with a fixed
 number of steps, or a replay sees other entries.
 
+A `weak` field leaves the same kind of link, by the address of its slot, so
+the last release empties the field before it returns. Nothing in the object
+marks the slot as weak. Freeing an object asks for the link only when a field
+names something that has links. A slot that moves has to be linked again.
+
 An entry whose value leads back to its weak key never goes, as each keeps
 the other. A collection freed those. Move such a value into the key itself
 before the switch.
@@ -73,9 +78,11 @@ before the switch.
 A region can own cyclic data. Track only external obligations on its
 boundary. Do not collapse a whole workspace into a region. Between owners
 require a proof of acyclicity or a verified order at a dynamic boundary.
-For the unresolved case of mutation after publication, see
-[cycles](../../design/planning/rewrite-core/placement-and-collector.md#cycles).
-The compatibility task below blocks deletion until that case is resolved.
+A store that could close an ownership cycle, and for which inference finds no
+bounded common owner, is a compile error under the
+[cycle rule](../../design/planning/rewrite-core/placement-and-collector.md#cycles).
+The compatibility tasks below move Nupp's own sources to that rule, and deletion
+waits for them.
 
 ### Stores and history
 
@@ -100,7 +107,9 @@ During development run old and new images separately against the same
 oracles. Convert libraries, compiler caches, the language server, native
 handles, tasks and loaded chunks before removing the old route. The pinned
 seed must remain readable and able to build the next compiler throughout.
-No new manifest key or lifetime syntax is required.
+No new manifest key or lifetime syntax is required. The one new word is
+`weak` on a field. The compiler's own sources can use it only after a seed
+that understands it is pinned, so its checker and storage land first.
 
 ### Deleted
 
@@ -123,7 +132,8 @@ graph TD
     ownership_queue["ownership-queue Bound deferred storage work (R6)"]
   end
   subgraph phase_ownership_compatibility["ownership-compatibility Preserve graph semantics (R1, R6)"]
-    ownership_mutable_cycles["ownership-mutable-cycles Resolve cycles after publication"]
+    ownership_weak_fields["ownership-weak-fields Add weak fields"]
+    ownership_mutable_cycles["ownership-mutable-cycles Refuse cyclic ownership"]
     ownership_revisions["ownership-revisions Bound compiler and server retention"]
     collector_verification_modes["collector-verification-modes Verify ownership in stress builds"]
   end
@@ -160,7 +170,8 @@ graph TD
   collector_untraced_space --> ownership_runtime
   ownership_runtime --> collector_barrier_elision
   collector_barrier_elision --> ownership_queue
-  ownership_queue --> ownership_mutable_cycles
+  ownership_queue --> ownership_weak_fields
+  ownership_weak_fields --> ownership_mutable_cycles
   ownership_mutable_cycles --> ownership_revisions
   ownership_revisions --> collector_verification_modes
   collector_verification_modes --> collector_safepoint_elision
@@ -202,12 +213,19 @@ graph TD
   - [ ] `ownership-queue` Bound deferred storage work (R6)
     - Exercise overload, cancellation and shutdown. Verify backpressure at a documented byte limit, immediate weak invalidation and no deferred application cleanup.
 - [ ] `ownership-compatibility` Preserve graph semantics (R1, R6) (**PHASE**)
-  - [ ] `ownership-mutable-cycles` Resolve cycles after publication
+  - [ ] `ownership-weak-fields` Add weak fields
+    - Door: one-way: `weak` before a field's name becomes part of the language.
+    - Parse, format and check a [weak field](../../design/planning/rewrite-core/language-core.md#weak-fields-and-ownership-rings). A field whose type isn't an optional shared reference is refused with a fix. A field, local or method named `weak` still compiles.
+    - A read after the last release gives nil in native code and in the interpreter, also when the object's storage was reused. A read keeps the object alive until the result's last use. Copies, snapshots and replay preserve the field.
+  - [ ] `ownership-mutable-cycles` Refuse cyclic ownership
     - Test a self-cycle, mutual references, cyclic closures, a callback linking two older owners, weak cache back edges and a detached cycle per edit. Preserve strong identity and show bounded retained bytes without runtime graph discovery.
-    - A failure to handle an existing legal program blocks cutover. Record any required source change in the language contract for approval before implementing it.
+    - A potential ownership cycle that inference cannot resolve is a compile error. The diagnostic names each reference on the cycle, says why no common owner fits, and shows how to fix it.
+    - Fix affected sources with `weak`, a shared region or restructuring. A change of this kind needs no approval of its own.
+    - Measure refusals, required source changes and false positives across the compiler and the language server. A false positive is a refused store that could not have closed an ownership cycle.
+    - Cutover requires the migrated sources to pass, without weakening memory safety.
   - [ ] `ownership-revisions` Bound compiler and server retention
     - Hold old results, syntax trees, tokens and sessions across edits, replacement, cancellation and close. Compare released and retained samples to the same control, with a fixed cache, reader count and history depth.
-    - Test the compiler and server without source ownership annotations. Include fresh diagnostics, semantic tokens, formatting and the stdio protocol.
+    - Test the compiler and server with no ownership annotations beyond the `weak` fields and regions that break cycles. Include fresh diagnostics, semantic tokens, formatting and the stdio protocol.
   - [ ] `collector-verification-modes` Verify ownership in stress builds
     - Force each error edge, quarantine released pages and compare output and identity with the existing runtime. A missing owner, duplicate release or stale read fails at its source.
 - [ ] `collector-safepoints` Poll only where a request can need it (**PHASE**)

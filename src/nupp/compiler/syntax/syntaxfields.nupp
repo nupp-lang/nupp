@@ -1064,6 +1064,11 @@ function FieldDecl.annotations(view: View, record: any): {any}?
     return nodes(view, record, 37, 6, "annotations", "FieldDecl.annotations")
 end
 
+--- The `weak` before the name of a field that doesn't keep its object alive.
+function FieldDecl.weakTok(view: View, record: any): any
+    return token(view, record, 37, 7, "weakTok", "FieldDecl.weakTok")
+end
+
 syntaxfields.FieldDecl = FieldDecl
 
 --- `[K]: V` in a declaration.

@@ -13,6 +13,7 @@ is `other`, which may be anything, a parameter included.
 ]]
 
 local cst = require("nupp.compiler.syntax.cst")
+local heapfacts = require("nupp.compiler.heapfacts")
 local storeeffects = require("nupp.compiler.storeeffects")
 
 const MAX_PARAMS: integer = storeeffects.MAX_PARAMS
@@ -273,14 +274,41 @@ local function fieldOf(node: any): string
     return ANY
 end
 
+--- One store of a reference into an object, or one that takes a reference out.
+export type Stored = {
+    --- The index expression stored to, the call that puts an element in or takes one
+    --- out, or the name of a variable that functions share.
+    at: any,
+
+    --- The object that changes, or nil for a variable.
+    holder: any?,
+
+    --- What is stored, or nil where a call takes an element out.
+    value: any?,
+
+    --- Whether the value is always one this body made and stores nowhere else.
+    fresh: boolean,
+
+    --- Whether the holder is always one this body made and nothing holds yet.
+    private: boolean
+}
+
 --- The module's facts, as one body's calls read them.
 export type Reading = {
+    --- Told each store of the body, once.
+    store: (function(Stored): nil)?,
+
     --- The visible callee of a call, or nil.
     resolve: function(any): any,
 
     --- The function an expression is, or nil.
     functionOf: function(any): any
 }
+
+-- What stands for a constructor's `self` where each value made in a body has its site.
+const SELF = {}
+
+const LOOPS: {[string]: boolean} = {whileStmt = true, repeatStmt = true, fornumStmt = true, forinStmt = true}
 
 --- Infers what one body's results are and what it replaces, once the store facts of the
 --- body and of what it calls are known.
@@ -293,7 +321,7 @@ export type Reading = {
 --- @param contents the syntax it runs
 export function infer(info: any, contents: any, reading: Reading): Owns
     local stores = storeeffects.of(info.summary)
-    if contents == nil or stores.top then
+    if contents == nil or stores.top and reading.store == nil then
         return unknown
     end
     local origins: {[any]: Origin} = {}
@@ -306,6 +334,8 @@ export function infer(info: any, contents: any, reading: Reading): Owns
     end
 
     local nodes: {any} = {}
+    -- The innermost loop around each node, a loop's own being the one outside it.
+    local loopOf: {[any]: any} = {}
     -- What the functions written inside this one name.
     local captured: {any} = {}
 
@@ -316,7 +346,7 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         end
     end
 
-    local function collect(node: any, inner: boolean): nil
+    local function collect(node: any, inner: boolean, loop: any): nil
         if cst.isToken(node) then
             local binding = node.kind == "name" and node.definition or nil
             if binding and selfNamed and node.text == "self" and origins[binding] == nil then
@@ -331,6 +361,7 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         end
         if not inner then
             nodes[#nodes + 1] = node
+            loopOf[node] = loop
             if node.kind == "localStmt" or node.kind == "forinStmt" then
                 for _, each in ipairs(node.names or {}) do
                     declare(each)
@@ -343,11 +374,11 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         end
         local within = inner or storeeffects.nested[node.kind] == true
         for _, child in ipairs(node) do
-            collect(child, within)
+            collect(child, within, LOOPS[node.kind] and node or loop)
         end
     end
 
-    collect(contents, false)
+    collect(contents, false, nil)
 
     local out: Owns = {top = false, made = 0, other = 0, same = {}, parts = {}, writes = {}, puts = {}}
     local changed = false
@@ -364,15 +395,50 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         local slots = later[call] or {}
         later[call] = slots
         slots[slot] = slots[slot] or {}
+        loopOf[slots[slot]] = loopOf[call]
 
         return slots[slot]
     end
 
+    -- Where in `nodes` each value made here may start to be held, once that is asked
+    -- for, and where the walk is. A capture may hold it from the start.
+    local holds: {[any]: {integer}}? = nil
+    local place: integer = 0
+    local stored: {{
+        event: Stored,
+        value: Origin,
+        holder: Origin?,
+        place: integer
+    }} = {}
+
     local function share(origin: Origin): nil
+        if holds ~= nil and origin.same & 1 ~= 0 then
+            local places = holds[SELF] or {}
+            holds[SELF] = places
+            places[#places + 1] = place
+        end
         for site in pairs(origin.made) do
+            if holds ~= nil then
+                local places = holds[site] or {}
+                holds[site] = places
+                places[#places + 1] = place
+            end
             if not shared[site] then
                 shared[site], changed = true, true
             end
+        end
+    end
+
+    local function tell(at: any, holder: any, value: any, stores: Origin, into: Origin?): nil
+        if holds ~= nil then
+            stored[
+                #stored + 1
+            ] = {
+                event = {at = at, holder = holder, value = value, fresh = false, private = false},
+                value = stores,
+                holder = into,
+                place = place
+            }
         end
     end
 
@@ -538,6 +604,12 @@ export function infer(info: any, contents: any, reading: Reading): Owns
     end
 
     local function visitCall(call: any): nil
+        local library = holds ~= nil and heapfacts.libraryOf(call) or nil
+        if library == "table.remove" or library == "table.insert" then
+            local given: {any} = call.args.exprs or {}
+            local value = library == "table.insert" and given[#given] or nil
+            tell(call, given[1], value, evaluate(value, 1), evaluate(given[1], 1))
+        end
         if storeeffects.reads(call) then
             return
         end
@@ -587,9 +659,10 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         end
     end
 
-    local function assign(target: any, value: Origin): nil
+    local function assign(target: any, value: Origin, expr: any): nil
         if storeeffects.indexKinds[target.kind] then
             local holder = evaluate(target.obj, 1)
+            tell(target, target.obj, expr, value, holder)
             local field = fieldOf(target)
             share(value)
             replaces(holder, field)
@@ -603,6 +676,7 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         end
         local origin = origins[storeeffects.definition(target)]
         if origin == nil then
+            tell(target, nil, expr, value, nil)
             share(value)
         else
             changed = join(origin, value) or changed
@@ -619,7 +693,7 @@ export function infer(info: any, contents: any, reading: Reading): Owns
             if declares then
                 changed = join(assert(origins[target.definition]), value) or changed
             else
-                assign(target, value)
+                assign(target, value, expr)
             end
         end
     end
@@ -632,7 +706,7 @@ export function infer(info: any, contents: any, reading: Reading): Owns
             assignEach(node.targets or {}, node.exprs or {}, false)
         elseif kind == "compoundAssign" then
             local copied = storeeffects.isCopied(node.target.inferredType)
-            assign(node.target, copied and nowhere() or anywhere())
+            assign(node.target, copied and nowhere() or anywhere(), node)
         elseif kind == "forinStmt" then
             -- An iterator of the library's walks its first argument.
             local source = (node.exprs or {})[1]
@@ -672,9 +746,8 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         end
     end
 
-    local settled = false
-    for _ = 1, MAX_ROUNDS do
-        changed, known = false, {}
+    local function visitAll(): nil
+        changed, known, place = false, {}, 0
         for _, binding in ipairs(captured) do
             local origin = origins[binding]
             if origin ~= nil then
@@ -685,13 +758,74 @@ export function infer(info: any, contents: any, reading: Reading): Owns
                 changed = join(origin, anywhere()) or changed
             end
         end
-        for _, node in ipairs(nodes) do
+        for index, node in ipairs(nodes) do
+            place = index
             visit(node)
         end
+    end
+
+    -- Whether a store sees a value of `site` at most once: each turn of a loop around
+    -- the store makes another.
+    local function once(site: any, at: integer): boolean
+        local around, wanted = loopOf[site], loopOf[nodes[at]]
+        while around ~= nil and around ~= wanted do
+            around = loopOf[around]
+        end
+
+        return around == wanted
+    end
+
+    -- Whether `origin` is the object that this constructor is still filling.
+    local building = info.node ~= nil and info.node.kind == "constructorDecl"
+
+    local function onlySelf(origin: Origin): boolean
+        return building
+            and not origin.other
+            and origin.same == 1
+            and next(origin.parts) == nil
+            and next(origin.made) == nil
+    end
+
+    local function onlyMade(origin: Origin): boolean
+        return not origin.other and origin.same == 0 and next(origin.parts) == nil
+    end
+
+    local function tellStores(told: function(Stored): nil, sure: boolean): nil
+        local held: {[any]: {integer}} = {}
+        holds = held
+        visitAll()
+        holds = nil
+        for _, each in ipairs(stored) do
+            local event = each.event
+            event.fresh = sure and onlyMade(each.value)
+            for site in pairs(each.value.made) do
+                event.fresh = event.fresh and #(held[site] or {}) <= 1 and once(site, each.place)
+            end
+            local holder = each.holder
+            event.private = sure and holder ~= nil and (onlyMade(holder) or onlySelf(holder))
+            for _, place in ipairs(event.private and onlySelf(holder as Origin) and held[SELF] or {}) do
+                event.private = event.private and place > each.place
+            end
+            for site in pairs(holder and holder.made or {}) do
+                event.private = event.private and once(site, each.place)
+                for _, place in ipairs(held[site] or {}) do
+                    event.private = event.private and place > each.place
+                end
+            end
+            told(event)
+        end
+    end
+
+    local settled = false
+    for _ = 1, MAX_ROUNDS do
+        visitAll()
         if not changed then
             settled = true
             break
         end
+    end
+    if reading.store ~= nil then
+        tellStores(reading.store, settled)
     end
     if not settled then
         return unknown
@@ -780,4 +914,31 @@ export function run(
     ): Owns
         return infer(info, contentsOf(info.body), {resolve = resolve, functionOf = functionOf})
     end)
+end
+
+--- Tells `store` each store of a module, once `run` has settled, with the function it
+--- is in, or nil for the module's own statements.
+export function stores(
+    root: any,
+    functions: {any},
+    byDefinition: {[any]: any},
+    known: function(any, {[any]: any}): any,
+    contentsOf: function(any): any,
+    store: function(any, Stored): nil
+): nil
+    local resolve, functionOf = storeeffects.lookups(byDefinition, known, |found: any| -> found)
+    infer({body = root, summary = {}, paramNames = {}, params = {}}, root, {
+        resolve = resolve,
+        functionOf = functionOf,
+        store = |stored: Stored| -> store(nil, stored)
+    })
+    for _, info in ipairs(functions) do
+        if info.body and not info.restored then
+            infer(info, contentsOf(info.body), {
+                resolve = resolve,
+                functionOf = functionOf,
+                store = |stored: Stored| -> store(info, stored)
+            })
+        end
+    end
 end
