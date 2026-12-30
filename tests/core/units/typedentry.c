@@ -2,6 +2,7 @@
  * @file
  * @brief Runs the unit of typed.nupp in a bridge its text is linked into.
  */
+
 /* RTLD_DEFAULT is not in ISO C. */
 #define _GNU_SOURCE
 
@@ -41,8 +42,7 @@ void *nupp_resolve (const char *library, const char *symbol) {
 /* Bundle inputs are the number of the entry, which is 0, and its arguments. */
 uint64_t nupp_catalog_entry (const uint64_t *packet, uint64_t *output) {
   const uint64_t *input = (const uint64_t *)(uintptr_t)packet[PACKET_INPUT];
-  const uint64_t *imports =
-      (const uint64_t *)(uintptr_t)packet[PACKET_IMPORTS];
+  const uint64_t *imports = (const uint64_t *)(uintptr_t)packet[PACKET_IMPORTS];
   struct nativeprogram program;
 
   if (packet[PACKET_INPUT_WORDS] != ARGUMENTS + 1 ||

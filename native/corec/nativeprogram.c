@@ -49,10 +49,9 @@ int nuppprogramopen (struct nativeprogram *program, const uint64_t *imports) {
 
   program->call.imports = imports;
   program->call.spill = room + SERVICES_BYTES + CONTEXT_BYTES;
-  program->services =
-      nuppownedcall(&program->call,
-                    nupp_program_nupp_runtime_core_guestscope_prepareOwned,
-                    OWNED_ARGUMENTS(room, SERVICES_BYTES));
+  program->services = nuppownedcall(
+      &program->call, nupp_program_nupp_runtime_core_guestscope_prepareOwned,
+      OWNED_ARGUMENTS(room, SERVICES_BYTES));
   program->context = 0;
 
   if (program->services != 0) {

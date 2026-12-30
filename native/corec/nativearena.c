@@ -7,6 +7,7 @@
  *
  *     base ... base + bytes | GUARD_BYTES, no access | SIGNAL_STACK_BYTES
  */
+
 /* MAP_ANONYMOUS and sigaltstack are not in ISO C. */
 #define _GNU_SOURCE
 
