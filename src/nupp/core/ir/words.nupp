@@ -1,0 +1,65 @@
+--[[
+Words of 32 bits that are written at their end, for what emits a module of the typed IR
+(nupp.core.ir.emit). They lie in memory as they will in the file, so nothing converts them:
+`text` copies them out whole.
+]]
+local storage = require("nupp.runtime.storage")
+
+export record Words
+    --- The words, by place from 0. Those from `count` on mean nothing.
+    view: any
+
+    count: integer
+
+    -- What the view is of, and how many words it has room for.
+    bytes: any
+    room: integer
+end
+
+const BYTES = 4
+const MOST = 0xFFFFFFFF
+const FIRST_ROOM = 64
+
+const allocate: function(count: integer): any = storage.allocateBytes as any
+const cast: function(element: any, view: any): any = storage.castElements as any
+const copy: function(to: any, from: any, count: integer): nil = storage.copy as any
+const string_: function(from: any, count: integer): string = storage.string as any
+
+local function of(room: integer): (any, any)
+    local bytes = allocate(room * BYTES)
+
+    return bytes, cast(storage.scalar("uint32"), bytes)
+end
+
+--- No words yet.
+export function new(): Words
+    local bytes, view = of(FIRST_ROOM)
+
+    return Words(view = view, count = 0, bytes = bytes, room = FIRST_ROOM)
+end
+
+--- Puts `value` at the end.
+--- @raises string when it doesn't fit in a word
+export function put(w: Words, value: integer): nil
+    if value < 0 or value > MOST then
+        error("typed IR module: " .. tostring(value) .. " doesn't fit in 32 bits", 0)
+    end
+    local at = w.count
+    if at == w.room then
+        local bytes, view = of(at * 2)
+        copy(bytes, w.bytes, at * BYTES)
+        w.bytes, w.view, w.room = bytes, view, at * 2
+    end
+    w.view[at] = value
+    w.count = at + 1
+end
+
+--- The word at `at`, from 0, which has to be there.
+export function at(w: Words, at_: integer): integer
+    return w.view[at_] as integer
+end
+
+--- The bytes of all of them.
+export function text(w: Words): string
+    return w.count == 0 and "" or string_(w.bytes, w.count * BYTES)
+end
