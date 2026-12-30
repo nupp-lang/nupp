@@ -1,16 +1,17 @@
 -- Writes a program of the portable typed IR as native code, for the linker:
 --
---   nupp run tests/compiler/checks/nativebuild.nupp FILE.ir DIRECTORY [TARGET]
+--   nupp run tests/compiler/checks/nativebuild.nupp FILE.ir DIRECTORY TARGET
 --   sh scripts/core-bridge --program=DIRECTORY
 --
 -- FILE.ir is a sealed module whose requires are calls and which has the function that
 -- starts it, as tests/compiler/checks/native.nupp keeps one (`NUPP_NATIVE_KEEP`).
 -- Beside it FILE.ir.adapters names the adapter of each function, one a line.
 local loader: any = require
+local files: any = loader("io")
 local memories: any = loader("nupp.core.ir.memory")
 local modules: any = loader("nupp.core.ir.module")
 local nativeprogram: any = loader("nupp.core.nativeprogram")
-local sharedcache: any = loader("nupp.compiler.project.sharedcache")
+local sharedcache: any = loader("nupp.core.sharedcache")
 
 local arg: any = io.cli.args
 local ROOT: any = assert(os.getenv("NUPP_COMPILER_ROOT"), "NUPP_COMPILER_ROOT names no checkout")
@@ -19,7 +20,7 @@ local ROOT: any = assert(os.getenv("NUPP_COMPILER_ROOT"), "NUPP_COMPILER_ROOT na
 const START = "start"
 
 local function read(path: any): any
-    local file: any = assert(io.open(path, "rb"))
+    local file: any = assert(files.open(path, "rb"))
     local bytes: any = file:read("*a")
     file:close()
 
@@ -27,7 +28,7 @@ local function read(path: any): any
 end
 
 local function write(path: any, bytes: any): nil
-    local file: any = assert(io.open(path, "wb"))
+    local file: any = assert(files.open(path, "wb"))
     file:write(bytes)
     file:close()
 end
@@ -41,10 +42,9 @@ local function adapters(path: any): any
     return out
 end
 
-local path: any, directory: any = arg[1], arg[2]
-assert(path ~= nil and directory ~= nil, "usage: nativebuild.nupp FILE.ir DIRECTORY [TARGET]")
-local target: any = arg[3] or loader("nupp.core.coretarget").current()
-local file: any = assert(io.open(directory .. "/runtime.s", "wb"))
+local path: any, directory: any, target: any = arg[1], arg[2], arg[3]
+assert(target ~= nil, "usage: nativebuild.nupp FILE.ir DIRECTORY TARGET")
+local file: any = assert(files.open(directory .. "/runtime.s", "wb"))
 nativeprogram.emit(
     {
         module = modules.open(memories.ofString(read(path)), {}),
