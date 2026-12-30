@@ -593,6 +593,25 @@ export function programs(all: any): ({any}, {any})
         return add(p, times(p, floor, 100), found)
     end)
 
+    function_("shown", {passed(k.any, REF)}, {passed(k.string, OWN)}, function(p: Program, _: {integer}): nil
+        finish(p, library(p, "STRING_REP", {any_(p, text(p, "ab")), any_(p, int(p, 4))}, "string"))
+    end)
+
+    -- The text of a table whose metatable makes it, and the operator of two values that
+    -- may be Sets.
+    program("methodical", function(p: Program, a: integer, b: integer): integer
+        local nothing = op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
+        local meta = library(p, "TABLE_NEW", {nothing, nothing}, "any")
+        library(p, "RAWSET", {meta, any_(p, text(p, "__tostring")), functionNamed(p, "runs.shown")}, "any")
+        local held = library(p, "TABLE_NEW", {nothing, nothing}, "any")
+        library(p, "SETMETATABLE", {held, meta}, "any")
+        local shown = switching(p, "TOSTRING", {held}, "string")
+        local length = op(p, "length", k.string, {shown}, {}, {value(p, k.i64, PLAIN)})[1]
+        local both = switching(p, "SET_BITWISE", {any_(p, int(p, 1)), any_(p, a), any_(p, b)}, "any")
+
+        return add(p, times(p, length, 1000), holds(p, both, k.i64))
+    end)
+
     return out, {{type = square, member = "tests.Shape.area", calls = "runs.area"}}
 end
 
@@ -649,5 +668,7 @@ export const NATIVE_CASES: {
     case("task", 5, 40, 3100045),
     case("nested", 5, 40, 3100045),
     case("services", -7, 12, -388),
-    case("services", 8, -3, 397)
+    case("services", 8, -3, 397),
+    case("methodical", 5, 10, 8015),
+    case("methodical", 1, 3, 8003)
 }
