@@ -6,6 +6,8 @@ with these sections, each there once and in this order:
     STRINGS   the strings it names
     TYPES     the types it names
     PROGRAM   the module's name
+    FUNCTIONS count, then each function's name, its revision, what it takes and gives, and
+              what a frame is at each point one waits at (nupp.core.ir.saveframes)
     SHELLS    count, then each object's tag and what it takes to make it empty
     BODIES    what each object holds, in the same order
     STATE     the module's variables, the tasks and the values saved beside them
@@ -16,8 +18,10 @@ its bits, a boolean 0 or 1, and a reference the object's number. A struct is its
 words. An optional is a word that says whether there is a value, and then the value's words
 or as many 0s, but one of a reference is only that, since no object is 0.
 
-A function is its name and its revision, which tells what it does apart whatever module it
-is in, so a save goes on where the functions in it are the same and others have changed.
+A function is its number in `FUNCTIONS`. Its revision tells what it does apart whatever
+module it is in, so a save goes on where the functions in it are the same and others have
+changed. One that was edited goes on too where nupp.core.ir.schema finds all that the new
+one reads after the point, and the save is refused where it doesn't.
 
 A frame is a function, the number of the point it waits at, and the words of what it reads
 after it, by value number. A task that waits for something has that too, so what waits is
@@ -41,9 +45,10 @@ export const STRINGS = 1
 
 export const TYPES = 2
 export const PROGRAM = 3
-export const SHELLS = 4
-export const BODIES = 5
-export const STATE = 6
+export const FUNCTIONS = 4
+export const SHELLS = 5
+export const BODIES = 6
+export const STATE = 7
 
 --- What an object is.
 export const TEXT = 1

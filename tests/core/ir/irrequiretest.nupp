@@ -9,6 +9,7 @@ local checker: any = loader("nupp.core.ir.verify")
 local dynamic: any = loader("nupp.core.ir.dynamic")
 local interpret: any = loader("nupp.core.ir.interpret")
 local ir: any = loader("nupp.core.ir.graph")
+local objects: any = loader("nupp.core.ir.objects")
 local requires: any = loader("nupp.core.lowering.own.typed.requires")
 local tasks: any = loader("nupp.core.ir.task")
 
@@ -184,6 +185,37 @@ function M.aComputedNameFindsAModuleByItsAlias(): nil
         test.eq(gave, gives)
     end
     test.eq(#ran, 2)
+end
+
+-- A worker's instance runs the module that serves it, and any other the program's own.
+function M.aWorkerStartsWithItsOwnModule(): nil
+    for _, serves in ipairs({true, false}) do
+        local w = typedir.world()
+        declareModule(w, "a", nil, true)
+        declareModule(w, "serves", nil, false)
+        local asked: any = nil
+        w.host["HOST_SYSTEM_INTEGER"] = function(t: any, given: {any}): {any}
+            asked = dynamic.bare(given[1])
+
+            return {serves and dynamic.dynamic(t.program, 1) or objects.NIL}
+        end
+        w.unit.module = "a"
+        requires.add(w.unit, {{name = "a", calls = "a.chunk"}, {name = "serves", calls = "serves.chunk"}})
+        local name = requires.start(w.unit, "serves")
+        local ran: {string} = {}
+        w.host["tests.tell"] = function(_: any, given: {any}): {any}
+            ran[#ran + 1] = given[1]
+
+            return {}
+        end
+        for _, g in ipairs(w.unit.functions) do
+            checker.graph(g, w.all)
+        end
+        local task = interpret.start(typedir.program(w.unit, w.host), name, {})
+        test.eq(interpret.run(task), "done")
+        test.eq(asked, 6)
+        test.eq(table.concat(ran, " "), serves and "serves" or "a")
+    end
 end
 
 function M.aModuleThatIsntThereIsRefused(): nil

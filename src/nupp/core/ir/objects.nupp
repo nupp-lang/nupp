@@ -50,7 +50,6 @@ export record Entries
     --- What its length is: the last of the integer keys from 1 on that has a value.
     border: integer
 
-    metatable: Object?
     frozen: boolean
 end
 
@@ -159,6 +158,9 @@ export record Heap
 
     --- Those whose last claim ended, the next one to be freed last.
     ending: {Object}
+
+    --- The metatable of each table that has one, by the table.
+    metatables: {[Object]: Object}
 end
 
 --- Stops a program that does what the verifier refuses.
@@ -283,8 +285,8 @@ export function free(heap: Heap, object: Object): nil
             release(heap, key)
             release(heap, held.values[place])
         end
-        release(heap, held.metatable)
-        object.entries = nil
+        release(heap, heap.metatables[object])
+        heap.metatables[object], object.entries = nil, nil
     end
     object.fields = {}
     for _, member in ipairs(object.members) do

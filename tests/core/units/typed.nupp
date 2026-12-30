@@ -10,10 +10,26 @@ local loader: any = require
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io
 local arg: any = io.cli.args
+local ROOT: any = loader("nupp.core.compilerroot").resolve(arg[0], arg)
+
+-- Gives the library's calls their numbers without running their module, whose top level
+-- has more names than a module loaded from its source can.
+local function numberCalls(): nil
+    local file: any = assert(io.open(ROOT .. "/src/nupp/runtime/core/librarycalls.nupp", "rb"))
+    local calls: any = {}
+    for name, number in file:read("*a"):gmatch("export const ([%w_]+): uint64 = (%d+)ULL") do
+        calls[name] = tonumber(number) as integer as uint64
+    end
+    file:close()
+    local loaded: any = package.loaded
+    loaded["nupp.runtime.core.librarycalls"] = calls
+end
+
+numberCalls()
+
 local nativeprogram: any = loader("nupp.core.nativeprogram")
 local transport: any = loader("nupp.core.transportbundle")
 local sharedcache: any = loader("nupp.core.sharedcache")
-local ROOT: any = loader("nupp.core.compilerroot").resolve(arg[0], arg)
 local graph: any = loader("nupp.core.ir.graph")
 local adapters: any = loader("nupp.core.lowering.own.typed.adapters")
 local machine: any = loader("nupp.compiler.backend.ir")

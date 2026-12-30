@@ -237,7 +237,7 @@ function M.metamethodsAreCalledWithTheirOperands(): nil
     for _, event in ipairs({"__add", "__index", "__lt", "__len", "__eq", "__concat", "__newindex"}) do
         run("set", metatable, event, tasks.functionOf(running, "second"))
     end
-    t.value.entries.metatable = metatable.value
+    running.heap.metatables[t.value] = metatable.value
     test.eq(run("add", t, 5), 5)
     test.eq(run("get", t, "missing"), "missing")
     test.eq(run("concat", "left", t) == t.value, true)
