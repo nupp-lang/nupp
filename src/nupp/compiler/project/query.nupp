@@ -18,6 +18,8 @@ the cycle that a module checked long since has nothing to say, or not, by which
 module the cycle was entered at.
 ]]
 
+local claims = require("nupp.compiler.project.claims")
+
 --- A query a computation depended on, recorded while it ran.
 export record Dep
     --- The query's name.
@@ -67,6 +69,10 @@ export record Memo
     --- The last finished answer, while an unfinished one stands in its place that no
     --- kept answer was worked out from. The next finished one is compared with it.
     before: Memo?
+
+    --- What the value needs kept, held once by this entry. An answer that names no type
+    --- has none, nor has any in a session that lets nothing go.
+    claim: claims.Claim?
 end
 
 --- A running query. Computation frames collect their reads.
@@ -79,12 +85,18 @@ export record Frame
     --- The query being computed or validated, or nil for a frame that does neither.
     name: string?
 
+    --- What it is being computed for.
+    key: any
+
     --- Set when what this computes read the re-entrant edge of a cycle.
     open: boolean?
 
     --- Set when that edge led to a computation rather than to a validation, whose old
     --- value is whole.
     unfinished: boolean?
+
+    --- What the answer being computed will hold.
+    claim: claims.Claim?
 end
 
 --- How to compute one query.
@@ -102,6 +114,9 @@ export record Def
     --- Whether its answer is kept even when it read the re-entrant edge of a cycle.
     --- For a computation too large to repeat, whose caller settles it afterwards.
     keepsOpen: boolean?
+
+    --- Set for a query whose answers name no type, and so need nothing kept.
+    plain: boolean?
 end
 
 --- What is being done to an entry that something further in led back to.
@@ -148,6 +163,9 @@ export record Q
     --- older than what it read, and one validated over an open cycle stands, so what
     --- a session with no edit answers does not depend on proving any.
     edited: boolean
+
+    --- Who needs which types, in a session that lets old ones go.
+    claims: claims.Book?
 end
 
 --- A new, empty query database.
@@ -215,6 +233,22 @@ function Q:supplyInput(name: string, key: any, value: any): nil
     byInput[key] = Input(value = value, changedAt = self.revision)
 end
 
+-- Drops what a replaced entry held, but for the finished one `made` still keeps.
+local function retire(self: Q, entry: Memo?, made: Memo?): nil
+    local book = self.claims
+    if book == nil or entry == nil then
+        return
+    end
+    local kept = made and made.before
+    if entry ~= kept and entry.claim then
+        claims.drop(book, entry.claim as claims.Claim)
+        entry.claim = nil
+    end
+    if entry.before and entry.before ~= kept then
+        retire(self, entry.before, made)
+    end
+end
+
 --- Removes an overlay, so a derived definition (a disk read, say) takes over again.
 function Q:clearInput(name: string, key: any): nil
     self.revision = self.revision + 1
@@ -226,6 +260,7 @@ function Q:clearInput(name: string, key: any): nil
     -- invalidate any memoized fallback so it recomputes fresh
     local m = self.memo[name]
     if m then
+        retire(self, m[key], nil)
         m[key] = nil
     end
 end
@@ -285,6 +320,62 @@ local function markOpen(self: Q, unfinished: boolean?): nil
         end
         frame.open = true
         frame.unfinished = frame.unfinished or unfinished
+    end
+end
+
+-- The claim of the computation a value read now goes to. A lookup made inside another
+-- frame of the same computation still goes there. Validating keeps no value, and nor
+-- does an answer that names no type.
+local function reader(self: Q): claims.Claim?
+    for at = #self.stack, 1, -1 do
+        local frame = self.stack[at]
+        if frame.name ~= nil then
+            return frame.claim
+        end
+    end
+
+    return nil
+end
+
+-- Has the running computation need what the value of `entry` needs.
+local function takes(self: Q, entry: Memo?): nil
+    local claim = entry and entry.claim
+    local by = claim and reader(self)
+    if claim and by then
+        claims.use(by, claim)
+    end
+end
+
+-- The re-entrant edge to the running computation of `name`/`key` can hand out types it
+-- has made so far, so all that runs between it and here goes with it.
+local function joinTo(self: Q, floor: integer): nil
+    local book = self.claims
+    if book == nil then
+        return
+    end
+    local last: claims.Claim? = nil
+    for at = #self.stack, floor, -1 do
+        local claim = self.stack[at].claim
+        if claim then
+            if last then
+                claims.join(book, claim, last)
+            end
+            last = claim
+        end
+    end
+end
+
+--- Says that the running computation takes types out of the unfinished one of a kept
+--- answer for `key`, from somewhere other than this engine.
+function Q:shares(key: any): nil
+    for at = 1, #self.stack do
+        local frame = self.stack[at]
+        local def = frame.deps ~= nil and frame.name and self.defs[frame.name as string] or nil
+        if def and def.keepsOpen and frame.key == key then
+            joinTo(self, at)
+
+            return
+        end
     end
 end
 
@@ -396,6 +487,8 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
             return nil
         end
 
+        takes(self, entry)
+
         return heldValue(self, name, key, entry)
     end
 
@@ -409,6 +502,8 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
             return nil
         end
 
+        takes(self, entry)
+
         return heldValue(self, name, key, entry)
     end
 
@@ -417,6 +512,10 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
         -- cycle: the re-entrant edge observes the previous value (or nil)
         record(self, name, key)
         markOpen(self, active[key] == "computing" or nil)
+        takes(self, entry)
+        if active[key] == "computing" then
+            self:shares(key)
+        end
         return entry and entry.value or nil
     end
 
@@ -457,6 +556,8 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
                 return nil
             end
 
+            takes(self, entry)
+
             return heldValue(self, name, key, entry)
         end
     end
@@ -469,12 +570,24 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
     active = active or {}
     self.active[name] = active
     active[key] = "computing"
-    self.stack[#self.stack + 1] = Frame(deps = {}, name = name)
+    local book = self.claims
+    local claim = book and not def.plain and claims.open(book, def.keepsOpen == true) or nil
+    self.stack[#self.stack + 1] = Frame(deps = {}, name = name, key = key, claim = claim)
+    local outer: any = nil
+    if book and claim then
+        outer = book.keeper.enter(claims.revision(claim))
+    end
     local ok, value = pcall(def.fn, self, key)
+    if book and claim then
+        book.keeper.enter(outer)
+    end
     local frame = self.stack[#self.stack]
     self.stack[#self.stack] = nil
     active[key] = nil
     if not ok then
+        if book and claim then
+            claims.drop(book, claim)
+        end
         error(value, 0)
     end
 
@@ -496,6 +609,14 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
             self.cutoffs[name] = (self.cutoffs[name] or 0) + 1
             changedAt = held.changedAt -- early cutoff: not really a change
             value = held.value
+            -- The value kept is the one made before, and so is what it needs.
+            if book and claim then
+                claims.drop(book, claim)
+                claim = held.claim
+                if claim then
+                    claims.hold(claim)
+                end
+            end
         end
     end
     if before ~= nil then
@@ -515,9 +636,12 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
         deps = assert(frame.deps),
         stale = frame.open,
         unfinished = frame.unfinished,
-        before = before
+        before = before,
+        claim = claim
     )
     m[key] = made
+    retire(self, entry, made)
+    takes(self, made)
     record(self, name, key)
 
     return value
@@ -665,4 +789,54 @@ function Q:recompute(name: string, key: any): any
     end
 
     return value
+end
+
+--- Lets old answers go from here on, with the types only they needed. Called before
+--- anything is asked. A host that does this ends each request with `Q:finish`.
+---
+--- @param keeper the side that keeps the types
+function Q:letGo(keeper: claims.Keeper): nil
+    self.claims = claims.book(keeper)
+end
+
+--- Keeps what the answer standing for `name`/`key` needs, for a reader that keeps the
+--- answer past its request, until `Q:unhold`.
+---
+--- @return nil when there is no answer, or it needs nothing kept
+function Q:hold(name: string, key: any): claims.Claim?
+    local m = self.memo[name]
+    local entry = m and m[key]
+    local claim = entry and entry.claim
+    if claim then
+        claims.hold(claim)
+    end
+
+    return claim
+end
+
+--- Gives back what `Q:hold` answered.
+function Q:unhold(claim: claims.Claim?): nil
+    if self.claims and claim then
+        claims.drop(self.claims as claims.Book, claim)
+    end
+end
+
+--- Drops an answer. The next read works it out again.
+function Q:evict(name: string, key: any): nil
+    local m = self.memo[name]
+    local entry = m and m[key]
+    if m and entry then
+        local active = self.active[name]
+        assert(not (active and active[key]), "a running query is not dropped")
+        m[key] = nil
+        retire(self, entry, nil)
+    end
+end
+
+--- Ends a request: what no answer and no reader needs any more is released.
+function Q:finish(): nil
+    assert(#self.stack == 0, "a request ends outside any computation")
+    if self.claims then
+        claims.sweep(self.claims as claims.Book)
+    end
 end
