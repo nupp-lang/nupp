@@ -1130,10 +1130,19 @@ local nextCapabilityIdentity: integer = 0
 local identityNamespace = ""
 local constArena: {[string]: ConstTerm} = {}
 
--- Every type, pack and constant made here, and each one made is appended at once. So
--- they all live as long as the process, no reference to one has to keep it, and types
--- may lead back to each other in any way (`nupp.compiler.lastingobjects`).
+-- Every type, pack, constant and declaration made here while no revision is open, each
+-- appended at once. They live as long as the process. One made in a revision is the
+-- revision's. Either way it has an owner, so no reference to it has to keep it and
+-- types may lead back to each other in any way (`nupp.compiler.lastingobjects`).
 local everyMade: {any} = {}
+
+local function remember(made: any): nil
+    if revisions.state.open ~= nil then
+        revisions.own(made)
+    else
+        everyMade[#everyMade + 1] = made
+    end
+end
 
 local function flowIdentity(value: any): integer
     if value == nil then
@@ -1563,7 +1572,7 @@ end
 ---     identical structure gives identical keys
 --- @param made the type to keep
 local function intern(key: string, made: Type): Type
-    everyMade[#everyMade + 1] = made
+    remember(made)
     made.id = inheritedMarks(key) .. serial("t")
     arena[key] = made
     revisions.added(made)
@@ -1587,7 +1596,7 @@ end
 --- recorded. Keep this file's constructors closure-free.
 local function internedType(key: string): Type?
     local found = arena[key]
-    if found ~= nil and revisions.state.open ~= nil then
+    if found ~= nil and revisions.state.tracks then
         revisions.use(found)
     end
 
@@ -2059,7 +2068,9 @@ function constructors.union(members: {Type}): Type
     end
     local made = unionOf(members)
     if not known then
-        known = metatables.weak("k") as {[Type]: Type}
+        -- A union leads to its members, and can be one, so it is weak here too. What
+        -- holds it is the arena.
+        known = metatables.weak("kv") as {[Type]: Type}
         unionPairs[first] = known
     end
     known[second] = made
@@ -2613,7 +2624,7 @@ function constructors.capability(t: Type, facts: CapabilityFacts?): Capability
         local found = capabilityArena[id]
         if not found then
             local made = Capability(id = id, loans = {}, anchors = {}, retentions = {})
-            everyMade[#everyMade + 1] = made
+            remember(made)
             capabilityArena[id] = made
             revisions.added(made)
             revisions.place(made, capabilityArena, id)
@@ -2680,7 +2691,7 @@ function constructors.capability(t: Type, facts: CapabilityFacts?): Capability
         return revisions.use(found)
     end
     local made = Capability(id = id, obligation = obligation, loans = loans, anchors = anchors, retentions = retentions)
-    everyMade[#everyMade + 1] = made
+    remember(made)
     capabilityArena[id] = made
     revisions.added(made)
     revisions.place(made, capabilityArena, id)
@@ -3129,7 +3140,7 @@ function constructors.pack(head: {Type}?, tail: PackTail?, modes: {string}?, nam
         end
     end
     local made = Pack(tag = "pack", head = copied, modes = ms, tail = tail)
-    everyMade[#everyMade + 1] = made
+    remember(made)
     if named then
         made.names = copiedNames
     end
@@ -3148,7 +3159,7 @@ export function packvar(name: string, identity: string?): PackVar
         return revisions.use(found)
     end
     local made = PackVar(tag = "packvar", name = name, identity = identity)
-    everyMade[#everyMade + 1] = made
+    remember(made)
     made.id = "!p" .. serial("pv")
     packVarArena[key] = made
     revisions.added(made)
@@ -3173,7 +3184,7 @@ function constructors.constLiteral(domain: string, value: string | boolean | int
         return revisions.use(found as ConstLiteral)
     end
     local made = ConstLiteral(tag = "constLiteral", domain = domain, value = value)
-    everyMade[#everyMade + 1] = made
+    remember(made)
     made.id = serial("c")
     constArena[key] = made
     revisions.added(made)
@@ -3191,7 +3202,7 @@ export function constvar(name: string, domain: string, identity: string?): Const
         return revisions.use(found as ConstVar)
     end
     local made = ConstVar(tag = "constVar", name = name, domain = domain, identity = identity)
-    everyMade[#everyMade + 1] = made
+    remember(made)
     made.id = "!c" .. serial("c")
     constArena[key] = made
     revisions.added(made)
@@ -3211,7 +3222,7 @@ export function constOp(operation: string, operands: {ConstTerm}): ConstOp
         return revisions.use(found as ConstOp)
     end
     local made = ConstOp(tag = "constOp", operation = operation, operands = operands)
-    everyMade[#everyMade + 1] = made
+    remember(made)
     made.id = inheritedMarks(key) .. serial("c")
     constArena[key] = made
     revisions.added(made)
@@ -3318,7 +3329,7 @@ export function packUnion(alternatives: {Pack}): Pack
         return revisions.use(found)
     end
     local made = Pack(tag = "pack", head = {}, modes = {}, alternatives = flat)
-    everyMade[#everyMade + 1] = made
+    remember(made)
     made.id = key
     packArena[key] = made
     revisions.added(made)
@@ -4492,7 +4503,7 @@ export function nominal(name: string, declKind: string, declarationKey: string?)
         nestedTypes = {},
         declarationKey = declarationKey
     )
-    everyMade[#everyMade + 1] = t
+    remember(t)
     t.id = "nominal#" .. identityNamespace .. nominalCounter .. "(" .. name .. ")"
     if shared then
         declaredNominals[declarationKey as string] = t
@@ -4500,6 +4511,26 @@ export function nominal(name: string, declKind: string, declarationKey: string?)
 
     return t
 end
+
+-- What stays of a declaration that was taken apart, for a message that names it.
+const NAMES: {[string]: boolean} = {id = true, tag = true, name = true, declKind = true, declarationKey = true}
+
+-- Takes `made` apart, whose check is gone, so that nothing it leads to leads back to
+-- it. The project's index and a worker keep theirs.
+local function emptied(made: any): nil
+    if made.indexedPath ~= nil or declaredNominals[made.declarationKey or ""] == made then
+        return
+    end
+    for key in pairs(made) do
+        if not NAMES[key] then
+            made[key] = nil
+        end
+    end
+    made.byname, made.writeByname, made.staticByname, made.staticWriteByname = {}, {}, {}, {}
+    made.metamethods, made.nestedTypes = {}, {}
+end
+
+revisions.emptiedBy(emptied)
 
 --- The nominal this process already allocated for `declarationKey`, or nil when it
 --- has none. Only a worker keeps keyed declarations, so outside one this is nil.

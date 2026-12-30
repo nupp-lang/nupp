@@ -52,7 +52,11 @@ export type Api = {
     checkAndPublish: function(uri: string, force: boolean?): boolean,
 
     --- Rechecks every open document, the named one first and unconditionally.
-    refreshOpenDocuments: function(changedUri: string?): nil
+    refreshOpenDocuments: function(changedUri: string?): nil,
+
+    --- Gives back what a document keeps of its checks, once it closed or its graph is
+    --- being replaced.
+    letDocumentGo: function(doc: any): nil
 }
 
 -- Diagnostics a build enforces but an editor should not shout about, because a file
@@ -155,6 +159,34 @@ export function install(s: Session): Api
     -- Diagnostics flow through the incremental engine: an edit rechecks this file;
     -- dependents revalidate against the interned interface and are only rechecked when
     -- the interface actually changed.
+    -- Keeps what a document's last check needs, and its last tree that made sense, past
+    -- the request that made them, in place of those it kept before.
+    local function keepCheck(doc, path: string, parsed: boolean): nil
+        local q = s.inc.q
+        local last, good = doc.holdsLast, doc.holdsGood
+        doc.holdsLast = {q = q, claim = q:hold("checkModule", path)}
+        if parsed then
+            doc.holdsGood = {q = q, claim = q:hold("checkModule", path)}
+            if good then
+                good.q:unhold(good.claim)
+            end
+        end
+        if last then
+            last.q:unhold(last.claim)
+        end
+    end
+
+    -- Gives both back, for a document that closed or changed graphs.
+    local function letDocumentGo(doc): nil
+        for _, name in ipairs({"holdsLast", "holdsGood"}) do
+            local held = doc[name]
+            doc[name] = nil
+            if held then
+                held.q:unhold(held.claim)
+            end
+        end
+    end
+
     local function checkAndPublish(uri, force)
         local doc = s.documents[uri]
         if not doc then
@@ -167,6 +199,7 @@ export function install(s: Session): Api
         local root = s.useRoot(path)
         local r = s.inc.checkFile(path)
         local changed = r ~= doc.checkResult
+        keepCheck(doc, path, r.result ~= nil and not r.syntax)
         doc.checkResult = r
         doc.path = path
         doc.result = r.result
@@ -229,5 +262,6 @@ export function install(s: Session): Api
         toLspDiagnostics = toLspDiagnostics,
         checkAndPublish = checkAndPublish,
         refreshOpenDocuments = refreshOpenDocuments,
+        letDocumentGo = letDocumentGo,
     }
 end
