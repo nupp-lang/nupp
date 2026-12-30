@@ -441,7 +441,7 @@ export function owning(l: Lowering, at: integer, name: string): boolean
             yield true
         end
         case "new.list" -> do
-            local number = state.word(l, givenType(l, at))
+            local number = state.typeWord(l, givenType(l, at))
             construct(l, at, MAKE_LIST, MAKE_LIST_WITHIN, {number, state.operand(l, at, 1)})
             yield true
         end

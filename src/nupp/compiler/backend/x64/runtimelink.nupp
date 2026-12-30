@@ -13,7 +13,11 @@ const nativeos = require("nupp.compiler.vm.nativeos")
 local type Selected = {
     bytes: string,
     calls: {code.Relocation},
-    frameBytes: integer
+    frameBytes: integer,
+
+    --- How many of its frames may stand at once, for one that comes back to itself. The
+    --- runtime's own have none and may not.
+    depth: integer?
 }
 
 const WORD = 8
@@ -31,17 +35,22 @@ local function spilled(functions: {[string]: Selected}, names: {string}): intege
 
     local function height(name: string): integer
         local known = heights[name]
-        if known ~= nil then
-            assert(known ~= CYCLE, "x64 runtime: recursive call graph at " .. name)
+        if known == CYCLE then
+            -- A longer way round isn't counted: its program's arena has a guard.
+            assert((functions[name] as Selected).depth, "x64 runtime: recursive call graph at " .. name)
 
+            return 0
+        elseif known ~= nil then
             return known
         end
         heights[name] = CYCLE
         local selected = assert(functions[name])
-        local extent: integer = selected.frameBytes
+        local depth: integer = selected.depth or 1
+        local standing = selected.frameBytes * depth
+        local extent: integer = standing
         for _, call in ipairs(selected.calls) do
             if functions[call.name] ~= nil then
-                local held: integer = call.held and selected.frameBytes or 0
+                local held: integer = call.held and standing or standing - selected.frameBytes
                 extent = math.max(extent, held + height(call.name))
             end
         end

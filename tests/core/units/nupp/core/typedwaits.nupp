@@ -1,26 +1,12 @@
--- Stands in for what nupp.runtime.core.continuation and nupp.runtime.core.tasks give
--- the programs of typed.nupp: `poll` waits as often as the context says, and `save`
--- makes a frame and lists it there.
+-- Stands in for nupp.runtime.core.nativetasks.poll in the programs of typed.nupp: it
+-- waits as often as the context says.
 const native = require("nupp.runtime.vm.intrinsics")
-const arena = require("nupp.runtime.vm.arena")
-const context = require("nupp.runtime.core.context")
-const guestscope = require("nupp.runtime.core.guestscope")
+const nativestate = require("nupp.runtime.core.nativestate")
 
---- Places in the context, past what the runtime and the lowering use of it.
-export const CONSTANTS: int64 = 640
+--- Where the context says how often, past `nativestate.CONTEXT_BYTES`.
+export const POLLS: int64 = 1024
 
-export const STATUS: int64 = 1024
-export const POLLS: int64 = 1032
-export const FRAMES: int64 = 1040
-export const FIRST_FRAME: int64 = 1048
-export const MOST_FRAMES: uint64 = 32ULL
-export const CONTEXT_BYTES: uint64 = 1536ULL
-
---- What a function that waits gives in place of an error.
-export const SUSPENDED: uint64 = 1ULL
-
---- The function's number, the point's and then the words it keeps.
-export const FRAME_BYTES: uint64 = 16ULL
+export const CONTEXT_BYTES: uint64 = 1032ULL
 
 export function poll(ctx: voidptr): uint64
     local left = native.load64(ctx, POLLS)
@@ -29,26 +15,5 @@ export function poll(ctx: voidptr): uint64
     end
     native.store64(ctx, POLLS, left - 1ULL)
 
-    return SUSPENDED
-end
-
-export function save(ctx: voidptr, id: uint64, point: uint64, words: uint64): uint64
-    @unsafe do
-        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
-        local a = native.pointer(
-            native.load64(services, native.fieldOffset<guestscope.Services>("arena"))
-        ) as arena.Arena*
-        local room = arena.alloc(a, FRAME_BYTES + words * 8ULL, 8ULL)
-        local count = native.load64(ctx, FRAMES)
-        if room == nil or count == MOST_FRAMES then
-            error("typed units: no room for a frame")
-        end
-        native.store64(room, 0, id)
-        native.store64(room, 8, point)
-        local frame = native.address(room)
-        native.store64(ctx, FIRST_FRAME + native.index(count * 8ULL), frame)
-        native.store64(ctx, FRAMES, count + 1ULL)
-
-        return frame + FRAME_BYTES
-    end
+    return nativestate.SUSPENDED
 end

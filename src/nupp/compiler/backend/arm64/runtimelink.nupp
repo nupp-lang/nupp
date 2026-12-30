@@ -22,8 +22,10 @@ end
 -- Build-time local Nupp calls only. Typed callers and targets are checked by
 -- the graph sink before selection; this layer resolves code offsets and extent.
 --
--- A body that calls itself, other than as its last step, says in `depth` how many of
--- its frames may stand at once. The runtime's own bodies have none and may not.
+-- A body that comes back to itself has a `depth`: how many of its frames may stand at
+-- once where it calls itself, other than as its last step. A longer way round isn't
+-- counted, so the arena of a program with one needs a guard. The runtime's own bodies
+-- have none.
 local function measure(
     roots: {any},
     functions: {[string]: any},
@@ -62,7 +64,7 @@ local function measure(
                 assert(kind == selector.B26 or kind == selector.BL26, "core link non-Nupp fixup")
                 local target = functions[code.fixupName[at]]
                 assert(target, "core link unresolved function")
-                if target == code and (code.depth or kind == selector.B26) then
+                if visiting[target] and (target.depth or target == code and kind == selector.B26) then
                     continue
                 end
                 local child = height(target)
