@@ -1,0 +1,154 @@
+-- The heap and the context that the programs of typed.nupp run in. Their code comes
+-- from the portable typed IR (nupp.core.lowering.own.typed), and typed.nupp puts it in
+-- place of `program`, `goOn` and `describe`.
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const claims = require("nupp.runtime.vm.claims")
+const context = require("nupp.runtime.core.context")
+const guestscope = require("nupp.runtime.core.guestscope")
+const nativeclaims = require("nupp.runtime.core.claims")
+const objects = require("nupp.runtime.core.objects")
+const failure = require("nupp.core.typedfailure")
+const waits = require("nupp.core.typedwaits")
+
+const LAYOUT_BYTES: uint64 = 4096ULL
+
+--- Runs program `which`, gives its first result and leaves its status in the context.
+export function program(ctx: voidptr, which: uint64, a: uint64, b: uint64): uint64
+    return failure.made(ctx, which + a + b)
+end
+
+--- Goes on from `frame` after a call that gave `first` and `status`, as `program` does.
+export function goOn(ctx: voidptr, frame: uint64, first: uint64, status: uint64): uint64
+    return failure.made(ctx, frame + first + status)
+end
+
+--- Writes the layouts of the programs' types at `at`.
+export function describe(ctx: voidptr, at: uint64): uint64
+    return failure.made(ctx, at)
+end
+
+-- Zeroed storage from the arena.
+local function room(borrows a: arena.Arena*, bytes: uint64): uint64
+    @unsafe do
+        local raw = arena.alloc(a, bytes, 8ULL)
+        if raw == nil then
+            error("typed units: no room")
+        end
+        local base = native.address(raw)
+        local i: uint64 = 0ULL
+        while i < bytes do
+            native.store64(native.pointer(base + i), 0, 0ULL)
+            i = i + 8ULL
+        end
+
+        return base
+    end
+end
+
+local function contextOf(borrows a: arena.Arena*, borrows h: heap.Heap*): uint64
+    local services = room(a, native.sizeOf<guestscope.Services>())
+    @unsafe do
+        native.store64(
+            native.pointer(services),
+            native.fieldOffset<guestscope.Services>("heap"),
+            native.address(h as voidptr)
+        )
+        native.store64(
+            native.pointer(services),
+            native.fieldOffset<guestscope.Services>("arena"),
+            native.address(a as voidptr)
+        )
+    end
+    local at = room(a, waits.CONTEXT_BYTES)
+    local ctx = native.pointer(at)
+    native.store64(ctx, context.SERVICE_SCOPE, services)
+    local layouts = room(a, LAYOUT_BYTES)
+    describe(ctx, layouts)
+    objects.start(ctx, layouts)
+
+    return at
+end
+
+-- Goes on with the frames of the context until nothing waits. The frames a call leaves
+-- are listed from the innermost out, ahead of those that hadn't gone on yet.
+local function finish(ctx: voidptr, value: uint64, more: uint64): uint64
+    local answer = value
+    while native.load64(ctx, waits.STATUS) == waits.SUSPENDED do
+        local count = native.load64(ctx, waits.FRAMES)
+        local i: uint64 = 0ULL
+        while i < count do
+            native.store64(
+                native.pointer(more + i * 8ULL),
+                0,
+                native.load64(ctx, waits.FIRST_FRAME + native.index(i * 8ULL))
+            )
+            i = i + 1ULL
+        end
+        native.store64(ctx, waits.FRAMES, 0ULL)
+        native.store64(ctx, waits.STATUS, 0ULL)
+        answer = 0ULL
+        i = 0ULL
+        while i < count do
+            local frame = native.load64(native.pointer(more + i * 8ULL), 0)
+            answer = goOn(ctx, frame, answer, native.load64(ctx, waits.STATUS))
+            i = i + 1ULL
+            if native.load64(ctx, waits.STATUS) == waits.SUSPENDED then
+                local made = native.load64(ctx, waits.FRAMES)
+                while i < count do
+                    native.store64(
+                        ctx,
+                        waits.FIRST_FRAME + native.index(made * 8ULL),
+                        native.load64(native.pointer(more + i * 8ULL), 0)
+                    )
+                    made = made + 1ULL
+                    i = i + 1ULL
+                end
+                native.store64(ctx, waits.FRAMES, made)
+            end
+        end
+    end
+
+    return answer
+end
+
+--- Runs program `which`, whose polls wait `polls` times. Answers its result for `what`
+--- 0, its status for 1 and how many objects it left for 2.
+export function run(which: uint64, a: uint64, b: uint64, polls: uint64, what: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local arena_ = arena.open(67108864ULL)
+        @unsafe do
+            local h = heap.create(arena_)
+            local ctx = native.pointer(contextOf(arena_, h))
+            local more = room(arena_, waits.MOST_FRAMES * 8ULL)
+            native.store64(ctx, waits.POLLS, polls)
+            answer = finish(ctx, program(ctx, which, a, b), more)
+            if what == 1ULL then
+                answer = native.load64(ctx, waits.STATUS)
+            elseif what == 2ULL then
+                local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+                while claims.drain(h, q, 1000ULL) do
+                end
+                answer = h.liveCount
+            end
+            -- What the programs call has to be in the unit, and none of this runs.
+            if what == 3ULL then
+                nativeclaims.claim(ctx, a)
+                nativeclaims.release(ctx, a)
+                nativeclaims.claimAny(ctx, a)
+                nativeclaims.weaken(ctx, a, b)
+                objects.make(ctx, a)
+                objects.makeList(ctx, a, b)
+                objects.grow(ctx, a)
+                waits.poll(ctx)
+                waits.save(ctx, a, b, b)
+            end
+            objects.stop(ctx)
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
