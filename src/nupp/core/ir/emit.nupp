@@ -1,0 +1,935 @@
+--[[
+Writes a module of the typed IR as its functions are made. An operation goes straight into
+the words that the file will have (nupp.core.ir.layout), so no graph is built and nothing is
+converted after it. `nupp.core.ir.seal` writes a graph a pass changed through here too, so
+this is the one writer.
+
+    local e = emit.new(types)
+    local b = emit.begin(e, "tests.half", signature)
+    local _, p = emit.block(b, {{type = i64, mode = graph.PLAIN, origin = 0, loaned = false}})
+    ...
+    emit.finish(b)
+    local bytes = emit.module(e, unit)
+
+`block` and `emit` take what those of nupp.core.ir.graph take, and count blocks, operations
+and values from 1 as they do. A body only grows at its end, though `rewind` takes back what
+came after a `mark`, with the types, strings and signatures it named first. So the bytes
+depend on what was kept and never on what was tried.
+
+Each function's words are held apart until `finish`, which can't be taken back. A function
+that is named doesn't have to be there yet: `module` finds which it is.
+]]
+local graphs = require("nupp.core.ir.graph")
+local layout = require("nupp.core.ir.layout")
+local operations = require("nupp.core.ir.operations")
+local records = require("nupp.core.ir.records")
+local scalars = require("nupp.core.ir.scalars")
+local units = require("nupp.core.ir.unit")
+local wire = require("nupp.core.ir.wire")
+local words = require("nupp.core.ir.words")
+local writer = require("nupp.core.ir.writer")
+
+const put = words.put
+
+local type Words = words.Words
+
+-- What a function needs, before it is known what the names are: a function or an
+-- import, the methods of a member's name, or the drop of a type, which may have none.
+const NAMED = 0
+
+const MEMBER = 1
+const DROPPED = 2
+
+-- What a word of the side words is the ID of.
+const TEXT = 0
+const TYPE = 1
+const SIGNATURE = 2
+
+const NEED_WORDS = 2
+
+-- A function that is finished.
+local record Done
+    name: string
+    signature: integer
+    operations: integer
+    bytes: string
+    revision: string
+
+    -- Pairs of one of the above and an ID.
+    needs: Words
+end
+
+--- A module that is being written.
+export record Emitter
+    names: writer.Writer
+    shape: records.Layout
+    signatures: Words
+    passed: Words
+    signatureNumbers: {[string]: integer}
+    signatureKeys: {string}
+    done: {Done}
+    places: Words
+    positions: Words
+
+    -- Whether functions get a revision.
+    revised: boolean
+end
+
+--- A function that is being written.
+export record Body
+    e: Emitter
+    name: string
+    signature: integer
+
+    --- The type, mode and origin of each value, as they were given.
+    types: {integer}
+
+    modes: {integer}
+    origins: {integer}
+
+    -- The tables of the body, as nupp.core.ir.layout has them.
+    values: Words
+    blocks: Words
+    records: Words
+    column: Words
+    details: Words
+    edges: Words
+    pool: Words
+    side: Words
+
+    -- Where equal rows of details and equal side words are, and what was added in
+    -- order.
+    detailNumbers: {[integer]: integer}
+    detailKeys: {integer}
+    sideStarts: {[string]: integer}
+    sideKeys: {string}
+
+    -- The places of the types in `details`, and of the IDs in `side` with what each is.
+    detailTypes: Words
+    sideIds: Words
+    needs: Words
+    needed: {[integer]: boolean}
+
+    -- Where the function's positions start.
+    place: integer
+end
+
+--- How far a body and its module's tables were.
+export type Mark = {integer}
+
+--- A module of functions whose types are `types`, with no functions.
+export function new(types: graphs.Types): Emitter
+    return withShape(types, records.CURRENT, true)
+end
+
+--- The same with the records of `shape`, and without revisions unless `revised`.
+export function withShape(types: graphs.Types, shape: records.Layout, revised: boolean): Emitter
+    return Emitter(
+        names = writer.new(types),
+        shape = shape,
+        signatures = words.new(),
+        passed = words.new(),
+        signatureNumbers = {},
+        signatureKeys = {},
+        done = {},
+        places = words.new(),
+        positions = words.new(),
+        revised = revised
+    )
+end
+
+-- The IDs of a string and of a type, by the type's number in the unit.
+local function text(e: Emitter, value: string): integer
+    return writer.text(e.names, value) - 1
+end
+
+--- The ID that the type numbered `old` has in the module. It is given one where it is
+--- new.
+export function typeOf(e: Emitter, old: integer): integer
+    return writer.typeOf(e.names, old) - 1
+end
+
+const PASSED_WORDS = 3
+const SIGNATURE_WORDS = 5
+
+local function signature(e: Emitter, value: graphs.Signature): integer
+    local flags = (value.fails and layout.FAILS or 0)
+        | (value.suspends and layout.SUSPENDS or 0)
+        | (value.frees and layout.FREES or 0)
+    local parameters, results = #value.parameters, #value.results
+    local body: {integer} = {}
+    for _, list in ipairs({value.parameters, value.results}) do
+        for _, each in ipairs(list) do
+            body[#body + 1] = typeOf(e, each.type)
+            body[#body + 1] = each.mode | (each.from > 0 and layout.BORROWS or 0)
+            body[#body + 1] = each.from > 0 and each.from - 1 or 0
+        end
+    end
+    local key = ("%d %d %d "):format(flags, parameters, results) .. table.concat(body, " ")
+    local known = e.signatureNumbers[key]
+    if known ~= nil then
+        return known as integer
+    end
+    local start = e.passed.count // PASSED_WORDS
+    for _, each in ipairs(body) do
+        put(e.passed, each)
+    end
+    put(e.signatures, flags)
+    put(e.signatures, parameters > 0 and start or 0)
+    put(e.signatures, parameters)
+    put(e.signatures, results > 0 and start + parameters or 0)
+    put(e.signatures, results)
+    local number = #e.signatureKeys
+    e.signatureNumbers[key], e.signatureKeys[number + 1] = number, key
+
+    return number
+end
+
+--- A function called `name`, with no blocks.
+export function begin(e: Emitter, name: string, takes: graphs.Signature): Body
+    -- The name is in the tables ahead of what the function names.
+    text(e, name)
+
+    return Body(
+        e = e,
+        name = name,
+        signature = signature(e, takes),
+        types = {},
+        modes = {},
+        origins = {},
+        values = words.new(),
+        blocks = words.new(),
+        records = words.new(),
+        column = words.new(),
+        details = words.new(),
+        edges = words.new(),
+        pool = words.new(),
+        side = words.new(),
+        detailNumbers = {},
+        detailKeys = {},
+        sideStarts = {},
+        sideKeys = {},
+        detailTypes = words.new(),
+        sideIds = words.new(),
+        needs = words.new(),
+        needed = {},
+        place = e.positions.count
+    )
+end
+
+--- How many blocks and operations `b` has.
+export function blockCount(b: Body): integer
+    return b.blocks.count // layout.BLOCK_WORDS
+end
+
+export function operationCount(b: Body): integer
+    return b.column.count
+end
+
+-- Adds a value, whose origin is one of the function's, and answers its number.
+local function define(b: Body, what: graphs.Defined, origin: integer): integer
+    local id = #b.types + 1
+    b.types[id], b.modes[id], b.origins[id] = what.type, what.mode, origin
+    local flags: integer, from: integer = what.mode | (what.loaned and layout.LOANED or 0), 0
+    local filled = what.filled
+    if filled ~= nil then
+        flags, from = flags | layout.ORIGIN_FILLED, b.side.count
+        put(b.side, #(filled as {integer}))
+        for _, field in ipairs(filled as {integer}) do
+            put(b.side, field)
+        end
+    elseif origin > 0 then
+        flags, from = flags | layout.ORIGIN_VALUE, origin - 1
+    elseif origin < 0 then
+        flags, from = flags | layout.ORIGIN_PARAMETER, -origin - 1
+    end
+    put(b.values, typeOf(b.e, what.type))
+    put(b.values, flags)
+    put(b.values, from)
+
+    return id
+end
+
+-- Adds a block with `parameters`, whose origins count from `base`.
+local function add(b: Body, parameters: {graphs.Defined}, base: integer): (integer, {integer})
+    local first, ids: {integer} = #b.types, {}
+    for index, each in ipairs(parameters) do
+        ids[index] = define(b, each, each.origin > 0 and base + each.origin or each.origin)
+    end
+    put(b.blocks, #ids > 0 and first or 0)
+    put(b.blocks, #ids)
+    put(b.blocks, operationCount(b))
+    put(b.blocks, 0)
+
+    return blockCount(b), ids
+end
+
+--- Adds a block with `parameters`, whose origins count from 1 among them, and answers
+--- its number and theirs. Its operations are the next ones added, and an edge can name
+--- a block that comes later.
+export function block(b: Body, parameters: {graphs.Defined}): (integer, {integer})
+    return add(b, parameters, #b.types)
+end
+
+--- The same, with origins that count from 1 among all the function's values.
+export function blockOfAll(b: Body, parameters: {graphs.Defined}): (integer, {integer})
+    return add(b, parameters, 0)
+end
+
+local function need(b: Body, kind: integer, id: integer): nil
+    local key = id << 2 | kind
+    if not b.needed[key] then
+        b.needed[key] = true
+        put(b.needs, kind)
+        put(b.needs, id)
+    end
+end
+
+-- The side words of an operation's immediates as they are made, and the places among
+-- them of IDs, each with what it is the ID of.
+local record Side
+    e: Emitter
+    out: {integer}
+    ids: {integer}
+end
+
+local function wide(s: Side, value: integer): nil
+    s.out[#s.out + 1] = value & 0xFFFFFFFF
+    s.out[#s.out + 1] = value >> 32
+end
+
+local function idOf(s: Side, what: integer, id: integer): nil
+    s.ids[#s.ids + 1], s.ids[#s.ids + 2] = #s.out, what
+    s.out[#s.out + 1] = id
+end
+
+local function constant(s: Side, value: any): nil
+    local out = s.out
+    if type(value) == "boolean" then
+        out[#out + 1] = value and layout.TRUE or layout.FALSE
+    elseif math.type(value) == "integer" then
+        out[#out + 1] = layout.INTEGER
+        wide(s, value as integer)
+    elseif type(value) == "number" then
+        out[#out + 1] = layout.FLOAT
+        wide(s, scalars.bitsOf("f64", value as number))
+    elseif type(value) == "string" then
+        out[#out + 1] = layout.TEXT
+        idOf(s, TEXT, text(s.e, value as string))
+    elseif type(value) == "table" then
+        local items = value as {any}
+        out[#out + 1] = layout.LIST
+        out[#out + 1] = #items
+        for _, each in ipairs(items) do
+            constant(s, each)
+        end
+    else
+        error("typed IR module: a constant can't be a " .. type(value), 0)
+    end
+end
+
+local function immediates(e: Emitter, value: graphs.Immediates): Side
+    local held = value as {[string]: any}
+    local s = Side(e = e, out = {}, ids = {})
+    local out = s.out
+    local mask: integer = 0
+    for _, part in ipairs(layout.IMMEDIATES) do
+        if held[part.name] ~= nil then
+            mask = mask | part.bit
+        end
+    end
+    out[1] = mask
+    for _, part in ipairs(layout.IMMEDIATES) do
+        local each = held[part.name]
+        if each == nil then
+            continue
+        elseif part.name == "proof" then
+            -- An operation of the function, so it is numbered as they are.
+            out[#out + 1] = (each as integer) - 1
+        elseif part.is == "number" then
+            out[#out + 1] = each as integer
+        elseif part.is == "numbers" then
+            out[#out + 1] = #(each as {integer})
+            for _, item in ipairs(each as {integer}) do
+                out[#out + 1] = item
+            end
+        elseif part.is == "text" then
+            idOf(s, TEXT, text(e, each as string))
+        elseif part.is == "type" then
+            idOf(s, TYPE, typeOf(e, each as integer))
+        elseif part.is == "signature" then
+            idOf(s, SIGNATURE, signature(e, each as graphs.Signature))
+        else
+            constant(s, each)
+        end
+    end
+
+    return s
+end
+
+-- Where the side words of `held` start, the same for equal ones.
+local function sideOf(b: Body, held: graphs.Immediates): integer
+    local made = immediates(b.e, held)
+    local key = table.concat(made.out, " ")
+    local known = b.sideStarts[key]
+    if known ~= nil then
+        return known as integer
+    end
+    local start = b.side.count
+    for _, each in ipairs(made.out) do
+        put(b.side, each)
+    end
+    for index = 1, #made.ids, 2 do
+        put(b.sideIds, start + made.ids[index])
+        put(b.sideIds, made.ids[index + 1])
+    end
+    b.sideStarts[key], b.sideKeys[#b.sideKeys + 1] = start, key
+
+    return start
+end
+
+-- Adds a row of details and answers its number, the same for equal ones. One with edges
+-- is like no other, since each has edges of its own.
+local function detail(
+    b: Body,
+    argument: integer,
+    first: integer,
+    count: integer,
+    side: integer,
+    results: integer
+): integer
+    local shared = count == 0 and argument < 1 << 24 and side < 1 << 28 and results < 1 << 10
+    local key = shared and (argument + 1) << 38 | side << 10 | results or -1
+    local known = shared and b.detailNumbers[key] or nil
+    if known ~= nil then
+        return known as integer
+    end
+    local number = b.details.count // layout.DETAIL_WORDS
+    if argument >= 0 then
+        put(b.detailTypes, b.details.count)
+    end
+    put(b.details, argument >= 0 and argument or 0)
+    put(b.details, first)
+    put(b.details, count)
+    put(b.details, side)
+    put(b.details, results)
+    if shared then
+        b.detailNumbers[key], b.detailKeys[#b.detailKeys + 1] = number, key
+    end
+
+    return number
+end
+
+--- Adds an operation to the last block and answers its number and its results.
+--- `argument` is its type argument, or 0.
+export function emit(
+    b: Body,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    results: {graphs.Defined},
+    given: graphs.Immediates?,
+    edges: {graphs.Edge}?,
+    position: integer?
+): (integer, {integer})
+    local e, defined = b.e, #b.types
+    local ids: {integer} = {}
+    for index, each in ipairs(results) do
+        ids[index] = define(b, each, each.origin)
+    end
+    local kind = operations.numberOf(name)
+    local out: {graphs.Edge} = edges or {}
+    local type_: integer = argument > 0 and typeOf(e, argument) or -1
+    local side = given ~= nil and sideOf(b, given as graphs.Immediates) or 0
+    local counted = not e.shape.control and records.GIVES[kind] ~= #ids
+    local flags = (type_ >= 0 and records.ARGUMENT or 0)
+        | (#out > 0 and records.EDGES or 0)
+        | (given ~= nil and records.IMMEDIATES or 0)
+        | (counted and records.RESULTS or 0)
+    local first = b.edges.count // layout.EDGE_WORDS
+    put(b.column, flags ~= 0 and detail(b, type_, #out > 0 and first or 0, #out, side, counted and #ids or 0) or 0)
+    records.write(e.shape, b.records, b.pool, kind, flags, #ids > 0 and defined or 0, #ids, operands)
+    for _, edge in ipairs(out) do
+        local unwinds, passes = edge.to == graphs.UNWIND, edge.passes
+        if unwinds and #passes > 0 then
+            error(b.name .. ": passes values to the standard unwind", 0)
+        end
+        put(b.edges, unwinds and 0 or edge.to - 1)
+        put(b.edges, #passes > 0 and b.pool.count or 0)
+        put(b.edges, unwinds and layout.UNWIND or #passes)
+        for _, each in ipairs(passes) do
+            put(b.pool, each - 1)
+        end
+    end
+    put(e.positions, position or 0)
+    local count = b.blocks.count - 1
+    b.blocks.view[count] = words.at(b.blocks, count) + 1
+    local called = given?.name
+    if called ~= nil then
+        need(b, name == "call.interface" and MEMBER or NAMED, text(e, called as string))
+    end
+    if argument > 0 then
+        need(b, DROPPED, argument)
+    end
+
+    return operationCount(b), ids
+end
+
+-- What a mark counts, in the order `rewind` takes it.
+local function tables(b: Body): {Words}
+    return {
+        b.values,
+        b.blocks,
+        b.records,
+        b.column,
+        b.details,
+        b.edges,
+        b.pool,
+        b.side,
+        b.detailTypes,
+        b.sideIds,
+        b.needs,
+        b.e.signatures,
+        b.e.passed,
+        b.e.positions
+    }
+end
+
+--- Where `b` and the tables of its module are, for `rewind`.
+export function mark(b: Body): Mark
+    local out: Mark = {#b.types, #b.detailKeys, #b.sideKeys, #b.e.signatureKeys, #b.e.names.strings, #b.e.names.types}
+    for _, each in ipairs(tables(b)) do
+        out[#out + 1] = each.count
+    end
+
+    return out
+end
+
+--- Takes back all that was added after `to`, a mark of the same body. No other function
+--- can have been begun since.
+export function rewind(b: Body, to: Mark): nil
+    local names = b.e.names
+    for id = #b.types, to[1] + 1, -1 do
+        b.types[id], b.modes[id], b.origins[id] = nil, nil, nil
+    end
+    for index = #b.detailKeys, to[2] + 1, -1 do
+        b.detailNumbers[b.detailKeys[index]], b.detailKeys[index] = nil, nil
+    end
+    for index = #b.sideKeys, to[3] + 1, -1 do
+        b.sideStarts[b.sideKeys[index]], b.sideKeys[index] = nil, nil
+    end
+    for index = #b.e.signatureKeys, to[4] + 1, -1 do
+        b.e.signatureNumbers[b.e.signatureKeys[index]], b.e.signatureKeys[index] = nil, nil
+    end
+    for index = #names.strings, to[5] + 1, -1 do
+        names.stringNumbers[names.strings[index]], names.strings[index] = nil, nil
+    end
+    for index = #names.types, to[6] + 1, -1 do
+        names.typeNumbers[names.types[index]], names.types[index] = nil, nil
+    end
+    -- The needs that go are looked up before their count is cut.
+    local kept = to[6 + 11]
+    for at = kept, b.needs.count - 1, NEED_WORDS do
+        b.needed[words.at(b.needs, at + 1) << 2 | words.at(b.needs, at)] = nil
+    end
+    for index, each in ipairs(tables(b)) do
+        each.count = to[6 + index]
+    end
+    local last = b.blocks.count - layout.BLOCK_WORDS
+    if last >= 0 then
+        b.blocks.view[last + 3] = operationCount(b) - words.at(b.blocks, last + 2)
+    end
+end
+
+-- Revisions.
+
+-- Tells a function apart by what it says, whatever else is in its module: each string,
+-- type and signature is numbered as the function first names it, and is spelled out.
+local record Speller
+    e: Emitter
+    out: Words
+    numbers: {[integer]: integer}
+
+    -- What was named, in pairs of what it is and its ID.
+    named: {integer}
+    texts: {string}
+end
+
+local function name(s: Speller, what: integer, id: integer): integer
+    local key = id << 2 | what
+    local known = s.numbers[key]
+    if known == nil then
+        known = #s.named // 2
+        s.numbers[key] = known as integer
+        s.named[#s.named + 1], s.named[#s.named + 2] = what, id
+    end
+
+    return known as integer
+end
+
+local function spellText(s: Speller, value: string): nil
+    put(s.out, #value)
+    s.texts[#s.texts + 1] = value
+end
+
+local function spellType(s: Speller, id: integer): nil
+    local row = s.e.names.all.rows[s.e.names.types[id + 1]]
+    put(s.out, layout.numberIn(layout.KINDS, row.kind))
+    spellText(s, row.name)
+    put(s.out, row.lanes)
+    put(s.out, layout.numberIn(layout.HOLDINGS, row.holds))
+    put(s.out, #row.of)
+    for _, each in ipairs(row.of) do
+        put(s.out, name(s, TYPE, typeOf(s.e, each)))
+    end
+    put(s.out, #row.fields)
+    for _, field in ipairs(row.fields) do
+        put(s.out, field.id)
+        spellText(s, field.name)
+        put(s.out, name(s, TYPE, typeOf(s.e, field.type)))
+        put(s.out, layout.numberIn(layout.HOLDINGS, field.holds))
+    end
+end
+
+local function spellSignature(s: Speller, id: integer): nil
+    local row = id * SIGNATURE_WORDS
+    local signatures, passed = s.e.signatures, s.e.passed
+    put(s.out, words.at(signatures, row))
+    for _, column in ipairs({1, 3}) do
+        local first, count = words.at(signatures, row + column), words.at(signatures, row + column + 1)
+        put(s.out, count)
+        for at = first * PASSED_WORDS, (first + count) * PASSED_WORDS - 1, PASSED_WORDS do
+            put(s.out, name(s, TYPE, words.at(passed, at)))
+            put(s.out, words.at(passed, at + 1))
+            put(s.out, words.at(passed, at + 2))
+        end
+    end
+end
+
+-- Spells `from`, where the word at each place of `ids` is an ID. `ids` has a place and
+-- what it is the ID of, or only places of types when `stride` is 1.
+local function spellTable(s: Speller, from: Words, ids: Words, stride: integer): nil
+    put(s.out, from.count)
+    local next: integer = 0
+    for at = 0, from.count - 1 do
+        local value = words.at(from, at)
+        if next < ids.count and words.at(ids, next) == at then
+            value = name(s, stride == 1 and TYPE or words.at(ids, next + 1), value)
+            next += stride
+        end
+        put(s.out, value)
+    end
+end
+
+local function revisionOf(b: Body): string
+    local s = Speller(e = b.e, out = words.new(), numbers = {}, named = {}, texts = {})
+    local none = words.new()
+    spellText(s, b.name)
+    put(s.out, name(s, SIGNATURE, b.signature))
+    put(s.out, b.values.count)
+    for at = 0, b.values.count - 1 do
+        local value = words.at(b.values, at)
+        put(s.out, at % layout.VALUE_WORDS == 0 and name(s, TYPE, value) or value)
+    end
+    spellTable(s, b.details, b.detailTypes, 1)
+    spellTable(s, b.side, b.sideIds, 2)
+    for _, each in ipairs({b.blocks, b.records, b.column, b.edges, b.pool}) do
+        spellTable(s, each, none, 1)
+    end
+    -- What these say can name more of them.
+    local at: integer = 1
+    while at < #s.named do
+        local what, id = s.named[at], s.named[at + 1]
+        put(s.out, what)
+        if what == TEXT then
+            spellText(s, s.e.names.strings[id + 1])
+        elseif what == TYPE then
+            spellType(s, id)
+        else
+            spellSignature(s, id)
+        end
+        at += 2
+    end
+
+    return wire.digest(words.text(s.out) .. table.concat(s.texts))
+end
+
+const NO_DIGEST: string = ("\0"):rep(layout.DIGEST_WORDS * layout.WORD_BYTES)
+
+--- Ends the function, which is the module's next one.
+export function finish(b: Body): nil
+    local e = b.e
+    local head = words.new()
+    for _, count in ipairs({
+        #b.types,
+        blockCount(b),
+        operationCount(b),
+        b.edges.count // layout.EDGE_WORDS,
+        b.pool.count,
+        b.details.count // layout.DETAIL_WORDS,
+        b.side.count
+    }) do
+        put(head, count)
+    end
+    local parts: {string} = {}
+    for index, part in ipairs({head, b.values, b.blocks, b.records, b.column, b.details, b.edges, b.pool, b.side}) do
+        parts[index] = words.text(part)
+    end
+    put(e.places, b.place)
+    e.done[
+        #e.done + 1
+    ] = Done(
+        name = b.name,
+        signature = b.signature,
+        operations = operationCount(b),
+        bytes = table.concat(parts),
+        revision = e.revised and revisionOf(b) or NO_DIGEST,
+        needs = b.needs
+    )
+end
+
+-- The module's other sections.
+
+-- The functions and imports by name, and each type's drop.
+local record Index
+    functions: {[string]: integer}
+    imports: {[string]: integer}
+    drops: {[integer]: string}
+end
+
+local function index(e: Emitter, unit: units.Unit): Index
+    local functions: {[string]: integer}, imports: {[string]: integer}, drops: {[integer]: string} = {}, {}, {}
+    for number, import in ipairs(unit.imports) do
+        imports[import.name] = number - 1
+    end
+    for number, each in ipairs(e.done) do
+        if functions[each.name] ~= nil or imports[each.name] ~= nil then
+            error("typed IR module: has two functions called " .. each.name, 0)
+        end
+        functions[each.name] = number - 1
+    end
+    for _, method in ipairs(unit.methods) do
+        if method.member == units.DROP then
+            drops[method.type] = method.calls
+        end
+    end
+
+    return Index(functions = functions, imports = imports, drops = drops)
+end
+
+-- Adds what `done` needs to `out`, each once, and answers how many there are.
+local function resolve(e: Emitter, found: Index, done: Done, out: Words): integer
+    local seen: {[integer]: boolean}, count: integer = {}, 0
+
+    local function add_(kind: integer, id: integer): nil
+        local key = id << 3 | kind
+        if not seen[key] then
+            seen[key] = true
+            count += 1
+            put(out, kind)
+            put(out, id)
+        end
+    end
+
+    local function named(called: string): nil
+        if found.functions[called] ~= nil then
+            add_(layout.NEEDS_FUNCTION, found.functions[called] as integer)
+        elseif found.imports[called] ~= nil then
+            add_(layout.NEEDS_IMPORT, found.imports[called] as integer)
+        else
+            add_(layout.NEEDS_NAME, text(e, called))
+        end
+    end
+
+    for at = 0, done.needs.count - 1, NEED_WORDS do
+        local kind, id = words.at(done.needs, at), words.at(done.needs, at + 1)
+        if kind == MEMBER then
+            add_(layout.NEEDS_MEMBER, id)
+        elseif kind == NAMED then
+            named(e.names.strings[id + 1])
+        elseif found.drops[id] ~= nil then
+            named(found.drops[id] as string)
+        end
+    end
+
+    return count
+end
+
+-- The sections of the functions: their rows, what they need and their bodies.
+local function functionRows(e: Emitter, found: Index): (string, Words, string)
+    local rows: {string}, needs, bodies: {string} = {}, words.new(), {}
+    local offset: integer = 0
+    for number, each in ipairs(e.done) do
+        local row, first = words.new(), needs.count // NEED_WORDS
+        local count = resolve(e, found, each, needs)
+        put(row, text(e, each.name))
+        put(row, each.signature)
+        put(row, each.operations)
+        put(row, offset)
+        put(row, #each.bytes)
+        put(row, count > 0 and first or 0)
+        put(row, count)
+        rows[number] = words.text(row) .. wire.digest(each.bytes) .. each.revision
+        bodies[number] = each.bytes
+        offset += #each.bytes
+    end
+
+    return table.concat(rows), needs, table.concat(bodies)
+end
+
+-- The functions in the order of their names.
+local function nameWords(e: Emitter): Words
+    local order: {integer} = {}
+    for number in ipairs(e.done) do
+        order[number] = number
+    end
+    table.sort(order, function(a, b): boolean
+        return e.done[a].name < e.done[b].name
+    end)
+    local out = words.new()
+    for _, number in ipairs(order) do
+        put(out, number - 1)
+    end
+
+    return out
+end
+
+const FIELD_WORDS = 4
+
+-- The three sections of the types that were named.
+local function typeWords(e: Emitter): (Words, Words, Words)
+    local rows, parts, fields = words.new(), words.new(), words.new()
+    -- What a type is made of is named before it is, so the list doesn't grow here.
+    for _, old in ipairs(e.names.types) do
+        local row = e.names.all.rows[old]
+        put(rows, layout.numberIn(layout.KINDS, row.kind))
+        put(rows, text(e, row.name))
+        put(rows, row.lanes)
+        put(rows, layout.numberIn(layout.HOLDINGS, row.holds))
+        put(rows, #row.of > 0 and parts.count or 0)
+        put(rows, #row.of)
+        put(rows, #row.fields > 0 and fields.count // FIELD_WORDS or 0)
+        put(rows, #row.fields)
+        for _, each in ipairs(row.of) do
+            put(parts, typeOf(e, each))
+        end
+        for _, field in ipairs(row.fields) do
+            put(fields, field.id)
+            put(fields, text(e, field.name))
+            put(fields, typeOf(e, field.type))
+            put(fields, layout.numberIn(layout.HOLDINGS, field.holds))
+        end
+    end
+
+    return rows, parts, fields
+end
+
+-- `bytes` with 0s up to a multiple of the alignment.
+local function aligned(bytes: string): string
+    return bytes .. ("\0"):rep(-#bytes % layout.ALIGNMENT)
+end
+
+-- The whole of `sections`, by kind, where one that is left out is nil.
+local function assemble(sections: {[integer]: string}): string
+    local count: integer = 0
+    for kind = 0, #layout.SECTIONS - 1 do
+        count += sections[kind] ~= nil and 1 or 0
+    end
+    local place: integer = (layout.HEADER_WORDS + count * layout.ROW_WORDS) * layout.WORD_BYTES
+    place += -place % layout.ALIGNMENT
+    local start = place
+    local rows: {string}, bodies: {string} = {}, {}
+    for kind = 0, #layout.SECTIONS - 1 do
+        local bytes = sections[kind]
+        if bytes ~= nil then
+            local section, row = layout.SECTIONS[kind + 1], words.new()
+            put(row, kind)
+            put(row, section.optional and 0 or layout.REQUIRED)
+            put(row, place)
+            put(row, #bytes)
+            put(row, #bytes // section.stride)
+            put(row, section.stride)
+            rows[#rows + 1] = words.text(row)
+            rows[#rows + 1] = kind == layout.BODIES and NO_DIGEST or wire.digest(bytes)
+            local whole = aligned(bytes)
+            bodies[#bodies + 1] = whole
+            place += #whole
+        end
+    end
+    local directory = table.concat(rows)
+    local head = words.new()
+    put(head, layout.MAJOR)
+    put(head, layout.MINOR)
+    put(head, count)
+    put(head, place)
+    local front = layout.MAGIC .. words.text(head) .. wire.digest(directory) .. directory
+
+    return front .. ("\0"):rep(start - #front) .. table.concat(bodies)
+end
+
+--- The bytes of the module, whose functions are those that were finished and which is
+--- otherwise what `unit` says. Its positions are left out unless `placed`.
+--- @raises string when a name is there twice, or the entry isn't
+export function module(e: Emitter, unit: units.Unit, placed: boolean?): string
+    local found = index(e, unit)
+    local entry = found.functions[unit.entry]
+    if unit.entry ~= "" and entry == nil then
+        error("typed IR module: begins at " .. unit.entry .. ", which there isn't", 0)
+    end
+    -- What names comes ahead of what is named, so the shared tables are whole when they
+    -- are written.
+    local manifest, features, imported = words.new(), words.new(), words.new()
+    local methods, variables = words.new(), words.new()
+    put(manifest, text(e, unit.module))
+    put(manifest, entry ~= nil and 1 or 0)
+    put(manifest, entry or 0)
+    for _, feature in ipairs(unit.features) do
+        put(features, text(e, feature))
+    end
+    for _, import in ipairs(unit.imports) do
+        put(imported, text(e, import.name))
+        put(imported, layout.numberIn(layout.IMPORT_KINDS, import.kind))
+        put(imported, signature(e, import.signature))
+    end
+    for _, method in ipairs(unit.methods) do
+        put(methods, typeOf(e, method.type))
+        put(methods, text(e, method.member))
+        put(methods, text(e, method.calls))
+    end
+    for _, variable in ipairs(unit.variables) do
+        put(variables, typeOf(e, variable))
+    end
+    local rows, needs, bodies = functionRows(e, found)
+    local types, parts, fields = typeWords(e)
+    local strings, offset: integer = words.new(), 0
+    for _, each in ipairs(e.names.strings) do
+        put(strings, offset)
+        put(strings, #each)
+        offset += #each
+    end
+    local sections: {
+        [integer]: string
+    } = {
+        [layout.STRINGS] = words.text(strings),
+        [layout.TEXTS] = table.concat(e.names.strings),
+        [layout.TYPES] = words.text(types),
+        [layout.PARTS] = words.text(parts),
+        [layout.FIELDS] = words.text(fields),
+        [layout.SIGNATURES] = words.text(e.signatures),
+        [layout.PASSED] = words.text(e.passed),
+        [layout.FUNCTIONS] = rows,
+        [layout.NAMES] = words.text(nameWords(e)),
+        [layout.NEEDS] = words.text(needs),
+        [layout.IMPORTS] = words.text(imported),
+        [layout.METHODS] = words.text(methods),
+        [layout.VARIABLES] = words.text(variables),
+        [layout.FEATURES] = words.text(features),
+        [layout.MANIFEST] = words.text(manifest),
+        [layout.BODIES] = bodies
+    }
+    if placed ~= false then
+        sections[layout.PLACES], sections[layout.POSITIONS] = words.text(e.places), words.text(e.positions)
+    end
+
+    return assemble(sections)
+end

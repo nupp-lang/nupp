@@ -1,0 +1,274 @@
+--[[
+How a module of the typed IR is laid out in bytes
+(specs/design/planning/rewrite-core/typed-bytecode.md, "Image format"), so that it is read where it
+is: nothing has to be made of it first. The writer is nupp.core.ir.seal and the readers are
+nupp.core.ir.module and nupp.core.ir.view.
+
+Every number is a word of 32 bits, the lowest byte first. Whatever is numbered is numbered
+from 0 in its table, and a row is found at `start + number * stride`. A number that may be
+absent has a flag that says whether it is there, and is 0 where it isn't. Field IDs and the
+numbers of operations are the program's own and are never given anew.
+
+    header     "NUPPIR", 0, 1 | major | minor | sections | bytes | digest of the directory
+    directory  for each section: kind | flags | offset | length | count | stride | digest
+    sections   in the order of their kinds, each from a multiple of 8 bytes
+
+Offsets in the directory are from the start of the module, and lengths are in bytes. What
+lies between two sections is 0. A digest is the SHA-256 of the section's bytes. `BODIES` has
+none of its own, since each function's row has its body's, so a body is only read when it is
+wanted. A reader skips a section it doesn't know, unless its flags say `REQUIRED`.
+
+# Tables
+
+    STRINGS       offset in TEXTS, length
+    TEXTS         the bytes of all strings
+    TYPES         kind, name, lanes, holding, run of PARTS, run of FIELDS
+    PARTS         the types that types are made of
+    FIELDS        field ID, name, type, holding
+    SIGNATURES    flags, run of parameters in PASSED, run of results
+    PASSED        type, mode and flags, the parameter it borrows from
+    FUNCTIONS     name, signature, operations, body's offset in BODIES and length, run of
+                  NEEDS, the body's digest, the function's revision
+    NAMES         the functions in the order of their names, to find one by
+    NEEDS         what a function can reach: what it is, and its number
+    IMPORTS       name, kind, signature
+    METHODS       type, member, the function that is it
+    VARIABLES     type
+    FEATURES      name
+    MANIFEST      module, whether there is an entry, the entry
+    BODIES        the functions' bodies
+    PLACES        where each function's run of POSITIONS starts
+    POSITIONS     where in the source each operation is from
+
+A run is where it starts and how many it has. The last two can be left out: nothing a
+program does or saves depends on them but the places its errors name.
+
+# Bodies
+
+    counts       of values, blocks, operations, edges, pooled numbers, details, side words
+    values       type, mode and flags, origin
+    blocks       first parameter, parameters, first operation, operations
+    operations   as nupp.core.ir.records has them
+    detail       for each operation its row in details, or 0 where its flags name none
+    details      type argument, first edge, edges, immediates, results
+    edges        target, run of values passed. A standard unwind (nupp.core.ir.owed) has the
+                 target 0 and passes nothing, and `UNWIND` as its count
+    pool         the values of operands and edges
+    side         immediates, and the IDs of the fields unfinished objects have
+
+Values are numbered in the order they are defined, a block's parameters ahead of what its
+operations give, so both are runs that need no list.
+]]
+
+export const MAGIC = "NUPPIR\0\1"
+export const MAJOR = 1
+export const MINOR = 0
+
+export const WORD_BYTES = 4
+export const ALIGNMENT = 8
+
+--- The words of a digest, of the header and of a directory's row, and where in those
+--- the digest is.
+export const DIGEST_WORDS = 8
+
+export const HEADER_WORDS = 14
+export const HEADER_DIGEST = 6
+export const ROW_WORDS = 14
+export const ROW_DIGEST = 6
+
+--- The bytes of an operation's record. This and nothing else says which layout of
+--- nupp.core.ir.records a module has.
+export const OPERATION_BYTES = 16
+
+export const STRINGS = 0
+export const TEXTS = 1
+export const TYPES = 2
+export const PARTS = 3
+export const FIELDS = 4
+export const SIGNATURES = 5
+export const PASSED = 6
+export const FUNCTIONS = 7
+export const NAMES = 8
+export const NEEDS = 9
+export const IMPORTS = 10
+export const METHODS = 11
+export const VARIABLES = 12
+export const FEATURES = 13
+export const MANIFEST = 14
+export const BODIES = 15
+export const PLACES = 16
+export const POSITIONS = 17
+
+--- A section's name for an error, the bytes of its rows, and whether it can be left
+--- out.
+export type Section = {
+    name: string,
+    stride: integer,
+    optional: boolean
+}
+
+--- The sections by kind, from 0. The first is number 1 here.
+export const SECTIONS: {
+    Section
+} = {
+    {name = "the strings", stride = 8, optional = false},
+    {name = "the texts", stride = 1, optional = false},
+    {name = "the types", stride = 32, optional = false},
+    {name = "the types' parts", stride = 4, optional = false},
+    {name = "the fields", stride = 16, optional = false},
+    {name = "the signatures", stride = 20, optional = false},
+    {name = "what signatures pass", stride = 12, optional = false},
+    {name = "the functions", stride = 92, optional = false},
+    {name = "the functions' names", stride = 4, optional = false},
+    {name = "what functions need", stride = 8, optional = false},
+    {name = "the imports", stride = 12, optional = false},
+    {name = "the methods", stride = 12, optional = false},
+    {name = "the variables", stride = 4, optional = false},
+    {name = "the features", stride = 4, optional = false},
+    {name = "the manifest", stride = 12, optional = false},
+    {name = "the bodies", stride = 4, optional = false},
+    {name = "the places", stride = 4, optional = true},
+    {name = "the positions", stride = 4, optional = true}
+}
+
+--- The words of a function's row.
+export const FUNCTION_NAME = 0
+
+export const FUNCTION_SIGNATURE = 1
+export const FUNCTION_OPERATIONS = 2
+export const FUNCTION_OFFSET = 3
+export const FUNCTION_LENGTH = 4
+export const FUNCTION_NEEDS = 5
+export const FUNCTION_DIGEST = 7
+export const FUNCTION_REVISION = 15
+
+--- A section's flag.
+export const REQUIRED = 1
+
+--- What a function needs: a function of the module, an import, a method of any type by
+--- its member's name, or a function by a name the module doesn't have.
+export const NEEDS_FUNCTION = 0
+
+export const NEEDS_IMPORT = 1
+export const NEEDS_MEMBER = 2
+export const NEEDS_NAME = 3
+
+--- A signature's flags.
+export const FAILS = 1
+
+export const SUSPENDS = 2
+export const FREES = 4
+
+--- The flag of what is passed that says it borrows from a parameter. The mode is below
+--- it.
+export const BORROWS = 4
+
+--- A value's flags above its mode: whether it is a loan, and what its origin is, if
+--- any: a value, a parameter of the function, or where the fields an unfinished object
+--- has are among the side words.
+export const LOANED = 4
+
+export const ORIGIN = 24
+export const ORIGIN_VALUE = 8
+export const ORIGIN_PARAMETER = 16
+export const ORIGIN_FILLED = 24
+
+--- The words of a body's counts and of its rows.
+export const COUNT_WORDS = 7
+
+export const VALUE_WORDS = 3
+export const BLOCK_WORDS = 4
+export const DETAIL_WORDS = 5
+export const EDGE_WORDS = 3
+
+--- What an edge that is the standard unwind has for how many values it passes.
+export const UNWIND = 0x80000000
+
+--- How a constant is written: its tag, and then its value.
+export const FALSE = 0
+
+export const TRUE = 1
+export const INTEGER = 2
+export const FLOAT = 3
+export const TEXT = 4
+export const LIST = 5
+
+--- The immediates in the order they are written, each with its bit in the mask ahead of
+--- them, and what it is.
+export type Part = {
+    name: string,
+    bit: integer,
+
+    --- `number`, `numbers`, `text`, `type`, `signature` or `constant`.
+    is: string
+}
+
+export const IMMEDIATES: {
+    Part
+} = {
+    {name = "path", bit = 1, is = "numbers"},
+    {name = "proof", bit = 2, is = "number"},
+    {name = "owner", bit = 4, is = "text"},
+    {name = "signature", bit = 8, is = "signature"},
+    {name = "name", bit = 16, is = "text"},
+    {name = "type", bit = 32, is = "type"},
+    {name = "constant", bit = 64, is = "constant"},
+    {name = "order", bit = 128, is = "text"},
+    {name = "lanes", bit = 256, is = "numbers"},
+    {name = "field", bit = 512, is = "number"},
+    {name = "code", bit = 1024, is = "text"},
+    {name = "point", bit = 2048, is = "number"}
+}
+
+--- The kinds of types, holdings and imports by number, each one from 0. A new one goes
+--- at the end.
+export const KINDS: {
+    string
+} = {
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "f32",
+    "f64",
+    "bool",
+    "string",
+    "any",
+    "pack",
+    "error",
+    "region",
+    "table",
+    "bytes",
+    "coroutine",
+    "ptr",
+    "mask",
+    "nil",
+    "optional",
+    "vector",
+    "list",
+    "map",
+    "set",
+    "cell",
+    "place",
+    "function",
+    "record",
+    "struct",
+    "interface"
+}
+
+export const HOLDINGS: {string} = {"plain", "own", "inner", "weak"}
+export const IMPORT_KINDS: {string} = {"unit", "library", "foreign"}
+
+--- The number `name` has in `names`, from 0.
+export function numberIn(names: {string}, name: string): integer
+    for index, each in ipairs(names) do
+        if each == name then
+            return index - 1
+        end
+    end
+    error("typed IR module: there is no number for " .. name, 0)
+end

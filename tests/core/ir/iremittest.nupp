@@ -1,0 +1,197 @@
+--[[
+Writing a module of the typed IR as its functions are made (nupp.core.ir.emit): the bytes
+are those of the same functions sealed as graphs, what was taken back leaves no trace, and a
+function's revision is its own whatever else its module has.
+]]
+local loader: any = require
+local test = require("assert")
+local typedir = require("tests.helpers.typedir")
+local admit: any = loader("nupp.core.ir.admit")
+local emits: any = loader("nupp.core.ir.emit")
+local interpret: any = loader("nupp.core.ir.interpret")
+local ir: any = loader("nupp.core.ir.graph")
+local memory: any = loader("nupp.core.ir.memory")
+local modules: any = loader("nupp.core.ir.module")
+local seal: any = loader("nupp.core.ir.seal")
+local units: any = loader("nupp.core.ir.unit")
+
+local M = {}
+const plain, own, ref, passed = typedir.plain, typedir.own, typedir.ref, typedir.passed
+
+local function named(name: string, w: any): any
+    if name == "tests.keep" then
+        return typedir.signature({passed(w.string, ir.OWN)}, {passed(w.node, ir.OWN)}, {fails = true})
+    end
+
+    return typedir.signature({passed(w.i64, ir.PLAIN)}, {passed(w.i64, ir.PLAIN)}, {fails = true})
+end
+
+-- A function that makes a node, by `into`'s `block` and `emit`.
+local function keep(into: any, g: any, w: any): nil
+    local _, p = into.block(g, {own(w.string)})
+    local _, none = into.emit(g, "const.nil", w.maybe, {}, {own(w.maybe)}, nil, nil, 3)
+    local _, made = into.emit(
+        g,
+        "new",
+        w.node,
+        {},
+        {own(w.node)},
+        {owner = "unique"},
+        {{to = 2, passes = {p[1], none[1]}}},
+        4
+    )
+    into.emit(g, "init", w.string, {made[1], p[1]}, {}, {path = {typedir.NAME}})
+    into.emit(g, "init", w.maybe, {made[1], none[1]}, {}, {path = {typedir.NEXT}})
+    into.emit(g, "seal", w.node, {made[1]}, {})
+    into.emit(g, "return", 0, {made[1]}, {})
+    local _, q = into.block(g, {own(w.error), own(w.string), own(w.maybe)})
+    into.emit(g, "release", w.string, {q[2]}, {})
+    into.emit(g, "release", w.maybe, {q[3]}, {})
+    into.emit(g, "raise", 0, {q[1]}, {})
+end
+
+-- 7 times its argument, less 3, with a branch `between` can add to.
+local function times(into: any, g: any, w: any, between: function(): nil): nil
+    local _, p = into.block(g, {plain(w.i64)})
+    local _, seven = into.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 7})
+    between()
+    local _, more = into.emit(
+        g,
+        "mul.checked",
+        w.i64,
+        {p[1], seven[1]},
+        {plain(w.i64)},
+        nil,
+        {{to = ir.UNWIND, passes = {}}},
+        9
+    )
+    local _, three = into.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 3})
+    local _, less = into.emit(g, "sub.wrapping", w.i64, {more[1], three[1]}, {plain(w.i64)})
+    into.emit(g, "return", 0, {less[1]}, {})
+end
+
+local function nothing(): nil
+end
+
+-- The unit of both functions as graphs.
+local function graphs(w: any): any
+    local unit = units.new("tests.unit")
+    unit.types = w.all
+    local kept, timed = ir.new("tests.keep", named("tests.keep", w)), ir.new("tests.times", named("tests.times", w))
+    keep(ir, kept, w)
+    times(ir, timed, w, nothing)
+    unit.functions = {kept, timed}
+
+    return unit
+end
+
+-- The bytes of both functions as they are emitted, where `between` is in the second.
+local function emitted(w: any, between: (function(any): nil)?): string
+    local e = emits.new(w.all)
+    local kept = emits.begin(e, "tests.keep", named("tests.keep", w))
+    keep(emits, kept, w)
+    emits.finish(kept)
+    local timed = emits.begin(e, "tests.times", named("tests.times", w))
+    times(emits, timed, w, function(): nil
+        if between ~= nil then
+            between(timed)
+        end
+    end)
+    emits.finish(timed)
+
+    return emits.module(e, units.new("tests.unit"))
+end
+
+function M.theBytesAreThoseOfTheGraphs(): nil
+    local w = typedir.world()
+    local bytes = emitted(w)
+    test.eq(bytes == seal.seal(graphs(w)), true)
+    local m = modules.open(memory.ofString(bytes), {})
+    admit.all(admit.new(m))
+    local task = interpret.start(interpret.program(m, {}), "tests.times", {-6})
+    test.eq(interpret.run(task), "done")
+    test.eq(task.gives[1], -45)
+    task = interpret.start(interpret.program(m, {}), "tests.times", {math.maxinteger})
+    test.eq(interpret.run(task), "failed")
+end
+
+-- What is taken back named a type, a string, a signature, side words and edges first.
+function M.whatIsTakenBackLeavesNothing(): nil
+    local w = typedir.world()
+    local plainly = emitted(w)
+    local tried: integer = 0
+    local bytes = emitted(w, function(b: any): nil
+        for _ = 1, 3 do
+            local start = emits.mark(b)
+            local blocks, values = emits.blockCount(b), #b.types
+            local _, held = emits.emit(b, "const.string", 0, {}, {ref(w.string, 0)}, {constant = "only tried"}, nil, 77)
+            local pack = {passed(w.pack, ir.OWN)}
+            emits.emit(b, "claim", w.string, {held[1]}, {own(w.string)})
+            local _, given = emits.block(b, {own(w.pack), plain(w.f64)})
+            emits.emit(
+                b,
+                "call",
+                0,
+                {given[1]},
+                {own(w.pack)},
+                {name = "tests.other", signature = typedir.signature(pack, pack, {fails = true, suspends = true})},
+                {{to = 9, passes = {given[2]}}, {to = ir.UNWIND, passes = {}}}
+            )
+            for index = 1, 100 do
+                emits.emit(b, "const", w.u64, {}, {plain(w.u64)}, {constant = index})
+            end
+            emits.rewind(b, start)
+            test.eq(emits.blockCount(b), blocks)
+            test.eq(#b.types, values)
+            tried += 1
+        end
+    end)
+    test.eq(tried, 3)
+    test.eq(bytes == plainly, true)
+end
+
+-- The revision of the function called `name` in the module `bytes`.
+local function revision(bytes: string, name: string): string
+    local m = modules.open(memory.ofString(bytes), {})
+
+    return modules.revision(m, modules.functionNamed(m, name))
+end
+
+function M.aRevisionIsOfTheFunctionAlone(): nil
+    local w = typedir.world()
+    local both = emitted(w)
+    local e = emits.new(w.all)
+    local b = emits.begin(e, "tests.times", named("tests.times", w))
+    times(emits, b, w, nothing)
+    emits.finish(b)
+    local alone = emits.module(e, units.new("tests.other"))
+    test.eq(revision(both, "tests.times") == revision(alone, "tests.times"), true)
+    test.eq(revision(both, "tests.times") == revision(both, "tests.keep"), false)
+    -- Another field of a type that it uses is another revision.
+    local before = revision(both, "tests.keep")
+    local fields = w.all.rows[w.node].fields
+    fields[#fields + 1] = {id = 3, name = "size", type = w.i64, holds = "plain"}
+    local after = emitted(w)
+    test.eq(revision(after, "tests.keep") == before, false)
+    test.eq(revision(after, "tests.times") == revision(both, "tests.times"), true)
+end
+
+function M.whatCantBeWrittenIsRefused(): nil
+    local w = typedir.world()
+    local e = emits.new(w.all)
+    local b = emits.begin(e, "tests.times", named("tests.times", w))
+    emits.block(b, {plain(w.i64)})
+    local ok, why = pcall(emits.emit, b, "jump", 0, {}, {}, nil, {{to = ir.UNWIND, passes = {1}}})
+    test.eq(ok, false)
+    test(tostring(why):find("passes values to the standard unwind", 1, true) ~= nil, tostring(why))
+    ok, why = pcall(emits.emit, b, "const", w.i64, {}, {plain(w.i64)}, {constant = nothing})
+    test.eq(ok, false)
+    test(tostring(why):find("a constant can't be a function", 1, true) ~= nil, tostring(why))
+    local unit = units.new("tests.unit")
+    unit.entry = "tests.main"
+    ok, why = pcall(emits.module, emits.new(w.all), unit)
+    test.eq(ok, false)
+    test(tostring(why):find("begins at tests.main, which there isn't", 1, true) ~= nil, tostring(why))
+end
+
+return M

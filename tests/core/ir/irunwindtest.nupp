@@ -1,0 +1,220 @@
+--[[
+The standard unwind of the typed IR as the interpreter does it (nupp.core.ir.owed): a
+function that leaves by it ends the same objects, in the same order and with the same error,
+as one that says so in blocks of its own.
+]]
+local loader: any = require
+local test = require("assert")
+local typedir = require("tests.helpers.typedir")
+local checker: any = loader("nupp.core.ir.verify")
+local interpret: any = loader("nupp.core.ir.interpret")
+local ir: any = loader("nupp.core.ir.graph")
+local objects: any = loader("nupp.core.ir.objects")
+local restore: any = loader("nupp.core.ir.restore")
+local save: any = loader("nupp.core.ir.save")
+local tasks: any = loader("nupp.core.ir.task")
+
+local M = {}
+const plain, own, passed = typedir.plain, typedir.own, typedir.passed
+const signature, declare, value, effect = typedir.signature, typedir.declare, typedir.value, typedir.effect
+const unwind = {to = ir.UNWIND, passes = {}}
+
+-- A node called `name`, made in `g`, which unwinds where that fails.
+local function node(g: any, w: any, name: string): integer
+    local none = value(g, "const.nil", w.maybe, {}, own(w.maybe))
+    local makes = signature({passed(w.string, ir.OWN), passed(w.maybe, ir.OWN)}, {passed(w.node, ir.OWN)}, {
+        fails = true
+    })
+
+    return value(g, "call", 0, {typedir.text(g, w, name), none}, own(w.node), {name = "node", signature = makes}, {
+        unwind
+    })
+end
+
+-- Fails where `zero` is 0.
+local function divides(g: any, w: any, zero: integer): integer
+    return value(g, "div.floor", w.i64, {typedir.number(g, w, 100), zero}, plain(w.i64), nil, {unwind})
+end
+
+local function world(): (any, {string})
+    local w = typedir.world()
+    typedir.declareNode(w)
+
+    return w, typedir.declareDrop(w)
+end
+
+local function start(w: any, name: string, arguments: {any}): any
+    return interpret.start(typedir.program(w.unit, w.host), name, arguments)
+end
+
+local function failsWith(task: any, says: string): nil
+    test.eq(interpret.run(task), "failed")
+    test.eq(tasks.describe(task.program, task.gives[1]), says)
+    objects.release(task.program.heap, task.gives[1])
+    interpret.finishEnds(task.program)
+    test.eq(task.program.heap.live, 0)
+end
+
+function M.theLastObjectMadeEndsFirst(): nil
+    local w, names = world()
+    local g = declare(w, "three", {passed(w.i64, ir.PLAIN)}, {passed(w.i64, ir.PLAIN)}, {fails = true})
+    local _, p = ir.block(g, {plain(w.i64)})
+    local first, second = node(g, w, "first"), node(g, w, "second")
+    -- What went already isn't ended again.
+    effect(g, "release", w.node, {node(g, w, "early")})
+    local third = node(g, w, "third")
+    local answer = divides(g, w, p[1])
+    effect(g, "release.all", 0, {first, second, third})
+    effect(g, "return", 0, {answer})
+    local task = start(w, "three", {7})
+    test.eq(interpret.run(task), "done")
+    test.eq(task.gives[1], 14)
+    test.eq(table.concat(names, " "), "early third second first")
+    test.eq(task.program.heap.live, 0)
+    failsWith(start(w, "three", {0}), "tests.unit:0: attempt to divide by zero")
+    test.eq(table.concat(names, " "), "early third second first early third second first")
+end
+
+-- An error of a drop is added to the one on its way, and the rest still ends.
+function M.aDropsErrorJoinsIt(): nil
+    local w, names = world()
+    local g = declare(w, "two", {passed(w.i64, ir.PLAIN)}, {passed(w.i64, ir.PLAIN)}, {fails = true})
+    local _, p = ir.block(g, {plain(w.i64)})
+    local first, second = node(g, w, "first"), node(g, w, "bad")
+    local answer = divides(g, w, p[1])
+    effect(g, "release.all", 0, {first, second})
+    effect(g, "return", 0, {answer})
+    local task = start(w, "two", {0})
+    test.eq(interpret.run(task), "failed")
+    local says = tasks.describe(task.program, task.gives[1])
+    test(says:find("^tests.unit:0: attempt to divide by zero") ~= nil, says)
+    test(says:find("no end for bad", 1, true) ~= nil, says)
+    test.eq(table.concat(names, " "), "bad first")
+end
+
+-- A second failure joins the error that the block already had, which stays the first.
+function M.aSecondErrorJoinsTheFirst(): nil
+    local w, names = world()
+    local g = declare(w, "again", {passed(w.i64, ir.PLAIN)}, {passed(w.i64, ir.PLAIN)}, {fails = true})
+    local _, p = ir.block(g, {plain(w.i64)})
+    local kept = node(g, w, "kept")
+    local answer = value(g, "add.checked", w.i64, {p[1], typedir.number(g, w, math.maxinteger)}, plain(w.i64), nil, {
+        {to = 2, passes = {kept}}
+    })
+    effect(g, "release", w.node, {kept})
+    effect(g, "return", 0, {answer})
+    local _, q = ir.block(g, {own(w.error), own(w.node)})
+    divides(g, w, typedir.number(g, w, 0))
+    effect(g, "release", w.node, {q[2]})
+    effect(g, "raise", 0, {q[1]})
+    local task = start(w, "again", {1})
+    test.eq(interpret.run(task), "failed")
+    local says = tasks.describe(task.program, task.gives[1])
+    local first, second = says:find("integer overflow", 1, true), says:find("divide by zero", 1, true)
+    test(first ~= nil and second ~= nil and (first as integer) < (second as integer), says)
+    test.eq(table.concat(names, " "), "kept")
+end
+
+-- An object that isn't finished ends without its drop, and what it has goes.
+function M.anUnfinishedObjectIsDiscarded(): nil
+    local w, names = world()
+    local g = declare(w, "half", {passed(w.i64, ir.PLAIN)}, {passed(w.node, ir.OWN)}, {fails = true})
+    local _, p = ir.block(g, {plain(w.i64)})
+    local inner = value(g, "some", w.node, {node(g, w, "inner")}, own(w.maybe))
+    local made = value(g, "new", w.node, {}, own(w.node), {owner = "unique"}, {unwind})
+    effect(g, "init", w.maybe, {made, inner}, {path = {typedir.NEXT}})
+    divides(g, w, p[1])
+    effect(g, "init", w.string, {made, typedir.text(g, w, "outer")}, {path = {typedir.NAME}})
+    effect(g, "seal", w.node, {made})
+    effect(g, "return", 0, {made})
+    failsWith(start(w, "half", {0}), "tests.unit:0: attempt to divide by zero")
+    test.eq(table.concat(names, " "), "inner")
+end
+
+-- A function that waits with both of its ways out the standard ones. What it fails with
+-- after a drop is only noted.
+local function waiting(): (any, {string})
+    local w, names = world()
+    local g = declare(w, "waits", {passed(w.pack, ir.OWN)}, {passed(w.pack, ir.OWN)}, {
+        fails = true,
+        suspends = true,
+        frees = true
+    })
+    local _, p = ir.block(g, {own(w.pack)})
+    local first, second = node(g, w, "first"), node(g, w, "second")
+    local answer = value(g, "yield", 0, {p[1]}, own(w.pack), {point = 1}, {unwind, unwind})
+    effect(g, "release.all", 0, {first, second})
+    effect(g, "return", 0, {answer})
+
+    return w, names
+end
+
+function M.aTaskThatWaitsIsDroppedOrSaved(): nil
+    local w, names = waiting()
+
+    local function begun(): (any, any)
+        local p = typedir.program(w.unit, w.host)
+        local task = interpret.start(p, "waits", {tasks.packOf(p, {})})
+        test.eq(interpret.run(task), "yielded")
+        objects.release(p.heap, task.gives[1])
+        interpret.finishEnds(p)
+
+        return p, task
+    end
+
+    local p, task = begun()
+    local saved = save.save(p, {task}, {})
+    test.eq(interpret.drop(task), "dropped")
+    test.eq(p.heap.live, 0)
+    test.eq(table.concat(names, " "), "second first")
+    local other = typedir.program(w.unit, w.host)
+    test.eq(interpret.drop(restore.restore(other, saved).waiting[1]), "dropped")
+    test.eq(other.heap.live, 0)
+    test.eq(table.concat(names, " "), "second first second first")
+end
+
+function M.whatFailsAfterADropIsNoted(): nil
+    local w, names = world()
+    local g = declare(w, "waits", {passed(w.pack, ir.OWN)}, {passed(w.pack, ir.OWN)}, {
+        fails = true,
+        suspends = true,
+        frees = true
+    })
+    local _, p = ir.block(g, {own(w.pack)})
+    local kept = node(g, w, "kept")
+    local answer = value(g, "yield", 0, {p[1]}, own(w.pack), {point = 1}, {unwind, {to = 2, passes = {kept}}})
+    effect(g, "release", w.node, {kept})
+    effect(g, "return", 0, {answer})
+    local _, q = ir.block(g, {own(w.node)})
+    divides(g, w, typedir.number(g, w, 0))
+    effect(g, "release", w.node, {q[1]})
+    effect(g, "dropped", 0, {})
+    local program = typedir.program(w.unit, w.host)
+    local task = interpret.start(program, "waits", {tasks.packOf(program, {})})
+    test.eq(interpret.run(task), "yielded")
+    objects.release(program.heap, task.gives[1])
+    test.eq(interpret.drop(task), "dropped")
+    test.eq(task.lost[1], "tests.unit:0: attempt to divide by zero")
+    test.eq(table.concat(names, " "), "kept")
+    test.eq(program.heap.live, 0)
+end
+
+local function refused(w: any, g: any, says: string): nil
+    local ok, why = pcall(checker.graph, g, w.all)
+    test.eq(ok, false, says)
+    test(tostring(why):find(says, 1, true) ~= nil, tostring(why))
+end
+
+function M.onlyAFailureOrADropUnwinds(): nil
+    local w = world()
+    local g = declare(w, "jumps", {}, {}, {fails = true})
+    ir.block(g, {})
+    effect(g, "jump", 0, {}, nil, {unwind})
+    refused(w, g, "unwinds, and neither fails nor is dropped there")
+    local silent = declare(w, "silent", {}, {passed(w.i64, ir.PLAIN)})
+    ir.block(silent, {})
+    effect(silent, "return", 0, {divides(silent, w, typedir.number(silent, w, 0))})
+    refused(w, silent, "fails a function that says it doesn't")
+end
+
+return M

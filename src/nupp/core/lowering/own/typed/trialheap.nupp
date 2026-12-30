@@ -173,13 +173,13 @@ export function runtime(h: Heap): {[string]: Callee}
                 return 0, 0
             end
 
-            return object(h, arguments[1]), 0
+            return object(h, h.k.read[arguments[1]] as integer), 0
         end,
         [objects.MAKE_LIST] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
             if h.full then
                 return 0, 0
             end
-            local list = object(h, arguments[1])
+            local list = object(h, h.k.read[arguments[1]] as integer)
             resize(h, list, arguments[2])
 
             return list, 0

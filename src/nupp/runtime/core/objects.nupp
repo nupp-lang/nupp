@@ -128,6 +128,7 @@ end
 export function makeClosure(ctx: voidptr, constant: uint64): uint64
     local made = make(ctx, native.load64(native.pointer(constant), 8))
     native.store64(native.pointer(made + heap.HEADER_BYTES), 0, native.load64(native.pointer(constant), 0))
+    @unsafe (native.pointer(made) as heap.Header*).auxLen = heap.FUNCTION_MARK
 
     return made
 end

@@ -1,0 +1,161 @@
+--[[
+The bytes of a typed IR module where they are: a file that is mapped read-only, or a string.
+Everything that reads a module reads it here, a word of 32 bits at a time, so nothing knows
+which of the two it has. A word's lowest byte is first, as on every host Nupp has.
+
+The bytes can't change, and `Memory` keeps what they are in for as long as anything can read
+them: every module, function and frame made of them has it.
+]]
+local files = require("nupp.compiler.project.mappedfile")
+local metatable = require("nupp.internal.metatable")
+local storage = require("nupp.runtime.storage")
+
+export record Memory
+    --- The first word of a mapped file.
+    words: uint32*?
+
+    --- A string's words.
+    view: any
+
+    --- How many bytes there are.
+    bytes: integer
+
+    --- What owns them: the string, or the file.
+    whole: string
+
+    file: files.MappedFile?
+
+    --- How many bytes were copied: all of a file's that couldn't be mapped, and those a
+    --- digest was made of or that became a text.
+    copied: integer
+
+    --- The pages that were read, by number, in memory made by `traced`.
+    pages: {[integer]: boolean}?
+end
+
+--- The bytes of a page, as `pages` counts them.
+export const PAGE_BYTES = 4096
+
+const viewOf: function(text: string): any = storage.borrowString as any
+const cast: function(element: any, view: any): any = storage.castElements as any
+
+--- The memory of `bytes`.
+export function ofString(bytes: string): Memory
+    return Memory(
+        words = nil,
+        view = cast(storage.scalar("uint32"), viewOf(bytes)),
+        bytes = #bytes,
+        whole = bytes,
+        file = nil,
+        copied = 0,
+        pages = nil
+    )
+end
+
+--- The memory of `bytes` that notes each page it is read in, for a measurement.
+export function traced(bytes: string): Memory
+    local memory = ofString(bytes)
+    local pages: {[integer]: boolean}, view = {}, memory.view
+    memory.pages = pages
+    memory.view = metatable.set({} as any, {
+        __index = function(_: any, index: any): any
+            pages[(index as integer) * 4 // PAGE_BYTES] = true
+
+            return view[index]
+        end
+    })
+
+    return memory
+end
+
+--- How many pages were read of memory made by `traced`.
+export function pageCount(memory: Memory): integer
+    local count: integer = 0
+    for _ in pairs(memory.pages or {}) do
+        count += 1
+    end
+
+    return count
+end
+
+--- A file with fewer bytes than this is read, not mapped: a mapping costs more to make
+--- than a few pages cost to copy. Where the two meet hasn't been measured yet.
+export const SMALL = 16384
+
+--- The memory of the file at `path`, or nil when it can't be read. Its writer has to
+--- have put it there whole, by a rename, since a change would be read as it is made.
+--- `small` stands for `SMALL` where it is given.
+export function ofFile(path: string, small: integer?): Memory?
+    local first = io.open(path, "rb")
+    if first == nil then
+        return nil
+    end
+    local least = small or SMALL
+    local text = first:read(least) as string? or ""
+    first:close()
+    if #text < least then
+        local memory = ofString(text)
+        memory.copied = memory.bytes
+
+        return memory
+    end
+    local file = files.open(path)
+    if file == nil then
+        return nil
+    end
+    local open = file as files.MappedFile
+    local mapping = open.mapping
+    if mapping == nil or open.bytes == 0 then
+        local memory = ofString(open:read(0, open.bytes) or "")
+        memory.copied = memory.bytes
+
+        return memory
+    end
+    @unsafe do
+        -- `struct nuppmapping` begins with the address.
+        local first = mapping as uint32**
+
+        return Memory(
+            words = first[0],
+            view = nil,
+            bytes = open.bytes,
+            whole = "",
+            file = open,
+            copied = 0,
+            pages = nil
+        )
+    end
+end
+
+--- Whether `memory` is a file's, mapped.
+export function mapped(memory: Memory): boolean
+    return memory.words ~= nil
+end
+
+--- Word number `index`, from 0, which has to be inside.
+export function word(memory: Memory, index: integer): integer
+    local words = memory.words
+    if words == nil then
+        return memory.view[index] as integer
+    end
+    @unsafe do
+        return words[index] as integer
+    end
+end
+
+--- The `count` bytes from byte `at`, which have to be inside, as a text.
+export function text(memory: Memory, at: integer, count: integer): string
+    memory.copied += count
+    local pages = memory.pages
+    if pages ~= nil and count > 0 then
+        for page = at // PAGE_BYTES, (at + count - 1) // PAGE_BYTES do
+            pages[page] = true
+        end
+    end
+    local file = memory.file
+    if file == nil then
+        return memory.whole:sub(at + 1, at + count)
+    end
+
+    return (file as files.MappedFile):read(at, count) as string
+end
