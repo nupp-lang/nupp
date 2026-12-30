@@ -170,6 +170,9 @@ export function ending(l: Lowering, status: integer): nil
     end
 end
 
+-- What the names of the runtime's functions for dynamic values start with.
+const DYNAMIC = "nupp.runtime.core.dynamic."
+
 -- `math.floor`, which has no number among the library's functions.
 const FLOOR = "nupp.runtime.core.dynamic.unary.floor"
 
@@ -343,33 +346,44 @@ export function call(l: Lowering, at: integer, name: string): nil
     invoke(l, at, {import = importOf(l, name, signature), address = 0, signature = nil}, arguments)
 end
 
+-- Loads the first `count` of the values of `kinds` that a function left in the context.
+local function left(l: Lowering, kinds: {integer}, count: integer): {integer}
+    local parts: {integer} = {}
+    for index = 1, count do
+        l.last += 1
+        parts[index] = l.last
+        ir.append(l.f, ir.OP_LOAD, l.last, kinds[index], 1, l.context, 0, 0, resultPlace(l, index + 1), 0)
+    end
+
+    return parts
+end
+
 --- Calls the runtime's function `name` for operation `at` with all it takes. It gives
 --- its value as a word, or where it can fail or wait, its status, with the value's
---- words from `layout.results` on.
+--- words from `layout.results` on. One for dynamic values gives the latter always,
+--- though the IR may know that this call of it can't fail.
 export function callRuntime(l: Lowering, at: integer, name: string): nil
     local signature = state.signatureOf(l, at)
     local kinds = given(l, signature)
     local tells = signature.fails or signature.suspends
-    if not tells and #kinds > 1 then
+    local dynamic = name:sub(1, #DYNAMIC) == DYNAMIC
+    if not tells and not dynamic and #kinds > 1 then
         state.unsupported("a runtime function with several results, " .. name)
     end
     local arguments = passing(l, at)
-    l.last += #kinds > 0 and 1 or 0
-    local answer = #kinds > 0 and l.last or 0
+    local answers = dynamic or #kinds > 0
+    l.last += answers and 1 or 0
+    local answer = answers and l.last or 0
     enterRuntime(l, name, arguments, answer)
     if tells then
         local position = state.word(l, reading.positionOf(l.g, at))
         l.last += 1
         local status = l.last
         enterRuntime(l, CAUGHT, {l.context, answer, position}, status)
-        local parts: {integer} = {}
-        for index = 1, #kinds - 1 do
-            l.last += 1
-            parts[index] = l.last
-            ir.append(l.f, ir.OP_LOAD, l.last, kinds[index], 1, l.context, 0, 0, resultPlace(l, index + 1), 0)
-        end
-        state.giveAll(l, at, parts)
+        state.giveAll(l, at, left(l, kinds, #kinds - 1))
         tell(l, at, signature, status)
+    elseif dynamic then
+        state.giveAll(l, at, left(l, kinds, #kinds))
     elseif #kinds > 0 then
         state.giveAll(l, at, {partOf(l, answer, kinds[1])})
     end
