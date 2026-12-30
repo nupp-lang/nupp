@@ -337,7 +337,7 @@ export function callLibrary(l: Lowering, at: integer, name: string): nil
         ir.append(l.f, ir.OP_STORE, 0, 0, 2, value, l.context, 0, offset, 0)
     end
     local called, how = name:match("^([%w_]+)(.*)$")
-    local id = corelibrary.id(called as string)
+    local id = called == "MATH_FLOOR" and codes.MATH_FLOOR as integer or corelibrary.id(called as string)
     local counted = count | ((how as string):find(":method", 1, true) ~= nil and METHOD_CALL or 0)
     l.last += 1
     local answer = l.last
