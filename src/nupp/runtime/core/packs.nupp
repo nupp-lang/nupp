@@ -35,13 +35,20 @@ export function make(ctx: voidptr, count: uint64): uint64
     return pack
 end
 
--- Moves `count` values of `from` that start at `first` to `to`, at `at`.
-local function move(from: uint64, first: uint64, to: uint64, at: uint64, count: uint64): nil
+-- Gives `to` at `at` the `count` values of `from` that start at `first`. They move out
+-- of a pack the caller's claim is the only one on, and any other keeps its own.
+local function move(ctx: voidptr, from: uint64, first: uint64, to: uint64, at: uint64, count: uint64): nil
+    local alone = @unsafe(native.pointer(from) as heap.Header*).epoch as uint64 == 1ULL
     local index: uint64 = 0ULL
     while index < count do
         local place = placeOf(from, first + index)
-        native.store64(placeOf(to, at + index), 0, native.load64(place, 0))
-        native.store64(place, 0, values.NIL)
+        local value = native.load64(place, 0)
+        if alone then
+            native.store64(place, 0, values.NIL)
+        else
+            nativeclaims.claimAny(ctx, value)
+        end
+        native.store64(placeOf(to, at + index), 0, value)
         index = index + 1ULL
     end
 end
@@ -51,9 +58,8 @@ end
 export function first(ctx: voidptr, pack: uint64): uint64
     local value = values.NIL
     if countOf(pack) ~= 0ULL then
-        local place = placeOf(pack, 0ULL)
-        value = native.load64(place, 0)
-        native.store64(place, 0, values.NIL)
+        value = native.load64(placeOf(pack, 0ULL), 0)
+        nativeclaims.claimAny(ctx, value)
     end
     nativeclaims.release(ctx, pack)
 
@@ -64,8 +70,8 @@ end
 export function join(ctx: voidptr, one: uint64, other: uint64): uint64
     local before, after = countOf(one), countOf(other)
     local made = make(ctx, before + after)
-    move(one, 0ULL, made, 0ULL, before)
-    move(other, 0ULL, made, before, after)
+    move(ctx, one, 0ULL, made, 0ULL, before)
+    move(ctx, other, 0ULL, made, before, after)
     nativeclaims.release(ctx, one)
     nativeclaims.release(ctx, other)
 
@@ -80,7 +86,7 @@ export function rest(ctx: voidptr, pack: uint64, from: uint64): uint64
         count = countOf(pack) - from
     end
     local made = make(ctx, count)
-    move(pack, from, made, 0ULL, count)
+    move(ctx, pack, from, made, 0ULL, count)
     nativeclaims.release(ctx, pack)
 
     return made
