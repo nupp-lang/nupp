@@ -30,6 +30,7 @@ const weak = require("nupp.runtime.vm.gcweak")
 const weakindex = require("nupp.runtime.vm.weakindex")
 const weaklinks = require("nupp.runtime.vm.weaklinks")
 const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const ownerorder = require("nupp.runtime.vm.ownerorder")
 
 --- What `release` and `drain` keep between calls. Zeroed storage is a fresh one.
 export struct Queue
@@ -67,6 +68,10 @@ export struct Queue
     --- The threads without a claim whose frames are still to unwind, each naming the
     --- next where it had its resumer, or zero (nupp.runtime.core.nativetasks).
     unwinding: uint64
+
+    --- What a store is checked with (nupp.runtime.core.ownershipcheck), which starts
+    --- with the order of owners, or zero where none is.
+    order: uint64
 
     --- The weak table entries and fields that name each object.
     links: weaklinks.Links
@@ -184,6 +189,9 @@ export function release(h: heap.Heap*, q: Queue*, value: uint64): nil
         if claims == 1ULL then
             weakindex.weakErase(h, o)
             weaklinks.clear(h, linksOf(q), o)
+            if q.order ~= 0ULL then
+                ownerorder.forget(native.pointer(q.order) as ownerorder.Order*, native.address(o as voidptr))
+            end
             heap.grayPush(h, o)
             q.waiting = q.waiting + 1ULL
             q.waitingBytes = q.waitingBytes + (o.size as uint64)
