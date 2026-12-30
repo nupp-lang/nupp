@@ -64,6 +64,21 @@ export function mathAbs(ctx: voidptr, a: uint64): uint64
     return guestvalues.floatvalue(a & 0x7fffffffffffffffULL)
 end
 
+-- math.floor: an integer when the result fits one, else the float.
+export function mathFloor(ctx: voidptr, a: uint64): uint64
+    guestvalues.numarg(ctx, a, 1ULL)
+    if ints.isInteger(a) then
+        return a
+    end
+    local floored = guestvalues.floatvalue(native.bits(native.floor(native.fromBits(a))))
+    local exact = integral(ctx, floored)
+    if exact ~= values.NIL then
+        return exact
+    end
+
+    return floored
+end
+
 -- math.ceil: an integer when the result fits one, else the float.
 export function mathCeil(ctx: voidptr, a: uint64): uint64
     guestvalues.numarg(ctx, a, 1ULL)

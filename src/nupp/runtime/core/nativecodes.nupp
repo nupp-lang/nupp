@@ -1,0 +1,28 @@
+--[[
+Numbers that the lowering of the typed IR (nupp.core.lowering.own.typed) passes to the
+runtime functions native code calls. This requires nothing, since both sides read it.
+]]
+
+--- What `nupp.runtime.core.dynamic.is` tells of that no layout stands for. A lower
+--- number is a layout's.
+export const INTEGER: uint64 = 0x100000001ULL
+
+export const STRING: uint64 = 0x100000002ULL
+export const FUNCTION: uint64 = 0x100000003ULL
+export const TABLE: uint64 = 0x100000004ULL
+
+--- The library call for what the bytecode has an operation of its own for, past every
+--- number nupp.compiler.vm.corelibrary gives.
+export const MATH_FLOOR: uint64 = 0x10000ULL
+
+--- What native code expects of a library call's result, for
+--- `nupp.runtime.core.library.settle`.
+export const GIVES_ANY: uint64 = 0ULL
+
+export const GIVES_STRING: uint64 = 1ULL
+export const GIVES_BOOLEAN: uint64 = 2ULL
+export const GIVES_FLOAT: uint64 = 3ULL
+export const GIVES_PACK: uint64 = 4ULL
+
+--- The bits below a call's position in that word.
+export const GIVES_BITS: uint64 = 4ULL

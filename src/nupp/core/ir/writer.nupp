@@ -1,0 +1,131 @@
+--- Puts together a save's sections (nupp.core.ir.wire), with the strings and types they
+--- name.
+
+local graphs = require("nupp.core.ir.graph")
+
+local wire = require("nupp.core.ir.wire")
+
+--- What the bytes name, numbered as it first names it.
+export record Writer
+    all: graphs.Types
+    strings: {string}
+    stringNumbers: {[string]: integer}
+
+    -- The new number of each type, and the old one of each new one.
+    typeNumbers: {[integer]: integer}
+    types: {integer}
+end
+
+--- A section's bytes as they are put together.
+export type Out = {string}
+
+const NUMBER: integer = 0x100000000
+
+--- Puts a number at the end.
+export function put(out: Out, value: integer): nil
+    if value < 0 or value >= NUMBER then
+        error("save: " .. tostring(value) .. " doesn't fit in 32 bits", 0)
+    end
+    out[#out + 1] = string.char(value & 255, value >> 8 & 255, value >> 16 & 255, value >> 24)
+end
+
+--- The number of the string `value`.
+export function text(w: Writer, value: string): integer
+    local known = w.stringNumbers[value]
+    if known ~= nil then
+        return known as integer
+    end
+    local number = #w.strings + 1
+    w.strings[number], w.stringNumbers[value] = value, number
+
+    return number
+end
+
+--- The new number of type `old`. What it is made of comes ahead of it, and what its
+--- fields hold after it, since a field can hold the type itself.
+export function typeOf(w: Writer, old: integer): integer
+    local known = w.typeNumbers[old]
+    if known ~= nil then
+        return known as integer
+    end
+    local row = w.all.rows[old]
+    for _, each in ipairs(row.of) do
+        typeOf(w, each)
+    end
+    -- One of those may be a record whose field holds this one.
+    local again = w.typeNumbers[old]
+    if again ~= nil then
+        return again as integer
+    end
+    local number = #w.types + 1
+    w.types[number], w.typeNumbers[old] = old, number
+    for _, field in ipairs(row.fields) do
+        typeOf(w, field.type)
+    end
+
+    return number
+end
+
+--- Puts 64 bits at the end.
+export function putWord(out: Out, value: integer): nil
+    put(out, value & (NUMBER - 1))
+    put(out, value >> 32)
+end
+
+--- The section of the types that were named.
+export function typeBytes(w: Writer): string
+    local out: Out = {}
+    put(out, #w.types)
+    for _, old in ipairs(w.types) do
+        local row = w.all.rows[old]
+        put(out, text(w, row.kind))
+        put(out, text(w, row.name))
+        put(out, row.lanes)
+        put(out, text(w, row.holds))
+        put(out, #row.of)
+        for _, each in ipairs(row.of) do
+            put(out, typeOf(w, each))
+        end
+        put(out, #row.fields)
+        for _, field in ipairs(row.fields) do
+            put(out, field.id)
+            put(out, text(w, field.name))
+            put(out, typeOf(w, field.type))
+            put(out, text(w, field.holds))
+        end
+    end
+
+    return table.concat(out)
+end
+
+--- The section of the strings that were named, which is written after all others.
+export function stringBytes(w: Writer): string
+    local out: Out = {}
+    put(out, #w.strings)
+    for _, each in ipairs(w.strings) do
+        put(out, #each)
+    end
+
+    return table.concat(out) .. table.concat(w.strings)
+end
+
+--- A writer that has named nothing, of the types `all`.
+export function new(all: graphs.Types): Writer
+    return Writer(all = all, strings = {}, stringNumbers = {}, typeNumbers = {}, types = {})
+end
+
+--- The whole of `sections`, each of the kind in `kinds`, with what comes ahead of them.
+export function whole(magic: string, major: integer, minor: integer, kinds: {integer}, sections: {string}): string
+    local out: Out = {magic}
+    put(out, major)
+    put(out, minor)
+    put(out, #sections)
+    for index, bytes in ipairs(sections) do
+        put(out, kinds[index])
+        put(out, wire.REQUIRED)
+        put(out, #bytes)
+        out[#out + 1] = wire.digest(bytes)
+    end
+
+    return table.concat(out) .. table.concat(sections)
+end

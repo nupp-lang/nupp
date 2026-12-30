@@ -3586,6 +3586,29 @@ local function carried(ev: any, values: {integer}): {integer}
     return out
 end
 
+-- Names the variables `controls` that hold what loop statement `s` keeps for itself, by
+-- the first name it declares, for the debug rows.
+local function nameControls(ev: any, s: any, controls: {integer}): nil
+    if ev.noted == nil then
+        return
+    end
+    local place = debugsource.extent(s.node)
+    local first = s.names[1] ~= nil and ev.m.vars[s.names[1]].name or "_"
+    for index, n in ipairs(controls) do
+        ev.noted.variables[
+            n
+        ] = {
+            name = ("(for %s %d)"):format(first, index),
+            type = "any",
+            kind = "control",
+            line = place.from.line,
+            from = place.from,
+            till = place.till,
+            cell = false
+        }
+    end
+end
+
 local function readAll(ev: any, vars: {integer}): {integer}
     local out: {integer} = {}
     for i, n in ipairs(vars) do
@@ -3648,6 +3671,7 @@ local function countedLoop(ev: any, s: any, plan: any, bind: any): nil
     local b = ev.b
     local stat = s.node
     local controls = carried(ev, plan.values)
+    nameControls(ev, s, controls)
     local guard, skip = plan.first(ev.ctx, stat, readAll(ev, controls))
     local entered = builder.select(b, guard)
     builder.arm(b, entered, skip and 2 or 1)
@@ -3671,6 +3695,7 @@ local function iteratedLoop(ev: any, s: any, plan: any): nil
     local b = ev.b
     local stat = s.node
     local controls = carried(ev, plan.values)
+    nameControls(ev, s, controls)
     local lp = builder.loop(b, plannedWrites(ev, s, {controls[3]}))
     local results = plan.iterate(ev.ctx, stat, readAll(ev, controls))
     if results == nil or not builder.reachable(b) then

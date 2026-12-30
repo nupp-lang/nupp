@@ -3217,6 +3217,15 @@ export function inventory(caseName: string): any
     return programgraph.inventory(catalog, route.profile())
 end
 
+--- A case's program as the graphs of its functions, ahead of any executable form:
+--- what nupp.core.typedbuild lowers to the typed IR.
+export function graphs(caseName: string): any
+    local case = assert(CASES[caseName], "unknown guest case: " .. caseName)
+    local catalog = programCatalog(caseName, caseFixture(case), case.version, coretarget.capture())
+
+    return programgraph.compile(catalog, route.profile())
+end
+
 -- Fixture `name` compiled at profile `version` as a binary chunk's program:
 -- a program of its own, which a case loads (`chunks`).
 export function chunk(name: string, version: integer, target: coretarget.Snapshot?): any

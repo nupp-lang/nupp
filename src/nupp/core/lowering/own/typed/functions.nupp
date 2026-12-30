@@ -66,7 +66,7 @@ local function sharing(l: Lowering, at: integer): nil
         state.unsupported("a variable whose owner is " .. tostring(owner))
     end
     local g = l.g
-    local number = state.word(l, reading.typeOf(g, reading.definedAt(g, reading.resultsFrom(g, at))))
+    local number = state.typeWord(l, reading.typeOf(g, reading.definedAt(g, reading.resultsFrom(g, at))))
     local made = objects.make(l, at, objects.MAKE, {number})
     local parts: {integer} = {}
     state.addValues(l, reading.operandsFrom(g, at), 1, parts)

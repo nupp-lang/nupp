@@ -5,6 +5,7 @@ out, and what some of their operations are.
 ]]
 local loader: any = require
 local test = require("assert")
+local typedir = require("tests.helpers.typedir")
 local check: any = loader("nupp.compiler.check")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -34,7 +35,7 @@ local function lowered(text: string): any
     local compiled = program.compile(recordfactory.describe({module}, "sample"), route.profile())
     local unit = programs.of(compiled).unit
     for _, g in ipairs(unit.functions) do
-        verifier.verify(g, unit.types)
+        verifier.graph(g, unit.types)
     end
 
     return unit
@@ -89,7 +90,7 @@ end
 
 -- What the entry of `unit` gives, run as it is.
 local function given(unit: any): {any}
-    local t = interpret.start(interpret.program(unit, {}), unit.entry, {})
+    local t = interpret.start(typedir.program(unit, {}), unit.entry, {})
     test.eq(interpret.run(t), "done")
 
     return t.gives
@@ -111,6 +112,25 @@ return sum(10)
         )
     )
     test.eq(results[1], 55)
+end
+
+-- What a call gives is passed on as it is, not as one value.
+function M.everyResultOfACallIsReturned(): nil
+    local results = given(
+        lowered(
+            [[
+local function each(...: int64): ...int64
+    return ...
+end
+local function passes(a: int64, b: int64): ...int64
+    return each(a, b)
+end
+local _, second = passes(3, 4)
+return second
+]]
+        )
+    )
+    test.eq(results[1].value, 4)
 end
 
 function M.whatACallCanDoIsWhatItsCalleeDoes(): nil
@@ -209,6 +229,89 @@ return read({c}), c:shown()
     test.eq(count(bump, "replace"), 1)
     test.eq(count(bump, "table.get") + count(bump, "table.set"), 0)
     test.eq(count(named(unit, "read"), "any.ref"), 1)
+end
+
+-- An owner is closed once on each way out: a call after it's opened can fail in the
+-- middle of a statement, as the statement ends, and while another owner is closed.
+function M.anErrorReachesTheCleanupItLandsIn(): nil
+    local unit = lowered(
+        [[
+local closed: int64 = 0
+local record File is own.Closeable
+    id: int64
+
+    function close(takes self): nil
+        local state = @unsafe own.release(self)
+        if state.id > 8 then
+            error("can't close")
+        end
+        closed = closed * 10 + state.id
+    end
+end
+local function open(id: int64): File
+    return File(id = id)
+end
+local function idOf(borrows f: File): int64
+    if f.id > 5 then
+        error("too many")
+    end
+    return f.id
+end
+local function both(first: int64, second: int64): int64
+    local a = open(first)
+    local b = open(second)
+    local sum = idOf(a) + idOf(b)
+    for i = 1, sum do
+        local c = open(i)
+        if idOf(c) == 3 then
+            break
+        end
+    end
+    return sum + idOf(b)
+end
+local function one(id: int64): int64
+    local f = open(id)
+    return idOf(f)
+end
+return pcall(both, 1, 2), pcall(one, 9), closed
+]]
+    )
+    -- Where the call fails and where it doesn't, and where the task is dropped.
+    local one = named(unit, "one")
+    test.eq(count(one, "raise") > 0, true)
+    test.eq(count(one, "call.dynamic") >= 2, true)
+end
+
+-- What a protected call gives is added to a pack that is made ahead of it, as the way
+-- it fails goes on with that pack too.
+function M.aPackOfAProtectedCallsResults(): nil
+    local unit = lowered(
+        [[
+local function each(...: int64): ...int64
+    return ...
+end
+local function counted(...: int64): integer
+    local got = table.pack(pcall(each, ...))
+    return got.n
+end
+return counted(1, 2)
+]]
+    )
+    test.eq(count(named(unit, "counted"), "pack.join") > 0, true)
+end
+
+-- `...` in a table is a table of its own, whose places can be written.
+function M.aTableOfTheArgumentsCanBeWritten(): nil
+    lowered(
+        [[
+local function named(...: any): any
+    local held: {any} = {...}
+    held[1] = held[2]
+    return held
+end
+return named(1, 2)
+]]
+    )
 end
 
 return M

@@ -11,6 +11,7 @@ const ownedblocks = require("nupp.compiler.ir.ownedblocks")
 const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
 const graphs = require("nupp.core.ir.graph")
 const {type Defined} = require("nupp.core.ir.graph")
+const {type Making} = require("nupp.compiler.ir.standing")
 
 const PLAIN = graphs.PLAIN
 const REF = graphs.REF
@@ -34,6 +35,11 @@ export record Scope
     ways: function(Place): Ways
     run: function(Place, integer): nil
 
+    -- What makes each value that is the same wherever it is read, and makes it for a
+    -- block that reads it.
+    standing: {[integer]: Making}
+    again: function(Place, Making): integer
+
     -- By block of the graph read: the function's parameters it or a later one reads,
     -- and where it last reads each value.
     live: {{integer}}
@@ -41,6 +47,10 @@ export record Scope
 
     -- The number of the block written for a block and a mode.
     blocks: {[string]: integer}
+
+    -- The answers known so far to whether an error landed, by value of the graph
+    -- written.
+    truths: {[integer]: boolean}
 
     -- The operation that makes each value: its block and place.
     made: {[integer]: {
@@ -68,8 +78,8 @@ export record Place
     -- The objects being made, by the table that is one: the value of each field so far.
     making: {[integer]: {[string]: integer}}
 
-    -- The results of asking whether an error landed.
-    asked: {[integer]: boolean}
+    -- Whether an error landed in the block, which is still to ask that.
+    landed: boolean
     stopped: boolean
 end
 
@@ -136,6 +146,27 @@ export function floatOf(bits: integer): number
     end
 
     return sign * (1.0 + mantissa / 4503599627370496.0) * 2.0 ^ (exponent - 1023)
+end
+
+--- What constant `its` of a graph is.
+export function literal(its: any): any
+    local _ = switch its.kind do
+        case "true", "false" -> do
+            return its.kind == "true"
+        end
+        case "str" -> do
+            return its.value
+        end
+        case "int64" -> do
+            return wordOf(its.value)
+        end
+        case "num" -> do
+            return floatOf(wordOf(its.value))
+        end
+        else -> nil
+    end
+
+    return nil
 end
 
 --- The integer `value` is a constant of, or nil.
@@ -205,6 +236,20 @@ export function none(p: Place, number: integer): integer
     return one(p, "const.nil", number, {}, {}, defined(p, number, OWN))
 end
 
+--- What stands for a value of type `want` that an operation didn't give, as it failed.
+export function absent(p: Place, want: integer): integer
+    local k = p.of.k
+    if want == k.bool then
+        return boolean(p, false)
+    elseif want == k.i64 then
+        return integerConstant(p, 0)
+    elseif want == k.f64 then
+        return one(p, "const", k.f64, {}, {}, defined(p, k.f64, PLAIN), {constant = 0.0})
+    end
+
+    return none(p, want)
+end
+
 --- `value` as one of type `want`: a claim where it is `owned`, or else something to
 --- read. `taking` says the claim `value` is can go into it.
 export function convert(p: Place, value: integer, want: integer, owned: boolean, taking: boolean): integer
@@ -225,6 +270,15 @@ export function convert(p: Place, value: integer, want: integer, owned: boolean,
     end
     local to, from = k.all.rows[want], k.all.rows[have]
     local origin = originOf(p, value)
+
+    -- What reads through `value`, which is as much a loan as that is.
+    local function lent(): Defined
+        local gives = defined(p, want, REF, origin)
+        gives.loaned = gives.mode == REF and mode == REF and w.g.loaned[value] == true
+
+        return gives
+    end
+
     if want == k.any then
         -- One that may need a box owns it until the operation has read it.
         if owned or graphs.boxed(k.all, have) then
@@ -233,7 +287,7 @@ export function convert(p: Place, value: integer, want: integer, owned: boolean,
             return one(p, "any.of", have, {source}, {source}, defined(p, want, OWN), {owner = "shared"})
         end
 
-        return one(p, "any.view", have, {value}, {}, defined(p, want, REF, origin))
+        return one(p, "any.view", have, {value}, {}, lent())
     elseif to.kind == "optional" and have == k.none then
         return none(p, want)
     elseif to.kind == "optional" and to.of[1] == have then
@@ -247,7 +301,7 @@ export function convert(p: Place, value: integer, want: integer, owned: boolean,
             return one(p, "any.to", want, {source}, {source}, defined(p, want, OWN), nil, onlyFails(p))
         end
 
-        return one(p, "any.ref", want, {value}, {}, defined(p, want, REF, origin), nil, onlyFails(p))
+        return one(p, "any.ref", want, {value}, {}, lent(), nil, onlyFails(p))
     elseif from.kind == "optional" and from.of[1] == want then
         if owned and not graphs.plain(k.all, want) then
             local source = given()
@@ -255,7 +309,7 @@ export function convert(p: Place, value: integer, want: integer, owned: boolean,
             return one(p, "unwrap", want, {source}, {source}, defined(p, want, OWN), nil, onlyFails(p))
         end
 
-        return one(p, "unwrap.ref", want, {value}, {}, defined(p, want, REF, origin), nil, onlyFails(p))
+        return one(p, "unwrap.ref", want, {value}, {}, lent(), nil, onlyFails(p))
     elseif have == k.i64 and want == k.f64 then
         return one(p, "to.float", want, {value}, {}, defined(p, want, PLAIN))
     end
@@ -273,6 +327,13 @@ export function held(p: Place, value: integer): integer
         p.at[value] = one(p, "pack.make", 0, parts as {integer}, parts as {integer}, defined(p, p.of.k.pack, OWN), {
             owner = "shared"
         })
+    end
+    local making = p.at[value] == nil and p.of.standing[value] or nil
+    if making ~= nil then
+        p.at[value] = convert(p, p.of.again(p, making as Making), typeOf(p, value), false, true)
+    end
+    if p.at[value] == nil and p.mode ~= "" then
+        p.at[value] = absent(p, typeOf(p, value))
     end
     local found = p.at[value]
     if found == nil then

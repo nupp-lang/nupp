@@ -15,6 +15,7 @@ const {type Field as Declared, type Records} = require("nupp.compiler.vm.checked
 const {type Field, type Types} = require("nupp.core.ir.graph")
 const graphs = require("nupp.core.ir.graph")
 const corelibrary = require("nupp.compiler.vm.corelibrary")
+const {type Names} = require("nupp.compiler.ir.variables")
 
 --- A function to lower: its id in the program, its graph, the exact types of its values
 --- (nupp.compiler.vm.exacttypes) and whether its last parameter is a `...`.
@@ -22,7 +23,10 @@ export type Source = {
     id: integer,
     graph: any,
     typed: any,
-    variadic: boolean
+    variadic: boolean,
+
+    --- What its variables are called, where that was noted.
+    names: Names?
 }
 
 --- An object's type, by number, and its fields by name.

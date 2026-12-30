@@ -26,7 +26,7 @@ const {
     sourceOf,
     sweep
 } = require("nupp.compiler.ir.places")
-const {type Carried, call, carry, goTo, passed, resume, unknown} = require("nupp.compiler.ir.blocks")
+const {type Carried, call, carry, goTo, passOn, passed, resume, unknown} = require("nupp.compiler.ir.blocks")
 
 const REF = graphs.REF
 const OWN = graphs.OWN
@@ -81,6 +81,13 @@ local function argumentPack(p: Place, args: {integer}, first: integer, count: in
     local rest = own(p, spread as integer, p.of.k.pack)
 
     return #values == 0 and rest or joined(p, packOf(p, values), rest)
+end
+
+--- Adds the values of pack `args[2]` to the end of pack `args[1]`, which is the one
+--- with both from here on.
+export function append(p: Place, args: {integer}): nil
+    local first = held(p, args[1])
+    p.at[args[1]] = joined(p, first, own(p, args[2], p.of.k.pack))
 end
 
 -- The operands of a call of `callee` by its signature: a missing argument is nil, and
@@ -162,15 +169,19 @@ local function goOn(p: Place, term: any, results: {integer}, pack: integer?): ni
             end
         end
     end
-    for _, value in ipairs(edge.args) do
-        items[#items + 1] = held(p, value)
-    end
+    passOn(p, edge, items)
     goTo(p, items, edge.target, p.mode)
 end
 
 -- A protected call: its results after true, or false and what it raised.
 local function protectedCall(p: Place, term: any, handled: boolean): nil
     local k, w = p.of.k, p.of.w
+    -- A pack that both ways go on with is made ahead of them.
+    for _, value in ipairs(term.edges[1].args) do
+        if p.building[value] ~= nil then
+            held(p, value)
+        end
+    end
     local count: integer = #term.args - (handled and 1 or 0)
     local pack = argumentPack(p, term.args, 1, count, term.spread)
     local callee = borrow(p, term.callee, k.any)
@@ -233,7 +244,8 @@ end
 
 export function returned(p: Place, term: any): nil
     local sc, k = p.of, p.of.k
-    local given: {integer} = term.values or {term.value}
+    -- One that only passes a pack on has it as its value too.
+    local given: {integer} = term.values or term.spread == nil and {term.value} or {}
     local out: {integer} = {}
     if sc.its.packed then
         out[1] = argumentPack(p, given, 1, #given, term.spread)
@@ -260,9 +272,13 @@ export function raising(p: Place, args: {integer}): nil
     operate(p, "jump", 0, {}, {raised}, {}, nil, {
         fails = function(s: Open): Edge
             local edge = (p.of.ways(p).fails as function(Open): Edge)(s)
-            table.insert(edge.passes, 1, raised)
+            -- The block it goes to is still to be made from the edge's own list.
+            local passes: {integer} = {raised}
+            for _, value in ipairs(edge.passes) do
+                passes[#passes + 1] = value
+            end
 
-            return edge
+            return {to = edge.to, passes = passes}
         end,
         drops = nil
     })
@@ -291,6 +307,9 @@ export function destroy(p: Place, args: {integer}): nil
 
     -- Ends the block of `q` by going to the rest with just what it reads.
     local function join(q: Place): nil
+        for value in pairs(sc.standing) do
+            q.at[value] = nil
+        end
         sweep(q)
         local carried = carry(q, after)
         if handed == nil then
