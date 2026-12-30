@@ -67,7 +67,7 @@ conformance.case(
     end
 )
 
-conformance.case("handlers-and-staging#ahead-of-time-code", "a call goes into the function it names", function(): nil
+conformance.case("handlers-and-staging#devirtualization", "a call goes into the function it names", function(): nil
     conformance.present("src/nupp/core/optimize/inline.nupp")
     conformance.holds("src/nupp/runtime/core/guestops.nupp", "export function inlines(")
 end)
@@ -115,6 +115,15 @@ conformance.case(
     INTERPRETER
 )
 
+conformance.case("handlers-and-staging#stencils", "nothing makes or stitches stencils", function(): nil
+    conformance.absent("src/nupp/core/stencils/*.nupp")
+    conformance.absent("src/nupp/runtime/core/stitching.nupp")
+end)
+
+conformance.case("handlers-and-staging#tier-2", "no queue compiles while a program runs", function(): nil
+    conformance.absent("src/nupp/core/optimize/worker.nupp")
+end)
+
 conformance.case("handlers-and-staging#ahead-of-time-code", "graphs are built by running builders", function(): nil
     conformance.holds("src/nupp/core/optimize/construct.nupp", "nupp.core.optimize.builders")
     conformance.present("src/nupp/compiler/vm/graphflat.nupp")
@@ -135,6 +144,14 @@ end)
 
 conformance.case("handlers-and-staging#tiers-by-platform", "code loaded at run time starts in the interpreter", function(): nil
     test.eq(conformance.run("local chunk = load(\"return 1 + 1\")\nreturn chunk()\n"), 2)
+end)
+
+conformance.case("handlers-and-staging#tier-up", "a hot function stays in the interpreter", function(): nil
+    conformance.absent("src/nupp/runtime/core/tiercode.nupp")
+end)
+
+conformance.case("handlers-and-staging#deopt-and-recovery", "compiled code has no speculative guards", function(): nil
+    conformance.absent("src/nupp/core/optimize/guards.nupp")
 end)
 
 conformance.case("handlers-and-staging#debugging-and-profiling", "a failure reports its source line", function(): nil
