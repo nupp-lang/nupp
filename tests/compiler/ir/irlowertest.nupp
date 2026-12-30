@@ -21,6 +21,8 @@ local weakfields: any = loader("nupp.compiler.check.weakfields")
 local ownerchecks: any = loader("nupp.compiler.ir.ownerchecks")
 
 local interpret: any = loader("nupp.core.ir.interpret")
+local objects: any = loader("nupp.core.ir.objects")
+local requires: any = loader("nupp.core.lowering.own.typed.requires")
 
 local M = {}
 
@@ -28,23 +30,48 @@ local M = {}
 -- whose blocks read across as well.
 local others: {[any]: {any}} = {}
 
--- The program `text`, each of whose functions the verifier has taken.
-local function lowered(text: string): any
-    local tree = parser.parse(text, "sample.nupp")
+-- The source `text`, checked as module `name`.
+local function moduleOf(name: string, text: string): any
+    local tree = parser.parse(text, name .. ".nupp")
     test.eq(#tree.errors, 0)
-    local diagnostics = check.check(tree, "sample.nupp", corechunk.unitEnvironment(), {
-        moduleName = "sample",
+    local diagnostics = check.check(tree, name .. ".nupp", corechunk.unitEnvironment(), {
+        moduleName = name,
         strict = true
     })
     for _, item in ipairs(diagnostics) do
         assert(item.severity ~= "error", item.message)
     end
-    local module: any = {name = "sample", path = "sample.nupp", parsed = tree, diagnostics = diagnostics}
-    local compiled = program.compile(recordfactory.describe({module}, "sample"), route.profile())
+
+    return {name = name, path = name .. ".nupp", parsed = tree, diagnostics = diagnostics}
+end
+
+-- What sets up a record's class, for programs that run and ask nothing of the class.
+const FACTORY = [[
+local function create(owner: any, _spec: any): any
+    return owner
+end
+return {create = create}
+]]
+
+-- The program `text`, each of whose functions the verifier has taken. One that `runs`
+-- has records and can be run.
+local function lowered(text: string, runs: boolean?): any
+    local module = moduleOf("sample", text)
+    local described: any = nil
+    if runs then
+        described = program.describe({moduleOf("nupp.runtime.provider.corerecord", FACTORY), module}, "sample")
+    else
+        described = recordfactory.describe({module}, "sample")
+    end
+    local compiled = program.compile(described, route.profile())
     local units: {any} = {}
     for index, form in ipairs({{false, false}, {true, false}, {true, true}}) do
         local unwound, crossed = ownedblocks.unwinding(form[1]), across.crossing(form[2])
-        units[index] = programs.of(compiled).unit
+        local made: any = programs.of(compiled)
+        if runs then
+            requires.add(made.unit, made.modules)
+        end
+        units[index] = made.unit
         ownedblocks.unwinding(unwound)
         across.crossing(crossed)
         for _, g in ipairs(units[index].functions) do
@@ -112,13 +139,25 @@ local function shown(value: any): string
     return tostring(value)
 end
 
+-- What the programs here need of a runtime: a module that has records says their names.
+local host: any = {
+    MODULE_NAMES = function(_: any, _values: any): any
+        return {objects.NIL}
+    end,
+    HOST_SYSTEM_INTEGER = function(_: any, _values: any): any
+        return {objects.NIL}
+    end
+}
+
 -- What the entry of `unit` gives, run as it is. Its other forms give as much, and leave
 -- as much behind.
 local function given(unit: any): {any}
-    local t = interpret.start(typedir.program(unit, {}), unit.entry, {})
-    test.eq(interpret.run(t), "done")
+    local t = interpret.start(typedir.program(unit, host), unit.entry, {})
+    if interpret.run(t) ~= "done" then
+        error(t.status .. ": " .. shown(t.gives[1]), 0)
+    end
     for _, other in ipairs(others[unit] or {}) do
-        local u = interpret.start(typedir.program(other, {}), other.entry, {})
+        local u = interpret.start(typedir.program(other, host), other.entry, {})
         test.eq(interpret.run(u), "done")
         test.eq(#u.gives, #t.gives)
         for index, value in ipairs(t.gives) do
@@ -383,7 +422,7 @@ function M.aWeakFieldKeepsNothing(): nil
     local ok, why = pcall(function(): nil
         local unit = lowered(
             [[
-record Leaf
+local record Leaf
     name: string
     weak above: Leaf?
     below: Leaf?
@@ -399,8 +438,9 @@ end
 local kept = linked("kept")
 local below = kept.below as Leaf
 local gone = linked("gone").below as Leaf
-return nameOf(below.above), nameOf(gone.above)
-]]
+return nameOf(below.above), nameOf(gone.above), nameOf(kept)
+]],
+            true
         )
         test.eq(count(named(unit, "nameOf"), "weak.load"), 0)
         local results = given(unit)
@@ -426,7 +466,7 @@ function M.aStoreAsksWhoOwnsWhom(): nil
     local ok, why = pcall(function(): nil
         local unit = lowered(
             [[
-record Link
+local record Link
     name: string
     next: Link?
 end
@@ -443,7 +483,8 @@ rename(third, "d")
 join(first, second)
 local closed, said = pcall(join, third, first)
 return closed, said, first.next == second, third.next == nil
-]]
+]],
+            true
         )
         test.eq(count(named(unit, "join"), "owner.check"), 1)
         test.eq(count(named(unit, "rename"), "owner.check"), 0)
