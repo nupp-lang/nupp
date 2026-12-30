@@ -43,6 +43,7 @@ const nativestate = require("nupp.runtime.core.nativestate")
 const nativethreads = require("nupp.runtime.core.nativethreads")
 const packs = require("nupp.runtime.core.packs")
 const storagelibrary = require("nupp.runtime.core.storagelibrary")
+const loadlibrary = require("nupp.runtime.core.loadlibrary")
 const tablelibrary = require("nupp.runtime.core.tablelibrary")
 const wordlibrary = require("nupp.runtime.core.wordlibrary")
 const setoperations = require("nupp.runtime.setoperations")
@@ -56,6 +57,10 @@ const KILOBYTE: uint64 = 1024ULL
 -- The field of the system that asks whether this is native code
 -- (nupp.runtime.provider.coresystem).
 const NATIVE_FIELD: uint64 = 5ULL
+
+-- The field by which a program's start asks whether this instance is a worker's
+-- (nupp.core.lowering.own.typed.requires).
+const WORKER_FIELD: uint64 = 6ULL
 
 -- Argument `index` of `count`, from 0, as the library has it.
 local function argument(ctx: voidptr, count: uint64, index: uint64): uint64
@@ -217,9 +222,19 @@ local function answer(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uin
     elseif id == librarycalls.HOST_SYSTEM_INTEGER then
         if a == (values.TAG_INTEGER | NATIVE_FIELD) then
             return values.TAG_INTEGER | 1ULL
+        elseif a == (values.TAG_INTEGER | WORKER_FIELD) then
+            if guestscope.isworker() then
+                return values.TAG_INTEGER | 1ULL
+            end
+
+            return values.NIL
         end
 
         return guestio.systeminteger(ctx, a)
+    elseif id == loadlibrary.WORKER_CANCELLATION then
+        -- Native code counts no instructions to look for one. A task that waits is
+        -- told.
+        return values.NIL
     elseif id == librarycalls.HOST_ARGUMENTS then
         return guestio.arguments(ctx)
     elseif id == librarycalls.STRING_METATABLE then
