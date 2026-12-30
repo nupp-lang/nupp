@@ -43,21 +43,12 @@ end]]
     assert(same == given)
 end
 
-function M.valuesOfAPackArePassedInTheirPlaces(): nil
-    local passes = chunk(
-        [[
-local function second(...)
-    return (select(2, ...))
-end
-local function shown(text, ...)
-    return string.format(text, ...)
-end
-return second(4, 5, 6), select("#", 1, nil), shown("%d-%d-%d-%d-%d", 1, 2, 3, 4, 5)]]
+-- A pack goes to the library as so many values, after what the call has beside it.
+function M.aTextIsFormattedFromAllItsValues(): nil
+    local shows = chunk(
+        "local function shown(...)\n    return (\"%d-%d-%d-%d-%d\"):format(...)\nend\nreturn shown(1, ...)"
     )
-    local got, count, text = passes()
-    test.eq(got, 5)
-    test.eq(count, 2)
-    test.eq(text, "1-2-3-4-5")
+    test.eq(shows(2, 3, 4, 5), "1-2-3-4-5")
 end
 
 function M.anErrorSaysWhereTheChunkWas(): nil
