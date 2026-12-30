@@ -648,6 +648,7 @@ compiler/comptime/derive/providers/forwarding
 compiler/comptime/derive/providers/internal
 compiler/comptime/derive/providers/public
 compiler/comptime/derive/runtime
+compiler/ir
 compiler/lua
 compiler/pe
 compiler/project
@@ -671,6 +672,7 @@ compiler/project/contracts/test
 compiler/runtime
 compiler/types
 core/guests
+core/ir
 core/typed
 integration/providers
 integration/stdlib
@@ -681,6 +683,7 @@ integration/templates/contracts/paths
 integration/templates/contracts/resources
 integration/templates/contracts/sandbox
 integration/templates/contracts/tree
+nupp/core/ir
 nupp/runtime
 stdlib
 stdlib/assert

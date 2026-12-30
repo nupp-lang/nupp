@@ -7,11 +7,15 @@ local test = require("assert")
 local conformance = require("tests.helpers.conformance")
 local suite = {}
 
---- Each contract's name, from the files under the contracts directory.
+--- Contracts have normative Design sections. The implementation plan
+--- shares their directory but adds no conformance requirements.
 local function contracts(): {string}
     local names: {string} = {}
     for _, path in ipairs(os.glob(conformance.CONTRACTS .. "/*.md") or {}) do
-        names[#names + 1] = tostring(path):match("([^/]+)%.md$") as string
+        local name = tostring(path):match("([^/]+)%.md$") as string
+        if #conformance.sections(name) > 0 then
+            names[#names + 1] = name
+        end
     end
     table.sort(names)
 
