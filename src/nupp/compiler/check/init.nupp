@@ -46,6 +46,7 @@ local snapshotcapture = require("nupp.compiler.check.snapshotcapture")
 local snapshotpolicy = require("nupp.compiler.check.snapshotpolicy")
 local snapshotprepare = require("nupp.compiler.check.snapshotprepare")
 local editions = require("nupp.compiler.check.editions")
+local ending = require("nupp.compiler.check.ending")
 local nativeonly = require("nupp.compiler.check.nativeonly")
 local nosuspendMod = require("nupp.compiler.check.nosuspend")
 local nogcMod = require("nupp.compiler.check.nogc")
@@ -1233,9 +1234,10 @@ end
 -- The run
 ----------------------------------------------------------------------------
 
--- Returns diags, moduleType (top-level return plus runtime declaration exports), and
--- the module's exported type/value interface.
-export function check(
+-- A run as `check` below makes it, which leaves its state in `run.state` for the end of
+-- the run to take apart, however it ends.
+local function checkInto(
+    run: {state: state.Checker?},
     result: state.Parse,
     filename: string?,
     env: state.Env?,
@@ -1331,6 +1333,7 @@ export function check(
         -- rather than anything the walk builds, so they are made once here and
         -- asked. See nupp.compiler.check.fixits.
         edits = fixits.new(result, env, view),
+        dispatch = {},
         diags = {},
         moduleType = nil,
         moduleExports = opts and opts.initialExports
@@ -1395,6 +1398,7 @@ export function check(
         moduleLocalAnnotated = false,
         aliasCount = 0
     } as state.Checker
+    run.state = c
     c.rootScope = c.scope
     c.moduleExports.valueDefs = c.moduleExports.valueDefs or {}
     c.moduleExports.comptimeFunctions = c.moduleExports.comptimeFunctions or {}
@@ -2763,6 +2767,7 @@ export function check(
     -- table. A kind with no handler is a statement with nothing to check: empty, break,
     -- goto, label, and the error nodes recovery leaves behind.
     local statHandlers = {}
+    c.dispatch[#c.dispatch + 1] = statHandlers
     for _, installed in ipairs({
         bindings.install(c),
         control.install(c),
@@ -3995,12 +4000,11 @@ export function check(
         local optimizationDependencies = {}
         local optimizationRoot: any = result.root
         optimizationRoot.optimizationDependencies = optimizationDependencies
+        -- Read after the run is over, so it holds nothing of the run.
         optimizationRoot.resolveCallableFact = function(exact, family)
             local key = table.concat({exact.module, exact.member, family}, "\0")
             optimizationDependencies[key] = true
-            return c.env
-                and c.env.resolveCallableFact
-                and c.env.resolveCallableFact(c.env, exact.module, exact.member, family)
+            return env and env.resolveCallableFact and env.resolveCallableFact(env, exact.module, exact.member, family)
                 or nil
         end
 
@@ -4231,10 +4235,38 @@ export function check(
     end
 
     if opts and opts.walked then
-        opts.walked(finish)
+        opts.walked(finish, function(): nil
+            ending.takeApart(c)
+        end)
 
         return diagnosticMod.gathered(c.diags, anchorsOf), c.moduleType, c.moduleExports
     end
 
     return finish()
+end
+
+--- Checks a parsed module.
+---
+--- The run's state is taken apart when it is over: here, or by the second function that
+--- `opts.walked` is given, for one whose end is worked out again as what it reads
+--- changes.
+---
+--- @return the diagnostics, the module's type (its top-level return plus what runtime
+---     declarations export), and its exported type and value interface
+export function check(
+    result: state.Parse,
+    filename: string?,
+    env: state.Env?,
+    opts: state.Options?
+): {Diagnostic}, Type?, state.ModuleExports
+    local run: {state: state.Checker?} = {}
+    local ended, diags, moduleType, exports = pcall(checkInto, run, result, filename, env, opts)
+    if run.state and not (ended and opts and opts.walked) then
+        ending.takeApart(run.state as state.Checker)
+    end
+    if not ended then
+        error(diags, 0)
+    end
+
+    return diags as any, moduleType as any, exports as any
 end
