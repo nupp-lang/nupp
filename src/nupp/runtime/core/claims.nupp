@@ -108,15 +108,15 @@ end
 --- Has the object at `object`, or its region, last as long as the heap: for what a
 --- module's constant holds, whose claim never ends. Such an object can be in a ring, so
 --- tables of a module may lead to each other.
-export function last(object: uint64): nil
+export function last(_: voidptr, object: uint64): nil
     if object ~= 0ULL then
         @unsafe nativeobjects.counted(native.pointer(object) as heap.Header*).epoch = nativeobjects.IMMORTAL
     end
 end
 
 --- `last` for what a dynamic value refers to, if anything.
-export function lastAny(value: uint64): nil
+export function lastAny(ctx: voidptr, value: uint64): nil
     if heap.isObject(value) then
-        last(value & values.PAYLOAD)
+        last(ctx, value & values.PAYLOAD)
     end
 end

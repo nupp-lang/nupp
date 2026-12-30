@@ -67,6 +67,9 @@ export const LAYOUT: state.Layout = {
     variableAt = function(number_: integer): integer
         return (number_ - 1) * 16
     end,
+    lasts = function(_: integer): boolean
+        return false
+    end,
     typeAt = function(type_: integer): integer
         return type_
     end,

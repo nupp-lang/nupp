@@ -153,6 +153,9 @@ export function functioning(l: Lowering, at: integer, name: string): boolean
             state.addValues(l, reading.operandsFrom(l.g, at), 1, parts)
             objects.write(l, place, parts)
             objects.countAll(l, place.type, "own", before, false)
+            if l.layout.lasts(immediates.field as integer) then
+                objects.keepLasting(l, place, parts)
+            end
             yield true
         end
         case "call.value" -> do
