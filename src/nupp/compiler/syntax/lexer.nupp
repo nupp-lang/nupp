@@ -164,6 +164,9 @@ export type Token = {
     --- editor can jump to it. Its shape belongs to the checker, not the lexer.
     definition: any,
 
+    --- What the declaration of this name keeps of it. See `placeOf`.
+    ownPlace: any,
+
     --- Tooling-only migration detail inherited by the declaration definition.
     deprecation: any,
 
@@ -1126,6 +1129,9 @@ end
 
 -- Materializes a plain token where a caller needs to copy or override fields.
 export const copyToken = tokenarena.copy
+
+--- What a declaration keeps of the token that declares it (`tokenarena.place`).
+export const placeOf = tokenarena.place
 
 local function triviaIndex(tok: Token, index: integer): integer
     return tok.triviaFirst + index - 1

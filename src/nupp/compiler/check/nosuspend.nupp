@@ -338,8 +338,8 @@ export function install(c: state.Checker): Ops
             method = method and T.unwrapOwnership(method) or nil
             return method == nil or method.tag ~= "func" or method.noYield ~= true
         end
-        local token = cleanup and cleanup.token
-        local info = token and queries and queries.known and queries.known(token) or nil
+        local declared = cleanup and c.cleanupDefinitions[cleanup]
+        local info = declared and queries and queries.declared and queries.declared(declared) or nil
         local mayYield = false
         if cleanup and cleanup.functionType and cleanup.functionType.foreign then
             mayYield = false

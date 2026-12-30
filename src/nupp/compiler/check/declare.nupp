@@ -1839,7 +1839,7 @@ export function install(
             signature = ft,
             result = constructorResult,
             declaration = e,
-            definition = {filename = c.filename, token = syntaxview.firstToken(view, e)},
+            definition = {filename = c.filename, token = lexer.placeOf(syntaxview.firstToken(view, e))},
             index = index,
             escapesSelf = escapesSelf,
             movesOwner = movesOwner,
@@ -1999,14 +1999,14 @@ export function install(
         if kind == "typeAlias" then
             local statName = F.TypeAlias.name(view, stat)
             local name = c.declKey(stat)
-            local t = stat.hoistedAlias and stat.hoistedAlias.resolved
+            local t = c.hoistedAliases[stat] and c.hoistedAliases[stat].resolved
             if not t then
                 local owner = c.scope
                 while owner and not (owner.pending and owner.pending[name]) do
                     owner = owner.parent
                 end
-                if owner and stat.hoistedAlias then
-                    t = c.resolvePendingAlias(name, stat.hoistedAlias, owner)
+                if owner and c.hoistedAliases[stat] then
+                    t = c.resolvePendingAlias(name, c.hoistedAliases[stat], owner)
                 end
             end
             t = t or c.resolveType(F.TypeAlias.value(view, stat))

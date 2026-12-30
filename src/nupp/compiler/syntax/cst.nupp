@@ -466,9 +466,6 @@ export interface Hints
     --- The nominal a pre-pass created for a declaration.
     hoistedType: any
 
-    --- The alias a pre-pass bound for a `type` declaration.
-    hoistedAlias: any
-
     --- The declaration entry a pre-pass hoisted.
     hoistedEntry: Node?
 
@@ -2904,6 +2901,14 @@ export type Generic = Funcbody | Tfunc | TypeAlias | RecordDecl
 --- rather than checked, which is what a predicate is for.
 ---
 --- @param x the child to classify
+--- Whether `token` is the one that declares `definition`. The declaration names the
+--- token's place, not the token, which holds the declaration.
+export function declaredBy(definition: any, token: any): boolean
+    local held = definition ~= nil and definition.token or nil
+
+    return held ~= nil and token ~= nil and (rawequal(held, token) or rawequal(held, token.ownPlace))
+end
+
 export function isToken(x: Child): x is lexer.Token
     return (x as lexer.Token).trivia ~= nil
 end

@@ -669,7 +669,6 @@ export function checkcontract(contract: any): nil
         type(definition) == "table"
         and owner.definition == definition
         and definition.token
-        and definition.token.definition == definition
         and not definition.reassigned
         and not definition.runtimeLoader
         and not definition.scalarIntrinsic,

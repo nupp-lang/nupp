@@ -112,7 +112,7 @@ export function imports(root: any): {any}
             end
             if node.kind == "name" and node.token then
                 local token = node.token
-                if token ~= candidate.definition.token
+                if not cst.declaredBy(candidate.definition, token)
                     and (
                         token.definition == candidate.definition
                         or token.definition == nil and token.text == candidate.definition.name
