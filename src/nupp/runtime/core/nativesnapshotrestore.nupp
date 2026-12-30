@@ -1,0 +1,541 @@
+--[[
+Makes the objects of a snapshot of native code's heap (nupp.runtime.core.nativesnapshot)
+in this program's.
+
+Nothing is made before the whole snapshot is read and found right
+(nupp.runtime.core.nativesnapshotcheck). Then every object is made in its place, with
+nothing in it that leads anywhere. References and entries come next, and weak places are
+linked again. Each object gets the count the check worked out. The program's modules and
+the caller's roots are last, so until then nobody sees any of it.
+
+What frees objects goes by steps, and how many an object takes is part of what a program
+can see through its weak references. So a list gets the room it had and a region as many
+chunks, even where fewer would do.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const arrays = require("nupp.runtime.vm.valuearray")
+const claims = require("nupp.runtime.vm.claims")
+const collector = require("nupp.runtime.vm.collector")
+const hashes = require("nupp.runtime.vm.objecttable")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const weaklinks = require("nupp.runtime.vm.weaklinks")
+const ints = require("nupp.runtime.core.coreintegers")
+const strings = require("nupp.runtime.core.corestrings")
+const tables = require("nupp.runtime.core.coretables")
+const nativeclaims = require("nupp.runtime.core.claims")
+const continuation = require("nupp.runtime.core.continuation")
+const nativestate = require("nupp.runtime.core.nativestate")
+const scratch = require("nupp.runtime.core.snapshotscratch")
+const checking = require("nupp.runtime.core.nativesnapshotcheck")
+const format = require("nupp.runtime.core.nativesnapshotformat")
+
+const WORD: uint64 = 8ULL
+const HIGH: uint64 = 32ULL
+const LOW: uint64 = 0xffffffffULL
+const ALL: uint64 = 0xffffffffffffffffULL
+const KIND_MASK: uint64 = 0xffULL
+
+-- The bytes of an entry of a table.
+const ENTRY: uint64 = 16ULL
+
+-- A number no key is, and what a table has for a removed key without an address.
+const NOT_A_KEY: uint64 = 0xfff8000000000001ULL
+const KEYLESS: uint64 = 0x7ffe000000000000ULL
+
+local function made(w: voidptr, index: uint64): uint64
+    return format.known(w, index, format.MADE)
+end
+
+local function word(at: uint64): uint64
+    return native.load64(native.pointer(at), 0)
+end
+
+-- What stands here for `held`, a word of form `form`.
+local function decoded(w: voidptr, form: uint64, held: uint64): uint64
+    if form == format.PLAIN then
+        return held
+    elseif form == format.VALUE or form == format.LENT_VALUE then
+        if format.plain(held) then
+            return held
+        end
+
+        return values.TAG_OBJ | made(w, (held & values.PAYLOAD) - 1ULL)
+    elseif held == 0ULL then
+        return 0ULL
+    end
+
+    return made(w, held - 1ULL)
+end
+
+-- Makes object `index`, a record or a function's.
+local function record(w: voidptr, h: heap.Heap*, index: uint64, at: uint64): uint64
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        local number = format.known(w, index, format.NATURE)
+        local owner = format.known(w, index, format.OWNER)
+        local address: uint64 = 0ULL
+        if owner == index then
+            address = nativeobjects.make(h, work.layouts, number)
+        else
+            address = nativeobjects.makeWithin(h, work.layouts, number, made(w, owner))
+        end
+        local size = word(nativeobjects.layoutOf(work.layouts, number))
+        scratch.copy(address + heap.HEADER_BYTES, work.bytes + at + WORD, size - heap.HEADER_BYTES)
+        local code = format.codeOf(w, number)
+        if code ~= 0ULL then
+            native.store64(native.pointer(address + heap.HEADER_BYTES), 0, code)
+            (native.pointer(address) as heap.Header*).auxLen = heap.FUNCTION_MARK
+        end
+
+        return address
+    end
+end
+
+local function list(w: voidptr, h: heap.Heap*, index: uint64, at: uint64): uint64
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        local number = format.known(w, index, format.NATURE)
+        local owner = format.known(w, index, format.OWNER)
+        local address: uint64 = 0ULL
+        if owner == index then
+            address = nativeobjects.make(h, work.layouts, number)
+        else
+            address = nativeobjects.makeWithin(h, work.layouts, number, made(w, owner))
+        end
+        local count = format.wordAt(w, at + WORD)
+        local room = format.wordAt(w, at + 2ULL * WORD)
+        local o = native.pointer(address) as heap.Header*
+        if room ~= 0ULL then
+            local stride = nativeobjects.strideOf(nativeobjects.layoutOf(work.layouts, number))
+            nativeobjects.rehouse(h, o, stride, room)
+            o.auxLen = count
+            scratch.copy(o.auxPtr, work.bytes + at + checking.LIST_HEAD, count * stride)
+        end
+
+        return address
+    end
+end
+
+-- Makes region `index` with one chunk its members fit in.
+local function region(w: voidptr, h: heap.Heap*, index: uint64, at: uint64): uint64
+    local address = nativeobjects.open(h)
+    local chunks = format.wordAt(w, at + 2ULL * WORD)
+    if chunks == 1ULL then
+        nativeobjects.addChunk(h, address, format.wordAt(w, at + 3ULL * WORD))
+    elseif chunks ~= 0ULL then
+        nativeobjects.addChunk(h, address, format.known(w, index, format.CONTENT) + WORD)
+    end
+
+    return address
+end
+
+-- Gives region `index`, whose members are all made, the rest of the chunks it had.
+local function close(w: voidptr, h: heap.Heap*, index: uint64): nil
+    local at = format.known(w, index, format.PLACE)
+    local left = format.wordAt(w, at + 2ULL * WORD) - 1ULL
+    while left ~= 0ULL do
+        if left == 1ULL then
+            nativeobjects.addChunk(h, made(w, index), format.wordAt(w, at + 3ULL * WORD))
+        else
+            nativeobjects.addChunk(h, made(w, index), WORD)
+        end
+        left = left - 1ULL
+    end
+    nativeobjects.leaveFree(made(w, index), format.wordAt(w, at + 4ULL * WORD))
+end
+
+local function table_(w: voidptr, h: heap.Heap*, at: uint64, mode: uint64): uint64
+    local entries = format.wordAt(w, at + 4ULL * WORD)
+    if mode & format.SET ~= 0ULL then
+        return tables.createSet(h, entries)
+    end
+
+    return tables.createSized(h, format.wordAt(w, at + 2ULL * WORD), entries)
+end
+
+-- Makes every object but the constants and the modules, which are there.
+local function make(w: voidptr, h: heap.Heap*): nil
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        local index: uint64 = 0ULL
+        while index < work.objects do
+            local at = format.known(w, index, format.PLACE)
+            local head = format.wordAt(w, at)
+            local kind = head & KIND_MASK
+            local address = made(w, index)
+            if kind == format.RECORD or kind == format.FUNCTION then
+                address = record(w, h, index, at)
+            elseif kind == format.LIST then
+                address = list(w, h, index, at)
+            elseif kind == format.REGION then
+                address = region(w, h, index, at)
+            elseif kind == format.TABLE then
+                address = table_(w, h, at, head >> HIGH)
+            elseif kind == format.STRING then
+                address = strings.make(h, work.bytes + at + 2ULL * WORD, format.wordAt(w, at + WORD))
+            elseif kind == format.INTEGER then
+                address = ints.make(h, format.wordAt(w, at + WORD)) & values.PAYLOAD
+            end
+            if kind == format.TABLE or kind == format.STRING or kind == format.INTEGER then
+                local o = native.pointer(address) as heap.Header*
+                if claims.count(o) == 0ULL then
+                    o.color = heap.COLOR_WHITE
+                end
+            end
+            format.setKnown(w, index, format.MADE, address)
+            local owner = format.known(w, index, format.OWNER)
+            if owner ~= index and index - owner == format.wordAt(w, format.known(w, owner, format.PLACE) + WORD) then
+                close(w, h, owner)
+            end
+            index = index + 1ULL
+        end
+    end
+end
+
+-- Fills the places of `count` elements at `to`, or of a record there, from `at` on.
+local function places(
+    w: voidptr,
+    h: heap.Heap*,
+    q: claims.Queue*,
+    number: uint64,
+    at: uint64,
+    to: uint64,
+    count: uint64
+): nil
+    @unsafe do
+        local links = claims.linksOf(q)
+        local layout = nativeobjects.layoutOf(q.layouts, number)
+        local stride = nativeobjects.strideOf(layout)
+        local many = nativeobjects.placesOf(layout)
+        if many == 0ULL then
+            return
+        end
+        while count ~= 0ULL do
+            count = count - 1ULL
+            local which: uint64 = 0ULL
+            while which < many do
+                local place = nativeobjects.placeOf(layout, which)
+                local form = place >> HIGH
+                local slot = to + (place & LOW)
+                local held = decoded(w, form, format.wordAt(w, at + (place & LOW)))
+                if form == format.WEAK then
+                    native.store64(native.pointer(slot), 0, 0ULL)
+                    weaklinks.setAddress(h, links, slot, held)
+                else
+                    native.store64(native.pointer(slot), 0, held)
+                end
+                which = which + 1ULL
+            end
+            at = at + stride
+            to = to + stride
+        end
+    end
+end
+
+-- Puts an entry in the other part of table `o`. One that was removed has no value, and
+-- no key either when nothing else has it, but still takes its room until the table
+-- grows.
+local function entry(h: heap.Heap*, o: heap.Header*, key: uint64, value: uint64): nil
+    local gone = key == values.NIL
+    if gone then
+        key = NOT_A_KEY
+    end
+    strings.prepare(key)
+    @unsafe do
+        local body = native.address(o as voidptr) + heap.HEADER_BYTES
+        local map = native.pointer(
+            body + native.word(native.fieldOffset<heap.TableBody>("hashPtr"))
+        ) as heap.ValueTable*
+        if value ~= values.NIL then
+            if hashes.coreinsert(map, key, value) ~= 0ULL then
+                error("native snapshot: no memory for a table's entry")
+            end
+            return
+        end
+        if hashes.coreinsert(map, key, values.TRUE) ~= 0ULL then
+            error("native snapshot: no memory for a table's entry")
+        end
+        local bucket = hashes.corebucket(map, key)
+        hashes.coreinsert(map, key, values.NIL)
+        if gone then
+            native.store64(native.pointer(map.ptr + bucket * ENTRY), 0, KEYLESS)
+        else
+            hashes.coredeadkeys(h, o, bucket, bucket + 1ULL)
+        end
+    end
+end
+
+local function fillTable(w: voidptr, h: heap.Heap*, q: claims.Queue*, index: uint64, at: uint64, mode: uint64): nil
+    @unsafe do
+        local links = claims.linksOf(q)
+        local o = native.pointer(made(w, index)) as heap.Header*
+        local body = native.pointer(made(w, index) + heap.HEADER_BYTES) as heap.TableBody*
+        local array = native.pointer(made(w, index) + heap.HEADER_BYTES) as heap.ValueArray*
+        local sides = mode & (weaklinks.WEAK_KEYS | weaklinks.WEAK_VALUES)
+        body.meta = decoded(w, format.VALUE, format.wordAt(w, at + WORD))
+        collector.weakmode(h, o, sides)
+        local length = format.wordAt(w, at + 3ULL * WORD)
+        local count = format.wordAt(w, at + 4ULL * WORD)
+        local from = at + checking.TABLE_HEAD
+        local i: uint64 = 0ULL
+        while i < length do
+            local value = decoded(w, format.VALUE, format.wordAt(w, from))
+            arrays.arrayPush(array, value)
+            if value ~= values.NIL then
+                weaklinks.bind(h, links, o, weaklinks.arrayKey(i), value)
+            end
+            from = from + WORD
+            i = i + 1ULL
+        end
+        o.auxPtr = body.arrayPtr
+        o.auxLen = body.arrayLen
+        local live: uint64 = 0ULL
+        while count ~= 0ULL do
+            local key = decoded(w, format.VALUE, format.wordAt(w, from))
+            local value = decoded(w, format.VALUE, format.wordAt(w, from + WORD))
+            entry(h, o, key, value)
+            if value ~= values.NIL then
+                live = live + 1ULL
+                weaklinks.bind(h, links, o, key, value)
+            end
+            from = from + ENTRY
+            count = count - 1ULL
+        end
+        if mode & format.SET ~= 0ULL then
+            native.store64(heap.tableSetCount(o), 0, live)
+        end
+        if mode & format.FROZEN ~= 0ULL then
+            tables.freeze(h, made(w, index))
+        end
+    end
+end
+
+-- Fills what was made with what it led to.
+local function fill(w: voidptr, h: heap.Heap*, q: claims.Queue*): nil
+    @unsafe do
+        local index: uint64 = 0ULL
+        while index < (native.pointer(native.address(w)) as format.Work*).objects do
+            local at = format.known(w, index, format.PLACE)
+            local head = format.wordAt(w, at)
+            local kind = head & KIND_MASK
+            local number = format.known(w, index, format.NATURE)
+            local address = made(w, index)
+            if kind == format.RECORD or kind == format.FUNCTION then
+                places(w, h, q, number, at + WORD - heap.HEADER_BYTES, address, 1ULL)
+            elseif kind == format.LIST then
+                local o = native.pointer(address) as heap.Header*
+                places(w, h, q, number, at + checking.LIST_HEAD, o.auxPtr, o.auxLen)
+            elseif kind == format.TABLE then
+                fillTable(w, h, q, index, at, head >> HIGH)
+            end
+            index = index + 1ULL
+        end
+    end
+end
+
+-- Gives each object the claims that the snapshot's references are.
+local function count(w: voidptr, q: claims.Queue*): nil
+    @unsafe do
+        local index: uint64 = 0ULL
+        while index < (native.pointer(native.address(w)) as format.Work*).objects do
+            local head = format.wordAt(w, format.known(w, index, format.PLACE))
+            local kind = head & KIND_MASK
+            if format.known(w, index, format.OWNER) == index and kind ~= format.CONSTANT and kind ~= format.MODULE then
+                local o = native.pointer(made(w, index)) as heap.Header*
+                local more = format.known(w, index, format.CLAIMS)
+                local before: uint64 = 0ULL
+                if kind == format.STRING or kind == format.INTEGER then
+                    -- The program may have had this one.
+                    before = o.epoch as uint64
+                end
+                if head & format.LASTING ~= 0ULL or before + more >= nativeobjects.ELSEWHERE then
+                    o.epoch = nativeobjects.IMMORTAL
+                else
+                    o.epoch = before + more
+                    q.taken = q.taken + more
+                    if before == 0ULL then
+                        -- A new object's first is its maker's.
+                        q.taken = q.taken - 1ULL
+                    end
+                end
+            end
+            index = index + 1ULL
+        end
+    end
+end
+
+-- Puts what the snapshot has for a module in its storage. What was there goes to `old`,
+-- claims and all.
+local function replace(w: voidptr, h: heap.Heap*, q: claims.Queue*, index: uint64, old: voidptr): nil
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        local number = format.known(w, index, format.NATURE)
+        local address = made(w, index)
+        local layout = nativeobjects.layoutOf(q.layouts, number)
+        local which: uint64 = 0ULL
+        while which < nativeobjects.placesOf(layout) do
+            local place = nativeobjects.placeOf(layout, which)
+            local slot = address + (place & LOW)
+            local held = word(slot)
+            if place >> HIGH == format.WEAK then
+                weaklinks.leaveAddress(claims.linksOf(q), slot)
+            elseif place >> HIGH == format.VALUE then
+                scratch.push(old, held)
+            elseif held ~= 0ULL then
+                scratch.push(old, values.TAG_OBJ | held)
+            end
+            which = which + 1ULL
+        end
+        local at = format.known(w, index, format.PLACE) + 2ULL * WORD
+        scratch.copy(address + heap.HEADER_BYTES, work.bytes + at, word(layout) - heap.HEADER_BYTES)
+        places(w, h, q, number, at - heap.HEADER_BYTES, address, 1ULL)
+    end
+end
+
+-- Makes the `count` frames of a chain that start at `at`, and answers the first.
+local function chain(w: voidptr, ctx: voidptr, at: uint64, frames: uint64): uint64
+    if frames == 0ULL then
+        return 0ULL
+    end
+    @unsafe do
+        local s = nativestate.of(ctx)
+        local first, last = s.first, s.last
+        s.first = 0ULL
+        s.last = 0ULL
+        while frames ~= 0ULL do
+            local identity = format.wordAt(w, at)
+            local id, point = continuation.OWN, format.wordAt(w, at + WORD)
+            local index: uint64 = 0ULL
+            if identity ~= 0ULL then
+                index = format.find(format.pointsOf(w), identity)
+                id = format.pointFunction(w, index - 1ULL)
+                point = format.pointNumber(w, index - 1ULL)
+            end
+            local words = format.wordAt(w, at + 2ULL * WORD)
+            local to = continuation.save(ctx, id, point, words)
+            at = at + 3ULL * WORD
+            local which: uint64 = 0ULL
+            while which < words do
+                local form = format.VALUE
+                if index ~= 0ULL then
+                    form = format.pointForm(w, index - 1ULL, which) & format.FORM_MASK
+                end
+                native.store64(native.pointer(to + which * WORD), 0, decoded(w, form, format.wordAt(w, at)))
+                at = at + WORD
+                which = which + 1ULL
+            end
+            frames = frames - 1ULL
+        end
+        local made_ = continuation.take(ctx)
+        s.first = first
+        s.last = last
+
+        return made_
+    end
+end
+
+-- Where the frames of a chain end that start at `at`.
+local function past(w: voidptr, at: uint64, frames: uint64): uint64
+    while frames ~= 0ULL do
+        at = at + (3ULL + format.wordAt(w, at + 2ULL * WORD)) * WORD
+        frames = frames - 1ULL
+    end
+
+    return at
+end
+
+-- Gives the caller its roots, or with `asks` only answers whether they have the forms
+-- it asks for.
+local function give(w: voidptr, ctx: voidptr, roots: uint64, many: uint64, asks: boolean): boolean
+    local work = @unsafe native.pointer(native.address(w)) as format.Work*
+    if format.wordAt(w, format.ROOTS_AT) ~= many then
+        return false
+    end
+    local at = @unsafe work.roots
+    local index: uint64 = 0ULL
+    while index < many do
+        local root = roots + index * 2ULL * WORD
+        local form = format.wordAt(w, at)
+        local held = format.wordAt(w, at + WORD)
+        at = at + 2ULL * WORD
+        if asks and word(root) ~= form then
+            return false
+        elseif form == format.CHAIN then
+            if not asks then
+                native.store64(native.pointer(root), 8, chain(w, ctx, at, held))
+            end
+            at = past(w, at, held)
+        elseif not asks then
+            native.store64(native.pointer(root), 8, decoded(w, form, held))
+        end
+        index = index + 1ULL
+    end
+
+    return true
+end
+
+-- Makes all of a snapshot that was found right.
+local function build(w: voidptr, ctx: voidptr, roots: uint64, many: uint64): nil
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        -- So that nothing waits to be freed, as when it was saved.
+        nativeclaims.settle(h, q, ALL)
+        make(w, h)
+        fill(w, h, q)
+        count(w, q)
+        local old = native.offset(w, native.fieldOffset<format.Work>("met"))
+        local index: uint64 = 0ULL
+        while index < work.objects do
+            if format.wordAt(w, format.known(w, index, format.PLACE)) & KIND_MASK == format.MODULE then
+                replace(w, h, q, index, old)
+            end
+            index = index + 1ULL
+        end
+        if q.strings ~= 0ULL then
+            scratch.push(old, values.TAG_OBJ | q.strings)
+        end
+        q.strings = decoded(w, format.REFERENCE, format.wordAt(w, format.STRINGS_AT))
+        give(w, ctx, roots, many, false)
+        index = 0ULL
+        while index < scratch.words(old) do
+            claims.release(h, q, scratch.wordAt(old, index))
+            index = index + 1ULL
+        end
+        nativeclaims.settle(h, q, ALL)
+    end
+end
+
+--- Restores the `length` bytes at `bytes`, which start at a whole word and may be
+--- anything, in at most `most` bytes of memory. The program's modules get what they
+--- had, and each of the `count` roots at `roots`, whose forms the caller has filled in,
+--- its word, with the claims that go with it. Answers `OK`, or why it can't, with
+--- nothing changed.
+export function restore(
+    ctx: voidptr,
+    description: uint64,
+    bytes: uint64,
+    length: uint64,
+    most: uint64,
+    roots: uint64,
+    count_: uint64
+): uint64
+    @unsafe do
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local w = native.pointer(format.begin(ctx, q.layouts, description))
+        local status = checking.check(w, bytes, length, most)
+        if status == format.OK and not give(w, ctx, roots, count_, true) then
+            status = format.OTHER_ROOTS
+        end
+        if status == format.OK then
+            build(w, ctx, roots, count_)
+        end
+        format.finish(w)
+
+        return status
+    end
+end

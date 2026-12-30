@@ -205,7 +205,14 @@ local texts: {Text} = {
     {name = "TEXT_KEY_NAN", id = 182, text = "table index is NaN"},
     {name = "TEXT_READ_ONLY", id = 183, text = "attempt to modify a readonly table"},
     {name = "TEXT_NO_FIELD", id = 184, text = "the object has no field "},
-    {name = "TEXT_FOR_VALUE", id = 185, text = " for a value of that type"}
+    {name = "TEXT_FOR_VALUE", id = 185, text = " for a value of that type"},
+    {
+        name = "TEXT_OWNER_CYCLE",
+        id = 186,
+        text = "the value may already own the object it is stored in, and nothing would free two objects that own each other: "
+        .. "make one of the two references weak, make both objects in one region, "
+        .. "or keep both in an object that owns them"
+    },
 }
 
 local byName: {[string]: Text} = {}

@@ -1103,7 +1103,7 @@ export function weakened(count: uint64): uint64
             local early = objects.makeTable(ctx, 0ULL, 0ULL)
             local late = objects.makeTable(ctx, 0ULL, 0ULL)
             claims.retain(q, meta)
-            claimtables.setMeta(h, q, early, meta, weaklinks.WEAK_VALUES)
+            local _ = claimtables.setMeta(h, q, early, meta, weaklinks.WEAK_VALUES)
             local i = count
             while i > 0ULL do
                 local value = node(h, 1ULL)
@@ -1123,9 +1123,9 @@ export function weakened(count: uint64): uint64
                 claimtables.store(h, q, keyed, value, node(h, 1ULL))
                 i = i + 1ULL
             end
-            claimtables.setMeta(h, q, late, meta, weaklinks.WEAK_VALUES)
+            local _ = claimtables.setMeta(h, q, late, meta, weaklinks.WEAK_VALUES)
             claims.retain(q, meta)
-            claimtables.setMeta(h, q, keyed, meta, weaklinks.WEAK_KEYS)
+            local _ = claimtables.setMeta(h, q, keyed, meta, weaklinks.WEAK_KEYS)
             nativeclaims.settle(h, q, 0xffffffffULL)
             bad = bad + miss(claims.linksOf(q).count == 3ULL * count and h.liveCount == 2ULL * count + 4ULL)
             i = 0ULL
@@ -1144,9 +1144,9 @@ export function weakened(count: uint64): uint64
                 i = i + 1ULL
             end
             -- Strong again, the entries keep what they have.
-            claimtables.setMeta(h, q, keyed, values.NIL, 0ULL)
+            local _ = claimtables.setMeta(h, q, keyed, values.NIL, 0ULL)
             claims.retain(q, meta)
-            claimtables.setMeta(h, q, late, meta, 0ULL)
+            local _ = claimtables.setMeta(h, q, late, meta, 0ULL)
             bad = bad + miss(claims.linksOf(q).count == left)
             i = 0ULL
             while i < count do

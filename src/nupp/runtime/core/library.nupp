@@ -42,6 +42,7 @@ const codes = require("nupp.runtime.core.nativecodes")
 const nativeabsent = require("nupp.runtime.core.nativeabsent")
 const nativestate = require("nupp.runtime.core.nativestate")
 const nativethreads = require("nupp.runtime.core.nativethreads")
+const ownershipcheck = require("nupp.runtime.core.ownershipcheck")
 const packs = require("nupp.runtime.core.packs")
 const storagelibrary = require("nupp.runtime.core.storagelibrary")
 const tablelibrary = require("nupp.runtime.core.tablelibrary")
@@ -354,9 +355,14 @@ end
 
 -- What `settle` does while everything the call made is still there.
 local function ended(ctx: voidptr, value: uint64, raised: boolean, how: uint64): uint64
+    local refused = ownershipcheck.refused(ctx)
     local status = nativestate.statusOf(ctx)
     if raised or status ~= 0ULL then
         return failure.ended(ctx, status, raised, how >> codes.GIVES_BITS)
+    end
+    if refused then
+        local said = failure.access(ctx, failure.OWNER_CYCLE, values.NIL, values.NIL)
+        return failure.ended(ctx, said, false, how >> codes.GIVES_BITS)
     end
     if @unsafe nativestate.of(ctx).settled == 1ULL then
         return 0ULL

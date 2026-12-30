@@ -25,11 +25,13 @@ keep such a ring inside one owner, or mark one direction weak.
 
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
 const childwalk = require("nupp.runtime.vm.childwalk")
 const weak = require("nupp.runtime.vm.gcweak")
 const weakindex = require("nupp.runtime.vm.weakindex")
 const weaklinks = require("nupp.runtime.vm.weaklinks")
 const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const ownerorder = require("nupp.runtime.vm.ownerorder")
 
 --- What `release` and `drain` keep between calls. Zeroed storage is a fresh one.
 export struct Queue
@@ -67,6 +69,10 @@ export struct Queue
     --- The threads without a claim whose frames are still to unwind, each naming the
     --- next where it had its resumer, or zero (nupp.runtime.core.nativetasks).
     unwinding: uint64
+
+    --- What a store is checked with (nupp.runtime.core.ownershipcheck), which starts
+    --- with the order of owners, or zero where none is.
+    order: uint64
 
     --- The weak table entries and fields that name each object.
     links: weaklinks.Links
@@ -184,6 +190,9 @@ export function release(h: heap.Heap*, q: Queue*, value: uint64): nil
         if claims == 1ULL then
             weakindex.weakErase(h, o)
             weaklinks.clear(h, linksOf(q), o)
+            if q.order ~= 0ULL then
+                ownerorder.forget(native.pointer(q.order) as ownerorder.Order*, native.address(o as voidptr))
+            end
             heap.grayPush(h, o)
             q.waiting = q.waiting + 1ULL
             q.waitingBytes = q.waitingBytes + (o.size as uint64)
@@ -269,12 +278,63 @@ export function replaceWeakAddress(h: heap.Heap*, q: Queue*, slot: uint64, addre
     weaklinks.setAddress(h, linksOf(q), slot, address)
 end
 
+--- Whether the object at `holder` and `value` have one owner: they are members of one
+--- region, or one object. Then neither has a claim on the other.
+local function together(holder: uint64, value: uint64): boolean
+    @unsafe do
+        return heap.isObject(value)
+            and nativeobjects.counted(
+                heap.objectHeader(value)
+            ) == nativeobjects.counted(native.pointer(holder) as heap.Header*)
+    end
+end
+
+--- `replace` for a field of the object at `holder`, where only the running program can
+--- tell whether that has one owner with what is stored or with what was there.
+export function replaceWithin(h: heap.Heap*, q: Queue*, holder: uint64, slot: uint64, value: uint64): nil
+    local old = native.load64(native.pointer(slot), 0)
+    native.store64(native.pointer(slot), 0, value)
+    if together(holder, value) then
+        release(h, q, value)
+    end
+    if not together(holder, old) then
+        release(h, q, old)
+    end
+end
+
+--- `replaceWithin` for a field that holds a bare address, where `value` is an object or
+--- nil.
+export function replaceReferenceWithin(h: heap.Heap*, q: Queue*, holder: uint64, slot: uint64, value: uint64): nil
+    local old = native.load64(native.pointer(slot), 0)
+    local address: uint64 = 0ULL
+    if heap.isObject(value) then
+        address = value & values.PAYLOAD
+    end
+    native.store64(native.pointer(slot), 0, address)
+    if together(holder, value) then
+        release(h, q, value)
+    end
+    if old ~= 0ULL then
+        local before = @unsafe heap.objectValue(native.pointer(old) as heap.Header*)
+        if not together(holder, before) then
+            release(h, q, before)
+        end
+    end
+end
+
 --- Whether the field the cursor just answered is a weak one, which claimed nothing.
 --- Fields are the first words an object holds.
 local function weakField(q: Queue*, o: heap.Header*, cursor: childwalk.Cursor*): boolean
     @unsafe do
         return cursor.phase == 0ULL
             and weaklinks.leaveField(linksOf(q), o.auxPtr + (cursor.index - 1ULL) * 8ULL, cursor.value)
+    end
+end
+
+--- `release` for something that the dying object `o` holds. It has no claim on itself.
+local function letGo(h: heap.Heap*, q: Queue*, o: heap.Header*, held: uint64): nil
+    if not heap.isObject(held) or heap.objectHeader(held) ~= o then
+        release(h, q, held)
     end
 end
 
@@ -287,7 +347,7 @@ local function forgetEntry(h: heap.Heap*, q: Queue*, o: heap.Header*, cursor: ch
         if cursor.phase == 0ULL then
             local item = cursor.value
             if weaklinks.forget(links, o, weaklinks.WEAK_VALUES, weaklinks.arrayKey(cursor.index - 1ULL), item) then
-                release(h, q, item)
+                letGo(h, q, o, item)
             end
         elseif cursor.phase == 1ULL then
             local key = cursor.value
@@ -296,14 +356,14 @@ local function forgetEntry(h: heap.Heap*, q: Queue*, o: heap.Header*, cursor: ch
             local ownsKey = weaklinks.forget(links, o, weaklinks.WEAK_KEYS, key, key)
             local ownsItem = weaklinks.forget(links, o, weaklinks.WEAK_VALUES, key, item)
             if ownsKey then
-                release(h, q, key)
+                letGo(h, q, o, key)
             end
             if ownsItem then
-                release(h, q, item)
+                letGo(h, q, o, item)
             end
         else
             -- The metatable.
-            release(h, q, cursor.value)
+            letGo(h, q, o, cursor.value)
         end
     end
 end
@@ -405,7 +465,9 @@ local function forgetNative(h: heap.Heap*, q: Queue*, o: heap.Header*, cursor: c
         end
     end
 
-    return forgetField(h, q, o, 0ULL, cursor)
+    -- An object has no claim on itself.
+
+    return @unsafe forgetField(h, q, o, native.address(o as voidptr), cursor)
 end
 
 --- Gives back the storage of the object `drain` has at hand, whose fields are done.
@@ -443,7 +505,7 @@ export function drain(h: heap.Heap*, q: Queue*, steps: uint64): boolean
                 elseif o.kind as uint64 == heap.KIND_TABLE and (o.aux as uint64) & 3ULL ~= 0ULL then
                     forgetEntry(h, q, o, cursor)
                 elseif not weakField(q, o, cursor) then
-                    release(h, q, cursor.value)
+                    letGo(h, q, o, cursor.value)
                 end
             end
         end

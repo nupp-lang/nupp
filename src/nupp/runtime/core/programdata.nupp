@@ -20,3 +20,9 @@ export const NAME: uint64 = 5ULL
 
 --- What another place has, which was made before: that place.
 export const SAME: uint64 = 6ULL
+
+--- What a program does with a store that may close a cycle of owners: it only counts
+--- it, or refuses it (nupp.runtime.vm.ownershipcheck).
+export const COUNTING: uint64 = 1ULL
+
+export const REFUSING: uint64 = 0ULL

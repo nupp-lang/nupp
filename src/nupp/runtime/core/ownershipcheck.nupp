@@ -1,0 +1,107 @@
+--[[
+The check of stores that could close a cycle of claims (nupp.runtime.vm.ownershipcheck),
+for native code: its start, its end, and what a store calls.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const ownerorder = require("nupp.runtime.vm.ownerorder")
+const ownershipcheck = require("nupp.runtime.vm.ownershipcheck")
+const claims = require("nupp.runtime.vm.claims")
+const context = require("nupp.runtime.core.context")
+const guestscope = require("nupp.runtime.core.guestscope")
+const nativeclaims = require("nupp.runtime.core.claims")
+
+const WORD_BYTES: uint64 = 8ULL
+
+--- Readies the check for the types whose groups are at `groups`, after `objects.start`.
+--- With `counting` it refuses nothing. Without this call no store is checked.
+export function start(ctx: voidptr, groups: uint64, counting: boolean): nil
+    @unsafe do
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local a = native.pointer(
+            native.load64(services, native.fieldOffset<guestscope.Services>("arena"))
+        ) as arena.Arena*
+        local bytes: uint64 = native.sizeOf<ownershipcheck.Checks>()
+        local room = arena.alloc(a, bytes, WORD_BYTES)
+        if room == nil then
+            error("ownership check: no room")
+        end
+        local base = native.address(room)
+        local at: uint64 = 0ULL
+        while at < bytes do
+            native.store64(native.pointer(base + at), 0, 0ULL)
+            at = at + WORD_BYTES
+        end
+        local c = native.pointer(base) as ownershipcheck.Checks*
+        c.groups = groups
+        c.counting = native.asWord(counting)
+        (native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*).order = base
+    end
+end
+
+--- Lets go of what `start` made, before `objects.stop`.
+export function stop(ctx: voidptr): nil
+    @unsafe do
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        if q.order ~= 0ULL then
+            ownerorder.discard(native.pointer(q.order) as ownerorder.Order*)
+            q.order = 0ULL
+        end
+    end
+end
+
+--- How many stores ended with `outcome`, one of `ownershipcheck`'s up to `REFUSED`. It
+--- counts the refused ones in both modes.
+export function count(ctx: voidptr, outcome: uint64): uint64
+    @unsafe do
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        return native.load64(
+            native.pointer(
+                q.order + native.word(native.fieldOffset<ownershipcheck.Checks>("nothing")) + outcome * WORD_BYTES
+            ),
+            0
+        )
+    end
+end
+
+--- Whether the object at `holder` may take a claim on `value`, a dynamic value: one of
+--- the answers of nupp.runtime.vm.ownershipcheck. The caller has a claim on the value,
+--- which the store will take over, and the holder is lent. Nothing the program can see
+--- changes.
+export function check(ctx: voidptr, holder: uint64, value: uint64): uint64
+    @unsafe do
+        return ownershipcheck.decide(
+            native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
+            native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*,
+            holder,
+            value
+        )
+    end
+end
+
+--- `check` for the object at `object`, or 0 for nil.
+export function checkAddress(ctx: voidptr, holder: uint64, object: uint64): uint64
+    if object == 0ULL then
+        return check(ctx, holder, values.NIL)
+    end
+
+    return @unsafe check(ctx, holder, heap.objectValue(native.pointer(object) as heap.Header*))
+end
+
+--- Whether a store of the library was refused since this was last asked.
+export function refused(ctx: voidptr): boolean
+    @unsafe do
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        if q.order == 0ULL then
+            return false
+        end
+        local c = native.pointer(q.order) as ownershipcheck.Checks*
+        local failed = c.failed ~= 0ULL
+        c.failed = 0ULL
+
+        return failed
+    end
+end

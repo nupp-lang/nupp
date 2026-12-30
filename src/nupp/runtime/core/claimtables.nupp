@@ -27,6 +27,7 @@ export const NIL_KEY: uint64 = 3ULL
 export const NAN_KEY: uint64 = 4ULL
 export const READONLY: uint64 = 5ULL
 export const NO_MEMORY: uint64 = 7ULL
+export const OWNER_CYCLE: uint64 = 9ULL
 
 --- What `following` answers for a key the table doesn't have.
 export const ABSENT: uint64 = 0xffffffffffffffffULL
@@ -141,11 +142,14 @@ export function store(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint6
         return NIL_KEY
     elseif held == values.QNAN then
         return NAN_KEY
-    elseif tables.set(h, table, held, value) ~= tables.OK then
+    end
+    local status = tables.take(h, table, held, value)
+    if status == tables.OWNER_CYCLE then
+        return OWNER_CYCLE
+    elseif status ~= tables.OK then
         return NO_MEMORY
     end
     claims.release(h, q, key)
-    claims.release(h, q, value)
 
     return STORED
 end
@@ -167,9 +171,21 @@ end
 
 --- Gives `table` the metatable `meta`, whose claim it takes, or none for nil. `mode` is
 --- what that says of the table's entries: `weaklinks.WEAK_KEYS`, `WEAK_VALUES`, both or
---- 0.
-export function setMeta(h: heap.Heap*, q: claims.Queue*, table: uint64, meta: uint64, mode: uint64): nil
-    tables.setMeta(h, table, meta)
-    tables.setMode(h, table, mode)
+--- 0. Answers whether it did. Where it can't, the claim stays the caller's.
+export function setMeta(h: heap.Heap*, q: claims.Queue*, table: uint64, meta: uint64, mode: uint64): boolean
+    local before = tables.meta(table)
+    claims.retain(q, before)
+    local done = tables.setMeta(h, table, meta)
+    if done and not tables.setMode(h, table, mode) then
+        -- The table had this one, so it may again.
+        done = false
+        local _ = tables.setMeta(h, table, before)
+    end
+    claims.release(h, q, before)
+    if not done then
+        return false
+    end
     claims.release(h, q, meta)
+
+    return true
 end
