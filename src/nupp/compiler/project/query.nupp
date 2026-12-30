@@ -579,6 +579,23 @@ function Q:proveOpen(): boolean
     return false
 end
 
+--- Settles what stood only while `name` of `key` was computed, and gives its answer,
+--- which was `value`. A module of its cycle that was checked before was held to this
+--- one's old interface. One that does not stand against the new interface is checked
+--- again, and then this one is, if that moved what it read. Each pass carries a change
+--- one reader further round the cycle, and a written signature that did not change
+--- stops it.
+function Q:settleOpen(name: string, key: any, value: any): any
+    for _ = 1, 8 do
+        if not self:proveOpen() then
+            break
+        end
+        value = self:get(name, key)
+    end
+
+    return value
+end
+
 --- The value of a query, read without the running computation depending on it.
 ---
 --- For a computation that records something narrower in its place, once it knows
