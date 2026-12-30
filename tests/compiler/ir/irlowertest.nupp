@@ -19,9 +19,11 @@ local route: any = loader("nupp.compiler.pe.route")
 local verifier: any = loader("nupp.core.ir.verify")
 local weakfields: any = loader("nupp.compiler.check.weakfields")
 local ownerchecks: any = loader("nupp.compiler.ir.ownerchecks")
+local recordmakers: any = loader("nupp.compiler.ir.recordmakers")
 
 local interpret: any = loader("nupp.core.ir.interpret")
 local objects: any = loader("nupp.core.ir.objects")
+local tasks: any = loader("nupp.core.ir.task")
 local requires: any = loader("nupp.core.lowering.own.typed.requires")
 
 local M = {}
@@ -498,6 +500,57 @@ return closed, said, first.next == second, third.next == nil
     if not ok then
         error(why, 0)
     end
+end
+
+-- The function for a record makes one of a class and a table, and fails where the table
+-- lacks what the record has to have. The module gives it by name.
+function M.aRecordIsMadeOfATable(): nil
+    local unit = lowered(
+        [[
+local record Leaf
+    name: string
+    size: int64
+    note: string?
+end
+local function sizeOf(leaf: Leaf): int64
+    return leaf.size + #leaf.name
+end
+local class = {name = "wrong"}
+local whole = {name = "abc", size = 4}
+return sizeOf(Leaf("a", 1, nil)), class, whole, {name = "abc"}
+]],
+        true
+    )
+    test.eq(recordmakers.addTo(unit), recordmakers.MODULE)
+    local maker = unit.functions[#unit.functions - 1].name
+    for _, g in ipairs(unit.functions) do
+        verifier.graph(g, unit.types)
+    end
+    local all = typedir.program(unit, host)
+
+    local function run(name: string, values: any): (string, any)
+        local t = interpret.start(all, name, values)
+
+        return interpret.run(t), t.gives
+    end
+
+    local _, made = run(unit.entry, {})
+
+    local function table_(index: integer): any
+        return tasks.valueOf(all, "table", made[index])
+    end
+
+    local status, gives = run(maker, {table_(2), table_(3)})
+    test.eq(status, "done")
+    local leaf: any = gives[1].value
+    -- Its class is ahead of its fields.
+    test.eq(leaf.fields[1], made[2])
+    test.eq(shown(leaf.fields[2]), "abc")
+    test.eq(shown(leaf.fields[3]), "4")
+    test.eq((run(maker, {table_(2), table_(4)})), "failed")
+    local found, makers = run(recordmakers.MODULE, {})
+    test.eq(found, "done")
+    test.eq(#makers[1].value.entries.keys, 1)
 end
 
 -- A record's fields are read and written in place, by functions that are passed one as
