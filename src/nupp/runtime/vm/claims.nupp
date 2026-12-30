@@ -47,6 +47,18 @@ export struct Queue
     --- What native code's types hold (nupp.runtime.vm.nativeobjects), or zero.
     layouts: uint64
 
+    --- What native code's types are to code that doesn't know them
+    --- (nupp.runtime.core.members), or zero.
+    members: uint64
+
+    --- The table that strings have their methods from, or zero.
+    strings: uint64
+
+    --- The names a table access looks for in a metatable, once they are made.
+    index: uint64
+
+    newindex: uint64
+
     --- The weak table entries and fields that name each object.
     links: weaklinks.Links
 end
