@@ -9,6 +9,8 @@ const programs = require("nupp.compiler.ir.program")
 const {type Program} = require("nupp.compiler.ir.program")
 const adapters = require("nupp.core.lowering.own.typed.adapters")
 const requires = require("nupp.core.lowering.own.typed.requires")
+const {type Module} = require("nupp.core.lowering.own.typed.requires")
+const graph = require("nupp.compiler.vm.graph")
 const seals = require("nupp.core.ir.seal")
 
 --- The program of case `name` lowered. Whoever reads it verifies it.
@@ -30,7 +32,11 @@ export type Native = {
 --- @raises string when a function holds something there is no lowering for
 export function native(name: string): Native
     local made = program(name)
-    requires.add(made.unit, made.modules)
+    local modules: {Module} = {}
+    for index, module in ipairs(made.modules) do
+        modules[index] = {name = module.name, calls = module.calls, aliases = graph.coremodulenames(module.name)}
+    end
+    requires.add(made.unit, modules)
     local start = requires.start(made.unit)
     local adapted = adapters.add(made.unit)
 
