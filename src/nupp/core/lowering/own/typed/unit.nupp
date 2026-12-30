@@ -21,13 +21,15 @@ export type Constant = {
 --- What the functions of a unit are and need. A function's number is its place in the
 --- unit. `resumed` has the code that goes on from its suspension points, where it has
 --- any. `variables` is where each module variable is in the module's storage and
---- `storage` what that storage has to let go of. `captures` is that of a function's
+--- `storage` what that storage has to let go of. The dynamic ones start as nil, at the
+--- offsets `nils`. The others start as zeros. `captures` is that of a function's
 --- object, by name.
 export type Lowered = {
     functions: {ir.Function},
     resumed: {[integer]: ir.Function},
     constants: {Constant},
     variables: {integer},
+    nils: {integer},
     storage: Table,
     captures: {[string]: Table}
 }
@@ -81,11 +83,15 @@ export function lower(
         resumed = {},
         constants = {},
         variables = {},
+        nils = {},
         storage = storage,
         captures = {}
     }
-    for number in ipairs(variables) do
+    for number, type_ in ipairs(variables) do
         made.variables[number] = shapes.captureAt(m.types, variables, number)
+        if m.types.rows[type_].kind == "any" then
+            made.nils[#made.nils + 1] = made.variables[number]
+        end
     end
     for name, types in pairs(captures) do
         made.captures[name] = shapes.closureTable(m.types, types)
