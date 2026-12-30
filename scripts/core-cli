@@ -205,7 +205,7 @@ install_pair() (
         done
     fi
     plain=$#
-    for file in "$runtime_dir"/catalog-facts "$runtime_dir"/lib/*.dylib "$runtime_dir"/lib/*.so "$runtime_dir"/lib/*.so.* "$runtime_dir"/*.dll "$runtime_dir"/notices/*.txt; do
+    for file in "$runtime_dir"/catalog-facts "$runtime_dir"/lib/*.dylib "$runtime_dir"/lib/*.so "$runtime_dir"/lib/*.so.* "$runtime_dir"/lib/libnuppffi "$runtime_dir"/lib/libnuppffi.dll "$runtime_dir"/*.dll "$runtime_dir"/notices/*.txt; do
         [ ! -f "$file" ] || set -- "$@" "$file"
     done
     records=$(generation_records "$@") || return 1
