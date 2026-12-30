@@ -227,6 +227,23 @@ export function libraryCall(
     return call(p, "call.library", {}, operands, signature, name .. suffix)[1]
 end
 
+--- Whether two values are equal. Only two objects are compared by a metamethod, so
+--- where one is something else nothing of the program runs and the answer is a truth.
+export function equal(p: Place, args: {integer}): integer
+    local k = p.of.k
+    local first, second = typeOf(p, args[1]), typeOf(p, args[2])
+    if first == second and (first == k.i64 or first == k.f64) then
+        local operands: {integer} = {held(p, args[1]), held(p, args[2])}
+
+        return one(p, "compare", first, operands, {}, defined(p, k.bool, PLAIN), {order = "eq"})
+    elseif canHaveMethods(p, args[1]) and canHaveMethods(p, args[2]) then
+        return dynamic(p, "dynamic.binary", "eq", args)
+    end
+    local operands: {integer} = {borrow(p, args[1], k.any), borrow(p, args[2], k.any)}
+
+    return libraryCall(p, "RAWEQUAL", "", operands, {k.any, k.any}, k.bool, false)
+end
+
 --- A string of strings and numbers.
 export function concatenated(p: Place, args: {integer}): integer
     local k = p.of.k

@@ -12,6 +12,7 @@ const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblock
 const graphs = require("nupp.core.ir.graph")
 const {type Defined} = require("nupp.core.ir.graph")
 const {type Making} = require("nupp.compiler.ir.standing")
+const {type Stores} = require("nupp.compiler.ir.unseen")
 
 const PLAIN = graphs.PLAIN
 const REF = graphs.REF
@@ -29,6 +30,9 @@ export record Scope
     its: Known
     known: {[integer]: Known}
     contracts: {any}
+
+    -- The stores into tables that nothing else has seen.
+    stores: Stores
 
     -- Where an operation goes when it fails or is dropped, and what lowers a block from
     -- one of its operations on. Both are set from outside, since they need this module.
@@ -190,7 +194,7 @@ export function operate(
     immediates: any?,
     ways: Ways?
 ): {integer}
-    local position = sourceOf(p).blocks[p.id].pos[p.now] or 0
+    local position = facts.lineOf(p.of.k, p.of.its.source, sourceOf(p).blocks[p.id].pos[p.now] or 0)
     local _, results = ownedblocks.operate(
         p.of.w,
         p.s,
@@ -294,6 +298,8 @@ export function convert(p: Place, value: integer, want: integer, owned: boolean,
         local source = given()
 
         return one(p, "some", have, {source}, {source}, defined(p, want, OWN))
+    elseif have == k.any and (want == k.i64 or want == k.f64) then
+        return one(p, "any.number", want, {value}, {}, defined(p, want, PLAIN), nil, onlyFails(p))
     elseif have == k.any then
         if owned and not graphs.plain(k.all, want) then
             local source = given()
