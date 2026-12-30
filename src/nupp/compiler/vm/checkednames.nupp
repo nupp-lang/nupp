@@ -80,10 +80,25 @@ export function of(given: any, bound: {[string]: string}?, records: Records?): s
     return found ~= nil and t.hasNil == true and found .. "?" or found
 end
 
+-- Whether the record declared as `declared` has values under other keys than its
+-- fields' names, as one that is also a list does.
+local function indexed(declared: any): boolean
+    if declared.arrayOf ~= nil or declared.indexReadValue ~= nil or declared.indexWriteValue ~= nil then
+        return true
+    end
+    for _, parent in ipairs(declared.supertypes or {}) do
+        if indexed(parent) then
+            return true
+        end
+    end
+
+    return false
+end
+
 -- Adds to `records` the fields of the record declared as `declared`, and those of each
--- record they name.
+-- record they name. One with an array part has more than its fields, so it isn't there.
 describe = function(records: Records, key: string, declared: any): nil
-    if records[key] ~= nil then
+    if records[key] ~= nil or indexed(declared) then
         return
     end
     local fields: {Field} = {}
