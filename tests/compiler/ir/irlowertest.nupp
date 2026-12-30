@@ -8,6 +8,7 @@ local test = require("assert")
 local typedir = require("tests.helpers.typedir")
 local check: any = loader("nupp.compiler.check")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local ownedblocks: any = loader("nupp.compiler.ir.ownedblocks")
 local parser: any = loader("nupp.compiler.syntax.parser")
 local recordfactory: any = loader("tests.helpers.recordfactory")
 local operations: any = loader("nupp.core.ir.operations")
@@ -19,6 +20,9 @@ local verifier: any = loader("nupp.core.ir.verify")
 local interpret: any = loader("nupp.core.ir.interpret")
 
 local M = {}
+
+-- The form of a lowered program that leaves by the standard unwind, by the other form.
+local unwinding: {[any]: any} = {}
 
 -- The program `text`, each of whose functions the verifier has taken.
 local function lowered(text: string): any
@@ -33,12 +37,18 @@ local function lowered(text: string): any
     end
     local module: any = {name = "sample", path = "sample.nupp", parsed = tree, diagnostics = diagnostics}
     local compiled = program.compile(recordfactory.describe({module}, "sample"), route.profile())
-    local unit = programs.of(compiled).unit
-    for _, g in ipairs(unit.functions) do
-        verifier.graph(g, unit.types)
+    local units: {any} = {}
+    for index, unwinds in ipairs({false, true}) do
+        local before = ownedblocks.unwinding(unwinds)
+        units[index] = programs.of(compiled).unit
+        ownedblocks.unwinding(before)
+        for _, g in ipairs(units[index].functions) do
+            verifier.graph(g, units[index].types)
+        end
     end
+    unwinding[units[1]] = units[2]
 
-    return unit
+    return units[1]
 end
 
 -- The one function of `unit` that is called `name` in its source.
@@ -88,10 +98,15 @@ return sums(3, 0.5)
     test.eq(g.signature.frees, false)
 end
 
--- What the entry of `unit` gives, run as it is.
+-- What the entry of `unit` gives, run as it is. Its other form gives as much.
 local function given(unit: any): {any}
+    local other = unwinding[unit]
+    local u = interpret.start(typedir.program(other, {}), other.entry, {})
+    test.eq(interpret.run(u), "done")
     local t = interpret.start(typedir.program(unit, {}), unit.entry, {})
     test.eq(interpret.run(t), "done")
+    test.eq(#u.gives, #t.gives)
+    test.eq(u.program.heap.live, t.program.heap.live)
 
     return t.gives
 end
@@ -200,6 +215,51 @@ return below(0) as integer
     test.eq(given(unit)[1].value, -1)
     test.eq(count(named(unit, "below"), "sub.wrapping"), 1)
     test.eq(count(named(unit, "below"), "dynamic.binary"), 0)
+end
+
+-- Local functions that call each other hold each other, so they are made in a region of
+-- their own and go with it, also after one was given away.
+function M.functionsThatCallEachOtherGo(): nil
+    local function text(times: integer): string
+        return (
+            [[
+local function parity(): (function(int64): string)
+    local odd: any = nil
+    local function even(n: int64): string
+        if n < 1 then
+            return "even"
+        end
+        return (odd as function(int64): string)(n - 1)
+    end
+    odd = function(n: int64): string
+        if n < 1 then
+            return "odd"
+        end
+        return even(n - 1)
+    end
+    return even
+end
+local found = ""
+for i = 1, %d do
+    found = parity()(i)
+end
+return found
+]]
+        ):format(times)
+    end
+
+    local living: {integer} = {}
+    for index, times in ipairs({1, 6}) do
+        local unit = lowered(text(times))
+        local g = named(unit, "parity")
+        test.eq(count(g, "region.open"), 1)
+        test.eq(count(g, "region.close"), 1)
+        local t = interpret.start(typedir.program(unit, {}), unit.entry, {})
+        test.eq(interpret.run(t), "done")
+        test.eq(t.gives[1].value, times == 1 and "odd" or "even")
+        living[index] = t.program.heap.live
+    end
+    test.eq(living[2], living[1])
 end
 
 -- What a call gives is passed on as it is, not as one value.

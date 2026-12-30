@@ -40,6 +40,19 @@ export record Writer
     errorType: integer
 end
 
+-- Whether what nothing catches leaves by the standard unwind, which is no block and
+-- passes nothing, where that does what the shared blocks do (nupp.core.ir.owed).
+local unwinds: boolean = os.getenv("NUPP_IR_UNWINDS") == "1"
+
+--- Has what is lowered from now on use the standard unwind or not. It answers whether
+--- it did before.
+export function unwinding(on: boolean): boolean
+    local before = unwinds
+    unwinds = on
+
+    return before
+end
+
 --- Where an operation goes when it fails, and when the task is dropped as it waits.
 --- Each answers the edge for a block that has just the claims `open` still has.
 export type Ways = {
@@ -203,10 +216,36 @@ export function claim(w: Writer, s: Open, value: integer): integer
     return one(w, s, "claim", w.g.types[value], {value}, {}, defined(w, w.g.types[value], OWN))
 end
 
+--- Ends the block and the function by raising `error`, which joins `pending` where
+--- that, another error, was on its way.
+export function raise(w: Writer, s: Open, error: integer, pending: integer): nil
+    local raised = error
+    if pending > 0 then
+        raised = one(w, s, "error.add", 0, {pending, error}, {pending, error}, defined(w, w.errorType, OWN))
+    end
+    releaseAll(w, s, {[raised] = true})
+    operate(w, s, "raise", 0, {raised}, {raised}, {})
+end
+
+-- Whether the only error the block has is the one that is on its way, if any is. The
+-- standard unwind takes any it has for that.
+local function raisesOwn(w: Writer, s: Open): boolean
+    for _, value in ipairs(s.owed) do
+        if w.g.types[value] == w.errorType and value ~= s.pending then
+            return false
+        end
+    end
+
+    return true
+end
+
 -- The block that ends claims of the types `s` has and then the function: by raising the
 -- error it is given, after `pending`'s where there is one, or as dropped. `lost` says
 -- the error is noted, since the task is being dropped.
 local function cleanup(w: Writer, s: Open, failed: boolean, lost: boolean): Edge
+    if unwinds and not lost and (not failed or raisesOwn(w, s)) then
+        return {to = graphs.UNWIND, passes = {}}
+    end
     local types: {integer} = {}
     local pending: integer = 0
     for index, value in ipairs(s.owed) do
@@ -227,29 +266,14 @@ local function cleanup(w: Writer, s: Open, failed: boolean, lost: boolean): Edge
                 parameters[#parameters + 1] = defined(w, number, OWN)
             end
             local held, values = open(w, parameters)
-            local raised: integer = 0
-            if failed and lost then
-                operate(w, held, "error.lost", 0, {values[1]}, {values[1]}, {})
-            elseif failed and pending > 0 then
-                local first = values[pending + 1]
-                raised = one(
-                    w,
-                    held,
-                    "error.add",
-                    0,
-                    {first, values[1]},
-                    {first, values[1]},
-                    defined(w, w.errorType, OWN)
-                )
+            if failed and not lost then
+                raise(w, held, values[1], pending > 0 and values[pending + 1] or 0)
+                return
             elseif failed then
-                raised = values[1]
+                operate(w, held, "error.lost", 0, {values[1]}, {values[1]}, {})
             end
-            releaseAll(w, held, {[raised] = true})
-            if raised > 0 then
-                operate(w, held, "raise", 0, {raised}, {raised}, {})
-            else
-                operate(w, held, "dropped", 0, {}, {}, {})
-            end
+            releaseAll(w, held, {})
+            operate(w, held, "dropped", 0, {}, {}, {})
         end)
         w.cleanups[key] = target as integer
     end
