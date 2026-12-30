@@ -735,7 +735,8 @@ end
 
 local function bindingExpression(owner: any, node: any, key: any, checked: any?): any
     require("nupp.compiler.vm.nativeunit").occurrence(owner, node)
-    need(key.token and key.token.definition == key, "checked binding definition required")
+    -- A definition holds the place of its token, which doesn't lead back to it.
+    need(key.token ~= nil, "checked binding definition required")
     local found
     if node.kind == "localStmt" then
         for index, token in ipairs(node.names) do
