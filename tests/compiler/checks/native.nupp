@@ -1,0 +1,174 @@
+-- A compiler check: how much of a program Nupp's native backends take as the portable
+-- typed IR (nupp.core.lowering.own.typed). It goes on after a function that is refused,
+-- and prints what was refused, why, and which functions of the runtime the rest calls.
+--
+--   nupp run tests/compiler/checks/native.nupp WHAT...
+--
+-- WHAT is a sealed module's file, ending in `.ir` (nupp.core.ir.seal), or a program of
+-- `nupp.core.guestbuild` with all its modules: `corecompiler`, the compiler, without
+-- any WHAT. NUPP_NATIVE_KEEP=FILE also writes that program sealed. The last line is one
+-- JSON object: `functions` tried, `lowered`, `compiled` for each backend, `operations`,
+-- `instructions`, `bytes`, `refused` with the count and an example of each reason, and
+-- `runtime` with the count of each runtime function called. NUPP_NATIVE_SHARD=N/OF
+-- takes one part in OF.
+local loader: any = require
+local arg: any = io.cli.args
+local backends: any = loader("nupp.compiler.backend.list")
+local context: any = loader("nupp.runtime.core.context")
+local json: any = loader("nupp.codec.json")
+local memories: any = loader("nupp.core.ir.memory")
+local modules: any = loader("nupp.core.ir.module")
+local nativestate: any = loader("nupp.runtime.core.nativestate")
+local seal: any = loader("nupp.core.ir.seal")
+local units: any = loader("nupp.core.lowering.own.typed.unit")
+local view: any = loader("nupp.core.ir.view")
+
+const REASON_LENGTH = 200
+
+local counts: any = {
+    functions = 0,
+    lowered = 0,
+    operations = 0,
+    instructions = 0,
+    compiled = {},
+    bytes = {},
+    refused = {},
+    runtime = {},
+    seconds = {}
+}
+
+local function read(path: any): any
+    local file: any = assert(loader("io").open(path, "rb"))
+    local text: any = file:read("a")
+    file:close()
+
+    return text
+end
+
+-- Adds a refusal of the function `name`. Those that differ only in numbers are one.
+local function refused(step: any, name: any, problem: any): nil
+    local why: any = step .. ": " .. tostring(problem):gsub("%d+", "N"):sub(1, REASON_LENGTH)
+    local row: any = counts.refused[why]
+    if row == nil then
+        row = {count = 0, example = name}
+        counts.refused[why] = row
+    end
+    row.count += 1
+end
+
+local function timed(step: any, run: any): (any, any)
+    local start = os.clock()
+    local ok: any, made: any = pcall(run)
+    counts.seconds[step] = (counts.seconds[step] or 0.0) + os.clock() - start
+
+    return ok, made
+end
+
+local function survey(m: any, shard: any, of: any): nil
+    local ok: any, begun: any = timed("verify", function(): any
+        return units.begin(m, nativestate.RESULTS, context.SERVICE_SCOPE, nativestate.CONSTANTS, function(
+            type_: any
+        ): any
+            return type_ + 1
+        end)
+    end)
+    if not ok then
+        refused("verify", m.name, begun)
+        return
+    end
+    for id, g in ipairs(begun.views) do
+        if id % of ~= shard then
+            continue
+        end
+        counts.functions += 1
+        counts.operations += g.operations
+        local lowers: any, problem: any = timed("lower", function(): any
+            units.add(begun, id)
+        end)
+        if not lowers then
+            refused("lower", g.name, problem)
+            continue
+        end
+        counts.lowered += 1
+        for _, backend in ipairs(backends.backends) do
+            local whole = true
+            for _, f in ipairs({begun.lowered.functions[id], begun.lowered.resumed[id]}) do
+                local compiles: any, code: any = timed(backend.target.name, function(): any
+                    return backend.encode.run(f, backend.allocate.run(f, {}), {})
+                end)
+                if compiles then
+                    local size: any = code.words ~= nil and #code.words * 4 or #code.bytes
+                    counts.bytes[backend.target.name] = (counts.bytes[backend.target.name] or 0) + size
+                else
+                    whole = false
+                    refused(backend.target.name, g.name, code)
+                end
+                -- A backend may change the function, so the next one gets it anew.
+                units.add(begun, id)
+            end
+            if whole then
+                counts.compiled[backend.target.name] = (counts.compiled[backend.target.name] or 0) + 1
+            end
+        end
+        for _, f in ipairs({begun.lowered.functions[id], begun.lowered.resumed[id]}) do
+            counts.instructions += #f.op
+            for _, name in ipairs(f.importNames) do
+                if name:sub(1, #"nupp.runtime.") == "nupp.runtime." then
+                    counts.runtime[name] = (counts.runtime[name] or 0) + 1
+                end
+            end
+        end
+        begun.lowered.functions[id], begun.lowered.resumed[id] = nil, nil
+    end
+end
+
+-- The program `name` of the guest builder, sealed.
+local function compiled(name: any): any
+    local graphs: any = loader("nupp.core.guestbuild").graphs(name)
+    local unit: any = loader("nupp.compiler.ir.program").of(graphs).unit
+    loader("nupp.core.lowering.own.typed.adapters").add(unit)
+    local bytes: any = seal.seal(unit)
+    local keep: any = os.getenv("NUPP_NATIVE_KEEP")
+    if keep ~= nil then
+        local file: any = assert(loader("io").open(keep, "wb"))
+        file:write(bytes)
+        file:close()
+    end
+
+    return bytes
+end
+
+local whats: any = {}
+for index = 1, #arg do
+    whats[index] = arg[index]
+end
+if #whats == 0 then
+    whats[1] = "corecompiler"
+end
+local part: any, parts: any = (os.getenv("NUPP_NATIVE_SHARD") or "0/1"):match("^(%d+)/(%d+)$")
+for _, what in ipairs(whats) do
+    local ok: any, bytes: any = timed("read", function(): any
+        return what:sub(-3) == ".ir" and read(what) or compiled(what)
+    end)
+    if ok then
+        survey(modules.open(memories.ofString(bytes), {}), tonumber(part) as integer, tonumber(parts) as integer)
+    else
+        refused("read", what, bytes)
+    end
+end
+local reasons: any = {}
+for why, row in pairs(counts.refused) do
+    reasons[#reasons + 1] = {reason = why, count = row.count, example = row.example}
+end
+table.sort(reasons, function(a: any, b: any): any
+    if a.count == b.count then
+        return a.reason < b.reason
+    end
+
+    return a.count > b.count
+end)
+for _, row in ipairs(reasons) do
+    print(("%6d %s (%s)"):format(row.count, row.reason, row.example))
+end
+counts.refused = reasons
+print(json.encode(counts))
