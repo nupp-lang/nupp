@@ -82,6 +82,12 @@ export function operandCount(g: Graph, at: integer): integer
     return view.operandCount(g, at - 1)
 end
 
+--- How many values operation `at`, a `closure`, captures. A region that has it comes
+--- after those.
+export function capturedBy(g: Graph, at: integer): integer
+    return operandCount(g, at) - (immediatesOf(g, at).owner == "region" and 1 or 0)
+end
+
 --- The place of operation `at`'s first result, for `definedAt`.
 export function resultsFrom(g: Graph, at: integer): integer
     return view.resultOf(g, at - 1) + 1
@@ -168,6 +174,21 @@ export function parameterCount(g: Graph, block: integer): integer
     local _, count = view.parametersOf(g, block - 1)
 
     return count
+end
+
+--- What each block of `g` reads, or one after it does, that a block before it defines:
+--- by block, each from the least (nupp.core.ir.points).
+export function enteringOf(g: Graph): {[integer]: {integer}}
+    local out: {[integer]: {integer}} = {}
+    for block, found in pairs(points.entering(g)) do
+        local listed: {integer} = {}
+        for index, value in ipairs(found) do
+            listed[index] = value + 1
+        end
+        out[block + 1] = listed
+    end
+
+    return out
 end
 
 --- The suspension points of `g` (nupp.core.ir.points), with operations and values

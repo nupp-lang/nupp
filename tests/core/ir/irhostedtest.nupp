@@ -4,6 +4,8 @@ local test = require("assert")
 local loader: any = require
 local chunks: any = loader("nupp.compiler.vm.corechunk")
 local hosted: any = loader("nupp.core.ir.hosted")
+local recordmakers: any = loader("nupp.compiler.ir.recordmakers")
+local metatable: any = loader("nupp.internal.metatable")
 
 local M = {}
 
@@ -165,10 +167,64 @@ return from, to, first, second, one, two]]
     test.eq(two, 97)
 end
 
+-- What a call gives goes after what a list has, also where nothing is known of the
+-- list.
+function M.aListEndsWithWhatACallGives(): nil
+    local lists = chunk(
+        [[
+local text = ...
+local function given(...)
+    return {0, ...}, 2
+end
+local list, count = given(text:find("b", 1, true))
+return {text, text:find("b", 1, true)}, list, count, {given()}]]
+    )
+    local first, list, count, nested = lists("abc")
+    test.eq(table.concat(first, " "), "abc 2 2")
+    test.eq(table.concat(list, " "), "0 2 2")
+    test.eq(count, 2)
+    test.eq(#nested, 2)
+    test.eq(#nested[1], 1)
+    test.eq(nested[2], 2)
+end
+
 function M.aCallRunsOnAfterOneThatFailed(): nil
     local divides = chunk("local a, b = ...\nreturn a // b")
     test.eq(pcall(divides, 1, 0), false)
     test.eq(divides(7, 2), 3)
+end
+
+-- A record of a type the running program has a function for is what that makes of it.
+-- One it can't make stays a table.
+function M.aRecordIsTheRunningPrograms(): nil
+    local loaded: any = package.loaded
+    local before = loaded[recordmakers.MODULE]
+    loaded[recordmakers.MODULE] = {
+        ["sample\0runtime\0" .. "1(name,size)"] = function(class: any, fields: any): any
+            assert(fields.size > 0)
+
+            return metatable.set({name = fields.name .. "!", size = fields.size}, class)
+        end
+    }
+    local ok, why = pcall(function(): nil
+        local given = run(
+            [[
+local record Leaf
+    name: string
+    size: int64
+end
+local first, second = Leaf("a", 1), Leaf("a", 0)
+return {first = first.name, second = second.name, is = first is Leaf and second is Leaf}
+]]
+        )
+        test.eq(given.first, "a!")
+        test.eq(given.second, "a")
+        test.eq(given.is, true)
+    end)
+    loaded[recordmakers.MODULE] = before
+    if not ok then
+        error(why, 0)
+    end
 end
 
 return M

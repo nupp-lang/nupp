@@ -52,6 +52,10 @@ export record View
     -- What nupp.core.ir.owed found that operations leave.
     exits: {[integer]: any}
 
+    --- The claims each block starts with besides its parameters, once nupp.core.ir.owed
+    --- or the verifier has worked them out.
+    starts: {[integer]: {[integer]: boolean}}?
+
     -- The blocks that are reached by a drop, once `verify` has found them.
     dropped: {[integer]: boolean}
 end
@@ -705,6 +709,7 @@ export function open(m: modules.Module, id: integer): View
         last = last,
         kept = {},
         exits = {},
+        starts = nil,
         dropped = {}
     )
     check(v)

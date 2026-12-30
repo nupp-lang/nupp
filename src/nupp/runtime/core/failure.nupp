@@ -32,9 +32,9 @@ export const PLACE: int64 = 48
 const CODE_BITS: uint64 = 4ULL
 const CODE_MASK: uint64 = 15ULL
 
---- The errors of the language by code. The first seven are the reasons of a failed
---- check (nupp.core.lowering.own.typed.state), and a unit's `code` constant is one of
---- all.
+--- The errors of the language by code. The first seven and `CYCLE` are the reasons of a
+--- failed check (nupp.core.lowering.own.typed.state), and a unit's `code` constant is
+--- one of all.
 export const OVERFLOW: uint64 = 1ULL
 
 export const ZERO: uint64 = 2ULL
@@ -47,6 +47,7 @@ export const STACK: uint64 = 8ULL
 export const CANCELLED: uint64 = 9ULL
 export const NO_WAIT: uint64 = 10ULL
 export const NOT_CALLABLE: uint64 = 11ULL
+export const CYCLE: uint64 = 12ULL
 
 -- An error made of a text that gets its line from the operation it leaves (`caught`).
 const UNPLACED: uint64 = 15ULL
@@ -150,6 +151,8 @@ local function textOf(ctx: voidptr, code: uint64): uint64
         return strings.text(ctx, librarytexts.TEXT_TASK_CANCELLED)
     elseif code == NO_WAIT then
         return strings.text(ctx, librarytexts.TEXT_NO_WAIT)
+    elseif code == CYCLE then
+        return strings.text(ctx, librarytexts.TEXT_OWNER_CYCLE)
     end
 
     return strings.text(ctx, librarytexts.TEXT_NOT_FUNCTION)

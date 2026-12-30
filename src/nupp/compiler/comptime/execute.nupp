@@ -693,13 +693,13 @@ end
 local function operators(state: any, found: any): nil
     local arithmetic: {[string]: function(any, any): any} = {
         ["+"] = function(left: any, right: any): any
-            return left + right
+            return numeric.binary("+", left, right)
         end,
         ["-"] = function(left: any, right: any): any
-            return left - right
+            return numeric.binary("-", left, right)
         end,
         ["*"] = function(left: any, right: any): any
-            return left * right
+            return numeric.binary("*", left, right)
         end,
         ["/"] = function(left: any, right: any): any
             return left / right
@@ -759,7 +759,7 @@ local function operators(state: any, found: any): nil
         return sized(node, joined(node, left, right))
     end
     found[renderer.UNARY_OPERATIONS["-"]] = unary(state, "-", isNumber, "a number", function(operand: any): any
-        return -operand
+        return numeric.unary("-", operand)
     end)
     found[renderer.UNARY_OPERATIONS["~"]] = unary(state, "~", isNumber, "a number", function(operand: any): any
         return ~operand

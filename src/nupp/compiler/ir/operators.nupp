@@ -14,6 +14,8 @@ const {
     convert,
     defined,
     held,
+    integerConstant,
+    integerOf,
     one,
     onlyFails,
     refuse,
@@ -108,6 +110,18 @@ export function truth(p: Place, value: integer): integer
     return boolean(p, true)
 end
 
+--- The count of `~>>`, which shifts by the low six bits of what the source gives. The
+--- operation shifts by all of it.
+local function lowSix(p: Place, given: integer, count: integer): integer
+    local constant = integerOf(p.of, given)
+    if constant ~= nil and constant >= 0 and constant <= 63 then
+        return count
+    end
+    local k = p.of.k
+
+    return one(p, "and", k.i64, {count, integerConstant(p, 63)}, {}, defined(p, k.i64, PLAIN))
+end
+
 --- An operation on numbers in its typed form.
 export function numeric(p: Place, form: any, args: {integer}, first: integer): integer
     local k = p.of.k
@@ -123,6 +137,9 @@ export function numeric(p: Place, form: any, args: {integer}, first: integer): i
     for index, read in ipairs(form.reads) do
         local value = borrow(p, args[first + index], facts.numberOf(k, read))
         operands[index] = on > 0 and convert(p, value, on, false, false) or value
+    end
+    if form.name == "SAR.I64" then
+        operands[2] = lowSix(p, args[first + 2], operands[2])
     end
     if compares ~= nil then
         return one(p, "compare", on, operands, {}, defined(p, k.bool, PLAIN), {order = (compares as any).order})

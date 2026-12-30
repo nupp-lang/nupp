@@ -7,6 +7,7 @@ const {type Immediates, type Passed, type Signature} = require("nupp.core.ir.gra
 const {type Types} = require("nupp.core.lowering.own.typed.shapes")
 const {type Graph} = require("nupp.core.lowering.own.typed.reading")
 const {type Point} = require("nupp.core.ir.points")
+const {type Crossing} = require("nupp.core.lowering.own.typed.crossing")
 const cleanup = require("nupp.core.lowering.own.typed.cleanup")
 const reading = require("nupp.core.lowering.own.typed.reading")
 
@@ -60,7 +61,7 @@ export const FAILURE = "nupp.runtime.core.failure.made"
 --- Why a check failed, which is the low bits of what `FAILURE` is given.
 export const REASONS: {
     [string]: integer
-} = {overflow = 1, zero = 2, index = 3, integer = 4, nothing = 5, type = 6, memory = 7}
+} = {overflow = 1, zero = 2, index = 3, integer = 4, nothing = 5, type = 6, memory = 7, cycle = 12}
 
 const REASON_BITS = 4
 
@@ -205,7 +206,14 @@ export type Lowering = {
     id: integer,
 
     -- By suspending operation, what it keeps, once something asked.
-    points: {[integer]: Point}?
+    points: {[integer]: Point}?,
+
+    -- What blocks read of others, where that can have more than one name. `known` has
+    -- by value and name the place in `held`, as `named` has that of the current one,
+    -- and `naming` is what a value given now has for its name.
+    crossing: Crossing?,
+    naming: integer,
+    known: {[integer]: {[integer]: integer}}
 }
 
 export function unsupported(what: string): never
@@ -556,6 +564,11 @@ end
 --- Says that value `id` is `parts`.
 export function hold(l: Lowering, id: integer, parts: {integer}): nil
     l.named[id] = #l.held + 1
+    if l.crossing ~= nil then
+        local names: {[integer]: integer} = l.known[id] or {}
+        names[l.naming] = #l.held + 1
+        l.known[id] = names
+    end
     for _, value in ipairs(parts) do
         l.held[#l.held + 1] = value
     end
@@ -581,10 +594,18 @@ export function giveAll(l: Lowering, at: integer, parts: {integer}): nil
 end
 
 --- What the `index`th edge of operation `at` passes, after `first` where there is one.
+--- What the block there takes of others' values comes last.
 export function passedBy(l: Lowering, at: integer, index: integer, first: integer?): {integer}
     local edge = reading.edgesFrom(l.g, at) + index - 1
     local values: {integer} = first ~= nil and {first as integer} or {}
     addValues(l, reading.passedFrom(l.g, edge), reading.passedCount(l.g, edge), values)
+    if l.crossing ~= nil then
+        for _, id in ipairs((l.crossing as Crossing).takes[reading.targetOf(l.g, edge)] or {}) do
+            if l.constants[id] == nil then
+                addValue(l, id, values)
+            end
+        end
+    end
 
     return values
 end
