@@ -48,6 +48,10 @@ export record Scope
     -- The number of the block written for a block and a mode.
     blocks: {[string]: integer}
 
+    -- The answers known so far to whether an error landed, by value of the graph
+    -- written.
+    truths: {[integer]: boolean}
+
     -- The operation that makes each value: its block and place.
     made: {[integer]: {
         block: integer,
@@ -74,8 +78,8 @@ export record Place
     -- The objects being made, by the table that is one: the value of each field so far.
     making: {[integer]: {[string]: integer}}
 
-    -- The results of asking whether an error landed.
-    asked: {[integer]: boolean}
+    -- Whether an error landed in the block, which is still to ask that.
+    landed: boolean
     stopped: boolean
 end
 
@@ -232,6 +236,20 @@ export function none(p: Place, number: integer): integer
     return one(p, "const.nil", number, {}, {}, defined(p, number, OWN))
 end
 
+--- What stands for a value of type `want` that an operation didn't give, as it failed.
+export function absent(p: Place, want: integer): integer
+    local k = p.of.k
+    if want == k.bool then
+        return boolean(p, false)
+    elseif want == k.i64 then
+        return integerConstant(p, 0)
+    elseif want == k.f64 then
+        return one(p, "const", k.f64, {}, {}, defined(p, k.f64, PLAIN), {constant = 0.0})
+    end
+
+    return none(p, want)
+end
+
 --- `value` as one of type `want`: a claim where it is `owned`, or else something to
 --- read. `taking` says the claim `value` is can go into it.
 export function convert(p: Place, value: integer, want: integer, owned: boolean, taking: boolean): integer
@@ -304,6 +322,9 @@ export function held(p: Place, value: integer): integer
     local making = p.at[value] == nil and p.of.standing[value] or nil
     if making ~= nil then
         p.at[value] = convert(p, p.of.again(p, making as Making), typeOf(p, value), false, true)
+    end
+    if p.at[value] == nil and p.mode ~= "" then
+        p.at[value] = absent(p, typeOf(p, value))
     end
     local found = p.at[value]
     if found == nil then

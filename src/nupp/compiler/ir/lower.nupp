@@ -100,8 +100,9 @@ local function terminate(p: Place): nil
             yield nil
         end
         case "branch" -> do
-            if p.asked[term.value] then
-                jumpTo(p, term.edges[1])
+            local answer = p.of.truths[p.at[term.value] or 0]
+            if answer ~= nil then
+                jumpTo(p, term.edges[answer and 1 or 2])
                 yield nil
             end
             local test = truth(p, term.value)
@@ -423,9 +424,13 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
         case "LibCall" -> do
             local id = corelibrary.split(args[1])
             if id == LANDED then
-                -- Every failure has gone its own way, so none is left to land.
-                p.asked[dst] = true
-                return boolean(p, true)
+                -- A failure goes its own way, so none is left to land but in the block
+                -- one went to.
+                local answer = not p.landed
+                p.landed = false
+                define(p, dst, boolean(p, answer))
+                p.of.truths[p.at[dst] as integer] = answer
+                return nil
             elseif id == RERAISE then
                 reraise(p)
                 return nil
@@ -486,6 +491,7 @@ local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contract
         live = {},
         last = {},
         blocks = {},
+        truths = {},
         made = {}
     )
     lastReads(sc)
@@ -504,7 +510,7 @@ local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contract
             now = 0,
             building = {},
             making = {},
-            asked = {},
+            landed = false,
             stopped = false
         )
         for index, value in ipairs(values) do

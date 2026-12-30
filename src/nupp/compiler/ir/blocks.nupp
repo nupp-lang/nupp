@@ -15,13 +15,13 @@ const variables = require("nupp.compiler.ir.variables")
 const {type Names} = require("nupp.compiler.ir.variables")
 const {
     LANDED,
+    absent,
     type Place,
     type Scope,
     convert,
     defined,
     held,
     literal,
-    none,
     operate,
     sourceOf,
     sweep,
@@ -40,9 +40,14 @@ export record Carried
     pending: integer
 end
 
+-- The order is that of `needed`, so two ways to one block agree on it.
 export function carry(p: Place, needed: {integer}): Carried
     local out = Carried(passes = {}, sources = {}, pending = 0)
     local spots: {[integer]: integer} = {}
+    local owed: {[integer]: boolean} = {}
+    for _, value in ipairs(p.s.owed) do
+        owed[value] = true
+    end
 
     local function add(value: integer): integer
         local place = spots[value]
@@ -54,23 +59,30 @@ export function carry(p: Place, needed: {integer}): Carried
         return place as integer
     end
 
-    for _, value in ipairs(p.s.owed) do
-        local place = add(value)
-        if value == p.s.pending then
-            out.pending = place
-        end
+    if p.s.pending > 0 then
+        out.pending = add(p.s.pending)
     end
     for _, value in ipairs(needed) do
         local there = p.at[value]
         if there ~= nil and out.sources[value] == nil and p.of.standing[value] == nil then
-            local g = p.of.w.g
-            if g.modes[there] ~= OWN or spots[there] ~= nil then
+            if p.of.w.g.modes[there] ~= OWN or owed[there] then
                 out.sources[value] = add(there as integer)
             end
         end
     end
+    for _, value in ipairs(p.s.owed) do
+        add(value)
+    end
 
     return out
+end
+
+-- Has what is known of `value`, whether an error landed, hold for `other`.
+local function sameTruth(sc: Scope, value: integer, other: integer): nil
+    local truth = sc.truths[value]
+    if truth ~= nil then
+        sc.truths[other] = truth as boolean
+    end
 end
 
 --- Starts a block that is passed what `carried` says, after an error where it is
@@ -97,9 +109,12 @@ export function resume(p: Place, carried: Carried, failed: boolean, mode: string
         now = now,
         building = {},
         making = {},
-        asked = p.asked,
+        landed = false,
         stopped = false
     )
+    for index, value in ipairs(carried.passes) do
+        sameTruth(p.of, value, values[before + index])
+    end
     for source, place in pairs(carried.sources) do
         q.at[source] = values[before + place]
     end
@@ -124,9 +139,19 @@ local function blockParameters(sc: Scope, id: integer): {integer}
     return out
 end
 
--- The number of the block for block `id` in `mode`.
-local function blockFor(sc: Scope, id: integer, mode: string): integer
+-- The number of the block for block `id` in `mode`, which is passed `passes`. Where one
+-- of them says whether an error landed, the block is one written for that answer.
+local function blockFor(sc: Scope, id: integer, mode: string, passes: {integer}): integer
+    local before: integer = mode == "error" and 1 or 0
+    local truths: {[integer]: boolean} = {}
     local key = id .. ":" .. mode
+    for index = before + 1, #passes do
+        local truth = sc.truths[passes[index]]
+        if truth ~= nil then
+            truths[index] = truth as boolean
+            key = key .. ":" .. index .. (truth and "+" or "-")
+        end
+    end
     local number = sc.blocks[key]
     if number == nil then
         number = ownedblocks.reserve(sc.w, function(): nil
@@ -143,7 +168,6 @@ local function blockFor(sc: Scope, id: integer, mode: string): integer
                 ] = ownedblocks.defined(w, facts.typeOf(sc.k, sc.its, value), lent and REF or OWN, lent and -value or 0)
             end
             local s, made = ownedblocks.open(w, parameters)
-            local before: integer = mode == "error" and 1 or 0
             local p = places.Place(
                 of = sc,
                 id = id,
@@ -153,9 +177,12 @@ local function blockFor(sc: Scope, id: integer, mode: string): integer
                 now = 0,
                 building = {},
                 making = {},
-                asked = {},
+                landed = false,
                 stopped = false
             )
+            for index, truth in pairs(truths) do
+                sc.truths[made[index]] = truth
+            end
             for index, value in ipairs(values) do
                 p.at[value] = made[before + index]
             end
@@ -202,7 +229,9 @@ export function goTo(p: Place, items: {integer}, id: integer, mode: string): nil
         if sc.standing[params[index]] == nil then
             local want = typeOf(p, params[index])
             left[item] = (left[item] as integer) - 1
-            passes[#passes + 1] = item == 0 and none(p, want) or convert(p, item, want, true, left[item] == 0)
+            local passed = item == 0 and absent(p, want) or convert(p, item, want, true, left[item] == 0)
+            passes[#passes + 1] = passed
+            sameTruth(sc, item, passed)
         end
     end
     for _, value in ipairs(sc.live[id]) do
@@ -213,15 +242,19 @@ export function goTo(p: Place, items: {integer}, id: integer, mode: string): nil
         kept[value] = true
     end
     ownedblocks.releaseAll(sc.w, p.s, kept)
-    graphs.emit(sc.w.g, "jump", 0, {}, {}, nil, {{to = blockFor(sc, id, mode), passes = passes}})
+    local to = blockFor(sc, id, mode, passes)
+    graphs.emit(sc.w.g, "jump", 0, {}, {}, nil, {{to = to, passes = passes}})
     p.stopped = true
 end
 
--- Where an error of operation `p.now` lands: the edge taken there, and what the values
--- of the block after a call stand for.
+-- Where an error of operation `p.now` lands: operation `at` of block `id`, which asks
+-- whether one did, and what the values of the block after a call stand for: 0 for a
+-- result of the call. `edge` is the one taken there, where that's all the block does.
 local type Landing = {
-    edge: any,
-    after: {[integer]: integer}
+    id: integer,
+    at: integer,
+    after: {[integer]: integer},
+    edge: any?
 }
 
 -- The operations that only make a value, which can stand between a call and the
@@ -230,7 +263,8 @@ const QUIET: {[string]: boolean} = {K = true, Nil = true}
 
 local function landingOf(p: Place): Landing?
     local g = sourceOf(p)
-    local block = g.blocks[p.id]
+    local id = p.id
+    local block = g.blocks[id]
     local after: {[integer]: integer} = {}
     local from = p.now + 1
     if p.now > #block.op then
@@ -238,39 +272,88 @@ local function landingOf(p: Place): Landing?
             return nil
         end
         local edge = block.term.edges[1]
-        block, from = g.blocks[edge.target], 1
+        id, from = edge.target, 1
+        block = g.blocks[id]
         for index, value in ipairs(block.params) do
             after[value] = edge.args[index - (#block.params - #edge.args)] or 0
         end
     end
     local asked: integer? = nil
+    local there: integer = 0
+    local quiet = true
     for at = from, #block.op do
         if asked == nil and block.op[at] == "LibCall" and corelibrary.split(block.args[at][1]) == LANDED then
-            asked = block.dst[at]
-        elseif asked ~= nil and not QUIET[block.op[at]] then
-            return nil
+            asked, there = block.dst[at], at
+        else
+            quiet = quiet and QUIET[block.op[at]] == true
         end
     end
-    if asked == nil or block.term.kind ~= "branch" or block.term.value ~= asked then
+    if asked == nil then
         return nil
     end
+    local ends = quiet and block.term.kind == "branch" and block.term.value == asked
 
-    return {edge = block.term.edges[2], after = after}
+    return {id = id, at = there, after = after, edge = ends and block.term.edges[2] or nil}
+end
+
+-- The edge for an operation of `p` whose error lands in the middle of a block, or whose
+-- task is dropped there: the rest of the block is written again, in `mode`.
+local function landingWithin(p: Place, found: Landing, mode: string): Edge
+    local sc = p.of
+    local last = sc.last[found.id]
+    local needed: {integer} = {}
+    for value, at in pairs(last) do
+        if at > found.at then
+            needed[#needed + 1] = found.after[value] or value
+        end
+    end
+    table.sort(needed)
+    local carried = carry(p, needed)
+    local target = ownedblocks.reserve(sc.w, function(): nil
+        local q, raised = resume(p, carried, mode == "error", mode, p.now)
+        q.s.pending = raised
+        q.landed = true
+        local was = q.at
+        q.at, q.id, q.now = {}, found.id, found.at
+        for value, at in pairs(last) do
+            local source = found.after[value]
+            if at > found.at and source == nil and was[value] ~= nil then
+                q.at[value] = was[value] as integer
+            end
+        end
+        local params: {integer} = {}
+        for value in pairs(found.after) do
+            params[#params + 1] = value
+        end
+        table.sort(params)
+        for _, value in ipairs(params) do
+            local there = was[found.after[value] as integer]
+            if there ~= nil and (last[value] or 0) > found.at and sc.standing[value] == nil then
+                q.at[value] = convert(q, there as integer, typeOf(q, value), true, false)
+            end
+        end
+        sc.run(q, found.at)
+    end)
+
+    return {to = target, passes = carried.passes}
 end
 
 -- The edge for an operation of `p` whose error lands at `landing`, or whose task is
 -- dropped there: it goes to the cleanup in `mode`.
 local function landing(p: Place, found: Landing, mode: string): Edge
-    local sc = p.of
+    local sc, edge = p.of, found.edge
+    if edge == nil then
+        return landingWithin(p, found, mode)
+    end
     local wanted: {integer} = {}
-    for index, value in ipairs(found.edge.args) do
+    for index, value in ipairs(edge.args) do
         wanted[index] = found.after[value] or value
     end
     local needed: {integer} = {}
     for _, value in ipairs(wanted) do
         needed[#needed + 1] = value
     end
-    for _, value in ipairs(sc.live[found.edge.target]) do
+    for _, value in ipairs(sc.live[edge.target]) do
         needed[#needed + 1] = value
     end
     local carried = carry(p, needed)
@@ -278,7 +361,7 @@ local function landing(p: Place, found: Landing, mode: string): Edge
         local q, raised = resume(p, carried, mode == "error", mode, p.now)
         q.s.pending = raised
         local items: {integer} = {}
-        local params = sourceOf(p).blocks[found.edge.target].params
+        local params = sourceOf(p).blocks[edge.target].params
         for index, value in ipairs(wanted) do
             local there = q.at[value]
             if there == nil and sc.standing[value] ~= nil then
@@ -286,7 +369,7 @@ local function landing(p: Place, found: Landing, mode: string): Edge
             end
             items[index] = there or 0
         end
-        goTo(q, items, found.edge.target, mode)
+        goTo(q, items, edge.target, mode)
     end)
 
     return {to = target, passes = carried.passes}
@@ -427,7 +510,7 @@ export function branchTo(p: Place, edge: any): Edge
         passes[#passes + 1] = held(p, value)
     end
     if fits and claims == #p.s.owed then
-        return {to = blockFor(sc, edge.target, p.mode), passes = passes}
+        return {to = blockFor(sc, edge.target, p.mode, passes), passes = passes}
     end
     local needed: {integer} = {}
     for _, value in ipairs(edge.args) do
