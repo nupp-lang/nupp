@@ -70,30 +70,22 @@ local function argument(ctx: voidptr, count: uint64, index: uint64): uint64
     return dynamicvalues.plain(value)
 end
 
--- Whether call `id` keeps its first argument too.
+-- Whether call `id` keeps its first argument in something other than a table. A table
+-- claims what it is given.
 local function storesFirst(id: uint64): boolean
-    return id == librarycalls.CLEANUP_SET
-        or id == librarycalls.USERDATA_NEW
+    return id == librarycalls.USERDATA_NEW
         or id == librarycalls.STORAGE_VIEW
         or id == storagelibrary.STORAGE_ALIGNED
         or id == storagelibrary.POINTER_AT
         or id == storagelibrary.POINTER_BLOCK
         or id == storagelibrary.STORAGE_LEND
-        or id == storagelibrary.STRUCT_DECLARE
 end
 
--- Whether call `id` keeps what it is given after its first argument.
+-- The same for what it is given after its first argument.
 local function stores(id: uint64): boolean
-    return id == librarycalls.RAWSET
-        or id == librarycalls.SETMETATABLE
-        or id == librarycalls.TABLE_INSERT
-        or id == tablelibrary.LIST_STORE
-        or id == tablelibrary.TABLE_FILL
-        or id == librarycalls.CLEANUP_SET
-        or id == librarycalls.USERDATA_NEW
+    return id == librarycalls.USERDATA_NEW
         or id == storagelibrary.STORAGE_STORE_POINTER
         or id == storagelibrary.STORAGE_LEND
-        or id == storagelibrary.STRUCT_DECLARE
 end
 
 -- What `collectgarbage` answers where nothing is collected: the kilobytes in use for
@@ -292,13 +284,14 @@ end
 
 -- Runs what function `id` does through a method of its arguments, and says whether it
 -- has one. The result is then where a call leaves it, with a claim.
-local function methodical(ctx: voidptr, id: uint64, a: uint64, b: uint64, c: uint64): boolean
+local function methodical(ctx: voidptr, id: uint64, count: uint64): boolean
     if id == librarycalls.TOSTRING then
-        return shows(ctx, a)
+        return shows(ctx, argument(ctx, count, 0ULL))
     elseif id ~= tablelibrary.SET_BITWISE then
         return false
     end
-    local operation = wide.bitsOf(a)
+    local operation = wide.bitsOf(argument(ctx, count, 0ULL))
+    local b, c = argument(ctx, count, 1ULL), argument(ctx, count, 2ULL)
     if operation == setoperations.UNION then
         binary.bor(ctx, b, c)
     elseif operation == setoperations.INTERSECTION then
@@ -326,16 +319,21 @@ export function enter(ctx: voidptr, id: uint64, counted: uint64): uint64
         end
         nativestate.setStatus(ctx, 0ULL)
         nativestate.of(ctx).settled = 0ULL
+        nativestate.of(ctx).opened = nativestate.of(ctx).opened << 1ULL
         if nativethreads.has(id) then
             return nativethreads.call(ctx, id, count)
         end
-        local a, b = argument(ctx, count, 0ULL), argument(ctx, count, 1ULL)
-        local c, d = argument(ctx, count, 2ULL), argument(ctx, count, 3ULL)
-        if methodical(ctx, id, a, b, c) then
+        -- A method is code of the program, which has to free what it lets go of as it
+        -- runs. So the call starts after that.
+        if methodical(ctx, id, count) then
             nativestate.of(ctx).settled = 1ULL
 
             return 0ULL
         end
+        nativeclaims.startCall(ctx)
+        nativestate.of(ctx).opened = nativestate.of(ctx).opened | 1ULL
+        local a, b = argument(ctx, count, 0ULL), argument(ctx, count, 1ULL)
+        local c, d = argument(ctx, count, 2ULL), argument(ctx, count, 3ULL)
         if storesFirst(id) then
             nativeclaims.claimAny(ctx, a)
         end
@@ -349,11 +347,8 @@ export function enter(ctx: voidptr, id: uint64, counted: uint64): uint64
     end
 end
 
---- Ends a call that answered `value`, or raised where `failed` isn't 0. `how` has which
---- kind of result native code expects, and above that the call's position in the
---- source. Answers 0 with the result where a call leaves it, an error, or `SUSPENDED`.
-export function settle(ctx: voidptr, value: uint64, failed: uint64, how: uint64): uint64
-    guestscope.libraryReturned(ctx)
+-- What `settle` does while everything the call made is still there.
+local function ended(ctx: voidptr, value: uint64, failed: uint64, how: uint64): uint64
     if failed ~= 0ULL then
         return failure.caught(ctx, 0ULL, failed, how >> codes.GIVES_BITS)
     end
@@ -385,4 +380,19 @@ export function settle(ctx: voidptr, value: uint64, failed: uint64, how: uint64)
     native.store64(ctx, nativestate.resultAt(0ULL), result)
 
     return 0ULL
+end
+
+--- Ends a call that answered `value`, or raised where `failed` isn't 0. `how` has which
+--- kind of result native code expects, and above that the call's position in the
+--- source. Answers 0 with the result where a call leaves it, an error, or `SUSPENDED`.
+export function settle(ctx: voidptr, value: uint64, failed: uint64, how: uint64): uint64
+    guestscope.libraryReturned(ctx)
+    local opened = @unsafe nativestate.of(ctx).opened
+    @unsafe nativestate.of(ctx).opened = opened >> 1ULL
+    local status = ended(ctx, value, failed, how)
+    if opened & 1ULL ~= 0ULL then
+        nativeclaims.endCall(ctx)
+    end
+
+    return status
 end

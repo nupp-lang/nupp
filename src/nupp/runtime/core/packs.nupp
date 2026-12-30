@@ -134,9 +134,7 @@ export function tabled(ctx: voidptr, pack: uint64): uint64
         local count = countOf(pack)
         local index: uint64 = 0ULL
         while index < count do
-            local value = native.load64(placeOf(pack, index), 0)
-            nativeclaims.claimAny(ctx, value)
-            guestvalues.packput(h, made, index + 1ULL, value)
+            guestvalues.packput(h, made, index + 1ULL, native.load64(placeOf(pack, index), 0))
             index = index + 1ULL
         end
         guestvalues.packput(h, made, 0ULL, values.TAG_INTEGER | count)
@@ -146,8 +144,7 @@ export function tabled(ctx: voidptr, pack: uint64): uint64
 end
 
 --- The pack of what the library has in the table `value`. A table that nothing claims
---- yet was only made to give the values, and is let go of. The library stores into one
---- without claims, so it gets those that its end drops.
+--- was made outside a call of the library, only to give the values, and is let go of.
 export function untabled(ctx: voidptr, value: uint64): uint64
     local from = value & values.PAYLOAD
     local made = @unsafe(native.pointer(from) as heap.Header*).epoch as uint64 == 0ULL
@@ -157,9 +154,6 @@ export function untabled(ctx: voidptr, value: uint64): uint64
     while index < count do
         local held = tables.get(from, values.TAG_INTEGER | (index + 1ULL))
         native.store64(placeOf(pack, index), 0, nativestate.taken(ctx, held))
-        if made then
-            nativeclaims.claimAny(ctx, held)
-        end
         index = index + 1ULL
     end
     if made then
