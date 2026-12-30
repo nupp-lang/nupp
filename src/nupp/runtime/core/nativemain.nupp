@@ -40,6 +40,7 @@ export function run(ctx: voidptr): uint64
     elseif status > nativestate.DROPPED then
         report(ctx, status)
     end
+    nativetasks.unwind(ctx)
     @unsafe do
         local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
         local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*

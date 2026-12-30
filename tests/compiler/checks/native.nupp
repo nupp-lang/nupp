@@ -127,13 +127,20 @@ local function compiled(name: any): any
     local graphs: any = loader("nupp.core.guestbuild").graphs(name)
     local program: any = loader("nupp.compiler.ir.program").of(graphs)
     local unit: any = program.unit
-    loader("nupp.core.lowering.own.typed.requires").add(unit, program.modules)
-    loader("nupp.core.lowering.own.typed.adapters").add(unit)
+    local requires: any = loader("nupp.core.lowering.own.typed.requires")
+    requires.add(unit, program.modules)
+    requires.start(unit)
+    local adapters: any = loader("nupp.core.lowering.own.typed.adapters").add(unit)
     local bytes: any = seal.seal(unit)
     local keep: any = os.getenv("NUPP_NATIVE_KEEP")
     if keep ~= nil then
         local file: any = assert(loader("io").open(keep, "wb"))
         file:write(bytes)
+        file:close()
+        file = assert(loader("io").open(keep .. ".adapters", "wb"))
+        for name, adapter in pairs(adapters) do
+            file:write(name, "\t", adapter, "\n")
+        end
         file:close()
     end
 

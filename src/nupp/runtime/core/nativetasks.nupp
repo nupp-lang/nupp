@@ -29,13 +29,7 @@ const nativestate = require("nupp.runtime.core.nativestate")
 const packs = require("nupp.runtime.core.packs")
 const threads = require("nupp.runtime.core.threads")
 
--- Where a thread has the frames it waits with.
-const FRAMES: int64 = native.fieldOffset<threads.Thread>("segment")
-
-const STATUS: int64 = native.fieldOffset<threads.Thread>("status")
-const RESUMER: int64 = native.fieldOffset<threads.Thread>("resumer")
-const BODY: int64 = native.fieldOffset<threads.Thread>("body")
-const TRANSFER: int64 = native.fieldOffset<threads.Thread>("transfer")
+-- A thread's `segment` has the frames it waits with.
 
 local function runningAt(ctx: voidptr): voidptr
     return native.offset(
@@ -52,25 +46,25 @@ end
 local function enter(ctx: voidptr, thread: uint64): nil
     local running = native.load64(runningAt(ctx), 0)
     local body = bodyOf(thread)
-    native.store64(body, RESUMER, values.NIL)
+    native.store64(body, native.fieldOffset<threads.Thread>("resumer"), values.NIL)
     if running ~= 0ULL then
-        native.store64(body, RESUMER, running)
-        native.store64(bodyOf(running), STATUS, threads.NORMAL)
+        native.store64(body, native.fieldOffset<threads.Thread>("resumer"), running)
+        native.store64(bodyOf(running), native.fieldOffset<threads.Thread>("status"), threads.NORMAL)
     end
-    native.store64(body, STATUS, threads.RUNNING)
+    native.store64(body, native.fieldOffset<threads.Thread>("status"), threads.RUNNING)
     native.store64(runningAt(ctx), 0, thread)
 end
 
 -- Makes the resumer of `thread` the running coroutine again.
 local function back(ctx: voidptr, thread: uint64): nil
     local body = bodyOf(thread)
-    local resumer = native.load64(body, RESUMER)
-    native.store64(body, RESUMER, values.NIL)
+    local resumer = native.load64(body, native.fieldOffset<threads.Thread>("resumer"))
+    native.store64(body, native.fieldOffset<threads.Thread>("resumer"), values.NIL)
     if resumer == values.NIL then
         native.store64(runningAt(ctx), 0, 0ULL)
     else
         native.store64(runningAt(ctx), 0, resumer)
-        native.store64(bodyOf(resumer), STATUS, threads.RUNNING)
+        native.store64(bodyOf(resumer), native.fieldOffset<threads.Thread>("status"), threads.RUNNING)
     end
 end
 
@@ -98,9 +92,9 @@ end
 -- Marks `thread` as done, which needs its function no more.
 local function finish(ctx: voidptr, thread: uint64): nil
     local body = bodyOf(thread)
-    local called = native.load64(body, BODY)
-    native.store64(body, STATUS, threads.DEAD)
-    native.store64(body, BODY, values.NIL)
+    local called = native.load64(body, native.fieldOffset<threads.Thread>("body"))
+    native.store64(body, native.fieldOffset<threads.Thread>("status"), threads.DEAD)
+    native.store64(body, native.fieldOffset<threads.Thread>("body"), values.NIL)
     nativeclaims.releaseAny(ctx, called)
 end
 
@@ -113,17 +107,17 @@ local function leave(ctx: voidptr, thread: uint64, given: uint64, use: uint64): 
         local status = nativestate.statusOf(ctx)
         local body = bodyOf(thread)
         if status == nativestate.SUSPENDED then
-            native.store64(body, FRAMES, continuation.take(ctx))
+            native.store64(body, native.fieldOffset<threads.Thread>("segment"), continuation.take(ctx))
             if s.reason == nativestate.YIELDED then
                 local pack = s.waiting
                 s.waiting = 0ULL
                 s.reason = 0ULL
-                native.store64(body, STATUS, threads.SUSPENDED)
+                native.store64(body, native.fieldOffset<threads.Thread>("status"), threads.SUSPENDED)
                 nativestate.setStatus(ctx, 0ULL)
 
                 return told(ctx, use, threads.DRIVE_YIELDED, pack)
             end
-            native.store64(body, STATUS, threads.PARKED)
+            native.store64(body, native.fieldOffset<threads.Thread>("status"), threads.PARKED)
             if s.reason == nativestate.PARKED and use == continuation.DRIVEN then
                 s.reason = 0ULL
                 nativestate.setStatus(ctx, 0ULL)
@@ -141,7 +135,7 @@ local function leave(ctx: voidptr, thread: uint64, given: uint64, use: uint64): 
             -- A later close is told of the error too.
             local why = failure.value(ctx, status)
             nativeclaims.claimAny(ctx, why)
-            native.store64(body, TRANSFER, why)
+            native.store64(body, native.fieldOffset<threads.Thread>("transfer"), why)
             local pack = packs.make(ctx, 1ULL)
             native.store64(packs.placeOf(pack, 0ULL), 0, why)
 
@@ -196,9 +190,9 @@ export function resume(ctx: voidptr, chain: uint64, first: uint64, status: uint6
                 local thread = native.load64(native.pointer(words), 0)
                 if nativestate.statusOf(ctx) == 0ULL then
                     enter(ctx, thread)
-                    local inner = native.load64(bodyOf(thread), FRAMES)
-                    native.store64(bodyOf(thread), FRAMES, 0ULL)
-                    answer = leave(ctx, thread, resume(ctx, inner, answer, 0ULL), point)
+                    local inner = native.load64(bodyOf(thread), native.fieldOffset<threads.Thread>("segment"))
+                    native.store64(bodyOf(thread), native.fieldOffset<threads.Thread>("segment"), 0ULL)
+                    answer = leave(ctx, thread, continuation.again(ctx, inner, answer, 0ULL), point)
                 end
                 nativeclaims.releaseAny(ctx, thread)
             elseif id == continuation.OWN then
@@ -227,7 +221,7 @@ end
 --- Answers what who resumed it gets as `use` has it, or leaves the status `SUSPENDED`.
 export function begin(ctx: voidptr, thread: uint64, pack: uint64, use: uint64): uint64
     enter(ctx, thread)
-    local status = call.dynamic(ctx, native.load64(bodyOf(thread), BODY), pack)
+    local status = call.dynamic(ctx, native.load64(bodyOf(thread), native.fieldOffset<threads.Thread>("body")), pack)
     local given = native.load64(ctx, nativestate.resultAt(0ULL))
     if status == nativestate.SUSPENDED then
         -- The function has only borrowed the pack.
@@ -242,8 +236,8 @@ end
 --- Goes on with `thread` where it waits, whose call there gives `first`.
 export function proceed(ctx: voidptr, thread: uint64, first: uint64, use: uint64): uint64
     enter(ctx, thread)
-    local chain = native.load64(bodyOf(thread), FRAMES)
-    native.store64(bodyOf(thread), FRAMES, 0ULL)
+    local chain = native.load64(bodyOf(thread), native.fieldOffset<threads.Thread>("segment"))
+    native.store64(bodyOf(thread), native.fieldOffset<threads.Thread>("segment"), 0ULL)
 
     return leave(ctx, thread, resume(ctx, chain, first, 0ULL), use)
 end
@@ -264,8 +258,8 @@ end
 --- a cleanup failed with.
 export function drop(ctx: voidptr, thread: uint64): uint64
     enter(ctx, thread)
-    local chain = native.load64(bodyOf(thread), FRAMES)
-    native.store64(bodyOf(thread), FRAMES, 0ULL)
+    local chain = native.load64(bodyOf(thread), native.fieldOffset<threads.Thread>("segment"))
+    native.store64(bodyOf(thread), native.fieldOffset<threads.Thread>("segment"), 0ULL)
     while chain ~= 0ULL do
         resume(ctx, chain, 0ULL, nativestate.DROPPED)
         chain = 0ULL
@@ -293,8 +287,8 @@ export function unwind(ctx: voidptr): nil
         while q.unwinding ~= 0ULL do
             local thread = values.TAG_OBJ | q.unwinding
             local body = bodyOf(thread)
-            q.unwinding = native.load64(body, RESUMER)
-            native.store64(body, RESUMER, values.NIL)
+            q.unwinding = native.load64(body, native.fieldOffset<threads.Thread>("resumer"))
+            native.store64(body, native.fieldOffset<threads.Thread>("resumer"), values.NIL)
             local error_ = drop(ctx, thread)
             if error_ ~= 0ULL then
                 failure.lost(ctx, error_)

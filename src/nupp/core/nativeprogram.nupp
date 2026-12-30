@@ -41,6 +41,17 @@ const ENTER_DYNAMIC = "nupp.runtime.core.dynamic.call.enter"
 -- The runtime function that goes on with a frame, which the program brings.
 const ENTER = "nupp.runtime.core.continuation.enter"
 
+-- The one that goes on with a chain of frames from inside a frame, which the program
+-- brings, and what that calls.
+const AGAIN = "nupp.runtime.core.continuation.again"
+const RESUME = "nupp.runtime.core.nativetasks.resume"
+
+-- The runtime functions that run a whole program and its first function, the latter of
+-- which the program brings.
+const MAIN = "nupp.runtime.core.nativemain"
+const RUN_MAIN = "run"
+const START_MAIN = MAIN .. ".start"
+
 -- What C finds the program's description by.
 const DESCRIPTION = "nupp_program_description"
 
@@ -169,6 +180,56 @@ return v13
 ]]
         ):format(ENTER_DYNAMIC, nativestate.CONSTANTS as integer, at * WORD_BYTES, nativestate.STATUS as integer)
     )[1]
+end
+
+-- Has the calls in `f` as Nupp's own code makes them. The reader takes a function
+-- outside the text for one of C's.
+local function internal(f: machine.Function): machine.Function
+    for _, signature in ipairs(f.signatures) do
+        signature.convention = machine.INTERNAL
+    end
+
+    return f
+end
+
+-- The function that calls `RESUME` for it.
+local function again(): machine.Function
+    return internal(
+        reader.read(
+            (
+                [[
+function %%%s(i64, i64, i64, i64) -> i64 tail {
+sig0 = (i64, i64, i64, i64) -> i64 tail
+fn1 = %%%s sig0
+block0(v0: i64, v1: i64, v2: i64, v3: i64):
+v4 = call fn1(v0, v1, v2, v3)
+return v4
+}
+]]
+            ):format(AGAIN, RESUME)
+        )[1]
+    )
+end
+
+-- The function that starts the program: it calls `name`, which has no parameters and no
+-- results, and leaves its status in the context.
+local function starting(name: string): machine.Function
+    return internal(
+        reader.read(
+            (
+                [[
+function %%%s(i64) -> i64 tail {
+sig0 = (i64) -> i64 tail
+fn1 = %%%s sig0
+block0(v0: i64):
+v1 = call fn1(v0)
+store.i64 v1, v0+%d
+return v1
+}
+]]
+            ):format(START_MAIN, name, nativestate.STATUS as integer)
+        )[1]
+    )
 end
 
 -- What the runtime knows type `type_` of a module as: the number of its layout.
@@ -347,6 +408,10 @@ export type Source = {
     --- (nupp.core.lowering.own.typed.adapters).
     adapters: {[string]: string},
 
+    --- The function that a whole program starts with
+    --- (nupp.core.lowering.own.typed.requires), which native/program/entry.c runs.
+    start: string?,
+
     --- The runtime's functions beside those the IR calls, what else is compiled with
     --- them, code of its own that isn't IR, and what C runs, all as
     --- nupp.core.programtext has them.
@@ -465,13 +530,19 @@ export function emit(
     d.run[place + 1], d.run[place + 2] = d.symbol("resumes"), d.symbol("adapters")
     add(entering(place))
     add(calling(place + 1))
+    add(again())
     for _, f in ipairs(source.code) do
         add(f)
+    end
+    local entries: {string} = {table.unpack(source.entries)}
+    if source.start ~= nil then
+        add(starting(source.start as string))
+        called[MAIN .. "." .. RUN_MAIN] = true
+        entries[#entries + 1] = MAIN .. "." .. RUN_MAIN
     end
     local sources: {any} = {table.unpack(source.modules)}
     local roots: {{string}} = {table.unpack(source.roots)}
     addCalled(called, own, roots, sources)
-    local entries: {string} = {table.unpack(source.entries)}
     for _, entry in ipairs(ENTRIES) do
         entries[#entries + 1] = table.concat(entry, ".")
     end
