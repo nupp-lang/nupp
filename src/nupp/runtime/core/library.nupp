@@ -21,6 +21,8 @@ const coreuserdata = require("nupp.runtime.core.coreuserdata")
 const wide = require("nupp.runtime.core.coreintegers")
 const tables = require("nupp.runtime.core.coretables")
 const dynamicvalues = require("nupp.runtime.core.dynamic")
+const binary = require("nupp.runtime.core.dynamic.binary")
+const call_ = require("nupp.runtime.core.dynamic.call")
 const failure = require("nupp.runtime.core.failure")
 const guestarith = require("nupp.runtime.core.guestarith")
 const guestio = require("nupp.runtime.core.guestio")
@@ -28,6 +30,7 @@ const guestlib = require("nupp.runtime.core.guestlib")
 const guestmeta = require("nupp.runtime.core.guestmeta")
 const numbers = require("nupp.runtime.core.guestnumbers")
 const guestscope = require("nupp.runtime.core.guestscope")
+const guestsetops = require("nupp.runtime.core.guestsetops")
 const gueststorage = require("nupp.runtime.core.gueststorage")
 const texts = require("nupp.runtime.core.guesttexts")
 const guestvalues = require("nupp.runtime.core.guestvalues")
@@ -35,12 +38,14 @@ const librarycalls = require("nupp.runtime.core.librarycalls")
 const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const codes = require("nupp.runtime.core.nativecodes")
+const nativeabsent = require("nupp.runtime.core.nativeabsent")
 const nativestate = require("nupp.runtime.core.nativestate")
 const nativethreads = require("nupp.runtime.core.nativethreads")
 const packs = require("nupp.runtime.core.packs")
 const storagelibrary = require("nupp.runtime.core.storagelibrary")
 const tablelibrary = require("nupp.runtime.core.tablelibrary")
 const wordlibrary = require("nupp.runtime.core.wordlibrary")
+const setoperations = require("nupp.runtime.setoperations")
 
 const GIVES_MASK: uint64 = 15ULL
 
@@ -177,9 +182,6 @@ local function answer(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uin
             guestscope.raise(ctx, a, guestlib.errorLevel(b))
         end
         error("library error")
-    elseif id == librarycalls.ARGUMENT_ERROR then
-        texts.argumenterror(ctx, wide.bitsOf(a), b, c, wide.bitsOf(d))
-        error("library error")
     elseif id == codes.MATH_FLOOR then
         return numbers.mathFloor(ctx, a)
     elseif id == librarycalls.CLEANUP_SET then
@@ -246,12 +248,60 @@ local function answer(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uin
 
         return values.TAG_INTEGER | tables.packedkind(packedTable)
     end
+    if nativeabsent.has(id, a) then
+        return nativeabsent.call(ctx, id, a, b, c, d)
+    end
     local held = stored(ctx, id, count, a, b, c, d)
     if held ~= 0ULL then
         return held
     end
 
     return guestlib.call(ctx, id, count, a, b, c, d)
+end
+
+-- Leaves the text of `a` where a call leaves its result, if a method of it makes that,
+-- and says whether one does.
+local function shows(ctx: voidptr, a: uint64): boolean
+    local route = guestsetops.route(ctx, setoperations.DISPLAY, a, values.NIL)
+    if route == values.TRUE then
+        return false
+    elseif route ~= values.NIL then
+        nativeclaims.claimAny(ctx, a)
+        call_.text(ctx, route, 3ULL, values.TAG_INTEGER | setoperations.DISPLAY, a, values.NIL)
+
+        return true
+    end
+    local callee = guestmeta.binaryMeta(ctx, guestmeta.META_TOSTRING, a, a)
+    if callee == 0ULL then
+        return false
+    end
+    nativeclaims.claimAny(ctx, a)
+    nativeclaims.claimAny(ctx, a)
+    call_.text(ctx, callee, 2ULL, a, a, values.NIL)
+
+    return true
+end
+
+-- Runs what function `id` does through a method of its arguments, and says whether it
+-- has one. The result is then where a call leaves it, with a claim.
+local function methodical(ctx: voidptr, id: uint64, a: uint64, b: uint64, c: uint64): boolean
+    if id == librarycalls.TOSTRING then
+        return shows(ctx, a)
+    elseif id ~= tablelibrary.SET_BITWISE then
+        return false
+    end
+    local operation = wide.bitsOf(a)
+    if operation == setoperations.UNION then
+        binary.bor(ctx, b, c)
+    elseif operation == setoperations.INTERSECTION then
+        binary.band(ctx, b, c)
+    elseif operation == setoperations.SYMMETRIC_DIFFERENCE then
+        binary.bxor(ctx, b, c)
+    else
+        error("native code: an operation of sets that isn't one")
+    end
+
+    return true
 end
 
 --- Calls function `id` of the library, whose arguments are where a call leaves its
@@ -267,11 +317,17 @@ export function enter(ctx: voidptr, id: uint64, counted: uint64): uint64
             error("native code: a call of the library with too many arguments")
         end
         nativestate.setStatus(ctx, 0ULL)
+        nativestate.of(ctx).settled = 0ULL
         if nativethreads.has(id) then
             return nativethreads.call(ctx, id, count)
         end
         local a, b = argument(ctx, count, 0ULL), argument(ctx, count, 1ULL)
         local c, d = argument(ctx, count, 2ULL), argument(ctx, count, 3ULL)
+        if methodical(ctx, id, a, b, c) then
+            nativestate.of(ctx).settled = 1ULL
+
+            return 0ULL
+        end
         if storesFirst(id) then
             nativeclaims.claimAny(ctx, a)
         end
@@ -296,6 +352,9 @@ export function settle(ctx: voidptr, value: uint64, failed: uint64, how: uint64)
     local status = nativestate.statusOf(ctx)
     if status ~= 0ULL then
         return failure.caught(ctx, status, 0ULL, how >> codes.GIVES_BITS)
+    end
+    if @unsafe nativestate.of(ctx).settled == 1ULL then
+        return 0ULL
     end
     local gives = how & GIVES_MASK
     local result = value
