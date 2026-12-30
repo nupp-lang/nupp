@@ -1068,8 +1068,8 @@ export function tabled(steps: uint64): uint64
                 nativeclaims.settle(h, q, 3ULL)
                 i = i + 1ULL
             end
-            bad = bad + miss(claimtables.store(h, q, table, values.NIL, node(h, 1ULL)) == claimtables.NIL_KEY)
-            bad = bad + miss(claimtables.store(h, q, table, values.QNAN, node(h, 1ULL)) == claimtables.NAN_KEY)
+            bad = bad + miss(claimtables.store(h, q, table, values.NIL, known) == claimtables.NIL_KEY)
+            bad = bad + miss(claimtables.store(h, q, table, values.QNAN, known) == claimtables.NAN_KEY)
             i = 0ULL
             while i < KEYS do
                 claims.replace(h, q, kept + i * 8ULL, values.NIL)

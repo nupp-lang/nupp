@@ -53,6 +53,12 @@ export function start(ctx: voidptr, layouts: uint64): nil
     end
 end
 
+--- Says what the fields of the types are called, for code that reads them as dynamic
+--- values. `members` is the address of constant data (nupp.runtime.core.members).
+export function describe(ctx: voidptr, members: uint64): nil
+    @unsafe (native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*).members = members
+end
+
 --- Lets go of what `start` made, once no native code runs any more.
 export function stop(ctx: voidptr): nil
     @unsafe do

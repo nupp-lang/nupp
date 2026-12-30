@@ -80,6 +80,22 @@ local function widened(value: uint64): uint64
     return values.TAG_INTEGER | (bits & values.PAYLOAD)
 end
 
+--- `key` without the type a small number has, as a float or an integer.
+export function plain(key: uint64): uint64
+    local settling = key
+    if settling & values.TAG_MASK == TAG_SMALL then
+        settling = widened(settling)
+    end
+    if settling & values.QNAN ~= values.QNAN and ints.integralFloat(settling) then
+        local bits = ints.floatToBits(settling)
+        if bits + 0x0000800000000000ULL < 0x0001000000000000ULL then
+            return values.TAG_INTEGER | (bits & values.PAYLOAD)
+        end
+    end
+
+    return settling
+end
+
 -- The integer a whole float key equals, or 0 for one that isn't there and isn't made:
 -- no table has it.
 local function whole(h: heap.Heap*, q: claims.Queue*, key: uint64, makes: boolean): uint64
@@ -96,10 +112,7 @@ end
 -- `key` as a table holds it. With `makes` the caller's claim goes over to it, and
 -- without it is lent, and 0 when no table can hold it.
 local function settled(h: heap.Heap*, q: claims.Queue*, key: uint64, makes: boolean): uint64
-    local settling = key
-    if settling & values.TAG_MASK == TAG_SMALL then
-        settling = widened(settling)
-    end
+    local settling = plain(key)
     if settling & values.QNAN ~= values.QNAN and ints.integralFloat(settling) then
         return whole(h, q, settling, makes)
     end
@@ -148,8 +161,8 @@ local function lengthOf(table: uint64): uint64
     end
 end
 
--- The position in the array part, from 1, that an integer key has, or 0.
-local function positionOf(key: uint64): uint64
+--- The position from 1 that a key names, or 0. `key` is an integer's word.
+export function positionOf(key: uint64): uint64
     if key & values.TAG_MASK ~= values.TAG_INTEGER or key & 0x0000800000000000ULL ~= 0ULL then
         return 0ULL
     end
@@ -268,7 +281,8 @@ local function add(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64, 
 end
 
 --- Stores `value` under `key`, or takes the entry out for nil, and answers `STORED` or
---- why it can't. The claims on both are the table's now, also when it can't.
+--- why it can't. The table takes over the claims on both then, and else they stay the
+--- caller's.
 export function store(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64, value: uint64): uint64
     local held = settled(h, q, key, true)
     local status = STORED
@@ -289,10 +303,15 @@ export function store(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint6
             if status == STORED then
                 return STORED
             end
+        else
+            claims.release(h, q, held)
+            return STORED
         end
     end
-    claims.release(h, q, held)
-    claims.release(h, q, value)
+    if held ~= key then
+        -- The integer that a float is, made for this.
+        claims.release(h, q, held)
+    end
 
     return status
 end

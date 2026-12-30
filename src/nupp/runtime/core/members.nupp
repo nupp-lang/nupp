@@ -1,0 +1,293 @@
+--[[
+The fields of native code's objects for code that has them as dynamic values, and finds a
+field by its name (nupp.runtime.core.dynamic.table).
+
+Constant data says what each type of `nupp.runtime.vm.nativeobjects` has, by its number:
+
+    word 0      how many types there are
+    then        one word a type: where its members start, in bytes from word 0, or 0 for
+                one without any, as a function's object is
+
+and the members of a type:
+
+    word 0      the offset of the field with the table of its class, or 0
+    word 1      what a list's elements are, or 0
+    word 2      how many members it names
+    then        three words each: the name, a string's dynamic value, where it is, and what
+
+Where a field is, is its offset from the header, and above bit 32 that of the byte that says
+whether an optional number is there, or 0. What it is, is one of the kinds below, with
+`OPTIONAL` for one that can be nil and `WEAK` for a weak one, and above bit 32 the number of
+its type in the typed IR. A method has the dynamic value of its function for where it is.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const claims = require("nupp.runtime.vm.claims")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const claimtables = require("nupp.runtime.core.claimtables")
+const dynamic = require("nupp.runtime.core.dynamic")
+const nativeclaims = require("nupp.runtime.core.claims")
+const strings = require("nupp.runtime.core.corestrings")
+
+--- The kinds. Those up to `F32` are the ones a small number has in its word.
+export const I8: uint64 = 1ULL
+
+export const U8: uint64 = 2ULL
+export const I16: uint64 = 3ULL
+export const U16: uint64 = 4ULL
+export const I32: uint64 = 5ULL
+export const U32: uint64 = 6ULL
+export const F32: uint64 = 7ULL
+export const I64: uint64 = 8ULL
+export const U64: uint64 = 9ULL
+export const F64: uint64 = 10ULL
+export const BOOLEAN: uint64 = 11ULL
+export const ANY: uint64 = 12ULL
+export const REFERENCE: uint64 = 13ULL
+export const METHOD: uint64 = 14ULL
+
+--- One that no dynamic value can be, such as a struct in place.
+export const INLINE: uint64 = 15ULL
+
+export const OPTIONAL: uint64 = 0x100ULL
+export const WEAK: uint64 = 0x200ULL
+
+const KIND_MASK: uint64 = 0xffULL
+const HIGH_SHIFT: uint64 = 32ULL
+const WORD_BYTES: uint64 = 8ULL
+const CLASS_AT: int64 = 0
+const ELEMENT_AT: int64 = 8
+const COUNT_AT: int64 = 16
+const FIRST_AT: uint64 = 24ULL
+const MEMBER_BYTES: uint64 = 24ULL
+const PLACE_AT: int64 = 8
+const WHAT_AT: int64 = 16
+
+-- A small number's word is this, its kind above bit 32, and its bits.
+const TAG_SMALL: uint64 = 0x7ffe000000000000ULL
+
+-- Where the members of `object` are, or 0.
+local function membersOf(q: claims.Queue*, object: uint64): uint64
+    @unsafe do
+        local number = (native.pointer(object) as heap.Header*).aux as uint64
+        if q.members == 0ULL or number == nativeobjects.REGION then
+            return 0ULL
+        end
+        local entry = native.load64(native.pointer(q.members + number * WORD_BYTES), 0)
+        if entry == 0ULL then
+            return 0ULL
+        end
+
+        return q.members + entry
+    end
+end
+
+--- The address of the table of the class of `object`, or 0.
+export function classOf(q: claims.Queue*, object: uint64): uint64
+    local members = membersOf(q, object)
+    if members == 0ULL or native.load64(native.pointer(members), CLASS_AT) == 0ULL then
+        return 0ULL
+    end
+
+    return native.load64(native.pointer(object + native.load64(native.pointer(members), CLASS_AT)), 0)
+end
+
+-- Where the member called `key` is in the data at `members`, or 0.
+local function named(members: uint64, key: uint64): uint64
+    local name = strings.header(key)
+    if name == 0ULL then
+        return 0ULL
+    end
+    local count = native.load64(native.pointer(members), COUNT_AT)
+    local at = members + FIRST_AT
+    local index: uint64 = 0ULL
+    while index < count do
+        local other = native.load64(native.pointer(at), 0)
+        if other == key or strings.equal(other & values.PAYLOAD, name) then
+            return at
+        end
+        at = at + MEMBER_BYTES
+        index = index + 1ULL
+    end
+
+    return 0ULL
+end
+
+-- The bits of the number of kind `kind` at `at`, with zeros above them.
+local function numberAt(kind: uint64, at: uint64): uint64
+    local from = native.pointer(at)
+    if kind <= U8 or kind == BOOLEAN then
+        return native.word(native.load8(from, 0)) & 0xffULL
+    elseif kind <= U16 then
+        return native.word(native.load16(from, 0)) & 0xffffULL
+    elseif kind <= F32 then
+        return native.word(native.load32(from, 0)) & values.LOW_WORD
+    end
+
+    return native.load64(from, 0)
+end
+
+-- The dynamic value of what is at `at`, which `what` says, with a claim that is the
+-- caller's.
+local function valueAt(ctx: voidptr, q: claims.Queue*, at: uint64, what: uint64): uint64
+    local kind = what & KIND_MASK
+    local bits = numberAt(kind, at)
+    if kind <= F32 then
+        return TAG_SMALL | kind << HIGH_SHIFT | bits
+    elseif kind <= U64 then
+        return dynamic.box(ctx, bits, 0ULL)
+    elseif kind == F64 then
+        if bits & values.QNAN == values.QNAN then
+            return values.QNAN
+        end
+        return bits
+    elseif kind == BOOLEAN then
+        if bits ~= 0ULL then
+            return values.TRUE
+        end
+        return values.FALSE
+    end
+    if kind == REFERENCE then
+        if bits == 0ULL then
+            return values.NIL
+        end
+        bits = values.TAG_OBJ | bits
+    end
+    claims.retain(q, bits)
+
+    return bits
+end
+
+-- The dynamic value of element `key` of list `list`, from 1, or nil.
+local function elementOf(ctx: voidptr, q: claims.Queue*, list: uint64, what: uint64, key: uint64): uint64
+    local position = claimtables.positionOf(claimtables.plain(key))
+    @unsafe do
+        local o = native.pointer(list) as heap.Header*
+        if position == 0ULL or position > o.auxLen then
+            return values.NIL
+        end
+        local stride = nativeobjects.strideOf(nativeobjects.layoutOf(q.layouts, o.aux as uint64))
+
+        return valueAt(ctx, q, o.auxPtr + (position - 1ULL) * stride, what)
+    end
+end
+
+--- What `object` has under `key`, an element, a field or a method, or nil, with a claim
+--- that is the caller's.
+export function read(ctx: voidptr, object: uint64, key: uint64): uint64
+    @unsafe do
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local members = membersOf(q, object)
+        if members == 0ULL then
+            return values.NIL
+        end
+        local element = native.load64(native.pointer(members), ELEMENT_AT)
+        if element ~= 0ULL and strings.header(key) == 0ULL then
+            return elementOf(ctx, q, object, element, key)
+        end
+        local member = named(members, key)
+        if member == 0ULL then
+            return values.NIL
+        end
+        local place = native.load64(native.pointer(member), PLACE_AT)
+        local what = native.load64(native.pointer(member), WHAT_AT)
+        if what & KIND_MASK == METHOD then
+            claims.retain(q, place)
+            return place
+        end
+        local mark = place >> HIGH_SHIFT
+        if mark ~= 0ULL and native.load8(native.pointer(object + mark), 0) == 0 then
+            return values.NIL
+        end
+
+        return valueAt(ctx, q, object + (place & values.LOW_WORD), what)
+    end
+end
+
+-- Whether `value` is what a field of `what` holds.
+local function admits(ctx: voidptr, what: uint64, value: uint64): boolean
+    local kind = what & KIND_MASK
+    if value == values.NIL then
+        return what & OPTIONAL ~= 0ULL or kind == ANY
+    elseif kind <= F32 then
+        return value >> HIGH_SHIFT == TAG_SMALL >> HIGH_SHIFT | kind
+    elseif kind == F64 then
+        return value & values.QNAN ~= values.QNAN or value & values.TAG_MASK == values.QNAN
+    elseif kind == BOOLEAN then
+        return value == values.TRUE or value == values.FALSE
+    elseif kind == ANY then
+        return true
+    elseif kind == METHOD or kind == INLINE then
+        return false
+    end
+
+    return dynamic.is(ctx, value, what >> HIGH_SHIFT) ~= 0ULL
+end
+
+-- Puts a number or a boolean in the place at `at`.
+local function putNumber(ctx: voidptr, kind: uint64, at: uint64, value: uint64): nil
+    local to = native.pointer(at)
+    if kind == BOOLEAN then
+        native.store8(to, 0, native.asWord(value == values.TRUE))
+    elseif kind <= U8 then
+        native.store8(to, 0, value & 0xffULL)
+    elseif kind <= U16 then
+        native.store16(to, 0, value & 0xffffULL)
+    elseif kind <= F32 then
+        native.store32(to, 0, native.index(value & values.LOW_WORD))
+    elseif kind <= U64 then
+        native.store64(to, 0, dynamic.unbox(ctx, value))
+    else
+        native.store64(to, 0, value)
+    end
+end
+
+--- Puts `value` in the field of `object` called `key`, whose claims it takes, and
+--- answers whether there is one that can hold it. When not, the claims stay the
+--- caller's.
+export function write(ctx: voidptr, object: uint64, key: uint64, value: uint64): boolean
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local members = membersOf(q, object)
+        if members == 0ULL then
+            return false
+        end
+        local member = named(members, key)
+        if member == 0ULL then
+            return false
+        end
+        local place = native.load64(native.pointer(member), PLACE_AT)
+        local what = native.load64(native.pointer(member), WHAT_AT)
+        if not admits(ctx, what, value) then
+            return false
+        end
+        local kind = what & KIND_MASK
+        local at = object + (place & values.LOW_WORD)
+        local mark = place >> HIGH_SHIFT
+        if mark ~= 0ULL then
+            native.store8(native.pointer(object + mark), 0, native.asWord(value ~= values.NIL))
+        end
+        if kind == ANY then
+            claims.replace(h, q, at, value)
+        elseif kind == REFERENCE then
+            local address: uint64 = 0ULL
+            if value ~= values.NIL then
+                address = value & values.PAYLOAD
+            end
+            if what & WEAK ~= 0ULL then
+                claims.replaceWeakAddress(h, q, at, address)
+                claims.releaseAddress(h, q, address)
+            else
+                claims.replaceAddress(h, q, at, address)
+            end
+        elseif value ~= values.NIL then
+            putNumber(ctx, kind, at, value)
+        end
+        claims.release(h, q, key)
+
+        return true
+    end
+end
