@@ -15,7 +15,9 @@ const classes = require("nupp.runtime.core.classes")
 const dynamicvalues = require("nupp.runtime.core.dynamic")
 const tables = require("nupp.runtime.core.coretables")
 const strings = require("nupp.runtime.core.corestrings")
+const corestorage = require("nupp.runtime.core.corestorage")
 const coreuserdata = require("nupp.runtime.core.coreuserdata")
+const gueststorage = require("nupp.runtime.core.gueststorage")
 const members = require("nupp.runtime.core.members")
 const nativeclaims = require("nupp.runtime.core.claims")
 const nativestate = require("nupp.runtime.core.nativestate")
@@ -139,6 +141,35 @@ local function outcome(ctx: voidptr, status: uint64, subject: uint64, method: ui
     return status
 end
 
+-- Whether an object of `kind` is storage, whose elements the key counts.
+local function isStorage(kind: uint64): boolean
+    return kind == heap.KIND_CORE_STORAGE or kind == heap.KIND_CORE_VIEW
+end
+
+-- Reads element `key` of the storage `base`, as `find` does.
+local function element(ctx: voidptr, base: uint64, key: uint64): uint64
+    local value = gueststorage.storageget(ctx, base, dynamicvalues.plain(key))
+    if value == corestorage.READ_ERROR then
+        error("library error")
+    end
+    native.store64(ctx, nativestate.resultAt(0ULL), nativestate.taken(ctx, value))
+
+    return DONE
+end
+
+-- Stores into element `key` of the storage `base`, as `place` does. The bytes of
+-- storage claim nothing, so what a pointer in it leads to keeps the claim it came with.
+local function fill(ctx: voidptr, base: uint64, key: uint64, value: uint64): uint64
+    if gueststorage.storageset(ctx, base, dynamicvalues.plain(key), dynamicvalues.plain(value)) ~= 0ULL then
+        error("library error")
+    end
+    if corestorage.elementkind(base & values.PAYLOAD) ~= corestorage.POINTER then
+        nativeclaims.releaseAny(ctx, value)
+    end
+
+    return DONE
+end
+
 --- Looks for `base[key]`, both lent. The value goes where the first result of a call
 --- does, with a claim on it that is the caller's.
 export function find(ctx: voidptr, base: uint64, key: uint64): uint64
@@ -158,6 +189,8 @@ export function find(ctx: voidptr, base: uint64, key: uint64): uint64
             end
         elseif kind == heap.KIND_NATIVE then
             value = members.read(ctx, held & values.PAYLOAD, key)
+        elseif isStorage(kind) then
+            return element(ctx, held, key)
         end
         if value ~= values.NIL then
             native.store64(ctx, nativestate.resultAt(0ULL), value)
@@ -229,6 +262,8 @@ export function place(ctx: voidptr, base: uint64, key: uint64, value: uint64): u
             if status == DONE then
                 return DONE
             end
+        elseif isStorage(kind) then
+            return fill(ctx, held, key, value)
         end
         if kind ~= heap.KIND_TABLE or not present(ctx, held, key) then
             method = metamethod(ctx, held, true)

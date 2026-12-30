@@ -692,6 +692,33 @@ export function programs(all: any): ({any}, {any})
         return add(p, times(p, holds(p, kept, k.i64), 100), carried)
     end)
 
+    -- Two elements of storage, stored into and read as dynamic code does.
+    program("stored", function(p: Program, a: integer, b: integer): integer
+        local places = library(p, "STORAGE_ALLOCATE", {any_(p, int(p, 5)), any_(p, int(p, 3))}, "any")
+        local reads = signature({passed(k.any, REF), passed(k.any, REF)}, {passed(k.any, OWN)}, true, true)
+        local stores = signature({passed(k.any, REF), passed(k.any, OWN), passed(k.any, OWN)}, {}, true, true)
+        for index, given in ipairs({a, b}) do
+            local key, held = any_(p, int(p, index)), any_(p, given)
+            op(p, "table.set", 0, {places, key, held}, {key, held}, {}, {signature = stores}, FAILS | WAITS)
+        end
+        local sum = int(p, 0)
+        for index = 1, 2 do
+            local found = op(
+                p,
+                "table.get",
+                0,
+                {places, any_(p, int(p, index))},
+                {},
+                {value(p, k.any, OWN)},
+                {signature = reads},
+                FAILS | WAITS
+            )[1]
+            sum = add(p, times(p, sum, 100), holds(p, found, k.i64))
+        end
+
+        return sum
+    end)
+
     local function nothing(p: Program): integer
         return op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
     end
@@ -838,6 +865,7 @@ export const NATIVE_CASES: {
     case("classed", 5, 10, 8105),
     case("fields", 5, 10, 1540),
     case("handled", 5, 10, 1005),
+    case("stored", 5, 10, 510),
     case("inserted", 0, 0, 606),
     case("inserted", 4, 0, 1422),
     case("replaced", 3, 5, 100),
