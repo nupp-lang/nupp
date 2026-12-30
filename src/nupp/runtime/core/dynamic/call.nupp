@@ -24,7 +24,7 @@ const packs = require("nupp.runtime.core.packs")
 const CHAIN: uint64 = 100ULL
 
 --- Calls the function at `object` with a pack it borrows. Gives the pack of its results
---- and leaves its status in the state. What builds an image puts its own in place of
+--- and leaves its status in the context. What builds an image puts its own in place of
 --- this.
 export function enter(ctx: voidptr, object: uint64, pack: uint64): uint64
     error("native code: an image without dynamic calls")
@@ -52,7 +52,6 @@ end
 -- Calls `callee` with a pack it borrows, as `enter` does.
 local function run(ctx: voidptr, callee: uint64, pack: uint64): uint64
     @unsafe do
-        local s = nativestate.of(ctx)
         if dynamicvalues.callable(callee) then
             return enter(ctx, callee & values.PAYLOAD, pack)
         end
@@ -64,7 +63,7 @@ local function run(ctx: voidptr, callee: uint64, pack: uint64): uint64
                 if own ~= 0ULL then
                     nativeclaims.release(ctx, own)
                 end
-                s.status = failure.raised(ctx, failure.NOT_CALLABLE, 0ULL)
+                nativestate.setStatus(ctx, failure.raised(ctx, failure.NOT_CALLABLE, 0ULL))
 
                 return 0ULL
             end
@@ -76,31 +75,34 @@ local function run(ctx: voidptr, callee: uint64, pack: uint64): uint64
             depth = depth + 1ULL
         end
         local given = enter(ctx, target & values.PAYLOAD, passed)
-        nativeclaims.release(ctx, own)
+        if nativestate.statusOf(ctx) == nativestate.SUSPENDED then
+            continuation.saveOwn(ctx, continuation.KEPT, values.TAG_OBJ | own)
+        else
+            nativeclaims.release(ctx, own)
+        end
 
         return given
     end
 end
 
---- What `given`, the pack of a call that ended with the status in the state, comes to
+--- What `given`, the pack of a call that ended with the status in the context, comes to
 --- for `use`. Takes the claims on that and on `held`.
 export function apply(ctx: voidptr, use: uint64, held: uint64, given: uint64): uint64
     @unsafe do
-        local s = nativestate.of(ctx)
         local result = given
         if use == continuation.HANDLED then
-            if s.status > nativestate.DROPPED then
+            if nativestate.statusOf(ctx) > nativestate.DROPPED then
                 -- Nothing waits in a handler, and an error of its own takes the place
                 -- of the one it was given.
                 local pack = packs.make(ctx, 1ULL)
-                native.store64(packs.placeOf(pack, 0ULL), 0, failure.value(ctx, s.status))
+                native.store64(packs.placeOf(pack, 0ULL), 0, failure.value(ctx, nativestate.statusOf(ctx)))
                 local answer = run(ctx, held, pack)
                 nativeclaims.release(ctx, pack)
-                if s.status == 0ULL then
-                    s.status = failure.of(ctx, packs.first(ctx, answer), 0ULL, 0ULL)
+                if nativestate.statusOf(ctx) == 0ULL then
+                    nativestate.setStatus(ctx, failure.of(ctx, packs.first(ctx, answer), 0ULL, 0ULL))
                 end
             end
-        elseif s.status == 0ULL then
+        elseif use ~= continuation.KEPT and nativestate.statusOf(ctx) == 0ULL then
             result = packs.first(ctx, given)
             if use == continuation.TRUTH then
                 local value = result
@@ -118,8 +120,7 @@ end
 -- leaves it as `use` has it. A call that suspended does that when it goes on.
 local function finish(ctx: voidptr, given: uint64, use: uint64, held: uint64): uint64
     @unsafe do
-        local s = nativestate.of(ctx)
-        if s.status == nativestate.SUSPENDED then
+        if nativestate.statusOf(ctx) == nativestate.SUSPENDED then
             continuation.saveOwn(ctx, use, held)
 
             return nativestate.SUSPENDED
@@ -127,7 +128,7 @@ local function finish(ctx: voidptr, given: uint64, use: uint64, held: uint64): u
         local result = apply(ctx, use, held, given)
         native.store64(ctx, nativestate.resultAt(0ULL), result)
 
-        return s.status
+        return nativestate.statusOf(ctx)
     end
 end
 
@@ -136,7 +137,7 @@ export function dynamic(ctx: voidptr, callee: uint64, pack: uint64): uint64
     local given = run(ctx, callee, pack)
     native.store64(ctx, nativestate.resultAt(0ULL), given)
 
-    return @unsafe nativestate.of(ctx).status
+    return nativestate.statusOf(ctx)
 end
 
 --- The same, where the function `handler` makes another error of the one the call fails
@@ -166,7 +167,7 @@ local function passing(
         native.store64(packs.placeOf(pack, 2ULL), 0, c)
     end
     local given = run(ctx, callee, pack)
-    if @unsafe nativestate.of(ctx).status == nativestate.SUSPENDED then
+    if nativestate.statusOf(ctx) == nativestate.SUSPENDED then
         -- The function has only borrowed the pack, so that goes after it.
         return finish(ctx, given, use, values.TAG_OBJ | pack)
     end

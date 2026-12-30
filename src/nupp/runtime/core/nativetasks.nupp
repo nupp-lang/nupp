@@ -42,14 +42,14 @@ end
 
 --- Goes on with the frames from `chain` on, whose innermost call gives `first` and
 --- `status`. Answers the first result of the outermost and leaves its status in the
---- state. That is `SUSPENDED` where the task waits again, and `continuation.take` has
+--- context. That is `SUSPENDED` where the task waits again, and `continuation.take` has
 --- its frames.
 export function resume(ctx: voidptr, chain: uint64, first: uint64, status: uint64): uint64
     @unsafe do
         local s = nativestate.of(ctx)
         local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
         local frame, answer = chain, first
-        s.status = status
+        nativestate.setStatus(ctx, status)
         while frame ~= 0ULL do
             local at = native.pointer(frame)
             local next = native.load64(at, continuation.NEXT)
@@ -58,10 +58,10 @@ export function resume(ctx: voidptr, chain: uint64, first: uint64, status: uint6
             if id == continuation.OWN then
                 answer = call.apply(ctx, point, native.load64(native.pointer(words), 0), answer)
             else
-                answer = continuation.enter(ctx, id, words, point, answer, s.status)
+                answer = continuation.enter(ctx, id, words, point, answer, nativestate.statusOf(ctx))
             end
             heap.reclaim(h, native.pointer(frame) as heap.Header*)
-            if s.status == nativestate.SUSPENDED then
+            if nativestate.statusOf(ctx) == nativestate.SUSPENDED then
                 native.store64(native.pointer(s.last), continuation.NEXT, next)
                 while next ~= 0ULL do
                     s.last = next

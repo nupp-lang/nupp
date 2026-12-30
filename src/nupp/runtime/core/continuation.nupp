@@ -54,6 +54,9 @@ export const FIRST: uint64 = 1ULL
 export const TRUTH: uint64 = 2ULL
 export const HANDLED: uint64 = 3ULL
 
+--- Only what was passed is let go of.
+export const KEPT: uint64 = 4ULL
+
 --- What a frame of the runtime's own has as its function.
 export const OWN: uint64 = 0xffffffffffffffffULL
 
@@ -75,7 +78,7 @@ export function take(ctx: voidptr): uint64
 end
 
 --- The code that goes on from a point, whose first result it answers and whose status
---- it leaves in the state. What builds an image puts its own in place of this, which
+--- it leaves in the context. What builds an image puts its own in place of this, which
 --- calls the function `id` has for it.
 export function enter(ctx: voidptr, id: uint64, frame: uint64, point: uint64, first: uint64, status: uint64): uint64
     error("native code: an image without functions that go on")
