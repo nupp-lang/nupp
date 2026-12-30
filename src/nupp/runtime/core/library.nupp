@@ -40,8 +40,10 @@ const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const codes = require("nupp.runtime.core.nativecodes")
 const nativeabsent = require("nupp.runtime.core.nativeabsent")
+const nativefields = require("nupp.runtime.core.nativefields")
 const nativestate = require("nupp.runtime.core.nativestate")
 const nativethreads = require("nupp.runtime.core.nativethreads")
+const ownershipcheck = require("nupp.runtime.core.ownershipcheck")
 const packs = require("nupp.runtime.core.packs")
 const storagelibrary = require("nupp.runtime.core.storagelibrary")
 const loadlibrary = require("nupp.runtime.core.loadlibrary")
@@ -74,24 +76,6 @@ local function argument(ctx: voidptr, count: uint64, index: uint64): uint64
     end
 
     return dynamicvalues.plain(value)
-end
-
--- Whether call `id` keeps its first argument in something other than a table. A table
--- claims what it is given.
-local function storesFirst(id: uint64): boolean
-    return id == librarycalls.USERDATA_NEW
-        or id == librarycalls.STORAGE_VIEW
-        or id == storagelibrary.STORAGE_ALIGNED
-        or id == storagelibrary.POINTER_AT
-        or id == storagelibrary.POINTER_BLOCK
-        or id == storagelibrary.STORAGE_LEND
-end
-
--- The same for what it is given after its first argument.
-local function stores(id: uint64): boolean
-    return id == librarycalls.USERDATA_NEW
-        or id == storagelibrary.STORAGE_STORE_POINTER
-        or id == storagelibrary.STORAGE_LEND
 end
 
 -- What `collectgarbage` answers where nothing is collected: the kilobytes in use for
@@ -161,7 +145,9 @@ end
 
 -- The calls that answer a value of the runtime's own modules.
 local function answer(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint64, c: uint64, d: uint64): uint64
-    if id == librarycalls.RAWEQUAL then
+    if nativefields.has(id, a) then
+        return nativefields.call(ctx, id, a, b, c)
+    elseif id == librarycalls.RAWEQUAL then
         if guestarith.equal(a, b) == 1ULL then
             return values.TRUE
         end
@@ -325,6 +311,16 @@ local function methodical(ctx: voidptr, id: uint64, count: uint64): boolean
     return true
 end
 
+-- Has the captures of a `gsub` with a function as the pack that native code calls that
+-- with. `state` is the table the step keeps them in.
+local function handCaptures(ctx: voidptr, state: uint64): nil
+    local from = state & values.PAYLOAD
+    local captures = guestvalues.loadat(from, librarylayouts.GSUB_CAPTURES)
+    local pack = values.TAG_OBJ | packs.untabled(ctx, captures)
+    guestvalues.storeat(guestvalues.guestheap(ctx), from, librarylayouts.GSUB_CAPTURES, pack)
+    nativeclaims.releaseAny(ctx, pack)
+end
+
 --- Calls function `id` of the library, whose arguments are where a call leaves its
 --- results. The low bits of `counted` have how many there are, and bit 32 says that the
 --- call is written as a method's.
@@ -354,24 +350,30 @@ export function enter(ctx: voidptr, id: uint64, counted: uint64): uint64
         nativestate.of(ctx).opened = nativestate.of(ctx).opened | 1ULL
         local a, b = argument(ctx, count, 0ULL), argument(ctx, count, 1ULL)
         local c, d = argument(ctx, count, 2ULL), argument(ctx, count, 3ULL)
-        if storesFirst(id) then
-            nativeclaims.claimAny(ctx, a)
-        end
-        if stores(id) then
+        -- An object claims what it holds, but the bytes of storage don't.
+        if id == storagelibrary.STORAGE_STORE_POINTER then
             nativeclaims.claimAny(ctx, b)
-            nativeclaims.claimAny(ctx, c)
-            nativeclaims.claimAny(ctx, d)
         end
 
-        return answer(ctx, id, count, a, b, c, d)
+        local given = answer(ctx, id, count, a, b, c, d)
+        if id == librarycalls.STRING_GSUB_STEP and given == values.TRUE then
+            handCaptures(ctx, a)
+        end
+
+        return given
     end
 end
 
 -- What `settle` does while everything the call made is still there.
 local function ended(ctx: voidptr, value: uint64, raised: boolean, how: uint64): uint64
+    local refused = ownershipcheck.refused(ctx)
     local status = nativestate.statusOf(ctx)
     if raised or status ~= 0ULL then
         return failure.ended(ctx, status, raised, how >> codes.GIVES_BITS)
+    end
+    if refused then
+        local said = failure.access(ctx, failure.OWNER_CYCLE, values.NIL, values.NIL)
+        return failure.ended(ctx, said, false, how >> codes.GIVES_BITS)
     end
     if @unsafe nativestate.of(ctx).settled == 1ULL then
         return 0ULL

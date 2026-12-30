@@ -165,6 +165,10 @@ const READ_ONLY: uint64 = 5ULL
 const NO_FIELD: uint64 = 6ULL
 export const NO_ROOM: uint64 = 7ULL
 
+--- The value may own what it is stored in (nupp.runtime.core.ownershipcheck). 8 is a
+--- call's, in nupp.runtime.core.dynamic.lookup.
+export const OWNER_CYCLE: uint64 = 9ULL
+
 -- The text that starts what the language says for a `reason` of `access`.
 local function accessText(reason: uint64): uint64
     if reason == NOT_INDEXED then
@@ -179,6 +183,8 @@ local function accessText(reason: uint64): uint64
         return librarytexts.TEXT_READ_ONLY
     elseif reason == NO_FIELD then
         return librarytexts.TEXT_NO_FIELD
+    elseif reason == OWNER_CYCLE then
+        return librarytexts.TEXT_OWNER_CYCLE
     end
 
     return librarytexts.TEXT_NO_MEMORY

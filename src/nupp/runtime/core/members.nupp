@@ -26,8 +26,10 @@ const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const claims = require("nupp.runtime.vm.claims")
+const ownershipcheck = require("nupp.runtime.vm.ownershipcheck")
 const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 const claimtables = require("nupp.runtime.core.claimtables")
+const classes = require("nupp.runtime.core.classes")
 const codes = require("nupp.runtime.core.nativecodes")
 const dynamic = require("nupp.runtime.core.dynamic")
 const nativeclaims = require("nupp.runtime.core.claims")
@@ -62,8 +64,6 @@ const FIRST_BUILTIN: uint64 = 0x100000000ULL
 
 const KIND_MASK: uint64 = 0xffULL
 const HIGH_SHIFT: uint64 = 32ULL
-const WORD_BYTES: uint64 = 8ULL
-const CLASS_AT: int64 = 0
 const ELEMENT_AT: int64 = 8
 const COUNT_AT: int64 = 16
 const FIRST_AT: uint64 = 24ULL
@@ -73,32 +73,6 @@ const WHAT_AT: int64 = 16
 
 -- A small number's word is this, its kind above bit 32, and its bits.
 const TAG_SMALL: uint64 = 0x7ffe000000000000ULL
-
--- Where the members of `object` are, or 0.
-local function membersOf(q: claims.Queue*, object: uint64): uint64
-    @unsafe do
-        local number = (native.pointer(object) as heap.Header*).aux as uint64
-        if q.members == 0ULL or number == nativeobjects.REGION then
-            return 0ULL
-        end
-        local entry = native.load64(native.pointer(q.members + number * WORD_BYTES), 0)
-        if entry == 0ULL then
-            return 0ULL
-        end
-
-        return q.members + entry
-    end
-end
-
---- The address of the table of the class of `object`, or 0.
-export function classOf(q: claims.Queue*, object: uint64): uint64
-    local members = membersOf(q, object)
-    if members == 0ULL or native.load64(native.pointer(members), CLASS_AT) == 0ULL then
-        return 0ULL
-    end
-
-    return native.load64(native.pointer(object + native.load64(native.pointer(members), CLASS_AT)), 0)
-end
 
 -- Where the member called `key` is in the data at `members`, or 0.
 local function named(members: uint64, key: uint64): uint64
@@ -185,7 +159,7 @@ end
 export function read(ctx: voidptr, object: uint64, key: uint64): uint64
     @unsafe do
         local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
-        local members = membersOf(q, object)
+        local members = classes.membersOf(q, object)
         if members == 0ULL then
             return values.NIL
         end
@@ -209,6 +183,41 @@ export function read(ctx: voidptr, object: uint64, key: uint64): uint64
         end
 
         return valueAt(ctx, q, object + (place & values.LOW_WORD), what)
+    end
+end
+
+--- What `after` answers of a key that no field has.
+export const ABSENT: uint64 = 0xffffffffffffffffULL
+
+--- The place among the members of `object` after the one called `key`, or the first for
+--- nil.
+export function after(ctx: voidptr, object: uint64, key: uint64): uint64
+    if key == values.NIL then
+        return 0ULL
+    end
+    @unsafe do
+        local members = classes.membersOf(native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*, object)
+        if members == 0ULL then
+            return ABSENT
+        end
+        local member = named(members, key)
+        if member == 0ULL then
+            return ABSENT
+        end
+
+        return (member - members - FIRST_AT) // MEMBER_BYTES + 1ULL
+    end
+end
+
+--- The name of member `place` of `object`, or nil past the last.
+export function nameAt(ctx: voidptr, object: uint64, place: uint64): uint64
+    @unsafe do
+        local members = classes.membersOf(native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*, object)
+        if members == 0ULL or place >= native.load64(native.pointer(members), COUNT_AT) then
+            return values.NIL
+        end
+
+        return native.load64(native.pointer(members + FIRST_AT + place * MEMBER_BYTES), 0)
     end
 end
 
@@ -257,50 +266,60 @@ local function putNumber(ctx: voidptr, kind: uint64, at: uint64, value: uint64):
     end
 end
 
+--- What `write` answers: that it did, that no field can hold the value, or that the
+--- value may own the object (nupp.runtime.vm.ownershipcheck).
+export const WRITTEN: uint64 = 0ULL
+
+export const NO_FIELD: uint64 = 6ULL
+export const OWNER_CYCLE: uint64 = 9ULL
+
 --- Puts `value` in the field of `object` called `key`, whose claims it takes, and
---- answers whether there is one that can hold it. When not, the claims stay the
---- caller's.
-export function write(ctx: voidptr, object: uint64, key: uint64, value: uint64): boolean
+--- answers `WRITTEN`, or why it didn't. Then the claims stay the caller's.
+export function write(ctx: voidptr, object: uint64, key: uint64, value: uint64): uint64
     @unsafe do
         local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
         local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
-        local members = membersOf(q, object)
+        local members = classes.membersOf(q, object)
         if members == 0ULL then
-            return false
+            return NO_FIELD
         end
         local member = named(members, key)
         if member == 0ULL then
-            return false
+            return NO_FIELD
         end
         local place = native.load64(native.pointer(member), PLACE_AT)
         local what = native.load64(native.pointer(member), WHAT_AT)
         if not admits(ctx, what, value) then
-            return false
+            return NO_FIELD
         end
         local kind = what & KIND_MASK
+        local owns = (kind == ANY or kind == REFERENCE) and what & WEAK == 0ULL
+        if owns and ownershipcheck.decide(h, q, object, value) == ownershipcheck.REFUSED then
+            return OWNER_CYCLE
+        end
         local at = object + (place & values.LOW_WORD)
         local mark = place >> HIGH_SHIFT
         if mark ~= 0ULL then
             native.store8(native.pointer(object + mark), 0, native.asWord(value ~= values.NIL))
         end
         if kind == ANY then
-            claims.replace(h, q, at, value)
+            claims.replaceWithin(h, q, object, at, value)
         elseif kind == REFERENCE then
-            local address: uint64 = 0ULL
-            if value ~= values.NIL then
-                address = value & values.PAYLOAD
-            end
             if what & WEAK ~= 0ULL then
+                local address: uint64 = 0ULL
+                if value ~= values.NIL then
+                    address = value & values.PAYLOAD
+                end
                 claims.replaceWeakAddress(h, q, at, address)
                 claims.releaseAddress(h, q, address)
             else
-                claims.replaceAddress(h, q, at, address)
+                claims.replaceReferenceWithin(h, q, object, at, value)
             end
         elseif value ~= values.NIL then
             putNumber(ctx, kind, at, value)
         end
         claims.release(h, q, key)
 
-        return true
+        return WRITTEN
     end
 end

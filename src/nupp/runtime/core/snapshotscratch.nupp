@@ -226,7 +226,7 @@ export function words(run: voidptr): uint64
     return runLength(run) // WORD_BYTES
 end
 
-local function releaseRun(run: voidptr): nil
+export function releaseRun(run: voidptr): nil
     unmap(runBase(run), native.load64(run, native.fieldOffset<Run>("capacity")))
     native.store64(run, native.fieldOffset<Run>("base"), 0ULL)
     native.store64(run, native.fieldOffset<Run>("length"), 0ULL)
@@ -361,7 +361,7 @@ export function clear(map: voidptr): nil
     native.store64(map, native.fieldOffset<WordMap>("count"), 0ULL)
 end
 
-local function releaseMap(map: voidptr): nil
+export function releaseMap(map: voidptr): nil
     unmap(native.load64(map, native.fieldOffset<WordMap>("base")), slotsOf(map) * SLOT_BYTES)
     native.store64(map, native.fieldOffset<WordMap>("base"), 0ULL)
     native.store64(map, native.fieldOffset<WordMap>("mask"), 0ULL)

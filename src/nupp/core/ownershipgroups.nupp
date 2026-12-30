@@ -1,0 +1,236 @@
+--[[
+Which types of a unit can lead to each other by claims, for the check that a store makes
+when it runs (nupp.runtime.core.ownershipcheck).
+
+A store from a holder to a value can only close a cycle if the value's type leads back to
+the holder's. The holder's type leads to the value's by the very field that is stored to,
+so that is so exactly when each leads to the other, and then both are in one group. A
+number for each type says as much as a table of all pairs, and a store compares two words.
+
+Only references with a claim count, since a weak one or one to an object that lasts owns
+nothing. An `any` leads to every type, and so does a table.
+]]
+
+const {type Field, type Holding, type Type} = require("nupp.core.ir.graph")
+const {type Types} = require("nupp.core.ir.module")
+
+--- The groups of types whose objects hold no claim on anything that holds one, and of
+--- those an `any` can lead back to. The runtime has the same.
+export const NONE = 0
+
+export const DYNAMIC = 1
+
+--- What `words` takes for the type of a capture that isn't known.
+export const ANYTHING = 0
+
+--- What a group has been found for: a node for each type, then one for each function's
+--- object, one that stands for any value and one for any function.
+local type Graph = {
+    rows: {Type},
+    leads: {{integer}},
+    led: {{integer}},
+    anything: integer,
+    callable: integer
+}
+
+-- The kinds that hold their value in themselves and lead nowhere.
+const PLAIN: {
+    [string]: boolean
+} = {
+    ["nil"] = true,
+    bool = true,
+    i8 = true,
+    i16 = true,
+    i32 = true,
+    i64 = true,
+    u8 = true,
+    u16 = true,
+    u32 = true,
+    u64 = true,
+    f32 = true,
+    f64 = true,
+    string = true,
+    ptr = true,
+    mask = true,
+    vector = true
+}
+
+-- The kinds with an object that has its type's layout.
+const LAID_OUT: {
+    [string]: boolean
+} = {record = true, list = true, map = true, set = true, cell = true, pack = true, error = true}
+
+local function join(g: Graph, from: integer, to: integer): nil
+    const leads, led = g.leads[from], g.led[to]
+    leads[#leads + 1] = to
+    led[#led + 1] = from
+end
+
+-- Joins `from` to what a value of type `number` that it holds as `holds` leads to
+-- first.
+local function hold(g: Graph, from: integer, number: integer, holds: Holding): nil
+    if number == ANYTHING then
+        join(g, from, g.anything)
+        return
+    end
+    const row = g.rows[number]
+    if row.kind == "struct" then
+        for _, field in ipairs(row.fields) do
+            hold(g, from, field.type, holds == "own" and field.holds or holds)
+        end
+    elseif row.kind == "optional" then
+        hold(g, from, row.of[1], holds)
+    elseif (holds == "own" or holds == "inner") and not PLAIN[row.kind] then
+        local to = g.anything
+        if LAID_OUT[row.kind] then
+            to = number
+        elseif row.kind == "function" then
+            to = g.callable
+        end
+        join(g, from, to)
+        if holds == "inner" then
+            -- The two have one owner, which holds what either does.
+            join(g, to, from)
+        end
+    end
+end
+
+-- Joins the object of type `number` to what it holds.
+local function describe(g: Graph, number: integer): nil
+    const row = g.rows[number]
+    if not LAID_OUT[row.kind] then
+        return
+    end
+    if row.kind == "pack" or row.kind == "error" then
+        join(g, number, g.anything)
+    end
+    if row.kind == "list" or row.kind == "cell" then
+        hold(g, number, row.of[1], row.holds)
+    elseif row.kind == "map" or row.kind == "set" then
+        for _, each in ipairs(row.of) do
+            hold(g, number, each, "own")
+        end
+    end
+    for _, field in ipairs(row.fields) do
+        hold(g, number, field.type, field.holds)
+    end
+end
+
+-- Gives `group` to `start` and all that `next` leads to from it and that has none yet.
+local function spread(next: {{integer}}, groups: {integer}, start: integer, group: integer): nil
+    local pending: {integer} = {start}
+    groups[start] = group
+    while #pending > 0 do
+        const at = table.remove(pending) as integer
+        for _, to in ipairs(next[at]) do
+            if groups[to] < 0 then
+                groups[to] = group
+                pending[#pending + 1] = to
+            end
+        end
+    end
+end
+
+-- The nodes without a group, each after all it leads to that don't lead back.
+local function finished(g: Graph, groups: {integer}): {integer}
+    local order: {integer}, seen: {[integer]: integer} = {}, {}
+    for start in ipairs(groups) do
+        local path: {integer} = {}
+        if groups[start] < 0 and seen[start] == nil then
+            path[1], seen[start] = start, 0
+        end
+        while #path > 0 do
+            const at = path[#path]
+            const place = (seen[at] or 0) + 1
+            const to = g.leads[at][place]
+            seen[at] = place
+            if to == nil then
+                order[#order + 1] = at
+                path[#path] = nil
+            elseif groups[to] < 0 and seen[to] == nil then
+                path[#path + 1], seen[to] = to, 0
+            end
+        end
+    end
+
+    return order
+end
+
+--- The words of constant data that the runtime's `ownershipcheck.start` takes: how many
+--- types there are, then the group of each, by layout number. `rows` are the unit's
+--- types in the order of their layouts, and `closures` the types of what each
+--- function's object captures, in the order of theirs after those, with the module's
+--- storage as one. `regions` are the types that each kind of region has members of, as
+--- those are one owner.
+export function words(rows: {Type}, closures: {{integer}}, regions: {{integer}}): {integer}
+    const count = #rows + #closures
+    local g: Graph = {rows = rows, leads = {}, led = {}, anything = count + 1, callable = count + 2}
+    local groups: {integer} = {}
+    for node = 1, count + 2 do
+        g.leads[node], g.led[node], groups[node] = {}, {}, -1
+    end
+    for number in ipairs(rows) do
+        describe(g, number)
+        if LAID_OUT[rows[number].kind] then
+            join(g, g.anything, number)
+        end
+    end
+    for index, captures in ipairs(closures) do
+        for _, number in ipairs(captures) do
+            hold(g, #rows + index, number, "own")
+        end
+        join(g, g.callable, #rows + index)
+    end
+    join(g, g.anything, g.callable)
+    for _, members in ipairs(regions) do
+        for index = 2, #members do
+            join(g, members[index - 1], members[index])
+            join(g, members[index], members[index - 1])
+        end
+    end
+
+    -- An `any` leads to all, so what leads to one is a group with it.
+    spread(g.led, groups, g.anything, DYNAMIC)
+    local last: integer = DYNAMIC
+    const order = finished(g, groups)
+    for index = #order, 1, -1 do
+        const node = order[index]
+        if groups[node] < 0 then
+            last += 1
+            spread(g.led, groups, node, last)
+        end
+    end
+
+    local made: {integer} = {count}
+    for node = 1, count do
+        made[node + 1] = #g.leads[node] == 0 and NONE or groups[node]
+    end
+
+    return made
+end
+
+--- `words` for a program whose module has the types `types`, numbered from 0, followed
+--- by the layouts of its function objects: for each of `objects`, whether it holds
+--- anything. What that is isn't known, and so may be all.
+export function ofProgram(types: Types, objects: {boolean}): {integer}
+    local rows: {Type} = {}
+    for number = 0, types.count - 1 do
+        const row = types.rows[number]
+        local of: {integer}, fields: {Field} = {}, {}
+        for index, each in ipairs(row.of) do
+            of[index] = each + 1
+        end
+        for index, field in ipairs(row.fields) do
+            fields[index] = {id = field.id, name = field.name, type = field.type + 1, holds = field.holds}
+        end
+        rows[
+            number + 1
+        ] = {kind = row.kind, name = row.name, of = of, lanes = row.lanes, holds = row.holds, fields = fields}
+    end
+    local captures: {{integer}} = {}
+    for index, holds in ipairs(objects) do
+        captures[index] = holds and {ANYTHING} or {}
+    end
+
+    return words(rows, captures, {})
+end

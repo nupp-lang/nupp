@@ -36,6 +36,9 @@ end
 
 const FAILS, WAITS = 1, 2
 
+-- The field after the class of a record that has one.
+const SIDE = 2
+
 -- The scheduler's operations, as nupp.runtime.core.librarylayouts numbers them.
 const NEW, RUN, PARK = 1, 2, 3
 
@@ -225,7 +228,7 @@ end
 --- member and the function, as a unit has them.
 export function programs(all: any): ({any}, {any})
     local k: Kinds = {}
-    for _, kind in ipairs({"i64", "u64", "f64", "bool", "string", "error", "any", "pack", "function"}) do
+    for _, kind in ipairs({"i64", "u64", "f64", "bool", "string", "error", "any", "pack", "function", "table"}) do
         k[kind] = ir.typeOf(all, kind)
     end
     local square = ir.intern(all, {
@@ -237,6 +240,20 @@ export function programs(all: any): ({any}, {any})
         fields = {}
     })
     all.rows[square].fields = {{id = 1, name = "side", type = k.i64, holds = "plain"}}
+    local classed = ir.intern(all, {
+        kind = "record",
+        name = "tests.Classed",
+        of = {},
+        lanes = 0,
+        holds = "plain",
+        fields = {}
+    })
+    all.rows[
+        classed
+    ].fields = {
+        {id = ir.CLASS, name = "", type = k.table, holds = "own"},
+        {id = SIDE, name = "side", type = k.i64, holds = "plain"}
+    }
     local out: {any} = {}
 
     -- A function `name`, which `body` writes with its parameters.
@@ -612,6 +629,69 @@ export function programs(all: any): ({any}, {any})
         return add(p, times(p, length, 1000), holds(p, both, k.i64))
     end)
 
+    -- What a record has from the table of its class, as code that has it as a dynamic
+    -- value finds it: a field of that, its text, and its own field.
+    program("classed", function(p: Program, a: integer, b: integer): integer
+        local nothing = op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
+        local class = library(p, "TABLE_NEW", {nothing, nothing}, "any")
+        library(p, "RAWSET", {class, any_(p, text(p, "kept")), any_(p, b)}, "any")
+        library(p, "RAWSET", {class, any_(p, text(p, "__tostring")), functionNamed(p, "runs.shown")}, "any")
+        local given = owned.claim(p.w, p.s, holds(p, class, k.table))
+        local made = op(p, "new", classed, {}, {}, {value(p, classed, OWN)}, {owner = "unique"}, FAILS)[1]
+        op(p, "init", k.table, {made, given}, {given}, {}, {path = {ir.CLASS}})
+        op(p, "init", k.i64, {made, a}, {}, {}, {path = {SIDE}})
+        op(p, "seal", classed, {made}, {}, {})
+        local held = any_(p, made)
+        local found = library(p, "GETMETATABLE", {held}, "any")
+        local kept = holds(p, library(p, "RAWGET", {found, any_(p, text(p, "kept"))}, "any"), k.i64)
+        local shown = switching(p, "TOSTRING", {held}, "string")
+        local length = op(p, "length", k.string, {shown}, {}, {value(p, k.i64, PLAIN)})[1]
+
+        return add(p, times(p, length, 1000), add(p, times(p, kept, 10), a))
+    end)
+
+    -- The fields of a record in turn, as code that has it as a table goes through them.
+    program("fields", function(p: Program, a: integer, b: integer): integer
+        local made = op(p, "new", square, {}, {}, {value(p, square, OWN)}, {owner = "unique"}, FAILS)[1]
+        op(p, "init", k.i64, {made, a}, {}, {}, {path = {1}})
+        op(p, "seal", square, {made}, {}, {})
+        local held = any_(p, made)
+        library(p, "RAWSET", {held, any_(p, text(p, "side")), any_(p, add(p, a, b))}, "any")
+        local nothing = op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
+        local first = library(p, "NEXT_ALL", {held, nothing}, "pack")
+        local name = at(p, first, int(p, 0))
+        local length = op(p, "length", k.string, {holds(p, name, k.string)}, {}, {value(p, k.i64, PLAIN)})[1]
+        local side = holds(p, at(p, first, int(p, 1)), k.i64)
+        local last = library(p, "NEXT_PAIR", {held, name}, "any")
+        local ended = counted(p, op(p, "any.truthy", 0, {last}, {}, {value(p, k.bool, PLAIN)})[1])
+
+        return add(p, times(p, add(p, times(p, side, 10), length), 10), ended)
+    end)
+
+    -- What a userdata has by its metatable, and what it carries.
+    program("handled", function(p: Program, a: integer, b: integer): integer
+        local nothing = op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
+        local methods = library(p, "TABLE_NEW", {nothing, nothing}, "any")
+        library(p, "RAWSET", {methods, any_(p, text(p, "kept")), any_(p, b)}, "any")
+        local meta = library(p, "TABLE_NEW", {nothing, nothing}, "any")
+        library(p, "RAWSET", {meta, any_(p, text(p, "__index")), methods}, "any")
+        local handle = library(p, "USERDATA_NEW", {meta, any_(p, a)}, "any")
+        local does = signature({passed(k.any, REF), passed(k.any, REF)}, {passed(k.any, OWN)}, true, true)
+        local kept = op(
+            p,
+            "table.get",
+            0,
+            {handle, any_(p, text(p, "kept"))},
+            {},
+            {value(p, k.any, OWN)},
+            {signature = does},
+            FAILS | WAITS
+        )[1]
+        local carried = holds(p, library(p, "USERDATA_VALUE", {handle}, "any"), k.i64)
+
+        return add(p, times(p, holds(p, kept, k.i64), 100), carried)
+    end)
+
     local function nothing(p: Program): integer
         return op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
     end
@@ -755,6 +835,9 @@ export const NATIVE_CASES: {
     case("services", 8, -3, 397),
     case("methodical", 5, 10, 8015),
     case("methodical", 1, 3, 8003),
+    case("classed", 5, 10, 8105),
+    case("fields", 5, 10, 1540),
+    case("handled", 5, 10, 1005),
     case("inserted", 0, 0, 606),
     case("inserted", 4, 0, 1422),
     case("replaced", 3, 5, 100),

@@ -5,6 +5,9 @@ Which side of a table's entry a claim or a weak link keeps, in a heap that count
 A table claims every key and value it holds, except the sides of its entries that its weak
 mode says not to, which nupp.runtime.vm.weaklinks follows. nupp.runtime.core.coretables
 changes the entries, and asks here what each change owes. Nothing here stores one.
+
+No object has a claim on itself, which would never end. So a table that is its own entry,
+as a class is its own `__index`, claims nothing for it.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
@@ -78,6 +81,11 @@ export function bury(h: heap.Heap*, table: uint64, resident: uint64): nil
     end
 end
 
+--- Whether `held` is `table` itself.
+export function isSelf(table: uint64, held: uint64): boolean
+    return held == @unsafe heap.objectValue(native.pointer(table) as heap.Header*)
+end
+
 --- Ends what `table` has of one side, `held`, of the entry under `key`: its link where
 --- that side is weak, else answers that a release is owed.
 export function giveUp(q: claims.Queue*, table: uint64, side: uint64, key: uint64, held: uint64): boolean
@@ -93,9 +101,9 @@ export function giveUp(q: claims.Queue*, table: uint64, side: uint64, key: uint6
 end
 
 --- Releases the claim an entry has no use for, on a side of it that is weak and now
---- linked.
+--- linked, or that is the table itself.
 export function lend(h: heap.Heap*, q: claims.Queue*, table: uint64, side: uint64, held: uint64): nil
-    if modeOf(table) & side ~= 0ULL and weaklinks.weakly(held) then
+    if isSelf(table, held) or modeOf(table) & side ~= 0ULL and weaklinks.weakly(held) then
         claims.release(h, q, held)
     end
 end
@@ -128,7 +136,9 @@ end
 --- link.
 export function strengthen(q: claims.Queue*, table: uint64, side: uint64, key: uint64, held: uint64): nil
     if modeOf(table) & side ~= 0ULL and weaklinks.weakly(held) then
-        claims.retain(q, held)
+        if not isSelf(table, held) then
+            claims.retain(q, held)
+        end
         local _ = giveUp(q, table, side, key, held)
     end
 end
@@ -138,10 +148,10 @@ end
 export function weaken(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64, value: uint64): nil
     link(h, q, table, key, value)
     @unsafe do
-        if modeOf(table) & weaklinks.WEAK_KEYS ~= 0ULL and weaklinks.weakly(key) then
+        if modeOf(table) & weaklinks.WEAK_KEYS ~= 0ULL and weaklinks.weakly(key) and not isSelf(table, key) then
             heap.wordsPush(h.weak, key)
         end
-        if modeOf(table) & weaklinks.WEAK_VALUES ~= 0ULL and weaklinks.weakly(value) then
+        if modeOf(table) & weaklinks.WEAK_VALUES ~= 0ULL and weaklinks.weakly(value) and not isSelf(table, value) then
             heap.wordsPush(h.weak, value)
         end
     end

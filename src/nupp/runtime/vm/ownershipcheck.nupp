@@ -1,0 +1,358 @@
+--[[
+What a store asks before it claims, where only the running program can tell whether it
+closes a cycle of claims (specs/design/planning/rewrite-core/placement-and-collector.md#cycles).
+
+`decide` answers in a fixed number of steps and never follows what the program stored,
+beyond the few things the value itself holds. The first of these that is so settles it:
+
+1. The value holds no reference, or it lasts as long as the heap.
+2. The value and the holder have one owner, and then the store takes no claim.
+3. Nothing of the value's type can lead to the holder's (`groups`).
+4. The value has held nothing yet that could.
+5. The value is below its holder in the order of owners (nupp.runtime.vm.ownerorder), or
+   can be put there.
+
+Otherwise the store has to fail before it changes anything. The value may lead back to its
+holder, or the order can't show that it doesn't.
+
+The order only knows the claims it was asked about. So every store of a claim has to come
+here if it is between types of one group, also one the compiler showed to be safe because
+the holder or the value is new. A store between two groups needn't: no cycle goes through
+it. Neither does one through an object that lasts.
+
+`groups` is constant data that nupp.core.ownershipgroups makes, all 8-byte words:
+
+    word 0      how many types there are
+    then        one word a type of nupp.runtime.vm.nativeobjects: its group, or 0 for one
+                whose objects hold no reference
+
+Types that can lead to each other are of one group. A table, and every other object without
+a layout, is of group `DYNAMIC`, as it can hold anything.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const childwalk = require("nupp.runtime.vm.childwalk")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const ownerorder = require("nupp.runtime.vm.ownerorder")
+const claims = require("nupp.runtime.vm.claims")
+const weaklinks = require("nupp.runtime.vm.weaklinks")
+
+--- What `decide` answers, by the step that settled it. After `SAME_OWNER` the store
+--- takes no claim, so the one the value came with ends, and what the place held before
+--- has none either if that is a member too. `REFUSED` means that the store has to fail.
+export const NOTHING: uint64 = 0ULL
+
+export const SAME_OWNER: uint64 = 1ULL
+export const OTHER_GROUP: uint64 = 2ULL
+export const NEW: uint64 = 3ULL
+export const ORDERED: uint64 = 4ULL
+export const REFUSED: uint64 = 5ULL
+
+--- What `decide` answers for `REFUSED` while it only counts.
+export const COUNTED: uint64 = 6ULL
+
+--- The group of what can hold anything.
+export const DYNAMIC: uint64 = 1ULL
+
+-- The kinds whose objects hold no claim that leads on: strings and their slices, bytes,
+-- storage and its views, and boxed integers. A bit each.
+const LEAF_KINDS: uint64 = 0x7292ULL
+
+-- How many things a value may hold and still go down after them.
+const FEW: uint64 = 16ULL
+
+const WORD_BYTES: uint64 = 8ULL
+
+--- What a check needs between stores.
+export struct Checks
+    order: ownerorder.Order
+
+    --- The address of the groups.
+    groups: uint64
+
+    --- Whether a store that is refused is only counted.
+    counting: uint64
+
+    --- Where a check is in what a value holds, and in what one of those does.
+    outer: childwalk.Cursor
+
+    inner: childwalk.Cursor
+
+    --- How many stores each step settled, by what `decide` answers.
+    nothing: uint64
+
+    sameOwner: uint64
+    otherGroup: uint64
+    new: uint64
+    ordered: uint64
+    refused: uint64
+
+    --- Whether a store was refused since a call of the library started, which reports
+    --- it as it ends (nupp.runtime.core.library).
+    failed: uint64
+end
+
+local function counted(c: Checks*, outcome: uint64): uint64
+    @unsafe do
+        local at = native.offset(c as voidptr, native.fieldOffset<Checks>("nothing"))
+        local word = native.address(at) + outcome * WORD_BYTES
+        native.store64(native.pointer(word), 0, native.load64(native.pointer(word), 0) + 1ULL)
+        if outcome == REFUSED and c.counting ~= 0ULL then
+            return COUNTED
+        end
+    end
+
+    return outcome
+end
+
+-- The group of the type of `o`.
+local function groupOf(c: Checks*, o: heap.Header*): uint64
+    @unsafe do
+        if o.kind as uint64 ~= heap.KIND_NATIVE or o.aux as uint64 == nativeobjects.REGION then
+            return DYNAMIC
+        end
+        local number = o.aux as uint64
+        if number > native.load64(native.pointer(c.groups), 0) then
+            error("ownership check: a type without a group")
+        end
+
+        return native.load64(native.pointer(c.groups + number * WORD_BYTES), 0)
+    end
+end
+
+local function leaf(c: Checks*, o: heap.Header*): boolean
+    @unsafe do
+        if (LEAF_KINDS >> (o.kind as uint64)) & 1ULL ~= 0ULL then
+            return true
+        end
+    end
+
+    return groupOf(c, o) == 0ULL
+end
+
+local function lasts(owner: heap.Header*): boolean
+    return @unsafe owner.epoch as uint64 == nativeobjects.IMMORTAL
+end
+
+-- Whether `o` holds few enough things to look at each. A weak table holds some that a
+-- walk can't tell from the others.
+local function small(q: claims.Queue*, o: heap.Header*): boolean
+    @unsafe do
+        local kind = o.kind as uint64
+        if kind == heap.KIND_TABLE then
+            local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
+            return (o.aux as uint64) & 3ULL == 0ULL and t.hashCap <= FEW and o.auxLen <= FEW
+        elseif kind ~= heap.KIND_NATIVE or o.aux as uint64 == nativeobjects.REGION then
+            return false
+        end
+        local layout = nativeobjects.layoutOf(q.layouts, o.aux as uint64)
+        if nativeobjects.strideOf(layout) == 0ULL then
+            return nativeobjects.placesOf(layout) <= FEW
+        end
+
+        return o.auxLen <= FEW and nativeobjects.placesOf(layout) * o.auxLen <= FEW
+    end
+end
+
+-- The address of the next thing `o` holds a claim on, 1 for something it doesn't, and 0
+-- at the end.
+local function nextHeld(q: claims.Queue*, o: heap.Header*, cursor: childwalk.Cursor*): uint64
+    @unsafe do
+        local held: uint64 = 0ULL
+        if o.kind as uint64 == heap.KIND_NATIVE then
+            local field = nativeobjects.next(nativeobjects.layoutOf(q.layouts, o.aux as uint64), o, cursor)
+            if field == 0ULL then
+                return 0ULL
+            end
+            local form = field & nativeobjects.FORM_MASK
+            held = native.load64(native.pointer(field & ~nativeobjects.FORM_MASK), 0)
+            if form == nativeobjects.REFERENCE and held ~= 0ULL then
+                return held
+            elseif form ~= nativeobjects.VALUE then
+                return 1ULL
+            end
+        else
+            if childwalk.childNext(o, cursor) == 0ULL then
+                return 0ULL
+            end
+            held = cursor.value
+        end
+        if heap.isObject(held) then
+            return held & values.PAYLOAD
+        end
+
+        return 1ULL
+    end
+end
+
+-- The owner of the thing at `held` if the order has the claim `value` has on it, or 0.
+local function orderedBelow(c: Checks*, value: heap.Header*, held: uint64): uint64
+    if held == 1ULL then
+        return 0ULL
+    end
+    @unsafe do
+        local o = native.pointer(held) as heap.Header*
+        local owner = nativeobjects.counted(o)
+        if leaf(c, o) or lasts(owner) or groupOf(c, o) ~= groupOf(c, value) or owner == value then
+            return 0ULL
+        end
+        local address = native.address(owner as voidptr)
+        if not ownerorder.known(address) then
+            return 0ULL
+        end
+
+        return address
+    end
+end
+
+-- Moves `value` down below `high`, after the few things it holds, if they are low
+-- enough themselves. `cursor` is one that nothing else uses now.
+local function lower(q: claims.Queue*, value: heap.Header*, high: uint64, cursor: childwalk.Cursor*): nil
+    if not small(q, value) then
+        return
+    end
+    @unsafe do
+        local c = native.pointer(q.order) as Checks*
+        local order = native.pointer(q.order) as ownerorder.Order*
+        local least = ownerorder.LOWEST
+        cursor.phase = 0ULL
+        cursor.index = 0ULL
+        local held = nextHeld(q, value, cursor)
+        while held ~= 0ULL do
+            local owner = orderedBelow(c, value, held)
+            if owner ~= 0ULL and ownerorder.lowOf(order, owner) > least then
+                least = ownerorder.lowOf(order, owner)
+            end
+            held = nextHeld(q, value, cursor)
+        end
+        if high <= least + 1ULL then
+            return
+        end
+        local low = high - ownerorder.part(high - least, high)
+        if least == ownerorder.LOWEST then
+            low = high - ownerorder.part(high, ownerorder.UNDER)
+        end
+        cursor.phase = 0ULL
+        cursor.index = 0ULL
+        held = nextHeld(q, value, cursor)
+        while held ~= 0ULL do
+            local owner = orderedBelow(c, value, held)
+            if owner ~= 0ULL then
+                ownerorder.cap(order, owner, low - 1ULL)
+            end
+            held = nextHeld(q, value, cursor)
+        end
+        ownerorder.rebase(order, native.address(value as voidptr), low)
+    end
+end
+
+-- Has each of the few things `value` holds that is too high to go below `high` with it
+-- go down after what it holds itself.
+local function lowerHeld(q: claims.Queue*, value: heap.Header*, high: uint64): nil
+    if high <= 1ULL or not small(q, value) then
+        return
+    end
+    @unsafe do
+        local c = native.pointer(q.order) as Checks*
+        local order = native.pointer(q.order) as ownerorder.Order*
+        local outer = native.offset(c as voidptr, native.fieldOffset<Checks>("outer")) as childwalk.Cursor*
+        local inner = native.offset(c as voidptr, native.fieldOffset<Checks>("inner")) as childwalk.Cursor*
+        outer.phase = 0ULL
+        outer.index = 0ULL
+        local held = nextHeld(q, value, outer)
+        while held ~= 0ULL do
+            local owner = orderedBelow(c, value, held)
+            if owner ~= 0ULL and ownerorder.lowOf(order, owner) + 1ULL >= high then
+                lower(q, native.pointer(owner) as heap.Header*, high - 1ULL, inner)
+            end
+            held = nextHeld(q, value, outer)
+        end
+    end
+end
+
+-- Puts `value` below `holder` in the order, and answers whether it is there.
+local function arrange(h: heap.Heap*, q: claims.Queue*, holder: uint64, value: heap.Header*): boolean
+    @unsafe do
+        local order = native.pointer(q.order) as ownerorder.Order*
+        local below = native.address(value as voidptr)
+        ownerorder.enter(h, order, holder)
+        ownerorder.enter(h, order, below)
+        if value.epoch as uint64 == 1ULL then
+            -- The one claim is the caller's.
+            ownerorder.free(order, below)
+        end
+        if ownerorder.tight(order, holder, below) then
+            ownerorder.lift(order, holder, below)
+            local inner = native.offset(
+                native.pointer(q.order),
+                native.fieldOffset<Checks>("inner")
+            ) as childwalk.Cursor*
+            if ownerorder.tight(order, holder, below) then
+                lower(q, value, ownerorder.highOf(order, holder), inner)
+            end
+            if ownerorder.tight(order, holder, below) then
+                lowerHeld(q, value, ownerorder.highOf(order, holder))
+                lower(q, value, ownerorder.highOf(order, holder), inner)
+            end
+        end
+
+        -- Asked again there: what moved can be the holder, where the value leads to it.
+        return ownerorder.link(order, holder, below)
+    end
+end
+
+--- Whether the object at `holder` may take a claim on `value`, a dynamic value: one of
+--- the answers above. The caller has a claim on the value, which the store will take
+--- over, and the holder is lent. Nothing the program can see changes.
+export function decide(h: heap.Heap*, q: claims.Queue*, holder: uint64, value: uint64): uint64
+    @unsafe do
+        if q.order == 0ULL then
+            return NOTHING
+        end
+        local c = native.pointer(q.order) as Checks*
+        if not heap.isObject(value) then
+            return counted(c, NOTHING)
+        end
+        local below = heap.objectHeader(value)
+        local above = native.pointer(holder) as heap.Header*
+        local owner = nativeobjects.counted(below)
+        local top = nativeobjects.counted(above)
+        if owner == top then
+            return counted(c, SAME_OWNER)
+        elseif leaf(c, below) or lasts(owner) or lasts(top) then
+            return counted(c, NOTHING)
+        elseif groupOf(c, below) ~= groupOf(c, above) then
+            return counted(c, OTHER_GROUP)
+        end
+        local outcome = ORDERED
+        if not ownerorder.known(native.address(owner as voidptr)) then
+            outcome = NEW
+        end
+        if not arrange(h, q, native.address(top as voidptr), owner) then
+            outcome = REFUSED
+        end
+
+        return counted(c, outcome)
+    end
+end
+
+--- Whether `table` may take an entry of `key` and `value`, whose claims it would take
+--- on the sides that aren't weak. `mode` says which are.
+export function entry(h: heap.Heap*, q: claims.Queue*, table: uint64, mode: uint64, key: uint64, value: uint64): boolean
+    @unsafe do
+        if q.order == 0ULL then
+            return true
+        end
+        local allowed = mode & weaklinks.WEAK_KEYS ~= 0ULL or decide(h, q, table, key) ~= REFUSED
+        if allowed and mode & weaklinks.WEAK_VALUES == 0ULL then
+            allowed = decide(h, q, table, value) ~= REFUSED
+        end
+        if not allowed then
+            (native.pointer(q.order) as Checks*).failed = 1ULL
+        end
+
+        return allowed
+    end
+end
