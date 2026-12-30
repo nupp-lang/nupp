@@ -155,7 +155,7 @@ local function attempted(firstError: any, callback: any, argument: any): any
     return firstError
 end
 
-local function closeInstallation(self: any): nil
+local function closeExtent(self: any): nil
     if self._released then
         return
     end
@@ -657,26 +657,31 @@ end
 local function installHandler(value: suspension.Handler, transparent: boolean): affine(contract.Installed)
     local coroutine = running()
     local previous = coroutine == nil and suspension._main or suspension._installed[coroutine]
-    -- The close runs the handler's shutdown and the pumps, which the checker cannot
-    -- prove non-suspending; the contract promises it, as it does for any provider.
-    local owned = contract.Installed(close = closeInstallation as any, handler = value)
-    -- The coroutine's slot keeps the record as well as the caller, who holds the one
-    -- obligation to close it. The extent's own state is written here rather than
-    -- declared on the record, because nothing outside this file reads it.
-    local installed: any = @unsafe own.release(owned)
-    installed._co = coroutine
-    installed._previous = previous
-    installed.transparent = transparent
-    installed._released = false
-    installed._restored = false
-    installed._parks = {}
+    -- The coroutine's slot holds the extent, whose state is this file's own, and the
+    -- caller the installation, which is the obligation to close it.
+    local extent: any = {
+        handler = value,
+        _co = coroutine,
+        _previous = previous,
+        transparent = transparent,
+        _released = false,
+        _restored = false,
+        _parks = {}
+    }
     if coroutine == nil then
-        suspension._main = installed
+        suspension._main = extent
     else
-        suspension._installed[coroutine] = installed
+        suspension._installed[coroutine] = extent
     end
 
-    return installed as contract.Installed
+    return contract.Installed(
+        -- The close runs the handler's shutdown and the pumps, which the checker cannot
+        -- prove non-suspending; the contract promises it, as it does for any provider.
+        close = function(_: any): nil
+            closeExtent(extent)
+        end as any,
+        handler = value
+    )
 end
 
 --- Installs `value` for suspensions performed on this coroutine.
