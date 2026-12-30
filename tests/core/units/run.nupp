@@ -1701,17 +1701,17 @@ UNITS[#UNITS + 1] = {
         cases[#cases + 1] = {"built", {6, 4000}, 0}
         -- Of 8,000 stores each, those the order can't tell from ones that close a
         -- cycle.
-        cases[#cases + 1] = {"built", {7, 4000}, 257}
-        cases[#cases + 1] = {"built", {8, 4000}, 261}
+        cases[#cases + 1] = {"built", {7, 4000}, 241}
+        cases[#cases + 1] = {"built", {8, 4000}, 241}
         for seed = 1, 200 do
             cases[#cases + 1] = {"random", {seed * 7919, 1000, 0}, 0}
         end
         cases[#cases + 1] = {"random", {88172645463325252, 60000, 0}, 0}
-        -- The order was asked 8,704 times, twice for a store into a table. It refused
-        -- 231 stores, and 185 of those would have closed a cycle.
-        cases[#cases + 1] = {"random", {88172645463325252, 60000, 3}, 8704}
-        cases[#cases + 1] = {"random", {88172645463325252, 60000, 1}, 231}
-        cases[#cases + 1] = {"random", {88172645463325252, 60000, 2}, 46}
+        -- The order was asked 8,685 times, twice for a store into a table. It refused
+        -- 228 stores, and 185 of those would have closed a cycle.
+        cases[#cases + 1] = {"random", {88172645463325252, 60000, 3}, 8685}
+        cases[#cases + 1] = {"random", {88172645463325252, 60000, 1}, 228}
+        cases[#cases + 1] = {"random", {88172645463325252, 60000, 2}, 43}
 
         return cases
     end
@@ -1727,10 +1727,13 @@ UNITS[#UNITS + 1] = {
         "nupp.runtime.vm.claims",
         "nupp.runtime.vm.weaklinks",
         "nupp.runtime.vm.nativeobjects",
+        "nupp.runtime.vm.ownerorder",
+        "nupp.runtime.vm.ownershipcheck",
         "nupp.runtime.core.claims",
         "nupp.runtime.core.claimtables",
         "nupp.runtime.core.coretables",
         "nupp.runtime.core.objects",
+        "nupp.runtime.core.ownershipcheck",
         "nupp.runtime.core.nativestate",
         "nupp.runtime.core.continuation",
         "nupp.runtime.core.snapshotscratch",
@@ -1743,6 +1746,9 @@ UNITS[#UNITS + 1] = {
     paths = {
         ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
         ["nupp.runtime.vm.weaklinks"] = ROOT .. "/src/nupp/runtime/vm/weaklinks.nupp",
+        ["nupp.runtime.vm.ownerorder"] = ROOT .. "/src/nupp/runtime/vm/ownerorder.nupp",
+        ["nupp.runtime.vm.ownershipcheck"] = ROOT .. "/src/nupp/runtime/vm/ownershipcheck.nupp",
+        ["nupp.runtime.core.ownershipcheck"] = ROOT .. "/src/nupp/runtime/core/ownershipcheck.nupp",
         ["nupp.runtime.vm.nativeobjects"] = ROOT .. "/src/nupp/runtime/vm/nativeobjects.nupp",
         ["nupp.runtime.core.claims"] = ROOT .. "/src/nupp/runtime/core/claims.nupp",
         ["nupp.runtime.core.claimtables"] = ROOT .. "/src/nupp/runtime/core/claimtables.nupp",
@@ -1773,7 +1779,7 @@ UNITS[#UNITS + 1] = {
         for seed = 1, 6 do
             cases[#cases + 1] = {"damaged", {seed, seed * 5, 3}, 0}
         end
-        for which = 1, 4 do
+        for which = 1, 5 do
             cases[#cases + 1] = {"corners", {which}, 0}
         end
 

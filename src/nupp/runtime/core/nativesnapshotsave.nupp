@@ -21,6 +21,7 @@ const values = require("nupp.runtime.vm.values")
 const claims = require("nupp.runtime.vm.claims")
 const hashes = require("nupp.runtime.vm.objecttable")
 const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const ownerorder = require("nupp.runtime.vm.ownerorder")
 const nativeclaims = require("nupp.runtime.core.claims")
 const continuation = require("nupp.runtime.core.continuation")
 const strings = require("nupp.runtime.core.corestrings")
@@ -484,8 +485,40 @@ local function giveKeys(w: voidptr): nil
     end
 end
 
+-- Writes the range of each owner that has one, after the roots, and answers how many.
+local function owners(w: voidptr, q: claims.Queue*): uint64
+    local many: uint64 = 0ULL
+    @unsafe do
+        local order = native.pointer(q.order) as ownerorder.Order*
+        local out = rootsOut(w)
+        local index: uint64 = 0ULL
+        while q.order ~= 0ULL and index < scratch.words(metOf(w)) do
+            local owner = scratch.wordAt(metOf(w), index)
+            index = index + 1ULL
+            if ownerorder.known(owner) then
+                local holder = ownerorder.holderOf(order, owner)
+                if holder > ownerorder.GONE then
+                    -- One that nothing leads to any more will never be asked about.
+                    local place = format.find(placesOf(w), holder)
+                    holder = ownerorder.GONE
+                    if place ~= 0ULL then
+                        holder = place + format.HOLDER_PAST
+                    end
+                end
+                scratch.push(out, index)
+                scratch.push(out, ownerorder.lowOf(order, owner))
+                scratch.push(out, ownerorder.highOf(order, owner))
+                scratch.push(out, holder)
+                many = many + 1ULL
+            end
+        end
+    end
+
+    return many
+end
+
 -- Puts the parts together in `out`.
-local function assemble(w: voidptr, out: voidptr, methods: uint64, roots: uint64): nil
+local function assemble(w: voidptr, out: voidptr, methods: uint64, roots: uint64, many: uint64): nil
     local types = scratch.runLength(typesOut(w))
     local objects = scratch.runLength(objectsOut(w))
     local rest = scratch.runLength(rootsOut(w))
@@ -503,6 +536,7 @@ local function assemble(w: voidptr, out: voidptr, methods: uint64, roots: uint64
     native.store64(head, native.index(format.OBJECTS_AT), scratch.words(metOf(w)))
     native.store64(head, native.index(format.ROOTS_AT), roots)
     native.store64(head, native.index(format.STRINGS_AT), methods)
+    native.store64(head, native.index(format.OWNERS_AT), many)
     local at = base + format.HEAD_BYTES
     scratch.copy(at, scratch.runBase(typesOut(w)), types)
     at = at + types
@@ -565,7 +599,7 @@ local function write(w: voidptr, q: claims.Queue*, roots: uint64, count: uint64,
     if @unsafe work.status ~= format.OK then
         return @unsafe work.status
     end
-    assemble(w, out, methods, count)
+    assemble(w, out, methods, count, owners(w, q))
 
     return verify(w, out)
 end

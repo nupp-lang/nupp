@@ -143,7 +143,7 @@ local function small(q: claims.Queue*, o: heap.Header*): boolean
         local kind = o.kind as uint64
         if kind == heap.KIND_TABLE then
             local t = native.pointer(native.address(o as voidptr) + heap.HEADER_BYTES) as heap.TableBody*
-            return (o.aux as uint64) & 3ULL == 0ULL and t.hashCap <= FEW and o.auxLen <= FEW
+            return (o.aux as uint64) & 3ULL == 0ULL and t.hashLen <= FEW and o.auxLen <= FEW
         elseif kind ~= heap.KIND_NATIVE or o.aux as uint64 == nativeobjects.REGION then
             return false
         end

@@ -14,6 +14,7 @@ and an object by its place among the snapshot's objects.
     word 5      how many objects
     word 6      how many roots
     word 7      the table that strings have their methods from, a reference
+    word 8      how many owners the check of stores has a range for
 
 The types follow, each its identity and then its layout, as nupp.runtime.vm.nativeobjects
 has one. Then the objects. The first word of each is its kind, its flags from bit 8, and
@@ -35,9 +36,14 @@ A reference in an object is the place of what it leads to, from 1, or 0 for nil.
 dynamic value the same place stands under the tag of an object. An entry of a table whose
 value is nil was removed. It is there for a traversal that stopped at it.
 
-The roots are last, each its form and its word. A chain of frames has the count of its
+The roots follow, each its form and its word. A chain of frames has the count of its
 frames for a word, and then for each, the innermost first: the identity of its point, or 0
 for one of the runtime's own; what that is for, or 0; how many words; and the words.
+
+The owners are last, those with the lowest place first, each four words: its place, the
+two ends of its range, and its holder as nupp.runtime.vm.ownerorder has it, a holder that
+is there by its place with `HOLDER_PAST` added. Without them a store could be refused
+that the program which was saved accepts, or the other way around.
 
 No count of claims is in a snapshot, and no link of a weak place. Both follow from the
 references (nupp.runtime.core.nativesnapshotcheck).
@@ -83,7 +89,15 @@ export const TYPES_AT: uint64 = 32ULL
 export const OBJECTS_AT: uint64 = 40ULL
 export const ROOTS_AT: uint64 = 48ULL
 export const STRINGS_AT: uint64 = 56ULL
-export const HEAD_BYTES: uint64 = 64ULL
+export const OWNERS_AT: uint64 = 64ULL
+export const HEAD_BYTES: uint64 = 72ULL
+
+--- What the place of an owner's holder is written with, past the words that say there
+--- is none.
+export const HOLDER_PAST: uint64 = 2ULL
+
+--- The bytes the range of an owner takes.
+export const OWNER_BYTES: uint64 = 32ULL
 
 --- The kinds of objects.
 export const CONSTANT: uint64 = 1ULL
@@ -200,8 +214,10 @@ export struct Work
     objects: uint64
     types: uint64
 
-    --- Where the roots start.
+    --- Where the roots start, and the owners.
     roots: uint64
+
+    owners: uint64
 
     --- The bytes the restored objects may still take.
     budget: uint64

@@ -12,6 +12,8 @@ const values = require("nupp.runtime.vm.values")
 const childwalk = require("nupp.runtime.vm.childwalk")
 const claims = require("nupp.runtime.vm.claims")
 const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const ownerorder = require("nupp.runtime.vm.ownerorder")
+const answers = require("nupp.runtime.vm.ownershipcheck")
 const context = require("nupp.runtime.core.context")
 const guestscope = require("nupp.runtime.core.guestscope")
 const nativeclaims = require("nupp.runtime.core.claims")
@@ -22,6 +24,7 @@ const tables = require("nupp.runtime.core.coretables")
 const ints = require("nupp.runtime.core.coreintegers")
 const nativestate = require("nupp.runtime.core.nativestate")
 const objects = require("nupp.runtime.core.objects")
+const ownershipcheck = require("nupp.runtime.core.ownershipcheck")
 const scratch = require("nupp.runtime.core.snapshotscratch")
 const format = require("nupp.runtime.core.nativesnapshotformat")
 const snapshot = require("nupp.runtime.core.nativesnapshot")
@@ -243,6 +246,15 @@ local function worldIn(borrows a: arena.Arena*, borrows h: heap.Heap*, turned: u
         local ctx = native.pointer(world.ctx)
         native.store64(ctx, context.SERVICE_SCOPE, services)
         objects.start(ctx, layouts)
+        -- Every type can lead to every other.
+        local groups = room(a, (TYPES + 1ULL) * 8ULL)
+        put(groups, 0ULL, TYPES)
+        kind = 1ULL
+        while kind <= TYPES do
+            put(groups, kind, answers.DYNAMIC)
+            kind = kind + 1ULL
+        end
+        ownershipcheck.start(ctx, groups, false)
         nativestate.start(ctx, 0ULL, 0ULL)
         world.text = room(a, 6000ULL)
         world.pairs = room(a, 96ULL)
@@ -359,12 +371,36 @@ local function addressOf(value: uint64): uint64
     return 0ULL
 end
 
--- Fills the fields at `at`, all 0, with claims on `strong` and `value`.
-local function fill(world: World*, at: uint64, number: uint64, strong: uint64, weak: uint64, value: uint64): nil
+-- Claims `value` for the object at `holder`, or answers nil where that may not have it.
+local function admitted(world: World*, holder: uint64, value: uint64): uint64
     @unsafe do
+        local h = heapOf(world.ctx)
         local q = queueOf(world.ctx)
-        claims.retain(q, strong)
         claims.retain(q, value)
+        local outcome = ownershipcheck.check(native.pointer(world.ctx), holder, value)
+        if outcome == answers.REFUSED or outcome == answers.SAME_OWNER then
+            claims.release(h, q, value)
+            return values.NIL
+        end
+
+        return value
+    end
+end
+
+-- Fills the fields at `at` of the object at `holder`, all 0, with claims on `strong`
+-- and `value`.
+local function fill(
+    world: World*,
+    holder: uint64,
+    at: uint64,
+    number: uint64,
+    strong: uint64,
+    weak: uint64,
+    value: uint64
+): nil
+    @unsafe do
+        strong = admitted(world, holder, strong)
+        value = admitted(world, holder, value)
         put(at, 0ULL, number)
         put(at, 1ULL, addressOf(strong))
         put(at, 3ULL, value)
@@ -403,9 +439,8 @@ local function ring(world: World*, count: uint64, outside: uint64): uint64
             put(made + heap.HEADER_BYTES, 3ULL, values.NIL)
             nativeclaims.weaken(ctx, made + heap.HEADER_BYTES + WEAKLY, first)
             local element = push(world, list)
-            claims.retain(queueOf(world.ctx), outside)
             put(element, 1ULL, made)
-            put(element, 3ULL, outside)
+            put(element, 3ULL, admitted(world, list, outside))
             nativeclaims.weaken(ctx, element + WEAKLY, addressOf(outside))
             last = made
             i = i + 1ULL
@@ -485,9 +520,24 @@ local function newClosure(world: World*, number: uint64, strong: uint64, value: 
         put(world.text, 0ULL, codeFor(world))
         put(world.text, 1ULL, numberOf(world, CLOSURE))
         local made = objects.makeClosure(native.pointer(world.ctx), world.text)
-        fill(world, made + heap.HEADER_BYTES, codeFor(world), strong, strong, value)
+        fill(world, made, made + heap.HEADER_BYTES, codeFor(world), strong, strong, value)
 
         return values.TAG_OBJ | made
+    end
+end
+
+-- What the check of stores answered so far.
+local function asked(world: World*): uint64
+    @unsafe do
+        local ctx = native.pointer(world.ctx)
+
+        return ownershipcheck.count(
+            ctx,
+            answers.NEW
+        ) + ownershipcheck.count(
+            ctx,
+            answers.ORDERED
+        ) * 1009ULL + ownershipcheck.count(ctx, answers.REFUSED) * 1000033ULL
     end
 end
 
@@ -504,15 +554,17 @@ local function step(world: World*, x: uint64, most: uint64): uint64
         local third = word(rootAt(world, ((x >> 24ULL) & 0xffULL) % ROOTS))
         local at = fieldsOf(world, held)
         local seen: uint64 = 0ULL
+        local answered = asked(world)
         if op < 5ULL then
             local made = fresh(world, 8ULL, x >> 32ULL)
-            fill(world, (made & values.PAYLOAD) + heap.HEADER_BYTES, x >> 32ULL, other, held, third)
+            local object = made & values.PAYLOAD
+            fill(world, object, object + heap.HEADER_BYTES, x >> 32ULL, other, held, third)
             claims.replace(h, q, root, made)
         elseif op < 8ULL then
             local made = objects.makeList(native.pointer(world.ctx), numberOf(world, LIST), (x >> 32ULL) & 3ULL)
             local i: uint64 = 0ULL
             while i < (x >> 36ULL) & 7ULL do
-                fill(world, push(world, made), i, other, held, third)
+                fill(world, made, push(world, made), i, other, held, third)
                 i = i + 1ULL
             end
             claims.replace(h, q, root, values.TAG_OBJ | made)
@@ -544,12 +596,18 @@ local function step(world: World*, x: uint64, most: uint64): uint64
                 claims.replace(h, q, root, value)
             end
         elseif at ~= 0ULL then
-            if op < 22ULL then
+            if op >= 20ULL and op < 22ULL and heap.objectHeader(held).epoch as uint64 ~= nativeobjects.ELSEWHERE then
+                -- Both were there before, so this can close a ring, and is refused
+                -- then.
+                if heap.isObject(other) then
+                    claims.replaceAddress(h, q, at + STRONG, addressOf(admitted(world, held & values.PAYLOAD, other)))
+                end
+            elseif op < 22ULL then
                 nativeclaims.weaken(native.pointer(world.ctx), at + WEAKLY, addressOf(other))
             elseif op < 24ULL then
                 if isKind(world, held, LIST) and heap.objectHeader(held).epoch as uint64 ~= nativeobjects.ELSEWHERE then
                     local made = fresh(world, 8ULL, x)
-                    fill(world, push(world, held & values.PAYLOAD), x, made, other, values.TRUE)
+                    fill(world, held & values.PAYLOAD, push(world, held & values.PAYLOAD), x, made, other, values.TRUE)
                     claims.release(h, q, made)
                 end
             else
@@ -571,7 +629,7 @@ local function step(world: World*, x: uint64, most: uint64): uint64
         end
         nativeclaims.settle(h, q, most)
 
-        return seen * 31ULL + h.liveCount * 1000003ULL + q.waiting * 101ULL
+        return seen * 31ULL + (asked(world) - answered) * 7ULL + h.liveCount * 1000003ULL + q.waiting * 101ULL
     end
 end
 
@@ -662,6 +720,26 @@ local function tablesDiffer(p: uint64, a: uint64, b: uint64): uint64
     end
 end
 
+-- Where the order of owners is.
+local function orderOf(world: World*): uint64
+    return @unsafe queueOf(world.ctx).order
+end
+
+-- How the ranges of two owners differ, if they have some.
+local function rangesDiffer(p: uint64, one: World*, other: World*, a: uint64, b: uint64): uint64
+    local x = @unsafe native.pointer(orderOf(one)) as ownerorder.Order*
+    local y = @unsafe native.pointer(orderOf(other)) as ownerorder.Order*
+    local bad = miss(ownerorder.lowOf(x, a) == ownerorder.lowOf(y, b))
+    bad = bad + miss(ownerorder.highOf(x, a) == ownerorder.highOf(y, b))
+    local holder = ownerorder.holderOf(x, a)
+    local twin = ownerorder.holderOf(y, b)
+    if holder > ownerorder.GONE and twin > ownerorder.GONE then
+        return bad + pairOf(p, holder, twin)
+    end
+
+    return bad + miss(holder == twin)
+end
+
 -- How the objects at `a` and `b` differ, beside what they lead to.
 local function objectsDiffer(p: uint64, one: World*, other: World*, a: uint64, b: uint64): uint64
     @unsafe do
@@ -673,15 +751,16 @@ local function objectsDiffer(p: uint64, one: World*, other: World*, a: uint64, b
             return bad
         end
         if kind == heap.KIND_TABLE then
-            return miss(x.aux == y.aux) + tablesDiffer(p, a, b)
+            return miss(x.aux == y.aux) + rangesDiffer(p, one, other, a, b) + tablesDiffer(p, a, b)
         elseif kind == heap.KIND_STR then
             return miss(x.auxLen == y.auxLen) + wordsDiffer(x.auxPtr, y.auxPtr, x.auxLen)
         elseif kind == heap.KIND_INTEGER then
             return miss(x.auxLen == y.auxLen)
         end
+        bad = rangesDiffer(p, one, other, a, b)
         local number = x.aux as uint64
         if number == nativeobjects.REGION or y.aux as uint64 == nativeobjects.REGION then
-            bad = miss(x.aux == y.aux and nativeobjects.chunksOf(a) == nativeobjects.chunksOf(b))
+            bad = bad + miss(x.aux == y.aux and nativeobjects.chunksOf(a) == nativeobjects.chunksOf(b))
             bad = bad + miss(nativeobjects.freeOf(a) == nativeobjects.freeOf(b))
             local member = nativeobjects.memberOf(a)
             local twin = nativeobjects.memberOf(b)
@@ -692,7 +771,7 @@ local function objectsDiffer(p: uint64, one: World*, other: World*, a: uint64, b
             end
             return bad + miss(member == twin)
         end
-        bad = miss(x.auxLen == y.auxLen)
+        bad = bad + miss(x.auxLen == y.auxLen)
         if x.epoch as uint64 == nativeobjects.ELSEWHERE then
             bad = bad + pairOf(p, word(a - 8ULL), word(b - 8ULL))
         end
@@ -865,9 +944,12 @@ local function leftOf(world: World*): uint64
     @unsafe do
         local h = heapOf(world.ctx)
         local q = queueOf(world.ctx)
+        local order = native.pointer(orderOf(world)) as ownerorder.Order*
 
         return miss(
             h.liveCount == 3ULL
+        ) + miss(
+            order.count == 0ULL
         ) + miss(claims.linksOf(q).count == 0ULL) + miss(q.waiting == 0ULL and h.released.count == 0ULL)
     end
 end
@@ -909,6 +991,7 @@ end
 
 local function finish(world: World*): nil
     @unsafe do
+        ownershipcheck.stop(native.pointer(world.ctx))
         objects.stop(native.pointer(world.ctx))
         heap.destroy(heapOf(world.ctx))
     end
@@ -1161,7 +1244,8 @@ end
 -- A node with a claim on `strong` and none of its own yet but the caller's.
 local function node(world: World*, number: uint64, strong: uint64): uint64
     local made = fresh(world, 8ULL, number)
-    fill(world, (made & values.PAYLOAD) + heap.HEADER_BYTES, number, strong, values.NIL, values.NIL)
+    local object = made & values.PAYLOAD
+    fill(world, object, object + heap.HEADER_BYTES, number, strong, values.NIL, values.NIL)
 
     return made
 end
@@ -1365,7 +1449,7 @@ local function twice(one: World*, other: World*, out: voidptr): uint64
         local list = objects.makeList(native.pointer(one.ctx), numberOf(one, LIST), 2ULL)
         set(one, 0ULL, values.TAG_OBJ | list)
         set(one, 1ULL, fresh(one, 3ULL, 1ULL))
-        fill(one, push(one, list), 1ULL, values.NIL, word(rootAt(one, 0ULL)), word(rootAt(one, 1ULL)))
+        fill(one, list, push(one, list), 1ULL, values.NIL, word(rootAt(one, 0ULL)), word(rootAt(one, 1ULL)))
         local bad = miss(saved(one, out) == format.OK)
         bad = bad + miss(restored(other, native.load64(out, 0), native.load64(out, 8)) == format.OK)
         local old = word(rootAt(other, 0ULL))
@@ -1387,6 +1471,96 @@ local function twice(one: World*, other: World*, out: voidptr): uint64
     end
 end
 
+-- Asks for each store among the objects of `ordered`: only one that leads up the chain
+-- closes a ring.
+local function chained(world: World*): uint64
+    @unsafe do
+        local bad: uint64 = 0ULL
+        local from: uint64 = 1ULL
+        while from <= 3ULL do
+            local to: uint64 = 1ULL
+            while to <= 4ULL do
+                if from ~= to then
+                    local holder = addressOf(word(rootAt(world, from)))
+                    local taken = admitted(world, holder, word(rootAt(world, to)))
+                    bad = bad + miss((taken == values.NIL) == (from < to and to < 4ULL))
+                    claims.release(heapOf(world.ctx), queueOf(world.ctx), taken)
+                end
+                to = to + 1ULL
+            end
+            from = from + 1ULL
+        end
+
+        return bad
+    end
+end
+
+-- A restored program accepts and refuses the stores that the saved one does.
+local function ordered(one: World*, other: World*, out: voidptr): uint64
+    @unsafe do
+        -- 3 holds 2, which holds 1. What held 1 besides is gone, as is what held 4.
+        set(one, 1ULL, node(one, 1ULL, values.NIL))
+        set(one, 4ULL, node(one, 4ULL, values.NIL))
+        set(one, 5ULL, node(one, 5ULL, word(rootAt(one, 4ULL))))
+        set(one, 2ULL, node(one, 2ULL, word(rootAt(one, 1ULL))))
+        set(one, 3ULL, node(one, 3ULL, word(rootAt(one, 2ULL))))
+        set(one, 5ULL, node(one, 5ULL, word(rootAt(one, 1ULL))))
+        set(one, 5ULL, values.NIL)
+        nativeclaims.settle(heapOf(one.ctx), queueOf(one.ctx), ALL)
+        local order = native.pointer(orderOf(one)) as ownerorder.Order*
+        local bad = miss(ownerorder.holderOf(order, addressOf(word(rootAt(one, 4ULL)))) == ownerorder.GONE)
+        bad = bad + miss(moved(one, other, out) == format.OK) + differ(one, other)
+        bad = bad + chained(one) + chained(other)
+        -- Rows that no program has.
+        bad = bad + miss(saved(one, out) == format.OK)
+        local bytes = native.load64(out, 0)
+        local length = native.load64(out, 8)
+        local many = word(bytes + format.OWNERS_AT)
+        local first = bytes + length - many * format.OWNER_BYTES
+        bad = bad + miss(many == 4ULL)
+        leave(other)
+        local which: uint64 = 0ULL
+        while which < 6ULL do
+            local at = first
+            local now = word(first + format.OWNER_BYTES)
+            if which == 0ULL then
+                now = 0ULL
+            elseif which == 1ULL then
+                now = word(bytes + format.OBJECTS_AT) + 1ULL
+            elseif which == 3ULL then
+                -- Its low end above its high one.
+                at = first + 8ULL
+                now = ownerorder.HIGHEST
+            elseif which == 4ULL then
+                at = first + 24ULL
+                now = word(bytes + format.OBJECTS_AT) + format.HOLDER_PAST + 1ULL
+            elseif which == 5ULL then
+                at = bytes + format.OWNERS_AT
+                now = many - 1ULL
+            end
+            local was = word(at)
+            put(at, 0ULL, now)
+            put(bytes + format.HASH_AT, 0ULL, format.hashOf(bytes, length))
+            bad = bad + miss(restored(other, bytes, length) == format.DAMAGED)
+            put(at, 0ULL, was)
+            which = which + 1ULL
+        end
+        put(bytes + format.HASH_AT, 0ULL, format.hashOf(bytes, length))
+        -- A program that doesn't check its stores takes it too.
+        local q = queueOf(other.ctx)
+        nativeclaims.settle(heapOf(other.ctx), q, ALL)
+        local kept = q.order
+        q.order = 0ULL
+        bad = bad + miss(restored(other, bytes, length) == format.OK)
+        leave(other)
+        nativeclaims.settle(heapOf(other.ctx), q, ALL)
+        q.order = kept
+        snapshot.drop(out)
+
+        return bad
+    end
+end
+
 --- Snapshots that are refused, and corners that the random programs don't reach.
 export function corners(which: uint64): uint64
     local bad: uint64 = 0ULL
@@ -1404,6 +1578,8 @@ export function corners(which: uint64): uint64
                 bad = strangers(one, other, out)
             elseif which == 3ULL then
                 bad = tabled(one, other, out)
+            elseif which == 4ULL then
+                bad = ordered(one, other, out)
             else
                 bad = twice(one, other, out)
             end
