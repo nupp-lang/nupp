@@ -85,6 +85,19 @@ place_ffi() {
     die 'libffi named no library'
 }
 
+# Write the bundle that goes with a program in $1. The bridge asks for one, and a program
+# has nothing in it. `scripts/core-cli install nupp-core compiler.bundle` takes the two as
+# this checkout's compiler, where the program is one.
+place_bundle() {
+    {
+        printf 'NUPPCORE\001\000\000\000\000\000\000\000\004\000\000\000\000\000\000\000'
+        printf '\000\000\000\000\000\000\000\000\010\000\000\000\000\000\000\000'
+        printf '\010\000\000\000\000\000\000\000\000\000\020\000\000\000\000\000'
+        printf '\002\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000'
+        printf '\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000'
+    } > "$1/compiler.bundle"
+}
+
 # Compile what links the runtime Nupp's own backends built, with what follows
 # the objects' directory ahead of each source.
 compile_owned() {
@@ -245,6 +258,7 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
                 "$common/main.c" "$stage_native"/runtime/*.o -o "$stage_native/nupp-core.exe"
             if [ -n "$program" ]; then
                 place_ffi "$stage"
+                place_bundle "$stage"
             fi
         else
             link_http "$common/main.c" -o "$stage_native/nupp-core.exe"
@@ -455,6 +469,7 @@ for file in "$stage"/lib/*.dylib "$stage"/lib/*.so "$stage"/lib/*.so.* "$stage"/
 done
 if [ -n "$program" ]; then
     place_ffi "$OUT"
+    place_bundle "$OUT"
 fi
 mv "$OUT/nupp-core$pending" "$OUT/nupp-core"
 mv "$OUT/nupp-core-guard$pending" "$OUT/nupp-core-guard"
