@@ -1,0 +1,96 @@
+-- Code that is loaded as it runs, from the typed IR and on the running program's values
+-- (nupp.core.ir.hosted), as a compile-time body is in a native compiler.
+local test = require("assert")
+local loader: any = require
+local chunks: any = loader("nupp.compiler.vm.corechunk")
+local hosted: any = loader("nupp.core.ir.hosted")
+
+local M = {}
+
+-- The chunk `text`, which names nothing global, as a function.
+local function chunk(text: string): any
+    local bytes, problem = chunks.compileClosed(text, "sample", true)
+    assert(bytes ~= nil, problem)
+
+    return hosted.load(bytes, "sample")()
+end
+
+function M.aChunkSharesItsValues(): nil
+    local given: any = {1, 2, 3}
+    local add = chunk(
+        [[
+local list, note = ...
+local sum = 0
+for index = 1, #list do
+    sum = sum + list[index]
+end
+list.sum = sum
+note(sum)
+return function(more)
+    sum = sum + more
+    return sum, list
+end]]
+    )
+    local noted: any = nil
+    local more = add(given, function(sum: any): nil
+        noted = sum
+    end)
+    test.eq(given.sum, 6)
+    test.eq(noted, 6)
+    test.eq(more(4), 10)
+    local again, same = more(5)
+    test.eq(again, 15)
+    assert(same == given)
+end
+
+-- A pack goes to the library as so many values, after what the call has beside it.
+function M.aTextIsFormattedFromAllItsValues(): nil
+    local shows = chunk(
+        "local function shown(...)\n    return (\"%d-%d-%d-%d-%d\"):format(...)\nend\nreturn shown(1, ...)"
+    )
+    test.eq(shows(2, 3, 4, 5), "1-2-3-4-5")
+end
+
+function M.anErrorSaysWhereTheChunkWas(): nil
+    local reads = chunk("local base = ...\nreturn base.first.second")
+    local ok, problem = pcall(reads, {})
+    test.eq(ok, false)
+    test.eq(problem, "sample:2: attempt to index a nil value")
+end
+
+function M.anErrorOfWhatItCallsIsAsItWas(): nil
+    local raised = {}
+    local calls = chunk("local f = ...\nlocal got = f()\nreturn got")
+    local ok, problem = pcall(calls, function(): nil
+        error(raised)
+    end)
+    test.eq(ok, false)
+    assert(problem == raised)
+end
+
+-- Two calls whose results are read after both: each has a pack of its own.
+function M.theResultsOfTextCallsAreTheirOwn(): nil
+    local finds = chunk(
+        [[
+local text = ...
+local from, to = text:find("b+")
+local first, second = text:match("(a)(b)")
+local one, two = text:byte(1, 2)
+return from, to, first, second, one, two]]
+    )
+    local from, to, first, second, one, two = finds("aabbc")
+    test.eq(from, 3)
+    test.eq(to, 4)
+    test.eq(first, "a")
+    test.eq(second, "b")
+    test.eq(one, 97)
+    test.eq(two, 97)
+end
+
+function M.aCallRunsOnAfterOneThatFailed(): nil
+    local divides = chunk("local a, b = ...\nreturn a // b")
+    test.eq(pcall(divides, 1, 0), false)
+    test.eq(divides(7, 2), 3)
+end
+
+return M

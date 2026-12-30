@@ -115,6 +115,26 @@ return sum(10)
 end
 
 -- What a call gives is passed on as it is, not as one value.
+function M.aComparisonWithTextIsATruth(): nil
+    local g = named(
+        lowered(
+            [[
+local function isText(value: any): boolean
+    return value == "text"
+end
+local function areSame(first: any, second: any): boolean
+    return first == second
+end
+return isText("text"), areSame(1, 1)
+]]
+        ),
+        "isText"
+    )
+    test.eq(count(g, "dynamic.binary"), 0)
+    test.eq(count(g, "call.library"), 1)
+    test.eq(count(g, "raise"), 0)
+end
+
 function M.everyResultOfACallIsReturned(): nil
     local results = given(
         lowered(
