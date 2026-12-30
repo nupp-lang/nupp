@@ -59,7 +59,7 @@ const MAKE_LIST_WITHIN = "nupp.runtime.core.objects.makeListWithin"
 
 --- Frees an object that isn't finished. A field that isn't filled is 0, so it lets go
 --- of what each holds, the last field first, and runs no drop of the object's type.
-const DISCARD = "nupp.runtime.core.objects.discard"
+export const DISCARD = "nupp.runtime.core.objects.discard"
 
 export const OPEN = "nupp.runtime.core.objects.openRegion"
 export const CLOSE = "nupp.runtime.core.objects.closeRegion"
@@ -500,6 +500,17 @@ local function pop(l: Lowering, at: integer): nil
     state.giveAll(l, at, parts)
 end
 
+--- Ends the claims on the dynamic values `words`, in their order.
+export function releaseWords(l: Lowering, words: {integer}): nil
+    for first = 1, #words, SEVERAL do
+        local takes: {integer} = {}
+        for index = first, first + SEVERAL - 1 do
+            takes[#takes + 1] = words[index] or state.word(l, values.NIL as integer)
+        end
+        calls.run(l, RELEASE_SEVERAL, takes, false)
+    end
+end
+
 -- Releases what operation `at` takes, the last value first. That is on a way out that
 -- is seldom gone, so it is short and not fast.
 local function releaseEach(l: Lowering, at: integer): nil
@@ -513,13 +524,7 @@ local function releaseEach(l: Lowering, at: integer): nil
                 or state.binary(l, ir.OP_BOR, value, state.word(l, values.TAG_OBJ as integer))
         end
     end
-    for first = 1, #words, SEVERAL do
-        local takes: {integer} = {}
-        for index = first, first + SEVERAL - 1 do
-            takes[#takes + 1] = words[index] or state.word(l, values.NIL as integer)
-        end
-        calls.run(l, RELEASE_SEVERAL, takes, false)
-    end
+    releaseWords(l, words)
 end
 
 --- Lowers an operation that makes, claims or releases, and answers whether `at` is one.

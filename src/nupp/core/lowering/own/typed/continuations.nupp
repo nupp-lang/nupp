@@ -21,9 +21,11 @@ that is a block of its own, which takes what a frame keeps and what the call gav
 
 const calls = require("nupp.core.lowering.own.typed.calls")
 const ir = require("nupp.compiler.backend.ir")
+const leaving = require("nupp.core.lowering.own.typed.leaving")
 const objects = require("nupp.core.lowering.own.typed.objects")
 const reading = require("nupp.core.lowering.own.typed.reading")
 const state = require("nupp.core.lowering.own.typed.state")
+const unwinding = require("nupp.core.lowering.own.typed.unwinding")
 const {type Lowering} = require("nupp.core.lowering.own.typed.state")
 const {type Point} = require("nupp.core.ir.points")
 
@@ -55,7 +57,8 @@ local function addSaves(l: Lowering): nil
         local signature = state.signatureOf(l, at)
         if signature.fails then
             local failed = state.compare(l, state.DIFFERENT, save.status, state.word(l, state.SUSPENDED))
-            state.leave(l, failed, state.targetOf(l, at, 1), state.passedBy(l, at, 1, save.status))
+            local label, passes = leaving.towards(l, at, 1, save.status)
+            state.leave(l, failed, label, passes)
             l.cold[#f.blockStart] = true
         end
         local values: {integer} = {}
@@ -117,11 +120,12 @@ local function addLosses(l: Lowering): nil
         local signature = state.signatureOf(l, at)
         if signature.fails then
             local failed = state.compare(l, state.DIFFERENT, loss.status, state.word(l, state.DROPPED))
-            state.leave(l, failed, state.targetOf(l, at, 1), state.passedBy(l, at, 1, loss.status))
+            local label, passes = leaving.towards(l, at, 1, loss.status)
+            state.leave(l, failed, label, passes)
             l.cold[#l.f.blockStart] = true
         end
         local drop = signature.fails and 2 or 1
-        state.go(l, state.targetOf(l, at, drop), state.passedBy(l, at, drop))
+        state.go(l, leaving.towards(l, at, drop, 0))
     end
 end
 
@@ -133,6 +137,7 @@ export function addSeldom(l: Lowering): nil
     calls.addCatches(l)
     addSaves(l)
     calls.addStubs(l)
+    unwinding.add(l)
     l.losses, l.saves = {}, {}
 end
 

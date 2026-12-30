@@ -7,6 +7,7 @@ const {type Immediates, type Passed, type Signature} = require("nupp.core.ir.gra
 const {type Types} = require("nupp.core.lowering.own.typed.shapes")
 const {type Graph} = require("nupp.core.lowering.own.typed.reading")
 const {type Point} = require("nupp.core.ir.points")
+const cleanup = require("nupp.core.lowering.own.typed.cleanup")
 const reading = require("nupp.core.lowering.own.typed.reading")
 
 --- What the runtime decides that a function's code knows.
@@ -87,11 +88,11 @@ export const NOT_BELOW_WORDS = ir.condition("uge")
 export const FLOAT_DIFFERENT = ir.condition("ne")
 export const FLOAT_BELOW = ir.condition("lt")
 
---- A failure edge with a block of its own: what that is called, the edge, and what
---- `FAILURE` is given.
+--- A failure edge with a block of its own: what that is called, its operation, and
+--- what `FAILURE` is given.
 local type Stub = {
     label: integer,
-    edge: integer,
+    at: integer,
     placed: integer
 }
 
@@ -123,6 +124,14 @@ export type Detour = {
     at: integer,
     owed: {Owed},
     reason: string
+}
+
+--- A block that adds an error to the block's own `error`, whose value counts from 0,
+--- and goes on to `step` of the plan.
+local type Adding = {
+    label: integer,
+    error: integer,
+    step: integer
 }
 
 --- The state of one lowering.
@@ -171,6 +180,15 @@ export type Lowering = {
 
     -- Whether a check goes to the function's block for raising.
     raises: boolean,
+
+    -- The plan of the blocks that standard unwinds share, what edges call the steps
+    -- they go to, and the errors that new ones are added to. `ending` is what they call
+    -- the block that ends the function, or 0 for none
+    -- (nupp.core.lowering.own.typed.leaving).
+    plan: cleanup.Plan,
+    steps: {[integer]: integer},
+    adding: {Adding},
+    ending: integer,
     cold: {[integer]: boolean},
 
     -- What an edge calls a block that has no number yet, below 0: block `b` of the
@@ -482,26 +500,33 @@ export function placed(l: Lowering, at: integer, reason: string): integer
     return reading.positionOf(l.g, at) << REASON_BITS | (REASONS[reason] as integer)
 end
 
---- Whether `block` only raises the error it is given.
-export function onlyRaises(l: Lowering, block: integer): boolean
+--- Whether operation `at` failing only raises its error.
+export function onlyRaises(l: Lowering, at: integer): boolean
     local g = l.g
+    local edge = reading.edgesFrom(g, at)
+    if reading.unwinds(g, edge) then
+        local exit = reading.exitsOf(g, at).failed
+
+        return #exit.claims == 0 and exit.error < 0
+    end
+    local block = reading.targetOf(g, edge)
     if reading.lengthOf(g, block) ~= 1 or reading.parameterCount(g, block) ~= 1 then
         return false
     end
-    local at = reading.firstOf(g, block)
+    local last = reading.firstOf(g, block)
 
-    return nameOf(l, at) == "raise" and operandId(l, at, 1) == reading.definedAt(g, reading.parametersFrom(g, block))
+    return nameOf(l, last) == "raise"
+        and operandId(l, last, 1) == reading.definedAt(g, reading.parametersFrom(g, block))
 end
 
 -- What an edge to where operation `at` fails for `reason` names, and passes.
 local function failure(l: Lowering, at: integer, reason: string): (integer, {integer})
-    local edge = reading.edgesFrom(l.g, at)
-    if onlyRaises(l, reading.targetOf(l.g, edge)) then
+    if onlyRaises(l, at) then
         l.raises = true
         return raising(l), {word(l, placed(l, at, reason))}
     end
     local label = named(l)
-    l.stubs[#l.stubs + 1] = {label = label, edge = edge, placed = placed(l, at, reason)}
+    l.stubs[#l.stubs + 1] = {label = label, at = at, placed = placed(l, at, reason)}
 
     return label, {}
 end

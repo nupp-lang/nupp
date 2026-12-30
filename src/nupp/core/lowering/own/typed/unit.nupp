@@ -67,7 +67,8 @@ local function loopsOf(g: reading.Graph): {{integer}}
         local first = reading.firstOf(g, block)
         for at = first, first + reading.lengthOf(g, block) - 1 do
             for index = 0, reading.edgeCount(g, at) - 1 do
-                local target = reading.targetOf(g, reading.edgesFrom(g, at) + index)
+                local edge = reading.edgesFrom(g, at) + index
+                local target = reading.unwinds(g, edge) and block + 1 or reading.targetOf(g, edge)
                 if target <= block then
                     loops[#loops + 1] = {target, block}
                 end

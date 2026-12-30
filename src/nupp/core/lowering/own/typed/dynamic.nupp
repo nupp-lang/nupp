@@ -56,7 +56,7 @@ const ERROR_VALUE = "nupp.runtime.core.failure.value"
 const ERROR_LOST = "nupp.runtime.core.failure.lost"
 
 --- Takes two errors and gives the first with the text of the second.
-const ERROR_ADD = "nupp.runtime.core.failure.add"
+export const ERROR_ADD = "nupp.runtime.core.failure.add"
 
 const ERROR_CODE = "nupp.runtime.core.failure.raised"
 
