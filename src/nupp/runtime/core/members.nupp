@@ -28,6 +28,7 @@ const values = require("nupp.runtime.vm.values")
 const claims = require("nupp.runtime.vm.claims")
 const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 const claimtables = require("nupp.runtime.core.claimtables")
+const codes = require("nupp.runtime.core.nativecodes")
 const dynamic = require("nupp.runtime.core.dynamic")
 const nativeclaims = require("nupp.runtime.core.claims")
 const strings = require("nupp.runtime.core.corestrings")
@@ -230,7 +231,7 @@ local function admits(ctx: voidptr, what: uint64, value: uint64): boolean
 
     local wanted = what >> HIGH_SHIFT
     if kind ~= REFERENCE then
-        wanted = dynamic.INTEGER
+        wanted = codes.INTEGER
     elseif what & BUILTIN ~= 0ULL then
         wanted = wanted | FIRST_BUILTIN
     end
