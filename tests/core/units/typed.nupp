@@ -661,12 +661,15 @@ do
 end
 
 -- Those of tests/helpers/typedruns.nupp, which the interpreter runs too.
-local shared: any, methods: any = typedruns.programs(all)
+local shared: any, methods: any = typedruns.programs(all, false)
+for _, g in ipairs((typedruns.programs(all, true))) do
+    shared[#shared + 1] = g
+end
 do
     local runs: any = {}
     for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
         for _, case in ipairs(cases) do
-            runs["runs." .. case.name] = true
+            runs["runs." .. case.name], runs["unwinds." .. case.name] = true, true
         end
     end
     for _, g in ipairs(shared) do
@@ -833,7 +836,9 @@ const ANY_REASON = "any"
 for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
     for _, case in ipairs(cases) do
         local reason: any = case.gives == nil and ANY_REASON or nil
-        CASES[#CASES + 1] = {"runs." .. case.name, case.a, case.b, case.polls, case.gives or 0, reason}
+        for _, prefix in ipairs({"runs.", "unwinds."}) do
+            CASES[#CASES + 1] = {prefix .. case.name, case.a, case.b, case.polls, case.gives or 0, reason}
+        end
     end
 end
 

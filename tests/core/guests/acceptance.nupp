@@ -117,9 +117,25 @@ local function quote(value: string): string
     return "'" .. (value:gsub("'", "'\\''")) .. "'"
 end
 
+local function write(path: string, bytes: string): nil
+    local file = assert(io.open(path, "wb"))
+    file:write(bytes)
+    file:close()
+end
+
+-- Windows starts a command with a shell of its own, so there the text goes to sh in a
+-- file.
+const WINDOWS = package.config:sub(1, 1) == "\\"
+const COMMAND = WINDOWS and os.tmpname():gsub("\\", "/") or ""
+
 -- What `command` prints, with its standard error, and its exit status.
 local function capture(command: string): (integer, string)
-    local pipe = assert(popen(command .. " 2>&1; echo __exit__:$?"))
+    local whole = command .. " 2>&1; echo __exit__:$?"
+    if WINDOWS then
+        write(COMMAND, whole)
+        whole = "sh " .. COMMAND
+    end
+    local pipe = assert(popen(whole))
     local output = tostring(pipe:read("a"))
     pipe:close()
     local status = math.tointeger(tonumber(output:match("__exit__:(%d+)%s*$"))) or 255
@@ -136,12 +152,6 @@ local function read(path: string): string?
     file:close()
 
     return bytes
-end
-
-local function write(path: string, bytes: string): nil
-    local file = assert(io.open(path, "wb"))
-    file:write(bytes)
-    file:close()
 end
 
 local function root(): string
@@ -503,7 +513,7 @@ end
 
 -- Running -------------------------------------------------------------------
 
-os.execute("mkdir -p " .. quote(OUT))
+capture("mkdir -p " .. quote(OUT))
 
 -- Runs `script` under the watchdog, bounded by `limit` seconds, with what it
 -- prints in `log`. Answers its status and whether the watchdog killed it.

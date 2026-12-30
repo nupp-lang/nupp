@@ -31,8 +31,13 @@ export const RESULTS: int64 = 144
 --- as the runtime's own code takes only one word from a call.
 export const STATUS: int64 = 656
 
+--- Where in a context what a function goes on with is: the address of its frame's
+--- words, or 0 for one that starts, then the point, and the first result and the status
+--- of what the frame waits for. The function sets the first back to 0.
+export const RESUMING: int64 = 664
+
 --- The bytes of the context of native code.
-export const CONTEXT_BYTES: int64 = 664
+export const CONTEXT_BYTES: int64 = 696
 
 --- What a function gives in place of an error where it can suspend: that it did, or
 --- that it cleaned up after its task was dropped.
@@ -66,8 +71,16 @@ export struct State
     --- Whether the result of a call of the library is where a call leaves it already.
     settled: uint64
 
+    --- A bit for each running call of the library, the innermost lowest: whether it has
+    --- to be ended with `claims.endCall`.
+    opened: uint64
+
     --- The errors nothing could raise, the first as a chain of what was added to it.
     lost: uint64
+
+    --- The lines of the source, or 0: their count and then for each the address of its
+    --- file's name, how many bytes that has, and its number.
+    sources: uint64
 end
 
 --- What there is for the context `ctx`.
@@ -111,8 +124,16 @@ export function start(ctx: voidptr, errors: uint64, packs: uint64): nil
         local s = native.pointer(base) as State*
         s.errors = errors
         s.packs = packs
+        native.store64(ctx, RESUMING, 0ULL)
         native.store64(services, native.fieldOffset<guestscope.Services>("natives"), base)
     end
+end
+
+--- Says where the lines of the source are that the program's operations are from, for
+--- the messages of its errors. They are constants, as `State.sources` has them, with
+--- files named as `nupp.core.ir.unit.shown` does.
+export function locate(ctx: voidptr, sources: uint64): nil
+    @unsafe of(ctx).sources = sources
 end
 
 --- Gives the caller a claim on `value`, which a function of the runtime that knows

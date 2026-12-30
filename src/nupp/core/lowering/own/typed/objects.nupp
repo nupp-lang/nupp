@@ -31,10 +31,22 @@ export const CLAIM_ANY = "nupp.runtime.core.claims.claimAny"
 export const RELEASE_ANY = "nupp.runtime.core.claims.releaseAny"
 export const WEAKEN = "nupp.runtime.core.claims.weaken"
 
+--- Says that an object, or what a dynamic value refers to, lasts as long as the
+--- program, so a ring of claims through it is no leak.
+export const LAST = "nupp.runtime.core.claims.last"
+
+const LAST_ANY = "nupp.runtime.core.claims.lastAny"
+
 --- Ends the claims on `SEVERAL` dynamic values, in their order.
 const RELEASE_SEVERAL = "nupp.runtime.core.nativecleanup.release"
 
 const SEVERAL = 6
+
+--- Asks whether an object may take a claim on another, or on what a dynamic value
+--- refers to. Each takes the holder first.
+const ASK = "nupp.runtime.core.ownershipcheck.checkAddress"
+
+const ASK_ANY = "nupp.runtime.core.ownershipcheck.check"
 export const MAKE = "nupp.runtime.core.objects.make"
 export const MAKE_LIST = "nupp.runtime.core.objects.makeList"
 export const GROW = "nupp.runtime.core.objects.grow"
@@ -47,23 +59,28 @@ const MAKE_LIST_WITHIN = "nupp.runtime.core.objects.makeListWithin"
 
 --- Frees an object that isn't finished. A field that isn't filled is 0, so it lets go
 --- of what each holds, the last field first, and runs no drop of the object's type.
-const DISCARD = "nupp.runtime.core.objects.discard"
+export const DISCARD = "nupp.runtime.core.objects.discard"
 
 export const OPEN = "nupp.runtime.core.objects.openRegion"
 export const CLOSE = "nupp.runtime.core.objects.closeRegion"
+
+-- Whether a store asks before it takes a claim. It is only counted now, for a program
+-- that says how often the answer is no (native/program/entry.c).
+const ASKS = os.getenv("NUPP_OWNERSHIP_ASK") == "1"
 
 --- The first count that is none.
 export const RESERVED = 0xfffffffe
 
 const COUNT_BITS = 32
 
--- A place: a machine value that is an address, how far past it, what is there and how
--- it is held.
+-- A place: a machine value that is an address, how far past it, what is there, how it
+-- is held and the object that is in, where it is known.
 export type Place = {
     base: integer,
     offset: integer,
     type: integer,
-    holds: Holding
+    holds: Holding,
+    holder: integer?
 }
 
 -- Adds a load of `width` bits, zero extended, `offset` bytes past `base`.
@@ -269,11 +286,13 @@ local function placeOf(l: Lowering, at: integer): Place
     local base = state.operandId(l, at, 1)
     local row = l.types.rows[reading.typeOf(l.g, base)]
     local place: Place = {base = state.valueOf(l, base), offset = 0, type = reading.typeOf(l.g, base), holds = "own"}
+    place.holder = place.base
     -- Whether `place` is an object by its address, and not where that address is held.
     local object = true
     if row.kind == "cell" or row.kind == "place" then
         place.offset, place.type = row.kind == "cell" and shapes.HEADER or 0, row.of[1]
         place.holds = row.holds
+        place.holder = row.kind == "cell" and place.base or nil
         object = false
     end
     local taken: integer = 1
@@ -281,7 +300,7 @@ local function placeOf(l: Lowering, at: integer): Place
         local kind = state.kindOf(l, place.type)
         if not object and kind ~= "struct" then
             local held = load(l, state.POINTER, place.base, place.offset, state.WORD_BITS, false)
-            place = {base = held, offset = 0, type = place.type, holds = place.holds}
+            place = {base = held, offset = 0, type = place.type, holds = place.holds, holder = held}
         end
         if step == graph.AT then
             taken += 1
@@ -292,15 +311,52 @@ local function placeOf(l: Lowering, at: integer): Place
             end
             local list = l.types.rows[place.type]
             local type_ = list.of[1]
-            place = {base = element(l, place.base, index, type_), offset = 0, type = type_, holds = list.holds}
+            place = {
+                base = element(l, place.base, index, type_),
+                offset = 0,
+                type = type_,
+                holds = list.holds,
+                holder = place.base
+            }
         else
             local offset, type_, holds = shapes.fieldOf(l.types, place.type, step)
-            place = {base = place.base, offset = place.offset + offset, type = type_, holds = holds}
+            place = {
+                base = place.base,
+                offset = place.offset + offset,
+                type = type_,
+                holds = holds,
+                holder = place.holder
+            }
         end
         object = false
     end
 
     return place
+end
+
+-- Asks about each claim that the object with `place` takes with `parts`.
+local function asking(l: Lowering, place: Place, parts: {integer}): nil
+    local holder = place.holder
+    if not ASKS or holder == nil then
+        return
+    end
+    for _, each in ipairs(shapes.claimedBy(l.types, place.type, place.holds)) do
+        calls.run(l, each.dynamic and ASK_ANY or ASK, {holder, parts[each.part]}, false)
+    end
+end
+
+--- Has what `parts` refer to, which `place` has a claim on, last as long as the
+--- program.
+export function keepLasting(l: Lowering, place: Place, parts: {integer}): nil
+    for _, each in ipairs(shapes.claimedBy(l.types, place.type, place.holds)) do
+        calls.run(l, each.dynamic and LAST_ANY or LAST, {parts[each.part]}, false)
+    end
+end
+
+--- `write` for parts whose claims the object with `place` takes over.
+export function put(l: Lowering, place: Place, parts: {integer}): nil
+    asking(l, place, parts)
+    write(l, place, parts)
 end
 
 -- The type of the first thing operation `at` gives.
@@ -329,7 +385,8 @@ export function placing(l: Lowering, at: integer, name: string): boolean
             yield true
         end
         case "store" -> do
-            write(l, placeOf(l, at), lastOf(l, at))
+            local place, value = placeOf(l, at), lastOf(l, at)
+            put(l, place, value)
             yield true
         end
         case "init" -> do
@@ -339,14 +396,14 @@ export function placing(l: Lowering, at: integer, name: string): boolean
                 weaken(l, place, value[1])
                 countAll(l, place.type, "own", value, false)
             else
-                write(l, place, value)
+                put(l, place, value)
             end
             yield true
         end
         case "replace" -> do
             local place = placeOf(l, at)
-            local before = read(l, place)
-            write(l, place, lastOf(l, at))
+            local before, value = read(l, place), lastOf(l, at)
+            put(l, place, value)
             countAll(l, place.type, "own", before, false)
             yield true
         end
@@ -359,7 +416,7 @@ export function placing(l: Lowering, at: integer, name: string): boolean
         case "exchange" -> do
             local place = placeOf(l, at)
             state.giveAll(l, at, read(l, place))
-            write(l, place, lastOf(l, at))
+            put(l, place, lastOf(l, at))
             yield true
         end
         case "place" -> do
@@ -408,7 +465,14 @@ local function push(l: Lowering, at: integer): nil
     ] = {label = label, back = back, name = GROW, takes = {list}, at = at, owed = owedBy(l, at), reason = "memory"}
     state.leave(l, state.compare(l, state.EQUAL, length, room), label, {})
     join(l, back, l.words)
-    write(l, {base = element(l, list, length, type_), offset = 0, type = type_, holds = "own"}, lastOf(l, at))
+    local place: Place = {
+        base = element(l, list, length, type_),
+        offset = 0,
+        type = type_,
+        holds = "own",
+        holder = list
+    }
+    put(l, place, lastOf(l, at))
     store(l, state.binary(l, ir.OP_IADD, length, state.word(l, 1)), list, shapes.COUNT, state.WORD_BITS)
 end
 
@@ -436,6 +500,17 @@ local function pop(l: Lowering, at: integer): nil
     state.giveAll(l, at, parts)
 end
 
+--- Ends the claims on the dynamic values `words`, in their order.
+export function releaseWords(l: Lowering, words: {integer}): nil
+    for first = 1, #words, SEVERAL do
+        local takes: {integer} = {}
+        for index = first, first + SEVERAL - 1 do
+            takes[#takes + 1] = words[index] or state.word(l, values.NIL as integer)
+        end
+        calls.run(l, RELEASE_SEVERAL, takes, false)
+    end
+end
+
 -- Releases what operation `at` takes, the last value first. That is on a way out that
 -- is seldom gone, so it is short and not fast.
 local function releaseEach(l: Lowering, at: integer): nil
@@ -449,13 +524,7 @@ local function releaseEach(l: Lowering, at: integer): nil
                 or state.binary(l, ir.OP_BOR, value, state.word(l, values.TAG_OBJ as integer))
         end
     end
-    for first = 1, #words, SEVERAL do
-        local takes: {integer} = {}
-        for index = first, first + SEVERAL - 1 do
-            takes[#takes + 1] = words[index] or state.word(l, values.NIL as integer)
-        end
-        calls.run(l, RELEASE_SEVERAL, takes, false)
-    end
+    releaseWords(l, words)
 end
 
 --- Lowers an operation that makes, claims or releases, and answers whether `at` is one.

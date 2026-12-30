@@ -45,7 +45,8 @@ local function capturing(l: Lowering, at: integer): nil
     if owner ~= "unique" and owner ~= "shared" then
         state.unsupported("a function value whose owner is " .. tostring(owner))
     end
-    local made = objects.make(l, at, MAKE_CLOSURE, {constant(l, "closure", state.immediatesOf(l, at).name as string)})
+    local name = state.immediatesOf(l, at).name as string
+    local made = objects.make(l, at, MAKE_CLOSURE, {constant(l, "closure", name)})
     local captures: {integer} = {}
     for index = 1, reading.operandCount(g, at) do
         captures[index] = reading.typeOf(g, state.operandId(l, at, index))
@@ -54,7 +55,11 @@ local function capturing(l: Lowering, at: integer): nil
         local parts: {integer} = {}
         state.addValues(l, reading.operandsFrom(g, at) + index - 1, 1, parts)
         local offset = shapes.captureAt(l.types, captures, index)
-        objects.write(l, {base = made, offset = offset, type = type_, holds = "own"}, parts)
+        local place: Place = {base = made, offset = offset, type = type_, holds = "own", holder = made}
+        objects.put(l, place, parts)
+        if l.layout.keeps(name) then
+            objects.keepLasting(l, place, parts)
+        end
     end
     state.give(l, at, made)
 end
@@ -70,7 +75,14 @@ local function sharing(l: Lowering, at: integer): nil
     local made = objects.make(l, at, objects.MAKE, {number})
     local parts: {integer} = {}
     state.addValues(l, reading.operandsFrom(g, at), 1, parts)
-    objects.write(l, {base = made, offset = shapes.HEADER, type = reading.argumentOf(g, at), holds = "own"}, parts)
+    local place: Place = {
+        base = made,
+        offset = shapes.HEADER,
+        type = reading.argumentOf(g, at),
+        holds = "own",
+        holder = made
+    }
+    objects.put(l, place, parts)
     state.give(l, at, made)
 end
 
@@ -146,6 +158,9 @@ export function functioning(l: Lowering, at: integer, name: string): boolean
             state.addValues(l, reading.operandsFrom(l.g, at), 1, parts)
             objects.write(l, place, parts)
             objects.countAll(l, place.type, "own", before, false)
+            if l.layout.lasts(immediates.field as integer) then
+                objects.keepLasting(l, place, parts)
+            end
             yield true
         end
         case "call.value" -> do

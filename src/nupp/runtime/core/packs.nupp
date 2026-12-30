@@ -39,6 +39,19 @@ export function make(ctx: voidptr, count: uint64): uint64
     return pack
 end
 
+--- A pack of the first `count` of two values, which are borrowed.
+export function pair(ctx: voidptr, first: uint64, second: uint64, count: uint64): uint64
+    local pack = make(ctx, count)
+    nativeclaims.claimAny(ctx, first)
+    native.store64(placeOf(pack, 0ULL), 0, first)
+    if count > 1ULL then
+        nativeclaims.claimAny(ctx, second)
+        native.store64(placeOf(pack, 1ULL), 0, second)
+    end
+
+    return pack
+end
+
 -- Gives `to` at `at` the `count` values of `from` that start at `first`. They move out
 -- of a pack the caller's claim is the only one on, and any other keeps its own.
 local function move(ctx: voidptr, from: uint64, first: uint64, to: uint64, at: uint64, count: uint64): nil
@@ -134,9 +147,7 @@ export function tabled(ctx: voidptr, pack: uint64): uint64
         local count = countOf(pack)
         local index: uint64 = 0ULL
         while index < count do
-            local value = native.load64(placeOf(pack, index), 0)
-            nativeclaims.claimAny(ctx, value)
-            guestvalues.packput(h, made, index + 1ULL, value)
+            guestvalues.packput(h, made, index + 1ULL, native.load64(placeOf(pack, index), 0))
             index = index + 1ULL
         end
         guestvalues.packput(h, made, 0ULL, values.TAG_INTEGER | count)
@@ -145,9 +156,11 @@ export function tabled(ctx: voidptr, pack: uint64): uint64
     end
 end
 
---- The pack of what the library has in the table `value`.
+--- The pack of what the library has in the table `value`. A table that nothing claims
+--- was made outside a call of the library, only to give the values, and is let go of.
 export function untabled(ctx: voidptr, value: uint64): uint64
     local from = value & values.PAYLOAD
+    local made = @unsafe(native.pointer(from) as heap.Header*).epoch as uint64 == 0ULL
     local count = wide.bitsOf(tables.get(from, values.TAG_INTEGER))
     local pack = make(ctx, count)
     local index: uint64 = 0ULL
@@ -155,6 +168,9 @@ export function untabled(ctx: voidptr, value: uint64): uint64
         local held = tables.get(from, values.TAG_INTEGER | (index + 1ULL))
         native.store64(placeOf(pack, index), 0, nativestate.taken(ctx, held))
         index = index + 1ULL
+    end
+    if made then
+        nativeclaims.releaseAny(ctx, nativestate.taken(ctx, value))
     end
 
     return pack

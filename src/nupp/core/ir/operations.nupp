@@ -98,6 +98,7 @@ export const SETS: {
     signed = "i8 i16 i32 i64",
     float = "f32 f64",
     number = "int float",
+    wide = "i64 f64",
     scalar = "number bool",
     vector = "a number and how many lanes",
     ref = "pack, string, list, map, set, bytes, table, record, function, coroutine, region, any, or optional, where nil has no claim",
@@ -121,7 +122,7 @@ export const IMMEDIATES: {
     lane = "a lane's number",
     lanes = "a lane's number for each lane",
     field = "a field's ID, or a capture's or module variable's number, each from 1; capture 0 is the running function itself",
-    code = "which error the language raises; for dynamic.binary, add sub mul div mod pow idiv band bor bxor shl shr concat eq lt le; for dynamic.unary, unm len bnot not"
+    code = "which error the language raises; for dynamic.binary, add sub mul div mod pow idiv band bor bxor shl shr concat eq lt le, and add.wrapping sub.wrapping mul.wrapping, by which integers wrap; for dynamic.unary, unm len bnot not"
 }
 
 local function row(
@@ -605,7 +606,25 @@ export const OPERATIONS: {Operation} = {
         "",
         "ends an unfinished object: releases the fields that are filled, the last one first, and runs no drop of T"
     ),
-    row("release.all", "", "own ...", "", "frees", "", "a release of each, the last one first")
+    row("release.all", "", "own ...", "", "frees", "", "a release of each, the last one first"),
+    row(
+        "table.put",
+        "",
+        "ref table own any own any",
+        "",
+        "writes allocates frees",
+        "",
+        "t[k] = v for a table nothing else has seen, so no metamethod runs, and a key that is neither nil nor NaN"
+    ),
+    row(
+        "any.number",
+        "wide",
+        "ref any",
+        "T",
+        "fails",
+        "",
+        "the number it holds: as an i64 a whole float is the integer it equals, as an f64 an integer is the nearest float. A failure when it holds none, or a float that isn't whole for an i64"
+    )
 }
 
 local byName: {[string]: integer} = {}

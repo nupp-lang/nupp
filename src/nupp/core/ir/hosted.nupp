@@ -1,0 +1,1019 @@
+--[[
+Runs a module of the portable typed IR on the running program's own values: a table is a
+table, a string is a string, and a function it makes is a function anything can call. So a
+program compiled ahead of time can run code it is given as it runs, such as a compile-time
+body in the compiler, and share its values with it.
+
+What the IR says of owners needs nothing here, as the program's own variables hold what a
+function's values are: a claim or a release does nothing. nupp.core.ir.interpret runs the
+same IR on objects of its own, counts their claims, and can stop and be saved. This does
+none of that. An object of a typed record is a table with the record's fields by name, and
+its class is that table's metatable.
+]]
+
+const metatables = require("nupp.internal.metatable")
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+const coresystem = require("nupp.runtime.provider.coresystem")
+const foreigncalls = require("nupp.runtime.foreigncalls")
+const errors = require("nupp.core.ir.errors")
+const graphs = require("nupp.core.ir.graph")
+const layouts = require("nupp.core.ir.layout")
+const memories = require("nupp.core.ir.memory")
+const modules = require("nupp.core.ir.module")
+const operations = require("nupp.core.ir.operations")
+const scalars = require("nupp.core.ir.scalars")
+const view = require("nupp.core.ir.view")
+const {type Module} = require("nupp.core.ir.module")
+const {type Source} = require("nupp.core.ir.unit")
+
+-- The values a call is given or gives, `n` of them.
+local type Values = {
+    [integer]: any,
+    n: integer
+}
+
+-- A module that is running.
+local record Program
+    m: Module
+
+    -- What its errors name where the module doesn't say the line.
+    name: string
+
+    functions: {[string]: view.View}
+    variables: {[integer]: any}
+
+    -- The calls under way in each coroutine, the last one last.
+    frames: {[any]: {Frame}}
+
+    library: {[string]: any}
+end
+
+-- A call of a function: the values it has, which the closure captured, and the
+-- operation it is at.
+local record Frame
+    g: view.View
+    held: {[integer]: any}
+    captured: {any}
+    at: integer
+end
+
+-- A variable closures share.
+local record Cell
+    value: any
+end
+
+-- An error on its way, which the IR has apart from the value it was raised with.
+local record Raised
+    value: any
+end
+
+-- What an error raised by an operation here says first, and what it calls the value it
+-- names, neither of which is the source's.
+const HERE = "^[^\n]-hosted%.nupp:%d+: (.*)$"
+const NAMED = "^(attempt to .*) %b()$"
+
+const LEVELS = 2
+
+local call: function(p: Program, name: string, captured: {any}, given: {any}): {any}
+
+local function framesOf(p: Program): {Frame}
+    local running = coroutine.running()
+    local held = p.frames[running]
+    if held == nil then
+        held = {}
+        p.frames[running] = held
+    end
+
+    return held as {Frame}
+end
+
+local function placeOf(p: Program, f: Frame): string
+    local line = modules.source(p.m, view.positionOf(f.g, f.at))
+    if line == nil then
+        return p.name .. ": "
+    end
+
+    return ("%s:%d: "):format((line as Source).file, (line as Source).line)
+end
+
+-- What the error `code` of the language says where `f` is.
+local function languageError(p: Program, f: Frame, code: string): string
+    return placeOf(p, f) .. (errors.TEXTS[code] or code)
+end
+
+-- `problem` as the operation `f` is at raises it.
+local function placed(p: Program, f: Frame, problem: any): any
+    local text = type(problem) == "string" and (problem as string):match(HERE) or nil
+    if text == nil then
+        return problem
+    end
+
+    return placeOf(p, f) .. ((text as string):match(NAMED) or text as string)
+end
+
+-- The operators and the calls that can raise, each apart, for `placed` to know them by.
+const OPERATORS: {[string]: function(a: any, b: any): any} = {
+    add = function(a, b)
+        return a + b
+    end,
+    sub = function(a, b)
+        return a - b
+    end,
+    mul = function(a, b)
+        return a * b
+    end,
+    ["add.wrapping"] = function(a, b)
+        if math.type(a) == "integer" and math.type(b) == "integer" then
+            return scalars.plus(a as integer, b as integer)
+        end
+
+        return a + b
+    end,
+    ["sub.wrapping"] = function(a, b)
+        if math.type(a) == "integer" and math.type(b) == "integer" then
+            return scalars.minus(a as integer, b as integer)
+        end
+
+        return a - b
+    end,
+    ["mul.wrapping"] = function(a, b)
+        if math.type(a) == "integer" and math.type(b) == "integer" then
+            return scalars.times(a as integer, b as integer)
+        end
+
+        return a * b
+    end,
+    div = function(a, b)
+        return a / b
+    end,
+    idiv = function(a, b)
+        return a // b
+    end,
+    mod = function(a, b)
+        return a % b
+    end,
+    pow = function(a, b)
+        return a ^ b
+    end,
+    concat = function(a, b)
+        return a .. b
+    end,
+    band = function(a, b)
+        return a & b
+    end,
+    bor = function(a, b)
+        return a | b
+    end,
+    bxor = function(a, b)
+        return a ~ b
+    end,
+    shl = function(a, b)
+        return a << b
+    end,
+    shr = function(a, b)
+        return a >> b
+    end,
+    eq = function(a, b)
+        return a == b
+    end,
+    lt = function(a, b)
+        return a < b
+    end,
+    le = function(a, b)
+        return a <= b
+    end,
+    len = function(a, _)
+        return #a
+    end,
+    unm = function(a, _)
+        return -a
+    end,
+    bnot = function(a, _)
+        return ~a
+    end
+}
+
+local function read(base: any, key: any): any
+    return base[key]
+end
+
+local function write(base: any, key: any, value: any): nil
+    base[key] = value
+end
+
+local function apply(called: any, given: Values): Values
+    return table.pack(called(table.unpack(given as {any}, 1, given.n))) as Values
+end
+
+local function handled(called: any, handler: any, given: Values): Values
+    return table.pack(xpcall(called, handler, table.unpack(given as {any}, 1, given.n))) as Values
+end
+
+-- The library's calls by the name the IR has for each. One is passed its operands, a
+-- pack as so many, and gives its results in a row.
+const LIBRARY: {[string]: any} = {
+    TYPE = type,
+    TOSTRING = tostring,
+    TONUMBER = tonumber,
+    TONUMBER_BASE = tonumber,
+    SELECT = select,
+    SELECT_ALL = select,
+    ASSERT = assert,
+    GETMETATABLE = getmetatable,
+    SETMETATABLE = setmetatable,
+    RAWGET = rawget,
+    RAWSET = rawset,
+    -- The first compiler of a checkout has no `rawequal` that is a value.
+    RAWEQUAL = function(first: any, second: any): boolean
+        return rawequal(first, second)
+    end,
+    NEXT = next,
+    NEXT_ALL = next,
+    NEXT_PAIR = next,
+    STRING_FORMAT = string.format,
+    STRING_FORMAT_PACK = string.format,
+    STRING_SUB = string.sub,
+    STRING_BYTE = string.byte,
+    STRING_BYTE_ALL = string.byte,
+    STRING_CHAR = string.char,
+    STRING_REP = string.rep,
+    STRING_UPPER = string.upper,
+    STRING_LOWER = string.lower,
+    STRING_LEN = string.len,
+    STRING_REVERSE = string.reverse,
+    STRING_FIND = string.find,
+    STRING_FIND_ALL = string.find,
+    STRING_MATCH = string.match,
+    STRING_MATCH_ALL = string.match,
+    STRING_GSUB = string.gsub,
+    STRING_GSUB_ALL = string.gsub,
+    TABLE_CONCAT = table.concat,
+    TABLE_INSERT = table.insert,
+    TABLE_REMOVE = table.remove,
+    TABLE_UNPACK = table.unpack,
+    TABLE_UNPACK_ALL = table.unpack,
+    TABLE_SORT = table.sort,
+    TABLE_FREEZE = table.freeze,
+    TABLE_ISFROZEN = table.isfrozen,
+    TABLE_NEW = table.new,
+    TABLE_CLEAR = table.clear,
+    TABLE_MOVE = table.move,
+    MATH_FLOOR = math.floor,
+    MATH_CEIL = math.ceil,
+    MATH_ABS = math.abs,
+    MATH_MAX = math.max,
+    MATH_MIN = math.min,
+    MATH_SQRT = math.sqrt,
+    MATH_TYPE = math.type,
+    MATH_TOINTEGER = math.tointeger,
+    TABLE_MOVE_PACK = table.move,
+    PACK_NAMED = table.pack,
+    PACK_COPY = function(...: any): any
+        return {...}
+    end,
+    TABLE_NEWARRAY = function(_kind: any, _room: any): any
+        return {}
+    end,
+
+    -- A coroutine is switched to and left by calls of the running program's own.
+    COROUTINE_CREATE = coroutine.create,
+    COROUTINE_RESUME = coroutine.resume,
+    COROUTINE_YIELD = coroutine.yield,
+    COROUTINE_WRAP = coroutine.wrap,
+    COROUTINE_RUNNING = coroutine.running,
+    COROUTINE_ISYIELDABLE = coroutine.isyieldable,
+    COROUTINE_CLOSE = coroutine.close,
+
+    -- What the program carries is there under its names already, and a module that
+    -- starts answers its own exports.
+    MODULE_REQUIRE = require,
+    MODULE_PUBLISH = function(exports: any): any
+        return exports
+    end,
+    MODULE_NAMES = function(_names: any): any
+        return nil
+    end,
+
+    -- The next few operators after one another at once, which an implementation may do
+    -- or leave to the operators themselves by giving nil.
+    EXACT_INTEGER_CHAIN = function(): any
+        return nil
+    end
+}
+
+-- The library's call `called` of native code, which makes any of them by its number
+-- when it is given one for a foreign function.
+local function nativeCall(called: string): any
+    local number: any = corelibrary.id(called)
+
+    return function(...: any): any
+        local count = select("#", ...)
+        local passed: {[integer]: any} = {...}
+        passed[0] = count
+
+        return foreigncalls.invoke(number, passed)
+    end
+end
+
+-- Where each call that takes a pack has it among its operands, from 0.
+const PACK_AT: {
+    [string]: integer
+} = {
+    SELECT = 0,
+    SELECT_ALL = 0,
+    PACK_COPY = 0,
+    PACK_NAMED = 0,
+    PRINT = 0,
+    TABLE_CREATESET = 0,
+    COROUTINE_YIELD = 0,
+    COROUTINE_CREATE = 1,
+    COROUTINE_RESUME = 1,
+    STRING_FORMAT_PACK = 1,
+    TABLE_MOVE_PACK = 1,
+    FOREIGN_CALL = 1
+}
+
+-- The operations that compute on integers of one width and can fail.
+const CHECKED: {[string]: function(scalars.Width, integer, integer): (integer, string?)} = {
+    ["add.checked"] = scalars.add,
+    ["sub.checked"] = scalars.subtract,
+    ["mul.checked"] = scalars.multiply,
+    ["div.floor"] = function(width, a, b)
+        local quotient, _, problem = scalars.divide(width, a, b)
+
+        return quotient, problem
+    end,
+    ["mod.floor"] = function(width, a, b)
+        local _, rest, problem = scalars.divide(width, a, b)
+
+        return rest, problem ~= errors.OVERFLOW and problem or nil
+    end,
+    ["neg.checked"] = function(width, a, _)
+        return scalars.negate(width, a)
+    end
+}
+
+-- Those that can't fail.
+const WHOLE: {[string]: function(scalars.Width, integer, integer): integer} = {
+    ["add.wrapping"] = function(width, a, b)
+        return scalars.wrap(width, scalars.plus(a, b))
+    end,
+    ["sub.wrapping"] = function(width, a, b)
+        return scalars.wrap(width, scalars.minus(a, b))
+    end,
+    ["mul.wrapping"] = function(width, a, b)
+        return scalars.wrap(width, scalars.times(a, b))
+    end,
+    ["and"] = function(_, a, b)
+        return a & b
+    end,
+    ["or"] = function(_, a, b)
+        return a | b
+    end,
+    ["xor"] = function(_, a, b)
+        return a ~ b
+    end,
+    ["not"] = function(width, a, _)
+        return scalars.wrap(width, ~a)
+    end,
+    ["shift.left"] = function(width, a, b)
+        return scalars.shift(width, a, b, false)
+    end,
+    ["shift.right"] = function(width, a, b)
+        return scalars.shift(width, a, b, true)
+    end,
+    ["shift.arithmetic"] = scalars.shiftArithmetic,
+    ["narrow.wrapping"] = function(width, a, _)
+        return scalars.wrap(width, a)
+    end,
+    ["count.ones"] = function(width, a, _)
+        return scalars.ones(width, a)
+    end
+}
+
+const FLOATS: {[string]: function(a: number, b: number): number} = {
+    ["add.float"] = function(a, b)
+        return a + b
+    end,
+    ["sub.float"] = function(a, b)
+        return a - b
+    end,
+    ["mul.float"] = function(a, b)
+        return a * b
+    end,
+    ["div.float"] = function(a, b)
+        return a / b
+    end,
+    ["neg.float"] = function(a, _)
+        return -a
+    end
+}
+
+local function refuse(f: Frame, what: string): never
+    error(("typed IR: %s: operation %d %s"):format(f.g.name, f.at, what), 0)
+end
+
+-- Whether `value` is of a type of kind `kind`.
+local function isOf(kind: string, value: any): boolean
+    return switch kind do
+        case "any" -> true
+        case "nil" -> value == nil
+        case "bool" -> type(value) == "boolean"
+        case "i64", "u64" -> math.type(value) == "integer"
+        case "f64" -> math.type(value) == "float"
+        case "optional" -> true
+
+        -- An object is a table here, and its class one of the running program's, which
+        -- the type can't name.
+        case "record" -> type(value) == "table"
+        else -> type(value) == kind
+    end
+end
+
+-- `value` as a number of the type of kind `kind`, i64 or f64, or why it is none.
+local function numberOf(kind: string, value: any): (number, string?)
+    if type(value) ~= "number" then
+        return 0, errors.WRONG_TYPE
+    elseif kind == "f64" then
+        return (value as number) + 0.0, nil
+    elseif math.type(value) == "integer" then
+        return value as integer, nil
+    end
+
+    return scalars.toInteger(scalars.WIDTHS.i64 as scalars.Width, value as number)
+end
+
+local function operand(f: Frame, index: integer): any
+    return f.held[view.operand(f.g, f.at, index)]
+end
+
+local function give(f: Frame, value: any): nil
+    f.held[view.resultOf(f.g, f.at)] = value
+end
+
+-- The operands of the operation `f` is at from number `first` on, with a pack as what
+-- it has.
+local function spread(p: Program, f: Frame, first: integer): Values
+    local out = {n = 0} as Values
+    for index = first, view.operandCount(f.g, f.at) - 1 do
+        local number = view.operand(f.g, f.at, index)
+        local value = f.held[number]
+        if p.m.types.rows[view.typeOf(f.g, number)].kind == "pack" then
+            local pack = value as Values
+            for each = 1, pack.n do
+                out[out.n + each] = pack[each]
+            end
+            out.n += pack.n
+        else
+            out.n += 1
+            out[out.n] = value
+        end
+    end
+
+    return out
+end
+
+-- The operands of a call of the library's `called`, with the pack one takes last. The
+-- pack is one of the IR's or a table with its count at 0.
+local function passedTo(p: Program, f: Frame, called: string): Values
+    local place = PACK_AT[called]
+    if place == nil or place as integer >= view.operandCount(f.g, f.at) then
+        return spread(p, f, 0)
+    end
+    local out = {n = 0} as Values
+    for index = 0, view.operandCount(f.g, f.at) - 1 do
+        if index ~= place then
+            out.n += 1
+            out[out.n] = operand(f, index)
+        end
+    end
+    local pack: any = operand(f, place as integer)
+    local count: integer = pack[0] or pack.n
+    for each = 1, count do
+        out[out.n + each] = pack[each]
+    end
+    out.n += count
+
+    return out
+end
+
+-- Gives the operation's results `got`, where one that is a pack has all from there on.
+local function settle(p: Program, f: Frame, got: Values): nil
+    local first = view.resultOf(f.g, f.at)
+    for index = 0, view.resultCount(f.g, f.at) - 1 do
+        local value: any = got[index + 1]
+        if p.m.types.rows[view.typeOf(f.g, first + index)].kind == "pack" then
+            local pack = {n = math.max(got.n - index, 0)} as Values
+            for each = 1, pack.n do
+                pack[each] = got[index + each]
+            end
+            value = pack
+        end
+        f.held[first + index] = value
+    end
+end
+
+-- What place the operation `f` is at is in: its object, and the name of the field,
+-- which is nil for a cell's value and for the class.
+local function fieldOf(p: Program, f: Frame): (any, string?)
+    local base = operand(f, 0)
+    if base is Cell then
+        return base, nil
+    end
+    local path = view.keptImmediates(f.g, f.at).path or {}
+    if #path ~= 1 then
+        refuse(f, "goes to a place in a place, which no table has")
+    elseif path[1] == graphs.CLASS then
+        return base, nil
+    end
+    for _, field in ipairs(p.m.types.rows[view.typeOf(f.g, view.operand(f.g, f.at, 0))].fields) do
+        if field.id == path[1] then
+            return base, field.name
+        end
+    end
+
+    return refuse(f, "names a field its type hasn't")
+end
+
+local function taken(p: Program, f: Frame): any
+    local base, name = fieldOf(p, f)
+    if base is Cell then
+        return base.value
+    elseif name == nil then
+        return getmetatable(base)
+    end
+
+    return rawget(base, name)
+end
+
+local function put(p: Program, f: Frame, value: any): nil
+    local base, name = fieldOf(p, f)
+    if base is Cell then
+        base.value = value
+    elseif name == nil then
+        setmetatable(base, value)
+    else
+        rawset(base, name, value)
+    end
+end
+
+-- Goes along edge number `index` of the operation `f` is at, which passes `raised`
+-- ahead of its own values.
+local function follow(f: Frame, index: integer, raised: Raised?): nil
+    local g = f.g
+    local edge = view.edgesOf(g, f.at) + index
+    local count = view.passedCount(g, edge)
+    local ahead: integer = raised ~= nil and 1 or 0
+    local passed: {[integer]: any} = {raised}
+    for each = 0, count - 1 do
+        passed[ahead + each + 1] = f.held[view.passedBy(g, edge, each)]
+    end
+    local target = view.targetOf(g, edge)
+    local start = view.parametersOf(g, target)
+    for each = 0, ahead + count - 1 do
+        f.held[start + each] = passed[each + 1]
+    end
+    f.at = view.operationsOf(g, target)
+end
+
+local function fail(f: Frame, value: any): nil
+    local _, count = view.edgesOf(f.g, f.at)
+    if count == 0 then
+        error(value, 0)
+    end
+    follow(f, 0, Raised(value = value))
+end
+
+-- Does what gives one value and can raise, with up to three operands.
+local function attempt(p: Program, f: Frame, does: any, a: any, b: any, c: any): nil
+    local ok, value = pcall(does, a, b, c)
+    if not ok then
+        fail(f, placed(p, f, value))
+        return
+    end
+    if view.resultCount(f.g, f.at) > 0 then
+        give(f, value)
+    end
+    f.at += 1
+end
+
+-- Calls `does`, which gives a row of values, for the operation `f` is at.
+local function invoke(p: Program, f: Frame, does: any, called: any, given: any): nil
+    local frames = framesOf(p)
+    local depth = #frames
+    local ok, got = pcall(does, called, given)
+    while #frames > depth do
+        frames[#frames] = nil
+    end
+    if not ok then
+        fail(f, placed(p, f, got))
+        return
+    end
+    settle(p, f, got as Values)
+    f.at += 1
+end
+
+-- The function `name` of the program with the values `captured`, as one of the running
+-- program's.
+local function functionOf(p: Program, name: string, captured: {any}): any
+    local g = p.functions[name] as view.View
+    local kinds: {string} = {}
+    for index, passed in ipairs(g.signature.parameters) do
+        kinds[index] = p.m.types.rows[passed.type].kind
+    end
+
+    return function(...: any): ...any
+        local given = table.pack(...) as Values
+        local passed: {any} = {}
+        for index, kind in ipairs(kinds) do
+            if kind == "pack" then
+                local rest = {n = math.max(given.n - index + 1, 0)} as Values
+                for each = 1, rest.n do
+                    rest[each] = given[index + each - 1]
+                end
+                passed[index] = rest
+            else
+                passed[index] = given[index]
+            end
+        end
+        local got = call(p, name, captured, passed) as Values
+
+        return table.unpack(got as {any}, 1, got.n)
+    end
+end
+
+-- Does the operation `f` is at. Answers what the function returns once it does.
+local function step(p: Program, f: Frame): Values?
+    local g = f.g
+    local rows = p.m.types.rows
+    local name = operations.OPERATIONS[view.kindOf(g, f.at)].name
+    local argument = view.argumentOf(g, f.at)
+    local kind = argument >= 0 and rows[argument].kind or ""
+    local checked = CHECKED[name]
+    if checked ~= nil then
+        local width = scalars.WIDTHS[kind] as scalars.Width
+        local second: integer = view.operandCount(g, f.at) > 1 and operand(f, 1) or 0
+        local value, problem = checked(width, operand(f, 0), second)
+        if problem ~= nil then
+            fail(f, languageError(p, f, problem as string))
+            return nil
+        end
+        give(f, value)
+        f.at += 1
+        return nil
+    end
+    local whole = WHOLE[name]
+    if whole ~= nil then
+        local second: integer = view.operandCount(g, f.at) > 1 and operand(f, 1) or 0
+        give(f, whole(scalars.WIDTHS[kind] as scalars.Width, operand(f, 0), second))
+        f.at += 1
+        return nil
+    end
+    local float = FLOATS[name]
+    if float ~= nil then
+        local second: number = view.operandCount(g, f.at) > 1 and operand(f, 1) or 0.0
+        give(f, float(operand(f, 0), second))
+        f.at += 1
+        return nil
+    end
+    local immediates = view.keptImmediates(g, f.at)
+
+    -- The ones that end here go on to the next operation.
+    local _ = switch name do
+        case "const" -> do
+            local constant: any = immediates.constant
+            give(f, kind == "f64" and constant + 0.0 or constant)
+            yield nil
+        end
+        case "const.string" -> do
+            give(f, immediates.constant)
+            yield nil
+        end
+        case "const.nil" -> do
+            give(f, nil)
+            yield nil
+        end
+        case "const.function" -> do
+            give(f, functionOf(p, immediates.name as string, {}))
+            yield nil
+        end
+        case "closure" -> do
+            local captured: {[integer]: any} = {}
+            for index = 0, view.operandCount(g, f.at) - 1 do
+                captured[index + 1] = operand(f, index)
+            end
+            give(f, functionOf(p, immediates.name as string, captured as {any}))
+            yield nil
+        end
+        case "capture" -> do
+            give(f, f.captured[immediates.field as integer])
+            yield nil
+        end
+        case "any.of", "any.view", "claim", "move", "borrow", "some", "extend", "signed.wrapping", "widen.float" -> do
+            give(f, operand(f, 0))
+            yield nil
+        end
+        case "to.float" -> do
+            give(f, scalars.toFloat(kind, operand(f, 0), false))
+            yield nil
+        end
+        case "compare" -> do
+            local a, b = operand(f, 0), operand(f, 1)
+            give(f, switch immediates.order as string do
+                case "eq" -> a == b
+                case "ne" -> a ~= b
+                case "lt" -> a < b
+                else -> a <= b
+            end)
+            yield nil
+        end
+        case "not.bool" -> do
+            give(f, not operand(f, 0))
+            yield nil
+        end
+        case "select" -> do
+            local chosen: integer = operand(f, 0) and 1 or 2
+            give(f, operand(f, chosen))
+            yield nil
+        end
+        case "is.some" -> do
+            give(f, operand(f, 0) ~= nil)
+            yield nil
+        end
+        case "any.is" -> do
+            give(f, isOf(rows[immediates.type as integer].kind, operand(f, 0)))
+            yield nil
+        end
+        case "any.truthy" -> do
+            local value = operand(f, 0)
+            give(f, value ~= nil and value ~= false)
+            yield nil
+        end
+        case "same" -> do
+            give(f, rawequal(operand(f, 0), operand(f, 1)))
+            yield nil
+        end
+        case "length" -> do
+            give(f, #operand(f, 0))
+            yield nil
+        end
+        case "string.concat" -> do
+            local parts: {string} = {}
+            for index = 0, view.operandCount(g, f.at) - 1 do
+                parts[index + 1] = operand(f, index) as string
+            end
+            give(f, table.concat(parts))
+            yield nil
+        end
+        case "release", "release.all", "forget", "seal", "discard", "error.lost", "poll" -> nil
+        case "cell" -> do
+            give(f, Cell(value = operand(f, 0)))
+            yield nil
+        end
+        case "load", "take" -> do
+            give(f, taken(p, f))
+            yield nil
+        end
+        case "store", "replace", "init" -> do
+            put(p, f, operand(f, 1))
+            yield nil
+        end
+        case "module.load" -> do
+            give(f, p.variables[immediates.field as integer])
+            yield nil
+        end
+        case "module.replace" -> do
+            p.variables[immediates.field as integer] = operand(f, 0)
+            yield nil
+        end
+        case "table.new", "new" -> do
+            give(f, {})
+            yield nil
+        end
+        case "pack.make" -> do
+            local pack = {n = view.operandCount(g, f.at)} as Values
+            for index = 0, pack.n - 1 do
+                pack[index + 1] = operand(f, index)
+            end
+            give(f, pack)
+            yield nil
+        end
+        case "pack.join" -> do
+            give(f, spread(p, f, 0))
+            yield nil
+        end
+        case "pack.count" -> do
+            give(f, (operand(f, 0) as Values).n)
+            yield nil
+        end
+        case "pack.get" -> do
+            give(f, (operand(f, 0) as Values)[operand(f, 1) as integer + 1])
+            yield nil
+        end
+        case "pack.rest" -> do
+            local pack, first = operand(f, 0) as Values, operand(f, 1) as integer
+            local rest = {n = math.max(pack.n - first, 0)} as Values
+            for index = 1, rest.n do
+                rest[index] = pack[first + index]
+            end
+            give(f, rest)
+            yield nil
+        end
+        case "error.of" -> do
+            local value, level = operand(f, 0), operand(f, 1) as integer
+            local frames = framesOf(p)
+            local from = level > 0 and level <= LEVELS and frames[#frames - level + 1] or nil
+            if type(value) == "string" and from ~= nil then
+                value = placeOf(p, from as Frame) .. (value as string)
+            end
+            give(f, Raised(value = value))
+            yield nil
+        end
+        case "raise.code" -> do
+            give(f, Raised(value = languageError(p, f, immediates.code as string)))
+            yield nil
+        end
+        case "error.value" -> do
+            give(f, (operand(f, 0) as Raised).value)
+            yield nil
+        end
+        case "error.add" -> do
+            give(f, operand(f, 0))
+            yield nil
+        end
+
+        -- The rest say where they go.
+        case "any.to", "any.ref", "unwrap", "unwrap.ref" -> do
+            local value = operand(f, 0)
+            local optional = name == "unwrap" or name == "unwrap.ref"
+            if optional and value == nil or not optional and not isOf(kind, value) then
+                local code = optional and errors.NIL_VALUE or errors.WRONG_TYPE
+                fail(f, languageError(p, f, code))
+                return nil
+            end
+            give(f, value)
+            yield nil
+        end
+        case "any.number" -> do
+            local value, problem = numberOf(kind, operand(f, 0))
+            if problem ~= nil then
+                fail(f, languageError(p, f, problem as string))
+                return nil
+            end
+            give(f, value)
+            yield nil
+        end
+        case "to.int.checked" -> do
+            local value, problem = scalars.toInteger(scalars.WIDTHS[kind] as scalars.Width, operand(f, 0))
+            if problem ~= nil then
+                fail(f, languageError(p, f, problem as string))
+                return nil
+            end
+            give(f, value)
+            yield nil
+        end
+        case "dynamic.binary" -> do
+            attempt(p, f, OPERATORS[immediates.code as string], operand(f, 0), operand(f, 1), nil)
+            return nil
+        end
+        case "dynamic.unary" -> do
+            attempt(p, f, OPERATORS[immediates.code as string], operand(f, 0), nil, nil)
+            return nil
+        end
+        case "table.put" -> do
+            rawset(operand(f, 0), operand(f, 1), operand(f, 2))
+            yield nil
+        end
+        case "table.get" -> do
+            attempt(p, f, read, operand(f, 0), operand(f, 1), nil)
+            return nil
+        end
+        case "table.set" -> do
+            attempt(p, f, write, operand(f, 0), operand(f, 1), operand(f, 2))
+            return nil
+        end
+        case "call.dynamic" -> do
+            invoke(p, f, apply, operand(f, 0), operand(f, 1))
+            return nil
+        end
+        case "call.value" -> do
+            invoke(p, f, apply, operand(f, 0), spread(p, f, 1))
+            return nil
+        end
+        case "call.handled" -> do
+            local got = handled(operand(f, 0), operand(f, 1), operand(f, 2) as Values)
+            if got[1] ~= true then
+                fail(f, got[2])
+                return nil
+            end
+            for index = 1, got.n do
+                got[index] = got[index + 1]
+            end
+            got.n -= 1
+            settle(p, f, got)
+            yield nil
+        end
+        case "call.library" -> do
+            local called = (immediates.name as string):match("^[%w_]+") as string
+            local does = p.library[called] or LIBRARY[called] or coresystem.native and nativeCall(called) or nil
+            if does == nil then
+                refuse(f, "calls the library's " .. called .. ", which code that is loaded as it runs has not")
+            end
+            invoke(p, f, apply, does, passedTo(p, f, called))
+            return nil
+        end
+        case "call" -> do
+            local passed: {[integer]: any} = {}
+            for index = 0, view.operandCount(g, f.at) - 1 do
+                passed[index + 1] = operand(f, index)
+            end
+            invoke(
+                p,
+                f,
+                function(called: any, given: any): any
+                    return call(p, called as string, {}, given as {any})
+                end,
+                immediates.name,
+                passed
+            )
+            return nil
+        end
+        case "jump" -> do
+            follow(f, 0, nil)
+            return nil
+        end
+        case "branch" -> do
+            follow(f, operand(f, 0) and 0 or 1, nil)
+            return nil
+        end
+        case "switch" -> do
+            local value = operand(f, 0)
+            local _, count = view.edgesOf(g, f.at)
+            local edge = count - 1
+            for index, each in ipairs(immediates.constant as {any}) do
+                if each == value then
+                    edge = index - 1
+                    break
+                end
+            end
+            follow(f, edge, nil)
+            return nil
+        end
+        case "return" -> do
+            return spread(p, f, 0)
+        end
+        case "raise" -> do
+            error((operand(f, 0) as Raised).value, 0)
+            yield nil
+        end
+        else -> refuse(f, ("(%s) is none that code loaded as it runs has"):format(name))
+    end
+    f.at += 1
+
+    return nil
+end
+
+function call(p: Program, name: string, captured: {any}, given: {any}): {any}
+    local g = p.functions[name] as view.View
+    local f = Frame(g = g, held = {}, captured = captured, at = (view.operationsOf(g, 0)))
+    local start, count = view.parametersOf(g, 0)
+    for index = 0, count - 1 do
+        f.held[start + index] = given[index + 1]
+    end
+    local frames = framesOf(p)
+    frames[#frames + 1] = f
+    local out: Values? = nil
+    while out == nil do
+        out = step(p, f)
+    end
+    frames[#frames] = nil
+
+    return out as {any}
+end
+
+--- What starts the module `bytes`: a function of the running program that is its entry,
+--- with variables of its own each time it is called. `name` is what its errors name
+--- where the module doesn't say the line, and `library` has the library's calls it
+--- needs beside the ones here, by the name the IR has for each.
+--- @raises string where the bytes aren't a module this can read
+export function load(bytes: string, name: string, library: {[string]: any}?): any
+    local m = modules.open(memories.ofString(bytes), {})
+    local functions: {[string]: view.View} = {}
+    for id = 0, modules.count(m, layouts.FUNCTIONS) - 1 do
+        local g = view.open(m, id)
+        functions[g.name] = g
+    end
+
+    return function(): ...any
+        local p = Program(
+            m = m,
+            name = name,
+            functions = functions,
+            variables = {},
+            frames = metatables.weak("k"),
+            library = library or {}
+        )
+
+        return functionOf(p, m.entry, {})()
+    end
+end

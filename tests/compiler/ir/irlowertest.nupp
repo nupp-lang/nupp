@@ -114,7 +114,115 @@ return sum(10)
     test.eq(results[1], 55)
 end
 
+-- A dynamic value read as an integer may hold a whole float, and one read as a float an
+-- integer.
+function M.aDynamicNumberIsConverted(): nil
+    local unit = lowered(
+        [[
+local function twice(value: int64): int64
+    return value + value
+end
+local function next(value: any): int64
+    return twice(value as int64) + 1
+end
+local function half(value: any): number
+    return (value as number) / 2
+end
+local whole: any = 4.0
+local odd: any = 3
+return next(whole), half(odd)
+]]
+    )
+    local results = given(unit)
+    test.eq(results[1], 9)
+    test.eq(results[2].value, 1.5)
+    test.eq(count(named(unit, "next"), "any.number"), 1)
+end
+
+-- What may be an integer or nil can hold a whole float too, which only reading it as an
+-- integer converts.
+function M.anOptionalNumberMayBeEitherKind(): nil
+    local results = given(
+        lowered(
+            [[
+local function twice(value: int64): int64
+    return value + value
+end
+local whole: any = 4.0
+local none: any = nil
+local function taken(size: int64?): int64
+    return size ~= nil and twice(size) or 0
+end
+return taken(whole), taken(none)
+]]
+        )
+    )
+    test.eq(results[1], 8)
+    test.eq(results[2], 0)
+end
+
+-- A number that `and` and `or` choose is one where they meet, and the sums of a
+-- `uint64` wrap.
+function M.aChosenNumberIsOne(): nil
+    local unit = lowered(
+        [[
+local function lowest(first: boolean): uint64
+    local chosen = first and 0ULL or 1ULL
+    return chosen - 1ULL
+end
+local function size(given: int64?, first: boolean): int64
+    local step = first and 1 or 2
+    return (given or 5) * step
+end
+return lowest(true) as integer, lowest(false) as integer, size(nil, true), size(4, false)
+]]
+    )
+    local results = given(unit)
+    test.eq(results[1], -1)
+    test.eq(results[2], 0)
+    test.eq(results[3], 5)
+    test.eq(results[4], 8)
+    test.eq(count(named(unit, "lowest"), "sub.wrapping"), 1)
+    test.eq(count(named(unit, "lowest"), "dynamic.binary"), 0)
+    test.eq(count(named(unit, "size"), "mul.checked"), 1)
+end
+
+-- A `uint64` that nothing types is dynamic, and its sums wrap as any other's do.
+function M.aDynamicWordWraps(): nil
+    local unit = lowered(
+        [[
+local function below(word: any): uint64
+    return (word as uint64) - 1ULL
+end
+return below(0) as integer
+]]
+    )
+    test.eq(given(unit)[1].value, -1)
+    test.eq(count(named(unit, "below"), "sub.wrapping"), 1)
+    test.eq(count(named(unit, "below"), "dynamic.binary"), 0)
+end
+
 -- What a call gives is passed on as it is, not as one value.
+function M.aComparisonWithTextIsATruth(): nil
+    local g = named(
+        lowered(
+            [[
+local function isText(value: any): boolean
+    return value == "text"
+end
+local function areSame(first: any, second: any): boolean
+    return first == second
+end
+return isText("text"), areSame(1, 1)
+]]
+        ),
+        "isText"
+    )
+    test.eq(count(g, "dynamic.binary"), 0)
+    test.eq(count(g, "call.library"), 1)
+    test.eq(count(g, "raise"), 0)
+end
+
 function M.everyResultOfACallIsReturned(): nil
     local results = given(
         lowered(
@@ -298,6 +406,93 @@ return counted(1, 2)
 ]]
     )
     test.eq(count(named(unit, "counted"), "pack.join") > 0, true)
+end
+
+-- A table that nothing else has seen takes its fields as they are, one another function
+-- has does not.
+function M.aConstructorStoresIntoItsTable(): nil
+    local unit = lowered(
+        [[
+local function note(of: any): any
+    return of
+end
+local function made(name: string, more: any): any
+    local out: any = {first = 1, second = name, third = {4, 5, 6}, [true] = note(more), [more] = 2}
+    out.fourth = 7
+    note(out)
+    out.fifth = 8
+    return out
+end
+return made("a", "b")
+]]
+    )
+    local made = named(unit, "made")
+    test.eq(count(made, "table.put"), 8)
+    test.eq(count(made, "table.set"), 2)
+end
+
+-- A record that is a list too is a table, and one that isn't is an object.
+function M.aRecordWithAnArrayPartIsATable(): nil
+    local unit = lowered(
+        [[
+local record Tree
+    {string}
+    kind: string
+end
+local record Leaf
+    kind: string
+end
+local function grown(): Tree
+    local tree = Tree(kind = "tree")
+    tree[#tree + 1] = "leaf"
+    return tree
+end
+local function leaf(): Leaf
+    return Leaf(kind = "leaf")
+end
+return grown()[1], leaf().kind
+]]
+    )
+    local records: integer = 0
+    for _, row in ipairs(unit.types.rows) do
+        records += row.kind == "record" and 1 or 0
+    end
+    test.eq(records, 1)
+end
+
+-- An owner that holds nothing has nothing to clean up, and one that is always there
+-- isn't asked.
+function M.anAbsentOwnerIsNotCleanedUp(): nil
+    local unit = lowered(
+        [[
+local record Handle
+    log: {string}
+
+    function __close(takes self): nil
+        self.log[#self.log + 1] = "closed"
+    end
+end
+local function open(log: {string}, there: boolean): Handle?
+    if there then
+        return Handle(log = log)
+    end
+    return nil
+end
+local function maybe(log: {string}): nil
+    const handle = open(log, false)
+    log[#log + 1] = "opened"
+end
+local function always(log: {string}): nil
+    const handle = Handle(log = log)
+    log[#log + 1] = "opened"
+end
+local log: {string} = {}
+maybe(log)
+always(log)
+]]
+    )
+    test.eq(count(named(unit, "maybe"), "any.truthy") > 0, true)
+    test.eq(count(named(unit, "always"), "any.truthy"), 0)
 end
 
 -- `...` in a table is a table of its own, whose places can be written.

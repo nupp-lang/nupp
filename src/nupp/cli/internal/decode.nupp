@@ -261,11 +261,11 @@ export function fromCLI(argv: {string}, entry: Entry): any, DecodeError?
         end
     end
 
-    local initializer = derive.initializer(entry.mt)
+    local initializer = derive.initializer(entry.declaration[1])
     if initializer == nil then
         return nil, failure("invalidSchema", "CLI initializer is unavailable", nil, nil)
     end
-    local storage = metatable.set({}, entry.mt)
+    local storage = metatable.set({}, entry.declaration[1])
 
     return initializer(storage, table.unpack(values, 1, schema.fieldCount)), nil
 end

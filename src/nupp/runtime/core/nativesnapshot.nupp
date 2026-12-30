@@ -1,0 +1,46 @@
+--[[
+Saving and restoring the heap of native code that counts claims
+(specs/design/runtime/portable-snapshots.md).
+
+A program is saved only at a capture point, which it calls itself. Every task is parked
+then, so the frames of the tasks and the storage of the modules are all that leads into
+the heap. The caller passes the frames as roots and the modules are found by themselves.
+Whatever else has a claim is a root too: what a task waits for or was given, and an error
+nobody has raised yet (nupp.runtime.core.nativestate).
+
+nupp.runtime.core.nativesnapshotformat has the format and what a program has to say of
+itself. The snapshot of a program can be restored in the same program, on another
+machine or in another build of it whose types, functions and points have other numbers.
+]]
+
+const saving = require("nupp.runtime.core.nativesnapshotsave")
+const restoring = require("nupp.runtime.core.nativesnapshotrestore")
+const scratch = require("nupp.runtime.core.snapshotscratch")
+
+--- Saves what the modules and the `count` roots at `roots` lead to, each two words: a
+--- form of nupp.runtime.core.nativesnapshotformat, and what has it. Puts the snapshot
+--- in `out`, three words that are 0, whose first is then its address and whose second
+--- its bytes. `drop` ends it. Answers that module's `OK`, or why it can't be saved.
+export function save(ctx: voidptr, description: uint64, roots: uint64, count: uint64, out: voidptr): uint64
+    return saving.save(ctx, description, roots, count, out)
+end
+
+--- Restores the `length` bytes at `bytes` in at most `most` bytes of memory, and fills
+--- in the words of the `count` roots at `roots`, whose forms are there. The caller gets
+--- their claims. Answers `OK`, or why it can't, with nothing changed.
+export function restore(
+    ctx: voidptr,
+    description: uint64,
+    bytes: uint64,
+    length: uint64,
+    most: uint64,
+    roots: uint64,
+    count: uint64
+): uint64
+    return restoring.restore(ctx, description, bytes, length, most, roots, count)
+end
+
+--- Lets go of a snapshot that `save` put in `out`.
+export function drop(out: voidptr): nil
+    scratch.releaseRun(out)
+end

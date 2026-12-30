@@ -2,6 +2,9 @@
 
 local metatable = require("nupp.internal.metatable")
 
+-- What the cell of a declaration has.
+local WEAK: any = {__mode = "v"}
+
 -- Type metadata must work before stores and extension keys have initialized.
 
 export function install(namespace: any): nil
@@ -19,8 +22,11 @@ export function install(namespace: any): nil
     local declarations: any = reflect.declarations or metatable.weak("v")
     local targetsKey: any = reflect.targetsKey or {}
     local ctypeTargets: any = reflect.ctypeTargets or metatable.weak("k")
+    local heldKey: any = reflect.heldKey or {}
+    local ctypeHeld: any = reflect.ctypeHeld or metatable.weak("k")
     reflect.blueprints, reflect.references, reflect.declarations = blueprints, references, declarations
     reflect.targetsKey, reflect.ctypeTargets = targetsKey, ctypeTargets
+    reflect.heldKey, reflect.ctypeHeld = heldKey, ctypeHeld
 
     function reflect.reference(key: string, moduleName: string): any
         local cell = declarations[key]
@@ -42,21 +48,32 @@ export function install(namespace: any): nil
         return cell
     end
 
+    -- Links a declaration's own cell, and has it lead to the cells of those its fields
+    -- name. Two declarations can name each other, and each names itself, so a cell
+    -- refers to its declaration weakly. What keeps the declarations a type names is the
+    -- type, and only those that were there before it, so that no two keep each other.
     function reflect.link(typeObject: any, owner: any, children: any?): nil
         -- A development compiler can rebuild the runtime before rebuilding its
         -- callers. Accept the earlier internal emitter form during that bootstrap.
         local targets = owner
+        local held: {any} = {}
         if children ~= nil then
+            metatable.set(owner, WEAK)
             owner[1] = typeObject
             targets = {[owner.key] = owner}
             for _, cell in ipairs(children) do
                 targets[cell.key] = cell
+                if cell[1] ~= nil and cell[1] ~= typeObject then
+                    held[#held + 1] = cell[1]
+                end
             end
         end
         if type(typeObject) == "table" then
             rawset(typeObject, targetsKey, targets)
+            rawset(typeObject, heldKey, held)
         else
             ctypeTargets[typeObject] = targets
+            ctypeHeld[typeObject] = held
         end
     end
 
@@ -67,11 +84,13 @@ export function install(namespace: any): nil
     -- The type's `reflect` member, which answers its descriptor.
     local function member(typeObject: any): nil
         if type(typeObject) == "table" and rawget(typeObject, "reflect") == nil then
+            -- The type holds this function.
+            local declared = metatable.reference(typeObject)
             rawset(typeObject, "reflect", function(): any
                 if reflect.get == nil then
                     require("nupp.compiler.runtime.reflect").install(namespace)
                 end
-                return reflect.get(typeObject)
+                return reflect.get(declared[1])
             end)
         end
     end

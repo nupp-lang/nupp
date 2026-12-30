@@ -7,8 +7,8 @@ so that 0 can stand for none. A view counts from 0, so each number is one less t
 has the number it has in the module, and a type argument that isn't there is -1.
 ]]
 
-const owed = require("nupp.core.ir.owed")
 const points = require("nupp.core.ir.points")
+const owed = require("nupp.core.ir.owed")
 const view = require("nupp.core.ir.view")
 const {type Immediates} = require("nupp.core.ir.graph")
 const {type Point} = require("nupp.core.ir.points")
@@ -106,13 +106,18 @@ export function edgeCount(g: Graph, at: integer): integer
     return count
 end
 
---- The block `edge` goes to.
---- @raises string when it is the standard unwind, which has no machine form yet
-export function targetOf(g: Graph, edge: integer): integer
-    if view.unwinds(g, edge - 1) then
-        error("typed IR: no machine form of the standard unwind yet", 0)
-    end
+--- Whether `edge` is the standard unwind, which goes to no block.
+export function unwinds(g: Graph, edge: integer): boolean
+    return view.unwinds(g, edge - 1)
+end
 
+--- What operation `at` leaves, which has such an edge. Its values count from 0.
+export function exitsOf(g: Graph, at: integer): owed.Exits
+    return owed.at(g, at - 1)
+end
+
+--- The block `edge` goes to, which is no standard unwind.
+export function targetOf(g: Graph, edge: integer): integer
     return view.targetOf(g, edge - 1) + 1
 end
 

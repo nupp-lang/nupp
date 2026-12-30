@@ -1,0 +1,102 @@
+--[[
+The machine code of the typed IR's standard unwind successors
+(nupp.core.lowering.own.typed). Such an edge names no block: the block's claims end there,
+and then the function does, with its error or as one that was dropped.
+
+nupp.core.lowering.own.typed.leaving planned what they share as they were met. `add` writes
+a block for each step that more than one way comes to. A block here takes the status that the function
+ends with, and passes it on.
+]]
+
+const calls = require("nupp.core.lowering.own.typed.calls")
+const cleanup = require("nupp.core.lowering.own.typed.cleanup")
+const dynamic = require("nupp.core.lowering.own.typed.dynamic")
+const ir = require("nupp.compiler.backend.ir")
+const leaving = require("nupp.core.lowering.own.typed.leaving")
+const objects = require("nupp.core.lowering.own.typed.objects")
+const reading = require("nupp.core.lowering.own.typed.reading")
+const shapes = require("nupp.core.lowering.own.typed.shapes")
+const state = require("nupp.core.lowering.own.typed.state")
+const values = require("nupp.runtime.vm.values")
+const {type Lowering} = require("nupp.core.lowering.own.typed.state")
+
+-- The words `step`'s value is released by, as those of dynamic values.
+local function addWords(l: Lowering, value: integer, words: {integer}): nil
+    local parts = state.valuesOf(l, value)
+    for _, each in ipairs(shapes.claimedBy(l.types, reading.typeOf(l.g, value), "own")) do
+        local word = parts[each.part]
+        words[#words + 1] = each.dynamic and word
+            or state.binary(l, ir.OP_BOR, word, state.word(l, values.TAG_OBJ as integer))
+    end
+end
+
+-- Writes the block that begins with step `first`, and has those after it to which
+-- nothing else comes. `shared` says of which steps that isn't so.
+local function addStep(l: Lowering, first: integer, shared: {[integer]: boolean}): nil
+    local number = state.place(l, leaving.stepping(l, first))
+    l.cold[number] = true
+    local status = state.parameter(l, number, state.POINTER)
+    local words: {integer} = {}
+
+    local function release(): nil
+        objects.releaseWords(l, words)
+        words = {}
+    end
+
+    local at = first
+    repeat
+        local step = l.plan.steps[at]
+        local value = step.value + 1
+        if step.filled ~= nil then
+            release()
+            calls.run(l, objects.DISCARD, {state.valueOf(l, value)}, false)
+        elseif state.kindOf(l, reading.typeOf(l.g, value)) == "region" then
+            release()
+            calls.run(l, objects.CLOSE, {state.valueOf(l, value)}, false)
+        else
+            addWords(l, value, words)
+        end
+        at = step.next
+    until at == 0 or shared[at]
+    release()
+    state.go(l, leaving.stepping(l, at), {status})
+end
+
+--- Adds the blocks that the standard unwinds met so far go to, but for the last.
+export function add(l: Lowering): nil
+    for _, adding in ipairs(l.adding) do
+        local number = state.place(l, adding.label)
+        l.cold[number] = true
+        local new = state.parameter(l, number, state.POINTER)
+        local status = calls.run(l, dynamic.ERROR_ADD, {state.valueOf(l, adding.error + 1), new}, true)
+        state.go(l, leaving.stepping(l, adding.step), {status})
+    end
+    local steps = l.plan.steps
+    local shared: {[integer]: boolean}, met: {[integer]: boolean} = {}, {}
+    for step in pairs(l.steps) do
+        shared[step] = true
+    end
+    for _, step in ipairs(steps) do
+        if met[step.next] then
+            shared[step.next] = true
+        end
+        met[step.next] = true
+    end
+    for first = #steps, 1, -1 do
+        if shared[first] then
+            addStep(l, first, shared)
+        end
+    end
+    l.plan, l.steps, l.adding = cleanup.plan(), {}, {}
+end
+
+--- Adds the block that ends the function after every standard unwind.
+export function addEnding(l: Lowering): nil
+    if l.ending == 0 then
+        return
+    end
+    local number = state.place(l, l.ending)
+    l.cold[number] = true
+    calls.ending(l, state.parameter(l, number, state.POINTER))
+    state.finish(l)
+end

@@ -74,7 +74,7 @@ local function argument(spec: any, entry: any, given: any, locals: any): any
         if spec.module ~= nil or spec.localIndex ~= nil then
             return witness(spec, locals)
         end
-        return entry.mt
+        return entry.declaration[1]
     elseif kind == "argument" then
         return given[spec.position]
     elseif kind == "field" then

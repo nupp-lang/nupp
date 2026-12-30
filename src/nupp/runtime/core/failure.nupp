@@ -15,6 +15,7 @@ const guestscope = require("nupp.runtime.core.guestscope")
 const guesterrors = require("nupp.runtime.core.guesterrors")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const nativeclaims = require("nupp.runtime.core.claims")
+const nativecodes = require("nupp.runtime.core.nativecodes")
 const nativestate = require("nupp.runtime.core.nativestate")
 const objects = require("nupp.runtime.core.objects")
 const strings = require("nupp.runtime.core.strings")
@@ -26,7 +27,8 @@ export const VALUE: int64 = 32
 export const NEXT: int64 = 40
 export const PLACE: int64 = 48
 
--- The low bits of the place, which say which error of the language it is, or 0.
+-- The low bits of the place, which say which error of the language it is, 0, or
+-- `UNPLACED`.
 const CODE_BITS: uint64 = 4ULL
 const CODE_MASK: uint64 = 15ULL
 
@@ -46,6 +48,51 @@ export const CANCELLED: uint64 = 9ULL
 export const NO_WAIT: uint64 = 10ULL
 export const NOT_CALLABLE: uint64 = 11ULL
 
+-- An error made of a text that gets its line from the operation it leaves (`caught`).
+const UNPLACED: uint64 = 15ULL
+
+-- A line's words in `State.sources`, their bytes, and where they start.
+const LINE_BYTES: uint64 = 24ULL
+const LINES: uint64 = 8ULL
+const NAME_LENGTH: int64 = 8
+const LINE: int64 = 16
+
+-- What a message has after its file and after its line.
+const COLON: uint64 = 0x3aULL
+const COLON_SPACE: uint64 = 0x203aULL
+
+-- The text `value` with the line at `position` ahead of it, for the claim on it, or
+-- `value` where it isn't a text or the program has no such line.
+local function located(ctx: voidptr, value: uint64, position: uint64): uint64
+    -- What is on the stack is made before the first branch.
+    local state = corestrings.Builder(0ULL, 0ULL)
+    @unsafe do
+        local lines = nativestate.of(ctx).sources
+        local text = corestrings.header(value)
+        if lines == 0ULL or text == 0ULL or position == 0ULL or position > native.load64(native.pointer(lines), 0) then
+            return value
+        end
+        local line = native.pointer(lines + LINES + (position - 1ULL) * LINE_BYTES)
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local guard = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        local refused = corestrings.append(h, builder, native.load64(line, 0), native.load64(line, NAME_LENGTH))
+            | corestrings.appendWord(h, builder, COLON, 1ULL)
+            | corestrings.appendInteger(h, builder, native.index(native.load64(line, LINE)))
+            | corestrings.appendWord(h, builder, COLON_SPACE, 2ULL)
+            | corestrings.appendString(h, builder, text)
+        if refused ~= 0ULL then
+            corestrings.release(builder)
+
+            return value
+        end
+        local made = strings.taken(ctx, corestrings.finish(h, builder))
+        nativeclaims.releaseAny(ctx, value)
+
+        return values.TAG_OBJ | made
+    end
+end
+
 local function create(ctx: voidptr, place: uint64): uint64
     local made = objects.make(ctx, @unsafe nativestate.of(ctx).errors)
     native.store64(native.pointer(made), PLACE, place)
@@ -64,14 +111,19 @@ export function raised(ctx: voidptr, code: uint64, position: uint64): uint64
 end
 
 --- An error of `value`, whose claim it takes. `level` says whose place it has: 0 for
---- none, and 1 for that of the operation, at `position`.
+--- none, and 1 for that of the operation, at `position`. A text then starts with its
+--- line.
 export function of(ctx: voidptr, value: uint64, level: uint64, position: uint64): uint64
     local place: uint64 = 0ULL
     if level == 1ULL then
         place = position << CODE_BITS
     end
+    local held = value
+    if level == 1ULL then
+        held = located(ctx, value, position)
+    end
     local error_ = create(ctx, place)
-    native.store64(native.pointer(error_), VALUE, value)
+    native.store64(native.pointer(error_), VALUE, held)
 
     return error_
 end
@@ -113,6 +165,10 @@ const READ_ONLY: uint64 = 5ULL
 const NO_FIELD: uint64 = 6ULL
 export const NO_ROOM: uint64 = 7ULL
 
+--- The value may own what it is stored in (nupp.runtime.core.ownershipcheck). 8 is a
+--- call's, in nupp.runtime.core.dynamic.lookup.
+export const OWNER_CYCLE: uint64 = 9ULL
+
 -- The text that starts what the language says for a `reason` of `access`.
 local function accessText(reason: uint64): uint64
     if reason == NOT_INDEXED then
@@ -127,6 +183,8 @@ local function accessText(reason: uint64): uint64
         return librarytexts.TEXT_READ_ONLY
     elseif reason == NO_FIELD then
         return librarytexts.TEXT_NO_FIELD
+    elseif reason == OWNER_CYCLE then
+        return librarytexts.TEXT_OWNER_CYCLE
     end
 
     return librarytexts.TEXT_NO_MEMORY
@@ -161,15 +219,19 @@ export function access(ctx: voidptr, reason: uint64, subject: uint64, key: uint6
         end
         local text = strings.taken(ctx, corestrings.finish(h, builder))
 
-        return of(ctx, values.TAG_OBJ | text, 0ULL, 0ULL)
+        local error_ = create(ctx, UNPLACED)
+        native.store64(native.pointer(error_), VALUE, values.TAG_OBJ | text)
+
+        return error_
     end
 end
 
 --- What `error_` was made of, with a claim, without ending the error's own.
 export function peek(ctx: voidptr, error_: uint64): uint64
-    local code = native.load64(native.pointer(error_), PLACE) & CODE_MASK
-    if code ~= 0ULL then
-        return values.TAG_OBJ | textOf(ctx, code)
+    local place = native.load64(native.pointer(error_), PLACE)
+    local code = place & CODE_MASK
+    if code ~= 0ULL and code ~= UNPLACED then
+        return located(ctx, values.TAG_OBJ | textOf(ctx, code), place >> CODE_BITS)
     end
     local value = native.load64(native.pointer(error_), VALUE)
     nativeclaims.claimAny(ctx, value)
@@ -203,12 +265,23 @@ export function add(ctx: voidptr, first: uint64, second: uint64): uint64
     return first
 end
 
---- Ends a call of a function of the runtime that answered `status`, at `position`. It
---- raised where `failed` isn't 0, and that is made an error here. Answers the status,
---- whose error has a place.
-export function caught(ctx: voidptr, status: uint64, failed: uint64, position: uint64): uint64
+--- Whether the last function of the runtime that native code called raised, which it
+--- has not afterwards.
+export function raising(ctx: voidptr): boolean
+    local scope = native.loadPointer(ctx, context.SERVICE_SCOPE)
+    if native.load64(scope, nativecodes.RAISED) == 0ULL then
+        return false
+    end
+    native.store64(scope, nativecodes.RAISED, 0ULL)
+
+    return true
+end
+
+--- Ends a call that answered `status`, at `position`, or `failed`, which is made an
+--- error here. Answers the status, whose error has a place.
+export function ended(ctx: voidptr, status: uint64, failed: boolean, position: uint64): uint64
     @unsafe do
-        if failed ~= 0ULL then
+        if failed then
             local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
             local held = native.load64(services, native.fieldOffset<guestscope.Services>("raised"))
             local level = native.load64(services, native.fieldOffset<guestscope.Services>("raisedLevel"))
@@ -223,13 +296,23 @@ export function caught(ctx: voidptr, status: uint64, failed: uint64, position: u
             return of(ctx, nativestate.taken(ctx, held), level, position)
         elseif status > nativestate.DROPPED then
             local place = native.load64(native.pointer(status), PLACE)
-            if place >> CODE_BITS == 0ULL then
+            if place == UNPLACED then
+                local text = native.load64(native.pointer(status), VALUE)
+                native.store64(native.pointer(status), VALUE, located(ctx, text, position))
+                native.store64(native.pointer(status), PLACE, position << CODE_BITS)
+            elseif place >> CODE_BITS == 0ULL then
                 native.store64(native.pointer(status), PLACE, position << CODE_BITS | place)
             end
         end
 
         return status
     end
+end
+
+--- Ends a call of a function of the runtime that answered `status`, or raised, as
+--- `ended` does.
+export function caught(ctx: voidptr, status: uint64, position: uint64): uint64
+    return ended(ctx, status, raising(ctx), position)
 end
 
 --- Keeps an error that nothing can raise for the report at the end of the program.

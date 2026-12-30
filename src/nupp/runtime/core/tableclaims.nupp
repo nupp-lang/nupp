@@ -1,0 +1,158 @@
+--[[
+Which side of a table's entry a claim or a weak link keeps, in a heap that counts claims
+(nupp.runtime.vm.claims).
+
+A table claims every key and value it holds, except the sides of its entries that its weak
+mode says not to, which nupp.runtime.vm.weaklinks follows. nupp.runtime.core.coretables
+changes the entries, and asks here what each change owes. Nothing here stores one.
+
+No object has a claim on itself, which would never end. So a table that is its own entry,
+as a class is its own `__index`, claims nothing for it.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const hashes = require("nupp.runtime.vm.objecttable")
+const claims = require("nupp.runtime.vm.claims")
+const weaklinks = require("nupp.runtime.vm.weaklinks")
+
+const WORD_BYTES: uint64 = 8ULL
+const NO_BUCKET: uint64 = 0xffffffffffffffffULL
+
+local function mapOf(table: uint64): heap.ValueTable*
+    @unsafe do
+        local body = table + heap.HEADER_BYTES
+        return native.pointer(body + native.word(native.fieldOffset<heap.TableBody>("hashPtr"))) as heap.ValueTable*
+    end
+end
+
+--- The weak mode of `table`: `weaklinks.WEAK_KEYS`, `WEAK_VALUES`, both or 0.
+export function modeOf(table: uint64): uint64
+    @unsafe do
+        return ((native.pointer(table) as heap.Header*).aux as uint64) & (weaklinks.WEAK_KEYS | weaklinks.WEAK_VALUES)
+    end
+end
+
+--- The position from 1 that a key names, or 0. `key` is an integer's word.
+export function positionOf(key: uint64): uint64
+    if key & values.TAG_MASK ~= values.TAG_INTEGER or key & 0x0000800000000000ULL ~= 0ULL then
+        return 0ULL
+    end
+
+    return key & values.PAYLOAD
+end
+
+-- What links use for the entry of `table` under `key`, which is in the table.
+local function linkOf(table: uint64, key: uint64): uint64
+    local position = positionOf(key)
+    if position ~= 0ULL and position <= @unsafe((native.pointer(table) as heap.Header*).auxLen) then
+        return weaklinks.arrayKey(position - 1ULL)
+    end
+
+    return key
+end
+
+--- The key the entry under `key` was made with, which may be another string of the same
+--- bytes.
+export function residentOf(table: uint64, key: uint64): uint64
+    if not heap.isObject(key) then
+        return key
+    end
+    @unsafe do
+        local map = mapOf(table)
+        local bucket = hashes.corebucket(map, key)
+        if bucket == NO_BUCKET then
+            return key
+        end
+
+        return native.load64(native.pointer(map.ptr + bucket * 16ULL), 0)
+    end
+end
+
+--- Marks the key of an entry that was just taken out. Its bits stay, for a traversal
+--- that is at the entry.
+export function bury(h: heap.Heap*, table: uint64, resident: uint64): nil
+    if heap.isObject(resident) then
+        @unsafe do
+            local bucket = hashes.corebucket(mapOf(table), resident)
+            hashes.coredeadkeys(h, native.pointer(table) as heap.Header*, bucket, bucket + 1ULL)
+        end
+    end
+end
+
+--- Whether `held` is `table` itself.
+export function isSelf(table: uint64, held: uint64): boolean
+    return held == @unsafe heap.objectValue(native.pointer(table) as heap.Header*)
+end
+
+--- Ends what `table` has of one side, `held`, of the entry under `key`: its link where
+--- that side is weak, else answers that a release is owed.
+export function giveUp(q: claims.Queue*, table: uint64, side: uint64, key: uint64, held: uint64): boolean
+    @unsafe do
+        return weaklinks.forget(
+            claims.linksOf(q),
+            native.pointer(table) as heap.Header*,
+            side,
+            linkOf(table, key),
+            held
+        )
+    end
+end
+
+--- Releases the claim an entry has no use for, on a side of it that is weak and now
+--- linked, or that is the table itself.
+export function lend(h: heap.Heap*, q: claims.Queue*, table: uint64, side: uint64, held: uint64): nil
+    if isSelf(table, held) or modeOf(table) & side ~= 0ULL and weaklinks.weakly(held) then
+        claims.release(h, q, held)
+    end
+end
+
+--- Links the weak sides of the entry that `table` has under `key`.
+export function link(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64, value: uint64): nil
+    @unsafe do
+        weaklinks.bind(h, claims.linksOf(q), native.pointer(table) as heap.Header*, linkOf(table, key), value)
+    end
+end
+
+--- Links the entries that moved from the hash part to the array part, from element
+--- `first` on, by where they are now.
+export function relink(h: heap.Heap*, q: claims.Queue*, table: uint64, first: uint64): nil
+    @unsafe do
+        local o = native.pointer(table) as heap.Header*
+        local links = claims.linksOf(q)
+        local index = first
+        while index < o.auxLen do
+            local value = native.load64(native.pointer(o.auxPtr + index * WORD_BYTES), 0)
+            local key = values.TAG_INTEGER | (index + 1ULL)
+            local _ = weaklinks.forget(links, o, weaklinks.WEAK_VALUES, key, value)
+            link(h, q, table, key, value)
+            index = index + 1ULL
+        end
+    end
+end
+
+--- Has `table` claim the weak side `side` of its entry under `key`, which loses its
+--- link.
+export function strengthen(q: claims.Queue*, table: uint64, side: uint64, key: uint64, held: uint64): nil
+    if modeOf(table) & side ~= 0ULL and weaklinks.weakly(held) then
+        if not isSelf(table, held) then
+            claims.retain(q, held)
+        end
+        local _ = giveUp(q, table, side, key, held)
+    end
+end
+
+--- Links the weak sides of an entry the table claims whole. Their claims end when the
+--- table's other entries are done, as a death changes entries.
+export function weaken(h: heap.Heap*, q: claims.Queue*, table: uint64, key: uint64, value: uint64): nil
+    link(h, q, table, key, value)
+    @unsafe do
+        if modeOf(table) & weaklinks.WEAK_KEYS ~= 0ULL and weaklinks.weakly(key) and not isSelf(table, key) then
+            heap.wordsPush(h.weak, key)
+        end
+        if modeOf(table) & weaklinks.WEAK_VALUES ~= 0ULL and weaklinks.weakly(value) and not isSelf(table, value) then
+            heap.wordsPush(h.weak, value)
+        end
+    end
+end

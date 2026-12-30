@@ -1,0 +1,184 @@
+--[[
+Who still needs the types an answer was made with
+(specs/todo/compiler/incremental-core.md, "Letting old answers go").
+
+A computation opens a claim, which has the type revision that holds what the
+computation asked for. A claim uses the claims of the answers it read, whose types its
+own may name. An answer holds its claim for as long as it is kept, and so does a reader
+that keeps the answer past its request.
+
+A claim uses only what was finished before it, except where a cycle's re-entrant edge
+hands out types of a computation that is still running. Those claims are joined, and go
+together. What uses what then has no cycle, and counting is enough.
+
+Counting alone would still keep every old answer of two modules that import each other,
+since each check read the other's last one. So a claim that is whole, whose own revision
+holds all that its answer hands out, lets go of what it used once no answer and no
+reader keeps it, and stands only for the claims that use it.
+
+Nothing goes when its last hold is dropped. It is listed, and `sweep` releases it once
+no computation runs.
+]]
+
+--- The side that keeps the types: `nupp.compiler.types.revisions`, or a test's own.
+export type Keeper = {
+    open: function(): any,
+    enter: function(revision: any): any,
+    release: function(revision: any): nil
+}
+
+--- What one computation's answer needs kept.
+export record Claim
+    @private revisions: {any}
+
+    -- How many answers and readers keep it, and how many claims use it.
+    @private kept: integer
+    @private used: integer
+
+    -- Whether its revisions hold all that its answer hands out.
+    @private whole: boolean
+
+    -- The claims this one uses.
+    @private uses: {[Claim]: boolean}
+
+    -- The claim this one was joined to.
+    @private joined: Claim?
+    @private released: boolean
+end
+
+--- Every claim a session has made.
+export record Book
+    keeper: Keeper
+    @private listed: {Claim}
+
+    --- How many claims stand, for tests and tooling.
+    standing: integer
+end
+
+export function book(keeper: Keeper): Book
+    return Book(keeper = keeper, listed = {}, standing = 0)
+end
+
+local function find(claim: Claim): Claim
+    local at = claim
+    while at.joined ~= nil do
+        at = at.joined as Claim
+    end
+
+    return at
+end
+
+--- A claim for a computation that is about to start, held once.
+---
+--- @param whole whether its own revision will hold all that its answer hands out,
+---     rather
+---     than some of it coming as it is from an answer it read
+export function open(b: Book, whole: boolean): Claim
+    b.standing += 1
+
+    return Claim(
+        revisions = {b.keeper.open()},
+        kept = 1,
+        used = 0,
+        whole = whole,
+        uses = {},
+        joined = nil,
+        released = false
+    )
+end
+
+--- The revision to ask for types in while the computation of `claim` runs.
+export function revision(claim: Claim): any
+    return claim.revisions[1]
+end
+
+--- One more answer or reader keeps `claim`.
+export function hold(claim: Claim): nil
+    local at = find(claim)
+    assert(not at.released, "a claim is held before it is released")
+    at.kept += 1
+end
+
+--- One fewer does.
+export function drop(b: Book, claim: Claim): nil
+    local at = find(claim)
+    assert(at.kept > 0, "a claim is dropped once for each hold")
+    at.kept -= 1
+    if at.kept == 0 then
+        b.listed[#b.listed + 1] = at
+    end
+end
+
+--- The running computation of `claim` read an answer that holds `other`.
+export function use(claim: Claim, other: Claim): nil
+    local at, used = find(claim), find(other)
+    if at ~= used and not at.uses[used] then
+        assert(not used.released, "a claim is used before it is released")
+        used.used += 1
+        at.uses[used] = true
+    end
+end
+
+--- Two running computations may name each other's types, so neither goes alone.
+export function join(b: Book, left: Claim, right: Claim): nil
+    local into, from = find(left), find(right)
+    if into == from then
+        return
+    end
+    from.joined = into
+    into.kept += from.kept
+    into.used += from.used
+    into.whole = into.whole or from.whole
+    b.standing -= 1
+    for _, each in ipairs(from.revisions) do
+        into.revisions[#into.revisions + 1] = each
+    end
+    for used in pairs(from.uses) do
+        if into.uses[used] then
+            find(used).used -= 1
+        else
+            into.uses[used] = true
+        end
+    end
+    from.uses = {}
+    -- What one used of the other is now its own.
+    local own: {Claim} = {}
+    for used in pairs(into.uses) do
+        if find(used) == into then
+            own[#own + 1] = used
+        end
+    end
+    for _, used in ipairs(own) do
+        into.uses[used] = nil
+        into.used -= 1
+    end
+end
+
+--- Releases every claim nothing needs any more, and what only those used. No
+--- computation may be running, because the types go at once.
+export function sweep(b: Book): nil
+    while #b.listed > 0 do
+        local claim = find(table.remove(b.listed) as Claim)
+        if claim.kept == 0 and not claim.released then
+            local unused = claim.used == 0
+            if unused or claim.whole then
+                for used in pairs(claim.uses) do
+                    local at = find(used)
+                    at.used -= 1
+                    if at.used == 0 and at.kept == 0 then
+                        b.listed[#b.listed + 1] = at
+                    end
+                end
+                claim.uses = {}
+            end
+            if unused then
+                claim.released = true
+                b.standing -= 1
+                for _, each in ipairs(claim.revisions) do
+                    b.keeper.release(each)
+                end
+                claim.revisions = {}
+            end
+        end
+    end
+end

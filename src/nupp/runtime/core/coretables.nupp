@@ -32,9 +32,17 @@
 --
 -- Set tables store all keys in the hash part, with true as each value. Their
 -- private tail counts live entries rather than insertion ranks.
+--
+-- In a heap that counts claims (`heap.Heap.claims`) a table claims what it holds
+-- (nupp.runtime.core.tableclaims). `set`, `setMeta`, `setMode`, `replaceElement`,
+-- `general` and `vacate` see to that. Their callers lend what they store, which can be
+-- new and without a claim, and lose no claim. `write` alone knows nothing of claims,
+-- and is for `set`. Elements of a packed part are no objects, so one that is stored
+-- there has no claim, and a box made to read one has only its maker's.
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const collector = require("nupp.runtime.vm.collector")
+const claims = require("nupp.runtime.vm.claims")
 const values = require("nupp.runtime.vm.values")
 const arrays = require("nupp.runtime.vm.valuearray")
 const hashes = require("nupp.runtime.vm.objecttable")
@@ -47,11 +55,18 @@ const strings = require("nupp.runtime.core.corestrings")
 const shared = require("nupp.runtime.core.sharedbacking")
 const pages = require("nupp.runtime.core.pagemappings")
 const datastacks = require("nupp.runtime.core.datastacks")
+const tableclaims = require("nupp.runtime.core.tableclaims")
+const weaklinks = require("nupp.runtime.vm.weaklinks")
+const ownershipcheck = require("nupp.runtime.vm.ownershipcheck")
 
 export const OK: uint64 = 0ULL
 export const BAD_KEY: uint64 = 1ULL
 export const NO_MEMORY: uint64 = 2ULL
 export const INVALID_CAPACITY: uint64 = 3ULL
+
+--- The table can't take the entry, as what it would hold may own the table
+--- (nupp.runtime.vm.ownershipcheck).
+export const OWNER_CYCLE: uint64 = 4ULL
 
 -- An absent key or hash position. This NaN is never a table key.
 export const ABSENT: uint64 = 0xffffffffffffffffULL
@@ -690,22 +705,6 @@ export function framed(table: uint64): boolean
     return framedbacking.framed(@unsafe arrayOf(native.pointer(table) as heap.Header*).owner)
 end
 
---- Empties the table at `table`, in frame storage, and gives up its backing.
-export function vacate(table: uint64): nil
-    @unsafe do
-        local o = native.pointer(table) as heap.Header*
-        if packedkind(table) ~= 0ULL then
-            packedrelease(o)
-            o.aux = (o.aux as uint64) & ~KIND_BITS
-        elseif isSet(table) then
-            native.store64(heap.tableSetCount(o), 0, 0ULL)
-        end
-        arrays.arrayRelease(arrayOf(o))
-        hashes.tableOwnedRelease(hashOf(o))
-        mirror(o)
-    end
-end
-
 -- A read-only view of the elements of `table`, which are packed as `kind`, a storage
 -- kind. Zero when they are kept another way.
 export function lend(h: heap.Heap*, table: uint64, kind: uint64): uint64
@@ -753,6 +752,9 @@ export function general(h: heap.Heap*, table: uint64, keep: uint64): uint64
             local i: uint64 = 0ULL
             while i < n do
                 local value = packedload(h, kind, d.base, i)
+                if h.claims ~= 0ULL then
+                    claims.adopt(native.pointer(h.claims) as claims.Queue*, value)
+                end
                 collector.insertion(h, o, value)
                 native.store64(native.pointer(a.base), native.index(i * 8ULL), value)
                 collector.arraystore(h, o, i, value)
@@ -870,23 +872,6 @@ export function storePacked(h: heap.Heap*, table: uint64, index: uint64, bits: u
         end
         collector.written(h, o)
         native.store64(native.pointer(d.base), native.index(at), bits)
-
-        return true
-    end
-end
-
---- Stores `value`, which is not nil, as element `index` of the general table `table`
---- where its array part holds that key, and answers whether it did.
-export function replaceElement(h: heap.Heap*, table: uint64, index: uint64, value: uint64): boolean
-    @unsafe do
-        local o = native.pointer(table) as heap.Header*
-        local a = arrayOf(o)
-        if index - 1ULL >= a.length then
-            return false
-        end
-        collector.insertion(h, o, value)
-        native.store64(native.pointer(a.base), native.index((index - 1ULL) * WORD_BYTES), value)
-        collector.arraystore(h, o, index - 1ULL, value)
 
         return true
     end
@@ -1028,10 +1013,10 @@ local function storeSet(h: heap.Heap*, o: heap.Header*, key: uint64, value: uint
     end
 end
 
--- Stores `value` at `key`; nil removes. Answers OK, BAD_KEY or NO_MEMORY.
+-- `set` without the claims of a heap that counts.
 -- The insertion barrier runs before the store; the generational record,
 -- which names the slot so a large table's card is marked, after it.
-export function set(h: heap.Heap*, table: uint64, raw: uint64, value: uint64): uint64
+local function write(h: heap.Heap*, table: uint64, raw: uint64, value: uint64): uint64
     local key = normalized(h, raw, true)
     if admissible(key) == 0ULL then
         return BAD_KEY
@@ -1100,6 +1085,159 @@ export function set(h: heap.Heap*, table: uint64, raw: uint64, value: uint64): u
             return OK
         end
         return storeHash(h, o, t, key, value)
+    end
+end
+
+-- Stores over `before`, which `table` has under `key`, or takes the entry out for nil.
+-- Takes over the claims on `key` and `value`.
+local function change(h: heap.Heap*, table: uint64, key: uint64, before: uint64, value: uint64): nil
+    local q = @unsafe native.pointer(h.claims) as claims.Queue*
+    local resident = tableclaims.residentOf(table, key)
+    local owesKey = tableclaims.giveUp(q, table, weaklinks.WEAK_KEYS, resident, resident)
+    local owesValue = tableclaims.giveUp(q, table, weaklinks.WEAK_VALUES, resident, before)
+    if write(h, table, resident, value) ~= OK then
+        error("core tables: an entry can't be stored over")
+    end
+    if value ~= values.NIL then
+        -- The table keeps the key it has, with its claim.
+        tableclaims.link(h, q, table, resident, value)
+        tableclaims.lend(h, q, table, weaklinks.WEAK_VALUES, value)
+    else
+        tableclaims.bury(h, table, resident)
+        if owesKey then
+            claims.release(h, q, resident)
+        end
+    end
+    if owesValue then
+        claims.release(h, q, before)
+    end
+    claims.release(h, q, key)
+end
+
+-- Stores an entry that `table` doesn't have, and takes over the claims on both sides,
+-- unless there is no room.
+local function add(h: heap.Heap*, table: uint64, key: uint64, value: uint64): uint64
+    @unsafe do
+        local q = @unsafe native.pointer(h.claims) as claims.Queue*
+        local o = native.pointer(table) as heap.Header*
+        local length = o.auxLen
+        -- What a set has are its keys, which no link moves with.
+        local moves = tableclaims.modeOf(table) & weaklinks.WEAK_VALUES ~= 0ULL and not isSet(table)
+        local status = write(h, table, key, value)
+        if status ~= OK then
+            return status
+        end
+        if moves and o.auxLen > length + 1ULL then
+            tableclaims.relink(h, q, table, length + 1ULL)
+        end
+        if tableclaims.modeOf(table) ~= 0ULL then
+            tableclaims.link(h, q, table, key, value)
+        end
+        tableclaims.lend(h, q, table, weaklinks.WEAK_KEYS, key)
+        tableclaims.lend(h, q, table, weaklinks.WEAK_VALUES, value)
+
+        return OK
+    end
+end
+
+-- Stores `value` in the packed part of `table`, and answers `packedset`'s status, or
+-- NO_MEMORY. For 1 the table is general now.
+local function changePacked(h: heap.Heap*, table: uint64, index: uint64, value: uint64): uint64
+    @unsafe do
+        local status = packedset(h, native.pointer(table) as heap.Header*, packedkind(table), index, value)
+        if status == 1ULL and general(h, table, value) ~= OK then
+            return NO_MEMORY
+        end
+
+        return status
+    end
+end
+
+-- `set` in a heap that counts claims. With `handed` the caller's claim on `value` is
+-- what the table takes, and stays the caller's where the store fails.
+local function setCounted(h: heap.Heap*, table: uint64, raw: uint64, value: uint64, handed: boolean): uint64
+    local q = @unsafe native.pointer(h.claims) as claims.Queue*
+    local key = normalized(h, raw, true)
+    if admissible(key) == 0ULL then
+        return BAD_KEY
+    end
+    strings.prepare(key)
+    -- The table's claims on the two, which end here where it doesn't take them.
+    claims.adopt(q, key)
+    if not handed then
+        claims.adopt(q, value)
+    end
+    if packedkind(table) ~= 0ULL and position(key) ~= 0ULL then
+        local status = changePacked(h, table, position(key), value)
+        if status ~= 1ULL then
+            if not handed or status == OK then
+                claims.release(h, q, value)
+            end
+            return status
+        end
+    end
+    if value ~= values.NIL and not ownershipcheck.entry(h, q, table, tableclaims.modeOf(table), key, value) then
+        claims.release(h, q, key)
+        if not handed then
+            claims.release(h, q, value)
+        end
+        return OWNER_CYCLE
+    end
+    local before = get(table, key)
+    if before ~= values.NIL then
+        change(h, table, key, before, value)
+        return OK
+    end
+    local status = OK
+    if value ~= values.NIL then
+        status = add(h, table, key, value)
+        if status == OK then
+            return OK
+        end
+    end
+    claims.release(h, q, key)
+    if not handed then
+        claims.release(h, q, value)
+    end
+
+    return status
+end
+
+--- `set` for a caller that gives up its claim on `value`, in a heap that counts claims.
+--- That claim stays the caller's where the store fails.
+export function take(h: heap.Heap*, table: uint64, raw: uint64, value: uint64): uint64
+    return setCounted(h, table, raw, value, true)
+end
+
+-- Stores `value` at `key`; nil removes. Answers OK, BAD_KEY,
+-- NO_MEMORY or, in a heap that counts claims, OWNER_CYCLE.
+export function set(h: heap.Heap*, table: uint64, raw: uint64, value: uint64): uint64
+    @unsafe do
+        if h.claims ~= 0ULL then
+            return setCounted(h, table, raw, value, false)
+        end
+    end
+
+    return write(h, table, raw, value)
+end
+
+--- Stores `value`, which is not nil, as element `index` of the general table `table`
+--- where its array part holds that key, and answers whether it did.
+export function replaceElement(h: heap.Heap*, table: uint64, index: uint64, value: uint64): boolean
+    @unsafe do
+        local o = native.pointer(table) as heap.Header*
+        local a = arrayOf(o)
+        if index - 1ULL >= a.length then
+            return false
+        end
+        if h.claims ~= 0ULL then
+            return setCounted(h, table, values.TAG_INTEGER | index, value, false) == OK
+        end
+        collector.insertion(h, o, value)
+        native.store64(native.pointer(a.base), native.index((index - 1ULL) * WORD_BYTES), value)
+        collector.arraystore(h, o, index - 1ULL, value)
+
+        return true
     end
 end
 
@@ -1173,11 +1311,127 @@ export function meta(table: uint64): uint64
     end
 end
 
--- Sets the table's metatable value (a table, or nil for none).
-export function setMeta(h: heap.Heap*, table: uint64, value: uint64): nil
+-- Sets the table's metatable value (a table, or nil for none), and answers whether it
+-- did. In a heap that counts claims it doesn't where the metatable may own the table.
+export function setMeta(h: heap.Heap*, table: uint64, value: uint64): boolean
     @unsafe do
+        local before = meta(table)
+        local q = native.pointer(h.claims) as claims.Queue*
+        local claimed = h.claims ~= 0ULL and not tableclaims.isSelf(table, value)
+        if claimed then
+            claims.adopt(q, value)
+            if not ownershipcheck.entry(h, q, table, 0ULL, values.NIL, value) then
+                claims.release(h, q, value)
+                return false
+            end
+        end
         collector.barrier(h, native.pointer(table) as heap.Header*, value)
         native.store64(native.pointer(table + heap.HEADER_BYTES), native.fieldOffset<heap.TableBody>("meta"), value)
+        if h.claims ~= 0ULL and not tableclaims.isSelf(table, before) then
+            claims.release(h, q, before)
+        end
+    end
+
+    return true
+end
+
+-- Goes through the entries of `table` in a heap that counts, which either lose their
+-- weak links or get them. Elements of a packed part are never weak.
+local function eachEntry(h: heap.Heap*, table: uint64, linked: boolean): nil
+    local q = @unsafe native.pointer(h.claims) as claims.Queue*
+    local key = nextKey(table, values.NIL)
+    while key ~= values.NIL do
+        if packedkind(table) == 0ULL or position(key) == 0ULL then
+            local value = get(table, key)
+            if linked then
+                tableclaims.weaken(h, q, table, key, value)
+            else
+                tableclaims.strengthen(q, table, weaklinks.WEAK_VALUES, key, value)
+                tableclaims.strengthen(q, table, weaklinks.WEAK_KEYS, key, key)
+            end
+        end
+        key = nextKey(table, key)
+    end
+end
+
+-- Whether `table` may claim what `mode` says it does and its weak mode doesn't, in a
+-- heap that counts.
+local function mayClaim(h: heap.Heap*, table: uint64, mode: uint64): boolean
+    local q = @unsafe native.pointer(h.claims) as claims.Queue*
+    -- What it claims already was asked about.
+    local settled = ~(tableclaims.modeOf(table) & ~mode)
+    local allowed = settled == ~0ULL
+    local key = values.NIL
+    if not allowed then
+        allowed = true
+        key = nextKey(table, values.NIL)
+    end
+    while allowed and key ~= values.NIL do
+        if packedkind(table) == 0ULL or position(key) == 0ULL then
+            local value = get(table, key)
+            -- The check takes the last claim of a value for its caller's.
+            claims.retain(q, key)
+            claims.retain(q, value)
+            allowed = ownershipcheck.entry(h, q, table, settled, key, value)
+            claims.release(h, q, key)
+            claims.release(h, q, value)
+        end
+        key = nextKey(table, key)
+    end
+
+    return allowed
+end
+
+--- Has `table` hold its entries as `mode` says: `weaklinks.WEAK_KEYS` for keys,
+--- `WEAK_VALUES` for values, both, or 0 for neither. Answers whether it does: in a heap
+--- that counts claims it may not where something held weakly may own the table.
+export function setMode(h: heap.Heap*, table: uint64, mode: uint64): boolean
+    @unsafe do
+        local counts = h.claims ~= 0ULL and mode ~= tableclaims.modeOf(table)
+        if counts then
+            if not mayClaim(h, table, mode) then
+                return false
+            end
+            eachEntry(h, table, false)
+        end
+        collector.weakmode(h, native.pointer(table) as heap.Header*, mode)
+        if counts then
+            eachEntry(h, table, true)
+        end
+    end
+
+    return true
+end
+
+-- Takes every entry out of `table`, in a heap that counts.
+local function emptyCounted(h: heap.Heap*, table: uint64): nil
+    local key = nextKey(table, values.NIL)
+    while key ~= values.NIL do
+        if setCounted(h, table, key, values.NIL, false) ~= OK then
+            error("core tables: an entry can't be taken out")
+        end
+        key = nextKey(table, key)
+    end
+    local _ = setMeta(h, table, values.NIL)
+end
+
+--- Empties the table at `table`, in frame storage, and gives up its backing.
+export function vacate(table: uint64): nil
+    @unsafe do
+        local o = native.pointer(table) as heap.Header*
+        local h = native.pointer(framedbacking.heapOf(arrayOf(o).owner)) as heap.Heap*
+        if h.claims ~= 0ULL then
+            emptyCounted(h, table)
+        end
+        if packedkind(table) ~= 0ULL then
+            packedrelease(o)
+            o.aux = (o.aux as uint64) & ~KIND_BITS
+        elseif isSet(table) then
+            native.store64(heap.tableSetCount(o), 0, 0ULL)
+        end
+        arrays.arrayRelease(arrayOf(o))
+        hashes.tableOwnedRelease(hashOf(o))
+        mirror(o)
     end
 end
 

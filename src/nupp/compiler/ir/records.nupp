@@ -40,6 +40,11 @@ const SETMETATABLE: integer = corelibrary.id("SETMETATABLE")
 
 const RERAISE: integer = corelibrary.id("RERAISE")
 
+--- The library calls that make a table with nothing in it.
+export const MAKERS: {
+    [integer]: boolean
+} = {[corelibrary.id("TABLE_NEWARRAY")] = true, [corelibrary.id("TABLE_NEW")] = true}
+
 const ANY = "any"
 
 -- The key of the record `text` names, or nil.
@@ -139,6 +144,12 @@ export function of(
         for _, block in ipairs(source.graph.blocks) do
             for at, op in ipairs(block.op) do
                 local dst = block.dst[at]
+                -- One that is read or written by number is a list too.
+                local base = (op == "GetIdx" or op == "SetIdx") and block.args[at][1] or nil
+                local list = base ~= nil and types[block.args[at][2]] == "int64" and keyOf(types[base]) or nil
+                if list ~= nil then
+                    tables[list as string] = true
+                end
                 local key = dst ~= nil and keyOf(types[dst]) or nil
                 if key ~= nil then
                     local set = op == "LibCall" and block.args[at][1] == SETMETATABLE
@@ -288,6 +299,8 @@ local function pass(shapes: {[string]: Shape}, its: Typing, calls: function(any)
                 elseif op == "GetIdx" and kinds[base] ~= nil then
                     local shape, field = fieldAt(shapes, its.source, kinds, block, at)
                     meet(dst, shape ~= nil and (shape as Shape).declared[(field as Field).name] or exact[dst])
+                elseif op == "LibCall" and MAKERS[corelibrary.split(args[1])] then
+                    meet(dst, "table")
                 elseif op ~= "GetIdx" then
                     meet(dst, exact[dst])
                 end

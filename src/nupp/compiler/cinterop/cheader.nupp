@@ -19,6 +19,7 @@ local T = require("nupp.compiler.types")
 local cdecl = require("nupp.compiler.cinterop.cdecl")
 local ccompiler = require("nupp.compiler.cinterop.ccompiler")
 local hash = require("nupp.compiler.hash")
+local revisions = require("nupp.compiler.types.revisions")
 
 -- C type inspection only needs LuaJIT. File and preprocessor operations resolve
 -- their host services lazily so the browser can use the same declaration model.
@@ -619,6 +620,7 @@ adoptStruct = function(model)
         nominal.writeByname[field.name] = fieldType
         nominal.fieldOrder[#nominal.fieldOrder + 1] = field.name
     end
+    revisions.keep(nominal)
 
     return nominal
 end
@@ -723,8 +725,13 @@ export function load(path: string, opts: Options?): (Header?, string?, boolean?)
             nominal.fieldOrder[#nominal.fieldOrder + 1] = field.name
         end
     end
+    -- `cache` and `adoptedById` keep these for every later check.
+    for _, nominal in pairs(structs) do
+        revisions.keep(nominal)
+    end
     for _, fn in ipairs(parsed.functions) do
         exports[fn.name] = modelFunction(fn, structs)
+        revisions.keep(exports[fn.name])
     end
     -- An enum's members are constants the library namespace answers, as import-c
     -- exports them. C gives them `int` in every place they appear.

@@ -1,0 +1,38 @@
+--[[
+Where the constant data about an object of native code is (nupp.runtime.core.members), and
+the table of its class, which its record has in a field without a name.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const claims = require("nupp.runtime.vm.claims")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+
+const WORD_BYTES: uint64 = 8ULL
+const CLASS_AT: int64 = 0
+
+--- Where the members of `object` are, or 0.
+export function membersOf(q: claims.Queue*, object: uint64): uint64
+    @unsafe do
+        local number = (native.pointer(object) as heap.Header*).aux as uint64
+        if q.members == 0ULL or number == nativeobjects.REGION then
+            return 0ULL
+        end
+        local entry = native.load64(native.pointer(q.members + number * WORD_BYTES), 0)
+        if entry == 0ULL then
+            return 0ULL
+        end
+
+        return q.members + entry
+    end
+end
+
+--- The address of the table of the class of `object`, or 0.
+export function classOf(q: claims.Queue*, object: uint64): uint64
+    local members = membersOf(q, object)
+    if members == 0ULL or native.load64(native.pointer(members), CLASS_AT) == 0ULL then
+        return 0ULL
+    end
+
+    return native.load64(native.pointer(object + native.load64(native.pointer(members), CLASS_AT)), 0)
+end

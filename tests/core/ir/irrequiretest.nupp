@@ -9,6 +9,7 @@ local checker: any = loader("nupp.core.ir.verify")
 local dynamic: any = loader("nupp.core.ir.dynamic")
 local interpret: any = loader("nupp.core.ir.interpret")
 local ir: any = loader("nupp.core.ir.graph")
+local objects: any = loader("nupp.core.ir.objects")
 local requires: any = loader("nupp.core.lowering.own.typed.requires")
 local tasks: any = loader("nupp.core.ir.task")
 
@@ -66,7 +67,7 @@ local function declareModule(w: any, name: string, needs: string?, gives: boolea
 end
 
 -- A program of `modules`, and those that ran, in order.
-local function program(w: any, names: {string}): (any, {string})
+local function program(w: any, names: {string}, aliases: {[string]: {string}}?): (any, {string})
     local ran: {string}, modules: {any} = {}, {}
     w.host["tests.tell"] = function(_: any, given: {any}): {any}
         ran[#ran + 1] = given[1]
@@ -74,7 +75,7 @@ local function program(w: any, names: {string}): (any, {string})
         return {}
     end
     for index, name in ipairs(names) do
-        modules[index] = {name = name, calls = name .. ".chunk"}
+        modules[index] = {name = name, calls = name .. ".chunk", aliases = aliases?.[name]}
     end
     requires.add(w.unit, modules)
     for _, g in ipairs(w.unit.functions) do
@@ -167,6 +168,54 @@ function M.aComputedNameFindsItsModule(): nil
     local status, why = run(running, "finds", {tasks.textOf(running, "c")})
     test.eq(status, "failed")
     test(why:find("module 'c' not found", 1, true) ~= nil, why)
+end
+
+function M.aComputedNameFindsAModuleByItsAlias(): nil
+    local w = typedir.world()
+    declareModule(w, "a", nil, true)
+    declareModule(w, "b", nil, true)
+    local g = declare(w, "finds", {passed(w.any, ir.REF)}, {passed(w.any, ir.OWN)}, DOES)
+    local _, p = ir.block(g, {ref(w.any, -1)})
+    effect(g, "return", 0, {library(w, g, "MODULE_REQUIRE", p[1], w.any)})
+    ending(w, g)
+    local running, ran = program(w, {"a", "b"}, {a = {"a", "b", "other"}})
+    for name, gives in pairs({a = "a", b = "b", other = "a"}) do
+        local status, gave = run(running, "finds", {tasks.textOf(running, name)})
+        test.eq(status, "done")
+        test.eq(gave, gives)
+    end
+    test.eq(#ran, 2)
+end
+
+-- A worker's instance runs the module that serves it, and any other the program's own.
+function M.aWorkerStartsWithItsOwnModule(): nil
+    for _, serves in ipairs({true, false}) do
+        local w = typedir.world()
+        declareModule(w, "a", nil, true)
+        declareModule(w, "serves", nil, false)
+        local asked: any = nil
+        w.host["HOST_SYSTEM_INTEGER"] = function(t: any, given: {any}): {any}
+            asked = dynamic.bare(given[1])
+
+            return {serves and dynamic.dynamic(t.program, 1) or objects.NIL}
+        end
+        w.unit.module = "a"
+        requires.add(w.unit, {{name = "a", calls = "a.chunk"}, {name = "serves", calls = "serves.chunk"}})
+        local name = requires.start(w.unit, "serves")
+        local ran: {string} = {}
+        w.host["tests.tell"] = function(_: any, given: {any}): {any}
+            ran[#ran + 1] = given[1]
+
+            return {}
+        end
+        for _, g in ipairs(w.unit.functions) do
+            checker.graph(g, w.all)
+        end
+        local task = interpret.start(typedir.program(w.unit, w.host), name, {})
+        test.eq(interpret.run(task), "done")
+        test.eq(asked, 6)
+        test.eq(table.concat(ran, " "), serves and "serves" or "a")
+    end
 end
 
 function M.aModuleThatIsntThereIsRefused(): nil

@@ -31,8 +31,10 @@ const {type Kinds, type Known, type Source} = require("nupp.compiler.ir.facts")
 const ownedblocks = require("nupp.compiler.ir.ownedblocks")
 const {type Writer} = require("nupp.compiler.ir.ownedblocks")
 const graphs = require("nupp.core.ir.graph")
+const {type Source as Line} = require("nupp.core.ir.unit")
 const library = require("nupp.compiler.ir.library")
 const standing = require("nupp.compiler.ir.standing")
+const unseen = require("nupp.compiler.ir.unseen")
 const {type Making} = require("nupp.compiler.ir.standing")
 const records = require("nupp.compiler.ir.records")
 const {type Shape} = require("nupp.compiler.ir.records")
@@ -70,9 +72,11 @@ const {
     DYNAMIC,
     DYNAMIC_CALLS,
     DYNAMIC_UNARY,
+    arithmetic,
     canHaveMethods,
     concatenated,
     dynamic,
+    equal,
     isNil,
     libraryCall,
     numeric,
@@ -289,6 +293,18 @@ local function finished(p: Place, object: integer, class: integer, shape: Shape)
     return made
 end
 
+-- Whether the store `p` is at goes into a table nothing else has seen, with a key that
+-- is sure to be one.
+local function storesUnseen(p: Place, args: {integer}): boolean
+    local k, key = p.of.k, typeOf(p, args[2])
+    local stores = p.of.stores[p.id]
+
+    return stores ~= nil
+        and (stores as {[integer]: boolean})[p.now] == true
+        and typeOf(p, args[1]) == k.table
+        and (key == k.string or key == k.i64 or key == k.bool)
+end
+
 local function setIndex(p: Place, args: {integer}): nil
     local k = p.of.k
     local parts = p.making[args[1]]
@@ -315,6 +331,11 @@ local function setIndex(p: Place, args: {integer}): nil
         return
     end
     local key, value = own(p, args[2], k.any), own(p, args[3], k.any)
+    if storesUnseen(p, args) then
+        operate(p, "table.put", 0, {held(p, args[1]), key, value}, {key, value}, {})
+        p.of.w.doing.frees = true
+        return
+    end
     local signature = unknown(p, {passed(p, k.any, REF), passed(p, k.any, OWN), passed(p, k.any, OWN)}, {})
     call(p, "table.set", {}, {borrow(p, args[1], k.any), key, value}, signature)
 end
@@ -345,9 +366,12 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
                 return isNil(p, args[2])
             end
 
-            return dynamic(p, "dynamic.binary", "eq", args)
+            return equal(p, args)
         end
-        case "Add", "Sub", "Mul", "Mod", "Lt", "Le" -> do
+        case "Add", "Sub", "Mul" -> do
+            return arithmetic(p, DYNAMIC[op] as string, args, p.of.its.source.typed.wraps[dst])
+        end
+        case "Mod", "Lt", "Le" -> do
             return dynamic(p, "dynamic.binary", DYNAMIC[op] as string, args)
         end
         case "Len" -> do
@@ -488,6 +512,7 @@ local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contract
         its = its,
         known = known,
         contracts = contracts,
+        stores = unseen.of(its.source),
         ways = waysAt,
         run = run,
         standing = standing.of(its.source.graph),
@@ -529,14 +554,20 @@ end
 
 --- Lowers the functions `sources` of a program, whose calls `contracts` describe, and
 --- answers their graphs by id. `types` gets the types they use, and `declared` has the
---- fields of the records they name.
+--- fields of the records they name. The lines they are from go into `lines`.
 ---
 --- What a function does, fail, suspend or free, is known before what calls it is
 --- lowered. Only functions that call each other are lowered again, until none turns out
 --- to do more.
 --- @raises string when a function holds something there is no lowering for
-export function lower(types: Types, sources: {Source}, contracts: {any}, declared: Records): {[integer]: Graph}
-    local k = facts.kinds(types)
+export function lower(
+    types: Types,
+    sources: {Source},
+    contracts: {any},
+    declared: Records,
+    lines: {Line}
+): {[integer]: Graph}
+    local k = facts.kinds(types, lines)
     local known = facts.of(k, sources, contracts, declared)
     local out: {[integer]: Graph} = {}
     local groups, repeats = callorder.of(sources, contracts)

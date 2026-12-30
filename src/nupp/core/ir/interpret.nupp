@@ -31,6 +31,7 @@ local operations = require("nupp.core.ir.operations")
 local owed = require("nupp.core.ir.owed")
 local tasks = require("nupp.core.ir.task")
 local modules = require("nupp.core.ir.module")
+local units = require("nupp.core.ir.unit")
 local view = require("nupp.core.ir.view")
 
 const operand = tasks.operand
@@ -67,7 +68,7 @@ export function program(m: modules.Module, host: {[string]: tasks.HostFunction})
         methods = methods,
         shapes = {},
         variables = variables,
-        heap = objects.Heap(live = 0, ending = {}),
+        heap = objects.Heap(live = 0, ending = {}, metatables = {}),
         strings = nil,
         named = {}
     )
@@ -109,15 +110,19 @@ end
 
 -- Errors.
 
--- Where the operation `f` is at is in the source.
-local function placeOf(t: tasks.Task, f: tasks.Frame): string
-    local position = view.positionOf(f.graph, f.at)
-    local source = modules.source(t.program.module, position)
+-- The line of the source that the operation `f` is at is from, or nil.
+local function lineOf(t: tasks.Task, f: tasks.Frame): string?
+    local source = modules.source(t.program.module, view.positionOf(f.graph, f.at))
     if source == nil then
-        return ("%s:%d"):format(t.program.module.name, position)
+        return nil
     end
 
-    return ("%s:%d"):format(source.file, source.line)
+    return ("%s:%d"):format(units.shown(source.file), source.line)
+end
+
+-- Where the operation `f` is at is in the source, or in the module that has no lines.
+local function placeOf(t: tasks.Task, f: tasks.Frame): string
+    return lineOf(t, f) or ("%s:%d"):format(t.program.module.name, view.positionOf(f.graph, f.at))
 end
 
 -- An error with the dynamic value `value`.
@@ -125,9 +130,21 @@ local function raisedOf(value: any, place: string): objects.Raised
     return objects.Raised(value = value, place = place, notes = {}, handled = false)
 end
 
+-- An error with the dynamic value `value`, raised where `f` is. A text starts with its
+-- line where the module has that, and any other error has the place beside its value.
+local function raisedAt(t: tasks.Task, f: tasks.Frame, value: any): objects.Raised
+    local line = lineOf(t, f)
+    local text = value is objects.Dynamic and value.value
+    if line ~= nil and type(text) == "string" then
+        return raisedOf(tasks.textOf(t.program, ("%s: %s"):format(line, text)), "")
+    end
+
+    return raisedOf(value, placeOf(t, f))
+end
+
 -- The error `code` of the language, raised where `f` is.
 local function languageError(t: tasks.Task, f: tasks.Frame, code: string): objects.Raised
-    return raisedOf(tasks.textOf(t.program, errors.TEXTS[code] or code), placeOf(t, f))
+    return raisedAt(t, f, tasks.textOf(t.program, errors.TEXTS[code] or code))
 end
 
 -- The edge an error of the operation `f` is at goes along.
@@ -386,9 +403,9 @@ local function callHost(t: tasks.Task, name: string, arguments: {any}): ({any}?,
     elseif type(answer) == "string" and (answer as string):sub(1, 10) == "typed IR: " then
         error(answer, 0)
     end
-    local place = #t.frames > 0 and placeOf(t, t.frames[#t.frames]) or ""
+    local said = tasks.textOf(t.program, tostring(answer))
 
-    return nil, raisedOf(tasks.textOf(t.program, tostring(answer)), place)
+    return nil, #t.frames > 0 and raisedAt(t, t.frames[#t.frames], said) or raisedOf(said, "")
 end
 
 -- Calls the function `name` from the last frame, with the values it takes.
@@ -729,8 +746,8 @@ end
 CONTROL["error.of"] = function(t, f, at)
     local level = operand(f, at, 1) as integer
     local from = t.frames[#t.frames - level + 1]
-    local place = level > 0 and from ~= nil and placeOf(t, from) or ""
-    give(f, at, 0, raisedOf(operand(f, at, 0), place))
+    local value = operand(f, at, 0)
+    give(f, at, 0, level > 0 and from ~= nil and raisedAt(t, from as tasks.Frame, value) or raisedOf(value, ""))
     f.at += 1
 end
 CONTROL["error.add"] = function(t, f, at)
