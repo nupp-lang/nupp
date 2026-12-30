@@ -1,126 +1,181 @@
 --[[
-How the lowering (nupp.core.lowering.own.typed) reads a function of the typed IR. Nothing
-else here knows how one lies in memory, so a function can be read in place from its file.
+How the lowering (nupp.core.lowering.own.typed) reads a function of the typed IR, in place
+from its module (nupp.core.ir.view). Nothing else here knows how one lies in memory.
+
+The lowering counts blocks, operations, values and edges from 1, as the machine IR does and
+so that 0 can stand for none. A view counts from 0, so each number is one less there. A type
+has the number it has in the module, and a type argument that isn't there is -1.
 ]]
 
-const {type Graph, type Immediates} = require("nupp.core.ir.graph")
+const owed = require("nupp.core.ir.owed")
+const points = require("nupp.core.ir.points")
+const view = require("nupp.core.ir.view")
+const {type Immediates} = require("nupp.core.ir.graph")
+const {type Point} = require("nupp.core.ir.points")
+
+export type Graph = view.View
+
+--- Stands in `Point.saved` for the function value that runs.
+export const CLOSURE = 0
 
 --- How many values `g` has.
 export function values(g: Graph): integer
-    return #g.types
+    return g.values
 end
 
 --- How many blocks `g` has.
 export function blocks(g: Graph): integer
-    return #g.firsts
+    return g.blocks
 end
 
 --- How many operations `g` has.
 export function operations(g: Graph): integer
-    return #g.kinds
+    return g.operations
 end
 
 --- The type of value `id`.
 export function typeOf(g: Graph, id: integer): integer
-    return g.types[id]
+    return view.typeOf(g, id - 1)
 end
 
 --- The mode of value `id`.
 export function modeOf(g: Graph, id: integer): integer
-    return g.modes[id]
+    return view.modeOf(g, id - 1)
 end
 
---- Operation `at`'s type argument, or 0.
+--- Calls `visit` with each claim operation `at` takes.
+export function taken(g: Graph, at: integer, visit: function(integer): nil): nil
+    owed.taken(g, at - 1, function(value: integer): nil
+        visit(value + 1)
+    end)
+end
+
+--- Operation `at`'s type argument, or -1.
 export function argumentOf(g: Graph, at: integer): integer
-    return g.arguments[at]
+    return view.argumentOf(g, at - 1)
 end
 
 --- Operation `at`'s number in `operations.OPERATIONS`.
 export function operationAt(g: Graph, at: integer): integer
-    return g.kinds[at]
+    return view.kindOf(g, at - 1)
 end
 
 --- The source position operation `at` is from.
 export function positionOf(g: Graph, at: integer): integer
-    return g.positions[at]
+    return view.positionOf(g, at - 1)
 end
 
---- What operation `at` has beside its operands, or nil for nothing.
-export function immediatesOf(g: Graph, at: integer): Immediates?
-    return g.immediates[at]
+--- What operation `at` has beside its operands. It has no fields for nothing.
+export function immediatesOf(g: Graph, at: integer): Immediates
+    return view.keptImmediates(g, at - 1)
 end
 
 --- The place of operation `at`'s first operand, for `valueAt`.
 export function operandsFrom(g: Graph, at: integer): integer
-    return g.operandStarts[at]
+    local first = view.operandsOf(g, at - 1)
+
+    return first
 end
 
 --- How many operands operation `at` has.
 export function operandCount(g: Graph, at: integer): integer
-    return g.operandCounts[at]
+    return view.operandCount(g, at - 1)
 end
 
 --- The place of operation `at`'s first result, for `definedAt`.
 export function resultsFrom(g: Graph, at: integer): integer
-    return g.resultStarts[at]
+    return view.resultOf(g, at - 1) + 1
 end
 
 --- How many results operation `at` has.
 export function resultCount(g: Graph, at: integer): integer
-    return g.resultCounts[at]
+    return view.resultCount(g, at - 1)
 end
 
 --- Operation `at`'s first edge.
 export function edgesFrom(g: Graph, at: integer): integer
-    return g.edgeStarts[at]
+    local first = view.edgesOf(g, at - 1)
+
+    return first + 1
 end
 
 --- How many edges operation `at` has.
 export function edgeCount(g: Graph, at: integer): integer
-    return g.edgeCounts[at]
+    local _, count = view.edgesOf(g, at - 1)
+
+    return count
 end
 
 --- The block `edge` goes to.
+--- @raises string when it is the standard unwind, which has no machine form yet
 export function targetOf(g: Graph, edge: integer): integer
-    return g.targets[edge]
+    if view.unwinds(g, edge - 1) then
+        error("typed IR: no machine form of the standard unwind yet", 0)
+    end
+
+    return view.targetOf(g, edge - 1) + 1
 end
 
 --- The place of the first value `edge` passes, for `valueAt`.
 export function passedFrom(g: Graph, edge: integer): integer
-    return g.passedStarts[edge]
+    return view.passedFrom(g, edge - 1)
 end
 
 --- How many values `edge` passes.
 export function passedCount(g: Graph, edge: integer): integer
-    return g.passedCounts[edge]
+    return view.passedCount(g, edge - 1)
 end
 
 --- The value read at a place of an operation or of an edge.
 export function valueAt(g: Graph, place: integer): integer
-    return g.operands[place]
+    return view.valueAt(g, place) + 1
 end
 
---- The value defined at a place of an operation or of a block.
-export function definedAt(g: Graph, place: integer): integer
-    return g.defined[place]
+--- The value defined at a place of an operation or of a block. Those of one follow each
+--- other, so a place is the value itself.
+export function definedAt(_: Graph, place: integer): integer
+    return place
 end
 
 --- The first operation of `block`.
 export function firstOf(g: Graph, block: integer): integer
-    return g.firsts[block]
+    local first = view.operationsOf(g, block - 1)
+
+    return first + 1
 end
 
 --- How many operations `block` has.
 export function lengthOf(g: Graph, block: integer): integer
-    return g.counts[block]
+    local first, last = view.operationsOf(g, block - 1)
+
+    return last - first + 1
 end
 
 --- The place of `block`'s first parameter, for `definedAt`.
 export function parametersFrom(g: Graph, block: integer): integer
-    return g.parameterStarts[block]
+    local first = view.parametersOf(g, block - 1)
+
+    return first + 1
 end
 
 --- How many parameters `block` has.
 export function parameterCount(g: Graph, block: integer): integer
-    return g.parameterCounts[block]
+    local _, count = view.parametersOf(g, block - 1)
+
+    return count
+end
+
+--- The suspension points of `g` (nupp.core.ir.points), with operations and values
+--- counted as they are here.
+export function pointsOf(g: Graph): {Point}
+    local out: {Point} = {}
+    for index, point in ipairs(points.of(g)) do
+        local saved: {integer} = {}
+        for place, value in ipairs(point.saved) do
+            saved[place] = value == points.CLOSURE and CLOSURE or value + 1
+        end
+        out[index] = {number = point.number, at = point.at + 1, saved = saved, filled = point.filled}
+    end
+
+    return out
 end

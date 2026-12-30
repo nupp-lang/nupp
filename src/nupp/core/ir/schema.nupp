@@ -18,10 +18,20 @@ to be matched, as `Point.saved` is the same.
 ]]
 
 const graphs = require("nupp.core.ir.graph")
-const {type Graph, type Immediates, type Signature, type Types} = require("nupp.core.ir.graph")
+const {type Immediates, type Label, type Signature} = require("nupp.core.ir.graph")
+const modules = require("nupp.core.ir.module")
 const operations = require("nupp.core.ir.operations")
 const points = require("nupp.core.ir.points")
 const {type Point} = require("nupp.core.ir.points")
+const seals = require("nupp.core.ir.seal")
+const view = require("nupp.core.ir.view")
+
+local type Graph = view.View
+local type Types = modules.Types
+
+--- What the variables hold at each point, by its operation, with values and operations
+--- as the sealed form numbers them. `Label.value` is -1 for a constant.
+export type Labels = {[integer]: {Label}}
 
 --- What a value is found by. `among` is how many the function has of the name.
 export type Name = {
@@ -114,17 +124,17 @@ local function passedText(all: Types, signature: Signature, known: {[string]: st
     return table.concat(parts, ", ")
 end
 
-local function namesOf(g: Graph, at: integer, value: integer): {Name}
+local function namesOf(g: Graph, labels: Labels, at: integer, value: integer): {Name}
     local out: {Name} = {}
-    for _, label in ipairs(g.labels[at] or {}) do
+    for _, label in ipairs(labels[at] or {}) do
         if label.value == value then
             out[#out + 1] = {name = label.name, which = label.which, among = label.among}
         end
     end
     if #out == 0 then
-        for index = 1, g.operandCounts[at] do
-            if g.operands[g.operandStarts[at] + index - 1] == value then
-                return {{name = OPERAND:format(index), which = 1, among = 1}}
+        for index = 0, view.operandCount(g, at) - 1 do
+            if view.operand(g, at, index) == value then
+                return {{name = OPERAND:format(index + 1), which = 1, among = 1}}
             end
         end
     end
@@ -132,7 +142,8 @@ local function namesOf(g: Graph, at: integer, value: integer): {Name}
     return out
 end
 
-local function entryOf(g: Graph, all: Types, point: Point, value: integer, known: {[string]: string}): Entry
+local function entryOf(g: Graph, labels: Labels, point: Point, value: integer, known: {[string]: string}): Entry
+    local all = g.module.types
     if value == points.CLOSURE then
         return {names = {{name = RUNNING, which = 1, among = 1}}, type = "function", mode = graphs.REF, owner = -1}
     end
@@ -141,7 +152,7 @@ local function entryOf(g: Graph, all: Types, point: Point, value: integer, known
     if listed ~= nil then
         local names: {string} = {}
         for index, id in ipairs(listed as {integer}) do
-            for _, field in ipairs(all.rows[g.types[value]].fields) do
+            for _, field in ipairs(all.rows[view.typeOf(g, value)].fields) do
                 if field.id == id then
                     names[index] = field.name
                 end
@@ -149,19 +160,20 @@ local function entryOf(g: Graph, all: Types, point: Point, value: integer, known
         end
         filled = names
     end
-    local owner = g.origins[value]
-    if owner > 0 then
+    local origin = view.originOf(g, value)
+    local owner: integer = origin <= view.OUTSIDE and origin - view.OUTSIDE - 1 or 0
+    if origin >= 0 then
         for index, other in ipairs(point.saved) do
-            if other == g.origins[value] then
+            if other == origin then
                 owner = index
             end
         end
     end
 
     return {
-        names = namesOf(g, point.at, value),
-        type = typeText(all, g.types[value], known),
-        mode = g.modes[value],
+        names = namesOf(g, labels, point.at, value),
+        type = typeText(all, view.typeOf(g, value), known),
+        mode = view.modeOf(g, value),
         owner = owner,
         filled = filled
     }
@@ -169,13 +181,44 @@ end
 
 -- What a point is called: its operation and what that calls.
 local function callOf(g: Graph, at: integer): string
-    local name = (g.immediates[at] as Immediates).name
+    local name = (view.immediatesOf(g, at) as Immediates).name
 
-    return operations.OPERATIONS[g.kinds[at]].name .. " " .. (name ~= nil and name as string or "")
+    return operations.OPERATIONS[view.kindOf(g, at)].name .. " " .. (name ~= nil and name as string or "")
 end
 
---- The frames of `g` at its points, by number.
-export function of(g: Graph, all: Types): {Frame}
+--- The labels of `g`, a graph that is yet to be sealed, as `of` takes them.
+export function labelsOf(g: graphs.Graph): Labels
+    local out: Labels = {}
+    local values = seals.numbered(g)
+    local place: integer = 0
+    for block = 1, #g.firsts do
+        for at = g.firsts[block], g.firsts[block] + g.counts[block] - 1 do
+            local labels = g.labels[at]
+            if labels ~= nil then
+                local listed: {Label} = {}
+                for index, label in ipairs(labels as {Label}) do
+                    listed[
+                        index
+                    ] = {
+                        name = label.name,
+                        which = label.which,
+                        among = label.among,
+                        value = label.constant == nil and (values[label.value] as integer) - 1 or -1,
+                        constant = label.constant
+                    }
+                end
+                out[place] = listed
+            end
+            place += 1
+        end
+    end
+
+    return out
+end
+
+--- The frames of `g` at its points, by number, whose variables `labels` name.
+export function of(g: Graph, labels: Labels): {Frame}
+    local all = g.module.types
     local out: {Frame} = {}
     local seen: {[string]: integer} = {}
     for index, point in ipairs(points.of(g)) do
@@ -185,9 +228,9 @@ export function of(g: Graph, all: Types): {Frame}
         local known: {[string]: string} = {}
         local entries: {Entry}, constants: {Constant} = {}, {}
         for place, value in ipairs(point.saved) do
-            entries[place] = entryOf(g, all, point, value, known)
+            entries[place] = entryOf(g, labels, point, value, known)
         end
-        for _, label in ipairs(g.labels[point.at] or {}) do
+        for _, label in ipairs(labels[point.at] or {}) do
             if label.constant ~= nil then
                 constants[
                     #constants + 1
@@ -202,7 +245,7 @@ export function of(g: Graph, all: Types): {Frame}
         ] = {
             calls = g.name,
             point = {name = name, which = which, among = 0},
-            gives = passedText(all, (g.immediates[point.at] as Immediates).signature as Signature, known),
+            gives = passedText(all, (view.immediatesOf(g, point.at) as Immediates).signature as Signature, known),
             entries = entries,
             constants = constants,
             records = known

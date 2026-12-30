@@ -5,6 +5,7 @@ out, and what some of their operations are.
 ]]
 local loader: any = require
 local test = require("assert")
+local typedir = require("tests.helpers.typedir")
 local check: any = loader("nupp.compiler.check")
 local corechunk: any = loader("nupp.compiler.vm.corechunk")
 local parser: any = loader("nupp.compiler.syntax.parser")
@@ -34,7 +35,7 @@ local function lowered(text: string): any
     local compiled = program.compile(recordfactory.describe({module}, "sample"), route.profile())
     local unit = programs.of(compiled).unit
     for _, g in ipairs(unit.functions) do
-        verifier.verify(g, unit.types)
+        verifier.graph(g, unit.types)
     end
 
     return unit
@@ -89,7 +90,7 @@ end
 
 -- What the entry of `unit` gives, run as it is.
 local function given(unit: any): {any}
-    local t = interpret.start(interpret.program(unit, {}), unit.entry, {})
+    local t = interpret.start(typedir.program(unit, {}), unit.entry, {})
     test.eq(interpret.run(t), "done")
 
     return t.gives

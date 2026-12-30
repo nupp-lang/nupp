@@ -1,18 +1,26 @@
 --[[
-The typed IR's wire format (nupp.core.ir.wire): what is written is read back, the same unit
-always has the same bytes, and no bytes at all make the reader do more than refuse them.
+The typed IR's modules (nupp.core.ir.layout): they are read where they are as they were
+sealed, one unit always has the same bytes, and no bytes at all make a reader do more than
+refuse them.
 ]]
 local loader: any = require
 local test = require("assert")
+local scratchdir = require("tests.helpers.scratchdir")
+local typedbytes = require("tests.helpers.typedbytes")
 local typedir = require("tests.helpers.typedir")
-local decoder: any = loader("nupp.core.ir.decode")
-local encoder: any = loader("nupp.core.ir.encode")
+local admit: any = loader("nupp.core.ir.admit")
 local interpret: any = loader("nupp.core.ir.interpret")
 local ir: any = loader("nupp.core.ir.graph")
+local layout: any = loader("nupp.core.ir.layout")
+local memory: any = loader("nupp.core.ir.memory")
+local modules: any = loader("nupp.core.ir.module")
+local records: any = loader("nupp.core.ir.records")
+local seal: any = loader("nupp.core.ir.seal")
 local wire: any = loader("nupp.core.ir.wire")
 
 local M = {}
-const ROW_BYTES: integer = wire.ROW_BYTES
+const HEADER = layout.HEADER_WORDS * 4 as integer
+const ROW = layout.ROW_WORDS * 4 as integer
 const plain, own, passed = typedir.plain, typedir.own, typedir.passed
 const value, effect = typedir.value, typedir.effect
 
@@ -56,32 +64,49 @@ local function sample(): any
     return w
 end
 
-function M.aUnitIsReadAsItWasWritten(): nil
-    local w = sample()
-    local bytes = encoder.encode(w.unit)
-    local unit = decoder.load(bytes, {})
-    test.eq(encoder.encode(unit), bytes)
-    test.eq(unit.module, "tests.unit")
-    test.eq(#unit.functions, 3)
-    test.eq(unit.methods[1].calls, "tests.tell")
-    local program = interpret.program(unit, {})
+local function run(program: any, name: string, argument: integer): any
+    local task = interpret.start(program, name, {argument})
+    test.eq(interpret.run(task), "done")
 
-    local function run(name: string, argument: integer): any
-        local task = interpret.start(program, name, {argument})
-        test.eq(interpret.run(task), "done")
+    return task.gives[1]
+end
 
-        return task.gives[1]
+local function runs(m: any): nil
+    test.eq(m.name, "tests.unit")
+    test.eq(modules.count(m, layout.FUNCTIONS), 3)
+    test.eq(modules.method(m, 0).calls, "tests.tell")
+    local program = interpret.program(m, {})
+    test.eq(run(program, "fibonacci", 90), 2880067194370816120)
+    test.eq(run(program, "choose", -1).value, -0.375)
+    test.eq(run(program, "choose", math.mininteger).value, 1e300)
+    test.eq(run(program, "choose", 7).value, "é\0z")
+end
+
+-- Each layout says the same through the same accessors.
+function M.aModuleIsReadAsItWasSealed(): nil
+    local unit = sample().unit
+    for _, shape in ipairs(records.LAYOUTS) do
+        runs(modules.openAs(memory.ofString(seal.sealAs(unit, shape)), {}, shape))
     end
+end
 
-    test.eq(run("fibonacci", 90), 2880067194370816120)
-    test.eq(run("choose", -1).value, -0.375)
-    test.eq(run("choose", math.mininteger).value, 1e300)
-    test.eq(run("choose", 7).value, "é\0z")
+function M.aFileIsMappedOrReadWhole(): nil
+    local bytes = seal.seal(sample().unit)
+    local path = scratchdir.holding({["module.nuppir"] = bytes}) .. "/module.nuppir"
+    for _, small in ipairs({0, memory.SMALL}) do
+        local whole = memory.ofFile(path, small)
+        test(whole ~= nil, "it opens")
+        test.eq(whole.bytes, #bytes)
+        test.eq(memory.mapped(whole), small == 0)
+        test.eq(whole.copied, small == 0 and 0 or #bytes)
+        runs(modules.open(whole, {}))
+    end
+    test.eq(memory.ofFile(path .. ".missing"), nil)
 end
 
 -- Types that were made in another order, with ones nothing uses, are the same unit.
 function M.theBytesDependOnlyOnWhatTheUnitSays(): nil
-    local first = encoder.encode(sample().unit)
+    local first = seal.seal(sample().unit)
     local w = typedir.world(function(all: any): nil
         ir.typeOf(all, "f32")
         ir.typeOf(all, "error")
@@ -96,92 +121,70 @@ function M.theBytesDependOnlyOnWhatTheUnitSays(): nil
     w.unit.imports[1] = other.imports[1]
     w.unit.imports[1].signature = typedir.signature({passed(w.string, ir.REF)}, {}, {fails = true})
     w.unit.methods[1] = {type = w.node, member = "drop", calls = "tests.tell"}
-    test.eq(encoder.encode(w.unit) == first, true)
+    test.eq(seal.seal(w.unit) == first, true)
 end
 
--- The sections of `bytes`: where each one's row and its bytes begin, and its length.
-local function sections(bytes: string): {any}
-    local function word(at: integer): integer
-        local a, b = bytes:byte(at, at + 1)
-
-        return a as integer + (b as integer) * 256
-    end
-
-    local out: {any} = {}
-    local total = word(#wire.MAGIC + 5)
-    local place: integer = 17 + total * ROW_BYTES
-    for index = 1, total do
-        local row = 17 + (index - 1) * ROW_BYTES
-        local length = word(row + 8)
-        out[index] = {row = row, at = place, length = length}
-        place += length
-    end
-
-    return out
-end
-
--- `bytes` with byte `at` of a section changed to `byte`, and the digest made to fit.
-local function changed(bytes: string, section: any, at: integer, byte: integer): string
-    local body = bytes:sub(section.at, section.at + section.length - 1)
-    body = body:sub(1, at - 1) .. string.char(byte) .. body:sub(at + 1)
-    local digest = section.row + 12
-
-    return bytes:sub(
-        1,
-        digest - 1
-    ) .. wire.digest(
-        body
-    ) .. bytes:sub(digest + wire.DIGEST_BYTES, section.at - 1) .. body .. bytes:sub(section.at + section.length)
+-- Opens `bytes` and verifies every function.
+local function load(bytes: string, features: {[string]: boolean}): nil
+    admit.all(admit.new(modules.open(memory.ofString(bytes), features)))
 end
 
 -- Refused with an error of the reader or the verifier, and not one of their own code.
 local function ownError(problem: any): boolean
     local said = tostring(problem)
 
-    return said:find("^typed IR unit: ") ~= nil
-        or said:find("^%S+: block %d+, operation %d+ ") ~= nil
-        or said:find(": has no blocks", 1, true) ~= nil
+    return said:find("^typed IR module: byte %d+, ") ~= nil
+        or said:find("^[%g\128-\255]*: block %d+") ~= nil
+        or said:find("^[%g\128-\255]*: needs ") ~= nil
+        or said:find("^[%g\128-\255]*: doesn't need ") ~= nil
+        or said:find("^[%g\128-\255]*: point %d+") ~= nil
 end
 
-function M.aUnitThatIsCutShortIsRefused(): nil
-    local bytes = encoder.encode(sample().unit)
+function M.aModuleThatIsCutShortIsRefused(): nil
+    local bytes = seal.seal(sample().unit)
     for length = 0, #bytes - 1, 7 do
-        local ok, problem = pcall(decoder.load, bytes:sub(1, length), {})
+        local ok, problem = pcall(load, bytes:sub(1, length), {})
         test.eq(ok, false, "of length " .. tostring(length))
         test(ownError(problem), tostring(problem))
     end
-    local ok, problem = pcall(decoder.load, bytes .. "\0", {})
+    local ok, problem = pcall(load, bytes .. "\0", {})
     test.eq(ok, false)
-    test(tostring(problem):find("past its end", 1, true), tostring(problem))
+    test(ownError(problem), tostring(problem))
 end
 
+-- Every byte is under a digest but the header's own, which are checked by what they
+-- say. A newer minor version is one that this reads.
 function M.aChangedByteDoesNotFitItsDigest(): nil
-    local bytes = encoder.encode(sample().unit)
-    local last = #bytes
-    local ok, problem = pcall(decoder.load, bytes:sub(1, last - 1) .. string.char(bytes:byte(last) as integer ~ 1), {})
-    test.eq(ok, false)
-    test(tostring(problem):find("digest", 1, true), tostring(problem))
+    local bytes = seal.seal(sample().unit)
+    for at = 0, #bytes - 1, 13 do
+        local other = string.char(bytes:byte(at + 1) as integer ~ 1)
+        local ok, problem = pcall(load, typedbytes.spliced(bytes, at, other), {})
+        local row, start, length = typedbytes.section(bytes, layout.POSITIONS)
+        -- Positions are only for people, so they are looked at when one is asked for.
+        local _, places, many = typedbytes.section(bytes, layout.PLACES)
+        local skipped = at >= start and at < start + length or at >= places and at < places + many
+        if not skipped and at // 4 ~= 3 then
+            test.eq(ok, false, ("byte %d of %d"):format(at, row))
+            test(ownError(problem), tostring(problem))
+        end
+    end
 end
 
--- With a digest that fits, a changed byte is found by what it says or leaves a unit
+-- With digests that fit, a changed byte is found by what it says or leaves a module
 -- that is allowed.
 function M.anyByteCanBeWrong(): nil
-    local bytes = encoder.encode(sample().unit)
+    local bytes = seal.seal(sample().unit)
     local refused: integer, tried: integer = 0, 0
     local seed: integer = 20261229
-    for _, section in ipairs(sections(bytes)) do
-        for at = 1, section.length, 7 do
-            seed = (seed * 1103515245 + 12345) % 2147483648
-            local byte = seed >> 16 & 255
-            local ok, problem = pcall(decoder.load, changed(bytes, section, at, byte), {})
-            tried += 1
-            if not ok then
-                refused += 1
-                test(
-                    ownError(problem),
-                    ("section at %d, byte %d as %d: %s"):format(section.at, at, byte, tostring(problem))
-                )
-            end
+    local first = HEADER + typedbytes.word(bytes, 4) * ROW
+    for at = first, #bytes - 1, 7 do
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        local byte = seed >> 16 & 255
+        local ok, problem = pcall(load, typedbytes.fitted(typedbytes.spliced(bytes, at, string.char(byte))), {})
+        tried += 1
+        if not ok then
+            refused += 1
+            test(ownError(problem), ("byte %d as %d: %s"):format(at, byte, tostring(problem)))
         end
     end
     test(tried > 200 and refused * 2 > tried, ("%d of %d refused"):format(refused, tried))
@@ -190,28 +193,39 @@ end
 function M.whatAReaderDoesNotKnowIsRefusedUnlessItIsOptional(): nil
     local w = sample()
     w.unit.features[1] = "tests.feature"
-    local bytes = encoder.encode(w.unit)
-    local ok, problem = pcall(decoder.load, bytes, {})
+    local bytes = seal.seal(w.unit)
+    local ok, problem = pcall(load, bytes, {})
     test.eq(ok, false)
     test(tostring(problem):find("needs tests.feature", 1, true), tostring(problem))
-    decoder.load(bytes, {["tests.feature"] = true})
+    load(bytes, {["tests.feature"] = true})
 
-    -- One more section, empty and of a kind there isn't.
+    -- One more section, empty and of a kind there isn't. Its row moves all sections on.
     local function extended(flags: integer): string
-        local total = #sections(bytes)
-        local first = 17 + total * ROW_BYTES
-        local row = string.char(99, 0, 0, 0, flags, 0, 0, 0, 0, 0, 0, 0) .. wire.digest("")
+        local total = typedbytes.word(bytes, 4)
+        local rows: {string} = {}
+        for index = 0, total - 1 do
+            local row = bytes:sub(HEADER + index * ROW + 1, HEADER + (index + 1) * ROW)
+            rows[index + 1] = typedbytes.spliced(row, 8, typedbytes.put(typedbytes.word(row, 2) + ROW))
+        end
+        local length = #bytes + ROW
+        rows[total + 1] = table.concat({
+            typedbytes.put(99),
+            typedbytes.put(flags),
+            typedbytes.put(length),
+            typedbytes.put(0),
+            typedbytes.put(0),
+            typedbytes.put(0),
+            wire.digest("")
+        })
+        local head = typedbytes.spliced(bytes:sub(1, HEADER), 16, typedbytes.put(total + 1) .. typedbytes.put(length))
 
-        return bytes:sub(
-            1,
-            12
-        ) .. string.char(total + 1, 0, 0, 0) .. bytes:sub(17, first - 1) .. row .. bytes:sub(first)
+        return typedbytes.fitted(head .. table.concat(rows) .. bytes:sub(HEADER + total * ROW + 1))
     end
 
-    decoder.load(extended(wire.OPTIONAL), {["tests.feature"] = true})
-    ok, problem = pcall(decoder.load, extended(0), {["tests.feature"] = true})
+    load(extended(0), {["tests.feature"] = true})
+    ok, problem = pcall(load, extended(layout.REQUIRED), {["tests.feature"] = true})
     test.eq(ok, false)
-    test(tostring(problem):find("of the kind 99", 1, true), tostring(problem))
+    test(tostring(problem):find("needs section 99", 1, true), tostring(problem))
 end
 
 return M
