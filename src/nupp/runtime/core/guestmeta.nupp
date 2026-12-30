@@ -15,6 +15,9 @@ const gcfinal = require("nupp.runtime.vm.gcfinal")
 const coreuserdata = require("nupp.runtime.core.coreuserdata")
 const corestorage = require("nupp.runtime.core.corestorage")
 const ints = require("nupp.runtime.core.coreintegers")
+const classes = require("nupp.runtime.core.classes")
+const claims = require("nupp.runtime.vm.claims")
+const nativeclaims = require("nupp.runtime.core.claims")
 
 -- tableSet's answer when a __newindex function is to be called instead.
 export const META_PENDING: uint64 = 100ULL
@@ -240,11 +243,35 @@ export function metaSelf(ctx: voidptr): uint64
     end
 end
 
+-- The table of the class of an object of native code, or nil for one without and for
+-- any other value.
+local function classMeta(ctx: voidptr, value: uint64): uint64
+    if not heap.isObject(value) then
+        return values.NIL
+    end
+    @unsafe do
+        if heap.objectHeader(value).kind as uint64 ~= heap.KIND_NATIVE then
+            return values.NIL
+        end
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        local class = classes.classOf(q, value & values.PAYLOAD)
+        if class == 0ULL then
+            return values.NIL
+        end
+
+        return values.TAG_OBJ | class
+    end
+end
+
 -- The metatable of a table or a userdata, or 0.
-local function metaOf(value: uint64): uint64
+local function metaOf(ctx: voidptr, value: uint64): uint64
     local t = tableOf(value)
     if t ~= 0ULL then
         return tableOf(tables.meta(t))
+    end
+    local class = classMeta(ctx, value)
+    if class ~= values.NIL then
+        return class & values.PAYLOAD
     end
 
     return tableOf(coreuserdata.meta(value))
@@ -254,14 +281,14 @@ end
 -- operand's when it has one, else the second's; 0 when neither is a table
 -- or a userdata with it.
 export function binaryMeta(ctx: voidptr, which: uint64, a: uint64, b: uint64): uint64
-    local first = metaOf(a)
+    local first = metaOf(ctx, a)
     if first ~= 0ULL then
         local found = tables.get(first, metaKey(ctx, which))
         if found ~= values.NIL then
             return found
         end
     end
-    local second = metaOf(b)
+    local second = metaOf(ctx, b)
     if second ~= 0ULL then
         local found = tables.get(second, metaKey(ctx, which))
         if found ~= values.NIL then
@@ -496,7 +523,11 @@ export function setMetatable(ctx: voidptr, value: uint64, mt: uint64): uint64
     end
     @unsafe do
         local h = native.pointer(guestscope.guestHeap(ctx)) as heap.Heap*
-        tables.setMeta(h, t, mt)
+        local before = tables.meta(t)
+        if not tables.setMeta(h, t, mt) then
+            -- The end of the call reports it.
+            return value
+        end
         local o = native.pointer(t) as heap.Header*
         local mode: uint64 = 0ULL
         if mt ~= values.NIL then
@@ -514,7 +545,9 @@ export function setMetatable(ctx: voidptr, value: uint64, mt: uint64): uint64
                 gcfinal.mark(h, o)
             end
         end
-        tables.setMode(h, t, mode)
+        if not tables.setMode(h, t, mode) then
+            local _ = tables.setMeta(h, t, before)
+        end
     end
 
     return value
@@ -613,6 +646,10 @@ export function structequality(ctx: voidptr, left: uint64, right: uint64): uint6
 end
 
 local function objectmeta(ctx: voidptr, value: uint64): uint64
+    local class = classMeta(ctx, value)
+    if class ~= values.NIL then
+        return class
+    end
     if strings.header(value) ~= 0ULL then
         @unsafe do
             local meta = native.load64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("stringmeta"))

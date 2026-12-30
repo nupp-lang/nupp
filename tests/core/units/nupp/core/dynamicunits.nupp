@@ -254,7 +254,7 @@ local function metas(ctx: voidptr, record: uint64, method: uint64): uint64
         local table = values.TAG_OBJ | objects.makeTable(ctx, 0ULL, 0ULL)
         local bad = reads(ctx, table, key, values.NIL)
         nativeclaims.claimAny(ctx, class)
-        claimtables.setMeta(h, q, table & values.PAYLOAD, class, 0ULL)
+        local _ = claimtables.setMeta(h, q, table & values.PAYLOAD, class, 0ULL)
         nativeclaims.claim(ctx, class & values.PAYLOAD)
         claims.replaceAddress(h, q, (record & values.PAYLOAD) + CLASS, class & values.PAYLOAD)
         bad = bad + reads(ctx, record, key, values.NIL) + reads(ctx, table, key, values.NIL)

@@ -15,6 +15,7 @@ const programtext = require("nupp.core.programtext")
 const reader = require("nupp.compiler.backend.reader")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
 const start = require("nupp.runtime.core.programdata")
+const ownershipgroups = require("nupp.core.ownershipgroups")
 const nativemembers = require("nupp.core.nativemembers")
 const nativestate = require("nupp.runtime.core.nativestate")
 const modules = require("nupp.core.ir.module")
@@ -65,12 +66,14 @@ const ENTRIES: {
     {"nupp.runtime.core.guestscope", "prepareOwned"},
     {"nupp.runtime.core.guestscope", "finish"},
     {"nupp.runtime.core.nativeprogram", "open"},
+    {"nupp.runtime.core.nativeprogram", "asked"},
     {"nupp.runtime.core.nativeprogram", "close"}
 }
 
 const RUN = "nupp_program_constants"
 const LAYOUTS = "nupp_program_layouts"
 const MEMBERS = "nupp_program_members"
+const GROUPS = "nupp_program_groups"
 const LINES = "nupp_program_lines"
 
 -- The constants that the running program makes, each once.
@@ -404,6 +407,17 @@ local function linesOf(d: Data): string
     return quads(words)
 end
 
+-- Which of the types can lead to each other by claims, as the runtime reads it.
+local function groupsOf(d: Data): string
+    local objects: {boolean} = {}
+    for index = d.m.types.count + 1, #d.layouts do
+        const t = d.layouts[index]
+        objects[#objects + 1] = #t.references + #t.dynamic > 0
+    end
+
+    return quads(ownershipgroups.ofProgram(d.m.types, objects))
+end
+
 -- The data as text, for the platform `target`.
 local function dataText(d: Data, target: string): string
     local prefix = target:find("darwin", 1, true) and "_" or ""
@@ -422,12 +436,15 @@ local function dataText(d: Data, target: string): string
         addText(d, label, bytes(name .. "\0"))
         addEntry(d, start.NAME, #d.run + place - 1, label, #name)
     end
-    local description: {integer | string} = {LAYOUTS, RUN, d.errors, d.packs, MEMBERS, LINES, #d.entries // ENTRY_WORDS}
+    local description: {
+        integer | string
+    } = {LAYOUTS, RUN, d.errors, d.packs, MEMBERS, LINES, GROUPS, start.COUNTING as integer, #d.entries // ENTRY_WORDS}
     for _, word in ipairs(d.entries) do
         description[#description + 1] = word
     end
     local name = prefix .. DESCRIPTION
     addText(d, LINES, linesOf(d))
+    addText(d, GROUPS, groupsOf(d))
 
     return table.concat({
         ".data\n",

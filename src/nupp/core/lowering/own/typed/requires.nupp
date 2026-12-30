@@ -28,10 +28,12 @@ const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblock
 const PLAIN, OWN, REF = graphs.PLAIN, graphs.OWN, graphs.REF
 const CALL, LIBRARY = operations.numberOf("call"), operations.numberOf("call.library")
 
---- A module and the name of the function that sets it up.
+--- A module, the name of the function that sets it up, and what else a computed name
+--- may call it.
 export type Module = {
     name: string,
-    calls: string
+    calls: string,
+    aliases: {string}?
 }
 
 -- What the functions here are named by, which no function of a program is.
@@ -294,6 +296,24 @@ local function addByName(unit: units.Unit, k: Kinds, modules: {Module}, field: i
         frees = true
     }
 
+    -- A module's own name comes before another's alias.
+    local named: {string}, owners: {[string]: string} = {}, {}
+
+    local function call(name: string, module: Module): nil
+        if owners[name] == nil then
+            named[#named + 1], owners[name] = name, module.name
+        end
+    end
+
+    for _, module in ipairs(modules) do
+        call(module.name, module)
+    end
+    for _, module in ipairs(modules) do
+        for _, alias in ipairs(module.aliases or {}) do
+            call(alias, module)
+        end
+    end
+
     local function text(to: Writing, constant: string): integer
         return one(to, "const.string", 0, {}, {}, given(to, k.string, REF, 0), {constant = constant})
     end
@@ -368,17 +388,17 @@ local function addByName(unit: units.Unit, k: Kinds, modules: {Module}, field: i
         end)
         local makes = block(to, {k.any}, function(at: Writing, held: {integer}): nil
             local sizes: {integer} = {}
-            for index, size in ipairs({0, #modules}) do
+            for index, size in ipairs({0, #named}) do
                 sizes[index] = one(at, "const", k.i64, {}, {}, given(at, k.i64, PLAIN), {constant = size})
             end
             local all = one(at, "table.new", 0, sizes, {}, given(at, k.table, OWN), {owner = "shared"}, {
                 fails = at.ways.fails
             })
             local whole = dynamic(at, all)
-            for _, module in ipairs(modules) do
-                local key = dynamic(at, text(at, module.name))
+            for _, name in ipairs(named) do
+                local key = dynamic(at, text(at, name))
                 local starts = one(at, "const.function", 0, {}, {}, given(at, k.closure, REF, 0), {
-                    name = REQUIRE .. module.name
+                    name = REQUIRE .. (owners[name] as string)
                 })
                 local value = dynamic(at, starts)
                 owned.operate(

@@ -1,0 +1,592 @@
+--[[
+Writes a snapshot of native code's heap (nupp.runtime.core.nativesnapshotformat).
+
+It goes from the roots to every object they lead to, by the layouts and with no stack: the
+objects met wait in the order they were met in, which is that of the snapshot. A region
+brings all of its members, as what they hold lasts as long as it does. No address decides
+anything but whether an object was met before, so the same heap gives the same bytes.
+
+Objects that wait to be freed would be reached by nothing, and yet what they still claim
+may be named weakly. So all of them are freed first. A program does that at each capture
+point, whether it is saved there or not, or its weak references would tell.
+
+What is written is then read as `restore` reads it, and each count of claims that gives is
+compared with the object's own. So nothing is saved that can't be restored, and a claim
+that something keeps without being a root is found here.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const claims = require("nupp.runtime.vm.claims")
+const hashes = require("nupp.runtime.vm.objecttable")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const nativeclaims = require("nupp.runtime.core.claims")
+const continuation = require("nupp.runtime.core.continuation")
+const strings = require("nupp.runtime.core.corestrings")
+const scratch = require("nupp.runtime.core.snapshotscratch")
+const checking = require("nupp.runtime.core.nativesnapshotcheck")
+const format = require("nupp.runtime.core.nativesnapshotformat")
+
+const WORD: uint64 = 8ULL
+const HIGH: uint64 = 32ULL
+const LOW: uint64 = 0xffffffffULL
+const ALL: uint64 = 0xffffffffffffffffULL
+const ANY_SIZE: uint64 = 0x4000000000000000ULL
+
+-- What a table's header has beside its weak sides and that it is a set: that its
+-- elements are packed, and that it has a finalizer.
+const ELSE: uint64 = 0xbcULL
+const WEAK_SIDES: uint64 = 3ULL
+
+local function metOf(w: voidptr): voidptr
+    return native.offset(w, native.fieldOffset<format.Work>("met"))
+end
+
+local function placesOf(w: voidptr): voidptr
+    return native.offset(w, native.fieldOffset<format.Work>("places"))
+end
+
+local function typesMet(w: voidptr): voidptr
+    return native.offset(w, native.fieldOffset<format.Work>("typesMet"))
+end
+
+local function typesOut(w: voidptr): voidptr
+    return native.offset(w, native.fieldOffset<format.Work>("typesOut"))
+end
+
+local function objectsOut(w: voidptr): voidptr
+    return native.offset(w, native.fieldOffset<format.Work>("objectsOut"))
+end
+
+local function rootsOut(w: voidptr): voidptr
+    return native.offset(w, native.fieldOffset<format.Work>("rootsOut"))
+end
+
+local function removedOf(w: voidptr): voidptr
+    return native.offset(w, native.fieldOffset<format.Work>("removed"))
+end
+
+local function word(at: uint64): uint64
+    return native.load64(native.pointer(at), 0)
+end
+
+-- Meets the region at `address` and its members, the oldest first.
+local function meetRegion(w: voidptr, address: uint64): nil
+    local met = metOf(w)
+    local count: uint64 = 0ULL
+    local member = nativeobjects.memberOf(address)
+    while member ~= 0ULL do
+        count = count + 1ULL
+        member = nativeobjects.olderThan(member)
+    end
+    local place = scratch.push(met, address)
+    format.enter(placesOf(w), address, place + 1ULL)
+    local left = count
+    while left ~= 0ULL do
+        scratch.push(met, 0ULL)
+        left = left - 1ULL
+    end
+    member = nativeobjects.memberOf(address)
+    while member ~= 0ULL do
+        scratch.setWordAt(met, place + count, member)
+        format.enter(placesOf(w), member, place + count + 1ULL)
+        count = count - 1ULL
+        member = nativeobjects.olderThan(member)
+    end
+end
+
+-- The place of the object at `address`, from 1, which it gets now if it has none.
+local function meet(w: voidptr, address: uint64): uint64
+    local found = format.find(placesOf(w), address)
+    if found ~= 0ULL then
+        return found
+    end
+    @unsafe do
+        local o = native.pointer(address) as heap.Header*
+        if o.epoch as uint64 == nativeobjects.ELSEWHERE then
+            meetRegion(w, word(address - WORD))
+            return format.find(placesOf(w), address)
+        elseif o.kind as uint64 == heap.KIND_NATIVE and o.aux as uint64 == nativeobjects.REGION then
+            meetRegion(w, address)
+            return format.find(placesOf(w), address)
+        end
+    end
+    local place = scratch.push(metOf(w), address) + 1ULL
+    format.enter(placesOf(w), address, place)
+
+    return place
+end
+
+-- What stands for a reference to `address`, and for the dynamic value `value`.
+local function reference(w: voidptr, address: uint64): uint64
+    if address == 0ULL then
+        return 0ULL
+    end
+
+    return meet(w, address)
+end
+
+local function dynamic(w: voidptr, value: uint64): uint64
+    if format.plain(value) then
+        return value
+    elseif value >> 48ULL ~= values.TAG_OBJ >> 48ULL then
+        format.refuse(w, format.UNPORTABLE)
+        return values.NIL
+    end
+
+    return values.TAG_OBJ | meet(w, value & values.PAYLOAD)
+end
+
+-- What stands for a word of form `form`.
+local function encoded(w: voidptr, form: uint64, held: uint64): uint64
+    if form == format.VALUE or form == format.LENT_VALUE then
+        return dynamic(w, held)
+    elseif form == format.PLAIN then
+        return held
+    end
+
+    return reference(w, held)
+end
+
+-- The place of type `number` among the snapshot's, which it gets now if it has none.
+local function typeAt(w: voidptr, number: uint64): uint64
+    local work = @unsafe native.pointer(native.address(w)) as format.Work*
+    local found = scratch.wordAt(typesMet(w), number)
+    if found ~= 0ULL then
+        return found - 1ULL
+    end
+    @unsafe do
+        local layout = nativeobjects.layoutOf(work.layouts, number)
+        local left = 3ULL + nativeobjects.placesOf(layout)
+        scratch.push(typesOut(w), format.identityOf(w, number))
+        while left ~= 0ULL do
+            scratch.push(typesOut(w), word(layout))
+            layout = layout + WORD
+            left = left - 1ULL
+        end
+        work.types = work.types + 1ULL
+        scratch.setWordAt(typesMet(w), number, work.types)
+
+        return work.types - 1ULL
+    end
+end
+
+-- Writes the `length` bytes at `from`, and answers where they are among the objects.
+local function copied(w: voidptr, from: uint64, length: uint64): uint64
+    local out = objectsOut(w)
+    local at = scratch.runLength(out)
+    local whole = format.rounded(length)
+    local base = scratch.reserveBytes(out, whole + WORD)
+    if whole ~= 0ULL then
+        native.store64(native.pointer(base + at + whole - WORD), 0, 0ULL)
+    end
+    scratch.copy(base + at, from, length)
+    scratch.setRunLength(out, at + whole)
+
+    return at
+end
+
+-- Writes what `count` elements at `from`, or a record's bytes from there on, hold.
+-- `first` is where a layout counts from.
+local function fields(w: voidptr, number: uint64, from: uint64, length: uint64, first: uint64, count: uint64): nil
+    local at = copied(w, from, length)
+    @unsafe do
+        local layout = nativeobjects.layoutOf((native.pointer(native.address(w)) as format.Work*).layouts, number)
+        local places = nativeobjects.placesOf(layout)
+        local stride = nativeobjects.strideOf(layout)
+        if places == 0ULL then
+            return
+        end
+        while count ~= 0ULL do
+            count = count - 1ULL
+            local index: uint64 = 0ULL
+            while index < places do
+                local place = nativeobjects.placeOf(layout, index)
+                local offset = (place & LOW) - first
+                local held = encoded(w, place >> HIGH, word(from + offset))
+                native.store64(native.pointer(scratch.runBase(objectsOut(w)) + at + offset), 0, held)
+                index = index + 1ULL
+            end
+            from = from + stride
+            at = at + stride
+        end
+    end
+end
+
+local function region(w: voidptr, address: uint64, flags: uint64): nil
+    local out = objectsOut(w)
+    local count: uint64 = 0ULL
+    local member = nativeobjects.memberOf(address)
+    while member ~= 0ULL do
+        count = count + 1ULL
+        member = nativeobjects.olderThan(member)
+    end
+    local chunks = nativeobjects.chunksOf(address)
+    local size = nativeobjects.newestOf(address)
+    local free = nativeobjects.freeOf(address)
+    if chunks > 1ULL and size > nativeobjects.LAST_CHUNK then
+        -- One for a large member. The next is as large after a smaller one.
+        size = nativeobjects.LAST_CHUNK
+        if free + WORD > size then
+            size = free + WORD
+        end
+    end
+    scratch.push(out, format.REGION | flags)
+    scratch.push(out, count)
+    scratch.push(out, chunks)
+    scratch.push(out, size)
+    scratch.push(out, free)
+end
+
+-- Writes an object that native code laid out.
+local function laidOut(w: voidptr, address: uint64, flags: uint64): nil
+    local work = @unsafe native.pointer(native.address(w)) as format.Work*
+    local out = objectsOut(w)
+    @unsafe do
+        local o = native.pointer(address) as heap.Header*
+        local number = o.aux as uint64
+        if number == nativeobjects.REGION then
+            region(w, address, flags)
+            return
+        end
+        local layout = nativeobjects.layoutOf(work.layouts, number)
+        local stride = nativeobjects.strideOf(layout)
+        flags = flags | typeAt(w, number) << HIGH
+        if stride ~= 0ULL then
+            scratch.push(out, format.LIST | flags)
+            scratch.push(out, o.auxLen)
+            scratch.push(out, word(address + nativeobjects.ROOM))
+            fields(w, number, o.auxPtr, o.auxLen * stride, 0ULL, o.auxLen)
+            return
+        end
+        local body = address + heap.HEADER_BYTES
+        local at = scratch.runLength(out) + WORD
+        local code = format.codeOf(w, number)
+        if (o.auxLen == heap.FUNCTION_MARK) ~= (code ~= 0ULL) or (code ~= 0ULL and word(body) ~= code) then
+            format.refuse(w, format.UNPORTABLE)
+        elseif code ~= 0ULL then
+            scratch.push(out, format.FUNCTION | flags)
+        else
+            scratch.push(out, format.RECORD | flags)
+        end
+        fields(w, number, body, native.load64(native.pointer(layout), 0) - heap.HEADER_BYTES, heap.HEADER_BYTES, 1ULL)
+        if code ~= 0ULL then
+            native.store64(native.pointer(scratch.runBase(out) + at), 0, 0ULL)
+        end
+    end
+end
+
+-- Writes the entries of the table at `address`.
+local function entries(w: voidptr, address: uint64, count: uint64): nil
+    local out = objectsOut(w)
+    @unsafe do
+        local body = address + heap.HEADER_BYTES
+        local map = native.pointer(
+            body + native.word(native.fieldOffset<heap.TableBody>("hashPtr"))
+        ) as heap.ValueTable*
+        local position: uint64 = 0ULL
+        while position < count do
+            local entry = map.ptr + hashes.tableOwnedEntryBucket(map, position) * 2ULL * WORD
+            local key = word(entry)
+            local value = word(entry + WORD)
+            local tag = key >> 48ULL
+            if value == values.NIL and (tag == values.TAG_OBJ >> 48ULL or tag == 0x7ffeULL) then
+                -- Only what else has the key can go on from here, so whether anything
+                -- does is known at the end.
+                scratch.push(removedOf(w), scratch.runLength(out))
+                scratch.push(removedOf(w), key & values.PAYLOAD)
+                scratch.push(removedOf(w), native.address(map as voidptr))
+                scratch.push(removedOf(w), position)
+                key = values.NIL
+            end
+            key = dynamic(w, key)
+            value = dynamic(w, value)
+            scratch.push(out, key)
+            scratch.push(out, value)
+            position = position + 1ULL
+        end
+    end
+end
+
+local function table_(w: voidptr, address: uint64, flags: uint64): nil
+    local out = objectsOut(w)
+    @unsafe do
+        local o = native.pointer(address) as heap.Header*
+        local body = native.pointer(address + heap.HEADER_BYTES) as heap.TableBody*
+        local mode = o.aux as uint64
+        if mode & ELSE ~= 0ULL then
+            format.refuse(w, format.UNPORTABLE)
+            return
+        end
+        local kept = mode & WEAK_SIDES
+        if mode & heap.TABLE_SET ~= 0ULL then
+            kept = kept | format.SET
+        end
+        if (o.flags as uint64) & heap.F_FROZEN ~= 0ULL then
+            kept = kept | format.FROZEN
+        end
+        local count = body.hashLen
+        if body.hashPtr == 0ULL then
+            count = 0ULL
+        end
+        scratch.push(out, format.TABLE | flags | kept << HIGH)
+        scratch.push(out, dynamic(w, body.meta))
+        scratch.push(out, body.arrayCap)
+        scratch.push(out, body.arrayLen)
+        scratch.push(out, count)
+        local index: uint64 = 0ULL
+        while index < body.arrayLen do
+            scratch.push(out, dynamic(w, word(body.arrayPtr + index * WORD)))
+            index = index + 1ULL
+        end
+        entries(w, address, count)
+    end
+end
+
+-- Writes the object that has place `index`, from 0.
+local function object(w: voidptr, index: uint64): nil
+    local work = @unsafe native.pointer(native.address(w)) as format.Work*
+    local out = objectsOut(w)
+    local address = scratch.wordAt(metOf(w), index)
+    local constant = format.find(format.constantsOf(w), address)
+    @unsafe do
+        local o = native.pointer(address) as heap.Header*
+        local kind = o.kind as uint64
+        if constant ~= 0ULL then
+            local number = format.moduleType(w, constant - 1ULL)
+            if number == 0ULL then
+                scratch.push(out, format.CONSTANT)
+                scratch.push(out, format.constantIdentity(w, constant - 1ULL))
+                return
+            end
+            local size = word(nativeobjects.layoutOf(work.layouts, number))
+            scratch.push(out, format.MODULE | typeAt(w, number) << HIGH)
+            scratch.push(out, format.constantIdentity(w, constant - 1ULL))
+            fields(w, number, address + heap.HEADER_BYTES, size - heap.HEADER_BYTES, heap.HEADER_BYTES, 1ULL)
+            return
+        end
+        local flags: uint64 = 0ULL
+        if o.epoch as uint64 == nativeobjects.IMMORTAL then
+            flags = format.LASTING
+        end
+        if kind == heap.KIND_NATIVE then
+            laidOut(w, address, flags)
+        elseif kind == heap.KIND_TABLE then
+            table_(w, address, flags)
+        elseif kind == heap.KIND_STR then
+            scratch.push(out, format.STRING | flags)
+            scratch.push(out, o.auxLen)
+            copied(w, o.auxPtr, o.auxLen)
+        elseif kind == heap.KIND_INTEGER then
+            scratch.push(out, format.INTEGER | flags)
+            scratch.push(out, o.auxLen)
+        else
+            format.refuse(w, format.UNPORTABLE)
+        end
+    end
+end
+
+-- Writes the frames from `first` on, after how many there are.
+local function chain(w: voidptr, first: uint64): nil
+    local out = rootsOut(w)
+    local count: uint64 = 0ULL
+    local frame = first
+    while frame ~= 0ULL do
+        count = count + 1ULL
+        frame = native.load64(native.pointer(frame), continuation.NEXT)
+    end
+    scratch.push(out, count)
+    frame = first
+    while frame ~= 0ULL do
+        local at = native.pointer(frame)
+        local id = native.load64(at, continuation.FUNCTION)
+        local point = native.load64(at, continuation.POINT)
+        local words = native.load64(at, continuation.COUNT)
+        local index = 0ULL
+        if id == continuation.OWN then
+            scratch.push(out, 0ULL)
+            scratch.push(out, point)
+        else
+            index = format.find(format.pointsOf(w), id << HIGH | point + 1ULL)
+            if index == 0ULL or format.pointWords(w, index - 1ULL) ~= words then
+                format.refuse(w, format.UNPORTABLE)
+                return
+            end
+            scratch.push(out, format.pointIdentity(w, index - 1ULL))
+            scratch.push(out, 0ULL)
+        end
+        scratch.push(out, words)
+        local which: uint64 = 0ULL
+        while which < words do
+            local form = format.VALUE
+            if index ~= 0ULL then
+                form = format.pointForm(w, index - 1ULL, which) & format.FORM_MASK
+            end
+            scratch.push(out, encoded(w, form, word(frame + continuation.WORDS + which * WORD)))
+            which = which + 1ULL
+        end
+        frame = native.load64(at, continuation.NEXT)
+    end
+end
+
+-- Meets the modules, and notes where the constants and the points are.
+local function note(w: voidptr): nil
+    local index: uint64 = 0ULL
+    while index < format.constantCount(w) do
+        local address = format.constantAddress(w, index)
+        format.enter(format.constantsOf(w), address, index + 1ULL)
+        if format.moduleType(w, index) ~= 0ULL then
+            meet(w, address)
+        end
+        index = index + 1ULL
+    end
+    index = 0ULL
+    while index < format.pointCount(w) do
+        local key = format.pointFunction(w, index) << HIGH | format.pointNumber(w, index) + 1ULL
+        format.enter(format.pointsOf(w), key, index + 1ULL)
+        index = index + 1ULL
+    end
+    index = 0ULL
+    while index <= format.typeCount(w) do
+        scratch.push(typesMet(w), 0ULL)
+        index = index + 1ULL
+    end
+end
+
+-- Gives entries that were removed the keys that something still has. Another object can
+-- be at the address of a key that is gone. It is the key only if the table finds it at
+-- that entry. A long text isn't given back, since another entry may have the same.
+local function giveKeys(w: voidptr): nil
+    local removed = removedOf(w)
+    local index: uint64 = 0ULL
+    while index < scratch.words(removed) do
+        local address = scratch.wordAt(removed, index + 1ULL)
+        local place = format.find(placesOf(w), address)
+        if place ~= 0ULL then
+            @unsafe do
+                local o = native.pointer(address) as heap.Header*
+                local map = native.pointer(scratch.wordAt(removed, index + 2ULL)) as heap.ValueTable*
+                local key = values.TAG_OBJ | address
+                strings.prepare(key)
+                if (o.kind as uint64 ~= heap.KIND_STR or o.auxLen <= values.INTERN_LIMIT)
+                    and hashes.coreposition(map, key) == scratch.wordAt(removed, index + 3ULL)
+                then
+                    native.store64(
+                        native.pointer(scratch.runBase(objectsOut(w)) + scratch.wordAt(removed, index)),
+                        0,
+                        values.TAG_OBJ | place
+                    )
+                end
+            end
+        end
+        index = index + 4ULL
+    end
+end
+
+-- Puts the parts together in `out`.
+local function assemble(w: voidptr, out: voidptr, methods: uint64, roots: uint64): nil
+    local types = scratch.runLength(typesOut(w))
+    local objects = scratch.runLength(objectsOut(w))
+    local rest = scratch.runLength(rootsOut(w))
+    local length = format.HEAD_BYTES + types + objects + rest
+    local base = scratch.reserveBytes(out, length)
+    local head = native.pointer(base)
+    native.store64(head, 0, format.MAGIC)
+    native.store64(head, 8, format.VERSION)
+    native.store64(head, native.index(format.LENGTH_AT), length)
+    native.store64(
+        head,
+        native.index(format.TYPES_AT),
+        @unsafe(native.pointer(native.address(w)) as format.Work*).types
+    )
+    native.store64(head, native.index(format.OBJECTS_AT), scratch.words(metOf(w)))
+    native.store64(head, native.index(format.ROOTS_AT), roots)
+    native.store64(head, native.index(format.STRINGS_AT), methods)
+    local at = base + format.HEAD_BYTES
+    scratch.copy(at, scratch.runBase(typesOut(w)), types)
+    at = at + types
+    scratch.copy(at, scratch.runBase(objectsOut(w)), objects)
+    scratch.copy(at + objects, scratch.runBase(rootsOut(w)), rest)
+    native.store64(head, native.index(format.HASH_AT), format.hashOf(base, length))
+    scratch.setRunLength(out, length)
+end
+
+-- Reads what was written, and compares its counts with those of the objects.
+local function verify(w: voidptr, out: voidptr): uint64
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        local reader = native.pointer(format.begin(native.pointer(work.ctx), work.layouts, work.description))
+        local status = checking.check(reader, scratch.runBase(out), scratch.runLength(out), ANY_SIZE)
+        local index: uint64 = 0ULL
+        while status == format.OK and index < scratch.words(metOf(w)) do
+            local address = scratch.wordAt(metOf(w), index)
+            local o = native.pointer(address) as heap.Header*
+            local count = o.epoch as uint64
+            if count < nativeobjects.ELSEWHERE then
+                local found = format.known(reader, index, format.CLAIMS)
+                local kind = o.kind as uint64
+                -- The runtime keeps some texts for itself.
+                local shared = kind == heap.KIND_STR or kind == heap.KIND_INTEGER
+                if count < found or (count ~= found and not shared) then
+                    status = format.HELD
+                end
+            end
+            index = index + 1ULL
+        end
+        format.finish(reader)
+
+        return status
+    end
+end
+
+local function write(w: voidptr, q: claims.Queue*, roots: uint64, count: uint64, out: voidptr): uint64
+    local work = @unsafe native.pointer(native.address(w)) as format.Work*
+    note(w)
+    local methods = reference(w, @unsafe q.strings)
+    local index: uint64 = 0ULL
+    while index < count do
+        local form = word(roots + index * 2ULL * WORD)
+        local held = word(roots + index * 2ULL * WORD + WORD)
+        scratch.push(rootsOut(w), form)
+        if form == format.CHAIN then
+            chain(w, held)
+        else
+            scratch.push(rootsOut(w), encoded(w, form, held))
+        end
+        index = index + 1ULL
+    end
+    index = 0ULL
+    while index < scratch.words(metOf(w)) do
+        object(w, index)
+        index = index + 1ULL
+    end
+    giveKeys(w)
+    if @unsafe work.status ~= format.OK then
+        return @unsafe work.status
+    end
+    assemble(w, out, methods, count)
+
+    return verify(w, out)
+end
+
+--- Saves everything the modules and the `count` roots at `roots` lead to, each root a
+--- form and a word. `description` is what the program says of itself. Puts the snapshot
+--- in `out`, an empty `scratch.Run` that the caller releases, and answers `OK`, or why
+--- it can't, with nothing in `out`. The heap is as it was, but that nothing waits to be
+--- freed.
+export function save(ctx: voidptr, description: uint64, roots: uint64, count: uint64, out: voidptr): uint64
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+        nativeclaims.settle(h, q, ALL)
+        local w = native.pointer(format.begin(ctx, q.layouts, description))
+        local status = write(w, q, roots, count, out)
+        format.finish(w)
+        if status ~= format.OK then
+            scratch.releaseRun(out)
+        end
+
+        return status
+    end
+end

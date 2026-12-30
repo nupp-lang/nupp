@@ -5,7 +5,8 @@ runs, and closes it all. The data is what of its constants only the running prog
 A program brings a description (nupp.core.nativeprogram writes it), which is all words:
 where the layouts of its types are, where its run of constants is, the layout numbers of an
 error and of a pack, what nupp.runtime.core.members is to read, where the lines of its
-source are, how many things there are to make, and four words for each: what it is, the
+source are, where the groups of its types are and whether a store that may close a cycle of
+owners is only counted, how many things there are to make, and four words for each: what it is, the
 place in the run it goes to, and two more that depend on what it is.
 ]]
 
@@ -21,11 +22,12 @@ const guestscope = require("nupp.runtime.core.guestscope")
 const instances = require("nupp.runtime.core.instances")
 const nativestate = require("nupp.runtime.core.nativestate")
 const objects = require("nupp.runtime.core.objects")
+const ownershipcheck = require("nupp.runtime.core.ownershipcheck")
 const strings = require("nupp.runtime.core.corestrings")
 
 const WORD_BYTES: uint64 = 8ULL
 const ENTRY_WORDS: uint64 = 4ULL
-const FIRST_ENTRY: uint64 = 56ULL
+const FIRST_ENTRY: uint64 = 72ULL
 
 -- Where in the room `open` is given the instances of the modules are, past the context.
 const WORLD: uint64 = 4096ULL
@@ -39,12 +41,13 @@ end
 --- @raises string where there is no memory for them
 local function start(ctx: voidptr, description: uint64): nil
     objects.start(ctx, wordAt(description, 0ULL))
+    ownershipcheck.start(ctx, wordAt(description, 6ULL), wordAt(description, 7ULL) == data.COUNTING)
     nativestate.start(ctx, wordAt(description, 2ULL), wordAt(description, 3ULL))
     nativestate.locate(ctx, wordAt(description, 5ULL))
     objects.describe(ctx, wordAt(description, 4ULL))
     local run = wordAt(description, 1ULL)
     native.store64(ctx, nativestate.CONSTANTS, run)
-    local count = wordAt(description, 6ULL)
+    local count = wordAt(description, 8ULL)
     local index: uint64 = 0ULL
     while index < count do
         local entry = description + FIRST_ENTRY + index * ENTRY_WORDS * WORD_BYTES
@@ -100,6 +103,12 @@ export function open(services: voidptr, room: voidptr, bytes: uint64, descriptio
     start(room, description)
 
     return native.address(room)
+end
+
+--- How many stores the check of cycles settled by `outcome`, one of the answers of
+--- nupp.runtime.vm.ownershipcheck.
+export function asked(ctx: voidptr, outcome: uint64): uint64
+    return ownershipcheck.count(ctx, outcome)
 end
 
 --- Frees everything that `open` made, with what the program left.

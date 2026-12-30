@@ -54,7 +54,7 @@ local function capturing(l: Lowering, at: integer): nil
         local parts: {integer} = {}
         state.addValues(l, reading.operandsFrom(g, at) + index - 1, 1, parts)
         local offset = shapes.captureAt(l.types, captures, index)
-        objects.write(l, {base = made, offset = offset, type = type_, holds = "own"}, parts)
+        objects.put(l, {base = made, offset = offset, type = type_, holds = "own", holder = made}, parts)
     end
     state.give(l, at, made)
 end
@@ -70,7 +70,14 @@ local function sharing(l: Lowering, at: integer): nil
     local made = objects.make(l, at, objects.MAKE, {number})
     local parts: {integer} = {}
     state.addValues(l, reading.operandsFrom(g, at), 1, parts)
-    objects.write(l, {base = made, offset = shapes.HEADER, type = reading.argumentOf(g, at), holds = "own"}, parts)
+    local place: Place = {
+        base = made,
+        offset = shapes.HEADER,
+        type = reading.argumentOf(g, at),
+        holds = "own",
+        holder = made
+    }
+    objects.put(l, place, parts)
     state.give(l, at, made)
 end
 

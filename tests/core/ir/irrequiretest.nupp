@@ -67,7 +67,7 @@ local function declareModule(w: any, name: string, needs: string?, gives: boolea
 end
 
 -- A program of `modules`, and those that ran, in order.
-local function program(w: any, names: {string}): (any, {string})
+local function program(w: any, names: {string}, aliases: {[string]: {string}}?): (any, {string})
     local ran: {string}, modules: {any} = {}, {}
     w.host["tests.tell"] = function(_: any, given: {any}): {any}
         ran[#ran + 1] = given[1]
@@ -75,7 +75,7 @@ local function program(w: any, names: {string}): (any, {string})
         return {}
     end
     for index, name in ipairs(names) do
-        modules[index] = {name = name, calls = name .. ".chunk"}
+        modules[index] = {name = name, calls = name .. ".chunk", aliases = aliases?.[name]}
     end
     requires.add(w.unit, modules)
     for _, g in ipairs(w.unit.functions) do
@@ -168,6 +168,23 @@ function M.aComputedNameFindsItsModule(): nil
     local status, why = run(running, "finds", {tasks.textOf(running, "c")})
     test.eq(status, "failed")
     test(why:find("module 'c' not found", 1, true) ~= nil, why)
+end
+
+function M.aComputedNameFindsAModuleByItsAlias(): nil
+    local w = typedir.world()
+    declareModule(w, "a", nil, true)
+    declareModule(w, "b", nil, true)
+    local g = declare(w, "finds", {passed(w.any, ir.REF)}, {passed(w.any, ir.OWN)}, DOES)
+    local _, p = ir.block(g, {ref(w.any, -1)})
+    effect(g, "return", 0, {library(w, g, "MODULE_REQUIRE", p[1], w.any)})
+    ending(w, g)
+    local running, ran = program(w, {"a", "b"}, {a = {"a", "b", "other"}})
+    for name, gives in pairs({a = "a", b = "b", other = "a"}) do
+        local status, gave = run(running, "finds", {tasks.textOf(running, name)})
+        test.eq(status, "done")
+        test.eq(gave, gives)
+    end
+    test.eq(#ran, 2)
 end
 
 -- A worker's instance runs the module that serves it, and any other the program's own.

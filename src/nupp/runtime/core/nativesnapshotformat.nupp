@@ -1,0 +1,541 @@
+--[[
+What a snapshot of native code's heap looks like (nupp.runtime.core.nativesnapshot), and
+what reading and writing one share.
+
+A snapshot is 8-byte words, the lowest byte first. It names no address, no number of a
+type and no number of a function: what belongs to the program is named by its identity,
+and an object by its place among the snapshot's objects.
+
+    word 0      `MAGIC`
+    word 1      `VERSION`
+    word 2      the bytes of the whole snapshot
+    word 3      a hash of every word after this one
+    word 4      how many types there are
+    word 5      how many objects
+    word 6      how many roots
+    word 7      the table that strings have their methods from, a reference
+
+The types follow, each its identity and then its layout, as nupp.runtime.vm.nativeobjects
+has one. Then the objects. The first word of each is its kind, its flags from bit 8, and
+above bit 32 the place of its type or, for a table, its mode:
+
+    CONSTANT    its identity
+    STRING      how many bytes, and the bytes
+    INTEGER     its bits
+    RECORD      what follows its header
+    FUNCTION    the same, with 0 for the address of its code
+    LIST        how many elements, for how many there is room, and the elements
+    REGION      how many members, which are the next objects, the oldest first; then how
+                many chunks, the bytes of the newest and how many of those are free
+    TABLE       its metatable, for how many elements there is room, how many elements and
+                how many other entries; then the elements, and each entry's key and value
+    MODULE      its identity, and what follows its header
+
+A reference in an object is the place of what it leads to, from 1, or 0 for nil. In a
+dynamic value the same place stands under the tag of an object. An entry of a table whose
+value is nil was removed. It is there for a traversal that stopped at it.
+
+The roots are last, each its form and its word. A chain of frames has the count of its
+frames for a word, and then for each, the innermost first: the identity of its point, or 0
+for one of the runtime's own; what that is for, or 0; how many words; and the words.
+
+No count of claims is in a snapshot, and no link of a weak place. Both follow from the
+references (nupp.runtime.core.nativesnapshotcheck).
+
+What a program says of itself is constant data, `description`, all 8-byte words:
+
+    word 0      how many types it has, as its layouts do
+    word 1      how many constants
+    word 2      how many points
+    word 3      where the constants start, in bytes from word 0
+    word 4      where the points start
+    then        for each type its identity; the address of its code when it is a
+                function's; and where it says what its places hold, or 0
+
+    a constant  its identity, its place among the unit's constants, and the type of a
+                module's storage or 0
+    a point     its identity, its function's number, its own, and where its words are:
+                how many, and then what each holds
+
+An identity is 64 bits, never 0, and no two of one sort are the same. A type's stands for
+its layout and all of its fields, and a point's for its function and for what its frame
+has. So a program that was edited keeps the identities of what stayed the same.
+
+What a place or a word holds has its form in the lowest 8 bits. With `FILLED` it is never
+nil. Above bit 32 is what it may lead to: 0 for anything, the number of a type, or one of
+the kinds here with `OF_KIND`.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const os = require("nupp.runtime.vm.os")
+const values = require("nupp.runtime.vm.values")
+const nativestate = require("nupp.runtime.core.nativestate")
+const scratch = require("nupp.runtime.core.snapshotscratch")
+
+export const MAGIC: uint64 = 0x504145485050554eULL
+export const VERSION: uint64 = 1ULL
+
+--- Where in a snapshot its first words are.
+export const LENGTH_AT: uint64 = 16ULL
+
+export const HASH_AT: uint64 = 24ULL
+export const TYPES_AT: uint64 = 32ULL
+export const OBJECTS_AT: uint64 = 40ULL
+export const ROOTS_AT: uint64 = 48ULL
+export const STRINGS_AT: uint64 = 56ULL
+export const HEAD_BYTES: uint64 = 64ULL
+
+--- The kinds of objects.
+export const CONSTANT: uint64 = 1ULL
+
+export const STRING: uint64 = 2ULL
+export const INTEGER: uint64 = 3ULL
+export const RECORD: uint64 = 4ULL
+export const FUNCTION: uint64 = 5ULL
+export const LIST: uint64 = 6ULL
+export const REGION: uint64 = 7ULL
+export const TABLE: uint64 = 8ULL
+export const MODULE: uint64 = 9ULL
+
+--- The flag of an object that nobody frees though it is no constant: it once had more
+--- claims than a header counts.
+export const LASTING: uint64 = 0x100ULL
+
+--- A table's mode, past its weak sides: that it is a set, and that it is frozen.
+export const SET: uint64 = 4ULL
+
+export const FROZEN: uint64 = 8ULL
+
+--- The forms of a word: a reference with a claim, one that is weak, a dynamic value,
+--- bits of any other sort, a reference and a dynamic value that something else has the
+--- claim on, and the first of a chain of frames. The first three are what
+--- nupp.runtime.vm.nativeobjects has.
+export const REFERENCE: uint64 = 0ULL
+
+export const WEAK: uint64 = 1ULL
+export const VALUE: uint64 = 2ULL
+export const PLAIN: uint64 = 3ULL
+export const LENT: uint64 = 4ULL
+export const LENT_VALUE: uint64 = 5ULL
+export const CHAIN: uint64 = 6ULL
+
+export const FORM_MASK: uint64 = 0xffULL
+export const FILLED: uint64 = 0x100ULL
+export const OF_KIND: uint64 = 0x80000000ULL
+
+--- The last of what a frame of the runtime's own can be for
+--- (nupp.runtime.core.continuation).
+export const LAST_USE: uint64 = 4ULL
+
+--- What `save` and `restore` answer.
+export const OK: uint64 = 0ULL
+
+--- The bytes are no snapshot, or a damaged one.
+export const DAMAGED: uint64 = 1ULL
+
+--- The program lacks a type, a constant or a point, or has it with another layout.
+export const MISSING: uint64 = 2ULL
+
+--- An object that nothing has a claim on.
+export const UNOWNED: uint64 = 3ULL
+
+--- Objects that claim each other in a ring, which would never be freed.
+export const RING: uint64 = 4ULL
+
+--- It would take more memory than the caller allows, or a region more than 4 GB.
+export const TOO_LARGE: uint64 = 5ULL
+
+--- The roots aren't those the caller asks for.
+export const OTHER_ROOTS: uint64 = 6ULL
+
+--- Something to be saved has no form that another machine could read.
+export const UNPORTABLE: uint64 = 7ULL
+
+--- An object has a claim that no root and no object accounts for.
+export const HELD: uint64 = 8ULL
+
+const WORD: uint64 = 8ULL
+const DESCRIPTION_HEAD: uint64 = 40ULL
+const ENTRY_WORDS: uint64 = 3ULL
+const POINT_WORDS: uint64 = 4ULL
+
+const LOW: uint64 = 0xffffffffULL
+const SMALL: uint64 = 0x7ffeULL
+const INTEGER_TAG: uint64 = 0x7fffULL
+const LAST_SMALL: uint64 = 7ULL
+const LAST_BYTE: uint64 = 2ULL
+const LAST_HALF: uint64 = 4ULL
+
+--- What is known of each object while a snapshot is read, 8 words each: where it is in
+--- the snapshot, how many claims there are on it, how many of those of objects are left
+--- to follow, which object's count keeps it, what it is, the first object whose text is
+--- the same, its address once it is made, and for a region the bytes of its members.
+export const PLACE: uint64 = 0ULL
+
+export const CLAIMS: uint64 = 8ULL
+export const LEFT: uint64 = 16ULL
+export const OWNER: uint64 = 24ULL
+export const NATURE: uint64 = 32ULL
+export const TEXT: uint64 = 40ULL
+export const MADE: uint64 = 48ULL
+export const CONTENT: uint64 = 56ULL
+const KNOWN_BYTES: uint64 = 64ULL
+
+--- What saving or restoring keeps while it runs, in a mapping of its own.
+export struct Work
+    --- The task's context and what the program says of itself.
+    ctx: uint64
+
+    description: uint64
+
+    --- The layouts of the program's types.
+    layouts: uint64
+
+    --- The snapshot that is read, its bytes, how far it is read, and how many objects
+    --- and types it has.
+    bytes: uint64
+
+    length: uint64
+    at: uint64
+    objects: uint64
+    types: uint64
+
+    --- Where the roots start.
+    roots: uint64
+
+    --- The bytes the restored objects may still take.
+    budget: uint64
+
+    --- Why it can't go on, or `OK`.
+    status: uint64
+
+    --- What is known of each object.
+    known: scratch.Run
+
+    --- The number each type of the snapshot has here.
+    numbers: scratch.Run
+
+    --- Objects whose claims are to be followed, and pairs `once` was asked about.
+    queue: scratch.Run
+
+    pairs: scratch.Run
+
+    --- Types, constants and points by identity, texts by hash, and `pairs` by theirs.
+    identities: scratch.WordMap
+
+    constants: scratch.WordMap
+
+    points: scratch.WordMap
+    texts: scratch.WordMap
+    seen: scratch.WordMap
+
+    --- For saving: the objects met, by place and by address; the place of each type,
+    --- from 1; and the parts of the snapshot. `removed` has where a removed key is to
+    --- go, its address, its table's entries and its place in them.
+    met: scratch.Run
+
+    places: scratch.WordMap
+    typesMet: scratch.Run
+    typesOut: scratch.Run
+    objectsOut: scratch.Run
+    rootsOut: scratch.Run
+    removed: scratch.Run
+end
+
+local function knownOf(w: voidptr): voidptr
+    return native.offset(w, native.fieldOffset<Work>("known"))
+end
+
+export function numbersOf(w: voidptr): voidptr
+    return native.offset(w, native.fieldOffset<Work>("numbers"))
+end
+
+export function queueOf(w: voidptr): voidptr
+    return native.offset(w, native.fieldOffset<Work>("queue"))
+end
+
+export function identitiesOf(w: voidptr): voidptr
+    return native.offset(w, native.fieldOffset<Work>("identities"))
+end
+
+export function constantsOf(w: voidptr): voidptr
+    return native.offset(w, native.fieldOffset<Work>("constants"))
+end
+
+export function pointsOf(w: voidptr): voidptr
+    return native.offset(w, native.fieldOffset<Work>("points"))
+end
+
+export function textsOf(w: voidptr): voidptr
+    return native.offset(w, native.fieldOffset<Work>("texts"))
+end
+
+-- The bytes of a `Work` in whole pages.
+local function workBytes(): uint64
+    local page = os.pageSize()
+
+    return (native.sizeOf<Work>() + page - 1ULL) // page * page
+end
+
+--- An empty `Work`, by its address.
+export function begin(ctx: voidptr, layouts: uint64, description: uint64): uint64
+    local mapped = os.mapPages(workBytes())
+    if mapped == nil then
+        error("native snapshot: no memory")
+    end
+    @unsafe do
+        local w = mapped as Work*
+        w.ctx = native.address(ctx)
+        w.layouts = layouts
+        w.description = description
+    end
+    scratch.clear(identitiesOf(mapped))
+    scratch.clear(constantsOf(mapped))
+    scratch.clear(pointsOf(mapped))
+    scratch.clear(textsOf(mapped))
+    scratch.clear(native.offset(mapped, native.fieldOffset<Work>("seen")))
+    scratch.clear(native.offset(mapped, native.fieldOffset<Work>("places")))
+
+    return native.address(mapped)
+end
+
+--- Lets go of a `Work`.
+export function finish(w: voidptr): nil
+    scratch.releaseRun(knownOf(w))
+    scratch.releaseRun(numbersOf(w))
+    scratch.releaseRun(queueOf(w))
+    scratch.releaseRun(native.offset(w, native.fieldOffset<Work>("pairs")))
+    scratch.releaseMap(identitiesOf(w))
+    scratch.releaseMap(constantsOf(w))
+    scratch.releaseMap(pointsOf(w))
+    scratch.releaseMap(textsOf(w))
+    scratch.releaseMap(native.offset(w, native.fieldOffset<Work>("seen")))
+    scratch.releaseRun(native.offset(w, native.fieldOffset<Work>("met")))
+    scratch.releaseMap(native.offset(w, native.fieldOffset<Work>("places")))
+    scratch.releaseRun(native.offset(w, native.fieldOffset<Work>("typesMet")))
+    scratch.releaseRun(native.offset(w, native.fieldOffset<Work>("typesOut")))
+    scratch.releaseRun(native.offset(w, native.fieldOffset<Work>("objectsOut")))
+    scratch.releaseRun(native.offset(w, native.fieldOffset<Work>("rootsOut")))
+    scratch.releaseRun(native.offset(w, native.fieldOffset<Work>("removed")))
+    os.unmapPages(w, workBytes())
+end
+
+--- Says why the work can't go on, unless something already did. Answers false.
+export function refuse(w: voidptr, status: uint64): boolean
+    @unsafe do
+        local work = native.pointer(native.address(w)) as Work*
+        if work.status == OK then
+            work.status = status
+        end
+    end
+
+    return false
+end
+
+--- The word at `at` of the snapshot that is read.
+export function wordAt(w: voidptr, at: uint64): uint64
+    return @unsafe native.load64(native.pointer((native.pointer(native.address(w)) as Work*).bytes + at), 0)
+end
+
+--- Makes room to know `count` objects.
+export function know(w: voidptr, count: uint64): nil
+    local run = knownOf(w)
+    scratch.reserve(run, count * KNOWN_BYTES, KNOWN_BYTES)
+    scratch.setRunLength(run, count * KNOWN_BYTES)
+end
+
+--- What is known of object `index`, from 0.
+export function known(w: voidptr, index: uint64, what: uint64): uint64
+    return native.load64(native.pointer(scratch.runBase(knownOf(w)) + index * KNOWN_BYTES + what), 0)
+end
+
+export function setKnown(w: voidptr, index: uint64, what: uint64, word: uint64): nil
+    native.store64(native.pointer(scratch.runBase(knownOf(w)) + index * KNOWN_BYTES + what), 0, word)
+end
+
+--- Whether this is the first time that `key` comes up in `space`.
+export function once(w: voidptr, space: uint64, key: uint64): boolean
+    local pairs = native.offset(w, native.fieldOffset<Work>("pairs"))
+    local map = native.offset(w, native.fieldOffset<Work>("seen"))
+    local mixed = (key ~ (key >> 29ULL)) * 0x9e3779b97f4a7c15ULL + space
+    mixed = (mixed ~ (mixed >> 32ULL)) * 0xbf58476d1ce4e5b9ULL
+    while true do
+        mixed = (mixed ~ (mixed >> 31ULL)) + 1ULL
+        if mixed ~= 0ULL then
+            local slot = scratch.probe(map, mixed)
+            if native.load64(slot, 0) == 0ULL then
+                local place = scratch.push(pairs, space)
+                scratch.push(pairs, key)
+                scratch.fill(map, slot, mixed, place)
+                return true
+            end
+            local place = native.load64(slot, 8)
+            if scratch.wordAt(pairs, place) == space and scratch.wordAt(pairs, place + 1ULL) == key then
+                return false
+            end
+        end
+    end
+
+    return false
+end
+
+--- A hash of the `length` bytes at `bytes` past the word that has it, in whole words. A
+--- change of one word always changes it.
+export function hashOf(bytes: uint64, length: uint64): uint64
+    local hash: uint64 = 0xcbf29ce484222325ULL
+    local at = HASH_AT + WORD
+    while at < length do
+        hash = (hash ~ native.load64(native.pointer(bytes + at), 0)) * 0x9e3779b97f4a7c15ULL
+        hash = hash ~ (hash >> 32ULL)
+        at = at + WORD
+    end
+
+    return hash
+end
+
+--- `bytes` in whole words.
+export function rounded(bytes: uint64): uint64
+    return (bytes + WORD - 1ULL) & ~(WORD - 1ULL)
+end
+
+--- Whether a word of a dynamic value means the same on every machine by itself.
+export function plain(value: uint64): boolean
+    if value & values.QNAN ~= values.QNAN or value & values.TAG_MASK == values.QNAN then
+        return true
+    elseif value == values.NIL or value == values.FALSE or value == values.TRUE then
+        return true
+    end
+    local tag = value >> 48ULL
+    if tag ~= SMALL then
+        return tag == INTEGER_TAG
+    end
+    local kind = (value >> 32ULL) & 0xffffULL
+    local bits = value & LOW
+    if kind == 0ULL or kind > LAST_SMALL then
+        return false
+    elseif kind <= LAST_BYTE then
+        return bits < 0x100ULL
+    elseif kind <= LAST_HALF then
+        return bits < 0x10000ULL
+    end
+
+    return true
+end
+
+-- The word at `at` of the program's description.
+local function described(w: voidptr, at: uint64): uint64
+    return @unsafe native.load64(native.pointer((native.pointer(native.address(w)) as Work*).description + at), 0)
+end
+
+--- How many types the program has.
+export function typeCount(w: voidptr): uint64
+    return described(w, 0ULL)
+end
+
+--- How many constants it has.
+export function constantCount(w: voidptr): uint64
+    return described(w, 8ULL)
+end
+
+--- How many points it has.
+export function pointCount(w: voidptr): uint64
+    return described(w, 16ULL)
+end
+
+--- The identity of type `number`.
+export function identityOf(w: voidptr, number: uint64): uint64
+    return described(w, DESCRIPTION_HEAD + (number - 1ULL) * ENTRY_WORDS * WORD)
+end
+
+--- The address of the code of the function whose objects have type `number`, or 0.
+export function codeOf(w: voidptr, number: uint64): uint64
+    return described(w, DESCRIPTION_HEAD + (number - 1ULL) * ENTRY_WORDS * WORD + WORD)
+end
+
+--- What place `index` of type `number` holds beside its form, or 0 where the program
+--- doesn't say.
+export function heldAt(w: voidptr, number: uint64, index: uint64): uint64
+    local at = described(w, DESCRIPTION_HEAD + (number - 1ULL) * ENTRY_WORDS * WORD + 2ULL * WORD)
+    if at == 0ULL then
+        return 0ULL
+    end
+
+    return described(w, at + index * WORD)
+end
+
+local function constantWord(w: voidptr, index: uint64, word: uint64): uint64
+    return described(w, described(w, 24ULL) + (index * ENTRY_WORDS + word) * WORD)
+end
+
+--- The identity of constant `index` of those described, from 0.
+export function constantIdentity(w: voidptr, index: uint64): uint64
+    return constantWord(w, index, 0ULL)
+end
+
+--- The address of that constant.
+export function constantAddress(w: voidptr, index: uint64): uint64
+    local constants = @unsafe native.load64(
+        native.pointer((native.pointer(native.address(w)) as Work*).ctx),
+        nativestate.CONSTANTS
+    )
+
+    return native.load64(native.pointer(constants + constantWord(w, index, 1ULL) * WORD), 0)
+end
+
+--- The type of the module's storage that constant is, or 0.
+export function moduleType(w: voidptr, index: uint64): uint64
+    return constantWord(w, index, 2ULL)
+end
+
+local function pointWord(w: voidptr, index: uint64, word: uint64): uint64
+    return described(w, described(w, 32ULL) + (index * POINT_WORDS + word) * WORD)
+end
+
+--- The identity of point `index` of those described, from 0.
+export function pointIdentity(w: voidptr, index: uint64): uint64
+    return pointWord(w, index, 0ULL)
+end
+
+--- The number of its function.
+export function pointFunction(w: voidptr, index: uint64): uint64
+    return pointWord(w, index, 1ULL)
+end
+
+--- Its number in that function.
+export function pointNumber(w: voidptr, index: uint64): uint64
+    return pointWord(w, index, 2ULL)
+end
+
+--- How many words its frame has.
+export function pointWords(w: voidptr, index: uint64): uint64
+    return described(w, pointWord(w, index, 3ULL))
+end
+
+--- What word `word` of its frame holds.
+export function pointForm(w: voidptr, index: uint64, word: uint64): uint64
+    return described(w, pointWord(w, index, 3ULL) + (word + 1ULL) * WORD)
+end
+
+--- Puts `value` under `key` in a map that lacks it, and answers whether it did.
+export function enter(map: voidptr, key: uint64, value: uint64): boolean
+    local slot = scratch.probe(map, key)
+    if native.load64(slot, 0) ~= 0ULL then
+        return false
+    end
+    scratch.fill(map, slot, key, value)
+
+    return true
+end
+
+--- What a map has under `key`, or 0.
+export function find(map: voidptr, key: uint64): uint64
+    if key == 0ULL then
+        return 0ULL
+    end
+    local slot = scratch.probe(map, key)
+    if native.load64(slot, 0) == 0ULL then
+        return 0ULL
+    end
+
+    return native.load64(slot, 8)
+end
