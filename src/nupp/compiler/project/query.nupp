@@ -233,7 +233,7 @@ function Q:setInput(name: string, key: any, value: any): nil
     local byName = self.inputs[name] or {}
     self.inputs[name] = byName
     local was, byMemo = byName[key], self.memo[name]
-    if was ~= nil and was.value ~= value or was == nil and byMemo ~= nil and byMemo[key] ~= nil then
+    if was ~= nil and not rawequal(was.value, value) or was == nil and byMemo ~= nil and byMemo[key] ~= nil then
         self.edited = true
         self.editedAt = self.revision
     end
@@ -292,7 +292,7 @@ local function finished(self: Q, name: string, entry: Memo?, made: Memo?): nil
     end
     for _, old in ipairs(olds) do
         local value = old.value
-        if old ~= kept and value ~= nil and not (made and made.value == value) then
+        if old ~= kept and value ~= nil and not (made and rawequal(made.value, value)) then
             old.value, old.released = nil, true
             ended(value)
         end
@@ -441,7 +441,7 @@ function Q:shares(key: any): nil
     for at = 1, #self.stack do
         local frame = self.stack[at]
         local def = frame.claim ~= nil and frame.name and self.defs[frame.name as string] or nil
-        if def and def.keepsOpen and frame.key == key then
+        if def and def.keepsOpen and rawequal(frame.key, key) then
             joinTo(self, at)
 
             return
@@ -680,7 +680,7 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
         if def.eq then
             same = def.eq(held.value, value)
         else
-            same = not held.released and held.value == value
+            same = not held.released and rawequal(held.value, value)
         end
         if same then
             self.cutoffs[name] = (self.cutoffs[name] or 0) + 1

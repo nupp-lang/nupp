@@ -23,8 +23,10 @@ const SOURCE: {
     predicate = true,
 }
 
-local function isType(value: any): boolean
-    return type(value.tag) == "string" and type(value.id) == "string"
+local function isType(value: table): boolean
+    local tag: any, id: any = value.tag, value.id
+
+    return tag is string and id is string
 end
 
 --- Calls `use` with each type that `values` lead to, once.
@@ -35,10 +37,10 @@ end
 --- @param use holds a type, with the parts it is built from
 export function hold(values: {any}, owners: {[string]: boolean}, use: function(made: any): any): nil
     local met: {[any]: boolean} = {}
-    local pending: {any} = {}
+    local pending: {table} = {}
 
     local function add(value: any): nil
-        if type(value) == "table" and not met[value] then
+        if value is table and not met[value] then
             met[value] = true
             pending[#pending + 1] = value
         end
@@ -48,13 +50,13 @@ export function hold(values: {any}, owners: {[string]: boolean}, use: function(m
         add(value)
     end
     while #pending > 0 do
-        local value = table.remove(pending)
+        local value = table.remove(pending) as table
         local nominal = false
         if isType(value) then
             use(value)
-            nominal = value.tag == "nominal"
-            local key = value.declarationKey
-            local owner = type(key) == "string" and key:match("^([^%z]+)%z") or nil
+            nominal = value.tag as string == "nominal"
+            local key: any = value.declarationKey
+            local owner = key is string and key:match("^([^%z]+)%z") or nil
             if nominal and not (owner and owners[owner]) then
                 continue
             end
