@@ -168,7 +168,7 @@ local function packsOf(source: Source): {[integer]: boolean}
             if op == "LibCall" then
                 local id = corelibrary.split(block.args[at][1])
                 local call = LIBRARY[id]
-                if call ~= nil and (call.packs ~= nil or call.name == "SELECT_ALL" or call.name == "PACK_COPY") then
+                if call ~= nil and (call.packs ~= nil or call.name == "SELECT_ALL") then
                     found[block.dst[at]] = true
                 end
                 if PACK_OPERANDS[id] ~= nil then

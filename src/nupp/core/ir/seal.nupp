@@ -9,8 +9,8 @@ local operations = require("nupp.core.ir.operations")
 local records = require("nupp.core.ir.records")
 local units = require("nupp.core.ir.unit")
 
--- The new number of each value of `g`, from 1.
-local function numbered(g: graphs.Graph): {[integer]: integer}
+--- The new number of each value of `g`, from 1.
+export function numbered(g: graphs.Graph): {[integer]: integer}
     local ids: {[integer]: integer}, count: integer = {}, 0
 
     local function define(start: integer, total: integer): nil
