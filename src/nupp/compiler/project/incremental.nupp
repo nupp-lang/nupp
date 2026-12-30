@@ -1572,6 +1572,8 @@ export function new(rootDir: string, opts: table?): Inc
         if #q.stack > 0 or not result then
             return result
         end
+        -- One held to its old interface while it was checked may have to be again.
+        result = q:settleOpen("checkModule", path, result)
         -- A session that settles every file asked of it settles these too. The one a
         -- cycle was entered at reads members checked before it finished, and nothing
         -- asks for it again once they are settled.

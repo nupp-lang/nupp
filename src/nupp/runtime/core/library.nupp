@@ -11,12 +11,13 @@ pack a call takes, and taken apart for each it gives.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const basics = require("nupp.runtime.core.guestbasics")
 const nativeclaims = require("nupp.runtime.core.claims")
 const bitlibrary = require("nupp.runtime.core.bitlibrary")
 const context = require("nupp.runtime.core.context")
+const corestorage = require("nupp.runtime.core.corestorage")
+const coreuserdata = require("nupp.runtime.core.coreuserdata")
 const wide = require("nupp.runtime.core.coreintegers")
 const tables = require("nupp.runtime.core.coretables")
 const dynamicvalues = require("nupp.runtime.core.dynamic")
@@ -27,13 +28,17 @@ const guestlib = require("nupp.runtime.core.guestlib")
 const guestmeta = require("nupp.runtime.core.guestmeta")
 const numbers = require("nupp.runtime.core.guestnumbers")
 const guestscope = require("nupp.runtime.core.guestscope")
+const gueststorage = require("nupp.runtime.core.gueststorage")
 const texts = require("nupp.runtime.core.guesttexts")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const librarycalls = require("nupp.runtime.core.librarycalls")
+const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const codes = require("nupp.runtime.core.nativecodes")
 const nativestate = require("nupp.runtime.core.nativestate")
+const nativethreads = require("nupp.runtime.core.nativethreads")
 const packs = require("nupp.runtime.core.packs")
+const storagelibrary = require("nupp.runtime.core.storagelibrary")
 const tablelibrary = require("nupp.runtime.core.tablelibrary")
 const wordlibrary = require("nupp.runtime.core.wordlibrary")
 
@@ -41,37 +46,7 @@ const GIVES_MASK: uint64 = 15ULL
 
 const ARGUMENTS: uint64 = 4ULL
 
--- Whether `value` is a pack of native code.
-local function isPack(ctx: voidptr, value: uint64): boolean
-    if guestvalues.objkind(value) ~= heap.KIND_NATIVE then
-        return false
-    end
-
-    @unsafe do
-        local number = (native.pointer(value & values.PAYLOAD) as heap.Header*).aux as uint64
-
-        return number == nativestate.of(ctx).packs
-    end
-end
-
--- The table the library has for the pack at `pack`. The table keeps what it holds.
-local function tabled(ctx: voidptr, pack: uint64): uint64
-    @unsafe do
-        local h = guestvalues.guestheap(ctx)
-        local made = guestscope.newTable(ctx)
-        local count = packs.countOf(pack)
-        local index: uint64 = 0ULL
-        while index < count do
-            local value = native.load64(packs.placeOf(pack, index), 0)
-            nativeclaims.claimAny(ctx, value)
-            guestvalues.packput(h, made, index + 1ULL, value)
-            index = index + 1ULL
-        end
-        guestvalues.packput(h, made, 0ULL, values.TAG_INTEGER | count)
-
-        return values.TAG_OBJ | made
-    end
-end
+const KILOBYTE: uint64 = 1024ULL
 
 -- Argument `index` of `count`, from 0, as the library has it.
 local function argument(ctx: voidptr, count: uint64, index: uint64): uint64
@@ -79,20 +54,102 @@ local function argument(ctx: voidptr, count: uint64, index: uint64): uint64
         return values.NIL
     end
     local value = native.load64(ctx, nativestate.resultAt(index))
-    if isPack(ctx, value) then
-        return tabled(ctx, value & values.PAYLOAD)
+    if packs.isPack(ctx, value) then
+        return packs.tabled(ctx, value & values.PAYLOAD)
     end
 
     return dynamicvalues.plain(value)
 end
 
--- Whether call `id` keeps what it is given.
+-- Whether call `id` keeps its first argument too.
+local function storesFirst(id: uint64): boolean
+    return id == librarycalls.CLEANUP_SET
+        or id == librarycalls.USERDATA_NEW
+        or id == librarycalls.STORAGE_VIEW
+        or id == storagelibrary.STORAGE_ALIGNED
+        or id == storagelibrary.POINTER_AT
+        or id == storagelibrary.POINTER_BLOCK
+        or id == storagelibrary.STORAGE_LEND
+        or id == storagelibrary.STRUCT_DECLARE
+end
+
+-- Whether call `id` keeps what it is given after its first argument.
 local function stores(id: uint64): boolean
     return id == librarycalls.RAWSET
         or id == librarycalls.SETMETATABLE
         or id == librarycalls.TABLE_INSERT
         or id == tablelibrary.LIST_STORE
         or id == tablelibrary.TABLE_FILL
+        or id == librarycalls.CLEANUP_SET
+        or id == librarycalls.USERDATA_NEW
+        or id == storagelibrary.STORAGE_STORE_POINTER
+        or id == storagelibrary.STORAGE_LEND
+        or id == storagelibrary.STRUCT_DECLARE
+end
+
+-- What `collectgarbage` answers where nothing is collected: the kilobytes in use for
+-- "count", and 0 for the rest.
+local function memory(ctx: voidptr, option: uint64): uint64
+    if guestarith.equal(option, texts.textvalue(ctx, librarytexts.TEXT_COUNT)) ~= 1ULL then
+        return values.TAG_INTEGER
+    end
+    local bytes = @unsafe guestvalues.guestheap(ctx).liveBytes
+
+    return guestvalues.floatvalue(
+        native.bits(native.fromBits(wide.toFloatBits(bytes)) / native.fromBits(wide.toFloatBits(KILOBYTE)))
+    )
+end
+
+-- The calls on storage and on the structs in it. Answers 0 for a call that is none.
+local function stored(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uint64, c: uint64, d: uint64): uint64
+    if id >= librarycalls.VIEWS_FIRST and id <= librarycalls.VIEWS_LAST then
+        return gueststorage.storagecall(ctx, id, count, a, b, c, d)
+    elseif id == storagelibrary.STORAGE_ALLOCBYTES then
+        return gueststorage.allocate(ctx, values.TAG_INTEGER | corestorage.UINT8, a)
+    elseif id == storagelibrary.STORAGE_ALLOCATE then
+        return gueststorage.allocate(ctx, a, b)
+    elseif id == storagelibrary.STORAGE_ALIGNED then
+        return gueststorage.aligned(ctx, a, b, c)
+    elseif id == storagelibrary.STORAGE_STORE_POINTER then
+        return gueststorage.storePointer(ctx, a, b)
+    elseif id == storagelibrary.STORAGE_LOAD then
+        return gueststorage.loadat(ctx, a, b, c)
+    elseif id == storagelibrary.STORAGE_STORE then
+        return gueststorage.storeat(ctx, a, b, c, d)
+    elseif id == storagelibrary.POINTER_LOAD then
+        return gueststorage.pointerload(ctx, a, b, c)
+    elseif id == storagelibrary.POINTER_STORE then
+        return gueststorage.pointerstore(ctx, a, b, c, d)
+    elseif id == storagelibrary.POINTER_AT then
+        return gueststorage.pointerat(ctx, a, b, c)
+    elseif id == storagelibrary.POINTER_BLOCK then
+        return gueststorage.pointerblock(ctx, a, b, c)
+    elseif id == storagelibrary.STRUCT_NEW then
+        return gueststorage.newstruct(ctx, a, b, c)
+    elseif id == storagelibrary.STRUCT_TYPED then
+        return gueststorage.typed(ctx, a, b)
+    elseif id == storagelibrary.STRUCT_IS then
+        return gueststorage.istype(ctx, a, b)
+    elseif id == storagelibrary.STRUCT_DECLARE then
+        return gueststorage.declarestruct(ctx, a, b)
+    elseif id == storagelibrary.ELEMENT_LOAD then
+        return gueststorage.elementload(ctx, a, b, c)
+    elseif id == storagelibrary.ELEMENT_STORE then
+        return gueststorage.elementstore(ctx, a, b, c, d)
+    elseif id == storagelibrary.STORAGE_LIST then
+        return gueststorage.newlist(ctx, a, b)
+    elseif id == storagelibrary.STORAGE_RESIZE then
+        return gueststorage.resizelist(ctx, a, b)
+    elseif id == storagelibrary.STORAGE_LEND then
+        return gueststorage.lend(ctx, a, b)
+    end
+
+    return 0ULL
+end
+
+-- Whether `value` is the integer `number`.
+local function isNumber(value: uint64, number: uint64): boolean
+    return wide.isInteger(value) and wide.bitsOf(value) == number
 end
 
 -- The calls that answer a value of the runtime's own modules.
@@ -116,7 +173,33 @@ local function answer(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uin
         return a
     elseif id == librarycalls.ERROR then
         guestscope.raiseLibrary(ctx, a)
+        if count >= 2ULL then
+            guestscope.raise(ctx, a, guestlib.errorLevel(b))
+        end
         error("library error")
+    elseif id == librarycalls.ARGUMENT_ERROR then
+        texts.argumenterror(ctx, wide.bitsOf(a), b, c, wide.bitsOf(d))
+        error("library error")
+    elseif id == codes.MATH_FLOOR then
+        return numbers.mathFloor(ctx, a)
+    elseif id == librarycalls.CLEANUP_SET then
+        return basics.cleanupset(ctx, a, b)
+    elseif id == librarycalls.CLEANUP_GET then
+        return basics.cleanupget(ctx, a)
+    elseif id == librarycalls.PROTECTED_COUNT then
+        return basics.protectedcount(ctx, a, b)
+    elseif id == librarycalls.USERDATA_NEW then
+        if guestmeta.tableof(a) == 0ULL then
+            error("hostcalls.userdata: a metatable was expected")
+        end
+
+        return coreuserdata.create(ctx, a, b)
+    elseif id == librarycalls.USERDATA_VALUE then
+        return coreuserdata.carried(a)
+    elseif id == librarycalls.COLLECTGARBAGE then
+        return memory(ctx, a)
+    elseif id == librarycalls.HOST_FILES and isNumber(a, librarylayouts.PROCESS_CLOSE) then
+        return values.NIL
     elseif id == librarycalls.HOST_FILES then
         return guestio.files(ctx, a, b, c, d)
     elseif id == librarycalls.OS_MONOTONIC then
@@ -155,6 +238,17 @@ local function answer(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uin
         return values.FALSE
     elseif id == librarycalls.TABLE_NEWARRAY then
         return values.TAG_OBJ | guestscope.newpacked(ctx, a & values.PAYLOAD, b & values.PAYLOAD)
+    elseif id == librarycalls.TABLE_PACKEDKIND then
+        local packedTable = guestmeta.tableof(a)
+        if packedTable == 0ULL then
+            return values.TAG_INTEGER
+        end
+
+        return values.TAG_INTEGER | tables.packedkind(packedTable)
+    end
+    local held = stored(ctx, id, count, a, b, c, d)
+    if held ~= 0ULL then
+        return held
     end
 
     return guestlib.call(ctx, id, count, a, b, c, d)
@@ -172,8 +266,15 @@ export function enter(ctx: voidptr, id: uint64, counted: uint64): uint64
         if count > ARGUMENTS then
             error("native code: a call of the library with too many arguments")
         end
+        nativestate.setStatus(ctx, 0ULL)
+        if nativethreads.has(id) then
+            return nativethreads.call(ctx, id, count)
+        end
         local a, b = argument(ctx, count, 0ULL), argument(ctx, count, 1ULL)
         local c, d = argument(ctx, count, 2ULL), argument(ctx, count, 3ULL)
+        if storesFirst(id) then
+            nativeclaims.claimAny(ctx, a)
+        end
         if stores(id) then
             nativeclaims.claimAny(ctx, b)
             nativeclaims.claimAny(ctx, c)
@@ -184,33 +285,24 @@ export function enter(ctx: voidptr, id: uint64, counted: uint64): uint64
     end
 end
 
--- The pack of what the library has in the table `value`.
-local function packed(ctx: voidptr, value: uint64): uint64
-    local from = value & values.PAYLOAD
-    local count = wide.bitsOf(tables.get(from, values.TAG_INTEGER))
-    local pack = packs.make(ctx, count)
-    local index: uint64 = 0ULL
-    while index < count do
-        local held = tables.get(from, values.TAG_INTEGER | (index + 1ULL))
-        native.store64(packs.placeOf(pack, index), 0, nativestate.taken(ctx, held))
-        index = index + 1ULL
-    end
-
-    return pack
-end
-
 --- Ends a call that answered `value`, or raised where `failed` isn't 0. `how` has which
 --- kind of result native code expects, and above that the call's position in the
---- source. Answers 0 with the result where a call leaves it, or an error.
+--- source. Answers 0 with the result where a call leaves it, an error, or `SUSPENDED`.
 export function settle(ctx: voidptr, value: uint64, failed: uint64, how: uint64): uint64
     guestscope.libraryReturned(ctx)
     if failed ~= 0ULL then
         return failure.caught(ctx, 0ULL, failed, how >> codes.GIVES_BITS)
     end
+    local status = nativestate.statusOf(ctx)
+    if status ~= 0ULL then
+        return failure.caught(ctx, status, 0ULL, how >> codes.GIVES_BITS)
+    end
     local gives = how & GIVES_MASK
     local result = value
-    if gives == codes.GIVES_PACK then
-        result = packed(ctx, value)
+    if packs.isPack(ctx, value) then
+        result = value & values.PAYLOAD
+    elseif gives == codes.GIVES_PACK then
+        result = packs.untabled(ctx, value)
     elseif gives == codes.GIVES_STRING then
         result = nativestate.taken(ctx, value) & values.PAYLOAD
     elseif gives == codes.GIVES_BOOLEAN then

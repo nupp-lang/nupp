@@ -1,0 +1,100 @@
+--[[
+Machine code made from the typed IR, as assembler text beside the runtime's functions it
+calls. The platform's assembler and linker bind the calls, so a program calls the runtime
+as the runtime calls itself.
+]]
+
+const {type RuntimeCode} = require("nupp.compiler.backend.backend")
+const runner = require("nupp.core.unitrunner")
+const service = require("nupp.compiler.vm.nativeservice")
+
+const SYMBOL_PREFIX = "nupp_program_"
+
+--- What the text of one program is made of.
+export type Source = {
+    --- The checked modules it needs of the runtime ({moduleName, path, include}), and
+    --- the functions of them it starts from ({moduleName, name}).
+    modules: {any},
+    roots: {{string}},
+
+    --- The program's own functions by name. They stand in place of a module's function
+    --- of that name.
+    code: {[string]: runner.Given},
+
+    --- The functions the C around it calls.
+    entries: {string},
+
+    --- The text of its data, if it has any.
+    data: string?
+}
+
+-- What the platform `target` puts ahead of a name of C.
+local function prefixOf(target: string): string
+    return target:find("darwin", 1, true) and "_" or ""
+end
+
+--- The symbol the platform `target` knows function `name` by. Two names may share
+--- one, which `emit` refuses.
+export function symbolOf(name: string, target: string): string
+    local spelled = name:gsub("[^%w]", function(mark: string): string
+        return mark == "." and "_" or ("_%02x"):format(mark:byte() as integer)
+    end)
+
+    return prefixOf(target) .. SYMBOL_PREFIX .. spelled
+end
+
+--- Writes `source` for the platform `target` and answers how many bytes of the arena
+--- its longest chain of calls takes, but for one that comes back to itself. `mode` is
+--- "normal", or "spill" to keep no value in a register.
+export function emit(
+    source: Source,
+    target: string,
+    mode: string,
+    cacheDirectory: string?,
+    write: function(text: string): nil
+): integer
+    local place = runner.placeOf(target)
+    local built = service.buildUnits(source.modules, source.roots, nil, place.checked)
+    local codes: {[string]: any} = runner.select(
+        built,
+        mode,
+        cacheDirectory,
+        nil,
+        function(_: string): nil
+        end,
+        nil,
+        nil,
+        place
+    ).codes
+    for name, given in pairs(source.code) do
+        local code = runner.selectCode(given, mode, place)
+        code.depth = given.depth
+        codes[name] = code
+    end
+    local symbols: {[string]: string}, exported: {[string]: boolean} = {}, {}
+    local used: {[string]: string} = {}
+    for name in pairs(codes) do
+        local symbol = symbolOf(name, target)
+        assert(used[symbol] == nil, "two functions have the symbol " .. symbol)
+        used[symbol], symbols[name] = name, symbol
+    end
+    for _, name in ipairs(source.entries) do
+        exported[name] = true
+    end
+    local text: RuntimeCode = {
+        functions = codes,
+        symbols = symbols,
+        exported = exported,
+        c = function(name: string): string
+            return prefixOf(target) .. name
+        end
+    }
+
+    local extent = place.backend.runtime.assembly(text, place.options, write)
+    write(source.data or "")
+    if target:find("linux", 1, true) then
+        write(".section .note.GNU-stack,\"\",@progbits\n")
+    end
+
+    return extent
+end

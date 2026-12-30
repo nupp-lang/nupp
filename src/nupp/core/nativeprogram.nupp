@@ -1,0 +1,475 @@
+--[[
+A program of the typed IR as one piece of assembler text: its functions beside those of the
+runtime that it calls (nupp.core.programtext), and its data.
+
+The data is the run of constants its functions read by place, which the running program
+fills in as it starts (nupp.runtime.core.nativeprogram), and what nothing writes: the bytes
+of its strings, the layouts of its objects, a table for each method that is called through
+an interface, and the code that goes on from each function's points.
+]]
+
+const lowering = require("nupp.core.lowering.own.typed.unit")
+const machine = require("nupp.compiler.backend.ir")
+const programtext = require("nupp.core.programtext")
+const reader = require("nupp.compiler.backend.reader")
+const runner = require("nupp.core.unitrunner")
+const shapes = require("nupp.core.lowering.own.typed.shapes")
+const start = require("nupp.runtime.core.programdata")
+const nativemembers = require("nupp.core.nativemembers")
+const nativestate = require("nupp.runtime.core.nativestate")
+const modules = require("nupp.core.ir.module")
+const layouts = require("nupp.core.ir.layout")
+const errors = require("nupp.core.ir.errors")
+const failure = require("nupp.runtime.core.failure")
+const context = require("nupp.runtime.core.context")
+const units = require("nupp.core.ir.unit")
+const values = require("nupp.runtime.vm.values")
+const {type Constant, type Lowered} = require("nupp.core.lowering.own.typed.unit")
+const {type Table} = require("nupp.core.lowering.own.typed.shapes")
+const {type Module} = require("nupp.core.ir.module")
+
+const WORD_BYTES = 8
+
+-- How many words tell of a thing to make.
+const ENTRY_WORDS = 4
+const WORDS_PER_LINE = 8
+const BYTES_PER_LINE = 16
+
+-- The runtime function that calls a function object with a pack, which the program
+-- brings.
+const ENTER_DYNAMIC = "nupp.runtime.core.dynamic.call.enter"
+
+-- The runtime function that goes on with a frame, which the program brings.
+const ENTER = "nupp.runtime.core.continuation.enter"
+
+-- What C finds the program's description by.
+const DESCRIPTION = "nupp_program_description"
+
+-- The runtime's functions that native/corec/nativeprogram.c opens and closes a program
+-- with, which are among the entries and roots of every program.
+const ENTRIES: {
+    {string}
+} = {
+    {"nupp.runtime.core.guestscope", "prepareOwned"},
+    {"nupp.runtime.core.guestscope", "finish"},
+    {"nupp.runtime.core.nativeprogram", "open"},
+    {"nupp.runtime.core.nativeprogram", "close"}
+}
+
+const RUN = "nupp_program_constants"
+const LAYOUTS = "nupp_program_layouts"
+const MEMBERS = "nupp_program_members"
+
+-- What the names of the runtime's functions start with, and where their source is.
+const RUNTIME = "nupp.runtime."
+const SOURCES = "/src/"
+
+-- The numbers of the errors the language raises.
+const CODES: {
+    [string]: uint64
+} = {
+    [errors.OVERFLOW] = failure.OVERFLOW,
+    [errors.ZERO_DIVISOR] = failure.ZERO,
+    [errors.OUT_OF_BOUNDS] = failure.INDEX,
+    [errors.NO_INTEGER] = failure.INTEGER,
+    [errors.NIL_VALUE] = failure.NOTHING,
+    [errors.WRONG_TYPE] = failure.TYPE,
+    [errors.STACK_OVERFLOW] = failure.STACK,
+    [errors.CANCELLED] = failure.CANCELLED,
+    [errors.NO_WAIT] = failure.NO_WAIT,
+    [errors.NOT_CALLABLE] = failure.NOT_CALLABLE
+}
+
+--- The words of a layout, as nupp.runtime.vm.nativeobjects reads them.
+local function layoutWords(t: Table, into: {integer}): nil
+    into[#into + 1] = t.size
+    into[#into + 1] = t.stride
+    into[#into + 1] = #t.references + #t.weak + #t.dynamic
+    for form, places in ipairs({t.references, t.weak, t.dynamic}) do
+        for _, place in ipairs(places) do
+            into[#into + 1] = place | form - 1 << 32
+        end
+    end
+end
+
+-- Words and addresses as data. A word is a number or the text of a symbol.
+local function quads(words: const{integer | string}): string
+    local lines: {string} = {}
+    for at = 1, #words, WORDS_PER_LINE do
+        local row: {string} = {}
+        for index = at, math.min(at + WORDS_PER_LINE - 1, #words) do
+            local word = words[index]
+            row[#row + 1] = word is integer and ("0x%x"):format(word) or word as string
+        end
+        lines[#lines + 1] = "  .quad " .. table.concat(row, ",") .. "\n"
+    end
+
+    return table.concat(lines)
+end
+
+local function bytes(text: string): string
+    local lines: {string} = {}
+    for at = 1, #text, BYTES_PER_LINE do
+        local row: {string} = {}
+        for index = at, math.min(at + BYTES_PER_LINE - 1, #text) do
+            row[#row + 1] = tostring(text:byte(index))
+        end
+        lines[#lines + 1] = "  .byte " .. table.concat(row, ",") .. "\n"
+    end
+
+    return table.concat(lines)
+end
+
+-- The function that goes on with a frame: into the code the table at place `at` of the
+-- constants has for the frame's function.
+local function entering(at: integer): machine.Function
+    return reader.read(
+        (
+            [[
+function %%%s(i64, i64, i64, i64, i64, i64, i64) -> i64 tail {
+sig0 = (i64, i64, i64, i64, i64) -> (i64, i64) tail
+block0(v0: i64, v1: i64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64):
+v7 = load.i64 v0+%d
+v8 = load.i64 v7+%d
+v9 = iconst.i64 3
+v10 = ishl v1, v9
+v11 = iadd v8, v10
+v12 = load.i64 v11
+v13, v14 = call_indirect sig0, v12(v0, v2, v3, v4, v5)
+store.i64 v14, v0+%d
+return v13
+}
+]]
+        ):format(ENTER, nativestate.CONSTANTS as integer, at * WORD_BYTES, nativestate.STATUS as integer)
+    )[1]
+end
+
+-- The function that calls the object it is given with a pack: through the adapter that
+-- the table at place `at` of the constants has for the object's layout, whose number is
+-- in the upper half of the header's second word.
+local function calling(at: integer): machine.Function
+    return reader.read(
+        (
+            [[
+function %%%s(i64, i64, i64, i64) -> i64 tail {
+sig0 = (i64, i64, i64) -> (i64, i64) tail
+block0(v0: i64, v1: i64, v2: i64, v3: i64):
+v4 = load.i64 v0+%d
+v5 = load.i64 v4+%d
+v6 = load.i64 v1+8
+v7 = iconst.i64 32
+v8 = ushr v6, v7
+v9 = iconst.i64 3
+v10 = ishl v8, v9
+v11 = iadd v5, v10
+v12 = load.i64 v11
+v13, v14 = call_indirect sig0, v12(v0, v1, v2)
+store.i64 v14, v0+%d
+return v13
+}
+]]
+        ):format(ENTER_DYNAMIC, nativestate.CONSTANTS as integer, at * WORD_BYTES, nativestate.STATUS as integer)
+    )[1]
+end
+
+-- What the runtime knows type `type_` of a module as: the number of its layout.
+local function layoutOf(type_: integer): integer
+    return type_ + 1
+end
+
+-- What a program's data is made of. `layouts` has the layout of each type and then
+-- those of the function objects, and `numbers` the place of each of the latter by its
+-- function.
+local record Data
+    whole: Lowered
+    m: Module
+    layouts: {Table}
+    numbers: {[string]: integer}
+
+    -- The numbers of the types of errors and of packs.
+    errors: integer
+    packs: integer
+
+    -- The run of constants as the file has it, what is to be made, and the rest as
+    -- text.
+    run: {integer | string}
+    entries: {integer | string}
+    texts: {string}
+    symbol: function(string): string
+end
+
+local function laidOut(whole: Lowered, m: Module, adapters: {[string]: string}): ({Table}, {[string]: integer})
+    local out: {Table}, numbers: {[string]: integer} = {}, {}
+    local plain = shapes.closureTable(m.types, {})
+    for type_ = 0, m.types.count - 1 do
+        local kind = m.types.rows[type_].kind
+        local object = kind == "record" or kind == "list" or kind == "cell" or kind == "pack" or kind == "error"
+        out[layoutOf(type_)] = object and shapes.tableOf(m.types, type_) or plain
+    end
+    local names: {string} = {}
+    for name in pairs(whole.captures) do
+        names[#names + 1] = name
+    end
+    for name in pairs(adapters) do
+        if whole.captures[name] == nil then
+            names[#names + 1] = name
+        end
+    end
+    table.sort(names)
+    -- The function objects with neither captures nor an adapter share the first of
+    -- these.
+    out[#out + 1] = plain
+    numbers[""] = #out
+    for _, name in ipairs(names) do
+        out[#out + 1] = whole.captures[name] or plain
+        numbers[name] = #out
+    end
+
+    return out, numbers
+end
+
+local function addEntry(d: Data, kind: uint64, at: integer, a: integer | string, b: integer): nil
+    for _, word in ipairs({tonumber(kind) as integer, at, a, b} as {integer | string}) do
+        d.entries[#d.entries + 1] = word
+    end
+end
+
+local function addText(d: Data, label: string, body: string): nil
+    d.texts[#d.texts + 1] = ".p2align 3\n" .. label .. ":\n" .. body
+end
+
+-- Adds the two words that function `name`'s objects are made of, and answers where they
+-- are.
+local function closureOf(d: Data, name: string, at: integer): string
+    local label = d.symbol("closure") .. "_" .. at
+    addText(d, label, quads({d.symbol(name), d.numbers[name] or d.numbers[""] as integer}))
+
+    return label
+end
+
+-- The table of the types that have method `member`, in their order.
+local function methodsOf(d: Data, member: string, at: integer): string
+    local found: {units.Method} = {}
+    for id = 0, modules.count(d.m, layouts.METHODS) - 1 do
+        local method = modules.method(d.m, id)
+        if method.member == member then
+            found[#found + 1] = method
+        end
+    end
+    table.sort(found, function(a: units.Method, b: units.Method): boolean
+        return a.type < b.type
+    end)
+    local words: {integer | string} = {#found}
+    for _, method in ipairs(found) do
+        words[#words + 1] = layoutOf(method.type)
+        words[#words + 1] = d.symbol(method.calls)
+    end
+    local label = d.symbol("method") .. "_" .. at
+    addText(d, label, quads(words))
+
+    return label
+end
+
+-- What the file has for constant `constant` at place `at` of the run: 0 for one that
+-- the running program makes, which is added to `entries`.
+local function constantOf(d: Data, constant: Constant, at: integer): integer | string
+    local kind, key = constant.kind, constant.key
+
+    return switch kind do
+        case "string" -> do
+            local label = d.symbol("text") .. "_" .. at
+            addText(d, label, bytes(key .. "\0"))
+            addEntry(d, start.STRING, at, label, #key)
+            yield 0
+        end
+        case "function" -> do
+            addEntry(d, start.FUNCTION, at, closureOf(d, key, at), 0)
+            yield 0
+        end
+        case "module" -> do
+            d.layouts[#d.layouts + 1] = d.whole.storage
+            addEntry(d, start.OBJECT, at, #d.layouts, 0)
+            for _, offset in ipairs(d.whole.storage.dynamic) do
+                addEntry(d, start.WORD, at, offset, values.NIL as integer)
+            end
+            yield 0
+        end
+        case "closure" -> closureOf(d, key, at)
+        case "method" -> methodsOf(d, key, at)
+        case "type" -> layoutOf(tonumber(key) as integer)
+        case "code" -> assert(CODES[key], key) as integer
+        else -> error("typed IR: no data for a constant of kind " .. kind, 0)
+    end
+end
+
+-- The data as text, for the platform `target`.
+local function dataText(d: Data, target: string): string
+    local prefix = target:find("darwin", 1, true) and "_" or ""
+    local words: {integer} = {#d.layouts}
+    for index = 1, #d.layouts do
+        words[index + 1] = 0
+    end
+    for index, t in ipairs(d.layouts) do
+        words[index + 1] = #words * WORD_BYTES
+        layoutWords(t, words)
+    end
+    -- These are next to the constants, as the running program makes the names too.
+    local described = nativemembers.describe(d.m.types, d.m.types.count, #d.layouts, layoutOf)
+    for place, name in pairs(described.names) do
+        local label = d.symbol("name") .. "_" .. place
+        addText(d, label, bytes(name .. "\0"))
+        addEntry(d, start.NAME, #d.run + place - 1, label, #name)
+    end
+    local description: {integer | string} = {LAYOUTS, RUN, d.errors, d.packs, MEMBERS, #d.entries // ENTRY_WORDS}
+    for _, word in ipairs(d.entries) do
+        description[#description + 1] = word
+    end
+    local name = prefix .. DESCRIPTION
+
+    return table.concat({
+        ".data\n",
+        table.concat(d.texts),
+        (".p2align 3\n%s:\n"):format(LAYOUTS),
+        quads(words),
+        (".p2align 3\n%s:\n"):format(RUN),
+        quads(d.run),
+        MEMBERS .. ":\n",
+        quads(described.words),
+        (".p2align 3\n.globl %s\n%s:\n"):format(name, name),
+        quads(description)
+    })
+end
+
+--- A program: its IR, once each of its functions is lowered, and what there is besides.
+export type Source = {
+    module: Module,
+
+    --- The function that calls each one with a pack, by name
+    --- (nupp.core.lowering.own.typed.adapters).
+    adapters: {[string]: string},
+
+    --- The runtime's functions beside those the IR calls, what else is compiled with
+    --- them, code of its own that isn't IR, and what C runs, all as
+    --- nupp.core.programtext has them.
+    modules: {any},
+    roots: {{string}},
+    code: {[string]: runner.Given},
+    entries: {string}
+}
+
+-- Adds what the functions of `code` call of the runtime, and what C calls, to `roots`,
+-- and the modules they are in to `sources`.
+local function addCalled(code: {[string]: runner.Given}, roots: {{string}}, sources: {any}): nil
+    local root = assert(os.getenv("NUPP_COMPILER_ROOT")) as string
+    local seen: {[string]: boolean}, names: {string} = {}, {}
+    for _, given in pairs(code) do
+        for _, name in ipairs(given.machine.importNames) do
+            if code[name] == nil and not seen[name] and name:sub(1, #RUNTIME) == RUNTIME then
+                seen[name], names[#names + 1] = true, name
+            end
+        end
+    end
+    for _, entry in ipairs(ENTRIES) do
+        names[#names + 1] = table.concat(entry, ".")
+    end
+    table.sort(names)
+    for _, source in ipairs(sources) do
+        seen[source.moduleName as string] = true
+    end
+    for _, name in ipairs(names) do
+        local owner, called = name:match("^(.*)%.([^.]+)$")
+        roots[#roots + 1] = {owner as string, called as string}
+        if not seen[owner as string] then
+            seen[owner as string] = true
+            local path = root .. SOURCES .. (owner as string):gsub("%.", "/")
+            local file = io.open(path .. ".nupp", "rb")
+            if file ~= nil then
+                file:close()
+            end
+            sources[#sources + 1] = {moduleName = owner, path = path .. (file ~= nil and ".nupp" or "/init.nupp")}
+        end
+    end
+end
+
+--- Writes `source` for the platform `target`. Answers how many bytes of the arena its
+--- longest chain of calls takes, but for one that comes back to itself. `mode` is
+--- "normal", or "spill" to keep no value in a register.
+--- @raises string when a function holds something with no machine form yet
+export function emit(
+    source: Source,
+    target: string,
+    mode: string,
+    cacheDirectory: string?,
+    write: function(text: string): nil
+): integer
+    local m = source.module
+    local errors_, packs = modules.typeNamed(m, "error"), modules.typeNamed(m, "pack")
+    local whole = lowering.lower(
+        m,
+        nativestate.RESULTS as integer,
+        context.SERVICE_SCOPE as integer,
+        nativestate.CONSTANTS as integer,
+        layoutOf
+    )
+    local tables, numbers = laidOut(whole, m, source.adapters)
+    local d = Data(
+        whole = whole,
+        m = m,
+        layouts = tables,
+        numbers = numbers,
+        errors = layoutOf(errors_),
+        packs = layoutOf(packs),
+        run = {},
+        entries = {},
+        texts = {},
+        symbol = function(name: string): string
+            return programtext.symbolOf(name, target)
+        end
+    )
+    for index, constant in ipairs(whole.constants) do
+        d.run[index] = constantOf(d, constant, index - 1)
+    end
+    local code: {[string]: runner.Given} = {}
+    for name, given in pairs(source.code) do
+        code[name] = given
+    end
+    -- A frame has its function's number, from 1.
+    local resumes: {integer | string} = {0}
+    for id, f in ipairs(whole.functions) do
+        code[f.name] = {machine = f, depth = 1}
+        resumes[id + 1] = 0
+        local resumed: machine.Function? = whole.resumed[id]
+        if resumed ~= nil then
+            code[resumed.name] = {machine = resumed, depth = 1}
+            resumes[id + 1] = d.symbol(resumed.name)
+        end
+    end
+    local called: {integer | string} = {}
+    for number = 0, #tables do
+        called[number + 1] = 0
+    end
+    for name, adapter in pairs(source.adapters) do
+        called[(numbers[name] as integer) + 1] = d.symbol(adapter)
+    end
+    addText(d, d.symbol("resumes"), quads(resumes))
+    addText(d, d.symbol("adapters"), quads(called))
+    local place = #d.run
+    d.run[place + 1], d.run[place + 2] = d.symbol("resumes"), d.symbol("adapters")
+    code[ENTER] = {machine = entering(place), depth = 1}
+    code[ENTER_DYNAMIC] = {machine = calling(place + 1), depth = 1}
+    local sources: {any} = {table.unpack(source.modules)}
+    local roots: {{string}} = {table.unpack(source.roots)}
+    addCalled(code, roots, sources)
+    local entries: {string} = {table.unpack(source.entries)}
+    for _, entry in ipairs(ENTRIES) do
+        entries[#entries + 1] = table.concat(entry, ".")
+    end
+
+    return programtext.emit(
+        {modules = sources, roots = roots, code = code, entries = entries, data = dataText(d, target)},
+        target,
+        mode,
+        cacheDirectory,
+        write
+    )
+end

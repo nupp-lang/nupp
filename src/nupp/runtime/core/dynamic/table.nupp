@@ -1,0 +1,57 @@
+--[[
+`base[key]` on dynamic values, for native code (nupp.core.lowering.own.typed.dynamic).
+
+Each function answers a status: 0, an error, or that the metamethod it called waits.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const values = require("nupp.runtime.vm.values")
+const nativeclaims = require("nupp.runtime.core.claims")
+const call = require("nupp.runtime.core.dynamic.call")
+const lookup = require("nupp.runtime.core.dynamic.lookup")
+const failure = require("nupp.runtime.core.failure")
+const nativestate = require("nupp.runtime.core.nativestate")
+
+--- `base[key]`, both lent, with the value where a call leaves its first result and a
+--- claim on it that is the caller's.
+export function get(ctx: voidptr, base: uint64, key: uint64): uint64
+    local status = lookup.find(ctx, base, key)
+    if status == lookup.DONE then
+        return 0ULL
+    end
+    local subject = native.load64(ctx, nativestate.resultAt(0ULL))
+    if status == lookup.CALL then
+        local method = native.load64(ctx, nativestate.resultAt(1ULL))
+        nativeclaims.claimAny(ctx, subject)
+        nativeclaims.claimAny(ctx, key)
+
+        return call.metamethod(ctx, method, 2ULL, subject, key, values.NIL)
+    end
+
+    return failure.access(ctx, status, subject, key)
+end
+
+--- `base[key] = value`, with `base` lent and the claims on the others taken.
+export function set(ctx: voidptr, base: uint64, key: uint64, value: uint64): uint64
+    local status = lookup.place(ctx, base, key, value)
+    if status == lookup.DONE then
+        return 0ULL
+    end
+    local subject = native.load64(ctx, nativestate.resultAt(0ULL))
+    if status == lookup.CALL then
+        local method = native.load64(ctx, nativestate.resultAt(1ULL))
+        nativeclaims.claimAny(ctx, subject)
+        status = call.metamethod(ctx, method, 3ULL, subject, key, value)
+        if status == 0ULL then
+            -- A store has no use for what the function gave.
+            nativeclaims.releaseAny(ctx, native.load64(ctx, nativestate.resultAt(0ULL)))
+        end
+
+        return status
+    end
+    status = failure.access(ctx, status, subject, key)
+    nativeclaims.releaseAny(ctx, key)
+    nativeclaims.releaseAny(ctx, value)
+
+    return status
+end
