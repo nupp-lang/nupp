@@ -7,6 +7,7 @@ local test = require("assert")
 local typedir = require("tests.helpers.typedir")
 local dynamic: any = loader("nupp.core.ir.dynamic")
 local interpret: any = loader("nupp.core.ir.interpret")
+local modules: any = loader("nupp.core.ir.module")
 local ir: any = loader("nupp.core.ir.graph")
 local objects: any = loader("nupp.core.ir.objects")
 local tasks: any = loader("nupp.core.ir.task")
@@ -80,9 +81,9 @@ local function program(): (any, function(string, ...: any): any)
     end
     effect(g, "return", 0, out)
     for _, each in ipairs(w.unit.functions) do
-        checker.verify(each, w.all)
+        checker.graph(each, w.all)
     end
-    local running = interpret.program(w.unit, {})
+    local running = typedir.program(w.unit, {})
 
     local function run(name: string, ...: any): any
         local arguments: {any} = {}
@@ -234,13 +235,13 @@ end
 -- its class.
 function M.anObjectHasItsFieldsByName(): nil
     local running, run = program()
-    local all = running.unit.types
+    local all = running.types
 
     local function kind(name: string): integer
         return tasks.typeNamed(running, name)
     end
 
-    local count = ir.intern(all, {
+    local count = modules.intern(running.module, {
         kind = "record",
         name = "tests.Count",
         of = {},

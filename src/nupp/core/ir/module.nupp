@@ -1,0 +1,688 @@
+--[[
+A module of the typed IR (nupp.core.ir.layout) where its bytes are. `open` checks the header,
+the directory and the tables that functions share, and leaves the functions' bodies and what
+is only for errors alone. A body is opened by nupp.core.ir.view, and nupp.core.ir.admit says
+which a program needs.
+
+The bytes can be anything. Every run and every number is held to the table it is in before it
+is used, and nothing is made room for by a count alone. What is made of the bytes is made when
+it is first asked for and kept: a string, a type or a signature, each once, however many
+operations name it.
+]]
+local graphs = require("nupp.core.ir.graph")
+local layout = require("nupp.core.ir.layout")
+local memories = require("nupp.core.ir.memory")
+local metatable = require("nupp.internal.metatable")
+local records = require("nupp.core.ir.records")
+local units = require("nupp.core.ir.unit")
+local wire = require("nupp.core.ir.wire")
+
+const word = memories.word
+
+export type Memory = memories.Memory
+
+--- A module's types by ID, as nupp.core.ir.graph has a unit's. A row is made when it is
+--- first read.
+export type Types = {
+    rows: {graphs.Type},
+    known: {[string]: integer},
+
+    --- How many there are, and those made as the program runs, which come after them.
+    count: integer
+}
+
+export record Module
+    memory: Memory
+    shape: records.Layout
+
+    --- The first word of each section and its rows, by kind.
+    starts: {[integer]: integer}
+
+    counts: {[integer]: integer}
+    texts: {[integer]: string}
+    signatures: {[integer]: graphs.Signature}
+    types: Types
+
+    --- The name of the module and its entry, or "".
+    name: string
+
+    entry: string
+
+    --- The sections only errors use that have been held to their digest.
+    checked: {[integer]: boolean}
+end
+
+const DIGEST_BYTES: integer = layout.DIGEST_WORDS * layout.WORD_BYTES
+
+--- Refuses the bytes, for what is wrong at word `at`.
+export function refuse(at: integer, what: string, why: string): never
+    error(("typed IR module: byte %d, %s: %s"):format(at * layout.WORD_BYTES, what, why), 0)
+end
+
+-- A word of row `row` of section `kind`, from 0 as all of them.
+local function cell(m: Module, kind: integer, row: integer, column: integer): integer
+    local words = layout.SECTIONS[kind + 1].stride // layout.WORD_BYTES
+
+    return word(m.memory, (m.starts[kind] as integer) + row * words + column)
+end
+
+--- Refuses row `row` of section `kind`.
+local function bad(m: Module, kind: integer, row: integer, why: string): never
+    local section = layout.SECTIONS[kind + 1]
+    refuse(
+        (m.starts[kind] as integer) + row * section.stride // layout.WORD_BYTES,
+        section.name,
+        ("row %d %s"):format(row, why)
+    )
+end
+
+--- How many rows section `kind` has.
+export function count(m: Module, kind: integer): integer
+    return m.counts[kind] or 0
+end
+
+--- The string with the ID `id`.
+export function text(m: Module, id: integer): string
+    local known = m.texts[id]
+    if known ~= nil then
+        return known as string
+    end
+    local start = (m.starts[layout.TEXTS] as integer) * layout.WORD_BYTES + cell(m, layout.STRINGS, id, 0)
+    local value = memories.text(m.memory, start, cell(m, layout.STRINGS, id, 1))
+    m.texts[id] = value
+
+    return value
+end
+
+local function typeRow(m: Module, id: integer): graphs.Type
+    local of: {integer}, fields: {graphs.Field} = {}, {}
+    local first = cell(m, layout.TYPES, id, 4)
+    for index = 0, cell(m, layout.TYPES, id, 5) - 1 do
+        of[index + 1] = cell(m, layout.PARTS, first + index, 0)
+    end
+    first = cell(m, layout.TYPES, id, 6)
+    for index = 0, cell(m, layout.TYPES, id, 7) - 1 do
+        fields[
+            index + 1
+        ] = {
+            id = cell(m, layout.FIELDS, first + index, 0),
+            name = text(m, cell(m, layout.FIELDS, first + index, 1)),
+            type = cell(m, layout.FIELDS, first + index, 2),
+            holds = layout.HOLDINGS[cell(m, layout.FIELDS, first + index, 3) + 1] as graphs.Holding
+        }
+    end
+
+    return {
+        kind = layout.KINDS[cell(m, layout.TYPES, id, 0) + 1],
+        name = text(m, cell(m, layout.TYPES, id, 1)),
+        lanes = cell(m, layout.TYPES, id, 2),
+        holds = layout.HOLDINGS[cell(m, layout.TYPES, id, 3) + 1] as graphs.Holding,
+        of = of,
+        fields = fields
+    }
+end
+
+-- The key nupp.core.ir.graph knows a type by.
+local function keyOf(row: graphs.Type): string
+    local parts: {string} = {row.kind, row.name, tostring(row.lanes), row.holds}
+    for _, each in ipairs(row.of) do
+        parts[#parts + 1] = tostring(each)
+    end
+
+    return table.concat(parts, "\0")
+end
+
+local function passed(m: Module, first: integer, total: integer): {graphs.Passed}
+    local out: {graphs.Passed} = {}
+    for index = 0, total - 1 do
+        local flags = cell(m, layout.PASSED, first + index, 1)
+        out[
+            index + 1
+        ] = {
+            type = cell(m, layout.PASSED, first + index, 0),
+            mode = flags & (layout.BORROWS - 1),
+            from = flags & layout.BORROWS ~= 0 and cell(m, layout.PASSED, first + index, 2) + 1 or 0
+        }
+    end
+
+    return out
+end
+
+--- The signature with the ID `id`. Two with one ID are the same.
+export function signature(m: Module, id: integer): graphs.Signature
+    local known = m.signatures[id]
+    if known ~= nil then
+        return known as graphs.Signature
+    end
+    local flags = cell(m, layout.SIGNATURES, id, 0)
+    local made: graphs.Signature = {
+        parameters = passed(m, cell(m, layout.SIGNATURES, id, 1), cell(m, layout.SIGNATURES, id, 2)),
+        results = passed(m, cell(m, layout.SIGNATURES, id, 3), cell(m, layout.SIGNATURES, id, 4)),
+        fails = flags & layout.FAILS ~= 0,
+        suspends = flags & layout.SUSPENDS ~= 0,
+        frees = flags & layout.FREES ~= 0
+    }
+    m.signatures[id] = made
+
+    return made
+end
+
+--- A word of the row of function `id`.
+export function functionWord(m: Module, id: integer, column: integer): integer
+    return cell(m, layout.FUNCTIONS, id, column)
+end
+
+--- The name of function `id`.
+export function functionName(m: Module, id: integer): string
+    return text(m, cell(m, layout.FUNCTIONS, id, layout.FUNCTION_NAME))
+end
+
+-- The byte where a digest in the row of function `id` starts.
+local function digestAt(m: Module, id: integer, column: integer): integer
+    return (
+        m.starts[layout.FUNCTIONS] as integer
+    ) * layout.WORD_BYTES + id * layout.SECTIONS[layout.FUNCTIONS + 1].stride + column * layout.WORD_BYTES
+end
+
+--- What tells the revisions of function `id` apart, whatever numbers its module gives.
+export function revision(m: Module, id: integer): string
+    return memories.text(m.memory, digestAt(m, id, layout.FUNCTION_REVISION), DIGEST_BYTES)
+end
+
+--- The ID of the function called `name`, or nil.
+export function functionNamed(m: Module, name: string): integer?
+    local low: integer, high: integer = 0, count(m, layout.NAMES) - 1
+    while low <= high do
+        local middle = (low + high) // 2
+        local id = cell(m, layout.NAMES, middle, 0)
+        local found = functionName(m, id)
+        if found == name then
+            return id
+        elseif found < name then
+            low = middle + 1
+        else
+            high = middle - 1
+        end
+    end
+
+    return nil
+end
+
+--- What function `id` needs: the kind of each, as nupp.core.ir.layout has them, and
+--- then its ID.
+export function needs(m: Module, id: integer): {integer}
+    local out: {integer} = {}
+    local first = functionWord(m, id, layout.FUNCTION_NEEDS)
+    for row = first, first + functionWord(m, id, layout.FUNCTION_NEEDS + 1) - 1 do
+        out[#out + 1] = cell(m, layout.NEEDS, row, 0)
+        out[#out + 1] = cell(m, layout.NEEDS, row, 1)
+    end
+
+    return out
+end
+
+--- The imports, methods, variables and features, as a unit has them.
+export function import(m: Module, id: integer): units.Import
+    return {
+        name = text(m, cell(m, layout.IMPORTS, id, 0)),
+        kind = layout.IMPORT_KINDS[cell(m, layout.IMPORTS, id, 1) + 1],
+        signature = signature(m, cell(m, layout.IMPORTS, id, 2))
+    }
+end
+
+export function method(m: Module, id: integer): units.Method
+    return {
+        type = cell(m, layout.METHODS, id, 0),
+        member = text(m, cell(m, layout.METHODS, id, 1)),
+        calls = text(m, cell(m, layout.METHODS, id, 2))
+    }
+end
+
+--- The type of the module variable with the field ID `field`, from 1.
+export function variable(m: Module, field: integer): integer
+    return cell(m, layout.VARIABLES, field - 1, 0)
+end
+
+-- Holds section `kind`, of `length` bytes, to the digest in its row at word `row`.
+local function hold(memory: Memory, row: integer, start: integer, length: integer, name: string): nil
+    local digest = memories.text(memory, (row + layout.ROW_DIGEST) * layout.WORD_BYTES, DIGEST_BYTES)
+    if wire.digest(memories.text(memory, start * layout.WORD_BYTES, length)) ~= digest then
+        refuse(start, name, "isn't what its digest says")
+    end
+end
+
+--- Holds the body of function `id`, from word `start` on, to the digest in its row.
+export function holdBody(m: Module, id: integer, start: integer, length: integer, what: string): nil
+    local digest = memories.text(m.memory, digestAt(m, id, layout.FUNCTION_DIGEST), DIGEST_BYTES)
+    if wire.digest(memories.text(m.memory, start * layout.WORD_BYTES, length)) ~= digest then
+        refuse(start, what, "isn't what its digest says")
+    end
+end
+
+--- Where in the source operation `at` of function `id` is from, or 0 where the module
+--- doesn't say.
+export function position(m: Module, id: integer, at: integer): integer
+    if m.starts[layout.PLACES] == nil or m.starts[layout.POSITIONS] == nil then
+        return 0
+    end
+    for _, kind in ipairs({layout.PLACES, layout.POSITIONS}) do
+        if not m.checked[kind] then
+            local row: integer = layout.HEADER_WORDS
+            while word(m.memory, row) ~= kind do
+                row += layout.ROW_WORDS
+            end
+            local section = layout.SECTIONS[kind + 1]
+            hold(m.memory, row, m.starts[kind] as integer, count(m, kind) * section.stride, section.name)
+            m.checked[kind] = true
+        end
+    end
+    if id >= count(m, layout.PLACES) then
+        return 0
+    end
+    local place = cell(m, layout.PLACES, id, 0) + at
+
+    return place < count(m, layout.POSITIONS) and cell(m, layout.POSITIONS, place, 0) or 0
+end
+
+-- The checks of `open`.
+
+-- Holds a run to the table it is in. Runs of one table follow one another, so none is
+-- in another and none is left out: `before` is where this one has to start.
+local function run(m: Module, kind: integer, row: integer, column: integer, of: integer, before: integer): integer
+    local first, total = cell(m, kind, row, column), cell(m, kind, row, column + 1)
+    if total > count(m, of) - before or first ~= (total > 0 and before or 0) then
+        bad(m, kind, row, "has a run that isn't the next of " .. layout.SECTIONS[of + 1].name)
+    end
+
+    return before + total
+end
+
+-- Refuses a table that has rows no run has.
+local function whole(m: Module, kind: integer, used: integer): nil
+    if used ~= count(m, kind) then
+        bad(m, kind, used, "is in no run")
+    end
+end
+
+local function among(m: Module, kind: integer, row: integer, column: integer, total: integer, what: string): integer
+    local value = cell(m, kind, row, column)
+    if value >= total then
+        bad(m, kind, row, ("has %s %d, which there isn't"):format(what, value))
+    end
+
+    return value
+end
+
+local function checkStrings(m: Module): nil
+    local used: integer = 0
+    local total = count(m, layout.TEXTS)
+    for row = 0, count(m, layout.STRINGS) - 1 do
+        local length = cell(m, layout.STRINGS, row, 1)
+        if cell(m, layout.STRINGS, row, 0) ~= used or length > total - used then
+            bad(m, layout.STRINGS, row, "isn't the next of the texts")
+        end
+        used += length
+    end
+    if used ~= total then
+        refuse(m.starts[layout.TEXTS] as integer, "the texts", "are longer than the strings")
+    end
+end
+
+-- How many types each kind is made of. The kinds that aren't here are made of none.
+const MADE_OF: {[string]: integer} = {optional = 1, vector = 1, list = 1, map = 2, set = 1, cell = 1, place = 1}
+const ANY_PARTS: {[string]: boolean} = {["function"] = true, record = true, ["struct"] = true}
+const WITH_FIELDS: {[string]: boolean} = {record = true, ["struct"] = true}
+const WITH_LANES: {[string]: boolean} = {vector = true, mask = true}
+
+-- The most lanes a vector has.
+const LANES = 64
+
+local function checkFields(m: Module, row: integer, kind: string): nil
+    local first, total = cell(m, layout.TYPES, row, 6), cell(m, layout.TYPES, row, 7)
+    if total > 0 and not WITH_FIELDS[kind] then
+        bad(m, layout.TYPES, row, "is a " .. kind .. " with fields")
+    end
+    local seen: {[integer]: boolean} = {}
+    for field = first, first + total - 1 do
+        local id = cell(m, layout.FIELDS, field, 0)
+        if id == graphs.AT or seen[id] then
+            bad(m, layout.FIELDS, field, ("has field ID %d, which it can't"):format(id))
+        end
+        seen[id] = true
+        among(m, layout.FIELDS, field, 1, count(m, layout.STRINGS), "string")
+        among(m, layout.FIELDS, field, 2, count(m, layout.TYPES), "type")
+        among(m, layout.FIELDS, field, 3, #layout.HOLDINGS, "holding")
+    end
+end
+
+-- Refuses a struct that holds itself, which would have no size.
+local function checkSizes(m: Module): nil
+    -- 1 for one being looked at, and 2 for one that is known to end.
+    local state: {[integer]: integer} = {}
+
+    local function visit(id: integer): nil
+        if state[id] == 2 then
+            return nil
+        elseif state[id] == 1 then
+            bad(m, layout.TYPES, id, "is a struct that holds itself")
+        end
+        state[id] = 1
+        local kind = layout.KINDS[cell(m, layout.TYPES, id, 0) + 1]
+        if kind == "struct" then
+            local first = cell(m, layout.TYPES, id, 6)
+            for field = first, first + cell(m, layout.TYPES, id, 7) - 1 do
+                visit(cell(m, layout.FIELDS, field, 2))
+            end
+        elseif kind == "optional" then
+            visit(cell(m, layout.PARTS, cell(m, layout.TYPES, id, 4), 0))
+        end
+        state[id] = 2
+    end
+
+    for id = 0, count(m, layout.TYPES) - 1 do
+        visit(id)
+    end
+end
+
+local function checkTypes(m: Module): nil
+    local parts: integer, fields: integer = 0, 0
+    local seen: {[string]: boolean} = {}
+    for row = 0, count(m, layout.TYPES) - 1 do
+        local kind = layout.KINDS[among(m, layout.TYPES, row, 0, #layout.KINDS, "kind") + 1]
+        among(m, layout.TYPES, row, 1, count(m, layout.STRINGS), "string")
+        among(m, layout.TYPES, row, 3, #layout.HOLDINGS, "holding")
+        local lanes = cell(m, layout.TYPES, row, 2)
+        if lanes > LANES or lanes > 0 and not WITH_LANES[kind] or lanes == 0 and kind == "vector" then
+            bad(m, layout.TYPES, row, ("is a %s of %d lanes"):format(kind, lanes))
+        end
+        local first = parts
+        parts = run(m, layout.TYPES, row, 4, layout.PARTS, parts)
+        fields = run(m, layout.TYPES, row, 6, layout.FIELDS, fields)
+        if not ANY_PARTS[kind] and parts - first ~= (MADE_OF[kind] or 0) then
+            bad(m, layout.TYPES, row, ("is a %s made of %d types"):format(kind, parts - first))
+        end
+        for part = first, parts - 1 do
+            -- Only what is ahead of it, so that none is made of itself.
+            among(m, layout.PARTS, part, 0, row, "type")
+        end
+        checkFields(m, row, kind)
+        local key = {
+            kind,
+            text(m, cell(m, layout.TYPES, row, 1)),
+            tostring(lanes),
+            tostring(cell(m, layout.TYPES, row, 3))
+        }
+        for part = first, parts - 1 do
+            key[#key + 1] = tostring(cell(m, layout.PARTS, part, 0))
+        end
+        local joined = table.concat(key, "\0")
+        if seen[joined] then
+            bad(m, layout.TYPES, row, "is there twice")
+        end
+        seen[joined] = true
+    end
+    whole(m, layout.PARTS, parts)
+    whole(m, layout.FIELDS, fields)
+    checkSizes(m)
+end
+
+local function checkSignatures(m: Module): nil
+    local used: integer = 0
+    for row = 0, count(m, layout.SIGNATURES) - 1 do
+        among(m, layout.SIGNATURES, row, 0, (layout.FAILS | layout.SUSPENDS | layout.FREES) + 1, "flags")
+        local first = used
+        used = run(m, layout.SIGNATURES, row, 1, layout.PASSED, used)
+        local parameters = used - first
+        used = run(m, layout.SIGNATURES, row, 3, layout.PASSED, used)
+        for each = first, used - 1 do
+            among(m, layout.PASSED, each, 0, count(m, layout.TYPES), "type")
+            local flags = among(m, layout.PASSED, each, 1, layout.BORROWS * 2, "flags")
+            local borrows = flags & layout.BORROWS ~= 0
+            if flags & (layout.BORROWS - 1) > graphs.OWN or borrows and each < first + parameters then
+                bad(m, layout.PASSED, each, ("has the mode %d"):format(flags))
+            end
+            among(m, layout.PASSED, each, 2, borrows and parameters or 1, "parameter")
+        end
+    end
+    whole(m, layout.PASSED, used)
+end
+
+local function checkNeeds(m: Module): nil
+    for row = 0, count(m, layout.NEEDS) - 1 do
+        local kind = among(m, layout.NEEDS, row, 0, layout.NEEDS_NAME + 1, "need")
+        local of: integer = layout.STRINGS
+        if kind == layout.NEEDS_FUNCTION then
+            of = layout.FUNCTIONS
+        elseif kind == layout.NEEDS_IMPORT then
+            of = layout.IMPORTS
+        end
+        among(m, layout.NEEDS, row, 1, count(m, of), "need")
+    end
+end
+
+local function checkFunctions(m: Module): nil
+    local needed: integer, offset: integer = 0, 0
+    local bytes = count(m, layout.BODIES) * layout.WORD_BYTES
+    for row = 0, count(m, layout.FUNCTIONS) - 1 do
+        among(m, layout.FUNCTIONS, row, layout.FUNCTION_NAME, count(m, layout.STRINGS), "string")
+        among(m, layout.FUNCTIONS, row, layout.FUNCTION_SIGNATURE, count(m, layout.SIGNATURES), "signature")
+        local length = cell(m, layout.FUNCTIONS, row, layout.FUNCTION_LENGTH)
+        if cell(m, layout.FUNCTIONS, row, layout.FUNCTION_OFFSET) ~= offset
+            or length > bytes - offset
+            or length % layout.WORD_BYTES ~= 0
+        then
+            bad(m, layout.FUNCTIONS, row, "has a body that isn't the next one")
+        end
+        offset += length
+        needed = run(m, layout.FUNCTIONS, row, layout.FUNCTION_NEEDS, layout.NEEDS, needed)
+    end
+    if offset ~= bytes then
+        refuse(m.starts[layout.BODIES] as integer, "the bodies", "are longer than the functions say")
+    end
+    whole(m, layout.NEEDS, needed)
+    checkNeeds(m)
+    if count(m, layout.NAMES) ~= count(m, layout.FUNCTIONS) then
+        refuse(m.starts[layout.NAMES] as integer, "the functions' names", "aren't as many as the functions")
+    end
+    -- In order and each another one, so every function is there once.
+    local before = ""
+    for row = 0, count(m, layout.NAMES) - 1 do
+        local name = functionName(m, among(m, layout.NAMES, row, 0, count(m, layout.FUNCTIONS), "function"))
+        if row > 0 and name <= before then
+            bad(m, layout.NAMES, row, "is out of order, or a second function called " .. name)
+        end
+        before = name
+    end
+end
+
+local function checkManifest(m: Module, features: {[string]: boolean}): nil
+    local strings = count(m, layout.STRINGS)
+    for row = 0, count(m, layout.FEATURES) - 1 do
+        local feature = text(m, among(m, layout.FEATURES, row, 0, strings, "string"))
+        if not features[feature] then
+            bad(m, layout.FEATURES, row, "needs " .. feature .. ", which this can't do")
+        end
+    end
+    local known: {[string]: boolean} = {}
+    for row = 0, count(m, layout.IMPORTS) - 1 do
+        local name = text(m, among(m, layout.IMPORTS, row, 0, strings, "string"))
+        among(m, layout.IMPORTS, row, 1, #layout.IMPORT_KINDS, "kind")
+        among(m, layout.IMPORTS, row, 2, count(m, layout.SIGNATURES), "signature")
+        if known[name] or functionNamed(m, name) ~= nil then
+            bad(m, layout.IMPORTS, row, "is a second function called " .. name)
+        end
+        known[name] = true
+    end
+    for row = 0, count(m, layout.METHODS) - 1 do
+        among(m, layout.METHODS, row, 0, count(m, layout.TYPES), "type")
+        among(m, layout.METHODS, row, 1, strings, "string")
+        local calls = text(m, among(m, layout.METHODS, row, 2, strings, "string"))
+        if not known[calls] and functionNamed(m, calls) == nil then
+            bad(m, layout.METHODS, row, "calls " .. calls .. ", which there isn't")
+        end
+    end
+    for row = 0, count(m, layout.VARIABLES) - 1 do
+        among(m, layout.VARIABLES, row, 0, count(m, layout.TYPES), "type")
+    end
+    if count(m, layout.MANIFEST) ~= 1 then
+        refuse(m.starts[layout.MANIFEST] as integer, "the manifest", "isn't one row")
+    end
+    m.name = text(m, among(m, layout.MANIFEST, 0, 0, strings, "string"))
+    if among(m, layout.MANIFEST, 0, 1, 2, "flag") == 1 then
+        m.entry = functionName(m, among(m, layout.MANIFEST, 0, 2, count(m, layout.FUNCTIONS), "function"))
+    end
+end
+
+-- The header and the directory: where each section is.
+local function directory(m: Module): nil
+    local memory = m.memory
+    if memory.bytes < layout.HEADER_WORDS * layout.WORD_BYTES then
+        refuse(0, "the header", "is cut short")
+    elseif memories.text(memory, 0, #layout.MAGIC) ~= layout.MAGIC then
+        refuse(0, "the header", "isn't one")
+    elseif word(memory, 2) ~= layout.MAJOR then
+        refuse(2, "the header", ("has version %d, and this reads %d"):format(word(memory, 2), layout.MAJOR))
+    end
+    -- A newer minor version says nothing this has to know.
+    local sections = word(memory, 4)
+    local first: integer = layout.HEADER_WORDS
+    if word(memory, 5) ~= memory.bytes or memory.bytes % layout.ALIGNMENT ~= 0 then
+        refuse(5, "the header", ("is of %d bytes, and there are %d"):format(word(memory, 5), memory.bytes))
+    elseif sections > (memory.bytes // layout.WORD_BYTES - first) // layout.ROW_WORDS then
+        refuse(4, "the header", "counts more sections than there is room for")
+    end
+    local rows = memories.text(memory, first * layout.WORD_BYTES, sections * layout.ROW_WORDS * layout.WORD_BYTES)
+    if wire.digest(rows) ~= memories.text(memory, layout.HEADER_DIGEST * layout.WORD_BYTES, DIGEST_BYTES) then
+        refuse(first, "the directory", "isn't what its digest says")
+    end
+    local place: integer = (first + sections * layout.ROW_WORDS) * layout.WORD_BYTES
+    local last: integer = -1
+
+    -- Goes to the next multiple of the alignment, over 0s.
+    local function align(): nil
+        while place % layout.ALIGNMENT ~= 0 do
+            local at = place // layout.WORD_BYTES
+            if word(memory, at) >> (place % layout.WORD_BYTES * 8) & 255 ~= 0 then
+                refuse(at, "the module", "has bytes between two sections")
+            end
+            place += 1
+        end
+    end
+
+    align()
+    for index = 0, sections - 1 do
+        local row = first + index * layout.ROW_WORDS
+        local kind, flags, offset = word(memory, row), word(memory, row + 1), word(memory, row + 2)
+        local length, total, stride = word(memory, row + 3), word(memory, row + 4), word(memory, row + 5)
+        local known = kind < #layout.SECTIONS
+        if kind <= last then
+            refuse(row, "the directory", ("has section %d out of its place"):format(kind))
+        elseif not known and flags & layout.REQUIRED ~= 0 then
+            refuse(row, "the directory", ("needs section %d, which this can't read"):format(kind))
+        elseif offset ~= place or length > memory.bytes - place or total * stride ~= length then
+            refuse(row, "the directory", ("has section %d where it can't be"):format(kind))
+        end
+        last = kind
+        place += length
+        align()
+        if known then
+            local section = layout.SECTIONS[kind + 1]
+            local wanted = section.optional and 0 or layout.REQUIRED
+            if stride ~= section.stride or flags ~= wanted then
+                refuse(row, "the directory", ("has %s as other rows than this reads"):format(section.name))
+            end
+            m.starts[kind], m.counts[kind] = offset // layout.WORD_BYTES, total
+            if kind ~= layout.BODIES and not section.optional then
+                hold(memory, row, offset // layout.WORD_BYTES, length, section.name)
+            end
+        end
+    end
+    if place ~= memory.bytes then
+        refuse(place // layout.WORD_BYTES, "the module", "has bytes past its last section")
+    end
+    for index, section in ipairs(layout.SECTIONS) do
+        if m.starts[index - 1] == nil and not section.optional then
+            refuse(first, "the directory", "doesn't have " .. section.name)
+        end
+    end
+end
+
+-- Has `types` make each row when it is first read.
+local function lazily(m: Module): nil
+    metatable.set(m.types.rows as any, {
+        __index = function(rows: any, id: any): any
+            if math.type(id) ~= "integer" or id < 0 or id >= count(m, layout.TYPES) then
+                return nil
+            end
+            local row = typeRow(m, id as integer)
+            rawset(rows, id, row)
+
+            return row
+        end
+    })
+end
+
+--- The module in `memory`, whose records have the layout `shape`.
+--- @raises string that says what is wrong with it, and where
+export function openAs(memory: Memory, features: {[string]: boolean}, shape: records.Layout): Module
+    local m = Module(
+        memory = memory,
+        shape = shape,
+        starts = {},
+        counts = {},
+        texts = {},
+        signatures = {},
+        types = {rows = {}, known = {}, count = 0},
+        name = "",
+        entry = "",
+        checked = {}
+    )
+    directory(m)
+    checkStrings(m)
+    checkTypes(m)
+    checkSignatures(m)
+    checkFunctions(m)
+    checkManifest(m, features)
+    m.types.count = count(m, layout.TYPES)
+    lazily(m)
+
+    return m
+end
+
+--- The module in `memory`, which needs none but `features`.
+--- @raises string that says what is wrong with it, and where
+export function open(memory: Memory, features: {[string]: boolean}): Module
+    return openAs(memory, features, records.CURRENT)
+end
+
+--- The ID of the type `row` among `m`'s, which is given one past them where it is new.
+--- A program makes types as it runs and as it is restored, and they are only its own.
+export function intern(m: Module, row: graphs.Type): integer
+    local all = m.types
+    if next(all.known) == nil then
+        for id = 0, all.count - 1 do
+            all.known[keyOf(all.rows[id])] = id
+        end
+    end
+    local key = keyOf(row)
+    local known = all.known[key]
+    if known ~= nil then
+        return known as integer
+    end
+    local id = all.count
+    all.rows[id], all.known[key], all.count = row, id, id + 1
+
+    return id
+end
+
+--- The ID of the type of kind `kind` that is made of nothing.
+export function typeNamed(m: Module, kind: string): integer
+    local number = layout.numberIn(layout.KINDS, kind)
+    for id = 0, count(m, layout.TYPES) - 1 do
+        if cell(m, layout.TYPES, id, 0) == number and cell(m, layout.TYPES, id, 5) == 0 then
+            return id
+        end
+    end
+
+    return intern(m, {kind = kind, name = "", of = {}, lanes = 0, holds = "plain", fields = {}})
+end

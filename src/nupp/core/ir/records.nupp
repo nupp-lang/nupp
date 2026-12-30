@@ -1,0 +1,179 @@
+--[[
+The record of an operation in a body (nupp.core.ir.layout): its number, its flags, its first
+result and its operands. How wide one is decides whether the operands are in it or in the
+body's pool. The five layouts here are the ones that
+specs/design/compiler/portable-ir-layout.md compares. A module has the one of
+`layout.OPERATION_BYTES`, and only the benchmark opens the others.
+
+    control   number and flags | result | results | start | count
+    12        number and flags | result | start
+    12i       number and flags | result | x
+    16        number and flags | result | x | y
+    20        number and flags | result | x | y | z
+
+The number has the low 16 bits of the first word. Where the operation's row in
+nupp.core.ir.operations says how many operands it takes and they fit, they are x, y and z.
+Otherwise it is `POOLED`: x is where they start in the pool and y how many there are. The
+layouts of 12 bytes have no room for a count, so it is in the pool, ahead of the operands,
+where one is `POOLED`. One that takes a known number has only where they start, or in 12i the
+one operand itself. A word nothing uses is 0, as is the start of a run of none.
+]]
+local layout = require("nupp.core.ir.layout")
+local memories = require("nupp.core.ir.memory")
+local operations = require("nupp.core.ir.operations")
+
+const word = memories.word
+
+export type Layout = {
+    name: string,
+    words: integer,
+
+    --- How many operands the record itself can hold.
+    inlined: integer,
+
+    --- Whether it is the layout that says how many results there are.
+    control: boolean
+}
+
+export const LAYOUTS: {
+    Layout
+} = {
+    {name = "control", words = 5, inlined = 0, control = true},
+    {name = "12", words = 3, inlined = 0, control = false},
+    {name = "12i", words = 3, inlined = 1, control = false},
+    {name = "16", words = 4, inlined = 2, control = false},
+    {name = "20", words = 5, inlined = 3, control = false}
+}
+
+--- The layout called `name`.
+export function named(name: string): Layout
+    for _, each in ipairs(LAYOUTS) do
+        if each.name == name then
+            return each
+        end
+    end
+    error("typed IR module: no layout is called " .. name, 0)
+end
+
+--- The layout modules have.
+export const CURRENT: Layout = named(tostring(layout.OPERATION_BYTES))
+
+--- An operation's flags: its operands are counted in the pool, it gives another number
+--- of results than its row says, and it has a type argument, edges or immediates. The
+--- last four are in its row of details.
+export const POOLED: integer = 0x10000
+
+export const RESULTS: integer = 0x20000
+export const ARGUMENT: integer = 0x40000
+export const EDGES: integer = 0x80000
+export const IMMEDIATES: integer = 0x100000
+export const DETAILED: integer = 0x1E0000
+export const FLAGS: integer = 0x1F0000
+
+const NUMBER: integer = 0xFFFF
+
+-- How many values the row of an operation spells, or -1 where it is for each to say.
+local function spelled(text: string): integer
+    local count: integer = 0
+    for each in text:gmatch("%S+") do
+        local item = each as string
+        if item:sub(-3) == "..." then
+            return -1
+        elseif item ~= "own" and item ~= "ref" then
+            count += 1
+        end
+    end
+
+    return count
+end
+
+--- How many operands and results each operation has by its number, or -1.
+export const TAKES: {integer} = {}
+
+export const GIVES: {integer} = {}
+for number, operation in ipairs(operations.OPERATIONS) do
+    TAKES[number], GIVES[number] = spelled(operation.takes), spelled(operation.gives)
+end
+
+--- Whether an operation `kind` with `count` operands has to count them.
+export function counts(shape: Layout, kind: integer, count: integer): boolean
+    local takes = TAKES[kind]
+
+    return not shape.control and (takes ~= count or shape.words > 3 and count > shape.inlined)
+end
+
+--- Whether operands that aren't counted, `count` of them, are in the record.
+export function inline(shape: Layout, count: integer): boolean
+    return shape.inlined > 0 and count <= shape.inlined
+end
+
+--- Adds the record of an operation to `out`, and its operands to `pool` where they go
+--- there, which count from 1. `flags` has those of its details.
+export function write(
+    shape: Layout,
+    put: function(out: {string}, value: integer): nil,
+    out: {string},
+    pool: {string},
+    kind: integer,
+    flags: integer,
+    result: integer,
+    results: integer,
+    operands: {integer}
+): nil
+    local count = #operands
+    local pooled = counts(shape, kind, count)
+    put(out, kind | flags | (pooled and POOLED or 0))
+    put(out, result)
+    if shape.control then
+        put(out, results)
+    end
+    if not pooled and inline(shape, count) then
+        for index = 1, shape.inlined do
+            put(out, index <= count and operands[index] or 0)
+        end
+
+        return
+    end
+    local counted = pooled and shape.words == 3
+    put(out, (count > 0 or counted) and #pool or 0)
+    if counted then
+        put(pool, count)
+    elseif shape.words > 3 then
+        put(out, count)
+    end
+    if shape.inlined > 2 then
+        put(out, 0)
+    end
+    for _, each in ipairs(operands) do
+        put(pool, each)
+    end
+end
+
+--- Where an operation's operands are: the word of the first, and how many. `record` is
+--- the record's first word, and `pool` the pool's.
+export function operands(memory: memories.Memory, shape: Layout, record: integer, pool: integer): (integer, integer)
+    local first = word(memory, record)
+    if shape.control then
+        return pool + word(memory, record + 3), word(memory, record + 4)
+    end
+    local start: integer = record + 2
+    if first & POOLED == 0 then
+        local count = TAKES[first & NUMBER]
+        if inline(shape, count) then
+            return start, count
+        end
+
+        return pool + word(memory, start), count
+    elseif shape.words == 3 then
+        local place: integer = pool + word(memory, start)
+
+        return place + 1, word(memory, place)
+    end
+
+    return pool + word(memory, start), word(memory, start + 1)
+end
+
+--- The number of the operation whose record starts with `first`.
+export function kindOf(first: integer): integer
+    return first & NUMBER
+end

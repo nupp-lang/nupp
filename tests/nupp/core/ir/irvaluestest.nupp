@@ -5,7 +5,10 @@ const dynamic = require("nupp.core.lowering.own.typed.dynamic")
 const functions = require("nupp.core.lowering.own.typed.functions")
 const graph = require("nupp.core.ir.graph")
 const lowering = require("nupp.core.lowering.own.typed")
+const memories = require("nupp.core.ir.memory")
+const modules = require("nupp.core.ir.module")
 const oracle = require("nupp.compiler.backend.oracle")
+const seal = require("nupp.core.ir.seal")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
 const state = require("nupp.core.lowering.own.typed.state")
 const unit = require("nupp.core.lowering.own.typed.unit")
@@ -39,7 +42,8 @@ const {
     reason,
     VARIABLES,
     world,
-    type Answer
+    type Answer,
+    read
 } = require("nupp.core.lowering.own.typed.trial")
 
 local test = require("assert")
@@ -437,7 +441,7 @@ function M.aFunctionValueGoesOnWithItsCaptures(): nil
     local more = emit(g, "capture", i64, {}, {plain(i64)}, {field = 1})
     local both = emit(g, "add.wrapping", i64, {more, q[1]}, {plain(i64)})
     emit(g, "return", 0, {emit(g, "add.wrapping", i64, {both, q[2]}, {plain(i64)})}, {})
-    local after = lowering.resume(g, k.all, LAYOUT, 12)
+    local after = lowering.resume(read(k, g), LAYOUT, 12)
     local stops = false
     each(
         k,
@@ -565,16 +569,21 @@ function M.aUnitIsLoweredWhole(): nil
     emit(outer, "return", 0, {made}, {})
     raising(k, outer)
     local whole = unit.lower(
-        {
-            types = k.all,
-            module = "tests",
-            functions = {inner, outer},
-            entry = "",
-            methods = {},
-            imports = {},
-            variables = {i64, text},
-            features = {}
-        },
+        modules.open(
+            memories.ofString(
+                seal.seal({
+                    types = k.all,
+                    module = "tests",
+                    functions = {inner, outer},
+                    entry = "",
+                    methods = {},
+                    imports = {},
+                    variables = {i64, text},
+                    features = {}
+                })
+            ),
+            {}
+        ),
         512,
         640
     )

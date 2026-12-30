@@ -1,0 +1,613 @@
+--[[
+Writes a unit of the typed IR as a module, laid out as nupp.core.ir.layout says. That seals
+it: the verifier, the interpreter and the backends read the bytes and never the graphs, so
+a function that was just lowered and one from a file are the same thing to them.
+
+Two units that say the same have the same bytes, whatever order they were built in. Strings,
+types and signatures are numbered as the unit first names them, and values as they are
+defined.
+]]
+local graphs = require("nupp.core.ir.graph")
+local layout = require("nupp.core.ir.layout")
+local operations = require("nupp.core.ir.operations")
+local records = require("nupp.core.ir.records")
+local scalars = require("nupp.core.ir.scalars")
+local units = require("nupp.core.ir.unit")
+local wire = require("nupp.core.ir.wire")
+local writer = require("nupp.core.ir.writer")
+
+const put, putWord = writer.put, writer.putWord
+
+local type Out = writer.Out
+
+-- Numbers in the order they are first asked for.
+local type Known = {[string]: integer}
+
+-- What a function needs, each once.
+local record Needs
+    out: Out
+    known: Known
+end
+
+local record Sealer
+    unit: units.Unit
+    shape: records.Layout
+    names: writer.Writer
+    signatures: Out
+    passed: Out
+    signatureNumbers: Known
+    signatureCount: integer
+
+    -- The module's functions and imports by name, and what gives a type its drop.
+    functions: Known
+    imports: Known
+    drops: {[integer]: string}
+
+    -- Whether functions get a revision, which takes a module of each alone.
+    revised: boolean
+end
+
+-- The IDs of a string and of a type, by the type's number in the unit.
+local function text(s: Sealer, value: string): integer
+    return writer.text(s.names, value) - 1
+end
+
+local function typeOf(s: Sealer, old: integer): integer
+    return writer.typeOf(s.names, old) - 1
+end
+
+local function passed(s: Sealer, out: Out, items: {graphs.Passed}): nil
+    for _, each in ipairs(items) do
+        put(out, typeOf(s, each.type))
+        put(out, each.mode | (each.from > 0 and layout.BORROWS or 0))
+        put(out, each.from > 0 and each.from - 1 or 0)
+    end
+end
+
+local function signature(s: Sealer, value: graphs.Signature): integer
+    local flags = (value.fails and layout.FAILS or 0)
+        | (value.suspends and layout.SUSPENDS or 0)
+        | (value.frees and layout.FREES or 0)
+    local parameters, results = #value.parameters, #value.results
+    local body: Out = {}
+    passed(s, body, value.parameters)
+    passed(s, body, value.results)
+    local key = ("%d %d %d "):format(flags, parameters, results) .. table.concat(body)
+    local known = s.signatureNumbers[key]
+    if known ~= nil then
+        return known as integer
+    end
+    local start = #s.passed // 3
+    for _, each in ipairs(body) do
+        s.passed[#s.passed + 1] = each
+    end
+    put(s.signatures, flags)
+    put(s.signatures, parameters > 0 and start or 0)
+    put(s.signatures, parameters)
+    put(s.signatures, results > 0 and start + parameters or 0)
+    put(s.signatures, results)
+    local number = s.signatureCount
+    s.signatureNumbers[key], s.signatureCount = number, number + 1
+
+    return number
+end
+
+local function constant(s: Sealer, out: Out, value: any): nil
+    if type(value) == "boolean" then
+        put(out, value and layout.TRUE or layout.FALSE)
+    elseif math.type(value) == "integer" then
+        put(out, layout.INTEGER)
+        putWord(out, value as integer)
+    elseif type(value) == "number" then
+        put(out, layout.FLOAT)
+        putWord(out, scalars.bitsOf("f64", value as number))
+    elseif type(value) == "string" then
+        put(out, layout.TEXT)
+        put(out, text(s, value as string))
+    elseif type(value) == "table" then
+        local items = value as {any}
+        put(out, layout.LIST)
+        put(out, #items)
+        for _, each in ipairs(items) do
+            constant(s, out, each)
+        end
+    else
+        error("typed IR module: a constant can't be a " .. type(value), 0)
+    end
+end
+
+-- The side words of an operation's immediates.
+local function immediates(s: Sealer, value: graphs.Immediates): Out
+    local held = value as {[string]: any}
+    local out: Out = {}
+    local mask: integer = 0
+    for _, part in ipairs(layout.IMMEDIATES) do
+        if held[part.name] ~= nil then
+            mask = mask | part.bit
+        end
+    end
+    put(out, mask)
+    for _, part in ipairs(layout.IMMEDIATES) do
+        local each = held[part.name]
+        if each ~= nil then
+            if part.name == "proof" then
+                -- An operation of the function, so it is numbered as they are.
+                put(out, (each as integer) - 1)
+            elseif part.is == "number" then
+                put(out, each as integer)
+            elseif part.is == "numbers" then
+                put(out, #(each as {integer}))
+                for _, item in ipairs(each as {integer}) do
+                    put(out, item)
+                end
+            elseif part.is == "text" then
+                put(out, text(s, each as string))
+            elseif part.is == "type" then
+                put(out, typeOf(s, each as integer))
+            elseif part.is == "signature" then
+                put(out, signature(s, each as graphs.Signature))
+            else
+                constant(s, out, each)
+            end
+        end
+    end
+
+    return out
+end
+
+-- The ID of each value of `g`, and the values in that order.
+local function numbered(g: graphs.Graph): ({[integer]: integer}, {integer})
+    local ids: {[integer]: integer}, order: {integer} = {}, {}
+
+    local function define(start: integer, count: integer): nil
+        for index = start, start + count - 1 do
+            local value = g.defined[index]
+            if ids[value] ~= nil then
+                error(("typed IR module: %s defines value %d twice"):format(g.name, value), 0)
+            end
+            ids[value] = #order
+            order[#order + 1] = value
+        end
+    end
+
+    for block = 1, #g.firsts do
+        define(g.parameterStarts[block], g.parameterCounts[block])
+        for at = g.firsts[block], g.firsts[block] + g.counts[block] - 1 do
+            define(g.resultStarts[at], g.resultCounts[at])
+        end
+    end
+
+    return ids, order
+end
+
+local function need(needs: Needs, kind: integer, id: integer): nil
+    local key = ("%d %d"):format(kind, id)
+    if needs.known[key] == nil then
+        needs.known[key] = 1
+        put(needs.out, kind)
+        put(needs.out, id)
+    end
+end
+
+-- Notes that a function needs the one called `name`.
+local function needName(s: Sealer, needs: Needs, name: string): nil
+    if s.functions[name] ~= nil then
+        need(needs, layout.NEEDS_FUNCTION, s.functions[name] as integer)
+    elseif s.imports[name] ~= nil then
+        need(needs, layout.NEEDS_IMPORT, s.imports[name] as integer)
+    else
+        need(needs, layout.NEEDS_NAME, text(s, name))
+    end
+end
+
+-- Notes what operation `at` can reach: the function it names, any method of its
+-- member's name, and the drop of what it makes.
+local function needing(s: Sealer, needs: Needs, name: string, argument: integer, held: graphs.Immediates?): nil
+    local called = held?.name
+    if called ~= nil then
+        if name == "call.interface" then
+            need(needs, layout.NEEDS_MEMBER, text(s, called as string))
+        else
+            needName(s, needs, called as string)
+        end
+    end
+    local drop = argument > 0 and s.drops[argument] or nil
+    if drop ~= nil then
+        needName(s, needs, drop as string)
+    end
+end
+
+-- The values, with the fields its unfinished objects have put in `side`.
+local function valueWords(s: Sealer, g: graphs.Graph, ids: {[integer]: integer}, order: {integer}, side: Out): Out
+    local out: Out = {}
+    for _, old in ipairs(order) do
+        local flags: integer, origin: integer = g.modes[old] | (g.loaned[old] and layout.LOANED or 0), 0
+        local from, filled = g.origins[old], g.filled[old]
+        if filled ~= nil then
+            flags, origin = flags | layout.ORIGIN_FILLED, #side
+            put(side, #(filled as {integer}))
+            for _, id in ipairs(filled as {integer}) do
+                put(side, id)
+            end
+        elseif from > 0 then
+            if ids[from] == nil then
+                error(("typed IR module: %s has a borrow of a value nothing defines"):format(g.name), 0)
+            end
+            flags, origin = flags | layout.ORIGIN_VALUE, ids[from] as integer
+        elseif from < 0 then
+            flags, origin = flags | layout.ORIGIN_PARAMETER, -from - 1
+        end
+        put(out, typeOf(s, g.types[old]))
+        put(out, flags)
+        put(out, origin)
+    end
+
+    return out
+end
+
+-- The bytes of `g`'s body and what it needs.
+local function body(s: Sealer, g: graphs.Graph): (string, Needs)
+    local ids, order = numbered(g)
+    local needs = Needs(out = {}, known = {})
+    local side: Out = {}
+    local values = valueWords(s, g, ids, order, side)
+    local blocks: Out, rows: Out, column: Out, details: Out = {}, {}, {}, {}
+    local edges: Out, pool: Out = {}, {}
+    local detailNumbers: Known, sideStarts: Known = {}, {}
+    local detailCount: integer, edgeCount: integer, defined: integer = 0, 0, 0
+
+    local function read(start: integer, count: integer): {integer}
+        local out: {integer} = {}
+        for index = start, start + count - 1 do
+            local id = ids[g.operands[index]]
+            if id == nil then
+                error(("typed IR module: %s reads a value nothing defines"):format(g.name), 0)
+            end
+            out[#out + 1] = id as integer
+        end
+
+        return out
+    end
+
+    -- Where the side words of operation `at` start, the same for equal ones.
+    local function sideOf(held: graphs.Immediates): integer
+        local made = immediates(s, held)
+        local key = table.concat(made)
+        local known = sideStarts[key]
+        if known ~= nil then
+            return known as integer
+        end
+        local start = #side
+        for _, each in ipairs(made) do
+            side[#side + 1] = each
+        end
+        sideStarts[key] = start
+
+        return start
+    end
+
+    local function operation(at: integer): nil
+        local kind, argument, results = g.kinds[at], g.arguments[at], g.resultCounts[at]
+        local held, count = g.immediates[at], g.edgeCounts[at]
+        local flags: integer = 0
+        local operands = read(g.operandStarts[at], g.operandCounts[at])
+        local row: Out = {}
+        if argument > 0 then
+            flags = flags | records.ARGUMENT
+        end
+        put(row, argument > 0 and typeOf(s, argument) or 0)
+        if count > 0 then
+            flags = flags | records.EDGES
+        end
+        put(row, count > 0 and edgeCount or 0)
+        put(row, count)
+        if held ~= nil then
+            flags = flags | records.IMMEDIATES
+        end
+        put(row, held ~= nil and sideOf(held as graphs.Immediates) or 0)
+        local counted = not s.shape.control and records.GIVES[kind] ~= results
+        if counted then
+            flags = flags | records.RESULTS
+        end
+        put(row, counted and results or 0)
+        records.write(s.shape, put, rows, pool, kind, flags, results > 0 and defined or 0, results, operands)
+        defined += results
+        for edge = g.edgeStarts[at], g.edgeStarts[at] + count - 1 do
+            local passes = read(g.passedStarts[edge], g.passedCounts[edge])
+            local unwinds = g.targets[edge] == graphs.UNWIND
+            if unwinds and #passes > 0 then
+                error(g.name .. ": passes values to the standard unwind", 0)
+            end
+            put(edges, unwinds and 0 or g.targets[edge] - 1)
+            put(edges, #passes > 0 and #pool or 0)
+            put(edges, unwinds and layout.UNWIND or #passes)
+            for _, each in ipairs(passes) do
+                put(pool, each)
+            end
+        end
+        edgeCount += count
+        local number: integer = 0
+        if flags & records.DETAILED ~= 0 then
+            local key = table.concat(row)
+            local known = detailNumbers[key]
+            if known == nil then
+                number, detailNumbers[key] = detailCount, detailCount
+                detailCount += 1
+                details[#details + 1] = key
+            else
+                number = known as integer
+            end
+        end
+        put(column, number)
+        needing(s, needs, operations.OPERATIONS[kind].name, argument, held)
+    end
+
+    for block = 1, #g.firsts do
+        local parameters = g.parameterCounts[block]
+        put(blocks, parameters > 0 and defined or 0)
+        put(blocks, parameters)
+        put(blocks, g.firsts[block] - 1)
+        put(blocks, g.counts[block])
+        defined += parameters
+        for at = g.firsts[block], g.firsts[block] + g.counts[block] - 1 do
+            operation(at)
+        end
+    end
+    local head: Out = {}
+    for _, count in ipairs({#order, #g.firsts, #g.kinds, edgeCount, #pool, detailCount, #side}) do
+        put(head, count)
+    end
+    local parts: {string} = {}
+    for index, part in ipairs({head, values, blocks, rows, column, details, edges, pool, side}) do
+        parts[index] = table.concat(part)
+    end
+
+    return table.concat(parts), needs
+end
+
+-- The three sections of the types that were named.
+local function typeWords(s: Sealer): (Out, Out, Out)
+    local rows: Out, parts: Out, fields: Out = {}, {}, {}
+    -- What a type is made of is named before it is, so the list doesn't grow here.
+    for _, old in ipairs(s.names.types) do
+        local row = s.names.all.rows[old]
+        put(rows, layout.numberIn(layout.KINDS, row.kind))
+        put(rows, text(s, row.name))
+        put(rows, row.lanes)
+        put(rows, layout.numberIn(layout.HOLDINGS, row.holds))
+        put(rows, #row.of > 0 and #parts or 0)
+        put(rows, #row.of)
+        put(rows, #row.fields > 0 and #fields // 4 or 0)
+        put(rows, #row.fields)
+        for _, each in ipairs(row.of) do
+            put(parts, typeOf(s, each))
+        end
+        for _, field in ipairs(row.fields) do
+            put(fields, field.id)
+            put(fields, text(s, field.name))
+            put(fields, typeOf(s, field.type))
+            put(fields, layout.numberIn(layout.HOLDINGS, field.holds))
+        end
+    end
+
+    return rows, parts, fields
+end
+
+const NO_DIGEST: string = ("\0"):rep(layout.DIGEST_WORDS * layout.WORD_BYTES)
+
+-- `bytes` with 0s up to a multiple of the alignment.
+local function aligned(bytes: string): string
+    return bytes .. ("\0"):rep(-#bytes % layout.ALIGNMENT)
+end
+
+-- The whole of `sections`, by kind, where one that is left out is nil.
+local function assemble(sections: {[integer]: string}): string
+    local count: integer = 0
+    for kind = 0, #layout.SECTIONS - 1 do
+        count += sections[kind] ~= nil and 1 or 0
+    end
+    local place: integer = (layout.HEADER_WORDS + count * layout.ROW_WORDS) * layout.WORD_BYTES
+    place += -place % layout.ALIGNMENT
+    local start = place
+    local rows: Out, bodies: {string} = {}, {}
+    for kind = 0, #layout.SECTIONS - 1 do
+        local bytes = sections[kind]
+        if bytes ~= nil then
+            local section = layout.SECTIONS[kind + 1]
+            put(rows, kind)
+            put(rows, section.optional and 0 or layout.REQUIRED)
+            put(rows, place)
+            put(rows, #bytes)
+            put(rows, #bytes // section.stride)
+            put(rows, section.stride)
+            rows[#rows + 1] = kind == layout.BODIES and NO_DIGEST or wire.digest(bytes)
+            local whole = aligned(bytes)
+            bodies[#bodies + 1] = whole
+            place += #whole
+        end
+    end
+    local directory = table.concat(rows)
+    local head: Out = {layout.MAGIC}
+    put(head, layout.MAJOR)
+    put(head, layout.MINOR)
+    put(head, count)
+    put(head, place)
+    head[#head + 1] = wire.digest(directory)
+    local front = table.concat(head) .. directory
+
+    return front .. ("\0"):rep(start - #front) .. table.concat(bodies)
+end
+
+local write: function(units.Unit, records.Layout, boolean, boolean): string
+
+-- What tells revisions of `g` apart, whatever module it is in and however that numbers
+-- things: the digest of a module that has only it and what it names.
+local function revisionOf(s: Sealer, g: graphs.Graph): string
+    local alone = units.new("")
+    alone.types, alone.functions = s.unit.types, {g}
+
+    return wire.digest(write(alone, records.CURRENT, false, false))
+end
+
+local function functionRows(s: Sealer): (Out, Out, {string}, Out, Out)
+    local rows: Out, needs: Out, bodies: {string} = {}, {}, {}
+    local places: Out, positions: Out = {}, {}
+    local offset: integer = 0
+    for index, g in ipairs(s.unit.functions) do
+        local bytes, needed = body(s, g)
+        put(rows, text(s, g.name))
+        put(rows, signature(s, g.signature))
+        put(rows, #g.kinds)
+        put(rows, offset)
+        put(rows, #bytes)
+        put(rows, #needed.out > 0 and #needs // 2 or 0)
+        put(rows, #needed.out // 2)
+        rows[#rows + 1] = wire.digest(bytes)
+        rows[#rows + 1] = s.revised and revisionOf(s, g) or NO_DIGEST
+        for _, each in ipairs(needed.out) do
+            needs[#needs + 1] = each
+        end
+        bodies[index] = bytes
+        offset += #bytes
+        put(places, #positions)
+        for _, position in ipairs(g.positions) do
+            put(positions, position)
+        end
+    end
+
+    return rows, needs, bodies, places, positions
+end
+
+-- The functions in the order of their names.
+local function nameWords(s: Sealer): Out
+    local order: {integer} = {}
+    for index in ipairs(s.unit.functions) do
+        order[index] = index
+    end
+    table.sort(order, function(a, b): boolean
+        return s.unit.functions[a].name < s.unit.functions[b].name
+    end)
+    local out: Out = {}
+    for _, index in ipairs(order) do
+        put(out, index - 1)
+    end
+
+    return out
+end
+
+local function index(unit: units.Unit): (Known, Known, {[integer]: string})
+    local functions: Known, imports: Known, drops: {[integer]: string} = {}, {}, {}
+    for number, import in ipairs(unit.imports) do
+        imports[import.name] = number - 1
+    end
+    for number, g in ipairs(unit.functions) do
+        if functions[g.name] ~= nil or imports[g.name] ~= nil then
+            error("typed IR module: has two functions called " .. g.name, 0)
+        end
+        functions[g.name] = number - 1
+    end
+    for _, method in ipairs(unit.methods) do
+        if method.member == units.DROP then
+            drops[method.type] = method.calls
+        end
+    end
+
+    return functions, imports, drops
+end
+
+write = function(unit, shape, placed, revised)
+    local functions, imports, drops = index(unit)
+    local s = Sealer(
+        unit = unit,
+        shape = shape,
+        names = writer.new(unit.types),
+        signatures = {},
+        passed = {},
+        signatureNumbers = {},
+        signatureCount = 0,
+        functions = functions,
+        imports = imports,
+        drops = drops,
+        revised = revised
+    )
+    local entry = functions[unit.entry]
+    if unit.entry ~= "" and entry == nil then
+        error("typed IR module: begins at " .. unit.entry .. ", which there isn't", 0)
+    end
+    -- What names comes ahead of what is named, so the shared tables are whole when they
+    -- are written.
+    local manifest: Out, features: Out, imported: Out = {}, {}, {}
+    local methods: Out, variables: Out = {}, {}
+    put(manifest, text(s, unit.module))
+    put(manifest, entry ~= nil and 1 or 0)
+    put(manifest, entry or 0)
+    for _, feature in ipairs(unit.features) do
+        put(features, text(s, feature))
+    end
+    for _, import in ipairs(unit.imports) do
+        put(imported, text(s, import.name))
+        put(imported, layout.numberIn(layout.IMPORT_KINDS, import.kind))
+        put(imported, signature(s, import.signature))
+    end
+    for _, method in ipairs(unit.methods) do
+        put(methods, typeOf(s, method.type))
+        put(methods, text(s, method.member))
+        put(methods, text(s, method.calls))
+    end
+    for _, variable in ipairs(unit.variables) do
+        put(variables, typeOf(s, variable))
+    end
+    local rows, needs, bodies, places, positions = functionRows(s)
+    local types, parts, fields = typeWords(s)
+    local strings: Out, offset: integer = {}, 0
+    for _, each in ipairs(s.names.strings) do
+        put(strings, offset)
+        put(strings, #each)
+        offset += #each
+    end
+    local sections: {
+        [integer]: string
+    } = {
+        [layout.STRINGS] = table.concat(strings),
+        [layout.TEXTS] = table.concat(s.names.strings),
+        [layout.TYPES] = table.concat(types),
+        [layout.PARTS] = table.concat(parts),
+        [layout.FIELDS] = table.concat(fields),
+        [layout.SIGNATURES] = table.concat(s.signatures),
+        [layout.PASSED] = table.concat(s.passed),
+        [layout.FUNCTIONS] = table.concat(rows),
+        [layout.NAMES] = table.concat(nameWords(s)),
+        [layout.NEEDS] = table.concat(needs),
+        [layout.IMPORTS] = table.concat(imported),
+        [layout.METHODS] = table.concat(methods),
+        [layout.VARIABLES] = table.concat(variables),
+        [layout.FEATURES] = table.concat(features),
+        [layout.MANIFEST] = table.concat(manifest),
+        [layout.BODIES] = table.concat(bodies)
+    }
+    if placed then
+        sections[layout.PLACES], sections[layout.POSITIONS] = table.concat(places), table.concat(positions)
+    end
+
+    return assemble(sections)
+end
+
+--- The bytes of `unit`.
+--- @raises string when it names a value or a constant that can't be written
+export function seal(unit: units.Unit): string
+    return write(unit, records.CURRENT, true, true)
+end
+
+--- The bytes of `unit` with the records of `shape`, for the benchmark of layouts.
+export function sealAs(unit: units.Unit, shape: records.Layout): string
+    return write(unit, shape, true, true)
+end
+
+--- The bytes of `g` alone, whose types are `types`: what the verifier reads of a
+--- function that was just made.
+export function graph(g: graphs.Graph, types: graphs.Types): string
+    local alone = units.new("")
+    alone.types, alone.functions = types, {g}
+
+    return write(alone, records.CURRENT, true, false)
+end

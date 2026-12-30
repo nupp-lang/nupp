@@ -3,7 +3,9 @@
 
 const ir = require("nupp.compiler.backend.ir")
 const operations = require("nupp.core.ir.operations")
-const {type Graph, type Immediates, type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
+const {type Immediates, type Passed, type Signature} = require("nupp.core.ir.graph")
+const {type Types} = require("nupp.core.lowering.own.typed.shapes")
+const {type Graph} = require("nupp.core.lowering.own.typed.reading")
 const {type Point} = require("nupp.core.ir.points")
 const reading = require("nupp.core.lowering.own.typed.reading")
 
@@ -201,18 +203,19 @@ export function signatureOf(l: Lowering, at: integer): Signature
     end
     local g = l.g
 
-    local function passed(run: {integer}, start: integer, count: integer): {Passed}
+    local function passed(value: function(Graph, integer): integer, start: integer, count: integer): {Passed}
         local all: {Passed} = {}
         for place = start, start + count - 1 do
-            all[#all + 1] = {type = reading.typeOf(g, run[place]), mode = reading.modeOf(g, run[place]), from = 0}
+            local id = value(g, place)
+            all[#all + 1] = {type = reading.typeOf(g, id), mode = reading.modeOf(g, id), from = 0}
         end
 
         return all
     end
 
     return {
-        parameters = passed(g.operands, reading.operandsFrom(g, at), reading.operandCount(g, at)),
-        results = passed(g.defined, reading.resultsFrom(g, at), reading.resultCount(g, at)),
+        parameters = passed(reading.valueAt, reading.operandsFrom(g, at), reading.operandCount(g, at)),
+        results = passed(reading.definedAt, reading.resultsFrom(g, at), reading.resultCount(g, at)),
         fails = true,
         suspends = true,
         frees = true
