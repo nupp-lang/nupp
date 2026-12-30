@@ -311,7 +311,8 @@ export function install(c: state.Checker): Ops
     -- Cleanups
     ---------------------------------------------------------------------
 
-    local function addRegistration(node, cleanup, after)
+    local function addRegistration(declared, cleanup, after)
+        local node = declared and (c.declaringTokens[declared] or declared)
         if not node or cleanup.kind ~= "function" then
             return
         end
@@ -662,7 +663,7 @@ export function install(c: state.Checker): Ops
                             and cleanupEntry.definition.filename == c.filename
                             and cleanupEntry.definition
                             or nil
-                        cleanup.token = localDefinition and localDefinition.token or nil
+                        c.cleanupDefinitions[cleanup] = localDefinition
                         cleanup.visibleBody = localDefinition
                             and (not c.declarationFile or c.result.moduleName == "nupp.prelude")
                             or nil
