@@ -72,6 +72,7 @@ const {
     DYNAMIC,
     DYNAMIC_CALLS,
     DYNAMIC_UNARY,
+    arithmetic,
     canHaveMethods,
     concatenated,
     dynamic,
@@ -367,7 +368,10 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
 
             return equal(p, args)
         end
-        case "Add", "Sub", "Mul", "Mod", "Lt", "Le" -> do
+        case "Add", "Sub", "Mul" -> do
+            return arithmetic(p, DYNAMIC[op] as string, args, p.of.its.source.typed.wraps[dst])
+        end
+        case "Mod", "Lt", "Le" -> do
             return dynamic(p, "dynamic.binary", DYNAMIC[op] as string, args)
         end
         case "Len" -> do

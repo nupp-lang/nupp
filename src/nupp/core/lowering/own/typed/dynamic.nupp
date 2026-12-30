@@ -317,7 +317,7 @@ export function dynamic(l: Lowering, at: integer, name: string): boolean
             yield true
         end
         case "dynamic.binary", "dynamic.unary" -> do
-            -- `add.wrapping` is `addWrapping`.
+            -- Such as `addWrapping`, `subWrapping` or `mulWrapping` for `mul.wrapping`.
             local code = (immediates.code as string):gsub("%.wrapping$", "Wrapping")
             calls.callRuntime(l, at, DYNAMIC .. name:sub(9) .. "." .. code)
             yield true

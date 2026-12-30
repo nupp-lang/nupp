@@ -3822,6 +3822,7 @@ local supportPaths = {
     {"nupp.runtime.core.corestorage", "src/nupp/runtime/core/corestorage.nupp"},
     {"nupp.runtime.core.storagepages", "src/nupp/runtime/core/storagepages.nupp"},
     {"nupp.runtime.vm.claims", "src/nupp/runtime/vm/claims.nupp"},
+    {"nupp.runtime.vm.ownerorder", "src/nupp/runtime/vm/ownerorder.nupp"},
     {"nupp.runtime.vm.weaklinks", "src/nupp/runtime/vm/weaklinks.nupp"},
     {"nupp.runtime.vm.nativeobjects", "src/nupp/runtime/vm/nativeobjects.nupp"},
     {"nupp.runtime.vm.snapshotcards", "src/nupp/runtime/vm/snapshotcards.nupp"},

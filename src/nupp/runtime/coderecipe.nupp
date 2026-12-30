@@ -4,6 +4,7 @@
 -- image replays the chunks in admission order to get the same function IDs.
 
 const hostcalls = require("nupp.runtime.hostcalls")
+const chunkcode = require("nupp.runtime.chunkcode")
 
 export type Source = {
     path: string,
@@ -13,6 +14,10 @@ export type Source = {
 
 export type Recipe = {
     chunks: {string},
+
+    --- The modules of the typed IR it took in, in order.
+    typed: {string}?,
+
     routes: string?,
     sources: {[string]: Source}?
 }
@@ -65,12 +70,20 @@ export function capture(): Recipe
         chunks[#chunks + 1] = event:sub(9)
     end
 
-    return {chunks = chunks, routes = hostcalls.snapshotchunk(-1), sources = next(sources) ~= nil and sources or nil}
+    return {
+        chunks = chunks,
+        typed = #chunkcode.taken > 0 and chunkcode.taken or nil,
+        routes = hostcalls.snapshotchunk(-1),
+        sources = next(sources) ~= nil and sources or nil
+    }
 end
 
 export function replay(recipe: Recipe): nil
     for _, chunk in ipairs(recipe.chunks) do
         assert(hostcalls.install(chunk) ~= nil, "core: cannot replay an admitted chunk")
+    end
+    for _, chunk in ipairs(recipe.typed or {}) do
+        assert(chunkcode.install(chunk, "chunk") ~= nil, "core: cannot replay an admitted chunk")
     end
     if recipe.routes ~= nil then
         assert(hostcalls.hotreplace(recipe.routes, false), "core: cannot replay published routes")

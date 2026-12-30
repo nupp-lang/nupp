@@ -1,0 +1,60 @@
+@!internal
+
+--[[
+The code a running program takes in: what `load`, a require of a source and `nupp run`
+start. It is bytecode the core installs, or a module of the typed IR, which is what a
+program that is native code runs, as it has nothing that reads bytecode. Either is known
+by an entry, a number of its own.
+]]
+
+const hostcalls = require("nupp.runtime.hostcalls")
+const coresystem = require("nupp.runtime.provider.coresystem")
+
+--- Whether what this program compiles as it runs is typed IR.
+export const typed: boolean = coresystem.native or os.getenv("NUPP_CHUNKS") == "ir"
+
+-- The first bytes of bytecode, and of the typed IR (nupp.core.ir.layout).
+const BYTECODE = "\27"
+const IR = "NUPPIR"
+
+-- What runs the typed IR, by a name that a program without the compiler hasn't.
+const EVALUATOR = "nupp.core.ir.hosted"
+
+--- The modules of the typed IR taken in so far, in order. One's entry is its place,
+--- below 0.
+export const taken: {string} = {}
+
+local starts: {[integer]: function(): any} = {}
+
+--- Whether `text` is code and not source.
+export function isCode(text: string): boolean
+    return text:sub(1, #BYTECODE) == BYTECODE or text:sub(1, #IR) == IR
+end
+
+--- Takes in the code `bytes`, whose errors name `name` where it doesn't say itself what
+--- it is from, and answers its entry, or nil where this program can't run it.
+export function install(bytes: string, name: string): integer?
+    if bytes:sub(1, #IR) ~= IR then
+        return hostcalls.install(bytes)
+    end
+    local loader: function(string): any = require
+    local found, evaluator = pcall(loader, EVALUATOR)
+    if not found then
+        return nil
+    end
+    taken[#taken + 1] = bytes
+    local entry = -#taken
+    starts[entry] = evaluator.load(bytes, name) as function(): any
+
+    return entry
+end
+
+--- Starts the code whose entry is `entry` and answers what it gives.
+export function start(entry: integer): any
+    local own = starts[entry]
+    if own ~= nil then
+        return own()
+    end
+
+    return hostcalls.start(entry)
+end
