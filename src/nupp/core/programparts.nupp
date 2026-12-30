@@ -1,0 +1,68 @@
+--[[
+What the code of some of a program's functions asks of the rest of the program
+(nupp.core.nativeprogram), so that several processes can each write a part of a large one.
+Its text is a word for each thing and then its bytes, as a constant's name can have any.
+]]
+
+const {type Constant} = require("nupp.core.lowering.own.typed.unit")
+
+--- How many constants the functions of one part can read: the run of constants has this
+--- many places for each part but the last.
+export const PLACES = 0x40000
+
+export type Found = {
+    --- The constants the code reads, in the order of their places.
+    constants: {Constant},
+
+    --- The names of the functions it calls.
+    called: {string},
+
+    --- The numbers of the functions that can suspend, from 1.
+    goesOn: {integer}
+}
+
+local function put(out: {string}, kind: string, text: string): nil
+    out[#out + 1] = ("%s %d\n%s\n"):format(kind, #text, text)
+end
+
+--- `found` as text.
+export function write(found: Found): string
+    local out: {string} = {}
+    for _, constant in ipairs(found.constants) do
+        put(out, "constant." .. constant.kind, constant.key)
+    end
+    for _, name in ipairs(found.called) do
+        put(out, "call", name)
+    end
+    for _, id in ipairs(found.goesOn) do
+        put(out, "suspends", tostring(id))
+    end
+
+    return table.concat(out)
+end
+
+--- What `write` gave as `text`.
+--- @raises string when it is something else
+export function read(text: string): Found
+    local found: Found = {constants = {}, called = {}, goesOn = {}}
+    local at = 1
+    while at <= #text do
+        local _, last, what, count = text:find("^([%w.]+) (%d+)\n", at)
+        local length = math.tointeger(tonumber(count))
+        if last == nil or length == nil then
+            error("a part of a program is cut short", 0)
+        end
+        local from = last as integer + 1
+        local body = text:sub(from, from + (length as integer) - 1)
+        at = from + (length as integer) + 1
+        if what == "call" then
+            found.called[#found.called + 1] = body
+        elseif what == "suspends" then
+            found.goesOn[#found.goesOn + 1] = math.tointeger(tonumber(body)) as integer
+        else
+            found.constants[#found.constants + 1] = {kind = (what as string):sub(#"constant." + 1), key = body}
+        end
+    end
+
+    return found
+end

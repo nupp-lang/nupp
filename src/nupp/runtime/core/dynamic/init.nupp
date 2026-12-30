@@ -15,6 +15,7 @@ const wide = require("nupp.runtime.core.coreintegers")
 const strings = require("nupp.runtime.core.corestrings")
 const guestmeta = require("nupp.runtime.core.guestmeta")
 const guestscope = require("nupp.runtime.core.guestscope")
+const guestvalues = require("nupp.runtime.core.guestvalues")
 const nativeclaims = require("nupp.runtime.core.claims")
 const codes = require("nupp.runtime.core.nativecodes")
 const nativestate = require("nupp.runtime.core.nativestate")
@@ -98,6 +99,31 @@ export function unbox(ctx: voidptr, value: uint64): uint64
     nativeclaims.releaseAny(ctx, value)
 
     return bits
+end
+
+--- Leaves the number `value` is where a call leaves its first result, as an i64's bits
+--- where `wanted` is `codes.INTEGER` and else as an f64's, and answers 0. A whole float
+--- is the integer it equals, and an integer the float next to it. Otherwise answers
+--- `codes.NO_NUMBER` or `codes.NOT_WHOLE`.
+export function number(ctx: voidptr, value: uint64, wanted: uint64): uint64
+    local held = plain(value)
+    local bits = held
+    if wide.isInteger(held) then
+        bits = wide.bitsOf(held)
+        if wanted ~= codes.INTEGER then
+            bits = wide.toFloatBits(bits)
+        end
+    elseif not guestvalues.isfloat(held) then
+        return codes.NO_NUMBER
+    elseif wanted == codes.INTEGER then
+        if not wide.integralFloat(held) then
+            return codes.NOT_WHOLE
+        end
+        bits = wide.floatToBits(held)
+    end
+    native.store64(ctx, nativestate.resultAt(0ULL), bits)
+
+    return 0ULL
 end
 
 --- Whether `value` is a function.

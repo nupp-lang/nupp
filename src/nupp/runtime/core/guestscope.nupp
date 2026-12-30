@@ -8,6 +8,7 @@ const os = require("nupp.runtime.vm.os")
 const arena = require("nupp.runtime.vm.arena")
 const heap = require("nupp.runtime.vm.heap")
 const collector = require("nupp.runtime.vm.collector")
+const claims = require("nupp.runtime.vm.claims")
 const pages = require("nupp.runtime.core.pagemappings")
 const servicescope = require("nupp.runtime.core.servicescope")
 const context = require("nupp.runtime.core.context")
@@ -783,6 +784,23 @@ export function newTable(ctx: voidptr): uint64
     end
 end
 
+--- Keeps `value`, or 0 for none, in the word `at` of the Services for as long as it
+--- stays there. In a heap that counts, the Services claim it.
+export function keep(ctx: voidptr, at: int64, value: uint64): nil
+    @unsafe do
+        local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
+        local h = native.pointer(guestHeap(ctx)) as heap.Heap*
+        local before = native.load64(services, at)
+        if h.claims ~= 0ULL then
+            claims.adopt(native.pointer(h.claims) as claims.Queue*, value)
+        end
+        native.store64(services, at, value)
+        if h.claims ~= 0ULL then
+            claims.release(h, native.pointer(h.claims) as claims.Queue*, before)
+        end
+    end
+end
+
 -- The closure of function `target`, which captures nothing: made the first
 -- time one is asked for, so every use of the function is the same value.
 export function capturelessClosure(ctx: voidptr, target: uint64): uint64
@@ -790,7 +808,7 @@ export function capturelessClosure(ctx: voidptr, target: uint64): uint64
         local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
         local at = native.fieldOffset<Services>("closures")
         if native.load64(services, at) == 0ULL then
-            native.store64(services, at, values.TAG_OBJ | newTable(ctx))
+            keep(ctx, at, values.TAG_OBJ | newTable(ctx))
         end
         local known = native.load64(services, at) & values.PAYLOAD
         local key = values.TAG_INTEGER | target
@@ -842,7 +860,7 @@ export function resultPack(ctx: voidptr, results: uint64): uint64
     local held = native.load64(services, at)
     if held == 0ULL then
         local t = newTable(ctx)
-        native.store64(services, at, values.TAG_OBJ | t)
+        keep(ctx, at, values.TAG_OBJ | t)
 
         return t
     end
@@ -1089,6 +1107,11 @@ export function raise(ctx: voidptr, value: uint64, level: uint64): nil
     end
 end
 
+--- Whether this instance of the program is a worker's.
+export function isworker(): boolean
+    return nupp_worker_request_bytes() >= 0
+end
+
 -- Arms the worker's automatic cancellation checks for its protected job
 -- call. A finite caller-supplied instruction budget still takes precedence.
 export function workercancellation(ctx: voidptr, value: uint64): uint64
@@ -1099,7 +1122,7 @@ export function workercancellation(ctx: voidptr, value: uint64): uint64
             native.store64(services, field, 0ULL)
             native.store64(ctx, context.REMAINING, context.UNLIMITED)
         end
-    elseif native.load64(ctx, context.REMAINING) == context.UNLIMITED and nupp_worker_request_bytes() >= 0 then
+    elseif native.load64(ctx, context.REMAINING) == context.UNLIMITED and isworker() then
         native.store64(services, field, value)
         native.store64(ctx, context.REMAINING, 0ULL)
     end

@@ -1,6 +1,7 @@
 --[[
-Goes on from a save (nupp.core.ir.saveformat) in a program that is the same as the one that
-was saved, on any machine. The bytes can be anything: what they say is checked against the
+Goes on from a save (nupp.core.ir.saveformat) on any machine, in the program that was saved
+or one where some functions were edited. A frame of an edited one is made anew from what the
+saved one had, by the names of its variables (nupp.core.ir.schema). The bytes can be anything: what they say is checked against the
 program before any of it is the program's, and a save that is refused leaves the program as
 it was.
 ]]
@@ -13,7 +14,7 @@ local modules = require("nupp.core.ir.module")
 local objects = require("nupp.core.ir.objects")
 local points = require("nupp.core.ir.points")
 local reader = require("nupp.core.ir.reader")
-local save = require("nupp.core.ir.save")
+local saveframes = require("nupp.core.ir.saveframes")
 local scalars = require("nupp.core.ir.scalars")
 local tasks = require("nupp.core.ir.task")
 local view = require("nupp.core.ir.view")
@@ -36,6 +37,7 @@ local record Restorer
 
     -- The program's number of each type of the save.
     types: {integer}
+    functions: {saveframes.Saved}
 
     -- The objects by number, and what each was made as.
     objects: {any}
@@ -49,7 +51,11 @@ local record Restorer
 
     -- The values something claims.
     claimed: {any}
+
+    -- Those of the claimed that an edited function has no use for.
+    released: {any}
     entries: {Entry}
+    metatables: {[objects.Object]: objects.Object}
     variables: {[integer]: any}
     waiting: {tasks.Task}
     beside: {any}
@@ -132,14 +138,13 @@ local function program(r: Reader, s: Restorer): nil
     end
 end
 
--- The name of the next function, which has to be the program's and do what it did.
-local function code(r: Reader, s: Restorer): string
-    local name = text(r)
-    if text(r) ~= save.revision(s.program, name) then
-        refuse(r, "is of another revision of " .. name)
-    end
+-- The next function.
+local function function_(r: Reader, s: Restorer): saveframes.Saved
+    return s.functions[among(r, 1, #s.functions, "function")]
+end
 
-    return name
+local function code(r: Reader, s: Restorer): string
+    return function_(r, s).name
 end
 
 local function typeNumber(r: Reader, s: Restorer): integer
@@ -295,7 +300,7 @@ local function tableBody(r: Reader, s: Restorer, object: objects.Object): nil
     object.entries = entries
     local metatable = reference(r, s, object.shape.type, true)
     if metatable ~= objects.NIL then
-        entries.metatable = metatable as objects.Object
+        s.metatables[object] = metatable as objects.Object
         s.claimed[#s.claimed + 1] = metatable
     end
     entries.frozen = flag(r)
@@ -403,15 +408,79 @@ local function begun(r: Reader, s: Restorer, value: any, type: integer, filled: 
     s.unfinished[object] = true
 end
 
+-- `value`, a constant of the source, as a value of type `number`.
+local function made(s: Restorer, number: integer, value: any): any
+    local row = s.all.rows[number]
+    if value == nil then
+        return objects.NIL
+    elseif row.kind == "any" then
+        return dynamic.dynamic(s.program, value)
+    elseif row.kind == "optional" then
+        return objects.Some(value = made(s, row.of[1], value))
+    end
+
+    return value
+end
+
+-- The values a frame of an edited function has at `going`, by their place among what
+-- its point saves, from the words of the frame `old`.
+local function remade(
+    r: Reader,
+    s: Restorer,
+    g: view.View,
+    old: saveframes.Point,
+    going: saveframes.Going
+): {[integer]: any}
+    local had: {[integer]: any} = {}
+    for index, type in ipairs(old.types) do
+        -- The function that runs is written apart.
+        if type ~= 0 then
+            had[index] = words(r, s, type)
+        end
+    end
+    for _, index in ipairs(going.match.released) do
+        if old.frame.entries[index].filled ~= nil then
+            refuse(r, "has an unfinished object that " .. g.name .. " has no use for now")
+        end
+        s.claimed[#s.claimed + 1] = had[index]
+        s.released[#s.released + 1] = had[index]
+    end
+    local out: {[integer]: any} = {}
+    for index, value in ipairs(going.point.saved) do
+        local source = going.match.entries[index]
+        if value == points.CLOSURE then
+            continue
+        elseif source.from > 0 then
+            out[value] = had[source.from]
+        else
+            out[value] = made(s, view.typeOf(g, value), (source.constant as {value: any}).value)
+        end
+    end
+
+    return out
+end
+
 local function frame(r: Reader, s: Restorer, t: tasks.Task, started: boolean): tasks.Frame
-    local name = code(r, s)
+    local saved = function_(r, s)
+    local name = saved.name
     local found = tasks.functionNamed(s.program, name)
     if found == nil then
         refuse(r, "calls " .. name .. ", which there isn't")
     end
     local g = found as view.View
     local at: integer, number = 0, reader.number(r)
-    local point = format.pointOf(g, number)
+    local point: points.Point? = nil
+    local old: saveframes.Point?, going: saveframes.Going? = nil, nil
+    if started and saved.edited then
+        old = saved.points[number]
+        if old == nil then
+            refuse(r, ("waits at point %d of %s, which it doesn't describe"):format(number, name))
+        end
+        going = saveframes.going(r, s.program, name, old as saveframes.Point)
+        point = (going as saveframes.Going).point
+    else
+        point = format.pointOf(g, number)
+    end
     if started then
         if point == nil then
             refuse(r, ("waits at point %d of %s, which there isn't"):format(number, name))
@@ -438,8 +507,8 @@ local function frame(r: Reader, s: Restorer, t: tasks.Task, started: boolean): t
     if started then
         values = format.saved(point as points.Point)
         for _, each in ipairs(format.constants(g, at)) do
-            local made = evaluate.HANDLERS["const"] as evaluate.Handler
-            made(t, f, each)
+            local again = evaluate.HANDLERS["const"] as evaluate.Handler
+            again(t, f, each)
         end
     else
         local first, parameters = view.parametersOf(g, 0)
@@ -447,8 +516,17 @@ local function frame(r: Reader, s: Restorer, t: tasks.Task, started: boolean): t
             values[index] = first + index - 1
         end
     end
+    local others: {[integer]: any}? = nil
+    if going ~= nil then
+        others = remade(r, s, g, old as saveframes.Point, going as saveframes.Going)
+    end
     for _, value in ipairs(values) do
-        local came = words(r, s, view.typeOf(g, value))
+        local came: any
+        if others ~= nil then
+            came = (others as {[integer]: any})[value]
+        else
+            came = words(r, s, view.typeOf(g, value))
+        end
         f.values[value] = came
         if started and (point as points.Point).filled[value] ~= nil then
             begun(r, s, came, view.typeOf(g, value), (point as points.Point).filled[value] as {integer})
@@ -601,18 +679,22 @@ end
 
 --- The tasks of the save `bytes`, ready to go on in `p`, and what was saved beside
 --- them. The variables of `p` become the saved ones.
+--- What an edited function has no use for is released, and ends as the program goes on.
 --- @raises string that says why it can't, and then `p` is as it was
 export function restore(p: tasks.Program, bytes: string): Restored
     local s = Restorer(
         program = p,
         all = p.types,
         types = {},
+        functions = {},
         objects = {},
         tags = {},
         placeTypes = {},
         unfinished = {},
         claimed = {},
+        released = {},
         entries = {},
+        metatables = {},
         variables = {},
         waiting = {},
         beside = {}
@@ -632,6 +714,8 @@ export function restore(p: tasks.Program, bytes: string): Restored
             types(r, s)
         elseif kind == format.PROGRAM then
             program(r, s)
+        elseif kind == format.FUNCTIONS then
+            s.functions = saveframes.read(r, s.program, s.types)
         elseif kind == format.SHELLS then
             shells(r, s)
         elseif kind == format.BODIES then
@@ -653,6 +737,12 @@ export function restore(p: tasks.Program, bytes: string): Restored
     end
     p.variables = s.variables
     p.heap.live += live
+    for object, metatable in pairs(s.metatables) do
+        p.heap.metatables[object] = metatable
+    end
+    for _, value in ipairs(s.released) do
+        objects.release(p.heap, value)
+    end
 
     return {waiting = s.waiting, beside = s.beside}
 end

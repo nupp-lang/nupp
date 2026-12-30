@@ -66,11 +66,16 @@ end
 
 local function survey(m: any, shard: any, of: any): nil
     local ok: any, begun: any = timed("verify", function(): any
-        return units.begin(m, nativestate.RESULTS, context.SERVICE_SCOPE, nativestate.CONSTANTS, function(
-            type_: any
-        ): any
-            return type_ + 1
-        end)
+        return units.begin(
+            m,
+            nativestate.RESULTS,
+            context.SERVICE_SCOPE,
+            nativestate.CONSTANTS,
+            nativestate.RESUMING,
+            function(type_: any): any
+                return type_ + 1
+            end
+        )
     end)
     if not ok then
         refused("verify", m.name, begun)
@@ -91,34 +96,28 @@ local function survey(m: any, shard: any, of: any): nil
         end
         counts.lowered += 1
         for _, backend in ipairs(backends.backends) do
-            local whole = true
-            for _, f in ipairs({begun.lowered.functions[id], begun.lowered.resumed[id]}) do
-                local compiles: any, code: any = timed(backend.target.name, function(): any
-                    return backend.encode.run(f, backend.allocate.run(f, {}), {})
-                end)
-                if compiles then
-                    local size: any = code.words ~= nil and #code.words * 4 or #code.bytes
-                    counts.bytes[backend.target.name] = (counts.bytes[backend.target.name] or 0) + size
-                else
-                    whole = false
-                    refused(backend.target.name, g.name, code)
-                end
-                -- A backend may change the function, so the next one gets it anew.
-                units.add(begun, id)
-            end
-            if whole then
+            local compiles: any, code: any = timed(backend.target.name, function(): any
+                local f: any = begun.lowered.functions[id]
+                return backend.encode.run(f, backend.allocate.run(f, {}), {})
+            end)
+            if compiles then
+                local size: any = code.words ~= nil and #code.words * 4 or #code.bytes
+                counts.bytes[backend.target.name] = (counts.bytes[backend.target.name] or 0) + size
                 counts.compiled[backend.target.name] = (counts.compiled[backend.target.name] or 0) + 1
+            else
+                refused(backend.target.name, g.name, code)
+            end
+            -- A backend may change the function, so the next one gets it anew.
+            units.add(begun, id)
+        end
+        local made: any = begun.lowered.functions[id]
+        counts.instructions += #made.op
+        for _, name in ipairs(made.importNames) do
+            if name:sub(1, #"nupp.runtime.") == "nupp.runtime." then
+                counts.runtime[name] = (counts.runtime[name] or 0) + 1
             end
         end
-        for _, f in ipairs({begun.lowered.functions[id], begun.lowered.resumed[id]}) do
-            counts.instructions += #f.op
-            for _, name in ipairs(f.importNames) do
-                if name:sub(1, #"nupp.runtime.") == "nupp.runtime." then
-                    counts.runtime[name] = (counts.runtime[name] or 0) + 1
-                end
-            end
-        end
-        begun.lowered.functions[id], begun.lowered.resumed[id] = nil, nil
+        begun.lowered.functions[id] = nil
     end
 end
 

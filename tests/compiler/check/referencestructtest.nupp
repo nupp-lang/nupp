@@ -260,8 +260,20 @@ function M.equalityComparesEachField(): nil
     )
 end
 
--- TODO: a map finds one by identity, not by its fields. No program can declare one yet.
--- The case comes back with the fix to `nupp.runtime.hashentries`.
+function M.oneIsAMapKeyByItsFields(): nil
+    const HELD = "local held: Map<Entry, i64> = {}\nheld[Entry(name = \"a\", at = Point(x = 1))] = 7\n"
+    gives(HELD .. "return held[Entry(name = \"a\", at = Point(x = 1))]", 7)
+    gives(HELD .. "return held[Entry(name = \"a\", at = Point(x = 2))] == nil", true)
+    gives(HELD .. "held[Entry(name = \"a\", at = Point(x = 1))] = 8\nreturn #held", 1)
+    gives(HELD .. "return held:remove(Entry(name = \"a\", at = Point(x = 1))) == 7 and #held == 0", true)
+end
+
+function M.aSetHoldsOneOfEachValue(): nil
+    gives(
+        "local held: Set<Entry> = {}\nheld:add(Entry(name = \"a\"))\nheld:add(Entry(name = \"b\"))\nheld:add(Entry(name = \"a\"))\nreturn #held",
+        2
+    )
+end
 
 function M.anOperatorCallsItsMethod(): nil
     gives(

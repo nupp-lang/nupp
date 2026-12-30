@@ -658,44 +658,192 @@ local function vectorsFirst(f: ir.Function, values: {integer}): {integer}
     return out
 end
 
+-- When slots are taken: by slot, the first and last position of each run of the values
+-- in it, in order.
+local type Taken = {[integer]: {integer}}
+
+-- Where in `held` the first run that ends at `first` or after it begins.
+local function reaching(held: {integer}, first: integer): integer
+    local low: integer, high: integer = 0, #held // 2
+    if high == 0 or held[2 * high] < first then
+        return 2 * high + 1
+    end
+    while low < high do
+        local middle = (low + high) // 2
+        if held[2 * middle + 2] < first then
+            low = middle + 1
+        else
+            high = middle
+        end
+    end
+
+    return 2 * low + 1
+end
+
+-- Whether nothing in `held` is there from `first` to `last`.
+local function empty(held: {integer}, first: integer, last: integer): boolean
+    local next = held[reaching(held, first)]
+
+    return next == nil or next > last
+end
+
+-- Puts a run from `first` to `last` in `held`, where nothing is.
+local function occupy(held: {integer}, first: integer, last: integer): nil
+    local place = reaching(held, first)
+    if place > #held then
+        held[place], held[place + 1] = first, last
+    else
+        table.insert(held, place, last)
+        table.insert(held, place, first)
+    end
+end
+
+-- Whether value `v` can go where `held` says what else goes.
+local function fits(a: Allocation, held: {integer}, v: integer): boolean
+    if not empty(held, a.start[v], a.firstEnd[v]) then
+        return false
+    end
+    local runs = a.later[v]
+    if runs ~= nil then
+        for run = 1, #runs, 2 do
+            if not empty(held, runs[run], runs[run + 1]) then
+                return false
+            end
+        end
+    end
+
+    return true
+end
+
+-- The slot value `v` has, or 0.
+local function slotOf(a: Allocation, v: integer): integer
+    return a.location[v] < 0 and -a.location[v] or a.saveSlot[v]
+end
+
+-- How many free slots a value tries before it gets one of its own.
+const TRIES = 8
+
 -- Gives the slots out again so that values share them. `values` are in order of where
--- they start: each takes a slot whose last value has ended, if there is one. An
--- interval spans all of its value's liveness, on every path.
+-- they start. A block's parameter goes where a value passed for it is, if it can, so
+-- that the edge moves nothing. Others take a slot nothing is in while they are live.
 local function shareSlots(f: ir.Function, a: Allocation, values: {integer}): nil
     if a.spillSlots < 2 then
         return
     end
-    -- By position, the last slot whose value ends there, and by slot, the next one.
+    -- By parameter, the last value found that is passed for it, and by value, the last
+    -- parameter it is passed for, each with the one found before.
+    local sourceOf, targetOf = zeros(#f.valueKinds), zeros(#f.valueKinds)
+    local passed: {integer} = {}
+    local beforeSource: {integer} = {}
+    local beforeTarget: {integer} = {}
+    local parameters: {integer} = {}
+    for e, b in ipairs(f.edgeTarget) do
+        for p = 0, f.edgeNargs[e] - 1 do
+            local source, parameter = f.edgeArgs[f.edgeFirstArg[e] + p], f.params[f.firstParam[b] + p]
+            if slotOf(a, source) > 0 and slotOf(a, parameter) > 0 then
+                local entry = #passed + 1
+                passed[entry], parameters[entry] = source, parameter
+                beforeSource[entry], sourceOf[parameter] = sourceOf[parameter], entry
+                beforeTarget[entry], targetOf[source] = targetOf[source], entry
+            end
+        end
+    end
+    -- By position, the last slot a run ends in there, and by such a run, the slot and
+    -- the run before it.
     local ending: {integer} = zeros(2 * #f.op + 2)
+    local ended: {integer} = {}
     local another: {integer} = {}
     local free: {integer} = {}
+    local held: Taken = {}
+    local slots = zeros(#f.valueKinds)
     local count: integer = 0
     local swept: integer = 0
+
+    -- Notes that a run in `slot` ends at `last`.
+    local function ends(slot: integer, last: integer): nil
+        local run = #ended + 1
+        ended[run], another[run], ending[last] = slot, ending[last], run
+    end
+
+    -- A slot `v` would share with what is passed for it, or it is passed for, or 0.
+    local function near(v: integer): integer
+        local entry, tries: integer = sourceOf[v], 0
+        while entry ~= 0 and tries < TRIES do
+            local slot = slots[passed[entry]]
+            if slot > 0 and fits(a, held[slot] as {integer}, v) then
+                return slot
+            end
+            entry, tries = beforeSource[entry], tries + 1
+        end
+        entry, tries = targetOf[v], 0
+        while entry ~= 0 and tries < TRIES do
+            local slot = slots[parameters[entry]]
+            if slot > 0 and fits(a, held[slot] as {integer}, v) then
+                return slot
+            end
+            entry, tries = beforeTarget[entry], tries + 1
+        end
+
+        return 0
+    end
+
+    -- One of the slots found free last that `v` can have, or 0.
+    local function spare(v: integer): integer
+        local at: integer, tries: integer = #free, 0
+        while at > 0 and tries < TRIES do
+            local slot = free[at]
+            local others = held[slot] as {integer}
+            local vacant = empty(others, a.start[v], a.start[v])
+            local found = vacant and fits(a, others, v)
+            if found or not vacant then
+                -- One something else has by now comes back when that ends.
+                free[at] = free[#free]
+                free[#free] = nil
+            end
+            if found then
+                return slot
+            end
+            at = at - 1
+            tries = tries + (vacant and 1 or 0)
+        end
+
+        return 0
+    end
+
     for _, v in ipairs(values) do
-        local location, saved = a.location[v], a.saveSlot[v]
-        if location < 0 or saved > 0 then
+        if slotOf(a, v) > 0 then
             while swept + 1 < a.start[v] do
                 swept = swept + 1
-                local slot = ending[swept]
-                while slot ~= 0 do
-                    free[#free + 1] = slot
-                    slot = another[slot]
+                local run = ending[swept]
+                while run ~= 0 do
+                    free[#free + 1] = ended[run]
+                    run = another[run]
                 end
             end
-            local slot = free[#free]
-            if slot ~= nil then
-                free[#free] = nil
-            else
+            local slot = near(v)
+            if slot == 0 then
+                slot = spare(v)
+            end
+            if slot == 0 then
                 count = count + 1
                 slot = count
+                held[slot] = {}
             end
-            local last = a.finish[v]
-            another[slot as integer], ending[last] = ending[last], slot as integer
-            if location < 0 then
-                a.location[v] = -(slot as integer)
-            else
-                a.saveSlot[v] = slot as integer
+            slots[v] = slot
+            local runs = a.later[v] or {}
+            occupy(held[slot] as {integer}, a.start[v], a.firstEnd[v])
+            ends(slot, a.firstEnd[v])
+            for run = 1, #runs, 2 do
+                occupy(held[slot] as {integer}, runs[run], runs[run + 1])
+                ends(slot, runs[run + 1])
             end
+        end
+    end
+    for _, v in ipairs(values) do
+        if a.location[v] < 0 then
+            a.location[v] = -slots[v]
+        elseif a.saveSlot[v] > 0 then
+            a.saveSlot[v] = slots[v]
         end
     end
     a.spillSlots = count

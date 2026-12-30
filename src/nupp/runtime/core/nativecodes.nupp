@@ -11,6 +11,12 @@ export const STRING: uint64 = 0x100000002ULL
 export const FUNCTION: uint64 = 0x100000003ULL
 export const TABLE: uint64 = 0x100000004ULL
 
+--- What `nupp.runtime.core.dynamic.number` answers of a value that isn't the number
+--- asked for: that it is none, or that it isn't whole.
+export const NO_NUMBER: uint64 = 1ULL
+
+export const NOT_WHOLE: uint64 = 2ULL
+
 --- The library call for what the bytecode has an operation of its own for, past every
 --- number nupp.compiler.vm.corelibrary gives.
 export const MATH_FLOOR: uint64 = 0x10000ULL
@@ -26,3 +32,7 @@ export const GIVES_PACK: uint64 = 4ULL
 
 --- The bits below a call's position in that word.
 export const GIVES_BITS: uint64 = 4ULL
+
+--- Where the running service's scope has the error a function of the runtime raised, or
+--- 0: the `error` of `nupp.runtime.core.servicescope.ServiceScope`.
+export const RAISED: integer = 8

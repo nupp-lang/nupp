@@ -4,8 +4,9 @@ The entries of edition 2's `HashMap` and `HashSet`, in the order their keys were
 
 They are lists side by side. Taking an entry out leaves a gap, which a later addition
 closes once gaps outnumber entries. A number or boolean is found by an index, itself a
-list of integers (nupp.runtime.core.keyindex), a key whose type has a `__hash` method by
-that hash and `==`, and every other key by a table, which compares it as `==` does.
+list of integers (nupp.runtime.core.keyindex), and a key whose type has a `__hash` method,
+or a struct that holds references, by its hash and `==`. Every other key is found by a
+table, which compares it as `==` does.
 
 A list of numbers or booleans keeps them unboxed in one block, which a collection never
 reads, so of a map of numbers it reads only this record.
@@ -41,8 +42,8 @@ export record Slots
     index: {integer}
     scalars: integer
 
-    -- Where the entry of any other key is, by the key, or for one with a `__hash`
-    -- method the entries of every key of that hash.
+    -- Where the entry of any other key is, by the key, or for one that `hashes` the
+    -- entries of every key of that hash.
     places: {[any]: integer}
     chains: {[integer]: {integer}}
 end
@@ -111,9 +112,15 @@ local function reindex(slots: Slots): nil
     slots.scalars = count
 end
 
+-- Whether two objects that are the same key can be apart in memory: their type has a
+-- `__hash` method, or they are a struct's values and hold references.
+local function hashes(key: any): boolean
+    return methods.methodOf(key, "__hash") ~= nil or methods.valueFields(key) ~= nil
+end
+
 -- The entries of the keys that hash as `key` does, or nil for a key the table compares.
 local function chainOf(slots: Slots, key: any): {integer}?
-    if type(key) == "string" or key == nil or methods.methodOf(key, "__hash") == nil then
+    if type(key) == "string" or key == nil or not hashes(key) then
         return nil
     end
     local hash = math.tointeger(tonumber(protocol.hash(key) & HASH_BITS)) as integer

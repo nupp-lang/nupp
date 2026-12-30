@@ -38,6 +38,7 @@ const wordset = require("nupp.runtime.vm.wordset")
 const chunkmap = require("nupp.runtime.vm.chunkmap")
 const values = require("nupp.runtime.vm.values")
 const weak = require("nupp.runtime.vm.gcweak")
+const claims = require("nupp.runtime.vm.claims")
 const final = require("nupp.runtime.vm.gcfinal")
 const marking = require("nupp.runtime.vm.marking")
 const childwalk = require("nupp.runtime.vm.childwalk")
@@ -895,9 +896,13 @@ end
 
 --- After a constructor has written an object's initial references (4.3a):
 --- an object allocated black while marking grays its white children, as a
---- later store would through the barrier.
+--- later store would through the barrier. In a heap that counts, the object
+--- claims them.
 export function initialized(h: heap.Heap*, o: heap.Header*): nil
     @unsafe do
+        if h.claims ~= 0ULL then
+            claims.filled(h, o)
+        end
         if h.phase == heap.PHASE_MARKING then
             eachChild(h, o, nil)
         end
