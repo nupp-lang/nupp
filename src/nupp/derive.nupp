@@ -8,7 +8,10 @@ local metatable = require("nupp.internal.metatable")
 
 export record Entry
     key: string?
-    mt: any
+
+    --- The declaration, at 1. It is weak, since the declaration holds its entry.
+    declaration: {any}
+
     schema: {
         data: {[string]: any},
         [string]: any
@@ -22,7 +25,7 @@ local derivedByType: any = metatable.weak("kv")
 local ctypes: any = metatable.weak("k")
 
 local function register(key: string, mt: any, schema: any): any
-    local entry = {key = key, mt = mt, schema = schema}
+    local entry = {key = key, declaration = metatable.reference(mt), schema = schema}
     if type(mt) == "table" then
         rawset(mt, entryKey, entry)
     else
@@ -56,7 +59,7 @@ export function initializer(typeObject: any): any
         return nil
     end
 
-    return entry.mt[name]
+    return entry.declaration[1][name]
 end
 
 --- Renders a declaration through its Debug binding.

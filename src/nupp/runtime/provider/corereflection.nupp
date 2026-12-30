@@ -302,6 +302,8 @@ export function attach(owner: any, spec: any, space: function(): any): nil
     if blueprint ~= nil then
         owner["\0nupp:reflection"] = {blueprint = blueprint, references = spec.references}
         if rawget(owner, "reflect") == nil then
+            -- The declaration holds this function.
+            local declared = metatable.reference(owner)
             rawset(owner, "reflect", function(): any
                 local found = space()
                 require("nupp.compiler.runtime.typewitness").install(found)
@@ -309,7 +311,7 @@ export function attach(owner: any, spec: any, space: function(): any): nil
                     require("nupp.compiler.runtime.reflect").install(found)
                 end
 
-                return found.__reflect.get(owner)
+                return found.__reflect.get(declared[1])
             end)
         end
     end

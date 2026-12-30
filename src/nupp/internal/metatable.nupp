@@ -35,3 +35,15 @@ end
 export function weak(mode: string): any
     return setmetatable({}, {__mode = mode})
 end
+
+--- Returns a table that refers to `value` weakly, at 1. It is for something that
+--- `value` itself leads to, which would keep it alive for good otherwise.
+---
+--- @param value the object to refer to
+--- @return the table
+export function reference(value: any): any
+    local held = weak("v")
+    held[1] = value
+
+    return held
+end
