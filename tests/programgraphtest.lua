@@ -1169,29 +1169,46 @@ end
     test.eq(#operations(g, "NewCell"), 0)
 end
 
-function M.taggedRecursiveConstFunctionPublishesThroughSelfCell()
-    for _, prefix in ipairs({"local", "const"}) do
-        local p = describe(prefix .. " function recur(): any return recur end\nreturn recur")
-        local f = owner(p, "recur")
-        local binding = p.byDefinition[f.definition]
-        test.eq(binding.storage, "cell")
-        test.eq(f.captures[1].mode, prefix == "const" and "value" or "cell")
-        test.eq(f.captures[1].storage, "cell")
-        local complete = program.compile(p, route.profile())
-        local ops = operations(complete.graphs[1])
-        test.eq(ops[1].op, "Nil")
-        test.eq(ops[2].op, "NewCell")
-        test.eq(ops[3].op, "Closure")
-        test.eq(ops[3].args[1], f.id)
-        test.eq(ops[3].args[2], ops[2].dst)
-        test.eq(ops[4].op, "SetCell")
-        test.eq(ops[4].args[1], ops[2].dst)
-        test.eq(ops[4].args[2], ops[3].dst)
-        local inside = operations(complete.graphs[f.id + 1])
-        test.eq(inside[1].op, "GetUpval")
-        test.eq(inside[2].op, "GetCell")
-        test.eq(inside[2].args[1], inside[1].dst)
+-- A module's local keeps its cell, so an edit that first assigns it reaches the
+-- functions already made.
+function M.taggedRecursiveModuleFunctionPublishesThroughSelfCell()
+    local p = describe("local function recur(): any return recur end\nreturn recur")
+    local f = owner(p, "recur")
+    local binding = p.byDefinition[f.definition]
+    test.eq(binding.storage, "cell")
+    test.eq(f.captures[1].mode, "cell")
+    test.eq(f.captures[1].storage, "cell")
+    local complete = program.compile(p, route.profile())
+    local ops = operations(complete.graphs[1])
+    test.eq(ops[1].op, "Nil")
+    test.eq(ops[2].op, "NewCell")
+    test.eq(ops[3].op, "Closure")
+    test.eq(ops[3].args[1], f.id)
+    test.eq(ops[3].args[2], ops[2].dst)
+    test.eq(ops[4].op, "SetCell")
+    test.eq(ops[4].args[1], ops[2].dst)
+    test.eq(ops[4].args[2], ops[3].dst)
+    local inside = operations(complete.graphs[f.id + 1])
+    test.eq(inside[1].op, "GetUpval")
+    test.eq(inside[2].op, "GetCell")
+    test.eq(inside[2].args[1], inside[1].dst)
+end
+
+-- Nothing can assign a `const` one, so it names itself by the closure its frame runs.
+function M.taggedRecursiveConstFunctionReadsItsOwnClosure()
+    local p = describe("const function recur(): any return recur end\nreturn recur")
+    local f = owner(p, "recur")
+    test.eq(p.byDefinition[f.definition].storage, "value")
+    test.eq(f.captures[1].mode, "value")
+    test.eq(f.captures[1].storage, "value")
+    local complete = program.compile(p, route.profile())
+    local outside, inside = complete.graphs[1], complete.graphs[f.id + 1]
+    test.eq(#operations(outside, "Closure"), 1)
+    for _, op in ipairs({"NewCell", "SetCell", "GetCell"}) do
+        test.eq(#operations(outside, op), 0, op)
+        test.eq(#operations(inside, op), 0, op)
     end
+    test.eq(inside.blocks[1].term.kind, "return")
 end
 
 function M.taggedFunctionExpressionCapturesPreviousSameNamedDeclaration()
