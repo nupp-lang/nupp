@@ -24,7 +24,8 @@ const {
     own,
     refuse,
     sourceOf,
-    sweep
+    sweep,
+    typeOf
 } = require("nupp.compiler.ir.places")
 const {type Carried, call, carry, goTo, passOn, passed, resume, unknown} = require("nupp.compiler.ir.blocks")
 
@@ -285,16 +286,11 @@ export function raising(p: Place, args: {integer}): nil
     p.stopped = true
 end
 
---- An owner's cleanup. One that fails while an error is on its way goes on with the
---- rest, so the block goes on in another.
+--- An owner's cleanup, which is of nothing where an optional owner holds nil. One that
+--- fails while an error is on its way goes on with the rest, so the block goes on in
+--- another.
 export function destroy(p: Place, args: {integer}): nil
     local sc, k, w = p.of, p.of.k, p.of.w
-    local pack = packOf(p, {own(p, args[2], k.any)})
-    local callee = borrow(p, args[1], k.any)
-    if p.mode == "" then
-        dynamicCall(p, callee, nil, pack, nil)
-        return
-    end
     local after: {integer} = {}
     for value in pairs(p.at) do
         if (sc.last[p.id][value] or 0) > p.now then
@@ -323,24 +319,65 @@ export function destroy(p: Place, args: {integer}): nil
         q.stopped = true
     end
 
-    local function failed(_: Open): Edge
-        local carried = carry(p, after)
-        local target = ownedblocks.reserve(w, function(): nil
-            local q, raised = resume(p, carried, true, p.mode, p.now)
-            if q.s.pending > 0 then
-                local first = q.s.pending
-                q.s.pending = one(q, "error.add", 0, {first, raised}, {first, raised}, defined(q, k.error, OWN))
-            else
-                operate(q, "error.lost", 0, {raised}, {raised}, {})
-            end
-            join(q)
-        end)
+    -- Calls the destructor from `from`, whose errors are its own while one is on its
+    -- way.
+    local function cleaned(from: Place): nil
+        local pack = packOf(from, {own(from, args[2], k.any)})
+        local callee = borrow(from, args[1], k.any)
+        if p.mode == "" then
+            dynamicCall(from, callee, nil, pack, nil)
+            return
+        end
 
-        return {to = target, passes = carried.passes}
+        local function failed(_: Open): Edge
+            local carried = carry(from, after)
+            local target = ownedblocks.reserve(w, function(): nil
+                local q, raised = resume(from, carried, true, p.mode, p.now)
+                if q.s.pending > 0 then
+                    local first = q.s.pending
+                    q.s.pending = one(q, "error.add", 0, {first, raised}, {first, raised}, defined(q, k.error, OWN))
+                else
+                    operate(q, "error.lost", 0, {raised}, {raised}, {})
+                end
+                join(q)
+            end)
+
+            return {to = target, passes = carried.passes}
+        end
+
+        dynamicCall(from, callee, nil, pack, {fails = failed, drops = sc.ways(from).drops})
     end
 
-    dynamicCall(p, callee, nil, pack, {fails = failed, drops = p.of.ways(p).drops})
-    join(p)
+    local kind = k.all.rows[typeOf(p, args[2])].kind
+    if kind ~= "any" and kind ~= "optional" and kind ~= "nil" then
+        cleaned(p)
+        if p.mode ~= "" then
+            join(p)
+        end
+        return
+    end
+    if next(p.building) ~= nil or next(p.making) ~= nil then
+        refuse(p, "an owner is cleaned up while an object is being made")
+    end
+    local needed: {integer} = {args[1], args[2]}
+    for _, value in ipairs(after) do
+        needed[#needed + 1] = value
+    end
+    local holds = one(p, "any.truthy", 0, {borrow(p, args[2], k.any)}, {}, defined(p, k.bool, graphs.PLAIN))
+    local carried = carry(p, needed)
+    local calls = ownedblocks.reserve(w, function(): nil
+        local q = resume(p, carried, false, p.mode, p.now)
+        cleaned(q)
+        join(q)
+    end)
+    local skips = ownedblocks.reserve(w, function(): nil
+        join((resume(p, carried, false, p.mode, p.now)))
+    end)
+    graphs.emit(w.g, "branch", 0, {holds}, {}, nil, {
+        {to = calls, passes = carried.passes},
+        {to = skips, passes = carried.passes}
+    })
+    p.stopped = true
 end
 
 --- Raises the error that landed, or ends a function whose task was dropped.

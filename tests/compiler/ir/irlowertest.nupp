@@ -368,6 +368,70 @@ return made("a", "b")
     test.eq(count(made, "table.set"), 2)
 end
 
+-- A record that is a list too is a table, and one that isn't is an object.
+function M.aRecordWithAnArrayPartIsATable(): nil
+    local unit = lowered(
+        [[
+local record Tree
+    {string}
+    kind: string
+end
+local record Leaf
+    kind: string
+end
+local function grown(): Tree
+    local tree = Tree(kind = "tree")
+    tree[#tree + 1] = "leaf"
+    return tree
+end
+local function leaf(): Leaf
+    return Leaf(kind = "leaf")
+end
+return grown()[1], leaf().kind
+]]
+    )
+    local records: integer = 0
+    for _, row in ipairs(unit.types.rows) do
+        records += row.kind == "record" and 1 or 0
+    end
+    test.eq(records, 1)
+end
+
+-- An owner that holds nothing has nothing to clean up, and one that is always there
+-- isn't asked.
+function M.anAbsentOwnerIsNotCleanedUp(): nil
+    local unit = lowered(
+        [[
+local record Handle
+    log: {string}
+
+    function __close(takes self): nil
+        self.log[#self.log + 1] = "closed"
+    end
+end
+local function open(log: {string}, there: boolean): Handle?
+    if there then
+        return Handle(log = log)
+    end
+    return nil
+end
+local function maybe(log: {string}): nil
+    const handle = open(log, false)
+    log[#log + 1] = "opened"
+end
+local function always(log: {string}): nil
+    const handle = Handle(log = log)
+    log[#log + 1] = "opened"
+end
+local log: {string} = {}
+maybe(log)
+always(log)
+]]
+    )
+    test.eq(count(named(unit, "maybe"), "any.truthy") > 0, true)
+    test.eq(count(named(unit, "always"), "any.truthy"), 0)
+end
+
 -- `...` in a table is a table of its own, whose places can be written.
 function M.aTableOfTheArgumentsCanBeWritten(): nil
     lowered(
