@@ -282,6 +282,24 @@ return pcall(both, 1, 2), pcall(one, 9), closed
     test.eq(count(one, "call.dynamic") >= 2, true)
 end
 
+-- What a protected call gives is added to a pack that is made ahead of it, as the way
+-- it fails goes on with that pack too.
+function M.aPackOfAProtectedCallsResults(): nil
+    local unit = lowered(
+        [[
+local function each(...: int64): ...int64
+    return ...
+end
+local function counted(...: int64): integer
+    local got = table.pack(pcall(each, ...))
+    return got.n
+end
+return counted(1, 2)
+]]
+    )
+    test.eq(count(named(unit, "counted"), "pack.join") > 0, true)
+end
+
 -- `...` in a table is a table of its own, whose places can be written.
 function M.aTableOfTheArgumentsCanBeWritten(): nil
     lowered(
