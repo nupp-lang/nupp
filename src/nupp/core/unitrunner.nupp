@@ -156,7 +156,8 @@ local function decodeCode(text: string): any
     return code
 end
 
-local function selectCode(result: any, mode: string, place: Place): any
+--- Selects the machine code of `result.machine` for `place`.
+export function selectCode(result: any, mode: string, place: Place): any
     local target = place.backend.allocate.target(place.options)
     if mode == "spill" then
         target.integerRegisters, target.floatRegisters = {}, {}

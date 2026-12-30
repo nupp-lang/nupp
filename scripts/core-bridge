@@ -8,6 +8,8 @@ test=0
 # code a bundle carries.
 c_runtime=
 owned_runtime=
+# A program's own text and entry (nupp.core.programtext), linked in place of a runtime.
+program=
 win64_mode=
 for argument in "$@"; do
     case "$argument" in
@@ -16,8 +18,9 @@ for argument in "$@"; do
         --test) test=1 ;;
         --c-runtime=*) c_runtime=${argument#--c-runtime=} ;;
         --owned-runtime=*) owned_runtime=${argument#--owned-runtime=} ;;
+        --program=*) owned_runtime=${argument#--program=} program=1 ;;
         --win64-contracts | --win64-http-link) win64_mode=$argument ;;
-        *) printf 'usage: scripts/core-bridge [--sanitize|--thread-sanitize] [--test] [--c-runtime=DIR|--owned-runtime=DIR] | --win64-contracts | --win64-http-link\n' >&2; exit 2 ;;
+        *) printf 'usage: scripts/core-bridge [--sanitize|--thread-sanitize] [--test] [--c-runtime=DIR|--owned-runtime=DIR|--program=DIR] | --win64-contracts | --win64-http-link\n' >&2; exit 2 ;;
     esac
 done
 defaults=
@@ -46,6 +49,10 @@ if [ -n "$owned_runtime" ]; then
     # entry.c and its neighbours, and the runtime's assembler text.
     owned_defines="-DNUPP_CORE_CATALOG_RUNTIME -DNUPP_CORE_OWNED_RUNTIME"
     owned_sources="entry.c edges.c ownedruntime.c ownedcall.S releasecalls.c releasesites.c nativecode.c nativelinked.c"
+    if [ -n "$program" ]; then
+        [ -r "$owned_runtime/entry.c" ] || die 'the program directory lacks entry.c'
+        owned_sources="ownedcall.S"
+    fi
 fi
 if [ "$sanitize" = thread ]; then
     case "$platform" in
@@ -74,6 +81,11 @@ compile_owned() {
             -I"$ROOT/native/corec" -c "$ROOT/native/corec/$name" -o "$objects/$name.o"
     done
     "$CC" "$@" -g0 -c "$owned_runtime/runtime.s" -o "$objects/runtime.s.o"
+    if [ -n "$program" ]; then
+        # shellcheck disable=SC2086 # the defines are a list of words
+        "$CC" "$@" -std=c11 -O2 -g0 -Wall -Wextra -Werror $owned_defines -I"$owned_runtime" \
+            -I"$ROOT/native/corec" -I"$ROOT/native/corebridge" -c "$owned_runtime/entry.c" -o "$objects/program.c.o"
+    fi
 }
 
 # Compile the generated runtime's C with the active platform's compiler.

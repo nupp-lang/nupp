@@ -2,14 +2,20 @@
 -- run on ARM64 in the runtime's own heap through the standalone bridge. What each gives
 -- is worked out here on its own, and nothing may be left in the heap.
 --
---   cd tests/core/units && NUPP_COMPILER_ROOT=$PWD/../../.. ../../../bin/nupp run typed.nupp [normal|spill|all]
+--   cd tests/core/units && NUPP_COMPILER_ROOT=$PWD/../../.. ../../../bin/nupp run typed.nupp [normal|spill|all] [TARGET]
 --
 -- NUPP_CORE_BRIDGE selects a prebuilt bridge; otherwise scripts/core-bridge builds one.
+--
+-- With a TARGET, such as x86_64-unknown-linux-gnu, the programs are linked into a
+-- bridge of their own for that platform instead (nupp.core.programtext), and
+-- NUPP_CORE_BRIDGE is what runs it, if this machine doesn't.
 local loader: any = require
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io
 local arg: any = io.cli.args
 local runner: any = loader("nupp.core.unitrunner")
+local programtext: any = loader("nupp.core.programtext")
+local transport: any = loader("nupp.core.transportbundle")
 local sharedcache: any = loader("nupp.core.sharedcache")
 local ROOT: any = loader("nupp.core.compilerroot").resolve(arg[0], arg)
 local graph: any = loader("nupp.core.ir.graph")
@@ -615,8 +621,58 @@ for name, file in pairs({
     fixtures[#fixtures + 1] = {moduleName = name, path = file, include = mine and "tests/core/units" or nil}
 end
 
-local tool: any = bridge()
 os.execute("mkdir -p " .. quote(BUILD))
+local target: any = arg[2]
+
+-- The bridge that runs the unit made for `mode`, and the bundle it is given.
+local function linked(mode: any): (any, any)
+    local bundle: any = BUILD .. "/typed-" .. mode .. ".bundle"
+    if target == nil then
+        write(
+            bundle,
+            runner.build(
+                fixtures,
+                {{UNIT, "run", 5}},
+                mode,
+                sharedcache.directory("kernels"),
+                nil,
+                nil,
+                nil,
+                code()
+            ).bundle
+        )
+
+        return quote(bridge()), bundle
+    end
+    local directory: any = BUILD .. "/typed-" .. mode .. "-" .. target
+    os.execute("mkdir -p " .. quote(directory))
+    local lines: any = {}
+    local entries: any = {"nupp.core.unitentry.prepare", "nupp.core.unitentry.finish", UNIT .. ".run"}
+    local roots: any = {{"nupp.core.unitentry", "prepare"}, {"nupp.core.unitentry", "finish"}, {UNIT, "run"}}
+    local spills: any = programtext.emit(
+        {modules = fixtures, roots = roots, code = code(), entries = entries},
+        target,
+        mode,
+        sharedcache.directory("kernels"),
+        function(text: any): nil
+            lines[#lines + 1] = text
+        end
+    )
+    write(directory .. "/runtime.s", table.concat(lines))
+    write(directory .. "/runtime-layout.h", ("#define PROGRAM_SPILL_BYTES %d\n"):format(spills))
+    write(directory .. "/entry.c", read(ROOT .. "/tests/core/units/typedentry.c"))
+    local linker: any = os.getenv("NUPP_CORE_PROGRAM_LINK") or "sh " .. quote(ROOT .. "/scripts/core-bridge")
+    local status: any, output: any = shell(
+        ("NUPP_CORE_BRIDGE_DIR=%s %s --program=%s"):format(quote(directory .. "/bridge"), linker, quote(directory))
+    )
+    assert(status == 0, "program link failed: " .. output)
+    write(bundle, transport.encode("catalog", 0, ("\0"):rep(8), ("\0"):rep(8), 1048576, 2))
+    local built: any = assert(output:match("([^\r\n]+)\r?\n?$"), "program link gave no path") .. "/nupp-core"
+    local runs: any = os.getenv("NUPP_CORE_BRIDGE")
+
+    return (runs and runs ~= "" and quote(runs) .. " " or "") .. quote(built), bundle
+end
+
 local numbers: any = {}
 for id, g in ipairs(programs) do
     numbers[g.name:sub(#"typed." + 1)] = id
@@ -624,18 +680,7 @@ end
 local passed, failures = 0, 0
 local asked: any = arg[1] or "all"
 for _, mode in ipairs(asked == "all" and {"normal", "spill"} or {asked}) do
-    local built: any = runner.build(
-        fixtures,
-        {{UNIT, "run", 5}},
-        mode,
-        sharedcache.directory("kernels"),
-        nil,
-        nil,
-        nil,
-        code()
-    )
-    local bundle: any = BUILD .. "/typed-" .. mode .. ".bundle"
-    write(bundle, built.bundle)
+    local tool: any, bundle: any = linked(mode)
     for _, case in ipairs(CASES) do
         local reason: any = case[6]
         local wants: any = {case[5], reason and FAILED + state.REASONS[reason] or 0, 0}
@@ -645,7 +690,7 @@ for _, mode in ipairs(asked == "all" and {"normal", "spill"} or {asked}) do
             write(input, packed({0, numbers[case[1]], case[2], case[3], case[4], what - 1}))
             os.remove(output)
             local status: any, text: any = shell(
-                ("%s %s %s %s"):format(quote(tool), quote(bundle), quote(input), quote(output))
+                ("%s %s %s %s"):format(tool, quote(bundle), quote(input), quote(output))
             )
             local bytes: any = read(output)
             local kind: any = ({"result", "status", "objects left"})[what]
