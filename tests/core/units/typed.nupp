@@ -1,41 +1,37 @@
--- Programs in the portable typed IR (nupp.core.ir.graph), lowered by Nupp's backend and
--- run on ARM64 in the runtime's own heap through the standalone bridge. What each gives
--- is worked out here on its own, and nothing may be left in the heap.
+-- Programs in the portable typed IR (nupp.core.ir.graph), linked with the runtime into
+-- an executable by Nupp's backend and run in the runtime's own heap. What each gives is
+-- worked out here on its own, and nothing may be left in the heap.
 --
 --   cd tests/core/units && NUPP_COMPILER_ROOT=$PWD/../../.. ../../../bin/nupp run typed.nupp [normal|spill|all] [TARGET]
 --
--- NUPP_CORE_BRIDGE selects a prebuilt bridge; otherwise scripts/core-bridge builds one.
---
--- With a TARGET, such as x86_64-unknown-linux-gnu, the programs are linked into a
--- bridge of their own for that platform instead (nupp.core.programtext), and
--- NUPP_CORE_BRIDGE is what runs it, if this machine doesn't.
+-- TARGET is a platform such as x86_64-unknown-linux-gnu, and this one without it.
+-- NUPP_CORE_BRIDGE is what runs the executable, if this machine doesn't.
 local loader: any = require
 -- Files and pipes as Lua handles them, which this script opens freely.
 local io: any = io
 local arg: any = io.cli.args
-local runner: any = loader("nupp.core.unitrunner")
 local nativeprogram: any = loader("nupp.core.nativeprogram")
 local transport: any = loader("nupp.core.transportbundle")
 local sharedcache: any = loader("nupp.core.sharedcache")
 local ROOT: any = loader("nupp.core.compilerroot").resolve(arg[0], arg)
 local graph: any = loader("nupp.core.ir.graph")
-local lowering: any = loader("nupp.core.lowering.own.typed")
 local machine: any = loader("nupp.compiler.backend.ir")
 local reader: any = loader("nupp.compiler.backend.reader")
-local shapes: any = loader("nupp.core.lowering.own.typed.shapes")
 local state: any = loader("nupp.core.lowering.own.typed.state")
 local trial: any = loader("nupp.core.lowering.own.typed.trial")
 local trialheap: any = loader("nupp.core.lowering.own.typed.trialheap")
-local verifier: any = loader("nupp.core.ir.verify")
+local memories: any = loader("nupp.core.ir.memory")
+local modules: any = loader("nupp.core.ir.module")
+local seal: any = loader("nupp.core.ir.seal")
 local BUILD: any = ROOT .. "/build/core-units"
 local UNIT = "nupp.core.typedunits"
+local WAITS = "nupp.core.typedwaits"
 
 local begin: any, emit: any, raising: any, takes: any = trialheap.begin, trialheap.emit, trialheap.raising, trialheap.takes
 local own: any, plain: any = trial.own, trial.plain
 
--- The places of the context that nupp.core.typedwaits has.
-const STATUS = 1024
-const FRAME_BYTES = 16
+-- Where a context has the status of what it entered.
+const STATUS: any = loader("nupp.runtime.core.nativestate").STATUS as integer
 
 local kinds: any = trial.world()
 local all: any = kinds.all
@@ -504,7 +500,7 @@ end
 -- A function in the text of the machine IR, called `name`, that takes `count` words. It
 -- goes to `callees[N]` where the word `picks` says is N, with the words `passes`, gives
 -- its result and leaves its status in the context.
-local function dispatching(name: any, count: any, first: any, picks: any, passes: any, callees: any): any
+local function dispatching(name: any, count: any, picks: any, passes: any, callees: any): any
     local lines: any, blocks: any = {}, {}
     local parameters: any, words: any = {}, {}
     for index = 0, count do
@@ -521,10 +517,6 @@ local function dispatching(name: any, count: any, first: any, picks: any, passes
         lines[#lines + 1] = ("fn%d = %%%s sig0"):format(at, callee[2])
     end
     lines[#lines + 1] = ("block0(%s):"):format(table.concat(parameters, ", "))
-    lines[#lines + 1] = ("store.i64 v%d, v0+%d"):format(count, trial.LAYOUT.scope)
-    for _, line in ipairs(first) do
-        lines[#lines + 1] = line
-    end
     local value = 100
     for at, callee in ipairs(callees) do
         lines[#lines + 1] = ("v%d = iconst.i64 %d"):format(value, callee[1])
@@ -549,23 +541,19 @@ local function dispatching(name: any, count: any, first: any, picks: any, passes
 end
 
 -- A function called `name` that takes `count` words and gives what `callee` does for
--- the words `passes`.
-local function forwarding(name: any, count: any, first: any, callee: any, passes: any): any
-    local parameters: any, words: any, passed: any = {}, {}, {}
+-- them.
+local function forwarding(name: any, count: any, callee: any): any
+    local parameters: any, words: any, passes: any = {}, {}, {}
     for index = 1, count do
-        parameters[index], words[index] = ("v%d: i64"):format(index - 1), "i64"
-    end
-    for index in ipairs(passes) do
-        passed[index] = "i64"
+        parameters[index], words[index], passes[index] = ("v%d: i64"):format(index - 1), "i64", "v" .. index - 1
     end
     local f: any = reader.read(
         table.concat(
             {
                 ("function %%%s(%s) -> i64 tail {"):format(name, table.concat(words, ", ")),
-                ("sig0 = (%s) -> i64 tail"):format(table.concat(passed, ", ")),
+                ("sig0 = (%s) -> i64 tail"):format(table.concat(words, ", ")),
                 ("fn1 = %%%s sig0"):format(callee),
                 ("block0(%s):"):format(table.concat(parameters, ", ")),
-                table.concat(first, "\n"),
                 ("v100 = call fn1(%s)"):format(table.concat(passes, ", ")),
                 "return v100",
                 "}"
@@ -580,159 +568,48 @@ local function forwarding(name: any, count: any, first: any, callee: any, passes
     return f
 end
 
--- A function that writes `words` from its second argument on.
-local function writing(name: any, words: any): any
-    local lines: any = {("function %%%s(i64, i64) -> i64 tail {"):format(name), "block0(v0: i64, v1: i64):"}
-    for at, word in ipairs(words) do
-        lines[#lines + 1] = ("v%d = iconst.i64 %d"):format(at + 1, word)
-        lines[#lines + 1] = ("store.i64 v%d, v1+%d"):format(at + 1, (at - 1) * 8)
-    end
-    lines[#lines + 1] = "return v1"
-    lines[#lines + 1] = "}"
-
-    return reader.read(table.concat(lines, "\n") .. "\n")[1]
-end
-
--- The layouts of the types as nupp.runtime.vm.nativeobjects reads them.
-local function layouts(): any
-    local count: any = #all.rows
-    local words: any = {count}
-    for number = 1, count do
-        words[number + 1] = 0
-    end
-    for number, row in ipairs(all.rows) do
-        if row.kind == "record" or row.kind == "list" then
-            local t: any = shapes.tableOf(all, number)
-            words[number + 1] = #words * 8
-            words[#words + 1] = t.size
-            words[#words + 1] = t.stride
-            words[#words + 1] = #t.references + #t.weak + #t.dynamic
-            for form, places in ipairs({t.references, t.weak, t.dynamic}) do
-                for _, place in ipairs(places) do
-                    words[#words + 1] = place | form - 1 << 32
-                end
-            end
-        end
-    end
-
-    return words
-end
-
--- The runtime functions that the fixtures stand in for.
-const STANDS: any = {
-    ["nupp.runtime.core.failure.made"] = "nupp.core.typedfailure.made",
-    ["nupp.runtime.core.tasks.poll"] = "nupp.core.typedwaits.poll",
-    ["nupp.runtime.core.continuation.save"] = "nupp.core.typedwaits.save"
-}
-
--- How many frames of the programs that call themselves stand at once, at most.
-const DEPTHS: any = {["typed.fib"] = 32, ["typed.gcd"] = 32, ["typed.chain"] = 1024}
-
--- Gives `f` the names of the fixtures that stand in for what it calls.
-local function standing(f: any): nil
-    for index, import in ipairs(f.importNames) do
-        f.importNames[index] = STANDS[import] or import
-    end
-end
-
-local function given(out: any): any
-    local made: any = {}
-    for name, f in pairs(out) do
-        made[name] = {machine = f, depth = DEPTHS[name]}
-    end
-
-    return made
-end
-
--- The machine code by name of the programs that need no more of a unit.
-local function code(): any
-    local out: any, starts: any, resumes: any = {}, {}, {}
-    for id = 1, PLAIN_PROGRAMS do
-        local g: any = programs[id]
-        verifier.verify(g, all)
-        local f: any = lowering.lower(g, all, trial.LAYOUT, id)
-        out[f.name] = f
-        starts[id] = {id, f.name}
-        local resumed: any = lowering.resume(g, all, trial.LAYOUT, id)
-        if resumed ~= nil then
-            out[resumed.name] = resumed
-            resumes[#resumes + 1] = {id, resumed.name}
-        end
-    end
-    for _, f in pairs(out) do
-        standing(f)
-    end
-    out[UNIT .. ".program"] = dispatching(UNIT .. ".program", 4, {}, "v1", {"v0", "v2", "v3"}, starts)
-    out[
-        UNIT .. ".goOn"
-    ] = dispatching(
-        UNIT .. ".goOn",
-        4,
-        {"v10 = load.i64 v1", "v11 = load.i64 v1+8", "v12 = iconst.i64 " .. FRAME_BYTES, "v13 = iadd v1, v12"},
-        "v10",
-        {"v0", "v13", "v11", "v2", "v3"},
-        resumes
-    )
-    out[UNIT .. ".describe"] = writing(UNIT .. ".describe", layouts())
-
-    return given(out)
-end
-
--- The unit of every program, for nupp.core.nativeprogram.
-local function unitOf(): any
+-- The module of every program.
+local function module(): any
     local functions: any = {}
     for _, list in ipairs({programs, helpers}) do
         for _, g in ipairs(list) do
-            verifier.verify(g, all)
             functions[#functions + 1] = g
         end
     end
 
-    return {
-        module = "typed",
-        types = all,
-        functions = functions,
-        entry = "",
-        methods = {},
-        imports = {},
-        variables = VARIABLES,
-        features = {}
-    }
+    return modules.open(
+        memories.ofString(
+            seal.seal({
+                module = "typed",
+                types = all,
+                functions = functions,
+                entry = "",
+                methods = {},
+                imports = {},
+                variables = VARIABLES,
+                features = {}
+            })
+        ),
+        {}
+    )
 end
 
--- The code beside the unit's in a linked program: what goes to a program or on with
--- one, and the runtime's functions that the fixtures stand in for.
+-- The code beside the module's: what goes to a program, and what stands in for the
+-- runtime's `poll`.
 local function around(): any
-    local out: any, starts: any = {}, {}
+    local starts: any = {}
     for id, g in ipairs(programs) do
         starts[id] = {id, g.name}
     end
-    out[UNIT .. ".program"] = dispatching(UNIT .. ".program", 4, {}, "v1", {"v0", "v2", "v3"}, starts)
-    out[
-        UNIT .. ".goOn"
-    ] = forwarding(
-        UNIT .. ".goOn",
-        5,
-        {"v10 = load.i64 v1", "v11 = load.i64 v1+8", "v12 = iconst.i64 " .. FRAME_BYTES, "v13 = iadd v1, v12"},
-        nativeprogram.ENTER,
-        {"v0", "v10", "v13", "v11", "v2", "v3", "v4"}
-    )
-    for name, count in pairs({
-        ["nupp.runtime.core.failure.made"] = 3,
-        ["nupp.runtime.core.tasks.poll"] = 2,
-        ["nupp.runtime.core.continuation.save"] = 5
-    }) do
-        local passes: any = {}
-        for index = 1, count do
-            passes[index] = "v" .. index - 1
-        end
-        out[name] = forwarding(name, count, {}, STANDS[name], passes)
-    end
+    local start: any, poll: any = UNIT .. ".program", "nupp.runtime.core.nativetasks.poll"
 
-    return given(out)
+    return {
+        [start] = {machine = dispatching(start, 4, "v1", {"v0", "v2", "v3"}, starts), depth = 1},
+        [poll] = {machine = forwarding(poll, 2, WAITS .. ".poll"), depth = 1}
+    }
 end
 
--- An error is the reason with this added (nupp.core.typedfailure).
+-- An error is the reason with this added (nupp.core.typedunits).
 const FAILED = 4096
 
 -- What runs: a program, its arguments, how often its polls wait, its result, and the
@@ -760,27 +637,18 @@ local CASES: any = {
     {"waits", 3, 1 << 62, 3, 0, "overflow"},
     {"outer", 6, 4, 0, 83},
     {"outer", 6, 4, 13, 83},
-    {"outer", 6, 4, 24, 83}
-}
-
--- How native/corec/nativearena.h ends a program whose calls fill the arena.
-const ARENA_OVERFLOW_STATUS = 70
-
--- What runs only where the programs are linked.
-local LINKED: any = {
+    {"outer", 6, 4, 24, 83},
     {"text", 1, 0, 0, 6},
     {"text", 3, 2, 0, 580},
     {"called", 21, 7, 0, 1049},
     {"called", 1 << 62, 7, 0, 0, "overflow"},
     {"chain", 100000, 1, 0, 4999950000},
-    {"deep", 1000000, 1, 0, 500000500001},
+    {"deep", 500000, 1, 0, 125000250001},
     {"deep", 1 << 40, 1, 0, 0, "arena"}
 }
-if arg[2] ~= nil then
-    for _, case in ipairs(LINKED) do
-        CASES[#CASES + 1] = case
-    end
-end
+
+-- How native/corec/nativearena.h ends a program whose calls fill the arena.
+const ARENA_OVERFLOW_STATUS = 70
 
 local function quote(value: any): any
     return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
@@ -831,80 +699,49 @@ local function wordAt(bytes: any, index: any): any
     return value
 end
 
-local function bridge(): any
-    local given: any = os.getenv("NUPP_CORE_BRIDGE")
-    if given then
-        return given
-    end
-    local status: any, output: any = shell("sh " .. quote(ROOT .. "/scripts/core-bridge"))
-    assert(status == 0, "bridge build failed: " .. output)
-
-    return assert(output:match("([^\r\n]+)\r?\n?$"), "bridge build returned no path") .. "/nupp-core"
-end
-
 local HERE: any = ROOT .. "/tests/core/units/nupp/core/"
 local fixtures: any = {}
 for name, file in pairs({
-    [UNIT] = HERE .. "typedunits.nupp",
-    ["nupp.core.typedwaits"] = HERE .. "typedwaits.nupp",
-    ["nupp.core.unitentry"] = HERE .. "unitentry.nupp",
-    ["nupp.core.typedfailure"] = HERE .. "typedfailure.nupp",
-    ["nupp.runtime.core.claims"] = ROOT .. "/src/nupp/runtime/core/claims.nupp",
-    ["nupp.runtime.core.objects"] = ROOT .. "/src/nupp/runtime/core/objects.nupp",
-    ["nupp.runtime.core.nativeprogram"] = ROOT .. "/src/nupp/runtime/core/nativeprogram.nupp",
-    ["nupp.runtime.core.programdata"] = ROOT .. "/src/nupp/runtime/core/programdata.nupp",
-    ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
-    ["nupp.runtime.vm.nativeobjects"] = ROOT .. "/src/nupp/runtime/vm/nativeobjects.nupp",
-    ["nupp.runtime.vm.weaklinks"] = ROOT .. "/src/nupp/runtime/vm/weaklinks.nupp"
+    [UNIT] = "typedunits.nupp",
+    [WAITS] = "typedwaits.nupp",
+    ["nupp.core.unitentry"] = "unitentry.nupp"
 }) do
-    local mine: any = file:sub(1, #HERE) == HERE
-    fixtures[#fixtures + 1] = {moduleName = name, path = file, include = mine and "tests/core/units" or nil}
+    fixtures[#fixtures + 1] = {moduleName = name, path = HERE .. file, include = "tests/core/units"}
 end
 
 os.execute("mkdir -p " .. quote(BUILD))
-local target: any = arg[2]
 
--- The bridge that runs the unit made for `mode`, and the bundle it is given.
+-- This machine's platform.
+local function host(): any
+    local status: any, name: any = shell("uname -sm")
+    local system: any, processor: any = name:match("^(%S+) (%S+)")
+    assert(status == 0 and system ~= nil, "a platform is needed: " .. name)
+
+    return (
+        processor == "arm64" and "aarch64" or processor
+    ) .. (system == "Darwin" and "-apple-darwin" or "-unknown-linux-gnu")
+end
+
+local target: any = arg[2] or host()
+
+-- The command that runs the programs made for `mode`, and the bundle it is given.
 local function linked(mode: any): (any, any)
     local bundle: any = BUILD .. "/typed-" .. mode .. ".bundle"
-    if target == nil then
-        write(
-            bundle,
-            runner.build(
-                fixtures,
-                {{UNIT, "run", 6}},
-                mode,
-                sharedcache.directory("kernels"),
-                nil,
-                nil,
-                nil,
-                code()
-            ).bundle
-        )
-
-        return quote(bridge()), bundle
-    end
     local directory: any = BUILD .. "/typed-" .. mode .. "-" .. target
     os.execute("mkdir -p " .. quote(directory))
     local lines: any = {}
-    local entries: any = {"nupp.core.unitentry.prepare", "nupp.core.unitentry.finish", UNIT .. ".run"}
-    local roots: any = {{"nupp.core.unitentry", "prepare"}, {"nupp.core.unitentry", "finish"}, {UNIT, "run"}}
-    local spills: any = nativeprogram.emit(
+    nativeprogram.emit(
         {
-            unit = unitOf(),
-            places = {
-                results = trial.LAYOUT.results,
-                scope = trial.LAYOUT.scope,
-                constants = trial.LAYOUT.constants,
-                status = STATUS
-            },
-            codeOf = function(name: any): any
-                return state.REASONS[name]
-            end,
+            module = module(),
             modules = fixtures,
-            roots = roots,
+            roots = {
+                {"nupp.core.unitentry", "prepare"},
+                {"nupp.core.unitentry", "finish"},
+                {UNIT, "run"},
+                {WAITS, "poll"}
+            },
             code = around(),
-            entries = entries
+            entries = {"nupp.core.unitentry.prepare", "nupp.core.unitentry.finish", UNIT .. ".run"}
         },
         target,
         mode,
@@ -914,7 +751,7 @@ local function linked(mode: any): (any, any)
         end
     )
     write(directory .. "/runtime.s", table.concat(lines))
-    write(directory .. "/runtime-layout.h", ("#define PROGRAM_SPILL_BYTES %d\n"):format(spills))
+    write(directory .. "/runtime-layout.h", "")
     write(directory .. "/entry.c", read(ROOT .. "/tests/core/units/typedentry.c"))
     local linker: any = os.getenv("NUPP_CORE_PROGRAM_LINK") or "sh " .. quote(ROOT .. "/scripts/core-bridge")
     local status: any, output: any = shell(

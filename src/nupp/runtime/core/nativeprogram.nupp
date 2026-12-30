@@ -3,8 +3,8 @@ Readies the data of a program of native code before its first function runs: wha
 constants are that only the running program can make.
 
 A program brings a description (nupp.core.nativeprogram writes it), which is all words:
-where the layouts of its types are, where its run of constants is, where a context has the
-address of that run, how many things there are to make, and four words for each: what it is,
+where the layouts of its types are, where its run of constants is, the layout numbers of an
+error and of a pack, how many things there are to make, and four words for each: what it is,
 the place in the run it goes to, and two more that depend on what it is.
 ]]
 
@@ -14,12 +14,13 @@ const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 const values = require("nupp.runtime.vm.values")
 const data = require("nupp.runtime.core.programdata")
 const nativeclaims = require("nupp.runtime.core.claims")
+const nativestate = require("nupp.runtime.core.nativestate")
 const objects = require("nupp.runtime.core.objects")
 const strings = require("nupp.runtime.core.corestrings")
 
 const WORD_BYTES: uint64 = 8ULL
 const ENTRY_WORDS: uint64 = 4ULL
-const FIRST_ENTRY: uint64 = 32ULL
+const FIRST_ENTRY: uint64 = 40ULL
 
 local function wordAt(address: uint64, index: uint64): uint64
     return native.load64(native.pointer(address + index * WORD_BYTES), 0)
@@ -29,9 +30,10 @@ end
 --- it makes stays until the program ends.
 export function start(ctx: voidptr, description: uint64): nil
     objects.start(ctx, wordAt(description, 0ULL))
+    nativestate.start(ctx, wordAt(description, 2ULL), wordAt(description, 3ULL))
     local run = wordAt(description, 1ULL)
-    native.store64(ctx, native.index(wordAt(description, 2ULL)), run)
-    local count = wordAt(description, 3ULL)
+    native.store64(ctx, nativestate.CONSTANTS, run)
+    local count = wordAt(description, 4ULL)
     local index: uint64 = 0ULL
     while index < count do
         local entry = description + FIRST_ENTRY + index * ENTRY_WORDS * WORD_BYTES
