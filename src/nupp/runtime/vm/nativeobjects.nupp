@@ -79,7 +79,10 @@ const REGION_BODY: uint64 = 32ULL
 -- A chunk starts with the address of the one before it. Each is as large as all before
 -- it together, within these.
 const FIRST_CHUNK: uint64 = 480ULL
-const LAST_CHUNK: uint64 = 65504ULL
+
+--- The most bytes of a chunk that isn't made for one large member.
+export const LAST_CHUNK: uint64 = 65504ULL
+
 const MEMBER_LINKS: uint64 = 16ULL
 
 --- The object whose count keeps `o`.
@@ -162,6 +165,21 @@ export function open(h: heap.Heap*): uint64
     end
 end
 
+--- Gives region `region` a chunk of `size` bytes, its first word included, which
+--- becomes its newest.
+export function addChunk(h: heap.Heap*, region: uint64, size: uint64): nil
+    @unsafe do
+        local chunk = heap.allocRaw(h, heap.KIND_NATIVE, size)
+        chunk.color = heap.COLOR_WHITE
+        local address = native.address(chunk as voidptr)
+        local start = address + heap.HEADER_BYTES
+        native.store64(native.pointer(start), 0, native.load64(native.pointer(region + REGION_CHUNK), 0))
+        native.store64(native.pointer(region + REGION_CHUNK), 0, address)
+        native.store64(native.pointer(region + REGION_FREE), 0, start + WORD)
+        native.store64(native.pointer(region + REGION_END), 0, start + size)
+    end
+end
+
 -- The address of `bytes` of region `region`, all zero and a whole number of words.
 local function take(h: heap.Heap*, region: uint64, bytes: uint64): uint64
     local at = native.load64(native.pointer(region + REGION_FREE), 0)
@@ -178,13 +196,8 @@ local function take(h: heap.Heap*, region: uint64, bytes: uint64): uint64
             if size < bytes + WORD then
                 size = bytes + WORD
             end
-            local chunk = heap.allocRaw(h, heap.KIND_NATIVE, size)
-            chunk.color = heap.COLOR_WHITE
-            local address = native.address(chunk as voidptr)
-            at = address + heap.HEADER_BYTES + WORD
-            native.store64(native.pointer(at - WORD), 0, before)
-            native.store64(native.pointer(region + REGION_CHUNK), 0, address)
-            native.store64(native.pointer(region + REGION_END), 0, address + heap.HEADER_BYTES + size)
+            addChunk(h, region, size)
+            at = native.load64(native.pointer(region + REGION_FREE), 0)
         end
     end
     native.store64(native.pointer(region + REGION_FREE), 0, at + bytes)
@@ -224,6 +237,11 @@ export function memberOf(region: uint64): uint64
     return native.load64(native.pointer(region + REGION_MEMBER), 0)
 end
 
+--- The member of the same region made before `member`, or 0.
+export function olderThan(member: uint64): uint64
+    return native.load64(native.pointer(member - MEMBER_LINKS), 0)
+end
+
 --- Passes the newest member of a region, whose fields are let go of.
 export function leave(region: uint64): nil
     native.store64(
@@ -248,6 +266,46 @@ export function giveBackChunk(h: heap.Heap*, region: uint64): boolean
     @unsafe heap.reclaim(h, native.pointer(chunk) as heap.Header*)
 
     return true
+end
+
+--- How many chunks a region has.
+export function chunksOf(region: uint64): uint64
+    local count: uint64 = 0ULL
+    local chunk = native.load64(native.pointer(region + REGION_CHUNK), 0)
+    while chunk ~= 0ULL do
+        count = count + 1ULL
+        chunk = native.load64(native.pointer(chunk + heap.HEADER_BYTES), 0)
+    end
+
+    return count
+end
+
+--- How many bytes a region's newest chunk has, or 0 without one.
+export function newestOf(region: uint64): uint64
+    local chunk = native.load64(native.pointer(region + REGION_CHUNK), 0)
+    if chunk == 0ULL then
+        return 0ULL
+    end
+
+    return native.load64(native.pointer(region + REGION_END), 0) - chunk - heap.HEADER_BYTES
+end
+
+--- How many bytes of a region's newest chunk are free.
+export function freeOf(region: uint64): uint64
+    return native.load64(
+        native.pointer(region + REGION_END),
+        0
+    ) - native.load64(native.pointer(region + REGION_FREE), 0)
+end
+
+--- Leaves `free` bytes of a region's newest chunk free, as in the region it is a copy
+--- of.
+export function leaveFree(region: uint64, free: uint64): nil
+    native.store64(
+        native.pointer(region + REGION_FREE),
+        0,
+        native.load64(native.pointer(region + REGION_END), 0) - free
+    )
 end
 
 --- Gives back the storage of a list's elements, or nothing for 0 or for a member, whose
