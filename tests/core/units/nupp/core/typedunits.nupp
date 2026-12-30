@@ -45,6 +45,7 @@ export function run(ctx: voidptr, which: uint64, a: uint64, b: uint64, polls: ui
         if what == STATUS then
             return status
         elseif what == LEFT then
+            nativetasks.unwind(ctx)
             local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
             while claims.drain(h, q, DRAINED) do
             end

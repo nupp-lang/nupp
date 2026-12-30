@@ -11,7 +11,6 @@ pack a call takes, and taken apart for each it gives.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const basics = require("nupp.runtime.core.guestbasics")
 const nativeclaims = require("nupp.runtime.core.claims")
@@ -37,6 +36,7 @@ const librarylayouts = require("nupp.runtime.core.librarylayouts")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const codes = require("nupp.runtime.core.nativecodes")
 const nativestate = require("nupp.runtime.core.nativestate")
+const nativethreads = require("nupp.runtime.core.nativethreads")
 const packs = require("nupp.runtime.core.packs")
 const storagelibrary = require("nupp.runtime.core.storagelibrary")
 const tablelibrary = require("nupp.runtime.core.tablelibrary")
@@ -48,46 +48,14 @@ const ARGUMENTS: uint64 = 4ULL
 
 const KILOBYTE: uint64 = 1024ULL
 
--- Whether `value` is a pack of native code.
-local function isPack(ctx: voidptr, value: uint64): boolean
-    if guestvalues.objkind(value) ~= heap.KIND_NATIVE then
-        return false
-    end
-
-    @unsafe do
-        local number = (native.pointer(value & values.PAYLOAD) as heap.Header*).aux as uint64
-
-        return number == nativestate.of(ctx).packs
-    end
-end
-
--- The table the library has for the pack at `pack`. The table keeps what it holds.
-local function tabled(ctx: voidptr, pack: uint64): uint64
-    @unsafe do
-        local h = guestvalues.guestheap(ctx)
-        local made = guestscope.newTable(ctx)
-        local count = packs.countOf(pack)
-        local index: uint64 = 0ULL
-        while index < count do
-            local value = native.load64(packs.placeOf(pack, index), 0)
-            nativeclaims.claimAny(ctx, value)
-            guestvalues.packput(h, made, index + 1ULL, value)
-            index = index + 1ULL
-        end
-        guestvalues.packput(h, made, 0ULL, values.TAG_INTEGER | count)
-
-        return values.TAG_OBJ | made
-    end
-end
-
 -- Argument `index` of `count`, from 0, as the library has it.
 local function argument(ctx: voidptr, count: uint64, index: uint64): uint64
     if index >= count then
         return values.NIL
     end
     local value = native.load64(ctx, nativestate.resultAt(index))
-    if isPack(ctx, value) then
-        return tabled(ctx, value & values.PAYLOAD)
+    if packs.isPack(ctx, value) then
+        return packs.tabled(ctx, value & values.PAYLOAD)
     end
 
     return dynamicvalues.plain(value)
@@ -298,6 +266,10 @@ export function enter(ctx: voidptr, id: uint64, counted: uint64): uint64
         if count > ARGUMENTS then
             error("native code: a call of the library with too many arguments")
         end
+        nativestate.setStatus(ctx, 0ULL)
+        if nativethreads.has(id) then
+            return nativethreads.call(ctx, id, count)
+        end
         local a, b = argument(ctx, count, 0ULL), argument(ctx, count, 1ULL)
         local c, d = argument(ctx, count, 2ULL), argument(ctx, count, 3ULL)
         if storesFirst(id) then
@@ -313,33 +285,24 @@ export function enter(ctx: voidptr, id: uint64, counted: uint64): uint64
     end
 end
 
--- The pack of what the library has in the table `value`.
-local function packed(ctx: voidptr, value: uint64): uint64
-    local from = value & values.PAYLOAD
-    local count = wide.bitsOf(tables.get(from, values.TAG_INTEGER))
-    local pack = packs.make(ctx, count)
-    local index: uint64 = 0ULL
-    while index < count do
-        local held = tables.get(from, values.TAG_INTEGER | (index + 1ULL))
-        native.store64(packs.placeOf(pack, index), 0, nativestate.taken(ctx, held))
-        index = index + 1ULL
-    end
-
-    return pack
-end
-
 --- Ends a call that answered `value`, or raised where `failed` isn't 0. `how` has which
 --- kind of result native code expects, and above that the call's position in the
---- source. Answers 0 with the result where a call leaves it, or an error.
+--- source. Answers 0 with the result where a call leaves it, an error, or `SUSPENDED`.
 export function settle(ctx: voidptr, value: uint64, failed: uint64, how: uint64): uint64
     guestscope.libraryReturned(ctx)
     if failed ~= 0ULL then
         return failure.caught(ctx, 0ULL, failed, how >> codes.GIVES_BITS)
     end
+    local status = nativestate.statusOf(ctx)
+    if status ~= 0ULL then
+        return failure.caught(ctx, status, 0ULL, how >> codes.GIVES_BITS)
+    end
     local gives = how & GIVES_MASK
     local result = value
-    if gives == codes.GIVES_PACK then
-        result = packed(ctx, value)
+    if packs.isPack(ctx, value) then
+        result = value & values.PAYLOAD
+    elseif gives == codes.GIVES_PACK then
+        result = packs.untabled(ctx, value)
     elseif gives == codes.GIVES_STRING then
         result = nativestate.taken(ctx, value) & values.PAYLOAD
     elseif gives == codes.GIVES_BOOLEAN then

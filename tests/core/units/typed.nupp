@@ -599,8 +599,10 @@ end
 local shared: any, methods: any = typedruns.programs(all)
 do
     local runs: any = {}
-    for _, case in ipairs(typedruns.CASES) do
-        runs["runs." .. case.name] = true
+    for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
+        for _, case in ipairs(cases) do
+            runs["runs." .. case.name] = true
+        end
     end
     for _, g in ipairs(shared) do
         local list: any = runs[g.name] and programs or helpers
@@ -761,9 +763,11 @@ local CASES: any = {
 -- A reason that isn't one of a failed check, which only has to be there.
 const ANY_REASON = "any"
 
-for _, case in ipairs(typedruns.CASES) do
-    local reason: any = case.gives == nil and ANY_REASON or nil
-    CASES[#CASES + 1] = {"runs." .. case.name, case.a, case.b, case.polls, case.gives or 0, reason}
+for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
+    for _, case in ipairs(cases) do
+        local reason: any = case.gives == nil and ANY_REASON or nil
+        CASES[#CASES + 1] = {"runs." .. case.name, case.a, case.b, case.polls, case.gives or 0, reason}
+    end
 end
 
 -- How native/corec/nativearena.h ends a program whose calls fill the arena.
