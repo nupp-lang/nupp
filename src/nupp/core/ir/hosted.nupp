@@ -227,6 +227,11 @@ const LIBRARY: {[string]: any} = {
     MATH_SQRT = math.sqrt,
     MATH_TYPE = math.type,
     MATH_TOINTEGER = math.tointeger,
+    TABLE_MOVE_PACK = table.move,
+    PACK_NAMED = table.pack,
+    PACK_COPY = function(...: any): any
+        return {...}
+    end,
     TABLE_NEWARRAY = function(_kind: any, _room: any): any
         return {}
     end,
@@ -236,6 +241,24 @@ const LIBRARY: {[string]: any} = {
     EXACT_INTEGER_CHAIN = function(): any
         return nil
     end
+}
+
+-- Where each call that takes a pack has it among its operands, from 0.
+const PACK_AT: {
+    [string]: integer
+} = {
+    SELECT = 0,
+    SELECT_ALL = 0,
+    PACK_COPY = 0,
+    PACK_NAMED = 0,
+    PRINT = 0,
+    TABLE_CREATESET = 0,
+    COROUTINE_YIELD = 0,
+    COROUTINE_CREATE = 1,
+    COROUTINE_RESUME = 1,
+    STRING_FORMAT_PACK = 1,
+    TABLE_MOVE_PACK = 1,
+    FOREIGN_CALL = 1
 }
 
 -- The operations that compute on integers of one width and can fail.
@@ -327,6 +350,10 @@ local function isOf(kind: string, value: any): boolean
         case "i64", "u64" -> math.type(value) == "integer"
         case "f64" -> math.type(value) == "float"
         case "optional" -> true
+
+        -- An object is a table here, and its class one of the running program's, which
+        -- the type can't name.
+        case "record" -> type(value) == "table"
         else -> type(value) == kind
     end
 end
@@ -357,6 +384,30 @@ local function spread(p: Program, f: Frame, first: integer): Values
             out[out.n] = value
         end
     end
+
+    return out
+end
+
+-- The operands of a call of the library's `called`, with the pack one takes last. The
+-- pack is one of the IR's or a table with its count at 0.
+local function passedTo(p: Program, f: Frame, called: string): Values
+    local place = PACK_AT[called]
+    if place == nil or place as integer >= view.operandCount(f.g, f.at) then
+        return spread(p, f, 0)
+    end
+    local out = {n = 0} as Values
+    for index = 0, view.operandCount(f.g, f.at) - 1 do
+        if index ~= place then
+            out.n += 1
+            out[out.n] = operand(f, index)
+        end
+    end
+    local pack: any = operand(f, place as integer)
+    local count: integer = pack[0] or pack.n
+    for each = 1, count do
+        out[out.n + each] = pack[each]
+    end
+    out.n += count
 
     return out
 end
@@ -768,7 +819,7 @@ local function step(p: Program, f: Frame): Values?
             if does == nil then
                 refuse(f, "calls the library's " .. called .. ", which code that is loaded as it runs has not")
             end
-            invoke(p, f, apply, does, spread(p, f, 0))
+            invoke(p, f, apply, does, passedTo(p, f, called))
             return nil
         end
         case "call" -> do
