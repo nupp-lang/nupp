@@ -31,9 +31,11 @@ handles effects.
 
 ## Frame and exits
 
-A struct copy gets independent field values. Aliases of a record share
-its frame storage. The fixture specializes a generic record and a list
-of integers, mutates both, yields once, then returns a checked difference.
+A struct copy gets independent field values. Aliases of a record refer
+to one owner. The [cleanup pass](ownership.md) now forwards scalar fields
+through these aliases and can eliminate the owner's storage. The fixture
+specializes a generic record and a list of integers, mutates both, yields
+once, then returns a checked difference.
 Use after an explicit drop fails at the offending source position.
 Each failure edge records the live owners in reverse construction order.
 The verifier checks this list against the construction history. Overflow
@@ -56,6 +58,9 @@ callee becomes synchronous. The compiler compares a cleanup exit's
 status, ordered owners and initialized prefix before sharing it.
 
 ## Edit trace
+
+The numbers below predate scalar replacement. See the [updated fragment
+sizes and timings](ownership.md) for the same ownership fixture.
 
 Every step compares the executable's output with IR evaluation, then
 compares the native fragments and output with a fresh build. Byte counts

@@ -264,9 +264,11 @@ The [frame encoder](../../src/compiler/edit/frame.nupp) shares cleanup
 exits separately. Two overflows can report the same status but require
 different work. An overflow after initializing one list element must
 discard that prefix. An overflow after sealing the list must release
-the completed object. The key includes status, ordered owners and
-initialization progress. The [ownership experiment](closure.md#frame-and-exits)
-checks both cases and cancellation.
+the completed object. The compiler interns ordered tails by owner,
+initialization progress and successor. After removing private storage,
+it can share a [cleanup record](ownership.md) by status and both counters.
+The overflow site travels separately. The ownership experiment checks
+both cases and cancellation.
 
 Graph sharing ends with the function. Across edits the compiler caches
 native fragments by declaration and the facts each declaration read.
