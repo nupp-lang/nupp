@@ -43,6 +43,16 @@ end
 -- directory, and this process ends with its status.
 export function resolve(script: string, arguments: {[integer]: string}): string
     local given = assert(os.getenv("NUPP_COMPILER_ROOT"), "set NUPP_COMPILER_ROOT to the checkout root")
+    -- Windows starts a command with a shell that has none of this. It takes a root that
+    -- is already spelled so.
+    if package.config:sub(1, 1) == "\\" then
+        assert(
+            given:find("^%a:/") ~= nil and not (given .. "/"):find("/%.%.?/"),
+            "NUPP_COMPILER_ROOT isn't a path such as C:/nupp: " .. given
+        )
+
+        return given
+    end
     local root = assert(spelled(given), "NUPP_COMPILER_ROOT names no directory: " .. given)
     if root == given then
         return root
