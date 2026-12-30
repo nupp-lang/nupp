@@ -17,8 +17,9 @@ and the members of a type:
 
 Where a field is, is its offset from the header, and above bit 32 that of the byte that says
 whether an optional number is there, or 0. What it is, is one of the kinds below, with
-`OPTIONAL` for one that can be nil and `WEAK` for a weak one, and above bit 32 the number of
-its type in the typed IR. A method has the dynamic value of its function for where it is.
+`OPTIONAL` for one that can be nil and `WEAK` for a weak one. Above bit 32 a reference has
+what nupp.runtime.core.dynamic's `is` tells it by, with `BUILTIN` for one of those that no
+layout stands for. A method has the dynamic value of its function for where it is.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
@@ -53,6 +54,10 @@ export const INLINE: uint64 = 15ULL
 
 export const OPTIONAL: uint64 = 0x100ULL
 export const WEAK: uint64 = 0x200ULL
+export const BUILTIN: uint64 = 0x400ULL
+
+-- What `is` has above bit 32 for those.
+const FIRST_BUILTIN: uint64 = 0x100000000ULL
 
 const KIND_MASK: uint64 = 0xffULL
 const HIGH_SHIFT: uint64 = 32ULL
@@ -223,7 +228,14 @@ local function admits(ctx: voidptr, what: uint64, value: uint64): boolean
         return false
     end
 
-    return dynamic.is(ctx, value, what >> HIGH_SHIFT) ~= 0ULL
+    local wanted = what >> HIGH_SHIFT
+    if kind ~= REFERENCE then
+        wanted = dynamic.INTEGER
+    elseif what & BUILTIN ~= 0ULL then
+        wanted = wanted | FIRST_BUILTIN
+    end
+
+    return dynamic.is(ctx, value, wanted) ~= 0ULL
 end
 
 -- Puts a number or a boolean in the place at `at`.

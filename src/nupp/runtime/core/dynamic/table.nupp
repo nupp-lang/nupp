@@ -1,250 +1,57 @@
 --[[
 `base[key]` on dynamic values, for native code (nupp.core.lowering.own.typed.dynamic).
 
-The base is a table, an object of native code or a string, and `__index` and `__newindex`
-work on each as on Lua's tables. Each function answers a status: 0, an error, or that the
-metamethod it called waits.
+Each function answers a status: 0, an error, or that the metamethod it called waits.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
-const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
-const claims = require("nupp.runtime.vm.claims")
-const claimtables = require("nupp.runtime.core.claimtables")
-const dynamicvalues = require("nupp.runtime.core.dynamic")
-const tables = require("nupp.runtime.core.coretables")
-const strings = require("nupp.runtime.core.corestrings")
-const members = require("nupp.runtime.core.members")
 const nativeclaims = require("nupp.runtime.core.claims")
+const call = require("nupp.runtime.core.dynamic.call")
+const lookup = require("nupp.runtime.core.dynamic.lookup")
 const failure = require("nupp.runtime.core.failure")
-const metamethods = require("nupp.runtime.core.dynamic.call")
 const nativestate = require("nupp.runtime.core.nativestate")
 
---- Why an access fails, for `failure.access`. The rest are what `claimtables.store`
---- answers.
-export const NOT_INDEXED: uint64 = 1ULL
-
-export const TOO_LONG: uint64 = 2ULL
-export const NO_FIELD: uint64 = 6ULL
-
-const DONE: uint64 = 0ULL
-
--- How many `__index` or `__newindex` one access goes through.
-const CHAIN: uint64 = 2000ULL
-
--- What a store frees at once, so that entries can't pile up faster than they go.
-const STORE_STEPS: uint64 = 4ULL
-
--- "__index" and "__newindex", as words with the first byte lowest.
-const INDEX_WORD: uint64 = 0x007865646e695f5fULL
-const INDEX_BYTES: uint64 = 7ULL
-const NEWINDEX_WORD: uint64 = 0x646e6977656e5f5fULL
-const NEWINDEX_REST: uint64 = 0x7865ULL
-const NEWINDEX_BYTES: uint64 = 10ULL
-
-local function kindOf(value: uint64): uint64
-    if not heap.isObject(value) then
+--- `base[key]`, both lent, with the value where a call leaves its first result and a
+--- claim on it that is the caller's.
+export function get(ctx: voidptr, base: uint64, key: uint64): uint64
+    local status = lookup.find(ctx, base, key)
+    if status == lookup.DONE then
         return 0ULL
     end
+    local subject = native.load64(ctx, nativestate.resultAt(0ULL))
+    if status == lookup.CALL then
+        local method = native.load64(ctx, nativestate.resultAt(1ULL))
+        nativeclaims.claimAny(ctx, subject)
+        nativeclaims.claimAny(ctx, key)
 
-    return @unsafe heap.objectHeader(value).kind as uint64
-end
-
--- The string of the first `count` bytes of the two words, claimed for as long as native
--- code runs.
-local function name(ctx: voidptr, first: uint64, rest: uint64, count: uint64): uint64
-    @unsafe do
-        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-        local results = native.address(ctx) + native.word(nativestate.RESULTS)
-        native.store64(native.pointer(results), 0, first)
-        native.store64(native.pointer(results), 8, rest)
-        local made = values.TAG_OBJ | strings.make(h, results, count)
-        claimtables.adopt(native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*, made)
-
-        return made
-    end
-end
-
---- Has strings take their methods from the table `library`, a dynamic value whose claim
---- it takes, or from none for nil.
-export function setStrings(ctx: voidptr, library: uint64): nil
-    @unsafe do
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
-        local before = q.strings
-        q.strings = 0ULL
-        if library ~= values.NIL then
-            q.strings = library & values.PAYLOAD
-        end
-        nativeclaims.release(ctx, before)
-    end
-end
-
---- Lets go of what accesses keep between them, before `objects.stop`.
-export function stop(ctx: voidptr): nil
-    setStrings(ctx, values.NIL)
-    @unsafe do
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
-        nativeclaims.releaseAny(ctx, q.index)
-        nativeclaims.releaseAny(ctx, q.newindex)
-        q.index = 0ULL
-        q.newindex = 0ULL
-    end
-end
-
--- The metamethod of `value` for reading, or for storing, or nil, as the metatable has
--- it.
-local function metamethod(ctx: voidptr, value: uint64, storing: boolean): uint64
-    local kind = kindOf(value)
-    @unsafe do
-        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
-        local meta: uint64 = 0ULL
-        if kind == heap.KIND_TABLE then
-            if tables.meta(value & values.PAYLOAD) ~= values.NIL then
-                meta = tables.meta(value & values.PAYLOAD) & values.PAYLOAD
-            end
-        elseif kind == heap.KIND_NATIVE then
-            meta = members.classOf(q, value & values.PAYLOAD)
-        elseif kind == heap.KIND_STR then
-            meta = q.strings
-        end
-        if meta == 0ULL then
-            return values.NIL
-        end
-        if storing then
-            if q.newindex == 0ULL then
-                q.newindex = name(ctx, NEWINDEX_WORD, NEWINDEX_REST, NEWINDEX_BYTES)
-            end
-            return claimtables.peek(h, q, meta, q.newindex)
-        end
-        if q.index == 0ULL then
-            q.index = name(ctx, INDEX_WORD, 0ULL, INDEX_BYTES)
-        end
-
-        return claimtables.peek(h, q, meta, q.index)
-    end
-end
-
---- `base[key]`, both lent, with the value at `nativestate.RESULTS` and a claim on it
---- that is the caller's.
-export function get(ctx: voidptr, base: uint64, key: uint64): uint64
-    local held = base
-    local step: uint64 = 0ULL
-    while step < CHAIN do
-        local kind = kindOf(held)
-        local value = values.NIL
-        if kind == heap.KIND_TABLE then
-            @unsafe do
-                value = claimtables.read(
-                    native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
-                    native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*,
-                    held & values.PAYLOAD,
-                    key
-                )
-            end
-        elseif kind == heap.KIND_NATIVE then
-            value = members.read(ctx, held & values.PAYLOAD, key)
-        end
-        if value ~= values.NIL then
-            native.store64(ctx, nativestate.RESULTS, value)
-            return DONE
-        end
-        local method = metamethod(ctx, held, false)
-        if method == values.NIL then
-            if kind == heap.KIND_TABLE or kind == heap.KIND_NATIVE and not dynamicvalues.callable(held) then
-                native.store64(ctx, nativestate.RESULTS, values.NIL)
-                return DONE
-            end
-            return failure.access(ctx, NOT_INDEXED, held, key)
-        end
-        if dynamicvalues.callable(method) then
-            nativeclaims.claimAny(ctx, held)
-            nativeclaims.claimAny(ctx, key)
-            return metamethods.metamethod(ctx, method, 2ULL, held, key, values.NIL)
-        end
-        held = method
-        step = step + 1ULL
+        return call.metamethod(ctx, method, 2ULL, subject, key, values.NIL)
     end
 
-    return failure.access(ctx, TOO_LONG, base, key)
-end
-
--- Ends the claims of a store that failed, and answers its error.
-local function refused(ctx: voidptr, reason: uint64, subject: uint64, key: uint64, value: uint64): uint64
-    local problem = failure.access(ctx, reason, subject, key)
-    nativeclaims.releaseAny(ctx, key)
-    nativeclaims.releaseAny(ctx, value)
-
-    return problem
-end
-
--- Stores into a table or a field, and answers `DONE` or why it can't.
-local function put(ctx: voidptr, kind: uint64, base: uint64, key: uint64, value: uint64): uint64
-    @unsafe do
-        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
-        local status = NO_FIELD
-        if kind == heap.KIND_TABLE then
-            status = claimtables.store(h, q, base & values.PAYLOAD, key, value)
-        elseif kind == heap.KIND_NATIVE and members.write(ctx, base & values.PAYLOAD, key, value) then
-            status = DONE
-        end
-        if status == DONE then
-            nativeclaims.settle(h, q, STORE_STEPS)
-        end
-
-        return status
-    end
-end
-
--- Whether a store under `key` goes into table `base` whatever its metatable says.
-local function present(ctx: voidptr, base: uint64, key: uint64): boolean
-    @unsafe do
-        return tables.meta(base & values.PAYLOAD) == values.NIL
-            or claimtables.peek(
-                native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
-                native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*,
-                base & values.PAYLOAD,
-                key
-            ) ~= values.NIL
-    end
+    return failure.access(ctx, status, subject, key)
 end
 
 --- `base[key] = value`, with `base` lent and the claims on the others taken.
 export function set(ctx: voidptr, base: uint64, key: uint64, value: uint64): uint64
-    local held = base
-    local step: uint64 = 0ULL
-    while step < CHAIN do
-        local kind = kindOf(held)
-        local method = values.NIL
-        local status = NO_FIELD
-        if kind == heap.KIND_NATIVE then
-            status = put(ctx, kind, held, key, value)
-            if status == DONE then
-                return DONE
-            end
-        end
-        if kind ~= heap.KIND_TABLE or not present(ctx, held, key) then
-            method = metamethod(ctx, held, true)
-        end
-        if method == values.NIL then
-            if kind == heap.KIND_TABLE then
-                status = put(ctx, kind, held, key, value)
-                if status == DONE then
-                    return DONE
-                end
-            elseif kind ~= heap.KIND_NATIVE or dynamicvalues.callable(held) then
-                status = NOT_INDEXED
-            end
-            return refused(ctx, status, held, key, value)
-        end
-        if dynamicvalues.callable(method) then
-            nativeclaims.claimAny(ctx, held)
-            return metamethods.metamethod(ctx, method, 3ULL, held, key, value)
-        end
-        held = method
-        step = step + 1ULL
+    local status = lookup.place(ctx, base, key, value)
+    if status == lookup.DONE then
+        return 0ULL
     end
+    local subject = native.load64(ctx, nativestate.resultAt(0ULL))
+    if status == lookup.CALL then
+        local method = native.load64(ctx, nativestate.resultAt(1ULL))
+        nativeclaims.claimAny(ctx, subject)
+        status = call.metamethod(ctx, method, 3ULL, subject, key, value)
+        if status == 0ULL then
+            -- A store has no use for what the function gave.
+            nativeclaims.releaseAny(ctx, native.load64(ctx, nativestate.resultAt(0ULL)))
+        end
 
-    return refused(ctx, TOO_LONG, base, key, value)
+        return status
+    end
+    status = failure.access(ctx, status, subject, key)
+    nativeclaims.releaseAny(ctx, key)
+    nativeclaims.releaseAny(ctx, value)
+
+    return status
 end
