@@ -29,17 +29,28 @@ const NAMED: {
     thread = "thread"
 }
 
+--- A field of a record: its name and the exact type its declaration gives it, or `any`.
+export type Field = {
+    name: string,
+    type: string
+}
+
+--- The fields of records, in the order of their declaration, by the record's key.
+export type Records = {[string]: {Field}}
+
+local describe: function(Records, string, any): nil
+
 --- The exact type checked type `t` gives a value, as nupp.compiler.vm.exacttypes spells
 --- it, or nil when it gives none. `bound` says what a version of its generic binds a
---- type parameter to, by name.
-export function of(given: any, bound: {[string]: string}?): string?
+--- type parameter to, by name. `records` gets the fields of each record it names.
+export function of(given: any, bound: {[string]: string}?, records: Records?): string?
     if given == nil then
         return nil
     end
     local t: any = types.unwrapOwnership(given)
     local tag = t.tag
     if tag == "literal" or tag == "constrained" then
-        return of(t.base, bound)
+        return of(t.base, bound, records)
     elseif tag == "typevar" then
         local kind = bound ~= nil and bound[t.name] or nil
 
@@ -47,6 +58,9 @@ export function of(given: any, bound: {[string]: string}?): string?
     elseif tag == "nominal" then
         local declared = t.origin or t
         local key = t.declKind == "record" and declared.runtimeDeclarationKey or nil
+        if key ~= nil and records ~= nil then
+            describe(records as Records, key as string, declared)
+        end
 
         return key ~= nil and "record " .. (key as string) or nil
     elseif tag ~= "union" then
@@ -55,7 +69,7 @@ export function of(given: any, bound: {[string]: string}?): string?
     local found: string? = nil
     for _, member in ipairs(t.members or {}) do
         if member.tag ~= "nil" then
-            local name = of(member, bound)
+            local name = of(member, bound, records)
             if name == nil or found ~= nil and found ~= name then
                 return nil
             end
@@ -64,6 +78,19 @@ export function of(given: any, bound: {[string]: string}?): string?
     end
 
     return found ~= nil and t.hasNil == true and found .. "?" or found
+end
+
+-- Adds to `records` the fields of the record declared as `declared`, and those of each
+-- record they name.
+describe = function(records: Records, key: string, declared: any): nil
+    if records[key] ~= nil then
+        return
+    end
+    local fields: {Field} = {}
+    records[key] = fields
+    for index, name in ipairs(declared.fieldOrder or {}) do
+        fields[index] = {name = name, type = of(declared.byname[name], nil, records) or "any"}
+    end
 end
 
 --- What `name` says of each final value of a build, from the checked `types` of the

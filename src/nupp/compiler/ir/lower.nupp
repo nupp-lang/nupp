@@ -30,7 +30,18 @@ const ownedblocks = require("nupp.compiler.ir.ownedblocks")
 const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
 const graphs = require("nupp.core.ir.graph")
 const library = require("nupp.compiler.ir.library")
-const {type Defined, type Edge, type Graph, type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
+const records = require("nupp.compiler.ir.records")
+const {type Shape} = require("nupp.compiler.ir.records")
+const {type Records} = require("nupp.compiler.vm.checkednames")
+const {
+    type Defined,
+    type Edge,
+    type Field,
+    type Graph,
+    type Passed,
+    type Signature,
+    type Types
+} = require("nupp.core.ir.graph")
 
 const PLAIN = graphs.PLAIN
 const REF = graphs.REF
@@ -41,6 +52,8 @@ const OWN_CLOSURE = 65535
 
 const LANDED: integer = corelibrary.id("LANDED")
 const RERAISE: integer = corelibrary.id("RERAISE")
+
+const SETMETATABLE: integer = corelibrary.id("SETMETATABLE")
 
 -- The operation each typed instruction on numbers is, its type, and whether it can
 -- fail.
@@ -143,6 +156,9 @@ local record Place
 
     -- The packs being put together, by the table that is one.
     building: {[integer]: {integer}}
+
+    -- The objects being made, by the table that is one: the value of each field so far.
+    making: {[integer]: {[string]: integer}}
 
     -- The results of asking whether an error landed.
     asked: {[integer]: boolean}
@@ -405,6 +421,11 @@ local function sweep(p: Place): nil
             kept[part] = true
         end
     end
+    for _, parts in pairs(p.making) do
+        for _, part in pairs(parts) do
+            kept[part] = true
+        end
+    end
     ownedblocks.releaseAll(p.of.w, p.s, kept)
 end
 
@@ -486,6 +507,7 @@ local function resume(p: Place, carried: Carried, failed: boolean, mode: string,
         at = {},
         now = now,
         building = {},
+        making = {},
         asked = p.asked,
         stopped = false
     )
@@ -541,6 +563,7 @@ local function blockFor(sc: Scope, id: integer, mode: string): integer
                 at = {},
                 now = 0,
                 building = {},
+                making = {},
                 asked = {},
                 stopped = false
             )
@@ -1122,7 +1145,7 @@ local function canHaveMethods(p: Place, value: integer): boolean
         row = rows[row.of[1]]
     end
 
-    return row.kind == "any" or row.kind == "table" or row.kind == "pack"
+    return row.kind == "any" or row.kind == "table" or row.kind == "record" or row.kind == "pack"
 end
 
 -- The signature of a call that reads `parameters`, where `fails` and `frees` say what
@@ -1332,8 +1355,69 @@ local function packAt(p: Place, args: {integer}): integer
     return pick(p, pack, place)
 end
 
+-- The shape and field that operation `p.now` reads or writes by name, or nil.
+local function fieldOf(p: Place): (Shape?, Field?)
+    local its = p.of.its
+
+    return records.fieldAt(p.of.k.shapes, its.source, its.kinds, sourceOf(p).blocks[p.id], p.now)
+end
+
+local function getField(p: Place, object: integer, shape: Shape, field: Field): integer
+    local base = borrow(p, object, shape.type)
+    local gives = defined(p, field.type, REF, originOf(p, base))
+    gives.loaned = gives.mode == REF
+
+    return one(p, "load", field.type, {base}, {}, gives, {path = {field.id}})
+end
+
+local function setField(p: Place, object: integer, shape: Shape, field: Field, value: integer): nil
+    local given = own(p, value, field.type)
+    local base = borrow(p, object, shape.type)
+    local kept = field.holds ~= "plain"
+    operate(p, kept and "replace" or "store", field.type, {base, given}, kept and {given} or {}, {}, {
+        path = {field.id}
+    })
+    p.of.w.doing.frees = p.of.w.doing.frees or kept
+end
+
+-- Makes the object whose parts are in place of table `object`, of class `class`.
+local function finished(p: Place, object: integer, class: integer, shape: Shape): integer
+    local k = p.of.k
+    local parts = p.making[object] as {[string]: integer}
+    local rows = k.all.rows[shape.type].fields
+    local values: {integer} = {own(p, class, rows[1].type)}
+    for index = 2, #rows do
+        values[index] = parts[rows[index].name] or convert(p, none(p, k.none), rows[index].type, true, true)
+    end
+    local made = one(p, "new", shape.type, {}, {}, defined(p, shape.type, OWN), {owner = "shared"}, onlyFails(p))
+    for index, value in ipairs(values) do
+        local field = rows[index]
+        operate(p, "init", field.type, {made, value}, field.holds == "plain" and {} or {value}, {}, {path = {field.id}})
+    end
+    operate(p, "seal", shape.type, {made}, {}, {})
+    p.making[object] = nil
+    if (p.of.last[p.id][object] or 0) > p.now then
+        p.at[object] = ownedblocks.claim(p.of.w, p.s, made)
+    end
+
+    return made
+end
+
 local function setIndex(p: Place, args: {integer}): nil
     local k = p.of.k
+    local parts = p.making[args[1]]
+    if parts ~= nil then
+        local name = constantOf(p.of, args[2]).value as string
+        local shape = records.shapeOf(k.shapes, p.of.its.source.typed.types[args[1]]) as Shape
+        local values = parts as {[string]: integer}
+        values[name] = own(p, args[3], (shape.fields[name] as Field).type)
+        return
+    end
+    local shape, field = fieldOf(p)
+    if shape ~= nil then
+        setField(p, args[1], shape as Shape, field as Field, args[3])
+        return
+    end
     if p.of.its.packs[args[1]] then
         local parts = p.building[args[1]]
         local place = integerOf(p.of, args[2])
@@ -1462,6 +1546,10 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
                 p.building[dst] = {}
                 return nil
             end
+            if records.shapeOf(k.shapes, p.of.its.source.typed.types[dst]) ~= nil then
+                p.making[dst] = {}
+                return nil
+            end
             local room = integerConstant(p, 0)
 
             return one(p, "table.new", 0, {room, room}, {}, defined(p, k.table, OWN), {owner = "shared"}, onlyFails(p))
@@ -1469,6 +1557,10 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
         case "GetIdx" -> do
             if typeOf(p, args[1]) == k.pack then
                 return packAt(p, args)
+            end
+            local shape, field = fieldOf(p)
+            if shape ~= nil then
+                return getField(p, args[1], shape as Shape, field as Field)
             end
             local signature = unknown(p, {passed(p, k.any, REF), passed(p, k.any, REF)}, {passed(p, k.any, OWN)})
 
@@ -1529,6 +1621,10 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
             elseif id == RERAISE then
                 reraise(p)
                 return nil
+            elseif id == SETMETATABLE and p.making[args[2]] ~= nil then
+                local shape = records.shapeOf(k.shapes, p.of.its.source.typed.types[args[2]]) as Shape
+
+                return finished(p, args[2], args[3], shape)
             end
 
             return libraryOperation(p, args, dst)
@@ -1648,7 +1744,18 @@ local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contract
             parameters[index] = ownedblocks.defined(w, each.type, REF, -index)
         end
         local s, values = ownedblocks.open(w, parameters)
-        local p = Place(of = sc, id = 1, mode = "", s = s, at = {}, now = 0, building = {}, asked = {}, stopped = false)
+        local p = Place(
+            of = sc,
+            id = 1,
+            mode = "",
+            s = s,
+            at = {},
+            now = 0,
+            building = {},
+            making = {},
+            asked = {},
+            stopped = false
+        )
         for index, value in ipairs(values) do
             p.at[index] = value
         end
@@ -1660,15 +1767,16 @@ local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contract
 end
 
 --- Lowers the functions `sources` of a program, whose calls `contracts` describe, and
---- answers their graphs by id. `types` gets the types they use.
+--- answers their graphs by id. `types` gets the types they use, and `declared` has the
+--- fields of the records they name.
 ---
 --- What a function does, fail, suspend or free, is only known once those it calls are.
 --- So each is taken to do nothing at first, and what calls it is lowered again when it
 --- turns out to.
 --- @raises string when a function holds something there is no lowering for
-export function lower(types: Types, sources: {Source}, contracts: {any}): {[integer]: Graph}
+export function lower(types: Types, sources: {Source}, contracts: {any}, declared: Records): {[integer]: Graph}
     local k = facts.kinds(types)
-    local known = facts.of(k, sources)
+    local known = facts.of(k, sources, contracts, declared)
     local out: {[integer]: Graph} = {}
     local pending: {integer}, waiting: {[integer]: boolean} = {}, {}
     for index = #sources, 1, -1 do

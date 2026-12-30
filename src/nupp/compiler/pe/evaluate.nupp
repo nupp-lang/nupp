@@ -5008,9 +5008,12 @@ local function guestGraph(m: Module, p: any, owner: any, options: any?, rolled: 
             return numberKind(t, bound)
         end)
     end)
-    checkedkinds.recordTypes(g, function(bound: {[string]: string}?): {[integer]: string}
+    checkedkinds.recordTypes(g, function(
+        bound: {[string]: string}?,
+        records: checkednames.Records?
+    ): {[integer]: string}
         return checkednames.settle(types, unproved, finalIds, function(t: any): string?
-            return checkednames.of(t, bound)
+            return checkednames.of(t, bound, records)
         end)
     end)
     local words = ev.words

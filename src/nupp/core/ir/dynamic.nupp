@@ -6,6 +6,7 @@ call is answered, and nupp.core.ir.interpret calls it.
 A key is the host's number, string or boolean, or the object itself. A float that is whole
 is the same key as its integer.
 ]]
+const graphs = require("nupp.core.ir.graph")
 local objects = require("nupp.core.ir.objects")
 local scalars = require("nupp.core.ir.scalars")
 local tasks = require("nupp.core.ir.task")
@@ -217,6 +218,16 @@ export function following(entries: objects.Entries, key: any): (any, any)
     return objects.NIL, objects.NIL
 end
 
+-- The class of a typed object, or nil.
+local function classOf(p: tasks.Program, object: objects.Object): objects.Object?
+    local first = p.unit.types.rows[object.shape.type].fields[1]
+    if first == nil or first.id ~= graphs.CLASS or first.name ~= "" then
+        return nil
+    end
+
+    return object.fields[graphs.CLASS] as objects.Object
+end
+
 --- The metamethod `event` of a dynamic value, or nil.
 export function metamethod(p: tasks.Program, value: any, event: string): any
     local entries = entriesOf(value)
@@ -225,6 +236,11 @@ export function metamethod(p: tasks.Program, value: any, event: string): any
         metatable = (entries as objects.Entries).metatable
     elseif type(bare(value)) == "string" then
         metatable = p.strings
+    else
+        local object = bare(value)
+        if object is objects.Object then
+            metatable = classOf(p, object)
+        end
     end
     if metatable == nil then
         return nil
@@ -244,7 +260,7 @@ local function member(p: tasks.Program, object: objects.Object, key: any): any
         return value == nil and objects.NIL or tasks.dynamicOf(p, row.of[1], value)
     end
     for _, field in ipairs(p.unit.types.rows[object.shape.type].fields) do
-        if field.name == name then
+        if name ~= "" and field.name == name then
             return tasks.dynamicOf(p, field.type, object.fields[field.id])
         end
     end
@@ -254,6 +270,38 @@ local function member(p: tasks.Program, object: objects.Object, key: any): any
     end
 
     return objects.NIL
+end
+
+-- Puts `value` in the field of `object` called `key`, and answers whether there is one
+-- that can hold it. It takes the claims of both when there is.
+local function setMember(p: tasks.Program, object: objects.Object, key: any, value: any): boolean
+    local name = keyOf(key)
+    for _, field in ipairs(p.unit.types.rows[object.shape.type].fields) do
+        if name ~= "" and field.name == name then
+            local held = tasks.heldAs(p, field.type, value)
+            if held == nil then
+                return false
+            end
+            local before = object.fields[field.id]
+            object.fields[field.id] = held
+            objects.release(p.heap, key)
+            objects.release(p.heap, before)
+
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Whether a dynamic value is an object that isn't a table.
+local function typedObject(held: any): objects.Object?
+    local object = bare(held)
+    if object is objects.Object and object.entries == nil and object.shape.kind ~= "function" then
+        return object
+    end
+
+    return nil
 end
 
 local function claimed(value: any): Outcome
@@ -266,21 +314,19 @@ end
 export function get(p: tasks.Program, base: any, key: any): Outcome
     local held = base
     for _ = 1, CHAIN do
-        local entries = entriesOf(held)
+        local entries, object = entriesOf(held), typedObject(held)
+        local value: any = objects.NIL
         if entries ~= nil then
-            local value = rawGet(entries as objects.Entries, key)
-            if value ~= objects.NIL then
-                return claimed(value)
-            end
-        else
-            local object = bare(held)
-            if object is objects.Object and object.shape.kind ~= "function" then
-                return claimed(member(p, object, key))
-            end
+            value = rawGet(entries as objects.Entries, key)
+        elseif object ~= nil then
+            value = member(p, object as objects.Object, key)
+        end
+        if value ~= objects.NIL then
+            return claimed(value)
         end
         local method = metamethod(p, held, "__index")
         if method == nil then
-            if entries ~= nil then
+            if entries ~= nil or object ~= nil then
                 return gives(objects.NIL)
             end
 
@@ -298,13 +344,24 @@ end
 export function set(p: tasks.Program, base: any, key: any, value: any): Outcome
     local held = base
     for _ = 1, CHAIN do
-        local entries = entriesOf(held)
+        local entries, object = entriesOf(held), typedObject(held)
+        if object ~= nil and setMember(p, object as objects.Object, key, value) then
+            return gives(nil)
+        end
         local method: any = nil
         if entries == nil or rawGet(entries as objects.Entries, key) == objects.NIL then
             method = metamethod(p, held, "__newindex")
         end
         if method == nil then
-            local problem: string? = ("attempt to index a %s value"):format(typeName(held))
+            local problem: string? = object ~= nil
+                and (
+                    "a %s has no field %s for a %s"
+                ):format(
+                    p.unit.types.rows[(object as objects.Object).shape.type].name,
+                    tostring(bare(key)),
+                    typeName(value)
+                )
+                or ("attempt to index a %s value"):format(typeName(held))
             if entries ~= nil then
                 problem = rawSet(p.heap, entries as objects.Entries, key, value)
             end
@@ -510,7 +567,7 @@ end
 local function equal(p: tasks.Program, a: any, b: any): Outcome
     if objects.same(a, b) then
         return gives(dynamic(p, true))
-    elseif entriesOf(a) ~= nil and entriesOf(b) ~= nil then
+    elseif (entriesOf(a) or typedObject(a)) ~= nil and (entriesOf(b) or typedObject(b)) ~= nil then
         local method = metamethod(p, a, "__eq") or metamethod(p, b, "__eq")
         if method ~= nil then
             return calls(method, {a, b})

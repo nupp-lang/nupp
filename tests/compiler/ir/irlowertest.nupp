@@ -169,4 +169,46 @@ return each(1, "two", names)
     )
 end
 
+-- A record's fields are read and written in place, by functions that are passed one as
+-- it is. What it is stored as elsewhere doesn't matter, and its methods are in its
+-- class.
+function M.aRecordsFieldsAreTyped(): nil
+    local unit = lowered(
+        [[
+local record Counter
+    count: int64
+    label: string?
+end
+function Counter.shown(self: Counter): string
+    return self.label or "none"
+end
+local function bump(c: Counter, by: int64): nil
+    c.count = c.count + by
+    c.label = "bumped"
+end
+local function make(count: int64): Counter
+    return Counter(count = count)
+end
+local function read(held: any): int64
+    return (held as Counter).count
+end
+local c = make(3)
+bump(c, 4)
+return read(c), c:shown()
+]]
+    )
+    local make, bump = named(unit, "make"), named(unit, "bump")
+    test.eq(count(make, "new"), 1)
+    -- Its class, its two fields and no more.
+    test.eq(count(make, "init"), 3)
+    test.eq(count(make, "table.new"), 0)
+    local rows = unit.types.rows
+    test.eq(rows[make.signature.results[1].type].kind, "record")
+    test.eq(rows[bump.signature.parameters[1].type].kind, "record")
+    test.eq(count(bump, "store"), 1)
+    test.eq(count(bump, "replace"), 1)
+    test.eq(count(bump, "table.get") + count(bump, "table.set"), 0)
+    test.eq(count(named(unit, "read"), "any.ref"), 1)
+end
+
 return M

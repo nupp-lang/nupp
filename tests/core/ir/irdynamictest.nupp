@@ -230,6 +230,65 @@ function M.metamethodsAreCalledWithTheirOperands(): nil
     test.eq(run("get", t, "other"), nil)
 end
 
+-- Dynamic code reads and writes the fields of an object by name, and finds the rest in
+-- its class.
+function M.anObjectHasItsFieldsByName(): nil
+    local running, run = program()
+    local all = running.unit.types
+
+    local function kind(name: string): integer
+        return tasks.typeNamed(running, name)
+    end
+
+    local count = ir.intern(all, {
+        kind = "record",
+        name = "tests.Count",
+        of = {},
+        lanes = 0,
+        holds = "plain",
+        fields = {}
+    })
+    all.rows[
+        count
+    ].fields = {
+        {id = ir.CLASS, name = "", type = kind("table"), holds = "own"},
+        {id = 2, name = "left", type = kind("i64"), holds = "plain"},
+        {id = 3, name = "name", type = kind("any"), holds = "own"}
+    }
+
+    local function make(class: any): any
+        local made = objects.make(running.heap, tasks.shapeOf(running, count), nil)
+        made.fields[1], made.fields[2], made.fields[3] = class.value, 3, objects.NIL
+        objects.claim(class)
+
+        return tasks.dynamicOf(running, count, made)
+    end
+
+    local class = tableOf(running)
+    local object = make(class)
+    test.eq(run("get", object, "left"), 3)
+    test.eq(run("get", object, "name"), nil)
+    test.eq(run("get", object, ""), nil)
+    run("set", object, "left", 4)
+    run("set", object, "name", "four")
+    test.eq(run("get", object, "left"), 4)
+    test.eq(run("get", object, "name"), "four")
+    -- What the class has comes after the fields.
+    run("set", class, "__index", class)
+    run("set", class, "left", 9)
+    run("set", class, "other", 7)
+    test.eq(run("get", object, "left"), 4)
+    test.eq(run("get", object, "other"), 7)
+    -- A field takes its own type, and there are no others.
+    test.eq(run("set", object, "left", "four"), "a tests.Count has no field left for a string")
+    test.eq(run("set", object, "more", 1), "a tests.Count has no field more for a number")
+    test.eq(run("get", object, "left"), 4)
+    test.eq(run("eq", object, make(class)), false)
+    run("set", class, "__eq", tasks.functionOf(running, "second"))
+    test.eq(run("eq", object, make(class)), true)
+    objects.release(running.heap, object)
+end
+
 -- Whatever a table held goes with it, and nothing else does.
 function M.aTableEndsWhatItHolds(): nil
     local running, run = program()

@@ -19,6 +19,7 @@ misreads, and never assumed.
 ]]
 
 local metatable = require("nupp.internal.metatable")
+const {type Records} = require("nupp.compiler.vm.checkednames")
 
 -- By graph, the function that answers its values' kinds, given the kind of each
 -- type parameter by name when a generic's are known. Weak in the graph, so a kind
@@ -30,7 +31,7 @@ const wrapping: {[any]: function(): {[integer]: boolean}} = metatable.weak("k")
 
 -- By graph, the function that answers the exact type the checker gives its values,
 -- given the kinds of a generic's type parameters as above.
-const typing: {[any]: function({[string]: string}?): {[integer]: string}} = metatable.weak("k")
+const typing: {[any]: function({[string]: string}?, Records?): {[integer]: string}} = metatable.weak("k")
 
 -- By graph, the kinds once worked out.
 const answered: {[any]: {[integer]: string}} = metatable.weak("k")
@@ -63,17 +64,18 @@ end
 
 --- Records that what `types` answers is the type the checker gives each of graph `g`'s
 --- values, spelled as nupp.compiler.vm.exacttypes does.
-export function recordTypes(g: any, types: function({[string]: string}?): {[integer]: string}): nil
+export function recordTypes(g: any, types: function({[string]: string}?, Records?): {[integer]: string}): nil
     typing[g] = types
 end
 
 --- The type the checker gives each of graph `g`'s values, by value id, where its type
 --- parameters are the kinds `bound` names, if any: empty when none were recorded. Not
---- sound everywhere, as kinds are not.
-export function typesOf(g: any, bound: {[string]: string}?): {[integer]: string}
+--- sound everywhere, as kinds are not. `records` gets the fields of each record they
+--- name.
+export function typesOf(g: any, bound: {[string]: string}?, records: Records?): {[integer]: string}
     local types = typing[g]
 
-    return types ~= nil and types(bound) or {}
+    return types ~= nil and types(bound, records) or {}
 end
 
 --- Records that graph `g`'s values `wraps` answers wrap at 64 bits, where an `int64`

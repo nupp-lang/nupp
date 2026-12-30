@@ -25,6 +25,7 @@ made, as another.
 
 local corelibrary = require("nupp.compiler.vm.corelibrary")
 const checkedkinds = require("nupp.compiler.vm.checkedkinds")
+const checkednames = require("nupp.compiler.vm.checkednames")
 const constructionsites = require("nupp.compiler.vm.constructionsites")
 const coretyping = require("nupp.compiler.vm.coretyping")
 const provednumbers = require("nupp.compiler.vm.provednumbers")
@@ -47,6 +48,10 @@ export record Typed
     types: {string}
     declared: {[integer]: string}
     converted: {[integer]: boolean}
+
+    --- The fields of each record the checker names, by its key.
+    records: checkednames.Records
+
     forms: {{[integer]: Form}}
 end
 
@@ -353,8 +358,8 @@ export function of(
         settled[value] = types[value] or ANY
     end
 
-    local typed = Typed(types = settled, declared = {}, converted = {}, forms = forms)
-    for value, name in pairs(checkedkinds.typesOf(g, bound)) do
+    local typed = Typed(types = settled, declared = {}, converted = {}, records = {}, forms = forms)
+    for value, name in pairs(checkedkinds.typesOf(g, bound, typed.records)) do
         if not holds(name, settled[value]) then
             typed.declared[value] = name
         end
