@@ -622,6 +622,18 @@ function M.aUnitIsLoweredWhole(): nil
     test.eq((whole.captures.inner as shapes.Table).size, shapes.CAPTURES + 16)
 end
 
+-- How often a function has something last as long as the program.
+local function lastingIn(f: backend.Function): integer
+    local found: integer = 0
+    for at, op in ipairs(f.op) do
+        if op == backend.OP_CALL and f.importNames[f.aux[at]] == objects.LAST then
+            found += 1
+        end
+    end
+
+    return found
+end
+
 -- What a variable is given once as its module is set up lasts, and nothing else does.
 function M.aModulesConstantLasts(): nil
     local k = world()
@@ -649,15 +661,46 @@ function M.aModulesConstantLasts(): nil
     emit(other, "return", 0, {}, {})
     local whole = lowered(k, {g, other}, {text, text, text, text})
     for index, count in ipairs({1, 0}) do
-        local f = whole.functions[index]
-        local found = 0
-        for at, op in ipairs(f.op) do
-            if op == backend.OP_CALL and f.importNames[f.aux[at]] == objects.LAST then
-                found += 1
-            end
-        end
-        test.eq(found, count)
+        test.eq(lastingIn(whole.functions[index]), count)
     end
+end
+
+-- So does what a function captures that is made once as its module is set up.
+function M.whatAModulesFunctionsCaptureLasts(): nil
+    local k = world()
+    local text, callable = number(k, "string"), graph.typeOf(k.all, "function")
+    local graphs: {Graph} = {}
+    for index, name in ipairs({"tests#1 <init>", "other"}) do
+        local inner = begin("inner" .. index, {}, {}, false)
+        emit(inner, "capture", text, {}, {ref(text, 0)}, {field = 1})
+        emit(inner, "return", 0, {}, {})
+        local outer, p = begin(name, {takes(text, graph.OWN)}, {takes(callable, graph.OWN)}, true)
+        local made = emit(
+            outer,
+            "closure",
+            0,
+            p,
+            {own(callable)},
+            {
+                name = "inner" .. index,
+                owner = "shared",
+                signature = {
+                    parameters = {takes(text, graph.OWN)},
+                    results = {},
+                    fails = false,
+                    suspends = false,
+                    frees = false
+                }
+            },
+            {{to = 2, passes = {}}}
+        )
+        emit(outer, "return", 0, {made}, {})
+        raising(k, outer)
+        graphs[#graphs + 1], graphs[#graphs + 2] = outer, inner
+    end
+    local whole = lowered(k, graphs, {})
+    test.eq(lastingIn(whole.functions[1]), 1)
+    test.eq(lastingIn(whole.functions[3]), 0)
 end
 
 return M

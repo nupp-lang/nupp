@@ -41,6 +41,10 @@ export type Layout = {
     --- up.
     lasts: function(number: integer): boolean,
 
+    --- Whether what the function of that name captures lasts too, as its one object is
+    --- made while a module is set up.
+    keeps: function(name: string): boolean,
+
     --- What the runtime knows a type of the unit as: the number of its layout, from 1.
     typeAt: function(type_: integer): integer,
 
