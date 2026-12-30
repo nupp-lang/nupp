@@ -1567,6 +1567,7 @@ UNITS[#UNITS + 1] = {
         "nupp.runtime.core.coretables",
         "nupp.runtime.core.objects",
         "nupp.runtime.core.nativestate",
+        "nupp.runtime.core.classes",
         "nupp.runtime.core.members",
         "nupp.runtime.core.dynamic",
         "nupp.runtime.core.dynamic.lookup"
@@ -1577,6 +1578,7 @@ UNITS[#UNITS + 1] = {
         ["nupp.runtime.core.coretables"] = ROOT .. "/src/nupp/runtime/core/coretables.nupp",
         ["nupp.runtime.core.objects"] = ROOT .. "/src/nupp/runtime/core/objects.nupp",
         ["nupp.runtime.core.nativestate"] = ROOT .. "/src/nupp/runtime/core/nativestate.nupp",
+        ["nupp.runtime.core.classes"] = ROOT .. "/src/nupp/runtime/core/classes.nupp",
         ["nupp.runtime.core.members"] = ROOT .. "/src/nupp/runtime/core/members.nupp",
         ["nupp.runtime.core.dynamic"] = ROOT .. "/src/nupp/runtime/core/dynamic/init.nupp",
         ["nupp.runtime.core.dynamic.lookup"] = ROOT .. "/src/nupp/runtime/core/dynamic/lookup.nupp",

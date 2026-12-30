@@ -6,7 +6,7 @@ the constant data nupp.runtime.core.members reads.
 const members = require("nupp.runtime.core.members")
 const codes = require("nupp.runtime.core.nativecodes")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
-const {type Holding} = require("nupp.core.ir.graph")
+const graphs = require("nupp.core.ir.graph")
 const {type Types} = require("nupp.core.lowering.own.typed.shapes")
 
 const WORD_BYTES = 8
@@ -44,7 +44,12 @@ export type Described = {
 
 -- What a field or an element of type `number` is, held as `holds` says. `layoutOf`
 -- gives the number of a type's layout.
-local function whatOf(types: Types, number: integer, holds: Holding, layoutOf: function(integer): integer): integer
+local function whatOf(
+    types: Types,
+    number: integer,
+    holds: graphs.Holding,
+    layoutOf: function(integer): integer
+): integer
     local row = types.rows[number]
     local flags = holds == "weak" and members.WEAK as integer or 0
     if row.kind == "optional" then
@@ -77,6 +82,16 @@ local function placeOf(types: Types, number: integer, id: integer): integer
     return offset
 end
 
+-- Where the record `number` has the table of its class, or 0.
+local function classOf(types: Types, number: integer): integer
+    local first = types.rows[number].fields[1]
+    if first == nil or first.id ~= graphs.CLASS or first.name ~= "" then
+        return 0
+    end
+
+    return placeOf(types, number, graphs.CLASS)
+end
+
 --- Describes the `count` types of `types`, whose numbers are from 0, for `layouts`
 --- layouts.
 export function describe(
@@ -96,7 +111,7 @@ export function describe(
             continue
         end
         words[layoutOf(number) + 1] = #words * WORD_BYTES
-        words[#words + 1] = 0
+        words[#words + 1] = record_ and classOf(types, number) or 0
         words[#words + 1] = row.kind == "list" and whatOf(types, row.of[1], row.holds, layoutOf)
             or row.kind == "pack" and members.ANY as integer
             or 0

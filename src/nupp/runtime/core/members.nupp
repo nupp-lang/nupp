@@ -28,6 +28,7 @@ const values = require("nupp.runtime.vm.values")
 const claims = require("nupp.runtime.vm.claims")
 const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 const claimtables = require("nupp.runtime.core.claimtables")
+const classes = require("nupp.runtime.core.classes")
 const codes = require("nupp.runtime.core.nativecodes")
 const dynamic = require("nupp.runtime.core.dynamic")
 const nativeclaims = require("nupp.runtime.core.claims")
@@ -62,8 +63,6 @@ const FIRST_BUILTIN: uint64 = 0x100000000ULL
 
 const KIND_MASK: uint64 = 0xffULL
 const HIGH_SHIFT: uint64 = 32ULL
-const WORD_BYTES: uint64 = 8ULL
-const CLASS_AT: int64 = 0
 const ELEMENT_AT: int64 = 8
 const COUNT_AT: int64 = 16
 const FIRST_AT: uint64 = 24ULL
@@ -73,32 +72,6 @@ const WHAT_AT: int64 = 16
 
 -- A small number's word is this, its kind above bit 32, and its bits.
 const TAG_SMALL: uint64 = 0x7ffe000000000000ULL
-
--- Where the members of `object` are, or 0.
-local function membersOf(q: claims.Queue*, object: uint64): uint64
-    @unsafe do
-        local number = (native.pointer(object) as heap.Header*).aux as uint64
-        if q.members == 0ULL or number == nativeobjects.REGION then
-            return 0ULL
-        end
-        local entry = native.load64(native.pointer(q.members + number * WORD_BYTES), 0)
-        if entry == 0ULL then
-            return 0ULL
-        end
-
-        return q.members + entry
-    end
-end
-
---- The address of the table of the class of `object`, or 0.
-export function classOf(q: claims.Queue*, object: uint64): uint64
-    local members = membersOf(q, object)
-    if members == 0ULL or native.load64(native.pointer(members), CLASS_AT) == 0ULL then
-        return 0ULL
-    end
-
-    return native.load64(native.pointer(object + native.load64(native.pointer(members), CLASS_AT)), 0)
-end
 
 -- Where the member called `key` is in the data at `members`, or 0.
 local function named(members: uint64, key: uint64): uint64
@@ -185,7 +158,7 @@ end
 export function read(ctx: voidptr, object: uint64, key: uint64): uint64
     @unsafe do
         local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
-        local members = membersOf(q, object)
+        local members = classes.membersOf(q, object)
         if members == 0ULL then
             return values.NIL
         end
@@ -264,7 +237,7 @@ export function write(ctx: voidptr, object: uint64, key: uint64, value: uint64):
     @unsafe do
         local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
         local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
-        local members = membersOf(q, object)
+        local members = classes.membersOf(q, object)
         if members == 0ULL then
             return false
         end

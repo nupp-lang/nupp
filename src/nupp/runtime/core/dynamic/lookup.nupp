@@ -11,6 +11,7 @@ const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const claims = require("nupp.runtime.vm.claims")
 const claimtables = require("nupp.runtime.core.claimtables")
+const classes = require("nupp.runtime.core.classes")
 const dynamicvalues = require("nupp.runtime.core.dynamic")
 const tables = require("nupp.runtime.core.coretables")
 const strings = require("nupp.runtime.core.corestrings")
@@ -106,7 +107,7 @@ local function metamethod(ctx: voidptr, value: uint64, storing: boolean): uint64
                 meta = tables.meta(value & values.PAYLOAD) & values.PAYLOAD
             end
         elseif kind == heap.KIND_NATIVE then
-            meta = members.classOf(q, value & values.PAYLOAD)
+            meta = classes.classOf(q, value & values.PAYLOAD)
         elseif kind == heap.KIND_STR then
             meta = q.strings
         end
