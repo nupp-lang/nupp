@@ -41,7 +41,7 @@ local function close(t: Task, at: integer, status: integer): nil
     t.status = status
 end
 
-local function compute(kind: integer, a: integer, b: integer): integer?
+export function compute(kind: integer, a: integer, b: integer): integer?
     local low, high = math.mininteger, math.maxinteger
     if kind == flow.ADD then
         if b > 0 and a > high - b or b < 0 and a < low - b then

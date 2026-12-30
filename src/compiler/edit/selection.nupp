@@ -5,6 +5,7 @@ import compiler.edit.rows
 import compiler.edit.capacity
 import compiler.edit.native
 import compiler.edit.frame
+import compiler.edit.expressions
 
 export type Job = {
     body: rows.Body,
@@ -22,8 +23,16 @@ export type Result = {
 export function selectBody(job: Job): Result
     local started = os.monotonic()
     if job.body.framed then
-        local code = frame.encode(job.target, job.body)
-        return {fragment = code, optimizeMs = 0, encodeMs = os.monotonic() - started}
+        local body = job.share and expressions.reduce(job.body, false, capacity.WORK) or job.body
+        local ready = os.monotonic()
+        local code = frame.encode(job.target, body)
+        if body ~= job.body then
+            local baseline = frame.encode(job.target, job.body)
+            if #baseline.code < #code.code then
+                code = baseline
+            end
+        end
+        return {fragment = code, optimizeMs = ready - started, encodeMs = os.monotonic() - ready}
     end
     local plan = decisions.reduce(job.body, job.share, false, capacity.WORK)
     -- A fixed order can duplicate entire subgraphs. Price both layouts

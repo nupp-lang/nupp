@@ -2,6 +2,10 @@
 -- compiler.edit module loads it or asks it to compile a rejected program.
 import compiler.edit.binary
 import compiler.edit.decisions
+import compiler.edit.egraph
+import compiler.edit.expressions
+import compiler.edit.flow
+import compiler.edit.frame
 import compiler.edit.image
 import compiler.edit.rows
 import compiler.edit.ir
@@ -221,16 +225,16 @@ function M.ownedValuesEndOnEveryExit(): nil
     local b = assert(checked(text).sum)
 
     local function finish(x: integer, y: integer, cancel: boolean, status: integer, discarded: integer): integer
-        local frame = task.start(b, x, y)
-        task.step(frame, false)
-        if frame.status == task.WAITING then
-            assert(frame.drops == 0)
-            task.step(frame, cancel)
+        local execution = task.start(b, x, y)
+        task.step(execution, false)
+        if execution.status == task.WAITING then
+            assert(execution.drops == 0)
+            task.step(execution, cancel)
         end
-        assert(frame.status == status and frame.drops == 2 and frame.discarded == discarded)
-        assert(next(frame.objects) == nil and not pcall(task.step, frame, false))
+        assert(execution.status == status and execution.drops == 2 and execution.discarded == discarded)
+        assert(next(execution.objects) == nil and not pcall(task.step, execution, false))
 
-        return frame.result
+        return execution.result
     end
 
     assert(finish(11, 3, false, task.DONE, 0) == 5)
@@ -447,6 +451,103 @@ end
 function M.shannonExpansionIsCanonicalAcrossOrders(): nil
     exhaustive(2, 256)
     exhaustive(3, 6561)
+end
+
+function M.equalitySaturationRebuildsParentClasses(): nil
+    local g = egraph.new({left = 8192}, true)
+    local x, y = egraph.input(g, 0), egraph.input(g, 1)
+    local twice = egraph.apply(g, flow.MUL, x, egraph.literal(g, 2))
+    local sum = egraph.apply(g, flow.ADD, x, x)
+    local left = egraph.apply(g, flow.ADD, twice, y)
+    local right = egraph.apply(g, flow.ADD, sum, y)
+    local reverse = egraph.apply(g, flow.ADD, y, sum)
+    local other = egraph.apply(g, flow.SUB, x, y)
+    local opposite = egraph.apply(g, flow.SUB, y, x)
+    assert(egraph.root(g, twice) ~= egraph.root(g, sum))
+    assert(left ~= right and right ~= reverse)
+    egraph.saturate(g)
+    assert(egraph.root(g, twice) == egraph.root(g, sum))
+    assert(egraph.root(g, left) == egraph.root(g, right))
+    assert(egraph.root(g, left) == egraph.root(g, reverse))
+    assert(egraph.root(g, other) ~= egraph.root(g, opposite))
+    assert(g.nodes[twice].kind == flow.MUL and g.nodes[sum].kind == flow.ADD)
+end
+
+local function equivalent(b: rows.Body, reduced: rows.Body, x: integer, y: integer, cancel: boolean): integer
+    local original, optimized = task.start(b, x, y), task.start(reduced, x, y)
+
+    local function advance(stop: boolean): nil
+        task.step(original, stop)
+        task.step(optimized, stop)
+        assert(original.status == optimized.status and original.result == optimized.result)
+        assert(original.drops == optimized.drops and original.discarded == optimized.discarded)
+    end
+
+    advance(false)
+    if original.status == task.WAITING then
+        advance(cancel)
+    end
+
+    return optimized.status
+end
+
+function M.extractCheapValuesWithoutDroppingOverflow(): nil
+    local text = link.read("bench/first-edit/values.nupp")
+    local b = assert(checked(text).difference)
+    local reduced = expressions.reduce(b, false, 8192)
+    assert(#reduced.operations == 4 and #b.operations == 7)
+    assert(reduced.operations[1].kind == flow.ADD and reduced.operations[2].kind == flow.ADD)
+    assert(reduced.operations[3].kind == ir.CONSTANT and reduced.numbers[3] == 0)
+    assert(expressions.reduce(b, false, 0) == b)
+    local collision = expressions.reduce(b, true, 8192)
+    assert(frame.encode("arm64", collision).code == frame.encode("arm64", reduced).code)
+    assert(frame.encode("x86_64", collision).code == frame.encode("x86_64", reduced).code)
+    local values = {math.mininteger, math.mininteger // 2, -1, 0, 1, math.maxinteger // 2, math.maxinteger}
+    for _, x in ipairs(values) do
+        for _, y in ipairs(values) do
+            equivalent(b, reduced, x, y, false)
+        end
+    end
+    assert(equivalent(b, reduced, math.mininteger, 1, false) == task.OVERFLOW)
+    assert(equivalent(b, reduced, 1, math.maxinteger, false) == task.OVERFLOW)
+    assert(equivalent(b, reduced, 1, 3, false) == task.DONE)
+    local constants = checked(
+        [[local function f(x: integer): integer
+        local a = 40 + 2
+        local b = x * 1
+        local c = b + 0
+        return a + c end
+        local function overflow(x: integer): integer
+        local a = 9223372036854775807 + 1
+        return a * 0 end]]
+    )
+    local f = assert(constants.f)
+    local folded = expressions.reduce(f, false, 8192)
+    assert(#folded.operations == 3 and folded.numbers[1] == 42)
+    assert(equivalent(f, folded, 7, 0, false) == task.DONE)
+    local bad = assert(constants.overflow)
+    assert(equivalent(bad, expressions.reduce(bad, false, 8192), 0, 0, false) == task.OVERFLOW)
+end
+
+function M.egraphKeepsCleanupAndSuspensionBoundaries(): nil
+    local b = assert(
+        checked(
+            [[export function f(x: integer, y: integer) yields() resumes(): integer
+        local z = x + 0
+        local items: {integer} = {z, z + y}
+        local a = items[1] * 1
+        items[1] = y
+        coroutine.yield()
+        local b = items[1] * 1
+        return a - b end]]
+        ).f
+    )
+    local reduced = expressions.reduce(b, true, 8192)
+    assert(#reduced.operations < #b.operations)
+    assert(equivalent(b, reduced, 7, 3, false) == task.DONE)
+    assert(equivalent(b, reduced, 7, 3, true) == task.CANCELLED)
+    assert(equivalent(b, reduced, math.maxinteger, 1, false) == task.OVERFLOW)
+    assert(equivalent(b, reduced, math.mininteger, 1, false) == task.OVERFLOW)
 end
 
 return M

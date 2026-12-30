@@ -1,6 +1,7 @@
 -- Function-local instruction selection graph. Only total i64 comparisons
 -- enter the ordered decision diagram. A call is an opaque terminal.
 import compiler.edit.rows
+import compiler.edit.cons
 import compiler.edit.ir
 import compiler.edit.capacity
 import compiler.edit.limits
@@ -24,26 +25,18 @@ export type Plan = {
 }
 local type Owner = {
     plan: Plan,
-    buckets: {[integer]: {integer}},
+    unique: cons.Index,
     atoms: {Node},
     atomIds: {[string]: integer},
     ranks: {string},
     variables: {integer},
     computed: {[integer]: integer},
-    budget: integer,
-    collide: boolean,
+
     share: boolean
 }
 
 local function identity(value: Input): string
     return value.parameter >= 0 and "p" .. tostring(value.parameter) or "k" .. tostring(value.literal)
-end
-
-local function charge(o: Owner): nil
-    o.budget -= 1
-    if o.budget < 0 then
-        error("decision budget", 0)
-    end
 end
 
 -- Intern each typed test or terminal once. IDs are local to construction.
@@ -62,35 +55,20 @@ local function atom(o: Owner, n: Node): integer
     return id
 end
 
--- Exact ordered triple, independent of the hash used to find candidates.
--- The work and node limits bound all IDs. Keep that fact executable.
-local function triple(variable: integer, yes: integer, no: integer): integer
-    assert(variable < 0x100000 and yes < 0x100000 and no < 0x100000)
-    return (variable << 40) | (yes << 20) | no
-end
-
 local function intern(o: Owner, variable: integer, yes: integer, no: integer): integer
     local nodes = o.plan.nodes
     local id = #nodes + 1
     if o.share then
-        charge(o)
         if yes ~= 0 and yes == no then
             return yes
         end
-        local hash = o.collide and 0 or ((variable * 65599 + yes * 257 + no) & 0xffff)
-        local bucket: {integer} = o.buckets[hash] or {}
-        for _, prior in ipairs(bucket) do
-            charge(o)
-            local n = nodes[prior]
-            if o.variables[prior] == variable and n.yes == yes and n.no == no then
-                return prior
-            end
+        local prior = cons.intern(o.unique, variable, yes, no, id)
+        if prior ~= id then
+            return prior
         end
         if id > capacity.NODES then
-            error("decision budget", 0)
+            error("sharing budget", 0)
         end
-        bucket[#bucket + 1] = id
-        o.buckets[hash] = bucket
     end
     local n = o.atoms[variable]
     o.variables[id] = variable
@@ -114,13 +92,13 @@ local function selectNode(o: Owner, test: integer, yes: integer, no: integer): i
     if not o.share then
         return intern(o, test, yes, no)
     end
-    charge(o)
+    cons.charge(o.unique.budget)
     if yes == no then
         return yes
     end
     -- The unique table shares the result. This separate computed table
     -- avoids expanding an identical if-then-else subproblem twice.
-    local key = triple(test, yes, no)
+    local key = cons.triple(test, yes, no)
     local cached = o.computed[key]
     if cached then
         return cached
@@ -173,13 +151,11 @@ local function build(b: rows.Body, share: boolean, collide: boolean, budget: int
     local o: Owner = {
         computed = {},
         plan = plan,
-        buckets = {},
+        unique = cons.new({left = budget}, collide),
         atoms = {},
         atomIds = {},
         ranks = {},
         variables = {},
-        budget = budget,
-        collide = collide,
         share = share
     }
     local roots: {integer} = {}
@@ -233,7 +209,7 @@ export function reduce(b: rows.Body, share: boolean, collide: boolean, budget: i
     if ok then
         return result
     end
-    if result ~= "decision budget" then
+    if result ~= "sharing budget" then
         error(result, 0)
     end
     local original = build(b, false, false, 0)

@@ -7,6 +7,7 @@ import compiler.edit.binary
 import compiler.edit.session
 import compiler.edit.store
 import compiler.edit.link
+import compiler.edit.task
 
 local workers: integer = os.getenv("FOUR") and 4 or 1
 local original = link.read("bench/first-edit/terminal.nupp")
@@ -69,6 +70,31 @@ local function run(exe: link.Executable): string
     link.verify(exe)
     assert(os.execute(exe.path .. " > " .. exe.path .. ".out") == 0)
     return link.read(exe.path .. ".out")
+end
+
+local function expressions(target: native.Target, path: string): nil
+    local text = link.read("bench/first-edit/values.nupp")
+    local cases: {macho.Probe} = {}
+    local answers = ""
+
+    local function probe(x: integer, y: integer, status: integer): nil
+        cases[#cases + 1] = {name = "difference", x = x, y = y, mode = "finish"}
+        answers ..= binary.wide(0) .. binary.wide(status) .. binary.wide(0) .. binary.wide(0)
+    end
+
+    probe(11, -5, task.DONE)
+    probe(math.mininteger // 2, 0, task.DONE)
+    probe(math.maxinteger // 2, 1, task.DONE)
+    probe(math.mininteger, 0, task.OVERFLOW)
+    probe(math.maxinteger, 0, task.OVERFLOW)
+    probe(-1, math.mininteger, task.OVERFLOW)
+    probe(1, math.maxinteger, task.OVERFLOW)
+    local off = session.compile(text, target, store.new(), nil, false)
+    local on = session.compile(text, target, store.new(), nil, true)
+    assert(run(link.update(path .. "_values_off", off, cases, nil)) == answers)
+    assert(run(link.update(path .. "_values_on", on, cases, nil)) == answers)
+    assert(#on.entries[1].code < #off.entries[1].code)
+    print("egraph", target, #cases, #off.entries[1].code, #on.entries[1].code)
 end
 
 local function exercise(target: native.Target): nil
@@ -172,6 +198,7 @@ local function exercise(target: native.Target): nil
     assert(run(link.update(path .. "_edges_off", off, cases, nil)) == answers)
     assert(run(link.update(path .. "_edges_on", on, cases, nil)) == answers)
     print("source", target, #cases, "sharing off and on")
+    expressions(target, path)
     local restored = link.update(path, on, probes, nil)
     assert(run(restored) == expected(original))
 end
