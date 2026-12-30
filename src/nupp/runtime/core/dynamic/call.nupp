@@ -14,6 +14,7 @@ const native = require("nupp.runtime.vm.intrinsics")
 const values = require("nupp.runtime.vm.values")
 const nativeclaims = require("nupp.runtime.core.claims")
 const continuation = require("nupp.runtime.core.continuation")
+const strings = require("nupp.runtime.core.corestrings")
 const dynamicvalues = require("nupp.runtime.core.dynamic")
 const failure = require("nupp.runtime.core.failure")
 const guestmeta = require("nupp.runtime.core.guestmeta")
@@ -91,6 +92,11 @@ export function apply(ctx: voidptr, use: uint64, held: uint64, given: uint64): u
                 local value = result
                 result = native.asWord(value ~= values.NIL and value ~= values.FALSE)
                 nativeclaims.releaseAny(ctx, value)
+            elseif use == continuation.TEXT and strings.header(result) ~= 0ULL then
+                result = strings.header(result)
+            elseif use == continuation.TEXT then
+                nativeclaims.releaseAny(ctx, result)
+                nativestate.setStatus(ctx, failure.raised(ctx, failure.TYPE, 0ULL))
             end
         end
         nativeclaims.releaseAny(ctx, held)
@@ -169,4 +175,10 @@ end
 --- result is true.
 export function truth(ctx: voidptr, callee: uint64, a: uint64, b: uint64): uint64
     return passing(ctx, callee, 2ULL, a, b, values.NIL, continuation.TRUTH)
+end
+
+--- Calls `callee` with `count` of the values, whose claims it takes, for its first
+--- result, which has to be a string.
+export function text(ctx: voidptr, callee: uint64, count: uint64, a: uint64, b: uint64, c: uint64): uint64
+    return passing(ctx, callee, count, a, b, c, continuation.TEXT)
 end
