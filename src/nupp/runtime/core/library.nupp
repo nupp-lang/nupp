@@ -321,10 +321,26 @@ local function handCaptures(ctx: voidptr, state: uint64): nil
     nativeclaims.releaseAny(ctx, pack)
 end
 
---- Calls function `id` of the library, whose arguments are where a call leaves its
---- results. The low bits of `counted` have how many there are, and bit 32 says that the
---- call is written as a method's.
-export function enter(ctx: voidptr, id: uint64, counted: uint64): uint64
+-- Puts the arguments that the table `from` has, with their count at 0, where a call has
+-- them, and gives the count.
+local function spread(ctx: voidptr, from: uint64): uint64
+    local held = from & values.PAYLOAD
+    local count = wide.bitsOf(tables.get(held, values.TAG_INTEGER))
+    if count > ARGUMENTS then
+        error("native code: a call of the library with too many arguments")
+    end
+    local index: uint64 = 0ULL
+    while index < count do
+        local value = tables.get(held, values.TAG_INTEGER | (index + 1ULL))
+        native.store64(ctx, nativestate.resultAt(index), value)
+        index = index + 1ULL
+    end
+
+    return count
+end
+
+-- What `enter` does with the function it calls.
+local function entered(ctx: voidptr, id: uint64, counted: uint64): uint64
     @unsafe do
         local count = counted & 0xffffffffULL
         local services = native.loadPointer(ctx, context.SERVICE_SCOPE)
@@ -364,6 +380,24 @@ export function enter(ctx: voidptr, id: uint64, counted: uint64): uint64
     end
 end
 
+--- Calls function `id` of the library, whose arguments are where a call leaves its
+--- results. The low bits of `counted` have how many there are, and bit 32 says that the
+--- call is written as a method's.
+---
+--- `FOREIGN_CALL` of a number, where a foreign call has a descriptor, calls the
+--- function of that number with the arguments its table has. So a program that was
+--- loaded calls what no function value of this one leads to (nupp.runtime.chunkcode).
+export function enter(ctx: voidptr, id: uint64, counted: uint64): uint64
+    if id == librarycalls.FOREIGN_CALL then
+        local called = argument(ctx, counted & 0xffffffffULL, 0ULL)
+        if wide.isInteger(called) and wide.bitsOf(called) ~= id then
+            return entered(ctx, wide.bitsOf(called), spread(ctx, argument(ctx, counted & 0xffffffffULL, 1ULL)))
+        end
+    end
+
+    return entered(ctx, id, counted)
+end
+
 -- What `settle` does while everything the call made is still there.
 local function ended(ctx: voidptr, value: uint64, raised: boolean, how: uint64): uint64
     local refused = ownershipcheck.refused(ctx)
@@ -382,6 +416,9 @@ local function ended(ctx: voidptr, value: uint64, raised: boolean, how: uint64):
     local result = value
     if packs.isPack(ctx, value) then
         result = value & values.PAYLOAD
+        if gives == codes.GIVES_ANY then
+            result = nativestate.taken(ctx, packs.tabled(ctx, result))
+        end
     elseif gives == codes.GIVES_PACK then
         result = packs.untabled(ctx, value)
     elseif gives == codes.GIVES_STRING then

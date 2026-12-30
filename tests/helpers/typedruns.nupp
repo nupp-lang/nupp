@@ -7,6 +7,7 @@ The interpreter runs them in the suite irprogramstest, and native code in
 tests/core/units/typed.nupp, both held to `CASES`.
 ]]
 local loader: any = require
+local corelibrary: any = loader("nupp.compiler.vm.corelibrary")
 local ir: any = loader("nupp.core.ir.graph")
 local owned: any = loader("nupp.compiler.ir.ownedblocks")
 local operations: any = loader("nupp.core.ir.operations")
@@ -719,6 +720,20 @@ export function programs(all: any): ({any}, {any})
         return sum
     end)
 
+    -- A function of the library by its number, with its arguments in a table: what that
+    -- table itself has at 0.
+    program("numbered", function(p: Program, a: integer, _: integer): integer
+        local none = op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
+        local given = library(p, "TABLE_NEW", {none, none}, "any")
+        for index, held in ipairs({any_(p, int(p, 2)), given, any_(p, int(p, 0))}) do
+            library(p, "RAWSET", {given, any_(p, int(p, index - 1)), held}, "any")
+        end
+        local count = library(p, "FOREIGN_CALL", {any_(p, int(p, corelibrary.id("RAWGET"))), given}, "any")
+        library(p, "RAWSET", {given, any_(p, int(p, 1)), none}, "any")
+
+        return add(p, times(p, a, 10), holds(p, count, k.i64))
+    end)
+
     local function nothing(p: Program): integer
         return op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
     end
@@ -866,6 +881,7 @@ export const NATIVE_CASES: {
     case("fields", 5, 10, 1540),
     case("handled", 5, 10, 1005),
     case("stored", 5, 10, 510),
+    case("numbered", 5, 0, 52),
     case("inserted", 0, 0, 606),
     case("inserted", 4, 0, 1422),
     case("replaced", 3, 5, 100),
