@@ -456,7 +456,13 @@ export type Source = {
     modules: {any},
     roots: {{string}},
     code: {machine.Function},
-    entries: {string}
+    entries: {string},
+
+    --- For a program written by several processes at once, how many files it is in and
+    --- which of them this one is, from 0. The first has all that isn't the program's
+    --- own functions.
+    parts: integer?,
+    part: integer?
 }
 
 -- Adds the functions of the runtime among those `called`, less the program's `own`, and
@@ -516,13 +522,14 @@ export function emit(
     local text = programtext.open(target, mode, cacheDirectory, write)
     local own: {[string]: boolean}, called: {[string]: boolean} = {}, {}
 
-    local function add(f: machine.Function): nil
+    local function know(f: machine.Function): nil
         own[f.name] = true
         for _, name in ipairs(f.importNames) do
             called[name] = true
         end
-        text.add({machine = f, depth = 1})
     end
+
+    local parts, part = source.parts or 1, source.part or 0
 
     -- A frame has its function's number, from 1.
     local resumes: {integer | string} = {0}
@@ -533,9 +540,23 @@ export function emit(
         end
         local f = whole.functions[id] as machine.Function
         whole.functions[id] = nil
-        add(f)
+        know(f)
+        if id % parts == part then
+            text.add({machine = f, depth = 1})
+        end
         resumes[id + 1] = whole.goesOn[id] and programtext.symbolOf(f.name, target) or 0
     end
+    if part ~= 0 then
+        text.close()
+
+        return 0
+    end
+
+    local function add(f: machine.Function): nil
+        know(f)
+        text.add({machine = f, depth = 1})
+    end
+
     local tables, numbers = laidOut(whole, m, source.adapters)
     local d = Data(
         whole = whole,
@@ -582,6 +603,15 @@ export function emit(
     addCalled(called, own, roots, sources)
     for _, entry in ipairs(ENTRIES) do
         entries[#entries + 1] = table.concat(entry, ".")
+    end
+
+    if parts > 1 then
+        -- The other files call these too.
+        for name in pairs(called) do
+            if not own[name] then
+                entries[#entries + 1] = name
+            end
+        end
     end
 
     local others: {string} = {}

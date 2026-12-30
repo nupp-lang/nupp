@@ -85,7 +85,10 @@ export type Writer = {
     --- Writes what they call of the runtime, and the rest. Answers how many bytes of
     --- the arena the runtime's longest chain of calls takes, but for one that comes
     --- back to itself.
-    finish: function(source: Source): integer
+    finish: function(source: Source): integer,
+
+    --- Ends a text that has only some of the program's functions.
+    close: function(): nil
 }
 
 --- Starts the text of a program for the platform `target`. `mode` is "normal", or
@@ -108,6 +111,14 @@ export function open(target: string, mode: string, cacheDirectory: string?, writ
         end
         room -= #text
         write(text)
+    end
+
+    local function close(): nil
+        if target:find("linux", 1, true) then
+            write(".section .note.GNU-stack,\"\",@progbits\n")
+        elseif target:find("darwin", 1, true) then
+            write(".subsections_via_symbols\n")
+        end
     end
 
     local function finish(source: Source): integer
@@ -145,14 +156,10 @@ export function open(target: string, mode: string, cacheDirectory: string?, writ
 
         local extent = place.backend.runtime.assembly(text, place.options, write)
         write(source.data or "")
-        if target:find("linux", 1, true) then
-            write(".section .note.GNU-stack,\"\",@progbits\n")
-        elseif target:find("darwin", 1, true) then
-            write(".subsections_via_symbols\n")
-        end
+        close()
 
         return extent
     end
 
-    return {add = add, finish = finish}
+    return {add = add, finish = finish, close = close}
 end

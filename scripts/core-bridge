@@ -83,6 +83,16 @@ compile_owned() {
     done
     "$CC" "$@" -g0 -c "$owned_runtime/runtime.s" -o "$objects/runtime.s.o"
     if [ -n "$program" ]; then
+        # The rest of a program written in parts, each by an assembler of its own.
+        waiting=
+        for source in "$owned_runtime"/part*.s; do
+            [ -r "$source" ] || continue
+            "$CC" "$@" -g0 -c "$source" -o "$objects/$(basename "$source").o" &
+            waiting="$waiting $!"
+        done
+        for assembler in $waiting; do
+            wait "$assembler" || die 'a part of the program could not be assembled'
+        done
         for source in "$ROOT"/native/program/native*.c "$owned_runtime/entry.c"; do
             # shellcheck disable=SC2086 # the defines are a list of words
             "$CC" "$@" -std=c11 -O2 -g0 -Wall -Wextra -Werror $owned_defines -I"$owned_runtime" \
