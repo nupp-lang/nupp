@@ -1960,6 +1960,39 @@ function M.oldAnswersGoWhenNothingNeedsThem(): nil
     testAssert.eq(q.claims.standing, 0)
 end
 
+-- An answer worked out again after `release` names types of its own, which stand as
+-- long as it does. One that read the earlier answer keeps what that named.
+function M.aReleasedAnswerStandsWholeOnceWorkedOutAgain(): nil
+    local q, side = letting()
+    q:define("leaf", function(self: any, key: any): any
+        return {text = self:get("text", key), made = side.current}
+    end)
+    q:define("tree", function(self: any, key: any): any
+        return {made = side.current, parts = {self:get("leaf", key)}}
+    end)
+    q:define("top", function(self: any, key: any): any
+        return {made = side.current, parts = {self:get("tree", key)}}
+    end)
+    q:setInput("text", "a", 0)
+    q:get("top", "a")
+    q:finish()
+    testAssert.eq(q.claims.standing, 3)
+    for _ = 1, 20 do
+        q:release("tree", "a")
+        q:finish()
+        wholeMemo(q, side)
+        testAssert.eq(#q:get("tree", "a").parts, 1)
+        q:finish()
+        wholeMemo(q, side)
+        testAssert.eq(q.claims.standing, 4, "the tree that the top read and the one that stands")
+    end
+    q:setInput("text", "a", 1)
+    q:get("top", "a")
+    q:finish()
+    wholeMemo(q, side)
+    testAssert.eq(q.claims.standing, 3)
+end
+
 function M.aComputationThatRaisesLeavesNothing(): nil
     local q, side = letting()
     q:define("leaf", function(self: any, key: any): any

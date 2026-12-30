@@ -330,7 +330,14 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                     others[#others + 1] = other.root
                 end
             end
-            local inc = incremental.new(entry.root, {folders = others, functionInspection = true, letsGo = true})
+            -- Index headers for the workspace, but keep trees only for files
+            -- the session actually asks to parse or check.
+            local inc = incremental.new(entry.root, {
+                folders = others,
+                functionInspection = true,
+                letsGo = true,
+                headerParses = false
+            })
             inc.env.host = host
             -- A declaration file a type dependency carries that the importer could not
             -- take. The build reports these as warnings against the file; an editor
@@ -2034,13 +2041,26 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
 
     handlers["textDocument/didClose"] = function(_, params)
         local uri = params.textDocument.uri
+        local path = uriToPath(uri)
         local closed = s.documents[uri]
         s.documents[uri] = nil
+        s.lexed[path] = nil
         if closed then
             letDocumentGo(closed)
         end
+        local last = closed ~= nil and next(s.documents) == nil
         eachGraph(function(inc)
-            inc.closeDocument(uriToPath(uri))
+            inc.closeDocument(path)
+            -- Dropping answers while another document reads them would make
+            -- every tab close a cold check. Once idle, keep the index and
+            -- dependency stamps. A later request can rebuild the trees.
+            if last then
+                for _, name in ipairs({"checkModule", "typedModule", "parse"}) do
+                    for key in pairs(inc.q.memo[name] or {}) do
+                        inc.q:release(name, key)
+                    end
+                end
+            end
         end)
         refreshOpenDocuments(nil)
         notify("textDocument/publishDiagnostics", {uri = uri, diagnostics = json.asarray({}),})
@@ -2082,6 +2102,87 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
         return type(uri) == "string" and uri or nil
     end
 
+    -- On the collecting runtime, old trees promoted during a long check can
+    -- wait for the entire live heap to double. Limit the extra space between
+    -- requests independently of the size of the project. Count reports KiB.
+    const YOUNG_KIB = 32 * 1024
+    const GROWTH_KIB = 512 * 1024
+    local low: number? = nil
+
+    local function settleEdits(method: string): nil
+        if method == "textDocument/didClose" and next(s.documents) == nil then
+            -- The idle stdio server may never allocate again, so collect what the
+            -- last close released before waiting for more input.
+            collectgarbage("collect")
+            low = nil
+        elseif method == "textDocument/didChange" or method == "textDocument/didOpen" then
+            local current = collectgarbage("count")
+            local least = low or current
+            -- Discard temporary work before judging how much survived. A
+            -- small edit on a quiet heap needs neither pass.
+            if current > least + YOUNG_KIB then
+                collectgarbage("step")
+                current = collectgarbage("count")
+            end
+            if current > least + GROWTH_KIB then
+                collectgarbage("collect")
+                low = collectgarbage("count")
+            else
+                low = math.min(least, current)
+            end
+        end
+    end
+
+    -- NUPP_LSP_MEMORY=1 settles the guest after each edit. A larger interval
+    -- samples less often, and zero observes the normal collection schedule.
+    local interval = math.tointeger(tonumber(os.getenv("NUPP_LSP_MEMORY") or "") or -1)
+    local edits = 0
+
+    local function reportMemory(method: string): nil
+        if method == "textDocument/didChange" then
+            edits = edits + 1
+        elseif method ~= "textDocument/didOpen" and method ~= "textDocument/didClose" then
+            return
+        end
+
+        local before = math.floor(collectgarbage("count") * 1024)
+        local live = -1
+        if interval
+            and interval > 0
+            and (
+                interval == 1
+                or (method == "textDocument/didChange" and edits % interval == 0)
+                or next(s.documents) == nil
+            )
+        then
+            collectgarbage("collect")
+            live = math.floor(collectgarbage("count") * 1024)
+        end
+
+        -- A revision number is local to a graph. Count each stamp once even
+        -- when several modules were typed in the same revision. Types are held
+        -- by the answers that name them, or retained by the process for good.
+        local revisions, modules = 0, 0
+        eachGraph(function(inc)
+            local seen: {[integer]: boolean} = {}
+            for _, entry in pairs(inc.q.memo.typedModule or {}) do
+                if not entry.released then
+                    modules = modules + 1
+                    if not seen[entry.changedAt] then
+                        seen[entry.changedAt] = true
+                        revisions = revisions + 1
+                    end
+                end
+            end
+        end)
+        local held = typeRevisions.counts()
+        io.stderr:write(
+            (
+                "nupp-lsp-memory method=%s edit=%d guestBytes=%d liveBytes=%d typedRevisions=%d typedModules=%d heldTypes=%d retainedTypes=%d\n"
+            ):format(method, edits, before, live, revisions, modules, held, T.retainedCount())
+        )
+    end
+
     local function dispatch(msg)
         if type(msg) == "table" and msg.method then
             if msg.method ~= "exit" and (shutDown or (not initialized and msg.method ~= "initialize")) then
@@ -2121,6 +2222,10 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                     inc.finish()
                 end)
                 typeRevisions.release(asked)
+                settleEdits(msg.method)
+                if interval and interval >= 0 then
+                    reportMemory(msg.method)
+                end
                 if not hOk and host and err == host.cancellation then
                     -- Work that gave up because the request was cancelled. Nothing was
                     -- computed and nothing is wrong; the client is told what it asked
