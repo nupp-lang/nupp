@@ -50,6 +50,10 @@ export interface Hints
 
     snapshotCaptureType: any?
 
+    --- The type the checker found for this expression, a `nupp.compiler.types.Type`. It
+    --- is `any` here because the types are declared above the syntax.
+    inferredType: any
+
     --- A type/declaration imported from an annotated plain-Lua comment. It belongs to
     --- the semantic tree but not the lossless ordered children.
     foreignAnnotation: boolean?
@@ -570,6 +574,9 @@ export interface Hints
 
     --- Whether this call resolves to record or struct construction.
     construction: boolean?
+
+    --- The declared constructor this call runs, as the checker's member entry for it.
+    constructorEntry: any
 
     --- The runtime path of a record whose declared constructor this call runs.
     constructorCall: string?
