@@ -158,8 +158,11 @@ end
 export function numberOf(k: Kinds, text: string): integer
     if text:sub(-1) == "?" then
         local inner = numberOf(k, text:sub(1, -2))
+        -- One that may be a number can hold either kind of one, whatever was declared,
+        -- and only reading it as a number converts it.
+        local either = inner == k.any or inner == k.i64 or inner == k.f64
 
-        return inner == k.any and k.any or graphs.typeOf(k.all, "optional", {inner})
+        return either and k.any or graphs.typeOf(k.all, "optional", {inner})
     elseif text:sub(1, 7) == "record " then
         local shape = records.shapeOf(k.shapes, text)
 
