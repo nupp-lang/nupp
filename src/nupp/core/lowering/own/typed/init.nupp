@@ -348,6 +348,7 @@ local function lowerBlock(l: Lowering, block: integer, resumes: integer): intege
     local g = l.g
     local frame: integer = 0
     local number = state.place(l, state.towards(block))
+    l.naming = crossings.FIRST
     if block == 1 then
         entered(l, number)
         if resumes ~= 0 then
