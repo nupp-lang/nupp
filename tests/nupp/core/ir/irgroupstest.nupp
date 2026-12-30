@@ -1,0 +1,174 @@
+-- Which types can lead to each other by claims (nupp.core.ownershipgroups), against a
+-- plain search from each type.
+const graph = require("nupp.core.ir.graph")
+const ownershipgroups = require("nupp.core.ownershipgroups")
+const {type Holding, type Types} = require("nupp.core.ir.graph")
+
+local test = require("assert")
+
+local M = {}
+
+local function record(all: Types, name: string): integer
+    return graph.intern(all, {kind = "record", name = name, of = {}, lanes = 0, holds = "plain", fields = {}})
+end
+
+local function field(all: Types, of: integer, type_: integer, holds: Holding): nil
+    local fields = all.rows[of].fields
+    fields[#fields + 1] = {id = #fields + 2, name = "f" .. tostring(#fields), type = type_, holds = holds}
+end
+
+local function optional(all: Types, of: integer): integer
+    return graph.typeOf(all, "optional", {of})
+end
+
+-- The group of each type, and then of each function's object.
+local function groupsOf(all: Types, closures: {{integer}}?, regions: {{integer}}?): {integer}
+    const words = ownershipgroups.words(all.rows, closures or {}, regions or {})
+    test.eq(words[1], #all.rows + #(closures or {}))
+    test.eq(#words, words[1] + 1)
+    local groups: {integer} = {}
+    for index = 2, #words do
+        groups[index - 1] = words[index]
+    end
+
+    return groups
+end
+
+function M.testTypesThatLeadToEachOther(): nil
+    local all = graph.types()
+    local text = graph.typeOf(all, "string")
+    local node, side, over, leaf = record(all, "Node"), record(all, "Side"), record(all, "Over"), record(all, "Leaf")
+    local nodes = graph.typeOf(all, "list", {node}, "own")
+    field(all, node, nodes, "own")
+    field(all, node, optional(all, side), "own")
+    field(all, side, optional(all, node), "own")
+    field(all, side, text, "own")
+    field(all, over, node, "own")
+    field(all, leaf, text, "own")
+    local groups = groupsOf(all)
+    test.eq(groups[node], groups[side])
+    test.eq(groups[node], groups[nodes])
+    test.eq(groups[node] > ownershipgroups.DYNAMIC, true)
+    test.eq(groups[over] ~= groups[node] and groups[over] > ownershipgroups.DYNAMIC, true)
+    test.eq(groups[leaf], ownershipgroups.NONE)
+end
+
+function M.testReferencesWithoutAClaim(): nil
+    local all = graph.types()
+    local child, parent = record(all, "Child"), record(all, "Parent")
+    field(all, parent, child, "own")
+    field(all, child, optional(all, parent), "weak")
+    field(all, child, optional(all, parent), "plain")
+    local groups = groupsOf(all)
+    test.eq(groups[child], ownershipgroups.NONE)
+    test.eq(groups[parent] > ownershipgroups.DYNAMIC, true)
+    -- Those inside one owner make the two one.
+    field(all, child, optional(all, parent), "inner")
+    groups = groupsOf(all)
+    test.eq(groups[child], groups[parent])
+end
+
+function M.testAnyLeadsToAll(): nil
+    local all = graph.types()
+    local any_ = graph.typeOf(all, "any")
+    local bag, user, pair = record(all, "Bag"), record(all, "User"), record(all, "Pair")
+    local inside = graph.intern(all, {
+        kind = "struct",
+        name = "Inside",
+        of = {},
+        lanes = 0,
+        holds = "plain",
+        fields = {{id = 2, name = "held", type = any_, holds = "own"}}
+    })
+    field(all, bag, inside, "own")
+    field(all, user, bag, "own")
+    field(all, pair, optional(all, pair), "own")
+    local groups = groupsOf(all)
+    test.eq(groups[bag], ownershipgroups.DYNAMIC)
+    test.eq(groups[user], ownershipgroups.DYNAMIC)
+    test.eq(groups[pair] > ownershipgroups.DYNAMIC, true)
+end
+
+function M.testCaptures(): nil
+    local all = graph.types()
+    local called = graph.typeOf(all, "function")
+    local holder, plain = record(all, "Holder"), record(all, "Plain")
+    field(all, holder, called, "own")
+    field(all, plain, optional(all, plain), "own")
+    local count = #all.rows
+    local groups = groupsOf(all, {{holder}, {plain}, {}})
+    test.eq(groups[count + 1], groups[holder])
+    test.eq(groups[count + 2] ~= groups[holder] and groups[count + 2] ~= groups[plain], true)
+    test.eq(groups[count + 3], ownershipgroups.NONE)
+end
+
+function M.testMembersOfARegion(): nil
+    local all = graph.types()
+    local first, second, over = record(all, "First"), record(all, "Second"), record(all, "Over")
+    field(all, over, first, "own")
+    field(all, second, over, "own")
+    test.eq(groupsOf(all)[over] ~= groupsOf(all)[second], true)
+    -- The region leads to what either member does.
+    local groups = groupsOf(all, nil, {{first, second}})
+    test.eq(groups[first], groups[second])
+    test.eq(groups[over], groups[second])
+end
+
+-- A graph of records, with 1 of `sparse` references in each place, and one `any` where
+-- `dynamic` says.
+local function random(seed: integer, count: integer, sparse: integer, dynamic: boolean): nil
+    local all = graph.types()
+    local leads: {{[integer]: boolean}} = {}
+    for number = 1, count do
+        test.eq(record(all, "R" .. tostring(number)), number)
+        leads[number] = {}
+    end
+    local any_ = graph.typeOf(all, "any")
+    local state = seed
+    for from = 1, count do
+        for to = 1, count do
+            state = (state * 1103515245 + 12345) % 2147483648
+            if state // 65536 % sparse == 0 then
+                field(all, from, to, "own")
+                leads[from][to] = true
+            end
+        end
+    end
+    if dynamic then
+        field(all, 1, any_, "own")
+        for to = 1, count do
+            leads[1][to] = true
+        end
+    end
+    local reached: {{[integer]: boolean}} = {}
+    for start = 1, count do
+        local seen: {[integer]: boolean}, pending: {integer} = {}, {start}
+        while #pending > 0 do
+            for to in pairs(leads[table.remove(pending) as integer]) do
+                if not seen[to] then
+                    seen[to] = true
+                    pending[#pending + 1] = to
+                end
+            end
+        end
+        reached[start] = seen
+    end
+    local groups = groupsOf(all)
+    for from = 1, count do
+        test.eq(groups[from] == ownershipgroups.NONE, next(leads[from]) == nil)
+        for to = 1, count do
+            if from ~= to and groups[from] ~= ownershipgroups.NONE and groups[to] ~= ownershipgroups.NONE then
+                local both = reached[from][to] == true and reached[to][from] == true
+                test.eq(groups[from] == groups[to], both, ("%d and %d of seed %d"):format(from, to, seed))
+            end
+        end
+    end
+end
+
+function M.testRandomTypes(): nil
+    for seed = 1, 60 do
+        random(seed, 24, 8 + seed % 40, seed % 3 == 0)
+    end
+end
+
+return M
