@@ -40,6 +40,11 @@ const SETMETATABLE: integer = corelibrary.id("SETMETATABLE")
 
 const RERAISE: integer = corelibrary.id("RERAISE")
 
+--- The library calls that make a table with nothing in it.
+export const MAKERS: {
+    [integer]: boolean
+} = {[corelibrary.id("TABLE_NEWARRAY")] = true, [corelibrary.id("TABLE_NEW")] = true}
+
 const ANY = "any"
 
 -- The key of the record `text` names, or nil.
@@ -288,6 +293,8 @@ local function pass(shapes: {[string]: Shape}, its: Typing, calls: function(any)
                 elseif op == "GetIdx" and kinds[base] ~= nil then
                     local shape, field = fieldAt(shapes, its.source, kinds, block, at)
                     meet(dst, shape ~= nil and (shape as Shape).declared[(field as Field).name] or exact[dst])
+                elseif op == "LibCall" and MAKERS[corelibrary.split(args[1])] then
+                    meet(dst, "table")
                 elseif op ~= "GetIdx" then
                     meet(dst, exact[dst])
                 end
