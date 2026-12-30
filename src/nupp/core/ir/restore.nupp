@@ -55,6 +55,7 @@ local record Restorer
     -- Those of the claimed that an edited function has no use for.
     released: {any}
     entries: {Entry}
+    metatables: {[objects.Object]: objects.Object}
     variables: {[integer]: any}
     waiting: {tasks.Task}
     beside: {any}
@@ -299,7 +300,7 @@ local function tableBody(r: Reader, s: Restorer, object: objects.Object): nil
     object.entries = entries
     local metatable = reference(r, s, object.shape.type, true)
     if metatable ~= objects.NIL then
-        entries.metatable = metatable as objects.Object
+        s.metatables[object] = metatable as objects.Object
         s.claimed[#s.claimed + 1] = metatable
     end
     entries.frozen = flag(r)
@@ -693,6 +694,7 @@ export function restore(p: tasks.Program, bytes: string): Restored
         claimed = {},
         released = {},
         entries = {},
+        metatables = {},
         variables = {},
         waiting = {},
         beside = {}
@@ -735,6 +737,9 @@ export function restore(p: tasks.Program, bytes: string): Restored
     end
     p.variables = s.variables
     p.heap.live += live
+    for object, metatable in pairs(s.metatables) do
+        p.heap.metatables[object] = metatable
+    end
     for _, value in ipairs(s.released) do
         objects.release(p.heap, value)
     end

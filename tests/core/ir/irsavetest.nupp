@@ -164,7 +164,7 @@ function M.tablesKeepTheirShape(): nil
     local itself = tasks.valueOf(p, "table", outer)
     objects.claim(itself)
     set(shared.entries, "up", itself)
-    outer.entries.metatable = meta
+    p.heap.metatables[outer] = meta
     shared.entries.frozen = true
     local saved = save.save(p, {}, {itself})
     local other = fresh(w, bytes)
@@ -183,7 +183,7 @@ function M.tablesKeepTheirShape(): nil
     test.eq(get(came.entries, 3).value, math.mininteger)
     test.eq(get(came.entries, "inf").value, -math.huge)
     test.eq(get(came.entries, "gone"), objects.NIL)
-    test(came.entries.metatable ~= nil, "it has its metatable")
+    test(other.heap.metatables[came] ~= nil, "it has its metatable")
     test.eq(save.save(other, {}, {tasks.valueOf(other, "table", came)}), saved)
 end
 

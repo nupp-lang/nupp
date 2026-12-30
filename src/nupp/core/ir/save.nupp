@@ -156,8 +156,9 @@ local function held(s: Saver, out: Out, number: integer, holds: graphs.Holding, 
     end
 end
 
-local function tableBody(s: Saver, out: Out, entries: objects.Entries): nil
-    putWord(out, reference(s, entries.metatable == nil and objects.NIL or entries.metatable))
+local function tableBody(s: Saver, out: Out, object: objects.Object): nil
+    local entries = object.entries as objects.Entries
+    putWord(out, reference(s, s.program.heap.metatables[object] or objects.NIL))
     put(out, entries.frozen and 1 or 0)
     put(out, entries.live)
     for place, key in ipairs(entries.keys) do
@@ -193,7 +194,7 @@ local function objectBody(s: Saver, out: Out, object: objects.Object): nil
             end
         end
     elseif shape.kind == "table" then
-        tableBody(s, out, object.entries as objects.Entries)
+        tableBody(s, out, object)
     elseif shape.kind == "region" then
         put(out, #object.members)
         for _, member in ipairs(object.members) do
