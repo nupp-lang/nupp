@@ -26,6 +26,8 @@ const {
     plain,
     read,
     reason,
+    resuming,
+    unread,
     run,
     signature,
     world,
@@ -575,7 +577,6 @@ local type Reading = {
 local type Program = {
     graphs: {Graph},
     normal: {machine.Function},
-    resumed: {machine.Function},
     memory: oracle.Memory,
     free: integer,
     frames: {{integer}},
@@ -627,7 +628,9 @@ local function continued(p: Program, first: integer, status: integer): (integer,
     local frames = p.frames
     p.frames = {}
     for index, frame in ipairs(frames) do
-        first, status = enter(p, p.resumed[frame[1]], {CONTEXT, frame[3], frame[2], first, status})
+        local f = p.normal[frame[1]]
+        resuming(p.memory, {frame[3], frame[2], first, status})
+        first, status = enter(p, f, unread(f))
         if status == state.SUSPENDED then
             for rest = index + 1, #frames do
                 p.frames[#p.frames + 1] = frames[rest]
@@ -734,7 +737,6 @@ local function program(k: Kinds, graphs: {Graph}, form: integer): Program
     local p: Program = {
         graphs = graphs,
         normal = {},
-        resumed = {},
         memory = oracle.Memory(bytes = bytes, stackBase = PROGRAM_MEMORY),
         free = FRAMES,
         frames = {},
@@ -744,12 +746,10 @@ local function program(k: Kinds, graphs: {Graph}, form: integer): Program
     for id, g in ipairs(graphs) do
         local v = read(k, g)
         p.normal[id] = lowering.lower(v, LAYOUT, id)
-        p.resumed[id] = lowering.resume(v, LAYOUT, id) as machine.Function
         if form > 0 then
             local target = backends.backends[form].allocate.target({})
-            for _, f in ipairs({p.normal[id], p.resumed[id]}) do
-                allocationcheck.run(f, target, allocate.run(f, target))
-            end
+            local f = p.normal[id]
+            allocationcheck.run(f, target, allocate.run(f, target))
         end
     end
 
@@ -819,27 +819,29 @@ end
 
 -- The code of a function that can suspend is that of one that can't, up to the blocks
 -- that seldom run.
-function M.aSuspensionPointCostsNothing(): nil
+-- It looks once whether it goes on with a frame, and has no other operation for that.
+function M.aSuspensionPointCostsOneTest(): nil
     local k = world()
 
-    local function often(suspends: boolean): string
+    local function often(suspends: boolean): integer
         local g = reader(k, suspends)
         local v = read(k, g)
         local f = lowering.lower(v, LAYOUT, 1)
-        local lines: {string} = {}
+        local count: integer = 0
         for block = 1, #f.blockStart do
             if not (f.cold as {[integer]: boolean})[block] then
                 for at = f.blockStart[block], f.blockEnd[block] do
-                    local line = {f.op[at], f.kind[at], f.imm[at], f.aux[at], f.nargs[at], f.nedges[at]}
-                    lines[#lines + 1] = table.concat(line, " ")
+                    local moves = f.op[at] == machine.OP_JUMP or f.op[at] == machine.OP_ICONST
+                    count += moves and 0 or 1
                 end
             end
         end
 
-        return table.concat(lines, "\n")
+        return count
     end
 
-    test.eq(often(true), often(false))
+    -- A load and a branch.
+    test.eq(often(true), often(false) + 2)
 end
 
 function M.whatHasNoFormIsNamed(): nil

@@ -239,7 +239,7 @@ export function install(namespace: any): any
                 return nil, nil
             end
 
-            return entry.mt, entry.schema.data[key]
+            return entry.declaration[1], entry.schema.data[key]
         end
     end
 

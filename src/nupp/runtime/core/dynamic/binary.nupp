@@ -88,6 +88,29 @@ export function mul(ctx: voidptr, a: uint64, b: uint64): uint64
     return arithmetic(ctx, guestarith.MUL, a, b)
 end
 
+-- What two integers give in 64 bits, where a program's unsigned or Lua's own arithmetic
+-- goes on past the end. Anything else is as for `arithmetic`.
+local function wrapping(ctx: voidptr, operation: uint64, left: uint64, right: uint64): uint64
+    local a, b = dynamicvalues.plain(left), dynamicvalues.plain(right)
+    if wide.isInteger(a) and wide.isInteger(b) then
+        return gives(ctx, guestscope.integer(ctx, wide.arithmetic(operation, wide.bitsOf(a), wide.bitsOf(b))))
+    end
+
+    return arithmetic(ctx, operation, left, right)
+end
+
+export function addWrapping(ctx: voidptr, a: uint64, b: uint64): uint64
+    return wrapping(ctx, guestarith.ADD, a, b)
+end
+
+export function subWrapping(ctx: voidptr, a: uint64, b: uint64): uint64
+    return wrapping(ctx, guestarith.SUB, a, b)
+end
+
+export function mulWrapping(ctx: voidptr, a: uint64, b: uint64): uint64
+    return wrapping(ctx, guestarith.MUL, a, b)
+end
+
 export function mod(ctx: voidptr, a: uint64, b: uint64): uint64
     return arithmetic(ctx, guestarith.MOD, a, b)
 end
@@ -216,6 +239,11 @@ end
 
 export function le(ctx: voidptr, a: uint64, b: uint64): uint64
     return order(ctx, true, a, b)
+end
+
+--- Whether `left` and `right` are equal without asking a metamethod, as a word.
+export function same(ctx: voidptr, left: uint64, right: uint64): uint64
+    return guestarith.equal(dynamicvalues.plain(left), dynamicvalues.plain(right))
 end
 
 export function eq(ctx: voidptr, left: uint64, right: uint64): uint64

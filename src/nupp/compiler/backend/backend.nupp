@@ -145,7 +145,8 @@ export type Runtime = {
     assembly: function(code: RuntimeCode, options: Options, write: function(text: string): nil): integer,
 
     --- The assembler's text for one function that `select` gave and that calls nothing
-    --- but other functions, in the text section. `label` gives the symbol of each.
+    --- but other functions, for the section that is open. `label` gives the symbol of
+    --- each.
     text: function(symbol: string, code: any, exported: boolean, label: function(name: string): string): string
 }
 

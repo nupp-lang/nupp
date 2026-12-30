@@ -207,6 +207,16 @@ export function main(argv: {string}): integer
         local emitter = require("nupp.tools.vm.coreowned") as {main: function({string}): integer}
 
         return emitter.main(rest)
+    elseif name == "__native-program" then
+        -- A program as native code, the compiler itself among them (scripts/core-bridge
+        -- --program).
+        local rest: {string} = {}
+        for index = 2, #argv do
+            rest[#rest + 1] = argv[index]
+        end
+        local emitter = require("nupp.tools.vm.nativecompiler") as {main: function({string}): integer}
+
+        return emitter.main(rest)
     end
     local schemaStatus = writeSchema(argv)
     if schemaStatus ~= nil then

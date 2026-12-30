@@ -70,6 +70,21 @@ wait_for_runtime_compiles() {
     [ "$runtime_failed" -eq 0 ] || die "the C runtime did not compile"
 }
 
+# Copy the pinned libffi to where a program finds it, the lib directory beside the
+# executable in $1.
+place_ffi() {
+    ffi_beside=$1
+    ffi=$(sh "$ROOT/scripts/native-libraries" libffi) || die 'libffi did not build'
+    for library in libnuppffi.dll libnuppffi; do
+        [ -f "$ffi/lib/$library" ] || continue
+        mkdir -p "$ffi_beside/lib"
+        cp -L "$ffi/lib/$library" "$ffi_beside/lib/$library.$$.pending"
+        mv -f "$ffi_beside/lib/$library.$$.pending" "$ffi_beside/lib/$library"
+        return
+    done
+    die 'libffi named no library'
+}
+
 # Compile what links the runtime Nupp's own backends built, with what follows
 # the objects' directory ahead of each source.
 compile_owned() {
@@ -83,6 +98,16 @@ compile_owned() {
     done
     "$CC" "$@" -g0 -c "$owned_runtime/runtime.s" -o "$objects/runtime.s.o"
     if [ -n "$program" ]; then
+        # The rest of a program written in parts, each by an assembler of its own.
+        waiting=
+        for source in "$owned_runtime"/part*.s; do
+            [ -r "$source" ] || continue
+            "$CC" "$@" -g0 -c "$source" -o "$objects/$(basename "$source").o" &
+            waiting="$waiting $!"
+        done
+        for assembler in $waiting; do
+            wait "$assembler" || die 'a part of the program could not be assembled'
+        done
         for source in "$ROOT"/native/program/native*.c "$owned_runtime/entry.c"; do
             # shellcheck disable=SC2086 # the defines are a list of words
             "$CC" "$@" -std=c11 -O2 -g0 -Wall -Wextra -Werror $owned_defines -I"$owned_runtime" \
@@ -213,9 +238,14 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
                 "$common/main.c" "$stage_native"/runtime/*.o -o "$stage_native/nupp-core.exe"
         elif [ -n "$owned_runtime" ]; then
             CC=clang
-            compile_owned "$stage/runtime" --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll
-            link_http -g0 -Xlinker -Brepro -Xlinker -DEBUG:NONE -DNUPP_CORE_CATALOG_RUNTIME \
+            compile_owned "$stage/runtime" --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll \
+                -D_CRT_SECURE_NO_WARNINGS
+            # shellcheck disable=SC2086 # the defines are a list of words
+            link_http -g0 -Xlinker -Brepro -Xlinker -DEBUG:NONE $owned_defines \
                 "$common/main.c" "$stage_native"/runtime/*.o -o "$stage_native/nupp-core.exe"
+            if [ -n "$program" ]; then
+                place_ffi "$stage"
+            fi
         else
             link_http "$common/main.c" -o "$stage_native/nupp-core.exe"
         fi
@@ -382,9 +412,11 @@ if [ -n "$owned_runtime" ]; then
         set --
     else
         compile_owned "$stage/runtime"
-        set -- -lm
+        # Named only by the guest's own calls, which it looks up as it runs.
+        set -- -Wl,--no-as-needed -lm
     fi
-    link_bridge -g0 -DNUPP_CORE_CATALOG_RUNTIME "$common/main.c" "$common/uv.c" "$stage"/runtime/*.o "$@" \
+    # shellcheck disable=SC2086 # the defines are a list of words
+    link_bridge -g0 $owned_defines "$common/main.c" "$common/uv.c" "$stage"/runtime/*.o "$@" \
         -o "$stage/nupp-core"
 elif [ -n "$c_runtime" ]; then
     if [ "$platform" = Darwin:arm64 ]; then
@@ -421,6 +453,9 @@ for file in "$stage"/lib/*.dylib "$stage"/lib/*.so "$stage"/lib/*.so.* "$stage"/
     cp -P "$file" "$OUT/$relative$pending"
     mv -f "$OUT/$relative$pending" "$OUT/$relative"
 done
+if [ -n "$program" ]; then
+    place_ffi "$OUT"
+fi
 mv "$OUT/nupp-core$pending" "$OUT/nupp-core"
 mv "$OUT/nupp-core-guard$pending" "$OUT/nupp-core-guard"
 if [ "$test" = 1 ]; then

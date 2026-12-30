@@ -28,6 +28,9 @@ export const NIL_WORD = 0x7ff9000000000000
 -- The type of a function value here, which is no type of the unit.
 const CLOSURE = 0
 
+-- The type of a region here.
+const REGION = -1
+
 export function ref(type_: integer, origin: integer, loaned: boolean?): Defined
     return {type = type_, mode = graph.REF, origin = origin, loaned = loaned == true}
 end
@@ -46,6 +49,9 @@ export type Heap = {
     of: {[integer]: integer},
     gone: {[integer]: boolean},
     weak: {[integer]: integer},
+
+    -- The region that has an object, for one that is a region's.
+    regions: {[integer]: integer},
 
     -- What each function value lets go of.
     closures: {[integer]: shapes.Table},
@@ -92,6 +98,19 @@ export function claims(h: Heap, address: integer): integer
     return get(h, address + shapes.CLAIMS, 4)
 end
 
+-- What is counted for the object `address`: its region, or itself.
+local function counted(h: Heap, address: integer): integer
+    return h.regions[address] or address
+end
+
+-- Has region `region` own the new object `address`.
+local function within(h: Heap, address: integer, region: integer): integer
+    h.regions[address] = region
+    set(h, address + shapes.CLAIMS, 4, objects.ELSEWHERE)
+
+    return address
+end
+
 local unclaim: function(Heap, integer): nil
 
 local function letAnyGo(h: Heap, word: integer): nil
@@ -100,23 +119,46 @@ local function letAnyGo(h: Heap, word: integer): nil
     end
 end
 
--- Lets go of what is at `base` by the offsets of `t`.
-local function clear(h: Heap, base: integer, t: shapes.Table): nil
+-- Lets go of what is at `base` by the offsets of `t`. What `region` has too, or 0 for
+-- none, was held there without a claim.
+local function clear(h: Heap, base: integer, t: shapes.Table, region: integer): nil
     for _, offset in ipairs(t.references) do
         local held = get(h, base + offset, 8)
-        if held ~= 0 then
+        if held ~= 0 and h.regions[held] ~= region then
             unclaim(h, held)
         end
     end
     for _, offset in ipairs(t.dynamic) do
-        letAnyGo(h, get(h, base + offset, 8))
+        local word = get(h, base + offset, 8)
+        if h.regions[word & (1 << 48) - 1] ~= region then
+            letAnyGo(h, word)
+        end
     end
     for _, offset in ipairs(t.weak) do
         h.weak[base + offset] = nil
     end
 end
 
-unclaim = function(h: Heap, address: integer): nil
+-- Lets go of what the object `address`, which had type `type_`, holds.
+local function empty(h: Heap, address: integer, type_: integer, region: integer): nil
+    if type_ == number(h.k, "string") then
+        return
+    elseif type_ == CLOSURE then
+        clear(h, address, h.closures[address] as shapes.Table, region)
+        return
+    end
+    local t = shapes.tableOf(h.k.all, type_)
+    if t.stride == 0 then
+        clear(h, address, t, region)
+        return
+    end
+    for index = 0, get(h, address + shapes.COUNT, 8) - 1 do
+        clear(h, get(h, address + shapes.ELEMENTS, 8) + index * t.stride, t, region)
+    end
+end
+
+unclaim = function(h: Heap, named: integer): nil
+    local address = counted(h, named)
     local count = claims(h, address)
     if count >= objects.RESERVED then
         return
@@ -133,19 +175,16 @@ unclaim = function(h: Heap, address: integer): nil
             h.weak[slot] = nil
         end
     end
-    if type_ == number(h.k, "string") then
-        return
-    elseif type_ == CLOSURE then
-        clear(h, address, h.closures[address] as shapes.Table)
+    if type_ ~= REGION then
+        empty(h, address, type_, 0)
         return
     end
-    local t = shapes.tableOf(h.k.all, type_)
-    if t.stride == 0 then
-        clear(h, address, t)
-        return
-    end
-    for index = 0, get(h, address + shapes.COUNT, 8) - 1 do
-        clear(h, get(h, address + shapes.ELEMENTS, 8) + index * t.stride, t)
+    for member, region in pairs(h.regions) do
+        if region == address then
+            local was = h.of[member] as integer
+            h.of[member], h.gone[member] = nil, true
+            empty(h, member, was, address)
+        end
     end
 end
 
@@ -164,6 +203,17 @@ export function resize(h: Heap, address: integer, count: integer): nil
     end
     set(h, address + shapes.ELEMENTS, 8, to)
     set(h, address + shapes.ROOM, 8, count)
+end
+
+-- The function value of the unit's constant `constant`, with one claim.
+local function closure(h: Heap, constant: integer): integer
+    local t = shapes.closureTable(h.k.all, captured[constants[constant]:sub(9)] as {integer})
+    local made = room(h, t.size)
+    set(h, made + shapes.CLAIMS, 4, 1)
+    set(h, made + shapes.ENTRY, 8, constant)
+    h.of[made], h.closures[made] = CLOSURE, t
+
+    return made
 end
 
 export function runtime(h: Heap): {[string]: Callee}
@@ -195,6 +245,10 @@ export function runtime(h: Heap): {[string]: Callee}
         [objects.CLAIM] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
             h.slow += 1
             assert(claims(h, arguments[1]) >= objects.RESERVED - 1, "a claim the code could make")
+            local region = h.regions[arguments[1]]
+            if region ~= nil then
+                set(h, region + shapes.CLAIMS, 4, claims(h, region) + 1)
+            end
 
             return 0, 0
         end,
@@ -208,7 +262,7 @@ export function runtime(h: Heap): {[string]: Callee}
         end,
         [objects.CLAIM_ANY] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
             if arguments[1] >> 48 == 0x7ffd then
-                local held = arguments[1] & (1 << 48) - 1
+                local held = counted(h, arguments[1] & (1 << 48) - 1)
                 set(h, held + shapes.CLAIMS, 4, claims(h, held) + 1)
             end
 
@@ -228,19 +282,42 @@ export function runtime(h: Heap): {[string]: Callee}
 
             return 0, 0
         end,
+        [objects.OPEN] = function(_: {integer}, _: oracle.Memory): (integer, integer)
+            local made = room(h, shapes.HEADER)
+            set(h, made + shapes.CLAIMS, 4, 1)
+            h.of[made] = REGION
+
+            return made, 0
+        end,
+        [objects.CLOSE] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            unclaim(h, arguments[1])
+
+            return 0, 0
+        end,
+        [objects.MAKE_WITHIN] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            return within(h, object(h, h.k.read[arguments[1]] as integer), arguments[2]), 0
+        end,
+        [functions.MAKE_CLOSURE_WITHIN] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            return within(h, closure(h, arguments[1]), arguments[2]), 0
+        end,
+        [objects.WITHIN] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            local region = assert(h.regions[arguments[1]], "a region's member")
+            local before, value = arguments[2], arguments[3]
+            if before >> 48 == 0x7ffd and h.regions[before & (1 << 48) - 1] == region then
+                set(h, region + shapes.CLAIMS, 4, claims(h, region) + 1)
+            end
+            if value >> 48 == 0x7ffd and h.regions[value & (1 << 48) - 1] == region then
+                unclaim(h, region)
+            end
+
+            return 0, 0
+        end,
         [functions.MAKE_CLOSURE] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
             if h.full then
                 return 0, 0
             end
-            local name = constants[arguments[1]]:sub(9)
-            local types = captured[name]
-            local t = shapes.closureTable(h.k.all, types as {integer})
-            local made = room(h, t.size)
-            set(h, made + shapes.CLAIMS, 4, 1)
-            set(h, made + shapes.ENTRY, 8, arguments[1])
-            h.of[made], h.closures[made] = CLOSURE, t
 
-            return made, 0
+            return closure(h, arguments[1]), 0
         end
     }
 end
@@ -261,6 +338,7 @@ export function each(
             of = {},
             gone = {},
             weak = {},
+            regions = {},
             closures = {},
             full = false,
             slow = 0

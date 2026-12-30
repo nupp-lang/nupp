@@ -1,0 +1,418 @@
+local loader: any = require
+local testAssert = require("assert")
+local incremental: any = loader("nupp.compiler.project.incremental")
+local revisions: any = loader("nupp.compiler.types.revisions")
+
+const ROOT = "released-answers"
+const M = {}
+
+-- A session as the language server opens one, and what it does with a message.
+local function session(files: {[string]: string}): any
+    local inc = incremental.new(ROOT, {
+        memoryOnly = true,
+        config = {include = {"src"}},
+        cache = false,
+        letsGo = true,
+        functionInspection = true
+    })
+    local s: any = {inc = inc}
+
+    function s.path(name: string): string
+        return ROOT .. "/src/" .. name .. ".nupp"
+    end
+
+    function s.request(fn: function(): any): any
+        local asked = revisions.open()
+        local before = revisions.enter(asked)
+        local ok, value = pcall(fn)
+        revisions.enter(before)
+        inc.finish()
+        revisions.release(asked)
+        if not ok then
+            error(value, 0)
+        end
+
+        return value
+    end
+
+    function s.edit(name: string, text: string): nil
+        s.request(function(): any
+            inc.openDocument(s.path(name), text)
+
+            return nil
+        end)
+    end
+
+    function s.check(name: string): any
+        return s.request(function(): any
+            return inc.checkFile(s.path(name))
+        end)
+    end
+
+    for name, text in pairs(files) do
+        s.edit(name, text)
+    end
+
+    return s
+end
+
+local function said(result: any): string
+    local lines: {string} = {}
+    for _, each in ipairs(result.diags) do
+        lines[#lines + 1] = tostring(each.code) .. " " .. tostring(each.message)
+    end
+    table.sort(lines)
+
+    return table.concat(lines, "\n")
+end
+
+local function entries(q: any): {[string]: integer}
+    local found: {[string]: integer} = {}
+    for name, byKey in pairs(q.memo) do
+        local count: integer = 0
+        for _ in pairs(byKey) do
+            count += 1
+        end
+        found[name] = count
+    end
+
+    return found
+end
+
+-- Whether anything `root` leads to is a type that was let go, and how it is reached.
+local function firstGone(root: any): string?
+    local met: {[any]: boolean} = {[root] = true}
+    local pending: {any} = {{value = root, at = ""}}
+    while #pending > 0 do
+        local each = table.remove(pending)
+        local value = each.value
+        if type(value.tag) == "string" and type(value.id) == "string" and revisions.recall(value) == nil then
+            return each.at .. " " .. value.id
+        end
+        for key, child in pairs(value) do
+            if type(child) == "table" and not met[child] then
+                met[child] = true
+                pending[
+                    #pending + 1
+                ] = {value = child, at = #each.at < 160 and each.at .. "." .. tostring(key) or each.at}
+            end
+        end
+    end
+
+    return nil
+end
+
+-- The same, in a revision of its own: a type looked up with none open stays for good.
+local function goneIn(root: any): string?
+    local asked = revisions.open()
+    local before = revisions.enter(asked)
+    local found = firstGone(root)
+    revisions.enter(before)
+    revisions.release(asked)
+
+    return found
+end
+
+-- A number that changed with the edit would count as a type or not by whether the
+-- library has it too.
+local function first(edit: integer): string
+    local field = edit % 3 == 0 and "number" or "integer"
+
+    return (
+        "-- moved\n"
+    ):rep(
+        edit % 7
+    ) .. table.concat(
+        {
+            "const {type Second} = require(\"second\")",
+            "export record First",
+            "    value: " .. field,
+            "    others: {[string]: Second}?",
+            "end",
+            "",
+            "export function named" .. edit .. "(it: Second): integer",
+            "    return it.value + 1",
+            "end",
+            "",
+            "export function listed(it: First): {First}",
+            "    return {it}",
+            "end",
+            "",
+        },
+        "\n"
+    )
+end
+
+const SECOND = [[
+const {type First} = require("first")
+export record Second
+    value: integer
+    from: First?
+end
+
+export function total(it: First): integer
+    return it.value
+end
+]]
+
+const SECOND_ALONE = [[
+export record Second
+    value: integer
+end
+]]
+
+const READER = [[
+const first = require("first")
+const {type First} = require("first")
+
+export function read(it: First): integer
+    local all = first.listed(it)
+    local head = all[1]
+    return head and head.value or 0
+end
+]]
+
+-- What an edit may add to memory: answers about pairs of types, all dropped once
+-- enough of the types are gone. The header of one text of `first` takes twice this.
+const KIB_AN_EDIT: number = 2
+
+local function memory(): number
+    collectgarbage("collect")
+    collectgarbage("collect")
+
+    return collectgarbage("count") as number
+end
+
+-- Edits `first` 300 times. What is kept after the last is what was kept after the 48th,
+-- whose text differs in one function's name.
+local function staysFlat(files: {[string]: string}, open: {string}): nil
+    local s = session(files)
+    local early: {[string]: integer} = {}
+    local types: integer = 0
+    local standing: integer = 0
+    local used: number = 0
+    for edit = 1, 300 do
+        s.edit("first", first(edit))
+        for _, name in ipairs(open) do
+            s.check(name)
+        end
+        if edit == 48 then
+            early, types, standing = entries(s.inc.q), revisions.counts() as integer, s.inc.q.claims.standing
+            used = memory()
+        end
+    end
+    assert(goneIn(s.inc.q.memo) == nil, "a type that went is left at " .. tostring(goneIn(s.inc.q.memo)))
+    for name, count in pairs(entries(s.inc.q)) do
+        testAssert.eq(count, early[name] or 0, name .. " entries after 300 edits")
+    end
+    testAssert.eq(revisions.counts() as integer, types, "types after 300 edits")
+    testAssert.eq(s.inc.q.claims.standing, standing, "claims after 300 edits")
+    local more = (memory() - used) / (300 - 48)
+    assert(more < KIB_AN_EDIT, ("each edit leaves %.2f KiB"):format(more))
+    files.first = first(300)
+    local last = session(files)
+    for _, name in ipairs(open) do
+        testAssert.eq(said(s.check(name)), said(last.check(name)), name .. " after the last edit")
+    end
+    last.inc.close()
+    s.inc.close()
+
+    -- And every answer is the one a session that starts with the same text gives. Such
+    -- a session makes types of the process's own, so none runs while they are counted.
+    s = session(files)
+    for edit = 1, 60 do
+        local text = first(edit)
+        s.edit("first", text)
+        for _, name in ipairs(open) do
+            s.check(name)
+        end
+        if edit % 12 == 0 or edit == 1 then
+            files.first = text
+            local fresh = session(files)
+            for _, name in ipairs(open) do
+                testAssert.eq(said(s.check(name)), said(fresh.check(name)), name .. " after edit " .. edit)
+            end
+            fresh.inc.close()
+        end
+    end
+    s.inc.close()
+end
+
+function M.editsOfOneFileStayFlat(): nil
+    staysFlat({first = first(0), second = SECOND_ALONE}, {"first"})
+end
+
+function M.editsWithADependentOpenStayFlat(): nil
+    staysFlat({first = first(0), second = SECOND_ALONE, reader = READER}, {"first", "reader"})
+end
+
+function M.editsInsideAnImportCycleStayFlat(): nil
+    staysFlat({first = first(0), second = SECOND, reader = READER}, {"first", "second", "reader"})
+end
+
+-- What a reader holds is whole for as long as it holds it.
+function M.aHeldCheckKeepsItsTypes(): nil
+    local s = session({first = first(0), second = SECOND, reader = READER})
+    local old = s.check("reader")
+    local claim = s.inc.q:hold("checkModule", s.path("reader"))
+    assert(goneIn(old.result) == nil)
+    for edit = 1, 20 do
+        s.edit("first", first(edit))
+        s.check("first")
+        s.edit("reader", "const = " .. edit)
+        s.check("reader")
+        assert(goneIn(old.result) == nil, "edit " .. edit .. " took " .. tostring(goneIn(old.result)))
+    end
+    s.inc.q:unhold(claim)
+    s.edit("reader", READER)
+    testAssert.eq(
+        said(s.check("reader")),
+        said(
+            session({
+                first = first(20),
+                second = SECOND,
+                reader = READER
+            }).check("reader")
+        )
+    )
+end
+
+-- A module of the library loads during the first check that asks for it, and outlives
+-- it.
+function M.theLibrarysTypesOutliveTheCheckThatLoadedThem(): nil
+    const USES = [[
+const io = require("nupp.io")
+
+export const source = io
+]]
+    local s = session({uses = USES})
+    local before = said(s.check("uses"))
+    assert(s.inc.env.bundled["nupp.io"], "the library has the module")
+    for edit = 1, 20 do
+        s.edit("uses", "export const edited" .. edit .. " = " .. edit .. "\n")
+        s.check("uses")
+    end
+    assert(goneIn(s.inc.env.bundled) == nil, tostring(goneIn(s.inc.env.bundled)))
+    s.edit("uses", USES)
+    testAssert.eq(said(s.check("uses")), before)
+end
+
+-- A check given up at any of the points where it can be leaves nothing of itself.
+function M.aCancelledCheckLeavesNothing(): nil
+    local s = session({first = first(0), second = SECOND, reader = READER})
+    local left: integer = -1
+    local host: any = {cancellation = {}}
+    host.pump = function(): nil
+    end
+    host.cancelled = function(): boolean
+        left -= 1
+
+        return left == 0
+    end
+    s.inc.env.host = host
+
+    local function settled(edit: integer): integer
+        s.edit("first", first(edit))
+        for _, name in ipairs({"first", "second", "reader"}) do
+            s.check(name)
+        end
+
+        local live = revisions.counts()
+
+        return live as integer
+    end
+
+    -- What is kept depends a little on the edits before, so the same ones are made
+    -- three times, and what the third leaves is what the second did.
+    local types: integer = 0
+    for sweep = 1, 3 do
+        local cancelled: integer = 0
+        settled(27)
+        for point = 1, 200 do
+            s.edit("first", first(point))
+            left = point
+            local ok, err = pcall(s.check, "reader")
+            local reached = left <= 0
+            left = -1
+            if not reached then
+                break
+            end
+            assert(not ok, "the check was given up at point " .. point)
+            testAssert.eq(err, host.cancellation)
+            cancelled += 1
+            assert(goneIn(s.inc.q.memo) == nil, "point " .. point .. " left " .. tostring(goneIn(s.inc.q.memo)))
+        end
+        assert(cancelled > 1 and cancelled < 200, cancelled .. " points")
+        local now = settled(48)
+        if sweep == 3 then
+            testAssert.eq(now, types, "types after the third sweep")
+        end
+        types = now
+    end
+end
+
+-- Edits in no order, with checks left out and given up. The most that is kept in any
+-- 300 of them doesn't grow. How many claims stand depends on the edits before, so they
+-- are bounded here rather than equal.
+function M.editsInNoOrderStayBounded(): nil
+    const NAMES = {"first", "second", "reader"}
+    const SECONDS = {SECOND, SECOND_ALONE, "const = 1"}
+    const READERS = {READER, "const = 1", "export const x = 1\n"}
+    local s = session({first = first(0), second = SECOND, reader = READER})
+    local left: integer = -1
+    local host: any = {cancellation = {}}
+    host.pump = function(): nil
+    end
+    host.cancelled = function(): boolean
+        left -= 1
+
+        return left == 0
+    end
+    s.inc.env.host = host
+    local seed: integer = 7
+
+    local function below(limit: integer): integer
+        seed = (seed * 1103 + 12345) % 1000003
+
+        return seed % limit
+    end
+
+    local already = revisions.counts() as integer
+    local early: {integer} = {0, 0, 0}
+    local most: {integer} = {0, 0, 0}
+    for edit = 1, 1500 do
+        local at = below(3) + 1
+        local text = at == 1 and first(below(5000)) or at == 2 and SECONDS[below(3) + 1] or READERS[below(3) + 1]
+        s.edit(NAMES[at], below(18) == 0 and "const = 2" or text)
+        for _ = 1, below(3) do
+            left = below(4) == 0 and below(12) + 1 or -1
+            pcall(s.check, NAMES[below(3) + 1])
+            left = -1
+        end
+        local count: integer = 0
+        for _, each in pairs(entries(s.inc.q)) do
+            count += each
+        end
+        local live = revisions.counts()
+        for index, now in ipairs({count, (live as integer) - already, s.inc.q.claims.standing as integer}) do
+            most[index] = math.max(most[index] as integer, now)
+        end
+        if edit % 300 == 0 then
+            assert(goneIn(s.inc.q.memo) == nil, "edit " .. edit .. " left " .. tostring(goneIn(s.inc.q.memo)))
+            if edit == 300 then
+                early = most
+            end
+            for index, what in ipairs({"entries", "types", "claims"}) do
+                local bound = (early[index] as integer) * 3 // 2
+                assert(
+                    (most[index] as integer) <= bound,
+                    most[index] .. " " .. what .. " by edit " .. edit .. ", and " .. early[index] .. " by 300"
+                )
+            end
+            most = {0, 0, 0}
+        end
+    end
+    s.inc.close()
+end
+
+return M

@@ -1,0 +1,293 @@
+--[[
+The functions a save names and what a frame at each of their points is, for a program where
+some were edited (nupp.core.ir.saveformat). A frame of the revision it was saved in needs
+none of this. In another one nupp.core.ir.schema finds what each value is by its name, and
+here is what it finds that by.
+
+The types of a saved frame are written by number, and their text is made from those of the
+program that reads it, so what a save says of a value is what its words are read as.
+]]
+local constants = require("nupp.core.ir.constant")
+local graphs = require("nupp.core.ir.graph")
+local layout = require("nupp.core.ir.layout")
+local modules = require("nupp.core.ir.module")
+local operations = require("nupp.core.ir.operations")
+local points = require("nupp.core.ir.points")
+local reader = require("nupp.core.ir.reader")
+local schema = require("nupp.core.ir.schema")
+local tasks = require("nupp.core.ir.task")
+local view = require("nupp.core.ir.view")
+local writer = require("nupp.core.ir.writer")
+
+const put, putWord = writer.put, writer.putWord
+const refuse, count, among = reader.refuse, reader.count, reader.among
+const text, word = reader.text, reader.word
+
+local type Out = writer.Out
+local type Reader = reader.Reader
+
+-- A function that is named, and the points its frames wait at.
+local record Named
+    name: string
+    waits: {integer}
+    known: {[integer]: boolean}
+end
+
+--- The functions a save names.
+export record Functions
+    program: tasks.Program
+    names: writer.Writer
+    list: {Named}
+    numbers: {[string]: integer}
+end
+
+--- A frame of the save at one point, and the type of each of its values in the program.
+export type Point = {
+    frame: schema.Frame,
+    types: {integer}
+}
+
+--- A function of the save. `edited` says that the program has another revision of it.
+export type Saved = {
+    name: string,
+    edited: boolean,
+    points: {[integer]: Point}
+}
+
+--- What a frame goes on with: the point, and how its values are made.
+export type Going = {
+    point: points.Point,
+    match: schema.Match
+}
+
+const CAPTURE = operations.numberOf("capture")
+
+--- The revision of the function `name` of `p`, or "" for one of the host's.
+local function revision(p: tasks.Program, name: string): string
+    local id = modules.functionNamed(p.module, name)
+
+    return id ~= nil and modules.revision(p.module, id as integer) or ""
+end
+
+-- What the function `name` of `p` takes and gives, or "" for one of the host's.
+local function signature(p: tasks.Program, name: string): string
+    local g = tasks.functionNamed(p, name)
+
+    return g ~= nil and schema.signatureText(g as view.View) or ""
+end
+
+export function new(p: tasks.Program, names: writer.Writer): Functions
+    return Functions(program = p, names = names, list = {}, numbers = {})
+end
+
+--- The number of the function `name`.
+export function numberOf(all: Functions, name: string): integer
+    local known = all.numbers[name]
+    if known ~= nil then
+        return known as integer
+    end
+    local number = #all.list + 1
+    all.list[number], all.numbers[name] = Named(name = name, waits = {}, known = {}), number
+
+    return number
+end
+
+--- Says that a frame of function `number` waits at `point`.
+export function waits(all: Functions, number: integer, point: integer): nil
+    local named = all.list[number]
+    if not named.known[point] then
+        named.known[point] = true
+        named.waits[#named.waits + 1] = point
+    end
+end
+
+local function putName(all: Functions, out: Out, name: schema.Name): nil
+    put(out, writer.text(all.names, name.name))
+    put(out, name.which)
+    put(out, name.among)
+end
+
+local function putFrame(all: Functions, out: Out, g: view.View, point: points.Point, frame: schema.Frame): nil
+    putName(all, out, frame.point)
+    put(out, writer.text(all.names, frame.gives))
+    put(out, #frame.entries)
+    for index, entry in ipairs(frame.entries) do
+        local value = point.saved[index]
+        put(out, value == points.CLOSURE and 0 or writer.typeOf(all.names, view.typeOf(g, value)))
+        put(out, entry.mode)
+        putWord(out, entry.owner)
+        put(out, #entry.names)
+        for _, name in ipairs(entry.names) do
+            putName(all, out, name)
+        end
+        local filled = entry.filled
+        put(out, filled == nil and 0 or #(filled as {string}) + 1)
+        for _, field in ipairs(filled or {}) do
+            put(out, writer.text(all.names, field))
+        end
+    end
+    put(out, #frame.constants)
+    for _, constant in ipairs(frame.constants) do
+        putName(all, out, constant.name)
+        local what, held = constants.encode(constant.value, function(value: string): integer
+            return writer.text(all.names, value)
+        end)
+        put(out, what)
+        putWord(out, held)
+    end
+end
+
+-- The points of the function `name` of `p` and what a frame at each is.
+local function framesOf(p: tasks.Program, name: string): (view.View, {points.Point}, {schema.Frame})
+    local g = tasks.functionNamed(p, name) as view.View
+    local id = modules.functionNamed(p.module, name) as integer
+
+    return g, points.of(g), schema.of(g, modules.labels(p.module, id))
+end
+
+--- The section of the functions, once all are named.
+export function bytes(all: Functions): string
+    local out: Out = {}
+    put(out, #all.list)
+    for _, named in ipairs(all.list) do
+        put(out, writer.text(all.names, named.name))
+        put(out, writer.text(all.names, revision(all.program, named.name)))
+        put(out, writer.text(all.names, signature(all.program, named.name)))
+        put(out, #named.waits)
+        if #named.waits > 0 then
+            local g, listed, frames = framesOf(all.program, named.name)
+            for index, point in ipairs(listed) do
+                if named.known[point.number] then
+                    put(out, point.number)
+                    putFrame(all, out, g, point, frames[index])
+                end
+            end
+        end
+    end
+
+    return table.concat(out)
+end
+
+local function nameOf(r: Reader): schema.Name
+    return {name = text(r), which = reader.number(r), among = reader.number(r)}
+end
+
+local function frameOf(r: Reader, p: tasks.Program, types: {integer}, name: string): Point
+    local known: {[string]: string} = {}
+    local frame: schema.Frame = {
+        calls = name,
+        point = nameOf(r),
+        gives = text(r),
+        entries = {},
+        constants = {},
+        records = known
+    }
+    local own: {integer} = {}
+    local entries = count(r, 6)
+    for index = 1, entries do
+        local old = among(r, 0, r.typeCount, "type")
+        if (old == 0) and index ~= 1 then
+            refuse(r, "has the function that runs out of its place")
+        end
+        own[index] = old == 0 and 0 or types[old]
+        local mode, owner = reader.number(r), word(r)
+        if owner > entries then
+            refuse(r, "has a borrow of a value that isn't there")
+        end
+        local names: {schema.Name} = {}
+        for each = 1, count(r, 3) do
+            names[each] = nameOf(r)
+        end
+        local filled: {string}? = nil
+        local fields = count(r, 1)
+        if fields > 0 then
+            local listed: {string} = {}
+            for each = 1, fields - 1 do
+                listed[each] = text(r)
+            end
+            filled = listed
+        end
+        frame.entries[
+            index
+        ] = {
+            names = names,
+            type = old == 0 and "function" or schema.typeText(p.types, own[index], known),
+            mode = mode,
+            owner = owner,
+            filled = filled
+        }
+    end
+    for index = 1, count(r, 6) do
+        local called = nameOf(r)
+        local what = among(r, layout.LABEL_NIL, layout.LABEL_STRING, "constant")
+        frame.constants[index] = {
+            name = called,
+            value = constants.decode(what, word(r), function(number: integer): string
+                if number < 1 or number > #r.strings then
+                    refuse(r, "has a constant that is no string")
+                end
+
+                return r.strings[number]
+            end)
+        }
+    end
+
+    return {frame = frame, types = own}
+end
+
+--- Whether `g` reads what it captured, besides itself.
+local function captures(g: view.View): boolean
+    for at = 0, g.operations - 1 do
+        if view.kindOf(g, at) == CAPTURE and (view.immediatesOf(g, at) as graphs.Immediates).field ~= 0 then
+            return true
+        end
+    end
+
+    return false
+end
+
+--- Reads the section of the functions, whose types are `types` in `p`. It refuses a
+--- function that takes or gives something else now, and an edited one that reads
+--- captures: those are found by their order, which an edit can change.
+export function read(r: Reader, p: tasks.Program, types: {integer}): {Saved}
+    local out: {Saved} = {}
+    for index = 1, count(r, 4) do
+        local name = text(r)
+        local edited = text(r) ~= revision(p, name)
+        local takes = text(r)
+        if edited then
+            local g = tasks.functionNamed(p, name)
+            if g == nil or modules.functionNamed(p.module, name) == nil then
+                refuse(r, "calls " .. name .. ", which there isn't")
+            elseif takes ~= signature(p, name) then
+                refuse(r, "calls " .. name .. ", which takes or gives something else now")
+            elseif captures(g as view.View) then
+                refuse(r, "is of another revision of " .. name .. ", which reads captures")
+            end
+        end
+        local saved: {[integer]: Point} = {}
+        for _ = 1, count(r, 7) do
+            local number = reader.number(r)
+            saved[number] = frameOf(r, p, types, name)
+        end
+        out[index] = {name = name, edited = edited, points = saved}
+    end
+
+    return out
+end
+
+--- How the frame `old` goes on in the function `name` of `p` as it is now.
+export function going(r: Reader, p: tasks.Program, name: string, old: Point): Going
+    local _, listed, frames = framesOf(p, name)
+    local why = "waits at a point of " .. name .. " that isn't there now"
+    for index, frame in ipairs(frames) do
+        if schema.sameName(frame.point, old.frame.point) then
+            local match, problem = schema.match(old.frame, frame)
+            if match ~= nil then
+                return {point = listed[index], match = match as schema.Match}
+            end
+            why = ("can't go on in %s as it is now: %s"):format(name, problem or "")
+        end
+    end
+    refuse(r, why)
+end

@@ -1,0 +1,68 @@
+--[[
+Holds, in the revision of a module's check, every type the module hands out
+(`nupp.compiler.project.claims`, "whole").
+
+A type that came as it is out of another module's answer was never asked for here, so
+only that module's revision holds it. A reader of this module can still reach it: as an
+export, or as a member of a declaration an exported type names. So the walk goes
+through the members of every declaration of the module, exported or not. It stops at
+another module's declaration, whose members that module's own check holds.
+]]
+
+-- What a declaration keeps of its source, which leads to the whole tree rather than to
+-- its members' types.
+const SOURCE: {
+    [string]: boolean
+} = {
+    annotations = true,
+    definition = true,
+    deriveDeclaration = true,
+    deriveRecipe = true,
+    derivedDefinitions = true,
+    derivedStaticDefinitions = true,
+    predicate = true,
+}
+
+local function isType(value: any): boolean
+    return type(value.tag) == "string" and type(value.id) == "string"
+end
+
+--- Calls `use` with each type that `values` lead to, once.
+---
+--- @param values the module's type, its exports and its declarations
+--- @param owners what a declaration key of the module starts with: its path, and its
+---     name when the library carries it
+--- @param use holds a type, with the parts it is built from
+export function hold(values: {any}, owners: {[string]: boolean}, use: function(made: any): any): nil
+    local met: {[any]: boolean} = {}
+    local pending: {any} = {}
+
+    local function add(value: any): nil
+        if type(value) == "table" and not met[value] then
+            met[value] = true
+            pending[#pending + 1] = value
+        end
+    end
+
+    for _, value in ipairs(values) do
+        add(value)
+    end
+    while #pending > 0 do
+        local value = table.remove(pending)
+        local nominal = false
+        if isType(value) then
+            use(value)
+            nominal = value.tag == "nominal"
+            local key = value.declarationKey
+            local owner = type(key) == "string" and key:match("^([^%z]+)%z") or nil
+            if nominal and not (owner and owners[owner]) then
+                continue
+            end
+        end
+        for name, each in pairs(value) do
+            if not (nominal and SOURCE[name]) then
+                add(each)
+            end
+        end
+    end
+end

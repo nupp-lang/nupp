@@ -68,7 +68,7 @@ export function program(m: modules.Module, host: {[string]: tasks.HostFunction})
         methods = methods,
         shapes = {},
         variables = variables,
-        heap = objects.Heap(live = 0, ending = {}),
+        heap = objects.Heap(live = 0, ending = {}, metatables = {}),
         strings = nil,
         named = {}
     )

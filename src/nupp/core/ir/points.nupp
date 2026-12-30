@@ -9,7 +9,8 @@ those values, but gives them again at the point.
 
 - A value is saved where something reads it after the point: a later operation of the
   block, or an edge of one, or an edge of the point itself. A standard unwind reads all
-  it ends (nupp.core.ir.owed).
+  it ends (nupp.core.ir.owed). An edge to a block reads what that block has from the ones
+  before it (`entering`), besides what it passes.
 - What a `const` of the block made isn't saved, as it is made again.
 - `CLOSURE` is first, for the function value that runs, where the function reads any
   capture. It is a borrow, which the caller lends.
@@ -116,8 +117,125 @@ local function waits(g: Graph, at: integer): integer?
     return view.pointAt(g, at)
 end
 
--- Adds the points of `block` to `out`.
-local function gather(g: Graph, block: integer, closes: boolean, out: {Point}): nil
+-- Calls `visit` with each value that operation `at` or an edge of it names. What the
+-- block an edge goes to has from others isn't among them.
+local function named(g: Graph, at: integer, visit: function(integer): nil): nil
+    local start, edges = view.edgesOf(g, at)
+    for edge = start, start + edges - 1 do
+        if view.unwinds(g, edge) then
+            local exits = owed.at(g, at)
+            for _, exit in ipairs({exits.failed, exits.dropped}) do
+                for _, value in ipairs(exit.claims) do
+                    visit(value)
+                end
+                if exit.error >= 0 then
+                    visit(exit.error)
+                end
+            end
+        end
+        for index = 0, view.passedCount(g, edge) - 1 do
+            visit(view.passedBy(g, edge, index))
+        end
+    end
+end
+
+-- The blocks that the edges of `block` go to, each as often as one does.
+local function followers(g: Graph, block: integer): {integer}
+    local out: {integer} = {}
+    local first, last = view.operationsOf(g, block)
+    for at = first, last do
+        local start, edges = view.edgesOf(g, at)
+        for edge = start, start + edges - 1 do
+            if not view.unwinds(g, edge) then
+                out[#out + 1] = view.targetOf(g, edge)
+            end
+        end
+    end
+
+    return out
+end
+
+--- The values that each block of `g` reads, or a block after it does, and that a block
+--- before it defines: by block, each from the least. A block that has none isn't there.
+export function entering(g: Graph): {[integer]: {integer}}
+    local sets: {[integer]: {[integer]: boolean}} = {}
+    local owns: {[integer]: {[integer]: boolean}} = {}
+    local queue: {integer} = {}
+    for block = 0, g.blocks - 1 do
+        local defined: {[integer]: boolean}, read: {[integer]: boolean} = {}, {}
+
+        local function reads(value: integer): nil
+            if not defined[value] then
+                read[value] = true
+            end
+        end
+
+        local parameter, count = view.parametersOf(g, block)
+        for value = parameter, parameter + count - 1 do
+            defined[value] = true
+        end
+        local first, last = view.operationsOf(g, block)
+        for at = first, last do
+            for index = 0, view.operandCount(g, at) - 1 do
+                reads(view.operand(g, at, index))
+            end
+            -- An edge that passes a result is one taken after the operation.
+            for value = view.resultOf(g, at), view.resultOf(g, at) + view.resultCount(g, at) - 1 do
+                defined[value] = true
+            end
+            named(g, at, reads)
+        end
+        sets[block], owns[block] = read, defined
+        if next(read) ~= nil then
+            queue[#queue + 1] = block
+        end
+    end
+    if #queue == 0 then
+        return {}
+    end
+    local before: {[integer]: {integer}} = {}
+    for block = 0, g.blocks - 1 do
+        for _, target in ipairs(followers(g, block)) do
+            local listed: {integer} = before[target] or {}
+            listed[#listed + 1] = block
+            before[target] = listed
+        end
+    end
+    while #queue > 0 do
+        local block = queue[#queue]
+        queue[#queue] = nil
+        local wanted = sets[block] as {[integer]: boolean}
+        for _, from in ipairs(before[block] or {}) do
+            local has, made = sets[from] as {[integer]: boolean}, owns[from] as {[integer]: boolean}
+            local grew = false
+            for value in pairs(wanted) do
+                if not has[value] and not made[value] then
+                    has[value], grew = true, true
+                end
+            end
+            if grew then
+                queue[#queue + 1] = from
+            end
+        end
+    end
+    local out: {[integer]: {integer}} = {}
+    for block, set in pairs(sets) do
+        local listed: {integer} = {}
+        for value in pairs(set) do
+            listed[#listed + 1] = value
+        end
+        if #listed > 0 then
+            table.sort(listed)
+            out[block] = listed
+        end
+    end
+
+    return out
+end
+
+-- Adds the points of `block` to `out`, where `enters` is what each block has from
+-- others.
+local function gather(g: Graph, block: integer, closes: boolean, enters: {[integer]: {integer}}, out: {Point}): nil
     local first, last = view.operationsOf(g, block)
     local found: {Point} = {}
     local again: {[integer]: boolean}, live: {[integer]: boolean} = {}, {}
@@ -137,21 +255,13 @@ local function gather(g: Graph, block: integer, closes: boolean, out: {Point}): 
         for index = 0, view.resultCount(g, at) - 1 do
             live[view.resultOf(g, at) + index] = nil
         end
+        named(g, at, read)
         local start, edges = view.edgesOf(g, at)
         for edge = start, start + edges - 1 do
-            if view.unwinds(g, edge) then
-                local exits = owed.at(g, at)
-                for _, exit in ipairs({exits.failed, exits.dropped}) do
-                    for _, value in ipairs(exit.claims) do
-                        read(value)
-                    end
-                    if exit.error >= 0 then
-                        read(exit.error)
-                    end
+            if not view.unwinds(g, edge) then
+                for _, value in ipairs(enters[view.targetOf(g, edge)] or {}) do
+                    read(value)
                 end
-            end
-            for index = 0, view.passedCount(g, edge) - 1 do
-                read(view.passedBy(g, edge, index))
             end
         end
         local number = waits(g, at)
@@ -178,9 +288,16 @@ end
 --- The points of `g`, by number.
 export function of(g: Graph): {Point}
     local out: {Point} = {}
-    local closes = readsCaptures(g)
+    local pauses = false
+    for at = 0, g.operations - 1 do
+        pauses = pauses or waits(g, at) ~= nil
+    end
+    if not pauses then
+        return out
+    end
+    local closes, enters = readsCaptures(g), entering(g)
     for block = 0, g.blocks - 1 do
-        gather(g, block, closes, out)
+        gather(g, block, closes, enters, out)
     end
     table.sort(out, function(a, b): boolean
         return a.number < b.number

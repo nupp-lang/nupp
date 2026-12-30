@@ -2,6 +2,7 @@
 -- and what they all name.
 
 const admit = require("nupp.core.ir.admit")
+const view = require("nupp.core.ir.view")
 const layouts = require("nupp.core.ir.layout")
 const lowering = require("nupp.core.lowering.own.typed")
 const modules = require("nupp.core.ir.module")
@@ -19,13 +20,13 @@ export type Constant = {
 }
 
 --- What the functions of a unit are and need. A function's number is its place in the
---- unit. `resumed` has the code that goes on from its suspension points, where it has
---- any. `variables` is where each module variable is in the module's storage and
+--- unit. `goesOn` says which can suspend, so that they are called again to go on.
+--- `variables` is where each module variable is in the module's storage and
 --- `storage` what that storage has to let go of. `captures` is that of a function's
 --- object, by name.
 export type Lowered = {
     functions: {ir.Function},
-    resumed: {[integer]: ir.Function},
+    goesOn: {boolean},
     constants: {Constant},
     variables: {integer},
     storage: Table,
@@ -33,6 +34,10 @@ export type Lowered = {
 }
 
 const CLOSURE = operations.numberOf("closure")
+const REPLACE = operations.numberOf("module.replace")
+
+-- What the name of a function that sets a module up ends with.
+const SETS_UP = "<init>"
 
 -- The types each function captures, by its name, as those who make its objects give
 -- them.
@@ -43,7 +48,7 @@ local function capturesOf(views: {reading.Graph}): {[string]: {integer}}
             local kind = reading.operationAt(g, at)
             if kind == CLOSURE then
                 local types: {integer} = {}
-                for index = 1, reading.operandCount(g, at) do
+                for index = 1, reading.capturedBy(g, at) do
                     types[index] = reading.typeOf(g, reading.valueAt(g, reading.operandsFrom(g, at) + index - 1))
                 end
                 captures[(reading.immediatesOf(g, at).name) as string] = types
@@ -54,37 +59,135 @@ local function capturesOf(views: {reading.Graph}): {[string]: {integer}}
     return captures
 end
 
+-- The blocks of `g` that may be in a loop: those from the target of an edge that goes
+-- back to the block with the edge.
+local function loopsOf(g: reading.Graph): {{integer}}
+    local loops: {{integer}} = {}
+    for block = 1, reading.blocks(g) do
+        local first = reading.firstOf(g, block)
+        for at = first, first + reading.lengthOf(g, block) - 1 do
+            for index = 0, reading.edgeCount(g, at) - 1 do
+                local edge = reading.edgesFrom(g, at) + index
+                local target = reading.unwinds(g, edge) and block + 1 or reading.targetOf(g, edge)
+                if target <= block then
+                    loops[#loops + 1] = {target, block}
+                end
+            end
+        end
+    end
+
+    return loops
+end
+
+-- What is done once in the whole program, as a module is set up: the stores into the
+-- variables with those numbers, and the making of the functions with those names. What
+-- a module's own code reaches through either has a claim that hardly ever ends, and
+-- there is only as much of it as the source says.
+local type Once = {
+    variables: {[integer]: boolean},
+    functions: {[string]: boolean}
+}
+
+-- Takes note of the stores and the functions made in `g`, which sets a module up, in no
+-- loop.
+local function settingUp(g: reading.Graph, once: Once): nil
+    local loops = loopsOf(g)
+    for block = 1, reading.blocks(g) do
+        local first, looping = reading.firstOf(g, block), false
+        for _, loop in ipairs(loops) do
+            looping = looping or loop[1] <= block and block <= loop[2]
+        end
+        for at = first, first + reading.lengthOf(g, block) - 1 do
+            local kind = reading.operationAt(g, at)
+            if not looping and kind == REPLACE then
+                once.variables[reading.immediatesOf(g, at).field as integer] = true
+            elseif not looping and kind == CLOSURE then
+                once.functions[reading.immediatesOf(g, at).name as string] = true
+            end
+        end
+    end
+end
+
+-- What only one place does, and that once.
+local function onceOf(views: {reading.Graph}): Once
+    local stores: {[integer]: integer}, makers: {[string]: integer} = {}, {}
+    local once: Once = {variables = {}, functions = {}}
+    for _, g in ipairs(views) do
+        local found = false
+        for at = 1, reading.operations(g) do
+            local kind = reading.operationAt(g, at)
+            if kind == REPLACE then
+                local number = reading.immediatesOf(g, at).field as integer
+                stores[number], found = (stores[number] or 0) + 1, true
+            elseif kind == CLOSURE then
+                local name = reading.immediatesOf(g, at).name as string
+                makers[name], found = (makers[name] or 0) + 1, true
+            end
+        end
+        if found and g.name:sub(-#SETS_UP) == SETS_UP then
+            settingUp(g, once)
+        end
+    end
+    for number, count in pairs(stores) do
+        if count > 1 then
+            once.variables[number] = nil
+        end
+    end
+    for name, count in pairs(makers) do
+        if count > 1 then
+            once.functions[name] = nil
+        end
+    end
+
+    return once
+end
+
 --- A module whose functions are each to be lowered, and what they are lowered with.
-local type Begun = {
+export type Begun = {
     views: {reading.Graph},
     layout: Layout,
     lowered: Lowered
 }
 
---- Readies the functions of the module `m`, once each is verified. `results`, `scope`
---- and `constants` are the places in a context that `Layout` has by those names, and
---- `typeAt` what the runtime knows a type of the module as.
+--- Readies the functions of the module `m`, once each is verified. `results`, `scope`,
+--- `constants` and `resuming` are the places in a context that `Layout` has by those
+--- names, and `typeAt` what the runtime knows a type of the module as.
+---
+--- Where several processes lower a part of the module each, `mine` says which functions
+--- this one lowers, which are all it verifies, and `first` is the place of its first
+--- constant.
 export function begin(
     m: modules.Module,
     results: integer,
     scope: integer,
     constants: integer,
-    typeAt: function(type_: integer): integer
+    resuming: integer,
+    typeAt: function(type_: integer): integer,
+    mine: (function(id: integer): boolean)?,
+    first: integer?
 ): Begun
     local admitted = admit.new(m)
-    admit.all(admitted)
     local views: {reading.Graph}, variables: {integer} = {}, {}
+    if mine == nil then
+        admit.all(admitted)
+    end
     for id = 0, modules.count(m, layouts.FUNCTIONS) - 1 do
-        views[id + 1] = admitted.views[id] as reading.Graph
+        if mine == nil then
+            views[id + 1] = admitted.views[id] as reading.Graph
+        elseif mine(id + 1) then
+            views[id + 1] = admit.alone(admitted, id) as reading.Graph
+        else
+            views[id + 1] = view.open(m, id) as reading.Graph
+        end
     end
     for field = 1, modules.count(m, layouts.VARIABLES) do
         variables[field] = modules.variable(m, field)
     end
-    local captures = capturesOf(views)
+    local captures, once = capturesOf(views), onceOf(views)
     local storage = shapes.closureTable(m.types, variables)
     local made: Lowered = {
         functions = {},
-        resumed = {},
+        goesOn = {},
         constants = {},
         variables = {},
         storage = storage,
@@ -101,18 +204,26 @@ export function begin(
         results = results,
         scope = scope,
         constants = constants,
+        resuming = resuming,
         constantAt = function(kind: string, key: string): integer
             local name = kind .. " " .. key
             local place = known[name]
             if place == nil then
-                place = #made.constants
-                made.constants[place + 1], known[name] = {kind = kind, key = key}, place
+                made.constants[#made.constants + 1] = {kind = kind, key = key}
+                place = (first or 0) + #made.constants - 1
+                known[name] = place
             end
 
             return place as integer
         end,
         variableAt = function(number: integer): integer
             return made.variables[number]
+        end,
+        lasts = function(number: integer): boolean
+            return once.variables[number] == true
+        end,
+        keeps = function(name: string): boolean
+            return once.functions[name] == true
         end,
         typeAt = typeAt,
         capturesOf = function(name: string): {integer}
@@ -128,10 +239,7 @@ end
 export function add(begun: Begun, id: integer): nil
     local g = begun.views[id]
     begun.lowered.functions[id] = lowering.lower(g, begun.layout, id)
-    local after = lowering.resume(g, begun.layout, id)
-    if after ~= nil then
-        begun.lowered.resumed[id] = after as ir.Function
-    end
+    begun.lowered.goesOn[id] = lowering.goesOn(g)
 end
 
 --- Lowers all functions of the module `m`, as `begin` has it.
@@ -141,9 +249,10 @@ export function lower(
     results: integer,
     scope: integer,
     constants: integer,
+    resuming: integer,
     typeAt: function(type_: integer): integer
 ): Lowered
-    local begun = begin(m, results, scope, constants, typeAt)
+    local begun = begin(m, results, scope, constants, resuming, typeAt)
     for id in ipairs(begun.views) do
         add(begun, id)
     end

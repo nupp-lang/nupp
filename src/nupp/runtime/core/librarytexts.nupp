@@ -190,6 +190,7 @@ export const TEXT_KEY_NAN: uint64 = 182ULL
 export const TEXT_READ_ONLY: uint64 = 183ULL
 export const TEXT_NO_FIELD: uint64 = 184ULL
 export const TEXT_FOR_VALUE: uint64 = 185ULL
+export const TEXT_OWNER_CYCLE: uint64 = 186ULL
 
 -- Appends text `id` to `b`: nonzero when the builder refused it.
 export function append(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): uint64
@@ -907,6 +908,38 @@ export function append(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): 
             | strings.appendWord(h, b, 0x20666f2065756c61ULL, 8ULL)
             | strings.appendWord(h, b, 0x7079742074616874ULL, 8ULL)
             | strings.appendWord(h, b, 0x65ULL, 1ULL)
+    elseif id == 186ULL then
+        -- "the value may already own the object it is stored in, and nothing would free
+        -- two objects that own each other: make one of the two references weak, make
+        -- both objects in one region, or keep both in an object that owns them"
+        return strings.appendWord(h, b, 0x756c617620656874ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6c612079616d2065ULL, 8ULL)
+            | strings.appendWord(h, b, 0x776f207964616572ULL, 8ULL)
+            | strings.appendWord(h, b, 0x626f20656874206eULL, 8ULL)
+            | strings.appendWord(h, b, 0x207469207463656aULL, 8ULL)
+            | strings.appendWord(h, b, 0x65726f7473207369ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6e61202c6e692064ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6e6968746f6e2064ULL, 8ULL)
+            | strings.appendWord(h, b, 0x20646c756f772067ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6f77742065657266ULL, 8ULL)
+            | strings.appendWord(h, b, 0x737463656a626f20ULL, 8ULL)
+            | strings.appendWord(h, b, 0x776f207461687420ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6f2068636165206eULL, 8ULL)
+            | strings.appendWord(h, b, 0x616d203a72656874ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6f20656e6f20656bULL, 8ULL)
+            | strings.appendWord(h, b, 0x7774206568742066ULL, 8ULL)
+            | strings.appendWord(h, b, 0x657265666572206fULL, 8ULL)
+            | strings.appendWord(h, b, 0x616577207365636eULL, 8ULL)
+            | strings.appendWord(h, b, 0x20656b616d202c6bULL, 8ULL)
+            | strings.appendWord(h, b, 0x6a626f2068746f62ULL, 8ULL)
+            | strings.appendWord(h, b, 0x206e692073746365ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6967657220656e6fULL, 8ULL)
+            | strings.appendWord(h, b, 0x6b20726f202c6e6fULL, 8ULL)
+            | strings.appendWord(h, b, 0x68746f6220706565ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6f206e61206e6920ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6874207463656a62ULL, 8ULL)
+            | strings.appendWord(h, b, 0x20736e776f207461ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6d656874ULL, 4ULL)
     end
 
     return 0ULL
@@ -1570,6 +1603,36 @@ export function matches(s: uint64, id: uint64): boolean
             and matchWord(s, 8ULL, 0x20666f2065756c61ULL, 8ULL)
             and matchWord(s, 16ULL, 0x7079742074616874ULL, 8ULL)
             and matchWord(s, 24ULL, 0x65ULL, 1ULL)
+    elseif id == 186ULL then
+        return strings.length(s) == 220ULL
+            and matchWord(s, 0ULL, 0x756c617620656874ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x6c612079616d2065ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x776f207964616572ULL, 8ULL)
+            and matchWord(s, 24ULL, 0x626f20656874206eULL, 8ULL)
+            and matchWord(s, 32ULL, 0x207469207463656aULL, 8ULL)
+            and matchWord(s, 40ULL, 0x65726f7473207369ULL, 8ULL)
+            and matchWord(s, 48ULL, 0x6e61202c6e692064ULL, 8ULL)
+            and matchWord(s, 56ULL, 0x6e6968746f6e2064ULL, 8ULL)
+            and matchWord(s, 64ULL, 0x20646c756f772067ULL, 8ULL)
+            and matchWord(s, 72ULL, 0x6f77742065657266ULL, 8ULL)
+            and matchWord(s, 80ULL, 0x737463656a626f20ULL, 8ULL)
+            and matchWord(s, 88ULL, 0x776f207461687420ULL, 8ULL)
+            and matchWord(s, 96ULL, 0x6f2068636165206eULL, 8ULL)
+            and matchWord(s, 104ULL, 0x616d203a72656874ULL, 8ULL)
+            and matchWord(s, 112ULL, 0x6f20656e6f20656bULL, 8ULL)
+            and matchWord(s, 120ULL, 0x7774206568742066ULL, 8ULL)
+            and matchWord(s, 128ULL, 0x657265666572206fULL, 8ULL)
+            and matchWord(s, 136ULL, 0x616577207365636eULL, 8ULL)
+            and matchWord(s, 144ULL, 0x20656b616d202c6bULL, 8ULL)
+            and matchWord(s, 152ULL, 0x6a626f2068746f62ULL, 8ULL)
+            and matchWord(s, 160ULL, 0x206e692073746365ULL, 8ULL)
+            and matchWord(s, 168ULL, 0x6967657220656e6fULL, 8ULL)
+            and matchWord(s, 176ULL, 0x6b20726f202c6e6fULL, 8ULL)
+            and matchWord(s, 184ULL, 0x68746f6220706565ULL, 8ULL)
+            and matchWord(s, 192ULL, 0x6f206e61206e6920ULL, 8ULL)
+            and matchWord(s, 200ULL, 0x6874207463656a62ULL, 8ULL)
+            and matchWord(s, 208ULL, 0x20736e776f207461ULL, 8ULL)
+            and matchWord(s, 216ULL, 0x6d656874ULL, 4ULL)
     end
 
     return false

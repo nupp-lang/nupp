@@ -39,8 +39,8 @@ const LIBRARY: any = {
 }
 
 -- What a case gives, or nil where it fails, and how many objects it leaves.
-local function run(program: any, case: typedruns.Case): (integer?, integer)
-    local task = interpret.start(program, "runs." .. case.name, {case.a, case.b})
+local function run(program: any, prefix: string, case: typedruns.Case): (integer?, integer)
+    local task = interpret.start(program, prefix .. case.name, {case.a, case.b})
     local polls = case.polls
     local status: string = ""
     repeat
@@ -56,9 +56,10 @@ local function run(program: any, case: typedruns.Case): (integer?, integer)
     return gives, program.heap.live
 end
 
-function M.eachProgramGivesWhatItShould(): nil
+-- Holds every program to its cases. `unwinds` is as `typedruns.programs` has it.
+local function hold(unwinds: boolean): nil
     local unit = units.new("tests.runs")
-    unit.functions, unit.methods = typedruns.programs(unit.types)
+    unit.functions, unit.methods = typedruns.programs(unit.types, unwinds)
     adapters.add(unit)
     for _, g in ipairs(unit.functions) do
         checker.graph(g, unit.types)
@@ -66,12 +67,20 @@ function M.eachProgramGivesWhatItShould(): nil
     for _, case in ipairs(typedruns.CASES) do
         local program = typedir.program(unit, LIBRARY)
         local called = ("%s(%d, %d) with %d waits"):format(case.name, case.a, case.b, case.polls)
-        local gives, left = run(program, case)
+        local gives, left = run(program, unwinds and "unwinds." or "runs.", case)
         test.eq(gives, case.gives, called)
         if gives ~= nil then
             test.eq(left, 0, called .. " leaves nothing")
         end
     end
+end
+
+function M.eachProgramGivesWhatItShould(): nil
+    hold(false)
+end
+
+function M.eachGivesTheSameWithStandardUnwinds(): nil
+    hold(true)
 end
 
 return M

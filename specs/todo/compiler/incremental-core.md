@@ -154,16 +154,23 @@ again in place by each.
   answer, so it claims the revision of every answer read while it was open. A reader
   that stands because a lookup came out the same thereby keeps the older answer's
   types alive after that answer was replaced.
+- **Whole answers.** A module's check holds everything it hands out in its own
+  revision: its exports, and the members of every declaration of the module, exported or
+  not, since an exported type can name any of them. Once such an answer is replaced it
+  lets go of the answers it read. Without that, two modules that import each other would
+  each keep every earlier check of the other.
 - **Cycles.** A module of an import cycle can read types of a check that is still
   open, and that check then reads the module's answer. Claims both ways would never be
   dropped, so the two revisions are joined as one owner when the read happens, and
   released together.
 - **Dropping.** Replacing, evicting or clearing an entry drops its claim. A computation
-  that raises or is cancelled drops the revision it opened.
+  that raises or is cancelled drops the revision it opened, and the answers worked out
+  for it have no reader until something else asks for them.
 - **Holds.** A reader that keeps an answer past its request takes a hold on the
   answer's revision, and gives it back when it replaces the answer or closes. The
-  language server holds three for each open document: the last check, its tree, and the
-  last tree that parsed.
+  language server holds two for each open document: the last check, and the last one
+  that parsed. The session holds the last check that parsed of every module of the
+  project, because that check filled the module's declarations.
 - **Release.** Dropping the last claim or hold on a revision only lists it. The host
   ends a request with one call, outside any computation, and the engine then calls
   `release` for each listed revision that is still unclaimed, which can list more. It
@@ -173,6 +180,9 @@ again in place by each.
   has asked for since the last edit, such as those keyed by a function's old name, and
   every entry that claims a declaration that left the project. Dropping an answer is
   always safe: the next request works it out again.
+- **What lasts.** The environment, its prelude and the library's modules load with no
+  revision open, whichever check asks for them first. A store keyed by content gets no
+  entry for the text of an open document, since each edit would leave one.
 
 Modules that import each other are not replaced together. An edit to one body replaces
 one module's answer and leaves the rest standing.
@@ -400,8 +410,8 @@ graph TD
   - [ ] `incr-scratch` Let go of finished modules' syntax trees (R4)
     - A check holds no syntax tree of a module whose record is made, in its own process or a worker's, and the phase PR records the self-check's peak memory before and after.
   - [ ] `incr-release` Let old answers and their types go after an edit (R9)
-    - 300 edits of one file that move its declarations, rename a function and change a field's type leave as many entries in every query table and every type arena after edit 300 as after edit 10. The same holds with a dependent open, and with two files that import each other.
-    - A document that stops parsing still answers hover and completion from its last good tree after 20 more edits, and that tree's revision is released once the document parses again or closes.
+    - 300 edits of one file that move its declarations, rename a function and change a field's type leave as many entries in every query table and as many live types after edit 300 as after edit 48, whose text differs only in the function's name, and less than 2 KiB of memory an edit. The same holds with a dependent open, and with two files that import each other.
+    - A document that stops parsing still completes members from its last good tree after 20 more edits, and that tree's revision is released once the document parses again or closes.
     - A check that raises and a cancelled request leave no revision unreleased, and a test counts each revision released at most once and none while a check runs.
     - After each release in those tests, a walk of every remaining answer and hold reaches no type that has left the arenas.
   - [x] `incr-mapped-file` Map files read-only in the runtime (R5)

@@ -30,6 +30,7 @@ export const BOX = "nupp.runtime.core.dynamic.box"
 export const IS = "nupp.runtime.core.dynamic.is"
 export const UNBOX = "nupp.runtime.core.dynamic.unbox"
 const PEEK = "nupp.runtime.core.dynamic.peek"
+const NUMBER = "nupp.runtime.core.dynamic.number"
 
 --- What the source calls a name for has this ahead of it: the operation's own, with the
 --- operator's code for one that has any.
@@ -43,6 +44,9 @@ export const JOIN = "nupp.runtime.core.packs.join"
 const REST = "nupp.runtime.core.packs.rest"
 export const TABLE = "nupp.runtime.core.objects.makeTable"
 
+-- A store in a table nobody else has yet.
+const PUT = "nupp.runtime.core.objects.put"
+
 --- `ERROR_OF` takes a dynamic value, a level and the source position, `ERROR_VALUE` an
 --- error, whose claim it ends, `ERROR_LOST` as well, and `ERROR_CODE` the `code`
 --- constant and the source position.
@@ -52,7 +56,7 @@ const ERROR_VALUE = "nupp.runtime.core.failure.value"
 const ERROR_LOST = "nupp.runtime.core.failure.lost"
 
 --- Takes two errors and gives the first with the text of the second.
-const ERROR_ADD = "nupp.runtime.core.failure.add"
+export const ERROR_ADD = "nupp.runtime.core.failure.add"
 
 const ERROR_CODE = "nupp.runtime.core.failure.raised"
 
@@ -94,6 +98,9 @@ const KNOWN: {
 
 -- An i64 that is 0, which is what a number the word holds whole is made of.
 const ZERO = values.TAG_INTEGER as integer
+
+-- Below this and not below its negative, an integer fits beside its tag.
+const SMALLEST = 1 << 47
 
 -- What is above the bits of a small number of type `kind`.
 local function smallOf(kind: string): integer
@@ -148,6 +155,17 @@ local function boxed(l: Lowering, type_: integer, parts: {integer}): integer
     end
 
     return calls.run(l, BOX, {value, state.word(l, KNOWN[kind] as integer)}, true)
+end
+
+-- The word of an integer operand `at` has first that is known and fits beside its tag,
+-- or nil.
+local function known(l: Lowering, at: integer): integer?
+    local value = l.constants[state.operandId(l, at, 1)]
+    if needsBox(l, reading.argumentOf(l.g, at)) and value is integer and value >= -SMALLEST and value < SMALLEST then
+        return ZERO | value & PAYLOAD
+    end
+
+    return nil
 end
 
 -- Whether the dynamic value `value` doesn't hold what type `type_` is.
@@ -213,6 +231,33 @@ local function held(l: Lowering, value: integer, type_: integer, ends: boolean):
     return {calls.run(l, ends and UNBOX or PEEK, {value}, true)}
 end
 
+-- The number the dynamic value `value` holds, as one of `kind`, for operation `at`,
+-- which fails where it holds none, or one that isn't whole for an i64. What is one of
+-- `kind` already and has no object is read here, and the rest by the runtime.
+local function number(l: Lowering, at: integer, value: integer, kind: string): integer
+    local whole = kind == "i64"
+    local label = state.named(l)
+    local tag = state.binary(l, ir.OP_USHR, value, state.word(l, TAG_SHIFT))
+    if whole then
+        local above = state.word(l, state.WORD_BITS - TAG_SHIFT)
+        local bits = state.binary(l, ir.OP_SSHR, state.binary(l, ir.OP_ISHL, value, above), above)
+        state.leave(l, state.compare(l, state.EQUAL, tag, state.word(l, ZERO >> TAG_SHIFT)), label, {bits})
+    else
+        local past = state.binary(l, ir.OP_ISUB, tag, state.word(l, FIRST_TAG))
+        state.leave(l, state.compare(l, state.NOT_BELOW_WORDS, past, state.word(l, TAGS)), label, {value})
+    end
+    local wanted = whole and codes.INTEGER or codes.NO_NUMBER
+    local answer = calls.run(l, NUMBER, {value, state.word(l, wanted as integer)}, true)
+    state.failing(l, at, state.compare(l, state.EQUAL, answer, state.word(l, codes.NO_NUMBER as integer)), "type")
+    if whole then
+        state.failing(l, at, answer, "integer")
+    end
+    state.go(l, label, {objects.load(l, ir.I64, l.context, l.layout.results, state.WORD_BITS, false)})
+    local word = state.parameter(l, state.place(l, label), ir.I64)
+
+    return calls.partOf(l, word, whole and ir.I64 or ir.F64)
+end
+
 --- Lowers an operation on dynamic values or on Lua's tables, and answers whether `at`
 --- is one.
 export function dynamic(l: Lowering, at: integer, name: string): boolean
@@ -223,7 +268,8 @@ export function dynamic(l: Lowering, at: integer, name: string): boolean
         case "any.of" -> do
             local parts: {integer} = {}
             state.addValues(l, reading.operandsFrom(l.g, at), 1, parts)
-            state.give(l, at, boxed(l, type_, parts))
+            local word = known(l, at)
+            state.give(l, at, word ~= nil and state.word(l, word) or boxed(l, type_, parts))
             yield true
         end
         case "any.view" -> do
@@ -239,12 +285,24 @@ export function dynamic(l: Lowering, at: integer, name: string): boolean
             state.give(l, at, state.compare(l, state.EQUAL, other, state.literal(l, ir.I8, 0)))
             yield true
         end
+        case "any.number" -> do
+            state.give(l, at, number(l, at, state.operand(l, at, 1), l.types.rows[type_].kind))
+            yield true
+        end
         case "any.to", "any.ref" -> do
             local value = state.operand(l, at, 1)
-            if not state.proven(l, at) then
-                state.failing(l, at, isNot(l, value, type_), "type")
+            local kind = l.types.rows[type_].kind
+            if kind == "i64" or kind == "f64" then
+                state.give(l, at, number(l, at, value, kind))
+                if name == "any.to" then
+                    calls.run(l, objects.RELEASE_ANY, {value}, false)
+                end
+            else
+                if not state.proven(l, at) then
+                    state.failing(l, at, isNot(l, value, type_), "type")
+                end
+                state.giveAll(l, at, held(l, value, type_, name == "any.to"))
             end
-            state.giveAll(l, at, held(l, value, type_, name == "any.to"))
             yield true
         end
         case "any.truthy" -> do
@@ -259,12 +317,19 @@ export function dynamic(l: Lowering, at: integer, name: string): boolean
             yield true
         end
         case "dynamic.binary", "dynamic.unary" -> do
-            calls.callRuntime(l, at, DYNAMIC .. name:sub(9) .. "." .. (immediates.code as string))
+            -- Such as `addWrapping`, `subWrapping` or `mulWrapping` for `mul.wrapping`.
+            local code = (immediates.code as string):gsub("%.wrapping$", "Wrapping")
+            calls.callRuntime(l, at, DYNAMIC .. name:sub(9) .. "." .. code)
             yield true
         end
         case "table.new" -> do
             local takes: {integer} = {state.operand(l, at, 1), state.operand(l, at, 2)}
             state.give(l, at, objects.make(l, at, TABLE, takes))
+            yield true
+        end
+        case "table.put" -> do
+            local takes: {integer} = {state.operand(l, at, 1), state.operand(l, at, 2), state.operand(l, at, 3)}
+            calls.run(l, PUT, takes, false)
             yield true
         end
         else -> false

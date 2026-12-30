@@ -1,0 +1,195 @@
+--[[
+`nupp __native-program CASE|FILE.ir DIRECTORY TARGET [PART/PARTS]`: a program of the
+portable typed IR as native code, for the linker (`scripts/core-bridge --program`). It is
+what a native compiler builds itself with, `corecompiler` being the case that is the
+compiler (nupp.core.guestbuild).
+
+With PART/PARTS the parts from 1 on each have a share of the program's functions, and can
+be written at once. Part 0 comes after them, as it reads what each found, and has the rest.
+The linker takes them all.
+
+`nupp __native-program CASE FILE.ir` writes the program's sealed IR instead, which the
+parts of a large one are then written from. FILE.ir.adapters names the adapter of each of
+its functions, one a line.
+]]
+
+local fs = require("nupp.compiler.fs")
+const guestbuild = require("nupp.core.guestbuild")
+const memories = require("nupp.core.ir.memory")
+const modules = require("nupp.core.ir.module")
+const nativeprogram = require("nupp.core.nativeprogram")
+const programparts = require("nupp.core.programparts")
+const sharedcache = require("nupp.core.sharedcache")
+const typedbuild = require("nupp.core.typedbuild")
+const {type Native} = require("nupp.core.typedbuild")
+const {type Source} = require("nupp.core.nativeprogram")
+
+const USAGE = "usage: nupp __native-program CASE|FILE.ir DIRECTORY TARGET [PART/PARTS], or CASE FILE.ir"
+const USAGE_STATUS = 2
+const FAILURE_STATUS = 1
+
+const IR_SUFFIX = ".ir"
+const ADAPTERS_SUFFIX = ".adapters"
+
+-- The function `requires.start` adds to a module.
+const START = "start"
+
+-- How many pieces of text are put together before they are written.
+const PIECES = 4096
+
+local function fail(message: string, status: integer): integer
+    io.stderr:write("nupp: ", message, "\n")
+
+    return status
+end
+
+local function isIr(path: string): boolean
+    return path:sub(-#IR_SUFFIX) == IR_SUFFIX
+end
+
+local function write(path: string, text: string): nil
+    assert(fs.writeFile(path, text))
+end
+
+local function read(path: string): string
+    local bytes = assert(fs.readFile(path))
+
+    return bytes
+end
+
+-- Where a case's own modules are checked (nupp.core.guestbuild).
+const STAGE = "build/core-guest-programs/source"
+
+-- Writes the modules of the cases where a build checks them.
+local function stage(root: string): nil
+    for _, fixture in ipairs(guestbuild.fixtures()) do
+        local path = fs.join(fs.join(root, STAGE), (fixture.module:gsub("%.", "/")) .. ".nupp")
+        assert(fs.mkdir((path:gsub("/[^/]+$", ""))))
+        write(path, fixture.source)
+    end
+end
+
+-- The case `name`, where the sources a build reads are there first.
+local function build(root: string, name: string): Native
+    local declarations = require("nupp.build.declarations")
+    declarations.write(root, {declarations.STEP_PATH, declarations.BUILDERS_PATH})
+    stage(root)
+
+    return typedbuild.native(name)
+end
+
+local function keep(program: Native, path: string): nil
+    local lines: {string} = {}
+    for name, adapter in pairs(program.adapters) do
+        lines[#lines + 1] = name .. "\t" .. adapter .. "\n"
+    end
+    table.sort(lines)
+    write(path .. ADAPTERS_SUFFIX, table.concat(lines))
+    write(path, program.bytes)
+end
+
+local function kept(path: string): Native
+    local adapters: {[string]: string} = {}
+    for name, adapter in read(path .. ADAPTERS_SUFFIX):gmatch("([^\t\n]+)\t([^\n]+)") do
+        adapters[name] = adapter
+    end
+
+    return {bytes = read(path), adapters = adapters, start = START}
+end
+
+local function partPath(directory: string, part: integer, suffix: string): string
+    return fs.join(directory, ("part%d.%s"):format(part, suffix))
+end
+
+-- Writes part `part` of `parts` of `program` into `directory`.
+local function emit(
+    root: string,
+    program: Native,
+    directory: string,
+    target: string,
+    part: integer,
+    parts: integer
+): nil
+    local source: Source = {
+        module = modules.open(memories.ofString(program.bytes), {}),
+        adapters = program.adapters,
+        start = program.start,
+        modules = {},
+        roots = {},
+        code = {},
+        entries = {}
+    }
+    local path = part == 0 and fs.join(directory, "runtime.s") or partPath(directory, part, "s")
+    write(path, "")
+
+    -- The writer is kept by what it is passed to, so it opens the file for each piece
+    -- it has put together rather than holding it.
+    local pending: {string} = {}
+
+    local function flush(): nil
+        const file = assert(io.open(path, "ab"))
+        assert(file:write(table.concat(pending)))
+        pending = {}
+    end
+
+    local function emitted(text: string): nil
+        pending[#pending + 1] = text
+        if #pending == PIECES then
+            flush()
+        end
+    end
+
+    if part > 0 then
+        local found = nativeprogram.emitPart(source, target, "normal", part, parts - 1, emitted)
+        flush()
+        write(partPath(directory, part, "found"), programparts.write(found))
+        return
+    end
+    if parts > 1 then
+        local found: {any} = {}
+        for index = 1, parts - 1 do
+            found[index] = programparts.read(read(partPath(directory, index, "found")))
+        end
+        source.found = found
+    end
+    nativeprogram.emit(source, target, "normal", sharedcache.directory("kernels"), emitted)
+    flush()
+    write(fs.join(directory, "runtime-layout.h"), "")
+    write(fs.join(directory, "entry.c"), read(fs.join(root, "native/program/entry.c")))
+end
+
+--- Runs the command with `argv`, the arguments after its name.
+---
+--- @return the process exit status
+export function main(argv: {string}): integer
+    local program, directory, target = argv[1], argv[2], argv[3]
+    local part, parts = (argv[4] or "0/1"):match("^(%d+)/(%d+)$")
+    local keeps = #argv == 2 and isIr(argv[2])
+    if program == nil or part == nil or #argv > 4 or target == nil and not keeps then
+        return fail(USAGE, USAGE_STATUS)
+    end
+    local root = os.getenv("NUPP_COMPILER_ROOT")
+    if root == nil or root == "" then
+        return fail("__native-program reads the checkout NUPP_COMPILER_ROOT names, and none is named", FAILURE_STATUS)
+    end
+    local ok, problem = pcall(function(): nil
+        local built = isIr(program) and kept(program) or build(root as string, program)
+        if keeps then
+            keep(built, directory)
+        else
+            emit(
+                root as string,
+                built,
+                directory,
+                target as string,
+                math.tointeger(tonumber(part)) as integer,
+                math.tointeger(tonumber(parts)) as integer
+            )
+        end
+    end)
+    if not ok then
+        return fail(tostring(problem), FAILURE_STATUS)
+    end
+
+    return 0
+end

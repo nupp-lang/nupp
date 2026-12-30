@@ -1,9 +1,9 @@
 --[[
 Where `base[key]` on dynamic values leads (nupp.runtime.core.dynamic.table).
 
-The base is a table, an object of native code or a string, and `__index` and `__newindex`
-work on each as on Lua's tables. Nothing here calls a function or makes an error: it says
-which one the caller has to.
+The base is a table, an object of native code, a userdata or a string, and `__index` and
+`__newindex` work on each as on Lua's tables. Nothing here calls a function or makes an
+error: it says which one the caller has to.
 ]]
 
 const native = require("nupp.runtime.vm.intrinsics")
@@ -11,9 +11,13 @@ const heap = require("nupp.runtime.vm.heap")
 const values = require("nupp.runtime.vm.values")
 const claims = require("nupp.runtime.vm.claims")
 const claimtables = require("nupp.runtime.core.claimtables")
+const classes = require("nupp.runtime.core.classes")
 const dynamicvalues = require("nupp.runtime.core.dynamic")
 const tables = require("nupp.runtime.core.coretables")
 const strings = require("nupp.runtime.core.corestrings")
+const corestorage = require("nupp.runtime.core.corestorage")
+const coreuserdata = require("nupp.runtime.core.coreuserdata")
+const gueststorage = require("nupp.runtime.core.gueststorage")
 const members = require("nupp.runtime.core.members")
 const nativeclaims = require("nupp.runtime.core.claims")
 const nativestate = require("nupp.runtime.core.nativestate")
@@ -106,9 +110,11 @@ local function metamethod(ctx: voidptr, value: uint64, storing: boolean): uint64
                 meta = tables.meta(value & values.PAYLOAD) & values.PAYLOAD
             end
         elseif kind == heap.KIND_NATIVE then
-            meta = members.classOf(q, value & values.PAYLOAD)
+            meta = classes.classOf(q, value & values.PAYLOAD)
         elseif kind == heap.KIND_STR then
             meta = q.strings
+        elseif kind == heap.KIND_USERDATA and coreuserdata.meta(value) ~= values.NIL then
+            meta = coreuserdata.meta(value) & values.PAYLOAD
         end
         if meta == 0ULL then
             return values.NIL
@@ -135,6 +141,35 @@ local function outcome(ctx: voidptr, status: uint64, subject: uint64, method: ui
     return status
 end
 
+-- Whether an object of `kind` is storage, whose elements the key counts.
+local function isStorage(kind: uint64): boolean
+    return kind == heap.KIND_CORE_STORAGE or kind == heap.KIND_CORE_VIEW
+end
+
+-- Reads element `key` of the storage `base`, as `find` does.
+local function element(ctx: voidptr, base: uint64, key: uint64): uint64
+    local value = gueststorage.storageget(ctx, base, dynamicvalues.plain(key))
+    if value == corestorage.READ_ERROR then
+        error("library error")
+    end
+    native.store64(ctx, nativestate.resultAt(0ULL), nativestate.taken(ctx, value))
+
+    return DONE
+end
+
+-- Stores into element `key` of the storage `base`, as `place` does. The bytes of
+-- storage claim nothing, so what a pointer in it leads to keeps the claim it came with.
+local function fill(ctx: voidptr, base: uint64, key: uint64, value: uint64): uint64
+    if gueststorage.storageset(ctx, base, dynamicvalues.plain(key), dynamicvalues.plain(value)) ~= 0ULL then
+        error("library error")
+    end
+    if corestorage.elementkind(base & values.PAYLOAD) ~= corestorage.POINTER then
+        nativeclaims.releaseAny(ctx, value)
+    end
+
+    return DONE
+end
+
 --- Looks for `base[key]`, both lent. The value goes where the first result of a call
 --- does, with a claim on it that is the caller's.
 export function find(ctx: voidptr, base: uint64, key: uint64): uint64
@@ -154,6 +189,8 @@ export function find(ctx: voidptr, base: uint64, key: uint64): uint64
             end
         elseif kind == heap.KIND_NATIVE then
             value = members.read(ctx, held & values.PAYLOAD, key)
+        elseif isStorage(kind) then
+            return element(ctx, held, key)
         end
         if value ~= values.NIL then
             native.store64(ctx, nativestate.resultAt(0ULL), value)
@@ -187,8 +224,8 @@ local function put(ctx: voidptr, kind: uint64, base: uint64, key: uint64, value:
         local status = NO_FIELD
         if kind == heap.KIND_TABLE then
             status = claimtables.store(h, q, base & values.PAYLOAD, key, value)
-        elseif kind == heap.KIND_NATIVE and members.write(ctx, base & values.PAYLOAD, key, value) then
-            status = DONE
+        elseif kind == heap.KIND_NATIVE then
+            status = members.write(ctx, base & values.PAYLOAD, key, value)
         end
         if status == DONE then
             nativeclaims.settle(h, q, STORE_STEPS)
@@ -202,12 +239,12 @@ end
 local function present(ctx: voidptr, base: uint64, key: uint64): boolean
     @unsafe do
         return tables.meta(base & values.PAYLOAD) == values.NIL
-            or claimtables.peek(
+            or claimtables.has(
                 native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
                 native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*,
                 base & values.PAYLOAD,
                 key
-            ) ~= values.NIL
+            )
     end
 end
 
@@ -225,6 +262,8 @@ export function place(ctx: voidptr, base: uint64, key: uint64, value: uint64): u
             if status == DONE then
                 return DONE
             end
+        elseif isStorage(kind) then
+            return fill(ctx, held, key, value)
         end
         if kind ~= heap.KIND_TABLE or not present(ctx, held, key) then
             method = metamethod(ctx, held, true)

@@ -283,14 +283,16 @@ export function unbind(links: Links*, o: heap.Header*, key: uint64, value: uint6
 end
 
 --- Lets go of one side of the entry under `key` in a table: its link if the side is
---- weak. Answers whether the table claimed it instead, so that a release is owed.
+--- weak. Answers whether the table claimed it instead, so that a release is owed, which
+--- it never did for itself.
 export function forget(links: Links*, o: heap.Header*, side: uint64, key: uint64, value: uint64): boolean
     @unsafe do
         if (o.aux as uint64) & side ~= 0ULL and weakly(value) then
             unlink(links, value, native.address(o as voidptr), key)
             return false
         end
-        return heap.isObject(value)
+
+        return heap.isObject(value) and heap.objectHeader(value) ~= o
     end
 end
 

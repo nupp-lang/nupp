@@ -8,7 +8,9 @@ owner is counted instead (nupp.runtime.vm.nativeobjects).
 
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
 const claims = require("nupp.runtime.vm.claims")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 const context = require("nupp.runtime.core.context")
 const guestscope = require("nupp.runtime.core.guestscope")
 const tables = require("nupp.runtime.core.coretables")
@@ -36,11 +38,32 @@ end
 --- Frees waiting objects for at most `steps` steps, and gives back what those that are
 --- done had outside their slots, such as a table's entries.
 export function settle(h: heap.Heap*, q: claims.Queue*, steps: uint64): nil
-    claims.drain(h, q, steps)
     @unsafe do
+        -- Most releases leave nothing to end.
+        if q.current == 0ULL and h.gray == 0 and h.weak.count == 0ULL and h.released.count == 0ULL then
+            return
+        end
+        claims.drain(h, q, steps)
         if h.released.count ~= 0ULL then
             tables.drain(h)
         end
+    end
+end
+
+--- Starts a call of the library, whose functions know nothing of claims. Until
+--- `endCall`, what they make and what they take out of a table stays.
+export function startCall(ctx: voidptr): nil
+    @unsafe claims.open(native.pointer(heapOf(ctx)) as heap.Heap*)
+end
+
+--- Ends a call of the library. The caller has claims on what it needs of the call's
+--- results, and the rest goes.
+export function endCall(ctx: voidptr): nil
+    @unsafe do
+        local h = native.pointer(heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(queueOf(ctx)) as claims.Queue*
+        local ended = claims.close(h, q)
+        settle(h, q, RELEASE_STEPS * (ended + 1ULL))
     end
 end
 
@@ -74,6 +97,22 @@ export function releaseAny(ctx: voidptr, value: uint64): nil
     end
 end
 
+--- Sets the claims right around a store in the object at `holder`, a region's member.
+--- What one region has is held there without a claim, so the claim `value` was brought
+--- with ends, and `before`, which leaves that place, gets the one its next holder
+--- counts on. Either may be nil, or an object at 0.
+export function within(ctx: voidptr, holder: uint64, before: uint64, value: uint64): nil
+    @unsafe do
+        local q = native.pointer(queueOf(ctx)) as claims.Queue*
+        if before & values.PAYLOAD ~= 0ULL and claims.together(holder, before) then
+            claims.retain(q, before)
+        end
+        if value & values.PAYLOAD ~= 0ULL and claims.together(holder, value) then
+            claims.release(native.pointer(heapOf(ctx)) as heap.Heap*, q, value)
+        end
+    end
+end
+
 --- Puts the object at `object`, or nil for 0, in the weak place at `slot`.
 export function weaken(ctx: voidptr, slot: uint64, object: uint64): nil
     @unsafe do
@@ -83,5 +122,21 @@ export function weaken(ctx: voidptr, slot: uint64, object: uint64): nil
             slot,
             object
         )
+    end
+end
+
+--- Has the object at `object`, or its region, last as long as the heap: for what a
+--- module's constant holds, whose claim never ends. Such an object can be in a ring, so
+--- tables of a module may lead to each other.
+export function last(_: voidptr, object: uint64): nil
+    if object ~= 0ULL then
+        @unsafe nativeobjects.counted(native.pointer(object) as heap.Header*).epoch = nativeobjects.IMMORTAL
+    end
+end
+
+--- `last` for what a dynamic value refers to, if anything.
+export function lastAny(ctx: voidptr, value: uint64): nil
+    if heap.isObject(value) then
+        last(ctx, value & values.PAYLOAD)
     end
 end

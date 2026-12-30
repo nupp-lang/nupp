@@ -215,6 +215,17 @@ export function admit(a: Admitted, id: integer): view.View
     return found[id] as view.View
 end
 
+--- Function `id`, verified by itself. What it can reach is left to whoever checks the
+--- rest of the module.
+--- @raises string that says what is wrong with it
+export function alone(a: Admitted, id: integer): view.View
+    local v = view.open(a.module, id)
+    verify.verify(v, a.budget)
+    local _ = reached(a, v)
+
+    return v
+end
+
 --- The function called `name`, admitted, or nil where the module has none.
 export function named(a: Admitted, name: string): view.View?
     local id = modules.functionNamed(a.module, name)

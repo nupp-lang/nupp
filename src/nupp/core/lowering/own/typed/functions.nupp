@@ -20,6 +20,9 @@ const {type Place} = require("nupp.core.lowering.own.typed.objects")
 --- and gives it with one claim, or an error.
 export const MAKE_CLOSURE = "nupp.runtime.core.objects.makeClosure"
 
+--- `MAKE_CLOSURE` in a region, which it takes last.
+export const MAKE_CLOSURE_WITHIN = "nupp.runtime.core.objects.makeClosureWithin"
+
 --- Gives the address of the code an object has for a method, which it takes as its
 --- `method` constant.
 export const METHOD = "nupp.runtime.core.dispatch.method"
@@ -38,39 +41,52 @@ export function constant(l: Lowering, kind: string, key: string): integer
     return objects.load(l, state.POINTER, run, offset, state.WORD_BITS, false)
 end
 
+-- Puts the first value in `place`, which is in what operation `at` makes.
+local function fill(l: Lowering, at: integer, place: Place, parts: {integer}): nil
+    if state.immediatesOf(l, at).owner == "region" then
+        objects.putWithin(l, place, parts)
+    else
+        objects.put(l, place, parts)
+    end
+end
+
 -- Makes the function value operation `at` gives, and puts what it takes in it.
 local function capturing(l: Lowering, at: integer): nil
     local g = l.g
-    local owner = state.immediatesOf(l, at).owner
-    if owner ~= "unique" and owner ~= "shared" then
-        state.unsupported("a function value whose owner is " .. tostring(owner))
-    end
-    local made = objects.make(l, at, MAKE_CLOSURE, {constant(l, "closure", state.immediatesOf(l, at).name as string)})
+    local name = state.immediatesOf(l, at).name as string
+    local made = objects.construct(l, at, MAKE_CLOSURE, MAKE_CLOSURE_WITHIN, {constant(l, "closure", name)})
     local captures: {integer} = {}
-    for index = 1, reading.operandCount(g, at) do
+    for index = 1, reading.capturedBy(g, at) do
         captures[index] = reading.typeOf(g, state.operandId(l, at, index))
     end
     for index, type_ in ipairs(captures) do
         local parts: {integer} = {}
         state.addValues(l, reading.operandsFrom(g, at) + index - 1, 1, parts)
         local offset = shapes.captureAt(l.types, captures, index)
-        objects.write(l, {base = made, offset = offset, type = type_, holds = "own"}, parts)
+        local place: Place = {base = made, offset = offset, type = type_, holds = "own", holder = made}
+        fill(l, at, place, parts)
+        if l.layout.keeps(name) then
+            objects.keepLasting(l, place, parts)
+        end
     end
     state.give(l, at, made)
 end
 
 -- Makes the variable operation `at` gives, which closures share.
 local function sharing(l: Lowering, at: integer): nil
-    local owner = state.immediatesOf(l, at).owner
-    if owner ~= "unique" and owner ~= "shared" then
-        state.unsupported("a variable whose owner is " .. tostring(owner))
-    end
     local g = l.g
     local number = state.typeWord(l, reading.typeOf(g, reading.definedAt(g, reading.resultsFrom(g, at))))
-    local made = objects.make(l, at, objects.MAKE, {number})
+    local made = objects.construct(l, at, objects.MAKE, objects.MAKE_WITHIN, {number})
     local parts: {integer} = {}
     state.addValues(l, reading.operandsFrom(g, at), 1, parts)
-    objects.write(l, {base = made, offset = shapes.HEADER, type = reading.argumentOf(g, at), holds = "own"}, parts)
+    local place: Place = {
+        base = made,
+        offset = shapes.HEADER,
+        type = reading.argumentOf(g, at),
+        holds = "own",
+        holder = made
+    }
+    fill(l, at, place, parts)
     state.give(l, at, made)
 end
 
@@ -146,6 +162,9 @@ export function functioning(l: Lowering, at: integer, name: string): boolean
             state.addValues(l, reading.operandsFrom(l.g, at), 1, parts)
             objects.write(l, place, parts)
             objects.countAll(l, place.type, "own", before, false)
+            if l.layout.lasts(immediates.field as integer) then
+                objects.keepLasting(l, place, parts)
+            end
             yield true
         end
         case "call.value" -> do

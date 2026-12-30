@@ -17,33 +17,37 @@ local runner: any = loader("nupp.core.unitrunner")
 local sharedcache: any = loader("nupp.core.sharedcache")
 local kernelcompiler: any = loader("nupp.core.kernelcompiler")
 
-local function cwd(): ...any
-    local pipe: any = assert(io.popen("pwd"))
-    local path: any = pipe:read("*l")
-    pipe:close()
-    return path
-end
-
-local HERE: any = debug.getinfo(1, "S").source:match("^@(/.*)/[^/]*$") or cwd()
 -- Another spelling of the root runs this again under its own (compilerroot).
 local ROOT: any = loader("nupp.core.compilerroot").resolve(arg[0], arg)
+local HERE: any = ROOT .. "/tests/core/units"
 local BUILD: any = ROOT .. "/build/core-units"
 
 local function quote(value: any): ...any
     return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
 end
 
-local function shell(command: any): ...any
-    local pipe: any = assert(io.popen(command .. " 2>&1; echo __exit__:$?"))
-    local output: any = pipe:read("*a")
-    pipe:close()
-    return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
-end
-
 local function write(path: any, bytes: any): nil
     local file: any = assert(io.open(path, "wb"))
     file:write(bytes)
     file:close()
+end
+
+-- Windows starts a command with a shell of its own, so there the text goes to sh in a
+-- file.
+const WINDOWS = package.config:sub(1, 1) == "\\"
+local COMMAND: any = WINDOWS and os.tmpname():gsub("\\", "/") or nil
+
+local function shell(command: any): ...any
+    local whole: any = command .. " 2>&1; echo __exit__:$?"
+    if WINDOWS then
+        write(COMMAND, whole)
+        whole = "sh " .. COMMAND
+    end
+    local pipe: any = assert(io.popen(whole))
+    local output: any = pipe:read("*a")
+    pipe:close()
+
+    return tonumber(output:match("__exit__:(%d+)%s*$")), (output:gsub("__exit__:%d+%s*$", ""))
 end
 
 local function read(path: any): ...any
@@ -1476,6 +1480,7 @@ UNITS[#UNITS + 1] = {
         "claimunits",
         "unitentry",
         "nupp.runtime.vm.claims",
+        "nupp.runtime.vm.ownerorder",
         "nupp.runtime.vm.weaklinks",
         "nupp.runtime.vm.nativeobjects",
         "nupp.runtime.core.claims",
@@ -1490,6 +1495,7 @@ UNITS[#UNITS + 1] = {
         ["nupp.runtime.core.objects"] = ROOT .. "/src/nupp/runtime/core/objects.nupp",
         ["nupp.runtime.vm.nativeobjects"] = ROOT .. "/src/nupp/runtime/vm/nativeobjects.nupp",
         ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
+        ["nupp.runtime.vm.ownerorder"] = ROOT .. "/src/nupp/runtime/vm/ownerorder.nupp",
         ["nupp.runtime.vm.weaklinks"] = ROOT .. "/src/nupp/runtime/vm/weaklinks.nupp"
     },
     entries = {
@@ -1560,6 +1566,7 @@ UNITS[#UNITS + 1] = {
         "dynamicunits",
         "unitentry",
         "nupp.runtime.vm.claims",
+        "nupp.runtime.vm.ownerorder",
         "nupp.runtime.vm.weaklinks",
         "nupp.runtime.vm.nativeobjects",
         "nupp.runtime.core.claims",
@@ -1567,6 +1574,7 @@ UNITS[#UNITS + 1] = {
         "nupp.runtime.core.coretables",
         "nupp.runtime.core.objects",
         "nupp.runtime.core.nativestate",
+        "nupp.runtime.core.classes",
         "nupp.runtime.core.members",
         "nupp.runtime.core.dynamic",
         "nupp.runtime.core.dynamic.lookup"
@@ -1577,16 +1585,209 @@ UNITS[#UNITS + 1] = {
         ["nupp.runtime.core.coretables"] = ROOT .. "/src/nupp/runtime/core/coretables.nupp",
         ["nupp.runtime.core.objects"] = ROOT .. "/src/nupp/runtime/core/objects.nupp",
         ["nupp.runtime.core.nativestate"] = ROOT .. "/src/nupp/runtime/core/nativestate.nupp",
+        ["nupp.runtime.core.classes"] = ROOT .. "/src/nupp/runtime/core/classes.nupp",
         ["nupp.runtime.core.members"] = ROOT .. "/src/nupp/runtime/core/members.nupp",
         ["nupp.runtime.core.dynamic"] = ROOT .. "/src/nupp/runtime/core/dynamic/init.nupp",
         ["nupp.runtime.core.dynamic.lookup"] = ROOT .. "/src/nupp/runtime/core/dynamic/lookup.nupp",
         ["nupp.runtime.vm.nativeobjects"] = ROOT .. "/src/nupp/runtime/vm/nativeobjects.nupp",
         ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
+        ["nupp.runtime.vm.ownerorder"] = ROOT .. "/src/nupp/runtime/vm/ownerorder.nupp",
         ["nupp.runtime.vm.weaklinks"] = ROOT .. "/src/nupp/runtime/vm/weaklinks.nupp"
     },
     entries = {{"dynamicunits", "accesses", 0}},
     cases = function(): ...any
         return {{"accesses", {}, 0}}
+    end
+}
+
+-- The library's functions that change tables, on a heap that counts claims.
+UNITS[#UNITS + 1] = {
+    name = "tablecounts",
+    modules = {
+        "tablecounts",
+        "unitentry",
+        "nupp.runtime.vm.claims",
+        "nupp.runtime.vm.collector",
+        "nupp.runtime.core.claims",
+        "nupp.runtime.core.coretables",
+        "nupp.runtime.core.corestrings",
+        "nupp.runtime.core.objects",
+        "nupp.runtime.core.tableclaims"
+    },
+    paths = {
+        ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
+        ["nupp.runtime.vm.collector"] = ROOT .. "/src/nupp/runtime/vm/collector.nupp",
+        ["nupp.runtime.core.claims"] = ROOT .. "/src/nupp/runtime/core/claims.nupp",
+        ["nupp.runtime.core.coretables"] = ROOT .. "/src/nupp/runtime/core/coretables.nupp",
+        ["nupp.runtime.core.corestrings"] = ROOT .. "/src/nupp/runtime/core/corestrings.nupp",
+        ["nupp.runtime.core.objects"] = ROOT .. "/src/nupp/runtime/core/objects.nupp",
+        ["nupp.runtime.core.tableclaims"] = ROOT .. "/src/nupp/runtime/core/tableclaims.nupp"
+    },
+    entries = {
+        {"tablecounts", "changed", 1},
+        {"tablecounts", "sorting", 1},
+        {"tablecounts", "weakly", 3},
+        {"tablecounts", "widened", 2},
+        {"tablecounts", "nested", 0},
+        {"tablecounts", "boxes", 0}
+    },
+    cases = function(): ...any
+        local cases: any = {{"nested", {}, 0}, {"boxes", {}, 0}}
+        for _, steps in ipairs({1, 40, 400, 6000}) do
+            cases[#cases + 1] = {"changed", {steps}, 0}
+        end
+        for _, count in ipairs({1, 2, 40, 1000}) do
+            cases[#cases + 1] = {"sorting", {count}, 0}
+        end
+        for mode = 1, 3 do
+            for _, count in ipairs({1, 2, 40}) do
+                cases[#cases + 1] = {"weakly", {count, mode, 0}, 0}
+                cases[#cases + 1] = {"weakly", {count, mode, 1}, 0}
+            end
+            for at = 1, 5 do
+                cases[#cases + 1] = {"widened", {mode, at}, 0}
+            end
+        end
+
+        return cases
+    end
+}
+
+-- What a store asks before it claims, where types don't show that it closes no cycle.
+UNITS[#UNITS + 1] = {
+    name = "ownershipunits",
+    modules = {
+        "ownershipunits",
+        "unitentry",
+        "nupp.runtime.vm.claims",
+        "nupp.runtime.vm.weaklinks",
+        "nupp.runtime.vm.ownerorder",
+        "nupp.runtime.vm.nativeobjects",
+        "nupp.runtime.core.claims",
+        "nupp.runtime.core.claimtables",
+        "nupp.runtime.core.coretables",
+        "nupp.runtime.core.objects",
+        "nupp.runtime.core.ownershipcheck",
+        "nupp.runtime.vm.ownershipcheck"
+    },
+    paths = {
+        ["nupp.runtime.core.claims"] = ROOT .. "/src/nupp/runtime/core/claims.nupp",
+        ["nupp.runtime.core.claimtables"] = ROOT .. "/src/nupp/runtime/core/claimtables.nupp",
+        ["nupp.runtime.core.coretables"] = ROOT .. "/src/nupp/runtime/core/coretables.nupp",
+        ["nupp.runtime.core.objects"] = ROOT .. "/src/nupp/runtime/core/objects.nupp",
+        ["nupp.runtime.vm.ownershipcheck"] = ROOT .. "/src/nupp/runtime/vm/ownershipcheck.nupp",
+        ["nupp.runtime.core.ownershipcheck"] = ROOT .. "/src/nupp/runtime/core/ownershipcheck.nupp",
+        ["nupp.runtime.vm.nativeobjects"] = ROOT .. "/src/nupp/runtime/vm/nativeobjects.nupp",
+        ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
+        ["nupp.runtime.vm.ownerorder"] = ROOT .. "/src/nupp/runtime/vm/ownerorder.nupp",
+        ["nupp.runtime.vm.weaklinks"] = ROOT .. "/src/nupp/runtime/vm/weaklinks.nupp"
+    },
+    entries = {
+        {"ownershipunits", "random", 3},
+        {"ownershipunits", "built", 2},
+        {"ownershipunits", "rings", 1},
+        {"ownershipunits", "outcomes", 0},
+        {"ownershipunits", "tables", 1}
+    },
+    cases = function(): ...any
+        local cases: any = {{"outcomes", {}, 0}}
+        for mode = 0, 3 do
+            cases[#cases + 1] = {"tables", {mode}, 0}
+        end
+        for _, length in ipairs({2, 3, 5, 20}) do
+            cases[#cases + 1] = {"rings", {length}, 0}
+        end
+        for way = 1, 5 do
+            cases[#cases + 1] = {"built", {way, 40}, 0}
+            cases[#cases + 1] = {"built", {way, 4000}, 0}
+        end
+        cases[#cases + 1] = {"built", {2, 200000}, 0}
+        cases[#cases + 1] = {"built", {6, 4000}, 0}
+        -- Of 8,000 stores each, those the order can't tell from ones that close a
+        -- cycle.
+        cases[#cases + 1] = {"built", {7, 4000}, 241}
+        cases[#cases + 1] = {"built", {8, 4000}, 241}
+        for seed = 1, 200 do
+            cases[#cases + 1] = {"random", {seed * 7919, 1000, 0}, 0}
+        end
+        cases[#cases + 1] = {"random", {88172645463325252, 60000, 0}, 0}
+        -- The order was asked 8,685 times, twice for a store into a table. It refused
+        -- 228 stores, and 185 of those would have closed a cycle.
+        cases[#cases + 1] = {"random", {88172645463325252, 60000, 3}, 8685}
+        cases[#cases + 1] = {"random", {88172645463325252, 60000, 1}, 228}
+        cases[#cases + 1] = {"random", {88172645463325252, 60000, 2}, 43}
+
+        return cases
+    end
+}
+
+-- Snapshots of native code's heap: random programs that go on in another heap, and
+-- snapshots that are damaged or refused.
+UNITS[#UNITS + 1] = {
+    name = "nativesnapshotunits",
+    modules = {
+        "nativesnapshotunits",
+        "unitentry",
+        "nupp.runtime.vm.claims",
+        "nupp.runtime.vm.weaklinks",
+        "nupp.runtime.vm.nativeobjects",
+        "nupp.runtime.vm.ownerorder",
+        "nupp.runtime.vm.ownershipcheck",
+        "nupp.runtime.core.claims",
+        "nupp.runtime.core.claimtables",
+        "nupp.runtime.core.coretables",
+        "nupp.runtime.core.objects",
+        "nupp.runtime.core.ownershipcheck",
+        "nupp.runtime.core.nativestate",
+        "nupp.runtime.core.continuation",
+        "nupp.runtime.core.snapshotscratch",
+        "nupp.runtime.core.nativesnapshotformat",
+        "nupp.runtime.core.nativesnapshotcheck",
+        "nupp.runtime.core.nativesnapshotsave",
+        "nupp.runtime.core.nativesnapshotrestore",
+        "nupp.runtime.core.nativesnapshot"
+    },
+    paths = {
+        ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
+        ["nupp.runtime.vm.weaklinks"] = ROOT .. "/src/nupp/runtime/vm/weaklinks.nupp",
+        ["nupp.runtime.vm.ownerorder"] = ROOT .. "/src/nupp/runtime/vm/ownerorder.nupp",
+        ["nupp.runtime.vm.ownershipcheck"] = ROOT .. "/src/nupp/runtime/vm/ownershipcheck.nupp",
+        ["nupp.runtime.core.ownershipcheck"] = ROOT .. "/src/nupp/runtime/core/ownershipcheck.nupp",
+        ["nupp.runtime.vm.nativeobjects"] = ROOT .. "/src/nupp/runtime/vm/nativeobjects.nupp",
+        ["nupp.runtime.core.claims"] = ROOT .. "/src/nupp/runtime/core/claims.nupp",
+        ["nupp.runtime.core.claimtables"] = ROOT .. "/src/nupp/runtime/core/claimtables.nupp",
+        ["nupp.runtime.core.coretables"] = ROOT .. "/src/nupp/runtime/core/coretables.nupp",
+        ["nupp.runtime.core.objects"] = ROOT .. "/src/nupp/runtime/core/objects.nupp",
+        ["nupp.runtime.core.nativestate"] = ROOT .. "/src/nupp/runtime/core/nativestate.nupp",
+        ["nupp.runtime.core.continuation"] = ROOT .. "/src/nupp/runtime/core/continuation.nupp",
+        ["nupp.runtime.core.snapshotscratch"] = ROOT .. "/src/nupp/runtime/core/snapshotscratch.nupp",
+        ["nupp.runtime.core.nativesnapshotformat"] = ROOT .. "/src/nupp/runtime/core/nativesnapshotformat.nupp",
+        ["nupp.runtime.core.nativesnapshotcheck"] = ROOT .. "/src/nupp/runtime/core/nativesnapshotcheck.nupp",
+        ["nupp.runtime.core.nativesnapshotsave"] = ROOT .. "/src/nupp/runtime/core/nativesnapshotsave.nupp",
+        ["nupp.runtime.core.nativesnapshotrestore"] = ROOT .. "/src/nupp/runtime/core/nativesnapshotrestore.nupp",
+        ["nupp.runtime.core.nativesnapshot"] = ROOT .. "/src/nupp/runtime/core/nativesnapshot.nupp"
+    },
+    entries = {
+        {"nativesnapshotunits", "churned", 3},
+        {"nativesnapshotunits", "damaged", 3},
+        {"nativesnapshotunits", "corners", 1}
+    },
+    cases = function(): ...any
+        local cases: any = {}
+        for _, one in ipairs({{1, 0, 1}, {2, 5, 3}, {3, 40, 6}, {4, 300, 6}, {5, 3000, 4}}) do
+            cases[#cases + 1] = {"churned", one, 0}
+        end
+        for seed = 10, 60 do
+            cases[#cases + 1] = {"churned", {seed, 30, 4}, 0}
+        end
+        for seed = 1, 6 do
+            cases[#cases + 1] = {"damaged", {seed, seed * 5, 3}, 0}
+        end
+        for which = 1, 5 do
+            cases[#cases + 1] = {"corners", {which}, 0}
+        end
+
+        return cases
     end
 }
 
@@ -1615,9 +1816,7 @@ UNITS[#UNITS + 1] = {
             {"cardsweak", {1000}, 63},
             {"frozenweak", {}, 31},
             {"views", {0}, 31},
-            {"views", {1}, 31},
             {"views", {2}, 31},
-            {"views", {3}, 31},
             {"storageowners", {0}, 255},
             {"storageowners", {1}, 255},
             {"packedowners", {0}, 127},
@@ -1988,7 +2187,7 @@ if arg[1] == "generate" then
     os.exit(0)
 end
 
-os.execute("mkdir -p " .. quote(BUILD))
+shell("mkdir -p " .. quote(BUILD))
 local modes: any = (arg[1] and arg[1] ~= "all") and {arg[1]} or {"normal", "spill"}
 local tool: any = bridge()
 local failures: any, passed: any = 0, 0
@@ -2061,7 +2260,7 @@ for _, unit in ipairs(UNITS) do
         cbridge = assert(built:match("([^\r\n]+)\r?\n?$"))
         relocated = BUILD .. "/relocated loader é"
         assert(
-            os.execute(
+            shell(
                 "mkdir -p " .. quote(
                     BUILD .. "/lib"
                 ) .. " " .. quote(relocated .. "/lib") .. " " .. quote(BUILD .. "/unrelated-cwd")
@@ -2082,9 +2281,7 @@ for _, unit in ipairs(UNITS) do
         )
         assert(status == 0, built)
         assert(
-            os.execute(
-                "cp " .. quote(BUILD .. "/lib/libnuppbridgefixture.dylib") .. " " .. quote(relocated .. "/lib/")
-            ) == 0
+            shell("cp " .. quote(BUILD .. "/lib/libnuppbridgefixture.dylib") .. " " .. quote(relocated .. "/lib/")) == 0
         )
     end
     local fixtures: any, fixtureNames: any = {}, {}

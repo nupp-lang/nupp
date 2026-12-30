@@ -1,0 +1,1027 @@
+--[[
+Reads a snapshot of native code's heap (nupp.runtime.core.nativesnapshotformat) without
+making anything: whether every word of it can be what it says, and how many claims there
+are on each object.
+
+`check` goes over the snapshot once for its objects and once for its references, and then
+follows the claims from the objects nothing else claims. Any it doesn't get to claim each
+other in a ring. Each pass is linear, and none needs a stack. What passes can be restored
+without a check, and only running out of memory can stop that.
+
+The count of an object is that of the references which claim it, from objects and roots.
+A region has those that lead to its members from outside, and none of a member's to
+another counts. A constant, a module and an object that lasts are never freed, so nothing
+counts theirs.
+
+Not everything can be told from the bytes. That a number or a boolean means something to
+the program, and that what a frame borrows lasts as long as the frame, is taken on trust.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const objecthash = require("nupp.runtime.vm.objecthash")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const ownerorder = require("nupp.runtime.vm.ownerorder")
+const weaklinks = require("nupp.runtime.vm.weaklinks")
+const ints = require("nupp.runtime.core.coreintegers")
+const scratch = require("nupp.runtime.core.snapshotscratch")
+const format = require("nupp.runtime.core.nativesnapshotformat")
+
+const WORD: uint64 = 8ULL
+const LOW: uint64 = 0xffffffffULL
+const HIGH: uint64 = 32ULL
+const KIND_MASK: uint64 = 0xffULL
+const HEAD_MASK: uint64 = 0x1ffULL
+const MODE_MASK: uint64 = 15ULL
+
+--- The bytes of a table's first words, a list's and a region's.
+export const TABLE_HEAD: uint64 = 40ULL
+
+export const LIST_HEAD: uint64 = 24ULL
+const REGION_HEAD: uint64 = 40ULL
+
+-- The fewest bytes of an object, and the most of one in the heap.
+const LEAST: uint64 = 16ULL
+const MOST: uint64 = 0xffffff00ULL
+const MOST_ENTRIES: uint64 = 0x1000000000ULL
+const MOST_ROOM: uint64 = 0x100000000000ULL
+
+-- What a table entry takes at the most, beside a table itself, and a member's words
+-- ahead of its header.
+const ENTRY_BYTES: uint64 = 64ULL
+const TABLE_BYTES: uint64 = 256ULL
+const MEMBER_BYTES: uint64 = 16ULL
+const CHUNK_BYTES: uint64 = 48ULL
+
+-- What `once` is asked about besides a table's keys.
+const SPACE_TYPE: uint64 = 0xffffffffffffff01ULL
+const SPACE_CONSTANT: uint64 = 0xffffffffffffff02ULL
+const SPACE_INTEGER: uint64 = 0xffffffffffffff03ULL
+const SPACE_TEXT: uint64 = 0x8000000000000000ULL
+
+-- Whether `bytes` more are there from where the snapshot is read.
+local function has(w: voidptr, bytes: uint64): boolean
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        if bytes > work.length - work.at then
+            return format.refuse(w, format.DAMAGED)
+        end
+
+        return true
+    end
+end
+
+-- Takes the next word, which `has` said is there.
+local function take(w: voidptr): uint64
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        local word = format.wordAt(w, work.at)
+        work.at = work.at + WORD
+
+        return word
+    end
+end
+
+local function skip(w: voidptr, bytes: uint64): nil
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        work.at = work.at + bytes
+    end
+end
+
+-- Counts `bytes` of the restored heap, and answers whether there may be that many.
+local function spend(w: voidptr, bytes: uint64): boolean
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        if bytes > work.budget then
+            return format.refuse(w, format.TOO_LARGE)
+        end
+        work.budget = work.budget - bytes
+
+        return true
+    end
+end
+
+--- What the object at `address` is, a constant of the program: the number of its type,
+--- or its kind with `OF_KIND`.
+local function natureOf(address: uint64): uint64
+    @unsafe do
+        local o = native.pointer(address) as heap.Header*
+        local kind = o.kind as uint64
+        if kind == heap.KIND_NATIVE then
+            return o.aux as uint64
+        elseif kind == heap.KIND_STR then
+            return format.OF_KIND | format.STRING
+        elseif kind == heap.KIND_TABLE then
+            return format.OF_KIND | format.TABLE
+        end
+
+        return format.OF_KIND | format.INTEGER
+    end
+end
+
+-- Whether what is `nature` may be where `held` says what can be.
+local function admits(w: voidptr, held: uint64, nature: uint64): boolean
+    local wanted = held >> HIGH
+    if wanted == 0ULL or wanted == nature then
+        return true
+    end
+
+    return wanted == format.OF_KIND | format.FUNCTION
+        and nature & format.OF_KIND == 0ULL
+        and format.codeOf(w, nature) ~= 0ULL
+end
+
+-- The address of the text of object `index`, and how long it is.
+local function textAt(w: voidptr, index: uint64): uint64
+    local work = @unsafe native.pointer(native.address(w)) as format.Work*
+    local made = format.known(w, index, format.MADE)
+    if made ~= 0ULL then
+        return @unsafe(native.pointer(made) as heap.Header*).auxPtr
+    end
+
+    return @unsafe work.bytes + format.known(w, index, format.PLACE) + 2ULL * WORD
+end
+
+local function textLength(w: voidptr, index: uint64): uint64
+    local made = format.known(w, index, format.MADE)
+    if made ~= 0ULL then
+        return @unsafe(native.pointer(made) as heap.Header*).auxLen
+    end
+
+    return format.wordAt(w, format.known(w, index, format.PLACE) + WORD)
+end
+
+local function sameText(w: voidptr, one: uint64, other: uint64): boolean
+    local length = textLength(w, one)
+    if length ~= textLength(w, other) then
+        return false
+    end
+    local a = textAt(w, one)
+    local b = textAt(w, other)
+    local i: uint64 = 0ULL
+    while i < length do
+        if native.load8(native.pointer(a), native.index(i)) ~= native.load8(native.pointer(b), native.index(i)) then
+            return false
+        end
+        i = i + 1ULL
+    end
+
+    return true
+end
+
+-- Notes the first object with the text of object `index`. A short text is one object,
+-- so it may not come twice.
+local function noteText(w: voidptr, index: uint64): boolean
+    local length = textLength(w, index)
+    local hash = objecthash.stringHash(native.pointer(textAt(w, index)), length, 0ULL)
+    if hash == 0ULL then
+        hash = 1ULL
+    end
+    local texts = format.textsOf(w)
+    local slot = scratch.first(texts, hash)
+    while native.load64(slot, 0) ~= 0ULL do
+        local other = native.load64(slot, 8)
+        if native.load64(slot, 0) == hash and sameText(w, index, other) then
+            if length <= values.INTERN_LIMIT then
+                return format.refuse(w, format.DAMAGED)
+            end
+            format.setKnown(w, index, format.TEXT, other)
+            return true
+        end
+        slot = scratch.following(texts, slot)
+    end
+    scratch.fill(texts, slot, hash, index)
+    format.setKnown(w, index, format.TEXT, index)
+
+    return true
+end
+
+-- Reads the types, each of which the program has to have with the same layout.
+local function types(w: voidptr): boolean
+    local numbers = format.numbersOf(w)
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        local left = work.types
+        while left ~= 0ULL do
+            left = left - 1ULL
+            if not has(w, 4ULL * WORD) then
+                return false
+            end
+            local identity = take(w)
+            local number = format.find(format.identitiesOf(w), identity)
+            if number == 0ULL then
+                return format.refuse(w, format.MISSING)
+            elseif not format.once(w, SPACE_TYPE, number) then
+                return format.refuse(w, format.DAMAGED)
+            end
+            local layout = nativeobjects.layoutOf(work.layouts, number)
+            local words = 3ULL + nativeobjects.placesOf(layout)
+            if not has(w, words * WORD) then
+                return false
+            end
+            while words ~= 0ULL do
+                words = words - 1ULL
+                if take(w) ~= native.load64(native.pointer(layout), 0) then
+                    return format.refuse(w, format.MISSING)
+                end
+                layout = layout + WORD
+            end
+            scratch.push(numbers, number)
+        end
+    end
+
+    return true
+end
+
+-- Reads the bytes from `length` to the end of their last word, which are 0.
+local function padding(w: voidptr, at: uint64, length: uint64): boolean
+    local work = @unsafe native.pointer(native.address(w)) as format.Work*
+    while length & (WORD - 1ULL) ~= 0ULL do
+        if @unsafe native.load8(native.pointer(work.bytes + at), native.index(length)) ~= 0 then
+            return format.refuse(w, format.DAMAGED)
+        end
+        length = length + 1ULL
+    end
+
+    return true
+end
+
+local function constant(w: voidptr, index: uint64): boolean
+    if not has(w, WORD) then
+        return false
+    end
+    local identity = take(w)
+    local place = format.find(format.constantsOf(w), identity)
+    if place == 0ULL or format.moduleType(w, place - 1ULL) ~= 0ULL then
+        return format.refuse(w, format.MISSING)
+    elseif not format.once(w, SPACE_CONSTANT, identity) then
+        return format.refuse(w, format.DAMAGED)
+    end
+    @unsafe do
+        local address = format.constantAddress(w, place - 1ULL)
+        format.setKnown(w, index, format.MADE, address)
+        format.setKnown(w, index, format.NATURE, natureOf(address))
+    end
+    if format.known(w, index, format.NATURE) == format.OF_KIND | format.STRING then
+        return noteText(w, index)
+    end
+
+    return true
+end
+
+local function text(w: voidptr, index: uint64): boolean
+    local work = @unsafe native.pointer(native.address(w)) as format.Work*
+    if not has(w, WORD) then
+        return false
+    end
+    local length = take(w)
+    if length > MOST_ROOM or not has(w, format.rounded(length)) then
+        return format.refuse(w, format.DAMAGED)
+    end
+    local at = @unsafe work.at
+    skip(w, format.rounded(length))
+    format.setKnown(w, index, format.NATURE, format.OF_KIND | format.STRING)
+
+    return padding(w, at, length) and spend(w, length + ENTRY_BYTES + ENTRY_BYTES) and noteText(w, index)
+end
+
+local function integer(w: voidptr, index: uint64): boolean
+    if not has(w, WORD) then
+        return false
+    end
+    local bits = take(w)
+    format.setKnown(w, index, format.NATURE, format.OF_KIND | format.INTEGER)
+    if bits + 0x0000800000000000ULL < 0x0001000000000000ULL or not format.once(w, SPACE_INTEGER, bits) then
+        return format.refuse(w, format.DAMAGED)
+    end
+
+    return spend(w, ENTRY_BYTES)
+end
+
+-- The number here of the type the snapshot has at `place`, or 0 when it has none.
+local function numberAt(w: voidptr, place: uint64): uint64
+    if place >= @unsafe(native.pointer(native.address(w)) as format.Work*).types then
+        format.refuse(w, format.DAMAGED)
+        return 0ULL
+    end
+
+    return scratch.wordAt(format.numbersOf(w), place)
+end
+
+-- A record, a function's object or a module's storage, of the type at `place`.
+local function record(w: voidptr, index: uint64, kind: uint64, place: uint64): boolean
+    local work = @unsafe native.pointer(native.address(w)) as format.Work*
+    local number = numberAt(w, place)
+    if number == 0ULL then
+        return false
+    end
+    format.setKnown(w, index, format.NATURE, number)
+    @unsafe do
+        local layout = nativeobjects.layoutOf(work.layouts, number)
+        local size = native.load64(native.pointer(layout), 0)
+        if nativeobjects.strideOf(layout) ~= 0ULL
+            or (kind == format.FUNCTION) ~= (format.codeOf(w, number) ~= 0ULL)
+        then
+            return format.refuse(w, format.DAMAGED)
+        elseif not has(w, size - heap.HEADER_BYTES) then
+            return false
+        end
+        if kind == format.FUNCTION and format.wordAt(w, work.at) ~= 0ULL then
+            return format.refuse(w, format.DAMAGED)
+        end
+        skip(w, size - heap.HEADER_BYTES)
+
+        return kind == format.MODULE or spend(w, size)
+    end
+end
+
+local function module_(w: voidptr, index: uint64, place: uint64): boolean
+    if not has(w, WORD) then
+        return false
+    end
+    local identity = take(w)
+    local found = format.find(format.constantsOf(w), identity)
+    if found == 0ULL then
+        return format.refuse(w, format.MISSING)
+    elseif not format.once(w, SPACE_CONSTANT, identity) then
+        return format.refuse(w, format.DAMAGED)
+    end
+    format.setKnown(w, index, format.MADE, format.constantAddress(w, found - 1ULL))
+    if not record(w, index, format.MODULE, place) then
+        return false
+    elseif format.known(w, index, format.NATURE) ~= format.moduleType(w, found - 1ULL) then
+        return format.refuse(w, format.MISSING)
+    end
+
+    return true
+end
+
+local function list(w: voidptr, index: uint64, place: uint64): boolean
+    local work = @unsafe native.pointer(native.address(w)) as format.Work*
+    local number = numberAt(w, place)
+    if number == 0ULL or not has(w, 2ULL * WORD) then
+        return false
+    end
+    format.setKnown(w, index, format.NATURE, number)
+    local count = take(w)
+    local room = take(w)
+    @unsafe do
+        local stride = nativeobjects.strideOf(nativeobjects.layoutOf(work.layouts, number))
+        if stride == 0ULL or count > room then
+            return format.refuse(w, format.DAMAGED)
+        elseif room > MOST // stride then
+            return format.refuse(w, format.TOO_LARGE)
+        elseif not has(w, format.rounded(count * stride)) then
+            return false
+        end
+        local at = work.at
+        skip(w, format.rounded(count * stride))
+
+        return padding(w, at, count * stride)
+            and spend(w, nativeobjects.LIST_BYTES + heap.HEADER_BYTES + room * stride + WORD)
+    end
+end
+
+-- Reads a region, and answers how many members follow it.
+local function region(w: voidptr, index: uint64): uint64
+    local work = @unsafe native.pointer(native.address(w)) as format.Work*
+    if not has(w, REGION_HEAD - WORD) then
+        return 0ULL
+    end
+    format.setKnown(w, index, format.NATURE, format.OF_KIND | format.REGION)
+    local members = take(w)
+    local chunks = take(w)
+    local size = take(w)
+    local free = take(w)
+    @unsafe do
+        if members >= work.objects - index
+            or (members == 0ULL) ~= (chunks == 0ULL)
+            or (chunks == 0ULL and size ~= 0ULL)
+            or (chunks ~= 0ULL and size < WORD)
+            or size > MOST
+            or (size | free) & (WORD - 1ULL) ~= 0ULL
+            or free > size
+            or (size ~= 0ULL and free > size - WORD)
+        then
+            format.refuse(w, format.DAMAGED)
+            return 0ULL
+        elseif chunks > MOST or not spend(w, chunks * CHUNK_BYTES + size + ENTRY_BYTES) then
+            format.refuse(w, format.TOO_LARGE)
+            return 0ULL
+        end
+    end
+
+    return members
+end
+
+local function table_(w: voidptr, index: uint64, mode: uint64): boolean
+    if mode > MODE_MASK then
+        return format.refuse(w, format.DAMAGED)
+    elseif not has(w, TABLE_HEAD - WORD) then
+        return false
+    end
+    format.setKnown(w, index, format.NATURE, format.OF_KIND | format.TABLE)
+    skip(w, WORD)
+    local room = take(w)
+    local length = take(w)
+    local entries = take(w)
+    if length > room or (mode & format.SET ~= 0ULL and room ~= 0ULL) then
+        return format.refuse(w, format.DAMAGED)
+    elseif room > MOST_ROOM or entries > MOST_ENTRIES then
+        return format.refuse(w, format.TOO_LARGE)
+    elseif not has(w, (length + 2ULL * entries) * WORD) then
+        return false
+    end
+    skip(w, (length + 2ULL * entries) * WORD)
+
+    return spend(w, TABLE_BYTES + room * WORD + entries * ENTRY_BYTES)
+end
+
+-- Reads object `index`, whose first word is `head`.
+local function object(w: voidptr, index: uint64, head: uint64): boolean
+    local kind = head & KIND_MASK
+    local number = head >> HIGH
+    if kind == format.RECORD or kind == format.FUNCTION then
+        return record(w, index, kind, number)
+    elseif kind == format.LIST then
+        return list(w, index, number)
+    elseif kind == format.TABLE then
+        return table_(w, index, number)
+    elseif kind == format.MODULE and head & format.LASTING == 0ULL then
+        return module_(w, index, number)
+    elseif number ~= 0ULL then
+        return format.refuse(w, format.DAMAGED)
+    elseif kind == format.STRING then
+        return text(w, index)
+    elseif kind == format.INTEGER then
+        return integer(w, index)
+    elseif kind == format.CONSTANT and head & format.LASTING == 0ULL then
+        return constant(w, index)
+    end
+
+    return format.refuse(w, format.DAMAGED)
+end
+
+-- Counts what member `index` takes of the storage of `region`.
+local function contain(w: voidptr, region_: uint64, index: uint64, kind: uint64): boolean
+    local work = @unsafe native.pointer(native.address(w)) as format.Work*
+    if kind ~= format.RECORD and kind ~= format.FUNCTION and kind ~= format.LIST then
+        return format.refuse(w, format.DAMAGED)
+    end
+    @unsafe do
+        local layout = nativeobjects.layoutOf(work.layouts, format.known(w, index, format.NATURE))
+        local bytes = MEMBER_BYTES + native.load64(native.pointer(layout), 0)
+        if kind == format.LIST then
+            local room = format.wordAt(w, format.known(w, index, format.PLACE) + 2ULL * WORD)
+            bytes = bytes + format.rounded(room * nativeobjects.strideOf(layout))
+        end
+        bytes = bytes + format.known(w, region_, format.CONTENT)
+        if bytes > MOST then
+            return format.refuse(w, format.TOO_LARGE)
+        end
+        format.setKnown(w, region_, format.CONTENT, bytes)
+    end
+    format.setKnown(w, index, format.OWNER, region_)
+
+    return true
+end
+
+-- Whether the members of a region fit the one chunk it may have.
+local function closes(w: voidptr, index: uint64): boolean
+    local at = format.known(w, index, format.PLACE)
+    local taken = format.known(w, index, format.CONTENT)
+    if format.wordAt(w, at + 2ULL * WORD) == 1ULL
+        and taken > format.wordAt(w, at + 3ULL * WORD) - WORD - format.wordAt(w, at + 4ULL * WORD)
+    then
+        return format.refuse(w, format.DAMAGED)
+    end
+
+    return true
+end
+
+-- Reads the objects.
+local function objects(w: voidptr): boolean
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        if work.objects > (work.length - work.at) // LEAST then
+            return format.refuse(w, format.DAMAGED)
+        end
+        format.know(w, work.objects)
+        local index: uint64 = 0ULL
+        local owner: uint64 = 0ULL
+        local members: uint64 = 0ULL
+        while index < work.objects do
+            if not has(w, WORD) then
+                return false
+            end
+            format.setKnown(w, index, format.PLACE, work.at)
+            format.setKnown(w, index, format.OWNER, index)
+            local head = take(w)
+            local kind = head & KIND_MASK
+            if head & LOW & ~HEAD_MASK ~= 0ULL or (members ~= 0ULL and head & format.LASTING ~= 0ULL) then
+                return format.refuse(w, format.DAMAGED)
+            end
+            if kind == format.REGION and members == 0ULL and head >> HIGH == 0ULL then
+                owner = index
+                members = region(w, index)
+                if work.status ~= format.OK then
+                    return false
+                end
+            elseif not object(w, index, head) then
+                return false
+            elseif members ~= 0ULL then
+                members = members - 1ULL
+                if not contain(w, owner, index, kind) or (members == 0ULL and not closes(w, owner)) then
+                    return false
+                end
+            end
+            index = index + 1ULL
+        end
+    end
+
+    return true
+end
+
+-- The object a claim on object `index` is counted by, or `NOBODY` when nothing counts
+-- it.
+const NOBODY: uint64 = 0xffffffffffffffffULL
+
+local function counter(w: voidptr, index: uint64): uint64
+    local owner = format.known(w, index, format.OWNER)
+    local head = format.wordAt(w, format.known(w, owner, format.PLACE))
+    local kind = head & KIND_MASK
+    if kind == format.CONSTANT or kind == format.MODULE or head & format.LASTING ~= 0ULL then
+        return NOBODY
+    end
+
+    return owner
+end
+
+-- Counts a claim of object `from`, or takes it off where `follows`, which puts what has
+-- none left in the queue. `from` is `NOBODY` for a root.
+local function claim(w: voidptr, from: uint64, target: uint64, follows: boolean): nil
+    local owner = counter(w, target)
+    if owner == NOBODY then
+        return
+    elseif from == NOBODY then
+        format.setKnown(w, owner, format.CLAIMS, format.known(w, owner, format.CLAIMS) + 1ULL)
+        return
+    end
+    if owner == format.known(w, from, format.OWNER)
+        and format.known(w, owner, format.NATURE) == format.OF_KIND | format.REGION
+    then
+        -- Members reference each other without a claim.
+        return
+    end
+    local left = format.known(w, owner, format.LEFT)
+    if follows then
+        format.setKnown(w, owner, format.LEFT, left - 1ULL)
+        if left == 1ULL then
+            scratch.push(format.queueOf(w), owner)
+        end
+    else
+        format.setKnown(w, owner, format.LEFT, left + 1ULL)
+        format.setKnown(w, owner, format.CLAIMS, format.known(w, owner, format.CLAIMS) + 1ULL)
+    end
+end
+
+-- Reads the reference or the dynamic value `word`, which `held` says what it may be,
+-- and counts or follows its claim.
+local function refer(w: voidptr, from: uint64, held: uint64, word: uint64, follows: boolean): boolean
+    local work = @unsafe native.pointer(native.address(w)) as format.Work*
+    local form = held & format.FORM_MASK
+    local place = word
+    if form == format.VALUE or form == format.LENT_VALUE then
+        if format.plain(word) then
+            return true
+        end
+        place = word & values.PAYLOAD
+        if word >> 48ULL ~= values.TAG_OBJ >> 48ULL or place == 0ULL then
+            return format.refuse(w, format.DAMAGED)
+        end
+    elseif word == 0ULL then
+        return held & format.FILLED == 0ULL or format.refuse(w, format.DAMAGED)
+    end
+    if place > @unsafe work.objects then
+        return format.refuse(w, format.DAMAGED)
+    end
+    if follows or admits(w, held, format.known(w, place - 1ULL, format.NATURE)) then
+        if form == format.REFERENCE or form == format.VALUE then
+            claim(w, from, place - 1ULL, follows)
+        end
+
+        return true
+    end
+
+    return format.refuse(w, format.DAMAGED)
+end
+
+-- Reads the places that a record at `at` or each of `count` elements there has.
+local function places(w: voidptr, index: uint64, at: uint64, count: uint64, follows: boolean): boolean
+    local number = format.known(w, index, format.NATURE)
+    @unsafe do
+        local layout = nativeobjects.layoutOf((native.pointer(native.address(w)) as format.Work*).layouts, number)
+        local stride = nativeobjects.strideOf(layout)
+        local many = nativeobjects.placesOf(layout)
+        if many == 0ULL then
+            return true
+        end
+        while count ~= 0ULL do
+            count = count - 1ULL
+            local which: uint64 = 0ULL
+            while which < many do
+                local place = nativeobjects.placeOf(layout, which)
+                local held = (format.heldAt(w, number, which) & ~format.FORM_MASK) | place >> HIGH
+                if not refer(w, index, held, format.wordAt(w, at + (place & LOW)), follows) then
+                    return false
+                end
+                which = which + 1ULL
+            end
+            at = at + stride
+        end
+    end
+
+    return true
+end
+
+-- Whether a table that is weak on a side holds the dynamic value `word` weakly there.
+local function weakly(w: voidptr, word: uint64): boolean
+    if word >> 48ULL ~= values.TAG_OBJ >> 48ULL then
+        return false
+    end
+    local nature = format.known(w, (word & values.PAYLOAD) - 1ULL, format.NATURE)
+
+    return nature ~= format.OF_KIND | format.STRING and nature ~= format.OF_KIND | format.INTEGER
+end
+
+-- `refer` for a side of a table's entry.
+local function side(w: voidptr, index: uint64, weak: boolean, word: uint64, follows: boolean): boolean
+    if weak and not format.plain(word) then
+        if not refer(w, index, format.LENT_VALUE, word, follows) then
+            return false
+        elseif weakly(w, word) then
+            return true
+        end
+    end
+
+    return refer(w, index, format.VALUE, word, follows)
+end
+
+-- Whether `key` is as a table with `length` elements has it, and not twice. `live` is
+-- whether its entry has a value.
+local function keyed(w: voidptr, index: uint64, key: uint64, length: uint64, live: boolean): boolean
+    if format.plain(key) then
+        local tag = key & values.TAG_MASK
+        if key == values.NIL or tag == values.QNAN or key >> 48ULL == 0x7ffeULL then
+            return false
+        elseif key & values.QNAN ~= values.QNAN and ints.integralFloat(key) then
+            return false
+        elseif live and tag == values.TAG_INTEGER and length ~= NOBODY then
+            local position = key & values.PAYLOAD
+            if position ~= 0ULL and position < 0x0000800000000000ULL and position <= length + 1ULL then
+                return false
+            end
+        end
+
+        return format.once(w, index, key)
+    end
+    local place = (key & values.PAYLOAD) - 1ULL
+    if not format.once(w, index, key) then
+        return false
+    end
+    if format.known(w, place, format.NATURE) == format.OF_KIND | format.STRING then
+        if live then
+            return format.once(w, SPACE_TEXT | index, format.known(w, place, format.TEXT))
+        end
+
+        -- A longer text may be the key of another entry too.
+        return textLength(w, place) <= values.INTERN_LIMIT
+    end
+
+    return true
+end
+
+-- Reads the entries of table `index`, `count` keys and values at `at`.
+local function entries(
+    w: voidptr,
+    index: uint64,
+    mode: uint64,
+    at: uint64,
+    count: uint64,
+    length: uint64,
+    follows: boolean
+): boolean
+    while count ~= 0ULL do
+        count = count - 1ULL
+        local key = format.wordAt(w, at)
+        local value = format.wordAt(w, at + WORD)
+        at = at + 2ULL * WORD
+        local live = value ~= values.NIL
+        if not follows then
+            -- One that was removed, with a key that nothing has any more.
+            local gone = key == values.NIL and not live
+            if not gone
+                and (not refer(w, index, format.LENT_VALUE, key, false) or not keyed(w, index, key, length, live))
+            then
+                return format.refuse(w, format.DAMAGED)
+            elseif mode & format.SET ~= 0ULL and live and value ~= values.TRUE then
+                return format.refuse(w, format.DAMAGED)
+            end
+        end
+        if live
+            and (
+                not side(w, index, mode & weaklinks.WEAK_KEYS ~= 0ULL, key, follows)
+                or not side(w, index, mode & weaklinks.WEAK_VALUES ~= 0ULL, value, follows)
+            )
+        then
+            return false
+        end
+    end
+
+    return true
+end
+
+local function tabled(w: voidptr, index: uint64, at: uint64, mode: uint64, follows: boolean): boolean
+    local meta = format.wordAt(w, at + WORD)
+    if meta ~= values.NIL and format.plain(meta) then
+        return format.refuse(w, format.DAMAGED)
+    end
+    local held = format.VALUE | (format.OF_KIND | format.TABLE) << HIGH
+    if not refer(w, index, held, meta, follows) then
+        return false
+    end
+    local length = format.wordAt(w, at + 3ULL * WORD)
+    local count = format.wordAt(w, at + 4ULL * WORD)
+    at = at + TABLE_HEAD
+    local i: uint64 = 0ULL
+    while i < length do
+        if not side(w, index, mode & weaklinks.WEAK_VALUES ~= 0ULL, format.wordAt(w, at), follows) then
+            return false
+        end
+        at = at + WORD
+        i = i + 1ULL
+    end
+    if length ~= 0ULL and format.wordAt(w, at - WORD) == values.NIL then
+        return format.refuse(w, format.DAMAGED)
+    end
+    if mode & format.SET ~= 0ULL then
+        length = NOBODY
+    end
+
+    return entries(w, index, mode, at, count, length, follows)
+end
+
+-- Reads the references of object `index`, and counts or follows their claims.
+local function references(w: voidptr, index: uint64, follows: boolean): boolean
+    local at = format.known(w, index, format.PLACE)
+    local head = format.wordAt(w, at)
+    local kind = head & KIND_MASK
+    if kind == format.RECORD or kind == format.FUNCTION then
+        return places(w, index, at + WORD - heap.HEADER_BYTES, 1ULL, follows)
+    elseif kind == format.MODULE then
+        return places(w, index, at + 2ULL * WORD - heap.HEADER_BYTES, 1ULL, follows)
+    elseif kind == format.LIST then
+        return places(w, index, at + LIST_HEAD, format.wordAt(w, at + WORD), follows)
+    elseif kind == format.TABLE then
+        return tabled(w, index, at, head >> HIGH, follows)
+    end
+
+    return true
+end
+
+-- Reads one frame of a chain.
+local function frame(w: voidptr): boolean
+    if not has(w, 3ULL * WORD) then
+        return false
+    end
+    local identity = take(w)
+    local use = take(w)
+    local words = take(w)
+    if words > MOST // WORD or not has(w, words * WORD) or not spend(w, words * WORD + ENTRY_BYTES) then
+        return format.refuse(w, format.DAMAGED)
+    end
+    if identity == 0ULL then
+        -- One of the runtime's own holds a dynamic value.
+        if words ~= 1ULL or use == 0ULL or use > format.LAST_USE then
+            return format.refuse(w, format.DAMAGED)
+        end
+
+        return refer(w, NOBODY, format.VALUE, take(w), false)
+    end
+    local point = format.find(format.pointsOf(w), identity)
+    if point == 0ULL or format.pointWords(w, point - 1ULL) ~= words then
+        return format.refuse(w, format.MISSING)
+    elseif use ~= 0ULL then
+        return format.refuse(w, format.DAMAGED)
+    end
+    local which: uint64 = 0ULL
+    while which < words do
+        local held = format.pointForm(w, point - 1ULL, which)
+        local word = take(w)
+        if held & format.FORM_MASK ~= format.PLAIN and not refer(w, NOBODY, held, word, false) then
+            return false
+        end
+        which = which + 1ULL
+    end
+
+    return true
+end
+
+-- Reads the roots, whose claims the caller of `restore` gets.
+local function roots(w: voidptr): boolean
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        work.at = work.roots
+        local strings = format.REFERENCE | (format.OF_KIND | format.TABLE) << HIGH
+        if not refer(w, NOBODY, strings, format.wordAt(w, format.STRINGS_AT), false) then
+            return false
+        end
+        local left = format.wordAt(w, format.ROOTS_AT)
+        while left ~= 0ULL do
+            left = left - 1ULL
+            if not has(w, 2ULL * WORD) then
+                return false
+            end
+            local held = take(w)
+            local word = take(w)
+            if held > format.CHAIN then
+                return format.refuse(w, format.DAMAGED)
+            elseif held == format.CHAIN then
+                while word ~= 0ULL do
+                    word = word - 1ULL
+                    if not frame(w) then
+                        return false
+                    end
+                end
+            elseif held ~= format.PLAIN and not refer(w, NOBODY, held, word, false) then
+                return false
+            end
+        end
+        work.owners = work.at
+    end
+
+    return true
+end
+
+-- Whether the object at `place`, from 1, can have a range in the order of owners.
+local function owns(w: voidptr, place: uint64): boolean
+    @unsafe do
+        if place == 0ULL or place > (native.pointer(native.address(w)) as format.Work*).objects then
+            return false
+        end
+        local index = place - 1ULL
+        local kind = format.wordAt(w, format.known(w, index, format.PLACE)) & KIND_MASK
+
+        return format.known(w, index, format.OWNER) == index and kind >= format.RECORD and kind <= format.TABLE
+    end
+end
+
+-- Reads the owners and their ranges. That each range is above those of what its owner
+-- holds is taken on trust: a wrong one could leave a ring of claims, which leaks.
+local function owners(w: voidptr): boolean
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        local left = format.wordAt(w, format.OWNERS_AT)
+        if (work.length - work.at) // format.OWNER_BYTES ~= left
+            or (work.length - work.at) % format.OWNER_BYTES ~= 0ULL
+        then
+            return format.refuse(w, format.DAMAGED)
+        end
+        local last: uint64 = 0ULL
+        while left ~= 0ULL do
+            local place = take(w)
+            local low = take(w)
+            local high = take(w)
+            local holder = take(w)
+            if place <= last
+                or not owns(w, place)
+                or low > high
+                or holder > ownerorder.GONE and not owns(w, holder - format.HOLDER_PAST)
+            then
+                return format.refuse(w, format.DAMAGED)
+            end
+            last = place
+            left = left - 1ULL
+        end
+    end
+
+    return true
+end
+
+-- Whether something has a claim on each object that is counted, and no object is on a
+-- ring of claims.
+local function settled(w: voidptr): boolean
+    local queue = format.queueOf(w)
+    local count = @unsafe(native.pointer(native.address(w)) as format.Work*).objects
+    local owners: uint64 = 0ULL
+    local index: uint64 = 0ULL
+    while index < count do
+        if format.known(w, index, format.OWNER) == index then
+            owners = owners + 1ULL
+            if format.known(w, index, format.LEFT) == 0ULL then
+                scratch.push(queue, index)
+            end
+            if counter(w, index) == index and format.known(w, index, format.CLAIMS) == 0ULL then
+                return format.refuse(w, format.UNOWNED)
+            end
+        end
+        index = index + 1ULL
+    end
+    local done: uint64 = 0ULL
+    while done < scratch.words(queue) do
+        index = scratch.wordAt(queue, done)
+        done = done + 1ULL
+        local last = index
+        if format.known(w, index, format.NATURE) == format.OF_KIND | format.REGION then
+            last = index + format.wordAt(w, format.known(w, index, format.PLACE) + WORD)
+        end
+        while index <= last do
+            references(w, index, true)
+            index = index + 1ULL
+        end
+    end
+
+    return done == owners or format.refuse(w, format.RING)
+end
+
+-- Notes the types, constants and points of the program by their identities.
+local function note(w: voidptr): uint64
+    local index: uint64 = 0ULL
+    local modules: uint64 = 0ULL
+    while index < format.typeCount(w) do
+        index = index + 1ULL
+        format.enter(format.identitiesOf(w), format.identityOf(w, index), index)
+    end
+    index = 0ULL
+    while index < format.constantCount(w) do
+        format.enter(format.constantsOf(w), format.constantIdentity(w, index), index + 1ULL)
+        if format.moduleType(w, index) ~= 0ULL then
+            modules = modules + 1ULL
+        end
+        index = index + 1ULL
+    end
+    index = 0ULL
+    while index < format.pointCount(w) do
+        format.enter(format.pointsOf(w), format.pointIdentity(w, index), index + 1ULL)
+        index = index + 1ULL
+    end
+
+    return modules
+end
+
+-- Whether the snapshot starts with all of the program's modules.
+local function modules(w: voidptr, count: uint64): boolean
+    local index: uint64 = 0ULL
+    @unsafe do
+        local work = native.pointer(native.address(w)) as format.Work*
+        while index < work.objects do
+            local kind = format.wordAt(w, format.known(w, index, format.PLACE)) & KIND_MASK
+            if (kind == format.MODULE) ~= (index < count) then
+                return format.refuse(w, format.MISSING)
+            end
+            index = index + 1ULL
+        end
+    end
+
+    return index >= count or format.refuse(w, format.MISSING)
+end
+
+--- Reads the `length` bytes at `bytes`, which start at a whole word, and answers `OK`
+--- or why they can't be restored. The objects may take `most` bytes of memory. `w`
+--- knows each object then.
+export function check(w: voidptr, bytes: uint64, length: uint64, most: uint64): uint64
+    local work = @unsafe native.pointer(native.address(w)) as format.Work*
+    if length < format.HEAD_BYTES or length & (WORD - 1ULL) ~= 0ULL then
+        return format.DAMAGED
+    end
+    @unsafe do
+        work.bytes = bytes
+        work.length = length
+        work.budget = most
+        if format.wordAt(w, 0ULL) ~= format.MAGIC
+            or format.wordAt(w, WORD) ~= format.VERSION
+            or format.wordAt(w, format.LENGTH_AT) ~= length
+            or format.wordAt(w, format.HASH_AT) ~= format.hashOf(bytes, length)
+        then
+            return format.DAMAGED
+        end
+        work.types = format.wordAt(w, format.TYPES_AT)
+        work.objects = format.wordAt(w, format.OBJECTS_AT)
+        work.at = format.HEAD_BYTES
+        local count = note(w)
+        if types(w) and objects(w) and modules(w, count) then
+            work.roots = work.at
+            local index: uint64 = 0ULL
+            while index < work.objects and references(w, index, false) do
+                index = index + 1ULL
+            end
+            if work.status == format.OK and roots(w) and owners(w) then
+                settled(w)
+            end
+        end
+
+        return work.status
+    end
+end
