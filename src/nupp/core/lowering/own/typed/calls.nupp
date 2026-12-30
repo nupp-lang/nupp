@@ -13,7 +13,7 @@ const ir = require("nupp.compiler.backend.ir")
 const reading = require("nupp.core.lowering.own.typed.reading")
 const state = require("nupp.core.lowering.own.typed.state")
 const corelibrary = require("nupp.compiler.vm.corelibrary")
-const library = require("nupp.runtime.core.library")
+const codes = require("nupp.runtime.core.nativecodes")
 const tags = require("nupp.runtime.vm.values")
 const {type Lowering} = require("nupp.core.lowering.own.typed.state")
 const {type Signature} = require("nupp.core.ir.graph")
@@ -144,12 +144,12 @@ const SCOPE_ERROR = 8
 const GIVES: {
     [string]: integer
 } = {
-    string = library.GIVES_STRING as integer,
-    bool = library.GIVES_BOOLEAN as integer,
-    f64 = library.GIVES_FLOAT as integer,
-    pack = library.GIVES_PACK as integer
+    string = codes.GIVES_STRING as integer,
+    bool = codes.GIVES_BOOLEAN as integer,
+    f64 = codes.GIVES_FLOAT as integer,
+    pack = codes.GIVES_PACK as integer
 }
-const GIVES_BITS = 4
+const GIVES_BITS = codes.GIVES_BITS as integer
 
 const OBJECT = tags.TAG_OBJ as integer
 const WORD_BYTES = state.WORD_BITS // state.BYTE_BITS
@@ -343,7 +343,7 @@ export function callLibrary(l: Lowering, at: integer, name: string): nil
     local answer = l.last
     enterRuntime(l, LIBRARY, {l.context, state.word(l, id), state.word(l, counted)}, answer)
     local failed = runtimeFailure(l)
-    local gives = GIVES[state.kindOf(l, signature.results[1].type)] or library.GIVES_ANY as integer
+    local gives = GIVES[state.kindOf(l, signature.results[1].type)] or codes.GIVES_ANY as integer
     local place = state.word(l, reading.positionOf(g, at) << GIVES_BITS | gives)
     l.last += 1
     local status = l.last

@@ -16,14 +16,8 @@ const strings = require("nupp.runtime.core.corestrings")
 const guestmeta = require("nupp.runtime.core.guestmeta")
 const guestscope = require("nupp.runtime.core.guestscope")
 const nativeclaims = require("nupp.runtime.core.claims")
+const codes = require("nupp.runtime.core.nativecodes")
 const nativestate = require("nupp.runtime.core.nativestate")
-
---- What `is` tells of that no layout stands for. A lower number is a layout's.
-export const INTEGER: uint64 = 0x100000001ULL
-
-export const STRING: uint64 = 0x100000002ULL
-export const FUNCTION: uint64 = 0x100000003ULL
-export const TABLE: uint64 = 0x100000004ULL
 
 -- A number of 32 bits or fewer: this tag, then which type, and then its bits.
 const SMALL_TAG: uint64 = 0x7ffeULL
@@ -119,13 +113,13 @@ export function callable(value: uint64): boolean
 end
 
 local function holds(value: uint64, wanted: uint64): boolean
-    if wanted == INTEGER then
+    if wanted == codes.INTEGER then
         return wide.isInteger(value)
-    elseif wanted == STRING then
+    elseif wanted == codes.STRING then
         return strings.header(value) ~= 0ULL
-    elseif wanted == FUNCTION then
+    elseif wanted == codes.FUNCTION then
         return callable(value)
-    elseif wanted == TABLE then
+    elseif wanted == codes.TABLE then
         return guestmeta.tableof(value) ~= 0ULL
     elseif value & values.TAG_MASK ~= values.TAG_OBJ then
         return false

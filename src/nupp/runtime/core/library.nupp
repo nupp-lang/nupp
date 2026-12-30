@@ -31,20 +31,12 @@ const texts = require("nupp.runtime.core.guesttexts")
 const guestvalues = require("nupp.runtime.core.guestvalues")
 const librarycalls = require("nupp.runtime.core.librarycalls")
 const librarytexts = require("nupp.runtime.core.librarytexts")
+const codes = require("nupp.runtime.core.nativecodes")
 const nativestate = require("nupp.runtime.core.nativestate")
 const packs = require("nupp.runtime.core.packs")
 const tablelibrary = require("nupp.runtime.core.tablelibrary")
 const wordlibrary = require("nupp.runtime.core.wordlibrary")
 
---- What native code expects of a call's result, for `settle`.
-export const GIVES_ANY: uint64 = 0ULL
-
-export const GIVES_STRING: uint64 = 1ULL
-export const GIVES_BOOLEAN: uint64 = 2ULL
-export const GIVES_FLOAT: uint64 = 3ULL
-export const GIVES_PACK: uint64 = 4ULL
-
-const GIVES_BITS: uint64 = 4ULL
 const GIVES_MASK: uint64 = 15ULL
 
 const ARGUMENTS: uint64 = 4ULL
@@ -213,20 +205,20 @@ end
 export function settle(ctx: voidptr, value: uint64, failed: uint64, how: uint64): uint64
     guestscope.libraryReturned(ctx)
     if failed ~= 0ULL then
-        return failure.caught(ctx, 0ULL, failed, how >> GIVES_BITS)
+        return failure.caught(ctx, 0ULL, failed, how >> codes.GIVES_BITS)
     end
     local gives = how & GIVES_MASK
     local result = value
-    if gives == GIVES_PACK then
+    if gives == codes.GIVES_PACK then
         result = packed(ctx, value)
-    elseif gives == GIVES_STRING then
+    elseif gives == codes.GIVES_STRING then
         result = nativestate.taken(ctx, value) & values.PAYLOAD
-    elseif gives == GIVES_BOOLEAN then
+    elseif gives == codes.GIVES_BOOLEAN then
         result = 0ULL
         if value == values.TRUE then
             result = 1ULL
         end
-    elseif gives == GIVES_FLOAT then
+    elseif gives == codes.GIVES_FLOAT then
         result = guestvalues.floatof(value)
     else
         result = nativestate.taken(ctx, value)
