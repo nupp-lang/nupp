@@ -44,6 +44,8 @@ edit a private body of nupp.cli.internal.terminal
   reused, and where the time went.
 - R8. The per-module query graph, its module records, the record-tree syntax
   and the interface images are deleted once nothing reads them.
+- R9. Memory stays flat across edits. With the same documents open, repeated edits
+  reach a plateau in query entries, types and bytes.
 
 ## Design
 
@@ -134,6 +136,49 @@ does today, and is one entry for cutoff.
 Only signatures, facts and results that leave the compiler outlive a
 session's phase, and only they are written out. Everything else is rebuilt
 from them on demand.
+
+### Letting old answers go
+
+A session that lives through many edits keeps the answers that stand and what its
+readers hold, and nothing else. The owner of the structural types a check made is its
+**type revision**, `nupp.compiler.types.revisions`. A record in the project index
+belongs to its declaration instead, because it is one object across checks, filled
+again in place by each.
+
+- **Opening.** The engine opens a revision around every computation that can make a
+  type, and the host opens one around the rest of a request. A type made with none
+  open belongs to the process for good.
+- **Claims.** An entry claims the revision its value was made in. A recomputed answer
+  equal to the old one keeps the old value, so it keeps the old claim, and the new
+  run's revision is dropped. A revision does not hold the types it read out of another
+  answer, so it claims the revision of every answer read while it was open. A reader
+  that stands because a lookup came out the same thereby keeps the older answer's
+  types alive after that answer was replaced.
+- **Cycles.** A module of an import cycle can read types of a check that is still
+  open, and that check then reads the module's answer. Claims both ways would never be
+  dropped, so the two revisions are joined as one owner when the read happens, and
+  released together.
+- **Dropping.** Replacing, evicting or clearing an entry drops its claim. A computation
+  that raises or is cancelled drops the revision it opened.
+- **Holds.** A reader that keeps an answer past its request takes a hold on the
+  answer's revision, and gives it back when it replaces the answer or closes. The
+  language server holds three for each open document: the last check, its tree, and the
+  last tree that parsed.
+- **Release.** Dropping the last claim or hold on a revision only lists it. The host
+  ends a request with one call, outside any computation, and the engine then calls
+  `release` for each listed revision that is still unclaimed, which can list more. It
+  calls it at most once for a revision and never while a check runs, because the types
+  are freed right away.
+- **Eviction.** The same call drops entries that nothing standing reads and no request
+  has asked for since the last edit, such as those keyed by a function's old name, and
+  every entry that claims a declaration that left the project. Dropping an answer is
+  always safe: the next request works it out again.
+
+Modules that import each other are not replaced together. An edit to one body replaces
+one module's answer and leaves the rest standing.
+
+The calls belong to the engine, not to one graph: the per-module graph in use today
+takes them first, and the engine that replaces it keeps them.
 
 ### Per-declaration checking
 
@@ -282,6 +327,7 @@ graph TD
   end
   subgraph phase_incr_memory["incr-memory Free working sets and map the cache"]
     incr_scratch["incr-scratch Keep each function's working set in scratch arrays (R4)"]
+    incr_release["incr-release Let old answers and their types go after an edit (R9)"]
     incr_mapped_file["incr-mapped-file Map files read-only in the runtime (R5)"]
     incr_disk_cache["incr-disk-cache Write the engine's tables in their in-memory layout (R5)"]
   end
@@ -300,7 +346,8 @@ graph TD
   incr_facts --> incr_warm_check
   incr_warm_check --> incr_bodies
   incr_bodies --> incr_scratch
-  incr_scratch --> incr_mapped_file
+  incr_scratch --> incr_release
+  incr_release --> incr_mapped_file
   incr_mapped_file --> incr_disk_cache
   incr_disk_cache --> incr_delete_module_graph
   incr_delete_module_graph --> incr_delete_record_syntax
@@ -344,6 +391,11 @@ graph TD
 - [ ] `incr-memory` Free working sets and map the cache (**PHASE**)
   - [ ] `incr-scratch` Keep each function's working set in scratch arrays (R4)
     - A function's checked form lives in its worker's scratch arrays, which are truncated once its outputs are kept, and the phase PR records the self-check's peak RSS against the baseline.
+  - [ ] `incr-release` Let old answers and their types go after an edit (R9)
+    - 300 edits of one file that move its declarations, rename a function and change a field's type leave as many entries in every query table and every type arena after edit 300 as after edit 10. The same holds with a dependent open, and with two files that import each other.
+    - A document that stops parsing still answers hover and completion from its last good tree after 20 more edits, and that tree's revision is released once the document parses again or closes.
+    - A check that raises and a cancelled request leave no revision unreleased, and a test counts each revision released at most once and none while a check runs.
+    - After each release in those tests, a walk of every remaining answer and hold reaches no type that has left the arenas.
   - [x] `incr-mapped-file` Map files read-only in the runtime (R5)
     - One interface maps a file read-only with POSIX `mmap` and Windows `MapViewOfFile`, its contracts pass under `scripts/core-bridge --sanitize --test`, and the suites that cover it pass on macOS, Linux and Windows.
   - [ ] `incr-disk-cache` Write the engine's tables in their in-memory layout (R5)
