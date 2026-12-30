@@ -57,6 +57,17 @@ export type Unit = {
     sources: {Source}?
 }
 
+-- The most bytes of a file's name that a message has whole, and how many of its last
+-- ones a longer one keeps after the dots.
+const SHOWN = 59
+const KEPT = 56
+
+--- The name of a source file as a message has it, which leaves out the start of a long
+--- one.
+export function shown(file: string): string
+    return #file <= SHOWN and file or "..." .. file:sub(-KEPT)
+end
+
 export function new(module: string): Unit
     return {
         module = module,
