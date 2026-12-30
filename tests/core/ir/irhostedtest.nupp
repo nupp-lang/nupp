@@ -5,6 +5,7 @@ local loader: any = require
 local chunks: any = loader("nupp.compiler.vm.corechunk")
 local hosted: any = loader("nupp.core.ir.hosted")
 local recordmakers: any = loader("nupp.compiler.ir.recordmakers")
+local metatable: any = loader("nupp.internal.metatable")
 
 local M = {}
 
@@ -219,7 +220,7 @@ function M.aRecordIsTheRunningPrograms(): nil
         ["sample\0runtime\0" .. "1(name,size)"] = function(class: any, fields: any): any
             assert(fields.size > 0)
 
-            return setmetatable({name = fields.name .. "!", size = fields.size}, class)
+            return metatable.set({name = fields.name .. "!", size = fields.size}, class)
         end
     }
     local ok, why = pcall(function(): nil
