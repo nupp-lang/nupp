@@ -355,7 +355,7 @@ const PACK_AT: {
 }
 
 -- The calls in `LIBRARY` that take a pack as native code does, not its values.
-const WHOLE: {[string]: boolean} = {PACK_APPEND = true}
+const TAKES_PACK: {[string]: boolean} = {PACK_APPEND = true}
 
 -- The operations that compute on integers of one width and can fail.
 const CHECKED: {[string]: function(scalars.Width, integer, integer): (integer, string?)} = {
@@ -1020,7 +1020,7 @@ local function step(p: Program, f: Frame): Values?
             elseif does == nil then
                 refuse(f, "calls the library's " .. called .. ", which code that is loaded as it runs has not")
             end
-            invoke(p, f, apply, does, WHOLE[called] and givenTo(p, f, called) or passedTo(p, f, called))
+            invoke(p, f, apply, does, TAKES_PACK[called] and givenTo(p, f, called) or passedTo(p, f, called))
             return nil
         end
         case "call" -> do

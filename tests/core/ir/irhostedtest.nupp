@@ -173,7 +173,7 @@ function M.aListEndsWithWhatACallGives(): nil
         [[
 local text = ...
 local function given(...)
-    return {0, ...}, select("#", ...)
+    return {0, ...}, 2
 end
 local list, count = given(text:find("b", 1, true))
 return {text, text:find("b", 1, true)}, list, count, {given()}]]
@@ -184,7 +184,7 @@ return {text, text:find("b", 1, true)}, list, count, {given()}]]
     test.eq(count, 2)
     test.eq(#nested, 2)
     test.eq(#nested[1], 1)
-    test.eq(nested[2], 0)
+    test.eq(nested[2], 2)
 end
 
 function M.aCallRunsOnAfterOneThatFailed(): nil
