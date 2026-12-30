@@ -71,6 +71,10 @@ export struct State
     --- Whether the result of a call of the library is where a call leaves it already.
     settled: uint64
 
+    --- A bit for each running call of the library, the innermost lowest: whether it has
+    --- to be ended with `claims.endCall`.
+    opened: uint64
+
     --- The errors nothing could raise, the first as a chain of what was added to it.
     lost: uint64
 

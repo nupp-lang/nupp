@@ -10,7 +10,6 @@ const tables = require("nupp.runtime.core.coretables")
 const strings = require("nupp.runtime.core.corestrings")
 const guestscope = require("nupp.runtime.core.guestscope")
 const librarytexts = require("nupp.runtime.core.librarytexts")
-const collector = require("nupp.runtime.vm.collector")
 const gcweak = require("nupp.runtime.vm.gcweak")
 const gcfinal = require("nupp.runtime.vm.gcfinal")
 const coreuserdata = require("nupp.runtime.core.coreuserdata")
@@ -170,7 +169,7 @@ export function metaKey(ctx: voidptr, which: uint64): uint64
         local names = native.load64(services, native.fieldOffset<guestscope.Services>("metanames"))
         if names == 0ULL then
             names = values.TAG_OBJ | guestscope.newTable(ctx)
-            native.store64(services, native.fieldOffset<guestscope.Services>("metanames"), names)
+            guestscope.keep(ctx, native.fieldOffset<guestscope.Services>("metanames"), names)
         end
         local key = values.TAG_INTEGER | which
         local known = tables.get(names & values.PAYLOAD, key)
@@ -453,7 +452,7 @@ export function snapshotGuard(ctx: voidptr, value: uint64, active: uint64): uint
         end
         if targets == 0ULL then
             targets = values.TAG_OBJ | guestscope.newTable(ctx)
-            native.store64(services, field, targets)
+            guestscope.keep(ctx, field, targets)
         end
     end
     if targets ~= 0ULL then
@@ -507,13 +506,15 @@ export function setMetatable(ctx: voidptr, value: uint64, mt: uint64): uint64
                 guestscope.scopeof(ctx),
                 native.fieldOffset<guestscope.Services>("finalclose")
             )
-            if closing == guestscope.CLOSE_IDLE
+            -- A heap that counts frees a table at once and runs no finalizer for it.
+            if h.claims == 0ULL
+                and closing == guestscope.CLOSE_IDLE
                 and tables.get(mt & values.PAYLOAD, metaKey(ctx, META_GC)) ~= values.NIL
             then
                 gcfinal.mark(h, o)
             end
         end
-        collector.weakmode(h, o, mode)
+        tables.setMode(h, t, mode)
     end
 
     return value
@@ -663,9 +664,7 @@ export function stringmeta(ctx: voidptr, meta: uint64): uint64
     if tableOf(meta) == 0ULL then
         error("string metatable must be a table")
     end
-    @unsafe do
-        native.store64(guestscope.scopeof(ctx), native.fieldOffset<guestscope.Services>("stringmeta"), meta)
-    end
+    guestscope.keep(ctx, native.fieldOffset<guestscope.Services>("stringmeta"), meta)
 
     return values.NIL
 end

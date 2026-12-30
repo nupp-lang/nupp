@@ -682,9 +682,9 @@ export struct Heap
     genbase: uint64
     sincefull: uint64
 
-    --- Reserved compatibility slot; storage views now have their own kind.
-    --- Kept in place so shared heap offsets do not change.
-    storageviews: uint64
+    --- What the claims of a heap that counts are kept with, the address of a
+    --- `nupp.runtime.vm.claims.Queue`, or 0 for a heap that collects.
+    claims: uint64
 
     --- 1 while the program has asked for Lua's incremental mode
     --- (`collectgarbage("incremental")`): generations are still kept, so
@@ -732,6 +732,12 @@ export struct Heap
     stateCursor: uint64
 
     stateLimit: uint64
+
+    --- In a heap that counts, how many calls of the library run, one inside the other,
+    --- and the objects these have a claim on, by address (nupp.runtime.vm.claims).
+    calls: uint64
+
+    lent: Words*
 end
 
 -- ---- words over mappings ---------------------------------------------------
@@ -994,12 +1000,14 @@ export function create(borrows a: arena.Arena*): Heap* borrows (a)
         h.cardfree = zeroWords(a)
         h.tofinalize = zeroWords(a)
         h.pending = zeroWords(a)
+        h.calls = 0ULL
+        h.lent = zeroWords(a)
         h.pendinghead = 0ULL
         h.builderSpare = 0ULL
         h.readBuilderSpare = 0ULL
         h.coreTables = 0ULL
         h.incremental = 0ULL
-        h.storageviews = 0ULL
+        h.claims = 0ULL
         h.programRegions = 0ULL
         h.generational = 0ULL
         h.minor = 0ULL
@@ -1146,6 +1154,7 @@ export function destroy(h: Heap*): nil
         wordsRelease(h.cardfree)
         wordsRelease(h.tofinalize)
         wordsRelease(h.pending)
+        wordsRelease(h.lent)
         wordset.clear(h.largeSet)
         wordset.clear(h.seen)
     end
@@ -1580,6 +1589,15 @@ export function allocRaw(h: Heap*, kind: uint64, inlineBytes: uint64): Header*
         if listed and h.young.count == h.young.capacity then
             wordsGrow(h.young, h.young.count + 1ULL)
         end
+        -- What native code makes has its maker's claim already.
+        local lent = h.calls ~= 0ULL and kind ~= KIND_NATIVE
+        if lent and h.lent.count == h.lent.capacity then
+            wordsGrow(h.lent, h.lent.count + 1ULL)
+        end
+        local epoch = h.stats.cycles
+        if lent then
+            epoch = 1ULL
+        end
         local size = HEADER_BYTES + inlineBytes
         local class = classFor(h, size, kind)
         local kindAddress: uint64 = 0ULL
@@ -1607,7 +1625,7 @@ export function allocRaw(h: Heap*, kind: uint64, inlineBytes: uint64): Header*
         o.color = colorAt(h, header, class)
         o.sizeClass = class
         o.flags = 0
-        o.epoch = h.stats.cycles
+        o.epoch = epoch
         o.size = size
         o.aux = 0
         o.auxPtr = header + HEADER_BYTES
@@ -1634,6 +1652,12 @@ export function allocRaw(h: Heap*, kind: uint64, inlineBytes: uint64): Header*
         -- Young until two minor collections pass it (Decision 20).
         if listed then
             local list = h.young
+            native.store64(native.pointer(list.base), native.index(list.count * 8ULL), header)
+            list.count = list.count + 1ULL
+        end
+        -- The library call that runs has the first claim.
+        if lent then
+            local list = h.lent
             native.store64(native.pointer(list.base), native.index(list.count * 8ULL), header)
             list.count = list.count + 1ULL
         end

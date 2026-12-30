@@ -9,6 +9,7 @@
 const native = require("nupp.runtime.vm.intrinsics")
 const heap = require("nupp.runtime.vm.heap")
 const collector = require("nupp.runtime.vm.collector")
+const claims = require("nupp.runtime.vm.claims")
 const values = require("nupp.runtime.vm.values")
 const weakindex = require("nupp.runtime.vm.weakindex")
 const corestorage = require("nupp.runtime.core.corestorage")
@@ -71,6 +72,9 @@ local function releaseToSpare(borrows b: Builder*, read: boolean): nil
             -- Its checked failure boundary leaves error-path backing for GC.
             -- On ordinary close, reclaim it immediately after unrooting.
             storage.release(corestorage.descriptor(owner))
+            if h.claims ~= 0ULL then
+                claims.release(h, native.pointer(h.claims) as claims.Queue*, values.TAG_OBJ | owner)
+            end
         end
     end
 end
@@ -122,13 +126,19 @@ export function open(h: heap.Heap*, b: Builder*): affine(Builder*, close)
         end
         heap.wordsreserve(h.handleFree, slots)
         local offset = spareOffset(read)
-        local owner = native.load64(h as voidptr, offset) & values.PAYLOAD
+        local spare = native.load64(h as voidptr, offset) & values.PAYLOAD
         native.store64(h as voidptr, offset, 0ULL)
+        local owner = spare
         if owner == 0ULL then
             owner = corestorage.newstorage(h, corestorage.UINT8, 0ULL)
         end
         if owner == 0ULL then
             error("not enough memory")
+        end
+        if h.claims ~= 0ULL and spare == 0ULL then
+            -- The builder's claim, and that of the heap that keeps the owner for
+            -- others.
+            claims.adopt(native.pointer(h.claims) as claims.Queue*, values.TAG_OBJ | owner)
         end
         local index = collector.handleRegister(h, values.TAG_OBJ | owner)
         b.heap = native.address(h as voidptr)
