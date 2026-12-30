@@ -365,7 +365,7 @@ local function localinitializer(p: any, chunk: any, definition: any): any
         for _, stat in ipairs(block.stats or {}) do
             if stat.kind == "localStmt" then
                 for index, token in ipairs(stat.names or {}) do
-                    if token.definition == definition and cst.declaredBy(definition, token) then
+                    if token.definition == definition and token == definition.token then
                         return stat.exprs and stat.exprs[index]
                     end
                 end
