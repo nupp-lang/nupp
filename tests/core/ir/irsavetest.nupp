@@ -13,9 +13,11 @@ local seal: any = loader("nupp.core.ir.seal")
 local interpret: any = loader("nupp.core.ir.interpret")
 local ir: any = loader("nupp.core.ir.graph")
 local objects: any = loader("nupp.core.ir.objects")
+local points: any = loader("nupp.core.ir.points")
 local restore: any = loader("nupp.core.ir.restore")
 local save: any = loader("nupp.core.ir.save")
 local tasks: any = loader("nupp.core.ir.task")
+local view: any = loader("nupp.core.ir.view")
 
 local M = {}
 const plain, own, passed = typedir.plain, typedir.own, typedir.passed
@@ -583,6 +585,36 @@ function M.positionsAreNotARevision(): nil
     test(moved ~= bytes, "the bytes have the positions")
     local other = fresh(w, moved)
     goesOn(other, restore.restore(other, saved).waiting[1])
+end
+
+-- What a block after the point reads of the ones before it is saved, through a loop
+-- too, and what only a block ahead of the point reads isn't.
+function M.aPointKeepsWhatLaterBlocksRead(): nil
+    local w = typedir.world()
+    local g = declare(w, "loops", {passed(w.i64, ir.PLAIN)}, {passed(w.i64, ir.PLAIN)}, {
+        fails = true,
+        suspends = true,
+        frees = true
+    })
+    local _, p = ir.block(g, {plain(w.i64)})
+    local early = value(g, "add.wrapping", w.i64, {p[1], p[1]}, plain(w.i64))
+    local late = value(g, "add.wrapping", w.i64, {early, p[1]}, plain(w.i64))
+    effect(g, "jump", 0, {}, nil, {{to = 2, passes = {}}})
+    ir.block(g, {})
+    effect(g, "poll", 0, {}, {point = 1}, {{to = 4, passes = {}}, {to = 5, passes = {}}})
+    local done = value(g, "const", w.bool, {}, plain(w.bool), {constant = true})
+    effect(g, "branch", 0, {done}, nil, {{to = 2, passes = {}}, {to = 3, passes = {}}})
+    ir.block(g, {})
+    effect(g, "return", 0, {late})
+    typedir.raising(g, w, {})
+    ir.block(g, {})
+    effect(g, "dropped", 0, {})
+    local seen = view.open(modules.open(memory.ofString(seal.graph(g, w.all)), {}), 0)
+    test.eq(table.concat(points.of(seen)[1].saved, " "), tostring(late - 1))
+    local enters = points.entering(seen)
+    test.eq(enters[0], nil)
+    test.eq(table.concat(enters[1], " "), tostring(late - 1))
+    test.eq(table.concat(enters[2], " "), tostring(late - 1))
 end
 
 return M
