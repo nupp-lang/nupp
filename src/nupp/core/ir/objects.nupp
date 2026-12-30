@@ -227,9 +227,19 @@ export function claim(value: any): nil
     end
 end
 
---- Ends one claim on what `value` holds.
-export function release(heap: Heap, value: any): nil
+-- Whether `holder` and `object` are of one region. What a member of a region holds of
+-- its own region has no claim, or the region would keep itself.
+local function together(holder: Object?, object: Object): boolean
+    return holder ~= nil and object.region ~= nil and rawequal((holder as Object).region, object.region)
+end
+
+--- Ends one claim on what `value` holds, but for what is of `holder`'s region, on which
+--- that has none.
+export function release(heap: Heap, value: any, holder: Object?): nil
     if value is Object then
+        if together(holder, value) then
+            return
+        end
         local held = keeper(value)
         if held.claims <= 0 then
             refuse("a release past the last claim")
@@ -241,15 +251,52 @@ export function release(heap: Heap, value: any): nil
     elseif value is Struct then
         -- The last one put there ends first, which is the last field.
         for _, id in ipairs(value.shape.owned) do
-            release(heap, value.fields[id])
+            release(heap, value.fields[id], holder)
         end
     elseif value is Some then
-        release(heap, value.value)
+        release(heap, value.value, holder)
     elseif value is Dynamic then
-        release(heap, value.value)
+        release(heap, value.value, holder)
     elseif value is Raised then
-        release(heap, value.value)
+        release(heap, value.value, holder)
     end
+end
+
+-- Changes the claims on what `value` holds of `holder`'s own region by `change`.
+local function count(holder: Object?, value: any, change: integer): nil
+    if value is Object then
+        if together(holder, value) then
+            keeper(value).claims += change
+        end
+    elseif value is Struct then
+        for _, id in ipairs(value.shape.owned) do
+            count(holder, value.fields[id], change)
+        end
+    elseif value is Some then
+        count(holder, value.value, change)
+    elseif value is Dynamic then
+        count(holder, value.value, change)
+    elseif value is Raised then
+        count(holder, value.value, change)
+    end
+end
+
+--- `value`, whose claim is now `holder`'s.
+export function kept(holder: Object?, value: any): any
+    if holder ~= nil and (holder as Object).region ~= nil then
+        count(holder, value, -1)
+    end
+
+    return value
+end
+
+--- `value`, which `holder` had and gives away with a claim.
+export function given(holder: Object?, value: any): any
+    if holder ~= nil and (holder as Object).region ~= nil then
+        count(holder, value, 1)
+    end
+
+    return value
 end
 
 --- Frees `object`: what it holds loses its claims, and a region's objects go with it.
@@ -265,14 +312,14 @@ export function free(heap: Heap, object: Object): nil
     for _, id in ipairs(shape.owned) do
         local value = object.fields[id]
         if value ~= nil then
-            release(heap, value)
+            release(heap, value, object)
         end
     end
     if shape.elements == "own" then
         for at = 0, object.count - 1 do
             local value = object.fields[at]
             if value ~= nil then
-                release(heap, value)
+                release(heap, value, object)
             end
         end
     end
@@ -280,10 +327,10 @@ export function free(heap: Heap, object: Object): nil
     if entries ~= nil then
         local held = entries as Entries
         for place, key in ipairs(held.keys) do
-            release(heap, key)
-            release(heap, held.values[place])
+            release(heap, key, object)
+            release(heap, held.values[place], object)
         end
-        release(heap, held.metatable)
+        release(heap, held.metatable, object)
         object.entries = nil
     end
     object.fields = {}

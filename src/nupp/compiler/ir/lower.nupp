@@ -33,6 +33,7 @@ const {type Writer} = require("nupp.compiler.ir.ownedblocks")
 const graphs = require("nupp.core.ir.graph")
 const {type Source as Line} = require("nupp.core.ir.unit")
 const library = require("nupp.compiler.ir.library")
+const rings = require("nupp.compiler.ir.rings")
 const standing = require("nupp.compiler.ir.standing")
 const unseen = require("nupp.compiler.ir.unseen")
 const {type Making} = require("nupp.compiler.ir.standing")
@@ -53,6 +54,7 @@ const {
     define,
     defined,
     held,
+    holder,
     integerConstant,
     integerOf,
     literal,
@@ -175,20 +177,10 @@ local function closure(p: Place, args: {integer}): integer
         return one(p, "const.function", 0, {}, {}, defined(p, k.closure, REF, 0), {name = inner.name})
     end
 
-    return one(
-        p,
-        "closure",
-        0,
-        operands,
-        operands,
-        defined(p, k.closure, OWN),
-        {
-            name = inner.name,
-            owner = "shared",
-            signature = {parameters = parameters, results = {}, fails = false, suspends = false, frees = false}
-        },
-        onlyFails(p)
-    )
+    return holder(p, "closure", 0, operands, k.closure, {
+        name = inner.name,
+        signature = {parameters = parameters, results = {}, fails = false, suspends = false, frees = false}
+    })
 end
 
 local function constant(p: Place, index: integer): integer
@@ -419,7 +411,7 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
         case "NewCell" -> do
             local value = own(p, args[1], k.any)
 
-            return one(p, "cell", k.any, {value}, {value}, defined(p, k.cell, OWN), {owner = "shared"}, onlyFails(p))
+            return holder(p, "cell", k.any, {value}, k.cell, {})
         end
         case "GetCell" -> do
             local cell = held(p, args[1])
@@ -506,13 +498,15 @@ end
 local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contracts: {any}): Writer
     local g = graphs.new(its.name, its.signature)
     local w = ownedblocks.writer(g, k.all)
+    local stores = unseen.of(its.source)
     local sc = places.Scope(
         k = k,
         w = w,
         its = its,
         known = known,
         contracts = contracts,
-        stores = unseen.of(its.source),
+        stores = stores,
+        rings = rings.of(its.source, stores),
         ways = waysAt,
         run = run,
         standing = standing.of(its.source.graph),
@@ -540,7 +534,8 @@ local function lowered(k: Kinds, its: Known, known: {[integer]: Known}, contract
             building = {},
             making = {},
             landed = false,
-            stopped = false
+            stopped = false,
+            regions = {}
         )
         for index, value in ipairs(values) do
             p.at[index] = value

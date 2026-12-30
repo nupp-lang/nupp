@@ -26,7 +26,10 @@ export type Source = {
     variadic: boolean,
 
     --- What its variables are called, where that was noted.
-    names: Names?
+    names: Names?,
+
+    --- Whether it sets its module up, so it runs once.
+    starts: boolean?
 }
 
 --- An object's type, by number, and its fields by name.

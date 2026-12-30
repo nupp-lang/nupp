@@ -114,6 +114,9 @@ const PLACES: {
 -- What can have an unfinished object.
 const FINISHING: {[string]: boolean} = {init = true, seal = true, discard = true}
 
+-- What makes an object that can be a region's.
+const MAKING: {[string]: boolean} = {new = true, ["new.list"] = true, closure = true, cell = true}
+
 --- How much work is left. Every operation, operand and claim that is looked at takes
 --- from it, each time it is, so a function made to be slow is refused in the end.
 export record Budget
@@ -614,7 +617,7 @@ local function giving(b: Block, at: integer, row: Row, argument: integer, place:
         matches(b, at, value, item, argument, place)
         local first = view.operandCount(g, at) > 0 and view.operand(g, at, 0) or -1
         -- An object in a region is the region's, so it is a borrow of that.
-        if row.name == "new" or row.name == "new.list" then
+        if MAKING[row.name] then
             local region = first
             if heldOf(b, at).owner == "region" then
                 region = view.operand(g, at, view.operandCount(g, at) - 1)

@@ -11,6 +11,7 @@ const ownedblocks = require("nupp.compiler.ir.ownedblocks")
 const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
 const graphs = require("nupp.core.ir.graph")
 const {type Defined} = require("nupp.core.ir.graph")
+const {type Rings} = require("nupp.compiler.ir.rings")
 const {type Making} = require("nupp.compiler.ir.standing")
 const {type Stores} = require("nupp.compiler.ir.unseen")
 
@@ -33,6 +34,9 @@ export record Scope
 
     -- The stores into tables that nothing else has seen.
     stores: Stores
+
+    -- The closures and cells that hold each other, by block.
+    rings: {[integer]: Rings}
 
     -- Where an operation goes when it fails or is dropped, and what lowers a block from
     -- one of its operations on. Both are set from outside, since they need this module.
@@ -85,6 +89,9 @@ export record Place
     -- Whether an error landed in the block, which is still to ask that.
     landed: boolean
     stopped: boolean
+
+    -- The regions that are open, by the number of the ring each is for.
+    regions: {[integer]: integer}
 end
 
 export function refuse(p: Place, why: string): never
@@ -378,6 +385,44 @@ export function own(p: Place, value: integer, want: integer): integer
     return convert(p, there, want, true, final)
 end
 
+--- Makes a closure or a cell of `operands`, whose claims go into it: in a region where
+--- it is one of a ring.
+export function holder(
+    p: Place,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    number: integer,
+    immediates: any
+): integer
+    local w = p.of.w
+    local rings = p.of.rings[p.id]
+    local ring = rings and (rings as Rings).of[p.now] or nil
+    if ring == nil then
+        immediates.owner = "shared"
+
+        return one(p, name, argument, operands, operands, defined(p, number, OWN), immediates, onlyFails(p))
+    end
+    local region = p.regions[ring]
+    if region == nil then
+        region = one(p, "region.open", 0, {}, {}, defined(p, graphs.typeOf(p.of.k.all, "region"), OWN))
+        p.regions[ring] = region as integer
+    end
+    immediates.owner = "region"
+    local all: {integer} = table.move(operands, 1, #operands, 1, {})
+    all[#all + 1] = region as integer
+    local gives = defined(p, number, REF, region)
+    local made = one(p, name, argument, all, operands, gives, immediates, onlyFails(p))
+    -- The claim is on the whole region, so that can end once its last member is made.
+    local kept = ownedblocks.claim(w, p.s, made)
+    if (rings as Rings).last[ring] == p.now then
+        operate(p, "region.close", 0, {region as integer}, {region as integer}, {})
+        p.regions[ring] = nil
+    end
+
+    return kept
+end
+
 --- Releases what nothing after the operation reads.
 export function sweep(p: Place): nil
     local kept: {[integer]: boolean} = {}
@@ -398,6 +443,9 @@ export function sweep(p: Place): nil
         for _, part in pairs(parts) do
             kept[part] = true
         end
+    end
+    for _, region in pairs(p.regions) do
+        kept[region] = true
     end
     ownedblocks.releaseAll(p.of.w, p.s, kept)
 end

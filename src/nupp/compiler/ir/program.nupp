@@ -42,6 +42,10 @@ export type Program = {
 export function of(compiled: any): Program
     local normalized = contracts.normalize(compiled, POINTER_BYTES)
     local sources: {Source} = {}
+    local starts: {[integer]: boolean} = {}
+    for _, module in ipairs(compiled.header.modules as {any}) do
+        starts[module.chunk] = true
+    end
     -- A generic's versions are left out: its calls go to its one body here.
     for _, made in ipairs(programtyping.typings(normalized, compiled)) do
         if made.version == nil then
@@ -54,7 +58,8 @@ export function of(compiled: any): Program
                 graph = made.graph,
                 typed = exacttypes.of(made.graph, made.classes, made.expected, made.wraps),
                 variadic = signature.variadic == true,
-                names = rows ~= nil and variables.names(rows as variablerows.Rows) or nil
+                names = rows ~= nil and variables.names(rows as variablerows.Rows) or nil,
+                starts = starts[made.id] == true
             }
         end
     end
