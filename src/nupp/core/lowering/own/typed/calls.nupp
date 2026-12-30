@@ -10,6 +10,7 @@ that gives a value and a status gives the status, and leaves the value in the co
 ]]
 
 const ir = require("nupp.compiler.backend.ir")
+const leaving = require("nupp.core.lowering.own.typed.leaving")
 const reading = require("nupp.core.lowering.own.typed.reading")
 const state = require("nupp.core.lowering.own.typed.state")
 const corelibrary = require("nupp.compiler.vm.corelibrary")
@@ -299,7 +300,7 @@ export function addCatches(l: Lowering): nil
             l.saves[#l.saves + 1] = {label = label, at = at, status = status}
             state.go(l, label, {})
         else
-            state.go(l, state.targetOf(l, at, 1), state.passedBy(l, at, 1, status))
+            state.go(l, leaving.towards(l, at, 1, status))
         end
     end
     l.catches = {}
@@ -312,7 +313,8 @@ local function tell(l: Lowering, at: integer, signature: Signature, status: inte
         l.saves[#l.saves + 1] = {label = label, at = at, status = status}
         state.leave(l, status, label, {})
     elseif signature.fails then
-        state.leave(l, status, state.targetOf(l, at, 1), state.passedBy(l, at, 1, status))
+        local label, passes = leaving.towards(l, at, 1, status)
+        state.leave(l, status, label, passes)
     end
 end
 
@@ -509,9 +511,7 @@ end
 export function addStubs(l: Lowering): nil
     for _, stub in ipairs(l.stubs) do
         l.cold[state.place(l, stub.label)] = true
-        local passes: {integer} = {failure(l, state.word(l, stub.placed))}
-        state.addValues(l, reading.passedFrom(l.g, stub.edge), reading.passedCount(l.g, stub.edge), passes)
-        state.go(l, state.towards(reading.targetOf(l.g, stub.edge)), passes)
+        state.go(l, leaving.towards(l, stub.at, 1, failure(l, state.word(l, stub.placed))))
     end
     l.stubs = {}
 end

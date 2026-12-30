@@ -1,0 +1,70 @@
+--[[
+Where the edges of the typed IR's operations go in machine code
+(nupp.core.lowering.own.typed), for a failure or for a task that was dropped.
+
+An edge names a block and what that is passed, or it is the standard unwind, which names
+none: the claims of its own block end, and then the function does. The code for those is
+planned here as they are met (nupp.core.lowering.own.typed.cleanup), and
+nupp.core.lowering.own.typed.unwinding writes it. Each of its blocks takes the status that
+the function ends with.
+]]
+
+const cleanup = require("nupp.core.lowering.own.typed.cleanup")
+const reading = require("nupp.core.lowering.own.typed.reading")
+const state = require("nupp.core.lowering.own.typed.state")
+const {type Lowering} = require("nupp.core.lowering.own.typed.state")
+
+--- What edges call the block that ends the function with the status it takes.
+export function ending(l: Lowering): integer
+    if l.ending == 0 then
+        l.ending = state.named(l)
+    end
+
+    return l.ending
+end
+
+--- What edges call the block that begins with `step` of the plan, or 0 for none left.
+export function stepping(l: Lowering, step: integer): integer
+    if step == 0 then
+        return ending(l)
+    end
+    local label = l.steps[step]
+    if label == nil then
+        label = state.named(l)
+        l.steps[step] = label
+    end
+
+    return label as integer
+end
+
+-- What an edge calls the standard unwind of operation `at`.
+local function unwinding(l: Lowering, at: integer, failed: boolean): integer
+    local exits = reading.exitsOf(l.g, at)
+    local exit = failed and exits.failed or exits.dropped
+    local step = cleanup.towards(l.plan, exit)
+    if exit.error < 0 then
+        return stepping(l, step)
+    end
+    -- The block had an error of its own on its way, which the new one is added to.
+    for _, adding in ipairs(l.adding) do
+        if adding.error == exit.error and adding.step == step then
+            return adding.label
+        end
+    end
+    local label = state.named(l)
+    l.adding[#l.adding + 1] = {label = label, error = exit.error, step = step}
+
+    return label
+end
+
+--- What the `index`th edge of operation `at` names, and what it passes. That is for a
+--- failure, whose error is `status`, or where that is 0, for a drop.
+export function towards(l: Lowering, at: integer, index: integer, status: integer): (integer, {integer})
+    local edge = reading.edgesFrom(l.g, at) + index - 1
+    local failed = status ~= 0
+    if reading.unwinds(l.g, edge) then
+        return unwinding(l, at, failed), {failed and status or state.word(l, state.DROPPED)}
+    end
+
+    return state.targetOf(l, at, index), state.passedBy(l, at, index, failed and status or nil)
+end

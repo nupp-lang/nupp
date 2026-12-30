@@ -33,9 +33,15 @@ local record Program
     s: any
     k: Kinds
     given: {integer}
+
+    -- Whether what nothing here catches leaves by the standard unwind.
+    unwinds: boolean
 end
 
 const FAILS, WAITS = 1, 2
+
+-- The edge of a standard unwind.
+const UNWIND: any = {to = ir.UNWIND, passes = {}}
 
 -- The field after the class of a record that has one.
 const SIDE = 2
@@ -65,10 +71,12 @@ local function op(
     end
     local _, results = owned.operate(w, p.s, name, argument, operands, taken, gives, with, {
         fails = how & FAILS ~= 0 and function(open: any): any
-            return owned.failing(w, open)
+            w.doing.fails = true
+
+            return p.unwinds and UNWIND or owned.failing(w, open)
         end or nil,
         drops = how & WAITS ~= 0 and function(open: any): any
-            return owned.dropping(w, open)
+            return p.unwinds and UNWIND or owned.dropping(w, open)
         end or nil
     })
 
@@ -226,8 +234,11 @@ local function functionNamed(p: Program, name: string): integer
 end
 
 --- The programs, whose types are added to `all`, and the methods they need: a type, the
---- member and the function, as a unit has them.
-export function programs(all: any): ({any}, {any})
+--- member and the function, as a unit has them. Those that `unwinds` have the standard
+--- unwind where the others name a block that ends their claims, and "unwinds." ahead of
+--- their names in place of "runs.".
+export function programs(all: any, unwinds: boolean): ({any}, {any})
+    local prefix = unwinds and "unwinds." or "runs."
     local k: Kinds = {}
     for _, kind in ipairs({"i64", "u64", "f64", "bool", "string", "error", "any", "pack", "function", "table"}) do
         k[kind] = ir.typeOf(all, kind)
@@ -264,7 +275,7 @@ export function programs(all: any): ({any}, {any})
         results: {any},
         body: function(Program, {integer}): nil
     ): any
-        local g = ir.new("runs." .. name, signature(parameters, results, false, false))
+        local g = ir.new(prefix .. name, signature(parameters, results, false, false))
         local w = owned.writer(g, all)
         owned.reserve(w, function(): nil
             local given: {any} = {}
@@ -272,7 +283,7 @@ export function programs(all: any): ({any}, {any})
                 given[index] = owned.defined(w, each.type, each.mode, -index)
             end
             local s, values = owned.open(w, given)
-            body(Program(w = w, s = s, k = k, given = values), values)
+            body(Program(w = w, s = s, k = k, given = values, unwinds = unwinds), values)
         end)
         owned.write(w)
         g.signature.fails, g.signature.suspends, g.signature.frees = w.doing.fails, w.doing.suspends, w.doing.frees
@@ -384,7 +395,7 @@ export function programs(all: any): ({any}, {any})
         local w, s = p.w, p.s
         local handler = owned.reserve(w, function(): nil
             local open, given = owned.open(w, {owned.defined(w, k.error, OWN)})
-            local q = Program(w = w, s = open, k = k, given = given)
+            local q = Program(w = w, s = open, k = k, given = given, unwinds = unwinds)
             local why = op(q, "error.value", 0, {given[1]}, {given[1]}, {value(q, k.any, OWN)})[1]
             local same = library(q, "RAWEQUAL", {why, any_(q, text(q, "they differ"))}, "bool")
             local is = op(q, "any.is", k.any, {why}, {}, {value(q, k.bool, PLAIN)}, {type = k.string})[1]
@@ -434,7 +445,7 @@ export function programs(all: any): ({any}, {any})
             {a, held},
             {held},
             {value(p, k["function"], OWN)},
-            {name = "runs.adds", signature = captures, owner = "shared"},
+            {name = prefix .. "adds", signature = captures, owner = "shared"},
             FAILS
         )[1]
     end
@@ -477,7 +488,7 @@ export function programs(all: any): ({any}, {any})
     -- Calls that through a dynamic value twice, with a text of its own meanwhile.
     program("waits", function(p: Program, a: integer, b: integer): integer
         local held = library(p, "STRING_REP", {any_(p, text(p, "xy")), any_(p, a)}, "string")
-        local callee, arguments = functionNamed(p, "runs.turns"), pack(p, {any_(p, a), any_(p, b)})
+        local callee, arguments = functionNamed(p, prefix .. "turns"), pack(p, {any_(p, a), any_(p, b)})
         local first = dynamicCall(p, callee, arguments)
         local second = dynamicCall(p, callee, arguments)
         local sum = add(p, holds(p, at(p, first, int(p, 0)), k.i64), holds(p, at(p, second, int(p, 0)), k.i64))
@@ -535,7 +546,7 @@ export function programs(all: any): ({any}, {any})
 
     -- Runs that to its end, and once more, which says no.
     program("generator", function(p: Program, a: integer, b: integer): integer
-        local thread = coroutine_(p, "runs.counts")
+        local thread = coroutine_(p, prefix .. "counts")
         local first = resumed(p, thread, a)
         local second = resumed(p, thread, b)
         local third = resumed(p, thread, b)
@@ -546,12 +557,12 @@ export function programs(all: any): ({any}, {any})
 
     -- Leaves one where it waits, for the runtime to clean up.
     program("abandoned", function(p: Program, a: integer, _: integer): integer
-        return number(p, resumed(p, coroutine_(p, "runs.counts"), a), 1)
+        return number(p, resumed(p, coroutine_(p, prefix .. "counts"), a), 1)
     end)
 
     -- Closes one where it waits.
     program("closed", function(p: Program, a: integer, b: integer): integer
-        local thread = coroutine_(p, "runs.counts")
+        local thread = coroutine_(p, prefix .. "counts")
         local first = number(p, resumed(p, thread, a), 1)
         local closed = switching(p, "COROUTINE_CLOSE", {thread}, "pack")
         local after = resumed(p, thread, b)
@@ -572,7 +583,7 @@ export function programs(all: any): ({any}, {any})
 
     -- Resumes that, which goes back to the scheduler of both.
     function_("within", {passed(k.i64, PLAIN)}, {passed(k.i64, PLAIN)}, function(p: Program, given: {integer}): nil
-        finish(p, number(p, resumed(p, coroutine_(p, "runs.parks"), given[1]), 1))
+        finish(p, number(p, resumed(p, coroutine_(p, prefix .. "parks"), given[1]), 1))
     end)
 
     -- Drives a task that does either, for how it stopped each time and what it gave.
@@ -605,8 +616,8 @@ export function programs(all: any): ({any}, {any})
         end)
     end
 
-    driving("task", "runs.parks")
-    driving("nested", "runs.within")
+    driving("task", prefix .. "parks")
+    driving("nested", prefix .. "within")
 
     -- What the library has only for native code: the floor of `a` halves, and a cleanup
     -- by its key.
@@ -628,7 +639,7 @@ export function programs(all: any): ({any}, {any})
     program("methodical", function(p: Program, a: integer, b: integer): integer
         local nothing = op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
         local meta = library(p, "TABLE_NEW", {nothing, nothing}, "any")
-        library(p, "RAWSET", {meta, any_(p, text(p, "__tostring")), functionNamed(p, "runs.shown")}, "any")
+        library(p, "RAWSET", {meta, any_(p, text(p, "__tostring")), functionNamed(p, prefix .. "shown")}, "any")
         local held = library(p, "TABLE_NEW", {nothing, nothing}, "any")
         library(p, "SETMETATABLE", {held, meta}, "any")
         local shown = switching(p, "TOSTRING", {held}, "string")
@@ -644,7 +655,7 @@ export function programs(all: any): ({any}, {any})
         local nothing = op(p, "const.nil", k.any, {}, {}, {value(p, k.any, OWN)})[1]
         local class = library(p, "TABLE_NEW", {nothing, nothing}, "any")
         library(p, "RAWSET", {class, any_(p, text(p, "kept")), any_(p, b)}, "any")
-        library(p, "RAWSET", {class, any_(p, text(p, "__tostring")), functionNamed(p, "runs.shown")}, "any")
+        library(p, "RAWSET", {class, any_(p, text(p, "__tostring")), functionNamed(p, prefix .. "shown")}, "any")
         local given = owned.claim(p.w, p.s, holds(p, class, k.table))
         local made = op(p, "new", classed, {}, {}, {value(p, classed, OWN)}, {owner = "unique"}, FAILS)[1]
         op(p, "init", k.table, {made, given}, {given}, {}, {path = {ir.CLASS}})
@@ -826,7 +837,7 @@ export function programs(all: any): ({any}, {any})
         return add(p, times(p, size(p, at(p, pieces, int(p, 0))), 100), size(p, at(p, pieces, int(p, 1))))
     end)
 
-    return out, {{type = square, member = "tests.Shape.area", calls = "runs.area"}}
+    return out, {{type = square, member = "tests.Shape.area", calls = prefix .. "area"}}
 end
 
 local function case(name: string, a: integer, b: integer, gives: integer?, polls: integer?): Case

@@ -70,6 +70,21 @@ wait_for_runtime_compiles() {
     [ "$runtime_failed" -eq 0 ] || die "the C runtime did not compile"
 }
 
+# Copy the pinned libffi to where a program finds it, the lib directory beside the
+# executable in $1.
+place_ffi() {
+    ffi_beside=$1
+    ffi=$(sh "$ROOT/scripts/native-libraries" libffi) || die 'libffi did not build'
+    for library in libnuppffi.dll libnuppffi; do
+        [ -f "$ffi/lib/$library" ] || continue
+        mkdir -p "$ffi_beside/lib"
+        cp -L "$ffi/lib/$library" "$ffi_beside/lib/$library.$$.pending"
+        mv -f "$ffi_beside/lib/$library.$$.pending" "$ffi_beside/lib/$library"
+        return
+    done
+    die 'libffi named no library'
+}
+
 # Compile what links the runtime Nupp's own backends built, with what follows
 # the objects' directory ahead of each source.
 compile_owned() {
@@ -228,6 +243,9 @@ if [ "$win64_mode" = --win64-contracts ] || [ "$win64_mode" = --win64-http-link 
             # shellcheck disable=SC2086 # the defines are a list of words
             link_http -g0 -Xlinker -Brepro -Xlinker -DEBUG:NONE $owned_defines \
                 "$common/main.c" "$stage_native"/runtime/*.o -o "$stage_native/nupp-core.exe"
+            if [ -n "$program" ]; then
+                place_ffi "$stage"
+            fi
         else
             link_http "$common/main.c" -o "$stage_native/nupp-core.exe"
         fi
@@ -435,6 +453,9 @@ for file in "$stage"/lib/*.dylib "$stage"/lib/*.so "$stage"/lib/*.so.* "$stage"/
     cp -P "$file" "$OUT/$relative$pending"
     mv -f "$OUT/$relative$pending" "$OUT/$relative"
 done
+if [ -n "$program" ]; then
+    place_ffi "$OUT"
+fi
 mv "$OUT/nupp-core$pending" "$OUT/nupp-core"
 mv "$OUT/nupp-core-guard$pending" "$OUT/nupp-core-guard"
 if [ "$test" = 1 ]; then

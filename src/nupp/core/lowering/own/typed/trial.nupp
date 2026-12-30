@@ -70,6 +70,9 @@ export const LAYOUT: state.Layout = {
     lasts = function(_: integer): boolean
         return false
     end,
+    keeps = function(_: string): boolean
+        return false
+    end,
     typeAt = function(type_: integer): integer
         return type_
     end,
