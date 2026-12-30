@@ -351,12 +351,9 @@ local function arrange(h: heap.Heap*, q: claims.Queue*, holder: uint64, value: h
     end
 end
 
---- Whether the object at `holder` may take a claim on `value`, a dynamic value: one of
---- the answers above. The caller has a claim on the value, which the store will take
---- over, and the holder is lent. Nothing the program can see changes.
-export function check(ctx: voidptr, holder: uint64, value: uint64): uint64
+--- `check` for code that has the heap and its claims at hand.
+export function decide(h: heap.Heap*, q: claims.Queue*, holder: uint64, value: uint64): uint64
     @unsafe do
-        local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
         if q.order == 0ULL then
             return NOTHING
         end
@@ -379,16 +376,25 @@ export function check(ctx: voidptr, holder: uint64, value: uint64): uint64
         if not ownerorder.known(native.address(owner as voidptr)) then
             outcome = NEW
         end
-        if not arrange(
-            native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
-            q,
-            native.address(top as voidptr),
-            owner
-        ) then
+        if not arrange(h, q, native.address(top as voidptr), owner) then
             outcome = REFUSED
         end
 
         return counted(c, outcome)
+    end
+end
+
+--- Whether the object at `holder` may take a claim on `value`, a dynamic value: one of
+--- the answers above. The caller has a claim on the value, which the store will take
+--- over, and the holder is lent. Nothing the program can see changes.
+export function check(ctx: voidptr, holder: uint64, value: uint64): uint64
+    @unsafe do
+        return decide(
+            native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*,
+            native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*,
+            holder,
+            value
+        )
     end
 end
 
