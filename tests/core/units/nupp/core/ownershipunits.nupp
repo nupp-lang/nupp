@@ -862,6 +862,23 @@ export function outcomes(): uint64
             (native.pointer(q.order) as answers.Checks*).counting = 1ULL
             bad = bad + miss(ownershipcheck.check(ctx, other & values.PAYLOAD, node) == answers.COUNTED)
             bad = bad + miss(ownershipcheck.count(ctx, answers.REFUSED) == 2ULL)
+            -- An owner whose holder is gone takes nothing at the same address for it.
+            local below = make(p, NODE)
+            local holder = make(p, NODE)
+            local where = holder & values.PAYLOAD
+            local order = native.pointer(q.order) as ownerorder.Order*
+            bad = bad + miss(ownershipcheck.check(ctx, where, below) == answers.NEW)
+            bad = bad + miss(ownerorder.holderOf(order, below & values.PAYLOAD) == where)
+            letGo(p, holder)
+            nativeclaims.settle(h, q, ALL_STEPS)
+            holder = make(p, NODE)
+            bad = bad + miss(holder & values.PAYLOAD == where)
+            local another = make(p, NODE)
+            bad = bad + miss(ownershipcheck.check(ctx, where, another) == answers.NEW)
+            bad = bad + miss(ownerorder.holderOf(order, below & values.PAYLOAD) == ownerorder.GONE)
+            letGo(p, below)
+            letGo(p, another)
+            letGo(p, holder)
             letGo(p, node)
             letGo(p, ring)
             letGo(p, link)
