@@ -24,6 +24,7 @@ local trialheap: any = loader("nupp.core.lowering.own.typed.trialheap")
 local memories: any = loader("nupp.core.ir.memory")
 local modules: any = loader("nupp.core.ir.module")
 local seal: any = loader("nupp.core.ir.seal")
+local typedruns: any = loader("typedruns")
 local BUILD: any = ROOT .. "/build/core-units"
 local UNIT = "nupp.core.typedunits"
 local WAITS = "nupp.core.typedwaits"
@@ -594,6 +595,19 @@ do
     raising(kinds, g)
 end
 
+-- Those of tests/helpers/typedruns.nupp, which the interpreter runs too.
+local shared: any, methods: any = typedruns.programs(all)
+do
+    local runs: any = {}
+    for _, case in ipairs(typedruns.CASES) do
+        runs["runs." .. case.name] = true
+    end
+    for _, g in ipairs(shared) do
+        local list: any = runs[g.name] and programs or helpers
+        list[#list + 1] = g
+    end
+end
+
 -- A function in the text of the machine IR, called `name`, that takes `count` words. It
 -- goes to `callees[N]` where the word `picks` says is N, with the words `passes`, gives
 -- its result and leaves its status in the context.
@@ -679,7 +693,7 @@ local function module(): (any, any)
         types = all,
         functions = functions,
         entry = "",
-        methods = {},
+        methods = methods,
         imports = {},
         variables = VARIABLES,
         features = {}
@@ -743,6 +757,14 @@ local CASES: any = {
     {"deep", 500000, 1, 0, 125000250001},
     {"deep", 1 << 40, 1, 0, 0, "arena"}
 }
+
+-- A reason that isn't one of a failed check, which only has to be there.
+const ANY_REASON = "any"
+
+for _, case in ipairs(typedruns.CASES) do
+    local reason: any = case.gives == nil and ANY_REASON or nil
+    CASES[#CASES + 1] = {"runs." .. case.name, case.a, case.b, case.polls, case.gives or 0, reason}
+end
 
 -- How native/corec/nativearena.h ends a program whose calls fill the arena.
 const ARENA_OVERFLOW_STATUS = 70
@@ -857,7 +879,7 @@ end
 
 local numbers: any = {}
 for id, g in ipairs(programs) do
-    numbers[g.name:sub(#"typed." + 1)] = id
+    numbers[g.name:gsub("^typed%.", "")] = id
 end
 local passed, failures = 0, 0
 local asked: any = arg[1] or "all"
@@ -865,7 +887,8 @@ for _, mode in ipairs(asked == "all" and {"normal", "spill"} or {asked}) do
     local tool: any, bundle: any = linked(mode)
     for _, case in ipairs(CASES) do
         local reason: any = case[6]
-        local wants: any = {case[5], reason and reason ~= "arena" and FAILED + state.REASONS[reason] or 0, 0}
+        local code: any = state.REASONS[reason or ""] or 0
+        local wants: any = {case[5], reason and reason ~= "arena" and FAILED + code or 0, 0}
         for what, want in ipairs(wants) do
             local label: any = ("typed %s %s(%d, %d) waiting %d"):format(mode, case[1], case[2], case[3], case[4])
             local input: any, output: any = bundle .. ".in", bundle .. ".out"
@@ -888,7 +911,7 @@ for _, mode in ipairs(asked == "all" and {"normal", "spill"} or {asked}) do
             if status ~= 0 or not bytes or #bytes ~= 16 then
                 failures += 1
                 print(("FAIL %s: bridge %s %s"):format(label, tostring(status), text))
-            elseif what == 1 and reason then
+            elseif what == 1 and reason or what == 2 and reason == ANY_REASON and wordAt(bytes, 1) >= FAILED then
                 passed += 1
             elseif wordAt(bytes, 1) ~= want or wordAt(bytes, 2) ~= 0 then
                 failures += 1
