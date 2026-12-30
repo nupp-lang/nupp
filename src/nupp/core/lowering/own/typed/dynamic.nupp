@@ -14,15 +14,17 @@ const functions = require("nupp.core.lowering.own.typed.functions")
 const ir = require("nupp.compiler.backend.ir")
 const objects = require("nupp.core.lowering.own.typed.objects")
 const reading = require("nupp.core.lowering.own.typed.reading")
+const runtime = require("nupp.runtime.core.dynamic")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
 const state = require("nupp.core.lowering.own.typed.state")
 const values = require("nupp.runtime.vm.values")
 const {type Lowering} = require("nupp.core.lowering.own.typed.state")
 
 --- The runtime's part, each with the context first. `BOX` takes an i64 or a u64 and its
---- type, and gives the dynamic value, which has no object for 0. `IS` takes one and a
---- type, and gives whether it holds that. `UNBOX` gives the number one holds and ends
---- the claim on it, and `PEEK` only gives it.
+--- type, and gives the dynamic value, which has no object for 0. `IS` takes one and
+--- what the runtime knows a type as (`state.typeWord`, or `KNOWN`), and gives whether
+--- it holds that. `UNBOX` gives the number one holds and ends the claim on it, and
+--- `PEEK` only gives it.
 export const BOX = "nupp.runtime.core.dynamic.box"
 
 export const IS = "nupp.runtime.core.dynamic.is"
@@ -55,7 +57,7 @@ const ERROR_ADD = "nupp.runtime.core.failure.add"
 const ERROR_CODE = "nupp.runtime.core.failure.raised"
 
 --- What a wait has ahead of its operation's name.
-export const TASKS = "nupp.runtime.core.tasks."
+export const TASKS = "nupp.runtime.core.nativetasks."
 
 const NIL = values.NIL as integer
 const FALSE = values.FALSE as integer
@@ -78,6 +80,17 @@ const SMALL_TAG = 0x7ffe
 const SMALL_BITS = 32
 const TYPE_BITS = 16
 const SMALL: {[string]: integer} = {i8 = 1, u8 = 2, i16 = 3, u16 = 4, i32 = 5, u32 = 6, f32 = 7}
+
+-- What `IS` is given for a type that no layout stands for.
+const KNOWN: {
+    [string]: integer
+} = {
+    i64 = runtime.INTEGER as integer,
+    u64 = runtime.INTEGER as integer,
+    string = runtime.STRING as integer,
+    ["function"] = runtime.FUNCTION as integer,
+    ["table"] = runtime.TABLE as integer
+}
 
 -- An i64 that is 0, which is what a number the word holds whole is made of.
 const ZERO = values.TAG_INTEGER as integer
@@ -134,7 +147,7 @@ local function boxed(l: Lowering, type_: integer, parts: {integer}): integer
         return state.binary(l, ir.OP_BOR, value, state.word(l, OBJECT))
     end
 
-    return calls.run(l, BOX, {value, state.word(l, type_)}, true)
+    return calls.run(l, BOX, {value, state.word(l, KNOWN[kind] as integer)}, true)
 end
 
 -- Whether the dynamic value `value` doesn't hold what type `type_` is.
@@ -160,7 +173,10 @@ local function isNot(l: Lowering, value: integer, type_: integer): integer
         return state.literal(l, ir.I8, 0)
     end
 
-    return state.compare(l, state.EQUAL, calls.run(l, IS, {value, state.word(l, type_)}, true), state.word(l, 0))
+    local known = KNOWN[kind]
+    local wanted = known ~= nil and state.word(l, known) or state.typeWord(l, type_)
+
+    return state.compare(l, state.EQUAL, calls.run(l, IS, {value, wanted}, true), state.word(l, 0))
 end
 
 -- What the dynamic value `value` holds, which is of type `type_`. A claim on it goes to

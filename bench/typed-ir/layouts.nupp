@@ -1,0 +1,280 @@
+--[[
+What the typed IR's record layouts cost on graphs (specs/design/planning/rewrite-core/portable-ir-layout.md):
+bytes, and the time and memory it takes to open a module, verify it and read all of it. One
+row for each layout, over the same functions.
+
+    LIST=file-of-paths nupp run bench/typed-ir/layouts.nupp     # lowered programs, dumped
+    nupp run bench/typed-ir/layouts.nupp                        # functions made here
+
+A dumped program is a file of tokens, one a line: `n` a whole number, `f` a float, `s` a
+string with bytes as \ddd, `y` and `z` true and false, and `t` a table with how many items
+and other keys it has. TURNS is how often each is timed, 3 unless it is set, and the least
+time counts.
+]]
+local loader: any = require
+local admit: any = loader("nupp.core.ir.admit")
+local graphs: any = loader("nupp.core.ir.graph")
+local layout: any = loader("nupp.core.ir.layout")
+local lower: any = loader("nupp.compiler.ir.lower")
+local memory: any = loader("nupp.core.ir.memory")
+local modules: any = loader("nupp.core.ir.module")
+local records: any = loader("nupp.core.ir.records")
+local seal: any = loader("nupp.core.ir.seal")
+local units: any = loader("nupp.core.ir.unit")
+local view: any = loader("nupp.core.ir.view")
+
+local TURNS = math.tointeger(tonumber(os.getenv("TURNS") or "3") as number) as integer
+
+local function whole(text: string): integer
+    return math.tointeger(tonumber(text) as number) as integer
+end
+
+-- The next value of a dump.
+local function read(next: any): any
+    local line = next() as string
+    local what, rest = line:sub(1, 1), line:sub(2)
+    if what == "n" then
+        return whole(rest)
+    elseif what == "f" then
+        return tonumber(rest)
+    elseif what == "s" then
+        local text = rest:gsub("\\(%d%d%d)", function(code: string): string
+            return string.char(whole(code))
+        end)
+
+        return text
+    elseif what == "y" or what == "z" then
+        return what == "y"
+    end
+    local count, more = rest:match("(%d+) (%d+)")
+    local out: any = {}
+    for index = 1, whole(count as string) do
+        out[index] = read(next)
+    end
+    for _ = 1, whole(more as string) do
+        local key = read(next)
+        out[key] = read(next)
+    end
+
+    return out
+end
+
+-- The types that a dump says variables have, or none where the checker gave none.
+local function declared(types: any): any
+    for _, name in pairs(types) do
+        if name == false then
+            return {}
+        end
+    end
+
+    return types
+end
+
+-- The unit of the program dumped at `path`.
+local function dumped(path: string): any
+    local file = assert(io.open(path, "rb"))
+    local text = file:read("*a") as string
+    file:close()
+    local program = read(text:gmatch("[^\n]+"))
+    local unit = units.new("dumped")
+    local sources: any = {}
+    for index, f in ipairs(program.functions) do
+        sources[
+            index
+        ] = {
+            id = f.id,
+            graph = {module = f.module, name = f.name, nparams = f.nparams, blocks = f.blocks, constants = f.constants},
+            typed = {types = f.types, converted = f.converted, forms = f.forms, declared = declared(f.declared)},
+            variadic = f.variadic
+        }
+    end
+    for _, g in pairs(lower.lower(unit.types, sources, program.contracts, program.records)) do
+        unit.functions[#unit.functions + 1] = g
+    end
+    table.sort(unit.functions, function(a: any, b: any): boolean
+        return a.name < b.name
+    end)
+
+    return unit
+end
+
+-- Functions of straight arithmetic, `count` with `length` operations each, whose
+-- operands are `wide` or two.
+local function made(count: integer, length: integer, wide: integer): any
+    local unit = units.new("made")
+    local all = unit.types
+    local number: integer = graphs.typeOf(all, "i64")
+    local pack: integer = graphs.typeOf(all, "pack")
+    local plain: any = {type = number, mode = graphs.PLAIN, origin = 0}
+    local signature = {
+        parameters = {{type = number, mode = graphs.PLAIN, from = 0}},
+        results = {{type = number, mode = graphs.PLAIN, from = 0}},
+        fails = false,
+        suspends = false,
+        frees = false
+    }
+    for index = 1, count do
+        local g = graphs.new("f" .. tostring(index), signature)
+        local _, given = graphs.block(g, {plain})
+        local last: integer = given[1]
+        for at = 1, length do
+            if wide > 2 and at % 5 == 0 then
+                local operands: {integer} = {}
+                for each = 1, wide do
+                    local _, boxed = graphs.emit(
+                        g,
+                        "any.of",
+                        number,
+                        {last},
+                        {{type = graphs.typeOf(all, "any"), mode = graphs.OWN, origin = 0}},
+                        {owner = "unique"}
+                    )
+                    operands[each] = boxed[1]
+                end
+                local _, packed = graphs.emit(
+                    g,
+                    "pack.make",
+                    0,
+                    operands,
+                    {{type = pack, mode = graphs.OWN, origin = 0}},
+                    {owner = "unique"}
+                )
+                graphs.emit(g, "release", pack, {packed[1]}, {})
+            else
+                local _, sum = graphs.emit(g, "add.wrapping", number, {last, given[1]}, {plain})
+                last = sum[1]
+            end
+        end
+        graphs.emit(g, "return", 0, {last}, {})
+        unit.functions[index] = g
+    end
+
+    return unit
+end
+
+local record Row
+    bytes: integer
+    bodies: integer
+    open: number
+    verify: number
+    scan: number
+    kept: number
+    copied: integer
+    pages: integer
+    total: integer
+end
+
+-- Reads everything an executor would of each operation of `m`, and answers a sum of it
+-- so that none of it can be left out.
+local function scan(m: any): integer
+    local sum: integer = 0
+    for id = 0, modules.count(m, layout.FUNCTIONS) - 1 do
+        local v = view.open(m, id)
+        for at = 0, v.operations - 1 do
+            sum = (sum + (view.kindOf(v, at) as integer) + (view.argumentOf(v, at) as integer)) & 0xFFFFFF
+            for index = 0, view.operandCount(v, at) - 1 do
+                sum = (sum + (view.operand(v, at, index) as integer)) & 0xFFFFFF
+            end
+            sum = (sum + (view.resultOf(v, at) as integer)) & 0xFFFFFF
+        end
+    end
+
+    return sum
+end
+
+-- The seconds that `run` takes, and what it answers.
+local function timed(run: function(): any): (number, any)
+    local start = os.clock()
+    local answer = run()
+
+    return os.clock() - start, answer
+end
+
+local function measure(unit: any, shape: any, into: Row): nil
+    local bytes = seal.sealAs(unit, shape)
+    local open: number, verify: number, scanned: number = math.huge, math.huge, math.huge
+    local kept: number, copied: integer = 0, 0
+    for _ = 1, TURNS do
+        collectgarbage()
+        local before = collectgarbage("count") as number
+        local taken: number, m: any = timed(function(): any
+            return modules.openAs(memory.ofString(bytes), {}, shape)
+        end)
+        open = math.min(open, taken)
+        local a: any = admit.new(m)
+        taken = timed(function(): any
+            admit.all(a)
+
+            return nil
+        end)
+        verify = math.min(verify, taken)
+        copied = m.memory.copied
+        collectgarbage()
+        kept = (collectgarbage("count") as number) - before
+        taken = timed(function(): any
+            return scan(m)
+        end)
+        scanned = math.min(scanned, taken)
+    end
+    into.bytes += #bytes
+    into.open += open
+    into.verify += verify
+    into.scan += scanned
+    into.kept += kept
+    into.copied += copied
+    local traced = memory.traced(bytes)
+    local m = modules.openAs(traced, {}, shape)
+    into.pages += memory.pageCount(traced) as integer
+    into.bodies += (modules.count(m, layout.BODIES) as integer) * 4
+    for id = 0, modules.count(m, layout.FUNCTIONS) - 1 do
+        into.total += modules.functionWord(m, id, layout.FUNCTION_OPERATIONS) as integer
+    end
+end
+
+local function report(name: string, all: {any}): nil
+    print(name)
+    print("layout   bytes      body/op  pages to open  open ms  verify ms  scan ms  copied     kept KB")
+    for _, shape in ipairs(records.LAYOUTS) do
+        local row = Row(
+            bytes = 0,
+            bodies = 0,
+            open = 0,
+            verify = 0,
+            scan = 0,
+            kept = 0,
+            copied = 0,
+            pages = 0,
+            total = 0
+        )
+        for _, unit in ipairs(all) do
+            measure(unit, shape, row)
+        end
+        print(
+            (
+                "%-8s %-10d %-8.1f %-14d %-8.1f %-10.1f %-8.1f %-10d %.0f"
+            ):format(
+                shape.name,
+                row.bytes,
+                row.bodies / row.total,
+                row.pages,
+                row.open * 1000,
+                row.verify * 1000,
+                row.scan * 1000,
+                row.copied,
+                row.kept
+            )
+        )
+    end
+end
+
+local list = os.getenv("LIST")
+if list ~= nil then
+    local all: {any} = {}
+    for path in io.lines(list) do
+        all[#all + 1] = dumped(path as string)
+    end
+    report(("%d programs"):format(#all), all)
+else
+    report("arithmetic: 200 functions of 50 operations", {made(200, 50, 2)})
+    report("wide operands: 200 functions of 50 operations", {made(200, 50, 8)})
+end

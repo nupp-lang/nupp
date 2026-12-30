@@ -402,7 +402,30 @@ function M.aPathGoesThroughAList(): nil
     end
 end
 
--- A list is made, grows, and gives back what was put in it.
+-- A list is made, grows, and gives back what was put in it. A list the function owns,
+-- read outside it: the read has taken no claim, so the list goes once, where the
+-- failure edge ends it.
+function M.aFailedReadLeavesItsObjectAlone(): nil
+    local t = types()
+    local small = number(t.k, "i8")
+    local g, p = begin(
+        "lost",
+        {takes(t.nodes, graph.OWN), takes(t.i64, graph.PLAIN)},
+        {takes(small, graph.PLAIN)},
+        true
+    )
+    local size = emit(g, "load", small, {p[1], p[2]}, {plain(small)}, {path = {graph.AT, SIZE}}, {
+        {to = 2, passes = {p[1]}}
+    })
+    emit(g, "release", t.nodes, {p[1]}, {})
+    emit(g, "return", 0, {size}, {})
+    raising(t.k, g, {t.nodes})
+    each(t.k, g, function(h: Heap, call: function({integer}): Answer): nil
+        test.eq(reason(call({object(h, t.nodes), 0})), state.REASONS.index)
+        test.eq(living(h), 0)
+    end)
+end
+
 function M.aListGrowsAndShrinks(): nil
     local t = types()
     local g, p = begin("list", {takes(t.i64, graph.PLAIN)}, {takes(t.points, graph.OWN)}, true)

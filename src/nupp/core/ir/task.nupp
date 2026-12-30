@@ -6,19 +6,27 @@ operation it is at. A call leaves the frame at the call's operation, which says 
 results go and which edge an error takes, so nothing of a call is on the host's own stack
 and a task can be kept, looked at or dropped between any two operations.
 ]]
+local admit = require("nupp.core.ir.admit")
 local graphs = require("nupp.core.ir.graph")
+local modules = require("nupp.core.ir.module")
 local objects = require("nupp.core.ir.objects")
 local units = require("nupp.core.ir.unit")
+local view = require("nupp.core.ir.view")
 
 --- A function of the host: it is given what the call passes and gives what the call
 --- takes. It raises what the call raises, as a value of the interpreter or the text of
 --- an error.
 export type HostFunction = function(task: any, arguments: {any}): {any}
 
---- A unit ready to run.
+--- A module that runs.
 export record Program
-    unit: units.Unit
-    functions: {[string]: graphs.Graph}
+    module: modules.Module
+    types: modules.Types
+
+    --- The functions that are ready to run, and those by name that were asked for.
+    admitted: admit.Admitted
+
+    functions: {[string]: view.View | false}
     host: {[string]: HostFunction}
 
     --- The function that is a member of a type, by the type and then the member.
@@ -33,11 +41,14 @@ export record Program
 
     --- The metatable of strings, or nil.
     strings: objects.Object?
+
+    --- The types that are made of nothing, by their kind.
+    named: {[string]: integer}
 end
 
 --- A call of a function.
 export record Frame
-    graph: graphs.Graph
+    graph: view.View
     values: {[integer]: any}
 
     --- The operation to run next, or the call it waits for.
@@ -64,6 +75,10 @@ export record Frame
 
     --- The error it was given last and still has, which one from a drop is added to.
     raised: objects.Raised?
+
+    --- How it ends once what a standard unwind let go of has: `raise`, with `raised`,
+    --- or `dropped`.
+    leaves: string?
 end
 
 export record Task
@@ -91,12 +106,27 @@ export record Task
 
     --- The errors of drops and of cleanup that had none to be added to.
     lost: {string}
+
+    --- What it waits for, whose claim it keeps until it goes on.
+    waits: any
+end
+
+--- The function called `name`, which is admitted if it wasn't, or nil where the module
+--- has none.
+export function functionNamed(program: Program, name: string): view.View?
+    local known = program.functions[name]
+    if known == nil then
+        known = admit.named(program.admitted, name) or false
+        program.functions[name] = known
+    end
+
+    return known ~= false and known as view.View or nil
 end
 
 --- The first operand of operation `at` is number 0.
 export function operand(f: Frame, at: integer, index: integer): any
     local g = f.graph
-    local value = f.values[g.operands[g.operandStarts[at] + index]]
+    local value = f.values[view.operand(g, at, index)]
     if value == nil then
         objects.refuse(("%s: operation %d reads a value that isn't there"):format(g.name, at))
     end
@@ -107,7 +137,7 @@ end
 --- Every operand of operation `at` from `first` on.
 export function operandsFrom(f: Frame, at: integer, first: integer): {any}
     local out: {any} = {}
-    for index = first, f.graph.operandCounts[at] - 1 do
+    for index = first, view.operandCount(f.graph, at) - 1 do
         out[#out + 1] = operand(f, at, index)
     end
 
@@ -116,8 +146,7 @@ end
 
 --- Gives operation `at` its result number `index`, from 0.
 export function give(f: Frame, at: integer, index: integer, value: any): nil
-    local g = f.graph
-    f.values[g.defined[g.resultStarts[at] + index]] = value
+    f.values[view.resultOf(f.graph, at) + index] = value
 end
 
 --- The shape of type `number`.
@@ -126,7 +155,7 @@ export function shapeOf(program: Program, number: integer): objects.Shape
     if known ~= nil then
         return known as objects.Shape
     end
-    local row = program.unit.types.rows[number]
+    local row = program.types.rows[number]
     local ids: {integer}, owned: {integer} = {}, {}
     for _, field in ipairs(row.fields) do
         ids[#ids + 1] = field.id
@@ -155,12 +184,18 @@ end
 
 --- The number of the type of kind `kind` that is made of nothing.
 export function typeNamed(program: Program, kind: string): integer
-    return graphs.typeOf(program.unit.types, kind)
+    local known = program.named[kind]
+    if known == nil then
+        known = modules.typeNamed(program.module, kind)
+        program.named[kind] = known
+    end
+
+    return known as integer
 end
 
 --- `value`, of type `number`, as a dynamic value. An optional is what is in it.
 export function dynamicOf(program: Program, number: integer, value: any): any
-    local row = program.unit.types.rows[number]
+    local row = program.types.rows[number]
     if row.kind == "any" then
         return value
     elseif row.kind == "nil" or value is objects.Dynamic then
@@ -178,7 +213,7 @@ end
 
 --- What `held` holds as a value of type `number`, or nil where it holds another type.
 export function heldAs(program: Program, number: integer, held: any): any
-    local row = program.unit.types.rows[number]
+    local row = program.types.rows[number]
     if row.kind == "any" then
         return held
     elseif row.kind == "optional" then
@@ -230,7 +265,7 @@ export function describe(program: Program, raised: objects.Raised): string
     local value = raised.value
     local text = "nil"
     if value is objects.Dynamic then
-        local kind = program.unit.types.rows[value.type].kind
+        local kind = program.types.rows[value.type].kind
         local held = value.value
         text = (kind == "string" or type(held) == "number" or type(held) == "boolean") and tostring(held)
             or "a " .. kind
@@ -243,4 +278,37 @@ export function describe(program: Program, raised: objects.Raised): string
     end
 
     return text
+end
+
+--- A call of `g` that is at operation `at`.
+export function newFrame(g: view.View, values: {[integer]: any}, at: integer): Frame
+    return Frame(
+        graph = g,
+        values = values,
+        at = at,
+        closure = nil,
+        drops = nil,
+        floor = 0,
+        pack = nil,
+        takes = nil,
+        handles = nil,
+        raised = nil,
+        leaves = nil
+    )
+end
+
+--- A task of `program` without a call.
+export function newTask(program: Program): Task
+    return Task(
+        program = program,
+        frames = {},
+        status = "ready",
+        gives = {},
+        budget = -1,
+        cancelled = false,
+        pausing = false,
+        floor = 0,
+        lost = {},
+        waits = nil
+    )
 end

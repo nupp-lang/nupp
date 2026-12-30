@@ -1,0 +1,63 @@
+--[[
+The strings native code makes and is given (nupp.core.lowering.own.typed.functions).
+
+Native code has a string by the address of its header and counts who holds it. The
+runtime's own constructors count nothing, and answer a short string that is already there
+instead of another. So each string is taken over here: a new one gets its first claim and
+an old one another.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const corestrings = require("nupp.runtime.core.corestrings")
+const librarytexts = require("nupp.runtime.core.librarytexts")
+const nativeclaims = require("nupp.runtime.core.claims")
+const nativestate = require("nupp.runtime.core.nativestate")
+
+--- Gives the caller a claim on the string at `address`, which the runtime just
+--- answered. 0 stays 0.
+export function taken(ctx: voidptr, address: uint64): uint64
+    if address ~= 0ULL then
+        nativestate.taken(ctx, values.TAG_OBJ | address)
+    end
+
+    return address
+end
+
+--- Text `id` of nupp.runtime.core.librarytexts as a string, with a claim.
+export function text(ctx: voidptr, id: uint64): uint64
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local state = corestrings.Builder(0ULL, 0ULL)
+        local guard = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        if librarytexts.append(h, builder, id) ~= 0ULL then
+            corestrings.release(builder)
+            error("not enough memory")
+        end
+
+        return taken(ctx, corestrings.finish(h, builder))
+    end
+end
+
+--- Joins the `count` strings whose addresses are where a call leaves its results, and
+--- gives the new one with a claim, or 0 where there is no room for it.
+export function concat(ctx: voidptr, count: uint64): uint64
+    @unsafe do
+        local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+        local state = corestrings.Builder(0ULL, 0ULL)
+        local guard = corestrings.open(h, state as corestrings.Builder*)
+        local builder = state as corestrings.Builder*
+        local index: uint64 = 0ULL
+        while index < count do
+            if corestrings.appendString(h, builder, native.load64(ctx, nativestate.resultAt(index))) ~= 0ULL then
+                corestrings.release(builder)
+                return 0ULL
+            end
+            index = index + 1ULL
+        end
+
+        return taken(ctx, corestrings.finish(h, builder))
+    end
+end
