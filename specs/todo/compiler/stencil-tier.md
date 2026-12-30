@@ -14,6 +14,8 @@ pinned seed -> compiler with both readers -> portable seed -> native compiler
 ## Requirements
 
 - Keep the pinned compiler usable at each step.
+- Choose the public wire layout from measured workloads before publishing
+  the first portable seed.
 - Remove the JIT, legacy producers and their development build options.
 - Support an interpreter-free native executable and an optional IR host.
 - Keep old readers for as long as a supported seed or image requires them.
@@ -27,6 +29,13 @@ Use the current decoder to bootstrap a compiler that can read the new
 format. Publish and verify a successor seed before changing syntax used
 by the compiler itself. A program built without interpreter support must
 still restore compatible native continuations.
+
+Use the [reader's provisional registry](core-interpreter.md#measurement)
+through native bring-up. Run the [layout benchmarks][layout] before
+publishing the registry. This lets the production paths inform the
+decision without requiring support for several public encodings.
+
+[layout]: ../../design/compiler/portable-ir-layout.md#choosing-the-layout
 
 ### Debugging
 
@@ -61,6 +70,7 @@ graph TD
     stencil_debug["stencil-debug Map breakpoints and publish code to perf (R8)"]
   end
   subgraph phase_stencil_self_host["stencil-self-host Bootstrap portable images"]
+    execution_layout["execution-layout Choose the portable wire layout"]
     execution_seed["execution-seed Publish a compatible seed"]
     execution_default["execution-default Switch both build profiles"]
   end
@@ -81,7 +91,8 @@ graph TD
   stencil_transfer --> stencil_hot_functions
   stencil_hot_functions --> stencil_stay
   stencil_stay --> stencil_debug
-  stencil_debug --> execution_seed
+  stencil_debug --> execution_layout
+  execution_layout --> execution_seed
   execution_seed --> execution_default
   execution_default --> execution_delete_vm
   execution_delete_vm --> stencil_speedup_gate
@@ -127,6 +138,10 @@ graph TD
     - Door: one-way: `NUPP_CORE_PERF` is a new environment variable with the values `map` and `jitdump`.
     - An in-process test sets a breakpoint at every position of a fixture function and stops at each in order, and on Linux reads every published function from the perf map and from the jitdump file.
 - [ ] `stencil-self-host` Bootstrap portable images (**PHASE**)
+  - [ ] `execution-layout` Choose the portable wire layout
+    - Door: one-way: portable modules expose stable operation tags, record strides, section framing, version rules and required features to external readers.
+    - Compare the control and all candidates on both gate hosts using the [production workloads](../../design/compiler/portable-ir-layout.md#workloads-for-the-production-writer). Publish the harness revision, raw trials, intervals, memory and copy counts, tradeoffs and reasons for the choice. A synthetic scan alone cannot choose the layout.
+    - Freeze the chosen registry and golden sections. Require identical canonical bytes across hosts, verified mapped and buffered results, and zero copied payload bytes and zero per-operation allocations on the compatible mapped path. Keep other candidates in the harness only.
   - [ ] `execution-seed` Publish a compatible seed (**MANUAL**)
     - Verify compiler, server and standard library built from the pinned seed. Record the new version and digest for each supported host. Run `nupp fixpoint --runtime core` before and after the pin moves.
   - [ ] `execution-default` Switch both build profiles

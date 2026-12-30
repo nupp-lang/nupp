@@ -60,6 +60,7 @@ it can change code quickly.
 | Implementation | Measured against | Task |
 | --- | --- | --- |
 | Interpreter | Today's guest interpreter | `interp-measured` |
+| Portable IR | Mapped, buffered and eager access on the same corpus | `ir-layout-measured` |
 | Development | The dev-binary budget and plugin costs | `native-dev-measured`, `ir-load-measured` |
 | Compiler on the new core | The rebuild budgets | `core-rebuild-measured` |
 | Owned backends | `clang -O2` on the same graph | `arm64-clang-comparison`, `arm64-compile-latency`, `opt-backend-quality` |
@@ -68,6 +69,17 @@ it can change code quickly.
 
 A measuring task is done when its numbers are recorded, whether or not they meet
 the target. Its phase PR lists the largest gaps, which the loop takes next.
+
+### Portable IR measurements
+
+The [migration](../compiler/stencil-tier.md#migration) fixes the public
+format before seed publication. Repeat the [layout benchmarks][ir]
+on the finished paths and records regressions. Keep candidate writers
+and the eager control in the benchmark harness. Production accepts only
+declared wire versions. Use the same workloads and admission policy in
+each pair. A skipped verifier or unmeasured first call changes the work.
+
+[ir]: ../../design/compiler/portable-ir-layout.md
 
 ### Limits
 
@@ -83,6 +95,7 @@ graph TD
   end
   subgraph phase_tune_native["tune-native Measure native builds and optional interpretation"]
     native_dev_measured["native-dev-measured Measure development builds on both machines"]
+    ir_layout_measured["ir-layout-measured Compare portable IR layouts on both machines"]
     ir_load_measured["ir-load-measured Measure portable modules and native packages"]
     core_rebuild_measured["core-rebuild-measured Measure the rebuild gate"]
   end
@@ -108,7 +121,8 @@ graph TD
   spec_collector_and_barrier[["spec collector-and-barrier"]]
   spec_regions[["spec regions"]]
   interp_measured --> native_dev_measured
-  native_dev_measured --> ir_load_measured
+  native_dev_measured --> ir_layout_measured
+  ir_layout_measured --> ir_load_measured
   ir_load_measured --> core_rebuild_measured
   core_rebuild_measured --> arm64_clang_comparison
   arm64_clang_comparison --> arm64_compile_latency
@@ -140,9 +154,12 @@ graph TD
   - [ ] `native-dev-measured` Measure development builds on both machines
     - Depends on spec: `native-code`
     - Report private body edit to runnable binary with verification, compilation, linking and packaging broken out. Count reused and changed objects.
+  - [ ] `ir-layout-measured` Compare portable IR layouts on both machines
+    - Run the [production workloads](../../design/compiler/portable-ir-layout.md#workloads-for-the-production-writer) over the control and 12-, 16- and 20-byte layouts. Compare cold and warm mappings, buffered reads and eager reconstruction. Check semantic equivalence, malformed inputs and identical results after incremental edits.
+    - Record the harness revision, raw trials, practical margins and paired intervals. Break out serialization, admission, first result, traversal, native compilation, total space, live mappings and copy counts. Include the compiler, LSP and plugin on each architecture. Report a missing cold-cache measurement explicitly.
+    - Require zero loader payload copies and zero per-operation heap allocations on the compatible mapped path. Report scratch, mutable optimization tables, mapping failures and fallback copies separately. Publish the evidence under `docs/evidence/portable-ir/`.
   - [ ] `ir-load-measured` Measure portable modules and native packages
     - Compare module size, verification time, startup, first call and peak memory for a portable plugin and its prebuilt equivalent. Record the interpreter's contribution to application size.
-
   - [ ] `core-rebuild-measured` Measure the rebuild gate
     - Depends on spec: `incremental-core`
     - The rebuild gate's report on both machines is recorded with the compiler running on the new core.

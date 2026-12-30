@@ -350,6 +350,7 @@ graph TD
   - [x] `incr-mapped-file` Map files read-only in the runtime (R5)
     - One interface maps a file read-only with POSIX `mmap` and Windows `MapViewOfFile`, its contracts pass under `scripts/core-bridge --sanitize --test`, and the suites that cover it pass on macOS, Linux and Windows.
   - [ ] `incr-disk-cache` Write the engine's tables in their in-memory layout (R5)
+    - Pin a portable generation in an LSP query while a compiler query publishes the next one. Read both through immutable views. After a private edit, count functions rechecked, sections reused and bytes written independently. After an ID shift, compare every affected reference and the final module with a fresh build. Drop old views and verify the old mapping is released.
     - A private cache with a mismatched layout is a miss. The portable module reader never treats that layout as input. Rebuilding private tables leaves the canonical portable module unchanged.
     - A warm `nupp check` of one file in the self-build reads only the entries its requests reach, as `timing.queries` reports.
     - An in-process test flips bytes in each cache file and deletes each one, and every check after it gives the same diagnostics as a cold run.
