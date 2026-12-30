@@ -14,7 +14,7 @@ local loader: any = require
 local io: any = io
 local arg: any = io.cli.args
 local runner: any = loader("nupp.core.unitrunner")
-local programtext: any = loader("nupp.core.programtext")
+local nativeprogram: any = loader("nupp.core.nativeprogram")
 local transport: any = loader("nupp.core.transportbundle")
 local sharedcache: any = loader("nupp.core.sharedcache")
 local ROOT: any = loader("nupp.core.compilerroot").resolve(arg[0], arg)
@@ -379,6 +379,111 @@ do
     emit(g, "dropped", 0, {}, {})
 end
 
+-- What the programs after this one need is only in a linked one: the constants of the unit
+-- and its module variables.
+const PLAIN_PROGRAMS = #programs
+const NAME = 2
+local text: any = graph.typeOf(all, "string")
+local named: any = graph.typeOf(all, "optional", {text})
+local callable: any = graph.typeOf(all, "function")
+const VARIABLES: any = {anything, named}
+
+-- Functions that the programs call as values.
+local helpers: any = {}
+
+local function helper(name: any): ...any
+    local g: any, p: any = begin("typed." .. name, {takes(i64, graph.PLAIN)}, {takes(i64, graph.PLAIN)}, true)
+    helpers[#helpers + 1] = g
+
+    return g, p
+end
+
+-- The length of a string of the unit, times `a`, and that of one kept in a variable, times
+-- `b`. Each run ends with the variable nil again.
+do
+    local g: any, p: any = program("text")
+    local hello: any = emit(g, "const.string", 0, {}, {trialheap.ref(text, 0)}, {constant = "héllo"})
+    local size: any = emit(g, "length", text, {hello}, {plain(i64)})
+    local kept: any = emit(
+        g,
+        "const.string",
+        0,
+        {},
+        {trialheap.ref(text, 0)},
+        {constant = ("a long string "):rep(20) .. "\0"}
+    )
+    local own_: any = emit(g, "claim", text, {kept}, {own(text)})
+    emit(g, "module.replace", named, {emit(g, "some", named, {own_}, {own(named)})}, {}, {field = NAME})
+    local after: any = emit(g, "module.load", named, {}, {trialheap.ref(named, 0, true)}, {field = NAME})
+    local there: any = emit(g, "unwrap.ref", named, {after}, {trialheap.ref(text, after, true)}, nil, {
+        {to = 2, passes = {}}
+    })
+    local long: any = emit(g, "length", text, {there}, {plain(i64)})
+    local one: any = emit(g, "mul.wrapping", i64, {p[1], size}, {plain(i64)})
+    local other: any = emit(g, "mul.wrapping", i64, {p[2], long}, {plain(i64)})
+    emit(g, "module.replace", named, {emit(g, "const.nil", named, {}, {own(named)})}, {}, {field = NAME})
+    emit(g, "return", 0, {emit(g, "add.wrapping", i64, {one, other}, {plain(i64)})}, {})
+    raising(kinds, g)
+end
+
+-- A function that captures nothing and one that has the program's `b` and a node, both as
+-- values.
+do
+    local double: any, d: any = helper("double")
+    emit(double, "return", 0, {
+        emit(double, "mul.checked", i64, {d[1], constant(double, 2)}, {plain(i64)}, nil, {{to = 2, passes = {}}})
+    }, {})
+    raising(kinds, double)
+
+    local adds: any, e: any = helper("adds")
+    local more: any = emit(adds, "capture", i64, {}, {plain(i64)}, {field = 1})
+    local with: any = emit(adds, "capture", node, {}, {trialheap.ref(node, 0)}, {field = 2})
+    local size: any = emit(adds, "load", i64, {with}, {plain(i64)}, {path = {SIZE}})
+    local first: any = emit(adds, "add.wrapping", i64, {e[1], more}, {plain(i64)})
+    emit(adds, "return", 0, {emit(adds, "add.wrapping", i64, {first, size}, {plain(i64)})}, {})
+
+    local g: any, p: any = program("called")
+    local nobody: any = emit(g, "const.nil", maybe, {}, {own(maybe)})
+    local held: any = made(g, constant(g, 1000), nobody, {to = 5, passes = {nobody}})
+    local plainly: any = emit(g, "const.function", 0, {}, {trialheap.ref(callable, 0)}, {
+        name = "typed.double",
+        signature = double.signature
+    })
+    local value: any = emit(
+        g,
+        "closure",
+        0,
+        {p[2], held},
+        {own(callable)},
+        {
+            name = "typed.adds",
+            owner = "shared",
+            signature = {
+                parameters = {takes(i64, graph.PLAIN), takes(node, graph.OWN)},
+                results = {},
+                fails = false,
+                suspends = false,
+                frees = false
+            }
+        },
+        {{to = 4, passes = {}}}
+    )
+    local does: any = double.signature
+    local twice: any = emit(g, "call.value", 0, {plainly, p[1]}, {plain(i64)}, {signature = does}, {
+        {to = 3, passes = {value}}
+    })
+    local whole: any = emit(g, "call.value", 0, {value, twice}, {plain(i64)}, {signature = does}, {
+        {to = 3, passes = {value}}
+    })
+    jump(g, 2, {whole, value})
+    local q: any = block(g, {plain(i64), own(callable)})
+    emit(g, "release", callable, {q[2]}, {})
+    emit(g, "return", 0, {q[1]}, {})
+    raising(kinds, g, {callable})
+    raising(kinds, g)
+    raising(kinds, g, {maybe})
+end
+
 -- A function in the text of the machine IR, called `name`, that takes `count` words. It
 -- goes to `callees[N]` where the word `picks` says is N, with the words `passes`, gives
 -- its result and leaves its status in the context.
@@ -419,6 +524,35 @@ local function dispatching(name: any, count: any, first: any, picks: any, passes
     lines[#lines + 1] = "}"
     local f: any = reader.read(table.concat(lines, "\n") .. "\n")[1]
     -- The reader takes a function outside the text for one of C's.
+    for _, signature in ipairs(f.signatures) do
+        signature.convention = machine.INTERNAL
+    end
+
+    return f
+end
+
+-- A function called `name` that takes `count` words and gives what `callee` does for the
+-- words `passes`.
+local function forwarding(name: any, count: any, first: any, callee: any, passes: any): any
+    local parameters: any, words: any, passed: any = {}, {}, {}
+    for index = 1, count do
+        parameters[index], words[index] = ("v%d: i64"):format(index - 1), "i64"
+    end
+    for index in ipairs(passes) do
+        passed[index] = "i64"
+    end
+    local f: any = reader.read(
+        table.concat({
+            ("function %%%s(%s) -> i64 tail {"):format(name, table.concat(words, ", ")),
+            ("sig0 = (%s) -> i64 tail"):format(table.concat(passed, ", ")),
+            ("fn1 = %%%s sig0"):format(callee),
+            ("block0(%s):"):format(table.concat(parameters, ", ")),
+            table.concat(first, "\n"),
+            ("v100 = call fn1(%s)"):format(table.concat(passes, ", ")),
+            "return v100",
+            "}"
+        }, "\n") .. "\n"
+    )[1]
     for _, signature in ipairs(f.signatures) do
         signature.convention = machine.INTERNAL
     end
@@ -474,10 +608,27 @@ const STANDS: any = {
 -- How many frames of the programs that call themselves stand at once, at most.
 const DEPTHS: any = {["typed.fib"] = 32, ["typed.gcd"] = 32, ["typed.chain"] = 1024}
 
--- The unit's machine code by name.
+-- Gives `f` the names of the fixtures that stand in for what it calls.
+local function standing(f: any): nil
+    for index, import in ipairs(f.importNames) do
+        f.importNames[index] = STANDS[import] or import
+    end
+end
+
+local function given(out: any): any
+    local made: any = {}
+    for name, f in pairs(out) do
+        made[name] = {machine = f, depth = DEPTHS[name]}
+    end
+
+    return made
+end
+
+-- The machine code by name of the programs that need no more of a unit.
 local function code(): any
     local out: any, starts: any, resumes: any = {}, {}, {}
-    for id, g in ipairs(programs) do
+    for id = 1, PLAIN_PROGRAMS do
+        local g: any = programs[id]
         verifier.verify(g, all)
         local f: any = lowering.lower(g, all, trial.LAYOUT, id)
         out[f.name] = f
@@ -489,9 +640,7 @@ local function code(): any
         end
     end
     for _, f in pairs(out) do
-        for index, import in ipairs(f.importNames) do
-            f.importNames[index] = STANDS[import] or import
-        end
+        standing(f)
     end
     out[UNIT .. ".program"] = dispatching(UNIT .. ".program", 4, {}, "v1", {"v0", "v2", "v3"}, starts)
     out[
@@ -505,12 +654,62 @@ local function code(): any
         resumes
     )
     out[UNIT .. ".describe"] = writing(UNIT .. ".describe", layouts())
-    local given: any = {}
-    for name, f in pairs(out) do
-        given[name] = {machine = f, depth = DEPTHS[name]}
+
+    return given(out)
+end
+
+-- The unit of every program, for nupp.core.nativeprogram.
+local function unitOf(): any
+    local functions: any = {}
+    for _, list in ipairs({programs, helpers}) do
+        for _, g in ipairs(list) do
+            verifier.verify(g, all)
+            functions[#functions + 1] = g
+        end
     end
 
-    return given
+    return {
+        module = "typed",
+        types = all,
+        functions = functions,
+        entry = "",
+        methods = {},
+        imports = {},
+        variables = VARIABLES,
+        features = {}
+    }
+end
+
+-- The code beside the unit's in a linked program: what goes to a program or on with one,
+-- and the runtime's functions that the fixtures stand in for.
+local function around(): any
+    local out: any, starts: any = {}, {}
+    for id, g in ipairs(programs) do
+        starts[id] = {id, g.name}
+    end
+    out[UNIT .. ".program"] = dispatching(UNIT .. ".program", 4, {}, "v1", {"v0", "v2", "v3"}, starts)
+    out[
+        UNIT .. ".goOn"
+    ] = forwarding(
+        UNIT .. ".goOn",
+        5,
+        {"v10 = load.i64 v1", "v11 = load.i64 v1+8", "v12 = iconst.i64 " .. FRAME_BYTES, "v13 = iadd v1, v12"},
+        nativeprogram.ENTER,
+        {"v0", "v10", "v13", "v11", "v2", "v3", "v4"}
+    )
+    for name, count in pairs({
+        ["nupp.runtime.core.failure.made"] = 3,
+        ["nupp.runtime.core.tasks.poll"] = 2,
+        ["nupp.runtime.core.continuation.save"] = 5
+    }) do
+        local passes: any = {}
+        for index = 1, count do
+            passes[index] = "v" .. index - 1
+        end
+        out[name] = forwarding(name, count, {}, STANDS[name], passes)
+    end
+
+    return given(out)
 end
 
 -- An error is the reason with this added (nupp.core.typedfailure).
@@ -543,6 +742,18 @@ local CASES: any = {
     {"outer", 6, 4, 13, 83},
     {"outer", 6, 4, 24, 83}
 }
+
+-- What runs only where the programs are linked.
+local LINKED: any = {
+    {"text", 1, 0, 0, 6},
+    {"text", 3, 2, 0, 580},
+    {"called", 21, 7, 0, 1049},
+    {"called", 1 << 62, 7, 0, 0, "overflow"},
+    {"chain", 100000, 1, 0, 4999950000}
+}
+if arg[2] ~= nil then
+    table.move(LINKED, 1, #LINKED, #CASES + 1, CASES)
+end
 
 local function quote(value: any): any
     return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
@@ -613,6 +824,7 @@ for name, file in pairs({
     ["nupp.core.typedfailure"] = HERE .. "typedfailure.nupp",
     ["nupp.runtime.core.claims"] = ROOT .. "/src/nupp/runtime/core/claims.nupp",
     ["nupp.runtime.core.objects"] = ROOT .. "/src/nupp/runtime/core/objects.nupp",
+    ["nupp.runtime.core.nativeprogram"] = ROOT .. "/src/nupp/runtime/core/nativeprogram.nupp",
     ["nupp.runtime.vm.claims"] = ROOT .. "/src/nupp/runtime/vm/claims.nupp",
     ["nupp.runtime.vm.nativeobjects"] = ROOT .. "/src/nupp/runtime/vm/nativeobjects.nupp",
     ["nupp.runtime.vm.weaklinks"] = ROOT .. "/src/nupp/runtime/vm/weaklinks.nupp"
@@ -632,7 +844,7 @@ local function linked(mode: any): (any, any)
             bundle,
             runner.build(
                 fixtures,
-                {{UNIT, "run", 5}},
+                {{UNIT, "run", 6}},
                 mode,
                 sharedcache.directory("kernels"),
                 nil,
@@ -649,8 +861,23 @@ local function linked(mode: any): (any, any)
     local lines: any = {}
     local entries: any = {"nupp.core.unitentry.prepare", "nupp.core.unitentry.finish", UNIT .. ".run"}
     local roots: any = {{"nupp.core.unitentry", "prepare"}, {"nupp.core.unitentry", "finish"}, {UNIT, "run"}}
-    local spills: any = programtext.emit(
-        {modules = fixtures, roots = roots, code = code(), entries = entries},
+    local spills: any = nativeprogram.emit(
+        {
+            unit = unitOf(),
+            places = {
+                results = trial.LAYOUT.results,
+                scope = trial.LAYOUT.scope,
+                constants = trial.LAYOUT.constants,
+                status = STATUS
+            },
+            codeOf = function(name: any): any
+                return state.REASONS[name]
+            end,
+            modules = fixtures,
+            roots = roots,
+            code = around(),
+            entries = entries
+        },
         target,
         mode,
         sharedcache.directory("kernels"),
@@ -687,7 +914,7 @@ for _, mode in ipairs(asked == "all" and {"normal", "spill"} or {asked}) do
         for what, want in ipairs(wants) do
             local label: any = ("typed %s %s(%d, %d) waiting %d"):format(mode, case[1], case[2], case[3], case[4])
             local input: any, output: any = bundle .. ".in", bundle .. ".out"
-            write(input, packed({0, numbers[case[1]], case[2], case[3], case[4], what - 1}))
+            write(input, packed({0, numbers[case[1]], case[2], case[3], case[4], what - 1, 0}))
             os.remove(output)
             local status: any, text: any = shell(
                 ("%s %s %s %s"):format(tool, quote(bundle), quote(input), quote(output))

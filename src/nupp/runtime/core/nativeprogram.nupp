@@ -1,0 +1,74 @@
+--[[
+Readies the data of a program of native code before its first function runs: what its
+constants are that only the running program can make.
+
+A program brings a description (nupp.core.nativeprogram writes it), which is all words:
+where the layouts of its types are, where its run of constants is, where a context has the
+address of that run, how many things there are to make, and four words for each: what it is,
+the place in the run it goes to, and two more that depend on what it is.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const values = require("nupp.runtime.vm.values")
+const nativeclaims = require("nupp.runtime.core.claims")
+const objects = require("nupp.runtime.core.objects")
+const strings = require("nupp.runtime.core.corestrings")
+
+const WORD_BYTES: uint64 = 8ULL
+const ENTRY_WORDS: uint64 = 4ULL
+const FIRST_ENTRY: uint64 = 32ULL
+
+--- A string: the address of its bytes and how many there are.
+export const STRING: uint64 = 1ULL
+
+--- A function that captures nothing: the address of its `closure` constant.
+export const FUNCTION: uint64 = 2ULL
+
+--- An object: the number of its type.
+export const OBJECT: uint64 = 3ULL
+
+--- A word to put in the object that place already has: how far into it, and the word.
+export const WORD: uint64 = 4ULL
+
+local function wordAt(address: uint64, index: uint64): uint64
+    return native.load64(native.pointer(address + index * WORD_BYTES), 0)
+end
+
+--- Readies the heap and the constants of the program that `description` tells of. All
+--- it makes stays until the program ends.
+export function start(ctx: voidptr, description: uint64): nil
+    objects.start(ctx, wordAt(description, 0ULL))
+    local run = wordAt(description, 1ULL)
+    native.store64(ctx, native.index(wordAt(description, 2ULL)), run)
+    local count = wordAt(description, 3ULL)
+    local index: uint64 = 0ULL
+    while index < count do
+        local entry = description + FIRST_ENTRY + index * ENTRY_WORDS * WORD_BYTES
+        local kind = wordAt(entry, 0ULL)
+        local place = run + wordAt(entry, 1ULL) * WORD_BYTES
+        local a, b = wordAt(entry, 2ULL), wordAt(entry, 3ULL)
+        if kind == WORD then
+            native.store64(native.pointer(wordAt(place, 0ULL) + a), 0, b)
+        else
+            local made: uint64 = 0ULL
+            if kind == STRING then
+                @unsafe do
+                    local h = native.pointer(nativeclaims.heapOf(ctx)) as heap.Heap*
+                    made = strings.make(h, a, b) & values.PAYLOAD
+                end
+            elseif kind == FUNCTION then
+                made = objects.makeClosure(ctx, a)
+            else
+                made = objects.make(ctx, a)
+            end
+            @unsafe do
+                local o = native.pointer(made) as heap.Header*
+                o.epoch = nativeobjects.IMMORTAL
+            end
+            native.store64(native.pointer(place), 0, made)
+        end
+        index = index + 1ULL
+    end
+end

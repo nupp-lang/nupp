@@ -10,6 +10,7 @@ const guestscope = require("nupp.runtime.core.guestscope")
 const nativeclaims = require("nupp.runtime.core.claims")
 const objects = require("nupp.runtime.core.objects")
 const failure = require("nupp.core.typedfailure")
+const nativeprogram = require("nupp.runtime.core.nativeprogram")
 const waits = require("nupp.core.typedwaits")
 
 const LAYOUT_BYTES: uint64 = 4096ULL
@@ -47,7 +48,7 @@ local function room(borrows a: arena.Arena*, bytes: uint64): uint64
     end
 end
 
-local function contextOf(borrows a: arena.Arena*, borrows h: heap.Heap*): uint64
+local function contextOf(borrows a: arena.Arena*, borrows h: heap.Heap*, description: uint64): uint64
     local services = room(a, native.sizeOf<guestscope.Services>())
     @unsafe do
         native.store64(
@@ -64,9 +65,13 @@ local function contextOf(borrows a: arena.Arena*, borrows h: heap.Heap*): uint64
     local at = room(a, waits.CONTEXT_BYTES)
     local ctx = native.pointer(at)
     native.store64(ctx, context.SERVICE_SCOPE, services)
-    local layouts = room(a, LAYOUT_BYTES)
-    describe(ctx, layouts)
-    objects.start(ctx, layouts)
+    if description ~= 0ULL then
+        nativeprogram.start(ctx, description)
+    else
+        local layouts = room(a, LAYOUT_BYTES)
+        describe(ctx, layouts)
+        objects.start(ctx, layouts)
+    end
 
     return at
 end
@@ -114,14 +119,23 @@ local function finish(ctx: voidptr, value: uint64, more: uint64): uint64
 end
 
 --- Runs program `which`, whose polls wait `polls` times. Answers its result for `what`
---- 0, its status for 1 and how many objects it left for 2.
-export function run(which: uint64, a: uint64, b: uint64, polls: uint64, what: uint64): uint64
+--- 0, its status for 1 and how many objects it left for 2. `description` is that of a linked
+--- program (nupp.core.nativeprogram), whose constants aren't counted as left, or 0.
+export function run(
+    which: uint64,
+    a: uint64,
+    b: uint64,
+    polls: uint64,
+    what: uint64,
+    description: uint64
+): uint64
     local answer: uint64 = 0ULL
     do
         local arena_ = arena.open(67108864ULL)
         @unsafe do
             local h = heap.create(arena_)
-            local ctx = native.pointer(contextOf(arena_, h))
+            local ctx = native.pointer(contextOf(arena_, h, description))
+            local before = h.liveCount
             local more = room(arena_, waits.MOST_FRAMES * 8ULL)
             native.store64(ctx, waits.POLLS, polls)
             answer = finish(ctx, program(ctx, which, a, b), more)
@@ -131,7 +145,7 @@ export function run(which: uint64, a: uint64, b: uint64, polls: uint64, what: ui
                 local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
                 while claims.drain(h, q, 1000ULL) do
                 end
-                answer = h.liveCount
+                answer = h.liveCount - before
             end
             -- What the programs call has to be in the unit, and none of this runs.
             if what == 3ULL then
@@ -142,6 +156,7 @@ export function run(which: uint64, a: uint64, b: uint64, polls: uint64, what: ui
                 objects.make(ctx, a)
                 objects.makeList(ctx, a, b)
                 objects.grow(ctx, a)
+                objects.makeClosure(ctx, a)
                 waits.poll(ctx)
                 waits.save(ctx, a, b, b)
             end

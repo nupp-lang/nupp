@@ -22,11 +22,25 @@ export type Source = {
     code: {[string]: runner.Given},
 
     --- The functions the C around it calls.
-    entries: {string}
+    entries: {string},
+
+    --- The text of its data, if it has any.
+    data: string?
 }
 
-local function symbolOf(name: string, prefix: string): string
-    return prefix .. SYMBOL_PREFIX .. name:gsub("[^%w]", "_")
+-- What the platform `target` puts ahead of a name of C.
+local function prefixOf(target: string): string
+    return target:find("darwin", 1, true) and "_" or ""
+end
+
+--- The symbol the platform `target` knows function `name` by. Two names may share
+--- one, which `emit` refuses.
+export function symbolOf(name: string, target: string): string
+    local spelled = name:gsub("[^%w]", function(mark: string): string
+        return mark == "." and "_" or ("_%02x"):format(mark:byte() as integer)
+    end)
+
+    return prefixOf(target) .. SYMBOL_PREFIX .. spelled
 end
 
 --- Writes `source` for the platform `target` and answers how many bytes of the arena
@@ -57,11 +71,10 @@ export function emit(
         code.depth = given.depth
         codes[name] = code
     end
-    local prefix = target:find("darwin", 1, true) and "_" or ""
     local symbols: {[string]: string}, exported: {[string]: boolean} = {}, {}
     local used: {[string]: string} = {}
     for name in pairs(codes) do
-        local symbol = symbolOf(name, prefix)
+        local symbol = symbolOf(name, target)
         assert(used[symbol] == nil, "two functions have the symbol " .. symbol)
         used[symbol], symbols[name] = name, symbol
     end
@@ -73,11 +86,12 @@ export function emit(
         symbols = symbols,
         exported = exported,
         c = function(name: string): string
-            return prefix .. name
+            return prefixOf(target) .. name
         end
     }
 
     local extent = place.backend.runtime.assembly(text, place.options, write)
+    write(source.data or "")
     if target:find("linux", 1, true) then
         write(".section .note.GNU-stack,\"\",@progbits\n")
     end
