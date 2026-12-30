@@ -1,0 +1,482 @@
+--[[
+The blocks and edges the lowering to the typed IR writes (nupp.compiler.ir.lower): what a
+block is passed, where an error and a drop go, and jumps and branches between blocks.
+]]
+
+const places = require("nupp.compiler.ir.places")
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+const facts = require("nupp.compiler.ir.facts")
+const ownedblocks = require("nupp.compiler.ir.ownedblocks")
+const {type Open, type Ways} = require("nupp.compiler.ir.ownedblocks")
+const graphs = require("nupp.core.ir.graph")
+const {type Defined, type Edge, type Passed, type Signature} = require("nupp.core.ir.graph")
+const {
+    LANDED,
+    type Place,
+    type Scope,
+    constantOf,
+    convert,
+    defined,
+    held,
+    none,
+    operate,
+    refuse,
+    sourceOf,
+    sweep,
+    typeOf
+} = require("nupp.compiler.ir.places")
+
+const PLAIN = graphs.PLAIN
+const REF = graphs.REF
+const OWN = graphs.OWN
+
+--- What a block to write is passed: the values standing for those `needed`, what else
+--- the block has to end, and the error on its way.
+export record Carried
+    passes: {integer}
+    sources: {[integer]: integer}
+    pending: integer
+end
+
+export function carry(p: Place, needed: {integer}): Carried
+    local out = Carried(passes = {}, sources = {}, pending = 0)
+    local spots: {[integer]: integer} = {}
+
+    local function add(value: integer): integer
+        local place = spots[value]
+        if place == nil then
+            place = #out.passes + 1
+            out.passes[place], spots[value] = value, place
+        end
+
+        return place as integer
+    end
+
+    for _, value in ipairs(p.s.owed) do
+        local place = add(value)
+        if value == p.s.pending then
+            out.pending = place
+        end
+    end
+    for _, value in ipairs(needed) do
+        local there = p.at[value]
+        if there ~= nil and out.sources[value] == nil then
+            local g = p.of.w.g
+            if g.modes[there] ~= OWN or spots[there] ~= nil then
+                out.sources[value] = add(there as integer)
+            end
+        end
+    end
+
+    return out
+end
+
+--- Starts a block that is passed what `carried` says, after an error where it is
+--- `failed`. It goes on for block `p.id` from `now`, in `mode`.
+export function resume(p: Place, carried: Carried, failed: boolean, mode: string, now: integer): (Place, integer)
+    local w = p.of.w
+    local parameters: {Defined} = {}
+    if failed then
+        parameters[1] = ownedblocks.defined(w, p.of.k.error, OWN)
+    end
+    for _, value in ipairs(carried.passes) do
+        parameters[
+            #parameters + 1
+        ] = {type = w.g.types[value], mode = w.g.modes[value], origin = w.g.origins[value], loaned = false}
+    end
+    local s, values = ownedblocks.open(w, parameters)
+    local before: integer = failed and 1 or 0
+    local q = places.Place(
+        of = p.of,
+        id = p.id,
+        mode = mode,
+        s = s,
+        at = {},
+        now = now,
+        building = {},
+        making = {},
+        asked = p.asked,
+        stopped = false
+    )
+    for source, place in pairs(carried.sources) do
+        q.at[source] = values[before + place]
+    end
+    if carried.pending > 0 then
+        s.pending = values[before + carried.pending]
+    end
+
+    return q, failed and values[1] or 0
+end
+
+local function blockParameters(sc: Scope, id: integer): {integer}
+    local out: {integer} = {}
+    for _, value in ipairs(sc.its.source.graph.blocks[id].params) do
+        out[#out + 1] = value
+    end
+    for _, value in ipairs(sc.live[id]) do
+        out[#out + 1] = value
+    end
+
+    return out
+end
+
+-- The number of the block for block `id` in `mode`.
+local function blockFor(sc: Scope, id: integer, mode: string): integer
+    local key = id .. ":" .. mode
+    local number = sc.blocks[key]
+    if number == nil then
+        number = ownedblocks.reserve(sc.w, function(): nil
+            local w = sc.w
+            local parameters: {Defined} = {}
+            if mode == "error" then
+                parameters[1] = ownedblocks.defined(w, sc.k.error, OWN)
+            end
+            local values = blockParameters(sc, id)
+            for _, value in ipairs(values) do
+                local lent = value <= sc.its.source.graph.nparams
+                parameters[
+                    #parameters + 1
+                ] = ownedblocks.defined(w, facts.typeOf(sc.k, sc.its, value), lent and REF or OWN, lent and -value or 0)
+            end
+            local s, made = ownedblocks.open(w, parameters)
+            local before: integer = mode == "error" and 1 or 0
+            local p = places.Place(
+                of = sc,
+                id = id,
+                mode = mode,
+                s = s,
+                at = {},
+                now = 0,
+                building = {},
+                making = {},
+                asked = {},
+                stopped = false
+            )
+            for index, value in ipairs(values) do
+                p.at[value] = made[before + index]
+            end
+            if mode == "error" then
+                s.pending = made[1]
+            end
+            sweep(p)
+            sc.run(p, 1)
+        end)
+        sc.blocks[key] = number as integer
+    end
+
+    return number as integer
+end
+
+--- Ends the block of `p` by going to block `id` in `mode` with `items`, one for each of
+--- its own parameters: what stands for it, or 0 for nil.
+export function goTo(p: Place, items: {integer}, id: integer, mode: string): nil
+    local sc = p.of
+    local params = sc.its.source.graph.blocks[id].params
+    local left: {[integer]: integer} = {}
+    for _, item in ipairs(items) do
+        left[item] = (left[item] or 0) + 1
+    end
+    local passes: {integer} = {}
+    if mode == "error" then
+        passes[1] = p.s.pending
+    end
+    for index, item in ipairs(items) do
+        local want = typeOf(p, params[index])
+        left[item] = (left[item] as integer) - 1
+        passes[#passes + 1] = item == 0 and none(p, want) or convert(p, item, want, true, left[item] == 0)
+    end
+    for _, value in ipairs(sc.live[id]) do
+        passes[#passes + 1] = held(p, value)
+    end
+    local kept: {[integer]: boolean} = {}
+    for _, value in ipairs(passes) do
+        kept[value] = true
+    end
+    ownedblocks.releaseAll(sc.w, p.s, kept)
+    graphs.emit(sc.w.g, "jump", 0, {}, {}, nil, {{to = blockFor(sc, id, mode), passes = passes}})
+    p.stopped = true
+end
+
+-- Where an error of operation `p.now` lands: the edge taken there, and what the values
+-- of the block after a call stand for.
+local type Landing = {
+    edge: any,
+    after: {[integer]: integer}
+}
+
+-- The operations that only make a value, which can stand between a call and the
+-- question whether an error landed.
+const QUIET: {[string]: boolean} = {K = true, Nil = true}
+
+local function landingOf(p: Place): Landing?
+    local g = sourceOf(p)
+    local block = g.blocks[p.id]
+    local after: {[integer]: integer} = {}
+    local from = p.now + 1
+    if p.now > #block.op then
+        if block.term.kind ~= "invoke" then
+            return nil
+        end
+        local edge = block.term.edges[1]
+        block, from = g.blocks[edge.target], 1
+        for index, value in ipairs(block.params) do
+            after[value] = edge.args[index - (#block.params - #edge.args)] or 0
+        end
+    end
+    local asked: integer? = nil
+    for at = from, #block.op do
+        if asked == nil and block.op[at] == "LibCall" and corelibrary.split(block.args[at][1]) == LANDED then
+            asked = block.dst[at]
+        elseif asked ~= nil and not QUIET[block.op[at]] then
+            return nil
+        end
+    end
+    if asked == nil or block.term.kind ~= "branch" or block.term.value ~= asked then
+        return nil
+    end
+
+    return {edge = block.term.edges[2], after = after}
+end
+
+-- The edge for an operation of `p` whose error lands at `landing`, or whose task is
+-- dropped there: it goes to the cleanup in `mode`.
+local function landing(p: Place, found: Landing, mode: string): Edge
+    local sc = p.of
+    local wanted: {integer} = {}
+    for index, value in ipairs(found.edge.args) do
+        wanted[index] = found.after[value] or value
+    end
+    local needed: {integer} = {}
+    for _, value in ipairs(wanted) do
+        needed[#needed + 1] = value
+    end
+    for _, value in ipairs(sc.live[found.edge.target]) do
+        needed[#needed + 1] = value
+    end
+    local carried = carry(p, needed)
+    local target = ownedblocks.reserve(sc.w, function(): nil
+        local q, raised = resume(p, carried, mode == "error", mode, p.now)
+        q.s.pending = raised
+        local items: {integer} = {}
+        for index, value in ipairs(wanted) do
+            local there = q.at[value]
+            local constant = value > 0 and there == nil and constantOf(sc, value) or nil
+            if there ~= nil then
+                items[index] = there as integer
+            elseif constant ~= nil then
+                refuse(p, "a constant is passed to a cleanup")
+            else
+                items[index] = 0
+            end
+        end
+        goTo(q, items, found.edge.target, mode)
+    end)
+
+    return {to = target, passes = carried.passes}
+end
+
+--- Where an operation of `p` goes when it fails, and when the task is dropped there.
+export function waysAt(p: Place): Ways
+    local w = p.of.w
+
+    return {
+        fails = function(s: Open): Edge
+            if p.mode == "" then
+                local found = landingOf(p)
+                if found ~= nil then
+                    return landing(p, found as Landing, "error")
+                end
+            elseif p.mode == "drop" then
+                return ownedblocks.losing(w, s)
+            end
+
+            return ownedblocks.failing(w, s)
+        end,
+        drops = function(s: Open): Edge
+            if p.mode == "" then
+                local found = landingOf(p)
+                if found ~= nil then
+                    return landing(p, found as Landing, "drop")
+                end
+            end
+
+            return ownedblocks.dropping(w, s)
+        end
+    }
+end
+
+--- Calls by operation `name`, whose operands ahead of the signature's are `ahead`. It
+--- leaves by `ways`, or as any other operation of `p`.
+export function call(
+    p: Place,
+    name: string,
+    ahead: {integer},
+    operands: {integer},
+    signature: Signature,
+    called: string?,
+    code: string?,
+    ways: Ways?
+): {integer}
+    local w = p.of.w
+    local all: {integer}, taken: {integer} = {}, {}
+    for _, value in ipairs(ahead) do
+        all[#all + 1] = value
+    end
+    for index, value in ipairs(operands) do
+        all[#all + 1] = value
+        if signature.parameters[index].mode == OWN then
+            taken[#taken + 1] = value
+        end
+    end
+    local gives: {Defined} = {}
+    for index, passed in ipairs(signature.results) do
+        gives[index] = defined(p, passed.type, passed.mode, 0)
+    end
+
+    return operate(
+        p,
+        name,
+        0,
+        all,
+        taken,
+        gives,
+        {signature = signature, name = called, code = code, point = signature.suspends and ownedblocks.point(w) or nil},
+        ownedblocks.waysOf(w, signature, ways or waysAt(p))
+    )
+end
+
+--- The signature of something that can do anything, which reads `parameters`.
+export function unknown(p: Place, parameters: {Passed}, results: {Passed}): Signature
+    local _ = p
+
+    return {parameters = parameters, results = results, fails = true, suspends = true, frees = true}
+end
+
+export function passed(p: Place, number: integer, mode: integer): Passed
+    return facts.passed(p.of.k, number, mode)
+end
+
+--- The edge a branch takes to `edge`'s block. Where the block isn't passed just what
+--- `p` has, one between them does the rest.
+export function branchTo(p: Place, edge: any): Edge
+    local sc = p.of
+    local g = sc.w.g
+    local params = sourceOf(p).blocks[edge.target].params
+    local passes: {integer} = {}
+    if p.mode == "error" then
+        passes[1] = p.s.pending
+    end
+    local seen: {[integer]: boolean} = {}
+    local claims: integer = p.mode == "error" and 1 or 0
+    local fits = true
+    for index, value in ipairs(edge.args) do
+        local there = held(p, value)
+        fits = fits and not seen[there] and g.types[there] == typeOf(p, params[index]) and g.modes[there] ~= REF
+        seen[there] = g.modes[there] ~= PLAIN
+        claims += g.modes[there] == OWN and 1 or 0
+        passes[#passes + 1] = there
+    end
+    for _, value in ipairs(sc.live[edge.target]) do
+        passes[#passes + 1] = held(p, value)
+    end
+    if fits and claims == #p.s.owed then
+        return {to = blockFor(sc, edge.target, p.mode), passes = passes}
+    end
+    local needed: {integer} = {}
+    for _, value in ipairs(edge.args) do
+        needed[#needed + 1] = value
+    end
+    for _, value in ipairs(sc.live[edge.target]) do
+        needed[#needed + 1] = value
+    end
+    local carried = carry(p, needed)
+    local target = ownedblocks.reserve(sc.w, function(): nil
+        local q = resume(p, carried, false, p.mode, p.now)
+        local items: {integer} = {}
+        for index, value in ipairs(edge.args) do
+            items[index] = held(q, value)
+        end
+        goTo(q, items, edge.target, p.mode)
+    end)
+
+    return {to = target, passes = carried.passes}
+end
+
+export function jumpTo(p: Place, edge: any): nil
+    local items: {integer} = {}
+    for index, value in ipairs(edge.args) do
+        items[index] = held(p, value)
+    end
+    goTo(p, items, edge.target, p.mode)
+end
+
+-- Each value terminator `term` reads or passes on.
+local function passedOn(term: any): {integer}
+    local out: {integer} = {}
+    for _, value in ipairs(term.args or {}) do
+        out[#out + 1] = value
+    end
+    for _, value in ipairs(term.values or {}) do
+        out[#out + 1] = value
+    end
+    for _, value in ipairs({term.value or 0, term.callee or 0, term.spread or 0}) do
+        if value > 0 then
+            out[#out + 1] = value
+        end
+    end
+    for _, edge in ipairs(term.edges or {}) do
+        for _, value in ipairs(edge.args) do
+            out[#out + 1] = value
+        end
+    end
+
+    return out
+end
+
+--- Works out where each block last reads each value, and which of the function's
+--- parameters it or a later one reads.
+export function lastReads(sc: Scope): nil
+    local g = sc.its.source.graph
+    local live: {{[integer]: boolean}} = {}
+    for id, block in ipairs(g.blocks) do
+        local last: {[integer]: integer} = {}
+        for at, op in ipairs(block.op) do
+            for index = (facts.IMMEDIATES[op] or 0) + 1, #block.args[at] do
+                last[block.args[at][index]] = at
+            end
+            if block.dst[at] ~= nil and block.dst[at] ~= 0 then
+                sc.made[block.dst[at]] = {block = id, at = at}
+            end
+        end
+        for _, value in ipairs(passedOn(block.term)) do
+            last[value] = #block.op + 1
+        end
+        sc.last[id], live[id] = last, {}
+        for value in pairs(last) do
+            if value <= g.nparams then
+                live[id][value] = true
+            end
+        end
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for id = #g.blocks, 1, -1 do
+            for _, edge in ipairs(g.blocks[id].term.edges or {}) do
+                for value in pairs(live[edge.target]) do
+                    if not live[id][value] or (sc.last[id][value] or 0) <= #g.blocks[id].op then
+                        live[id][value], sc.last[id][value], changed = true, #g.blocks[id].op + 1, true
+                    end
+                end
+            end
+        end
+    end
+    for id in ipairs(g.blocks) do
+        local list: {integer} = {}
+        for value in pairs(live[id]) do
+            list[#list + 1] = value
+        end
+        table.sort(list)
+        sc.live[id] = list
+    end
+end

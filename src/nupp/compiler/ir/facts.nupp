@@ -30,7 +30,6 @@ export record Known
     kinds: {[integer]: string}
 
     gives: {string}?
-    callers: {[integer]: boolean}
 end
 
 --- The numbers of the types every function uses.
@@ -274,8 +273,7 @@ export function of(k: Kinds, sources: {Source}, contracts: {any}, declared: Reco
             cells = {},
             packs = packsOf(source),
             kinds = {},
-            gives = nil,
-            callers = {}
+            gives = nil
         )
     end
     -- What a closure's captures are is known from the function inside it, or from the

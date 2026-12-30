@@ -1,0 +1,243 @@
+--[[
+Operators in the lowering to the typed IR (nupp.compiler.ir.lower): typed ones on numbers,
+Lua's on dynamic values, tests for nil and truth, and calls of the library.
+]]
+
+const facts = require("nupp.compiler.ir.facts")
+const graphs = require("nupp.core.ir.graph")
+const library = require("nupp.compiler.ir.library")
+const {type Passed, type Signature} = require("nupp.core.ir.graph")
+const {
+    type Place,
+    boolean,
+    borrow,
+    convert,
+    defined,
+    held,
+    one,
+    onlyFails,
+    refuse,
+    typeOf,
+    typed
+} = require("nupp.compiler.ir.places")
+const {call, passed} = require("nupp.compiler.ir.blocks")
+
+const PLAIN = graphs.PLAIN
+const REF = graphs.REF
+const OWN = graphs.OWN
+
+-- The operation each typed instruction on numbers is, its type, and whether it can
+-- fail.
+const NUMERIC: {[string]: {
+    name: string,
+    on: string,
+    fails: boolean
+}} = {
+    ["ADD.I64"] = {name = "add.checked", on = "i64", fails = true},
+    ["SUB.I64"] = {name = "sub.checked", on = "i64", fails = true},
+    ["MUL.I64"] = {name = "mul.checked", on = "i64", fails = true},
+    ["WADD.I64"] = {name = "add.wrapping", on = "i64", fails = false},
+    ["WSUB.I64"] = {name = "sub.wrapping", on = "i64", fails = false},
+    ["WMUL.I64"] = {name = "mul.wrapping", on = "i64", fails = false},
+    ["MOD.I64"] = {name = "mod.floor", on = "i64", fails = true},
+    ["IDIV.I64"] = {name = "div.floor", on = "i64", fails = true},
+    ["NEG.I64"] = {name = "neg.checked", on = "i64", fails = true},
+    ["BAND.I64"] = {name = "and", on = "i64", fails = false},
+    ["BOR.I64"] = {name = "or", on = "i64", fails = false},
+    ["BXOR.I64"] = {name = "xor", on = "i64", fails = false},
+    ["BNOT.I64"] = {name = "not", on = "i64", fails = false},
+    ["SHL.I64"] = {name = "shift.left", on = "i64", fails = false},
+    ["SHR.I64"] = {name = "shift.right", on = "i64", fails = false},
+    ["SAR.I64"] = {name = "shift.arithmetic", on = "i64", fails = false},
+    ["ADD.F64"] = {name = "add.float", on = "f64", fails = false},
+    ["SUB.F64"] = {name = "sub.float", on = "f64", fails = false},
+    ["MUL.F64"] = {name = "mul.float", on = "f64", fails = false},
+    ["DIV.F64"] = {name = "div.float", on = "f64", fails = false},
+    ["NEG.F64"] = {name = "neg.float", on = "f64", fails = false}
+}
+
+const COMPARES: {[string]: {
+    order: string,
+    on: string
+}} = {
+    ["LT.I64"] = {order = "lt", on = "i64"},
+    ["LE.I64"] = {order = "le", on = "i64"},
+    ["EQ.I64"] = {order = "eq", on = "i64"},
+    ["LT.F64"] = {order = "lt", on = "f64"},
+    ["LE.F64"] = {order = "le", on = "f64"},
+    ["EQ.F64"] = {order = "eq", on = "f64"}
+}
+
+--- The operators on dynamic values, by the operation or library call that is one.
+export const DYNAMIC: {
+    [string]: string
+} = {Add = "add", Sub = "sub", Mul = "mul", Mod = "mod", Lt = "lt", Le = "le", Eq = "eq"}
+
+export const DYNAMIC_CALLS: {
+    [string]: string
+} = {
+    CONCAT2 = "concat",
+    DIVIDE = "div",
+    FLOOR_DIVIDE = "idiv",
+    POW = "pow",
+    BAND = "band",
+    BOR = "bor",
+    BXOR = "bxor",
+    SHL = "shl",
+    SHR = "shr"
+}
+
+export const DYNAMIC_UNARY: {[string]: string} = {UNM = "unm", BNOT = "bnot"}
+
+--- Whether a value is neither nil nor false.
+export function truth(p: Place, value: integer): integer
+    local k = p.of.k
+    local there = held(p, value)
+    local number = typed(p, there)
+    local row = k.all.rows[number]
+    if number == k.bool then
+        return there
+    elseif number == k.none then
+        return boolean(p, false)
+    elseif row.kind == "optional" and row.of[1] ~= k.bool then
+        return one(p, "is.some", row.of[1], {there}, {}, defined(p, k.bool, PLAIN))
+    elseif row.kind == "optional" or number == k.any then
+        return one(p, "any.truthy", 0, {borrow(p, value, k.any)}, {}, defined(p, k.bool, PLAIN))
+    end
+
+    return boolean(p, true)
+end
+
+--- An operation on numbers in its typed form.
+export function numeric(p: Place, form: any, args: {integer}, first: integer): integer
+    local k = p.of.k
+    local compares = COMPARES[form.name]
+    local row = NUMERIC[form.name]
+    local on: integer = 0
+    if compares ~= nil then
+        on = graphs.typeOf(k.all, (compares as any).on)
+    elseif row ~= nil then
+        on = graphs.typeOf(k.all, (row as any).on)
+    end
+    local operands: {integer} = {}
+    for index, read in ipairs(form.reads) do
+        local value = borrow(p, args[first + index], facts.numberOf(k, read))
+        operands[index] = on > 0 and convert(p, value, on, false, false) or value
+    end
+    if compares ~= nil then
+        return one(p, "compare", on, operands, {}, defined(p, k.bool, PLAIN), {order = (compares as any).order})
+    elseif row ~= nil then
+        return one(
+            p,
+            (row as any).name,
+            on,
+            operands,
+            {},
+            defined(p, on, PLAIN),
+            nil,
+            (row as any).fails and onlyFails(p) or nil
+        )
+    elseif form.name == "MOV.I" or form.name == "MOV.F" then
+        return operands[1]
+    elseif form.name == "POPCNT.I32" then
+        local word = graphs.typeOf(k.all, "u32")
+        local low = one(p, "narrow.wrapping", word, operands, {}, defined(p, word, PLAIN))
+
+        return one(p, "count.ones", word, {low}, {}, defined(p, k.i64, PLAIN))
+    end
+
+    return refuse(p, "has no operation for " .. form.name)
+end
+
+--- Whether `value` can be an object that has metamethods.
+export function canHaveMethods(p: Place, value: integer): boolean
+    local rows = p.of.k.all.rows
+    local row = rows[typeOf(p, value)]
+    if row.kind == "optional" then
+        row = rows[row.of[1]]
+    end
+
+    return row.kind == "any" or row.kind == "table" or row.kind == "record" or row.kind == "pack"
+end
+
+-- The signature of a call that reads `parameters`, where `fails` and `frees` say what
+-- it does by itself and `runs` that it can run code of the program, which can do
+-- anything.
+local function reading(
+    parameters: {Passed},
+    results: {Passed},
+    fails: boolean,
+    frees: boolean,
+    runs: boolean
+): Signature
+    return {parameters = parameters, results = results, fails = fails or runs, suspends = runs, frees = frees or runs}
+end
+
+--- An operator on dynamic values. Two values are compared by a metamethod only where
+--- both are objects.
+export function dynamic(p: Place, name: string, code: string, args: {integer}): integer
+    local any = p.of.k.any
+    local operands: {integer}, parameters: {Passed} = {}, {}
+    local objects: integer = 0
+    for index, value in ipairs(args) do
+        operands[index], parameters[index] = borrow(p, value, any), passed(p, any, REF)
+        objects += canHaveMethods(p, value) and 1 or 0
+    end
+    local runs = objects > (code == "eq" and 1 or 0)
+    local signature = reading(parameters, {passed(p, any, OWN)}, code ~= "eq", false, runs)
+
+    return call(p, name, {}, operands, signature, nil, code)[1]
+end
+
+--- Whether `value` is nil, for a comparison with one.
+export function isNil(p: Place, value: integer): integer
+    local k = p.of.k
+    local there = held(p, value)
+    local row = k.all.rows[typed(p, there)]
+    if typed(p, there) == k.none then
+        return boolean(p, true)
+    elseif row.kind == "any" then
+        return one(p, "any.is", k.any, {there}, {}, defined(p, k.bool, PLAIN), {type = k.none})
+    elseif row.kind ~= "optional" then
+        return boolean(p, false)
+    end
+    local some = one(p, "is.some", row.of[1], {there}, {}, defined(p, k.bool, PLAIN))
+
+    return one(p, "not.bool", 0, {some}, {}, defined(p, k.bool, PLAIN))
+end
+
+--- Calls `name` of the library with the borrows `operands`, whose types are `kinds`.
+export function libraryCall(
+    p: Place,
+    name: string,
+    suffix: string,
+    operands: {integer},
+    kinds: {integer},
+    gives: integer,
+    objects: boolean
+): integer
+    local row = library.rowOf(name)
+    local parameters: {Passed} = {}
+    for index, kind in ipairs(kinds) do
+        parameters[index] = passed(p, kind, REF)
+    end
+    local runs = row.runs == "always" or row.runs == "objects" and objects
+    local signature = reading(parameters, {passed(p, gives, OWN)}, row.fails, row.frees, runs)
+
+    return call(p, "call.library", {}, operands, signature, name .. suffix)[1]
+end
+
+--- A string of strings and numbers.
+export function concatenated(p: Place, args: {integer}): integer
+    local k = p.of.k
+    local parts: {integer} = {}
+    for index, value in ipairs(args) do
+        if typeOf(p, value) == k.string then
+            parts[index] = held(p, value)
+        else
+            parts[index] = libraryCall(p, "TOSTRING", "", {borrow(p, value, k.any)}, {k.any}, k.string, false)
+        end
+    end
+
+    return one(p, "string.concat", 0, parts, {}, defined(p, k.string, OWN), {owner = "shared"}, onlyFails(p))
+end

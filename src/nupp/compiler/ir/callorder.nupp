@@ -1,0 +1,95 @@
+--[[
+The order to lower a program's functions in, so that what those a function calls can do
+is known before it: each group of functions that call each other comes after every group
+it calls.
+]]
+
+const {type Source} = require("nupp.compiler.ir.facts")
+
+-- The functions `source` calls, by id, in the order of its calls.
+local function calledBy(source: Source, contracts: {any}, known: {[integer]: Source}): {integer}
+    local out: {integer}, seen: {[integer]: boolean} = {}, {}
+    for _, block in ipairs(source.graph.blocks) do
+        local contract = block.term.contract ~= nil and contracts[(block.term.contract as integer) + 1] or nil
+        if contract ~= nil and not contract.protected and not contract.handled then
+            local target: integer? = contract.target
+            if target ~= nil and known[target as integer] ~= nil and not seen[target as integer] then
+                out[#out + 1], seen[target as integer] = target as integer, true
+            end
+        end
+    end
+
+    return out
+end
+
+--- A function whose calls are being followed.
+local record Visit
+    id: integer
+    calls: {integer}
+    next: integer
+end
+
+--- The groups of `sources`, by id, whose calls `contracts` describe. One of a single
+--- function that calls itself is a group that does. `repeats` says which groups do.
+export function of(sources: {Source}, contracts: {any}): ({{integer}}, {boolean})
+    local known: {[integer]: Source} = {}
+    for _, source in ipairs(sources) do
+        known[source.id] = source
+    end
+    -- Tarjan's strongly connected components, whose order is this one.
+    local groups: {{integer}}, repeats: {boolean} = {}, {}
+    local number: {[integer]: integer}, low: {[integer]: integer} = {}, {}
+    local open: {integer}, isOpen: {[integer]: boolean} = {}, {}
+    local selves: {[integer]: boolean} = {}
+    local count: integer = 0
+
+    local function enter(visits: {Visit}, id: integer): nil
+        count += 1
+        number[id], low[id] = count, count
+        open[#open + 1], isOpen[id] = id, true
+        visits[#visits + 1] = Visit(id = id, calls = calledBy(known[id] as Source, contracts, known), next = 1)
+    end
+
+    local function close(id: integer): nil
+        local group: {integer} = {}
+        repeat
+            local each = table.remove(open) as integer
+            isOpen[each] = nil
+            group[#group + 1] = each
+        until each == id
+        table.sort(group)
+        groups[#groups + 1] = group
+        repeats[#groups] = #group > 1 or selves[id] == true
+    end
+
+    for _, source in ipairs(sources) do
+        local visits: {Visit} = {}
+        if number[source.id] == nil then
+            enter(visits, source.id)
+        end
+        while #visits > 0 do
+            local visit = visits[#visits]
+            local target = visit.calls[visit.next]
+            visit.next += 1
+            if target == nil then
+                visits[#visits] = nil
+                if low[visit.id] == number[visit.id] then
+                    close(visit.id)
+                end
+                if #visits > 0 then
+                    local caller = visits[#visits].id
+                    low[caller] = math.min(low[caller] as integer, low[visit.id] as integer)
+                end
+            elseif number[target] == nil then
+                enter(visits, target)
+            elseif isOpen[target] then
+                low[visit.id] = math.min(low[visit.id] as integer, number[target] as integer)
+                if target == visit.id then
+                    selves[target] = true
+                end
+            end
+        end
+    end
+
+    return groups, repeats
+end

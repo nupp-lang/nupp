@@ -1,0 +1,350 @@
+--[[
+What the lowering to the typed IR (nupp.compiler.ir.lower) knows as it writes a block:
+what stands for each value of the graph it reads, and who owns it. A value is made another
+type, borrowed, claimed and released here, always for an operation that is being lowered.
+]]
+
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+const facts = require("nupp.compiler.ir.facts")
+const {type Kinds, type Known} = require("nupp.compiler.ir.facts")
+const ownedblocks = require("nupp.compiler.ir.ownedblocks")
+const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
+const graphs = require("nupp.core.ir.graph")
+const {type Defined} = require("nupp.core.ir.graph")
+
+const PLAIN = graphs.PLAIN
+const REF = graphs.REF
+const OWN = graphs.OWN
+
+export const LANDED: integer = corelibrary.id("LANDED")
+export const RERAISE: integer = corelibrary.id("RERAISE")
+
+export const SETMETATABLE: integer = corelibrary.id("SETMETATABLE")
+
+--- One function being lowered.
+export record Scope
+    k: Kinds
+    w: Writer
+    its: Known
+    known: {[integer]: Known}
+    contracts: {any}
+
+    -- Where an operation goes when it fails or is dropped, and what lowers a block from
+    -- one of its operations on. Both are set from outside, since they need this module.
+    ways: function(Place): Ways
+    run: function(Place, integer): nil
+
+    -- By block of the graph read: the function's parameters it or a later one reads,
+    -- and where it last reads each value.
+    live: {{integer}}
+    last: {{[integer]: integer}}
+
+    -- The number of the block written for a block and a mode.
+    blocks: {[string]: integer}
+
+    -- The operation that makes each value: its block and place.
+    made: {[integer]: {
+        block: integer,
+        at: integer
+    }}
+end
+
+--- A run of a block that is being written.
+export record Place
+    of: Scope
+    id: integer
+    mode: string
+    s: Open
+
+    -- What stands for each value of the graph read.
+    at: {[integer]: integer}
+
+    -- The operation being lowered. The terminator is past the last.
+    now: integer
+
+    -- The packs being put together, by the table that is one.
+    building: {[integer]: {integer}}
+
+    -- The objects being made, by the table that is one: the value of each field so far.
+    making: {[integer]: {[string]: integer}}
+
+    -- The results of asking whether an error landed.
+    asked: {[integer]: boolean}
+    stopped: boolean
+end
+
+export function refuse(p: Place, why: string): never
+    error(("lowering %s: block %d, operation %d: %s"):format(p.of.its.name, p.id, p.now, why), 0)
+end
+
+export function sourceOf(p: Place): any
+    return p.of.its.source.graph
+end
+
+export function typeOf(p: Place, value: integer): integer
+    return facts.typeOf(p.of.k, p.of.its, value)
+end
+
+export function typed(p: Place, value: integer): integer
+    return p.of.w.g.types[value]
+end
+
+--- The claim that keeps what `value` is alive, or the origin of a borrow.
+export function originOf(p: Place, value: integer): integer
+    local g = p.of.w.g
+
+    return g.modes[value] == OWN and value or g.modes[value] == REF and g.origins[value] or 0
+end
+
+export function defined(p: Place, number: integer, mode: integer, origin: integer?): Defined
+    return ownedblocks.defined(p.of.w, number, mode, origin)
+end
+
+--- The constant value `value` is, or nil.
+export function constantOf(sc: Scope, value: integer): any
+    local made = sc.made[value]
+    if made == nil then
+        return nil
+    end
+    local block = sc.its.source.graph.blocks[(made as any).block]
+    if block.op[(made as any).at] ~= "K" then
+        return nil
+    end
+
+    return sc.its.source.graph.constants[block.args[(made as any).at][1] + 1]
+end
+
+--- The word whose bytes, lowest first, are `bytes`.
+export function wordOf(bytes: string): integer
+    local word: integer = 0
+    for index = 8, 1, -1 do
+        word = word << 8 | bytes:byte(index)
+    end
+
+    return word
+end
+
+--- The number binary64 `bits` stand for.
+export function floatOf(bits: integer): number
+    local exponent = bits >> 52 & 0x7ff
+    local mantissa = bits & 0xfffffffffffff
+    local sign = bits >> 63 & 1 == 1 and -1.0 or 1.0
+    if exponent == 0x7ff then
+        return mantissa == 0 and sign / 0.0 or 0.0 / 0.0
+    elseif exponent == 0 then
+        return sign * mantissa * 2.0 ^ -1074
+    end
+
+    return sign * (1.0 + mantissa / 4503599627370496.0) * 2.0 ^ (exponent - 1023)
+end
+
+--- The integer `value` is a constant of, or nil.
+export function integerOf(sc: Scope, value: integer): integer?
+    local constant = constantOf(sc, value)
+    if constant == nil or constant.kind ~= "int64" then
+        return nil
+    end
+
+    return wordOf(constant.value)
+end
+
+--- An operation of `p`, which ends the claims `taken` and leaves by `ways`.
+export function operate(
+    p: Place,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    taken: {integer},
+    gives: {Defined},
+    immediates: any?,
+    ways: Ways?
+): {integer}
+    local position = sourceOf(p).blocks[p.id].pos[p.now] or 0
+    local _, results = ownedblocks.operate(
+        p.of.w,
+        p.s,
+        name,
+        argument,
+        operands,
+        taken,
+        gives,
+        immediates,
+        ways,
+        position
+    )
+
+    return results
+end
+
+export function one(
+    p: Place,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    taken: {integer},
+    gives: Defined,
+    immediates: any?,
+    ways: Ways?
+): integer
+    return operate(p, name, argument, operands, taken, {gives}, immediates, ways)[1]
+end
+
+export function onlyFails(p: Place): Ways
+    return {fails = p.of.ways(p).fails, drops = nil}
+end
+
+export function integerConstant(p: Place, held: integer): integer
+    return one(p, "const", p.of.k.i64, {}, {}, defined(p, p.of.k.i64, PLAIN), {constant = held})
+end
+
+export function boolean(p: Place, held: boolean): integer
+    return one(p, "const", p.of.k.bool, {}, {}, defined(p, p.of.k.bool, PLAIN), {constant = held})
+end
+
+export function none(p: Place, number: integer): integer
+    return one(p, "const.nil", number, {}, {}, defined(p, number, OWN))
+end
+
+--- `value` as one of type `want`: a claim where it is `owned`, or else something to
+--- read. `taking` says the claim `value` is can go into it.
+export function convert(p: Place, value: integer, want: integer, owned: boolean, taking: boolean): integer
+    local w, k = p.of.w, p.of.k
+    local have, mode = typed(p, value), w.g.modes[value]
+
+    -- What an operation that takes a claim is given.
+    local function given(): integer
+        if mode == PLAIN or mode == OWN and taking then
+            return value
+        end
+
+        return ownedblocks.claim(w, p.s, value)
+    end
+
+    if have == want then
+        return owned and given() or value
+    end
+    local to, from = k.all.rows[want], k.all.rows[have]
+    local origin = originOf(p, value)
+    if want == k.any then
+        -- One that may need a box owns it until the operation has read it.
+        if owned or graphs.boxed(k.all, have) then
+            local source = given()
+
+            return one(p, "any.of", have, {source}, {source}, defined(p, want, OWN), {owner = "shared"})
+        end
+
+        return one(p, "any.view", have, {value}, {}, defined(p, want, REF, origin))
+    elseif to.kind == "optional" and have == k.none then
+        return none(p, want)
+    elseif to.kind == "optional" and to.of[1] == have then
+        local source = given()
+
+        return one(p, "some", have, {source}, {source}, defined(p, want, OWN))
+    elseif have == k.any then
+        if owned and not graphs.plain(k.all, want) then
+            local source = given()
+
+            return one(p, "any.to", want, {source}, {source}, defined(p, want, OWN), nil, onlyFails(p))
+        end
+
+        return one(p, "any.ref", want, {value}, {}, defined(p, want, REF, origin), nil, onlyFails(p))
+    elseif from.kind == "optional" and from.of[1] == want then
+        if owned and not graphs.plain(k.all, want) then
+            local source = given()
+
+            return one(p, "unwrap", want, {source}, {source}, defined(p, want, OWN), nil, onlyFails(p))
+        end
+
+        return one(p, "unwrap.ref", want, {value}, {}, defined(p, want, REF, origin), nil, onlyFails(p))
+    elseif have == k.i64 and want == k.f64 then
+        return one(p, "to.float", want, {value}, {}, defined(p, want, PLAIN))
+    end
+    local through = convert(p, value, k.any, owned, taking)
+
+    return convert(p, through, want, owned, true)
+end
+
+--- What stands for `value`, which has to be there. A pack that was being put together
+--- is made as it is first read.
+export function held(p: Place, value: integer): integer
+    local parts = p.building[value]
+    if parts ~= nil then
+        p.building[value] = nil
+        p.at[value] = one(p, "pack.make", 0, parts as {integer}, parts as {integer}, defined(p, p.of.k.pack, OWN), {
+            owner = "shared"
+        })
+    end
+    local found = p.at[value]
+    if found == nil then
+        refuse(p, ("value %d isn't there"):format(value))
+    end
+
+    return found as integer
+end
+
+-- How often operation or terminator `p.now` reads `value`.
+local function reads(p: Place, value: integer): integer
+    local block = sourceOf(p).blocks[p.id]
+    local count: integer = 0
+    if p.now <= #block.op then
+        for index = (facts.IMMEDIATES[block.op[p.now]] or 0) + 1, #block.args[p.now] do
+            count += block.args[p.now][index] == value and 1 or 0
+        end
+    else
+        -- A terminator passes a value on after it has read it, so it takes none.
+        count = 2
+    end
+
+    return count
+end
+
+--- `value` to read, as one of type `want`.
+export function borrow(p: Place, value: integer, want: integer): integer
+    return convert(p, held(p, value), want, false, false)
+end
+
+--- `value` with a claim, as one of type `want`.
+export function own(p: Place, value: integer, want: integer): integer
+    local there = held(p, value)
+    local final = (p.of.last[p.id][value] or 0) <= p.now and reads(p, value) == 1
+
+    return convert(p, there, want, true, final)
+end
+
+--- Releases what nothing after the operation reads.
+export function sweep(p: Place): nil
+    local kept: {[integer]: boolean} = {}
+    if p.s.pending > 0 then
+        kept[p.s.pending] = true
+    end
+    for value, there in pairs(p.at) do
+        if (p.of.last[p.id][value] or 0) > p.now then
+            kept[there] = true
+        end
+    end
+    for _, parts in pairs(p.building) do
+        for _, part in ipairs(parts) do
+            kept[part] = true
+        end
+    end
+    for _, parts in pairs(p.making) do
+        for _, part in pairs(parts) do
+            kept[part] = true
+        end
+    end
+    ownedblocks.releaseAll(p.of.w, p.s, kept)
+end
+
+--- Has `value` stand for what operation `p.now` made for `dst`. A borrow of what may go
+--- is claimed.
+export function define(p: Place, dst: integer?, value: integer): nil
+    if dst == nil or dst == 0 then
+        return
+    end
+    local g = p.of.w.g
+    local made = convert(p, value, typeOf(p, dst as integer), g.modes[value] ~= REF, true)
+    if g.modes[made] == REF and (g.origins[made] ~= 0 or g.loaned[made]) then
+        made = ownedblocks.claim(p.of.w, p.s, made)
+    end
+    p.at[dst as integer] = made
+end

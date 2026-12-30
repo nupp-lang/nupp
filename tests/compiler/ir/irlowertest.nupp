@@ -110,7 +110,7 @@ return sum(10)
 ]]
         )
     )
-    test.eq(results[1].value or results[1], 55)
+    test.eq(results[1], 55)
 end
 
 function M.whatACallCanDoIsWhatItsCalleeDoes(): nil
@@ -179,7 +179,7 @@ local record Counter
     count: int64
     label: string?
 end
-function Counter.shown(self: Counter): string
+function Counter.shown(self): string
     return self.label or "none"
 end
 local function bump(c: Counter, by: int64): nil
@@ -189,12 +189,12 @@ end
 local function make(count: int64): Counter
     return Counter(count = count)
 end
-local function read(held: any): int64
-    return (held as Counter).count
+local function read(held: {Counter}): int64
+    return held[1].count
 end
 local c = make(3)
 bump(c, 4)
-return read(c), c:shown()
+return read({c}), c:shown()
 ]]
     )
     local make, bump = named(unit, "make"), named(unit, "bump")
