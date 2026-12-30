@@ -1,0 +1,234 @@
+--[[
+How a function is called through a dynamic value (`nupp.runtime.core.dynamic.call.enter`).
+Its caller has a pack and no signature, so what it enters is an adapter: a function of the
+typed IR that takes the function object and a pack it borrows, calls the object as a
+signature says, and gives the results as a pack. Waits, failures and claims are then what
+they are in any other function.
+
+One adapter serves every function object of its signature. What builds an image finds it
+by the object's layout number.
+]]
+const graphs = require("nupp.core.ir.graph")
+const operations = require("nupp.core.ir.operations")
+const owned = require("nupp.compiler.ir.ownedblocks")
+const units = require("nupp.core.ir.unit")
+const {type Defined, type Graph, type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
+const {type Open, type Ways, type Writer} = require("nupp.compiler.ir.ownedblocks")
+
+const PLAIN, OWN, REF = graphs.PLAIN, graphs.OWN, graphs.REF
+const CLOSURE, CONSTANT = operations.numberOf("closure"), operations.numberOf("const.function")
+
+--- What an adapter's name starts with, which no function of a program has.
+export const NAMED = "adapter "
+
+-- What an adapter is being written with.
+local type Writing = {
+    w: Writer,
+    s: Open,
+    ways: Ways,
+    any: integer,
+    pack: integer,
+    i64: integer
+}
+
+local function one(
+    to: Writing,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    taken: {integer},
+    gives: Defined,
+    immediates: any?,
+    ways: Ways?
+): integer
+    local _, results = owned.operate(
+        to.w,
+        to.s,
+        name,
+        argument,
+        operands,
+        taken,
+        {gives},
+        immediates as graphs.Immediates?,
+        ways
+    )
+
+    return results[1]
+end
+
+local function place(to: Writing, index: integer): integer
+    return one(to, "const", to.i64, {}, {}, owned.defined(to.w, to.i64, PLAIN), {constant = index})
+end
+
+-- The argument the pack `pack` has at `index` as a function takes it: a claim, or
+-- something to read. One of another type fails.
+local function argument(to: Writing, pack: integer, index: integer, passed: Passed): integer
+    local w, s = to.w, to.s
+    if passed.type == to.pack then
+        local all = owned.claim(w, s, pack)
+
+        return one(to, "pack.rest", 0, {all, place(to, index)}, {all}, owned.defined(w, to.pack, OWN), {
+            owner = "shared"
+        })
+    end
+    local held = one(
+        to,
+        "pack.get",
+        0,
+        {pack, place(to, index)},
+        {},
+        owned.defined(w, to.any, REF, to.w.g.origins[pack])
+    )
+    if passed.type ~= to.any then
+        held = one(
+            to,
+            "any.ref",
+            passed.type,
+            {held},
+            {},
+            owned.defined(w, passed.type, REF, to.w.g.origins[pack]),
+            nil,
+            {fails = to.ways.fails, drops = nil}
+        )
+    end
+
+    return w.g.modes[held] == REF and passed.mode == OWN and owned.claim(w, s, held) or held
+end
+
+-- `given`, of which `passed` says what it is, as a dynamic value with a claim.
+local function dynamic(to: Writing, given: integer, passed: Passed): integer
+    local w, s = to.w, to.s
+    local mine = w.g.modes[given] == REF and owned.claim(w, s, given) or given
+    if passed.type == to.any then
+        return mine
+    end
+
+    return one(to, "any.of", passed.type, {mine}, {mine}, owned.defined(w, to.any, OWN), {owner = "shared"})
+end
+
+--- The adapter called `name` for functions with `signature`.
+export function adapter(types: Types, name: string, signature: Signature): Graph
+    local closure = graphs.typeOf(types, "function")
+    local pack, any_ = graphs.typeOf(types, "pack"), graphs.typeOf(types, "any")
+    local g = graphs.new(name, {
+        parameters = {{type = closure, mode = REF, from = 0}, {type = pack, mode = REF, from = 0}},
+        results = {{type = pack, mode = OWN, from = 0}},
+        fails = false,
+        suspends = false,
+        frees = true
+    })
+    local w = owned.writer(g, types)
+    owned.reserve(w, function(): nil
+        local s, p = owned.open(w, {
+            {type = closure, mode = REF, origin = -1, loaned = false},
+            {type = pack, mode = REF, origin = -2, loaned = false}
+        })
+        local ways: Ways = {
+            fails = function(open: Open): graphs.Edge
+                return owned.failing(w, open)
+            end,
+            drops = function(open: Open): graphs.Edge
+                return owned.dropping(w, open)
+            end
+        }
+        local to: Writing = {w = w, s = s, ways = ways, any = any_, pack = pack, i64 = graphs.typeOf(types, "i64")}
+        local operands: {integer}, taken: {integer} = {p[1]}, {}
+        for index, passed in ipairs(signature.parameters) do
+            local given = argument(to, p[2], index - 1, passed)
+            operands[index + 1] = given
+            if passed.mode == OWN and g.modes[given] == OWN then
+                taken[#taken + 1] = given
+            end
+        end
+        local gives: {Defined} = {}
+        for index, passed in ipairs(signature.results) do
+            local from = passed.from > 0 and operands[passed.from + 1] or 0
+            local origin = from > 0 and g.modes[from] == REF and g.origins[from] or from
+            gives[index] = owned.defined(w, passed.type, passed.mode, origin)
+        end
+        local _, results = owned.operate(
+            w,
+            s,
+            "call.value",
+            0,
+            operands,
+            taken,
+            gives,
+            {signature = signature, point = signature.suspends and owned.point(w) or nil},
+            owned.waysOf(w, signature, ways)
+        )
+
+        -- A pack is the last result, and the values before it go ahead of what it has.
+        local ahead: {integer}, last: integer = {}, 0
+        for index, passed in ipairs(signature.results) do
+            if passed.type == pack then
+                last = passed.mode == OWN and results[index] or owned.claim(w, s, results[index])
+            else
+                ahead[#ahead + 1] = dynamic(to, results[index], passed)
+            end
+        end
+        local answer = last
+        if last == 0 or #ahead > 0 then
+            answer = one(to, "pack.make", 0, ahead, ahead, owned.defined(w, pack, OWN), {owner = "shared"})
+            if last > 0 then
+                answer = one(to, "pack.join", 0, {answer, last}, {answer, last}, owned.defined(w, pack, OWN), {
+                    owner = "shared"
+                })
+            end
+        end
+        owned.releaseAll(w, s, {[answer] = true})
+        owned.operate(w, s, "return", 0, {answer}, {answer}, {})
+    end)
+    owned.write(w)
+    g.signature.fails, g.signature.suspends = w.doing.fails, w.doing.suspends
+
+    return g
+end
+
+-- What tells one signature from another.
+local function keyOf(signature: Signature): string
+    local parts: {
+        string
+    } = {signature.fails and "fails" or "", signature.suspends and "suspends" or "", signature.frees and "frees" or ""}
+    for _, run in ipairs({signature.parameters, signature.results}) do
+        parts[#parts + 1] = ":"
+        for _, passed in ipairs(run) do
+            parts[#parts + 1] = ("%d %d %d"):format(passed.type, passed.mode, passed.from)
+        end
+    end
+
+    return table.concat(parts, ",")
+end
+
+--- Adds to `unit` an adapter for each signature of the functions it makes objects of.
+--- Gives the adapter's name for each of those functions.
+export function add(unit: units.Unit): {[string]: string}
+    local signatures: {[string]: Signature} = {}
+    for _, g in ipairs(unit.functions) do
+        signatures[g.name] = g.signature
+    end
+    local called: {string}, seen: {[string]: boolean} = {}, {}
+    for _, g in ipairs(unit.functions) do
+        for at = 1, #g.kinds do
+            local kind, immediates = g.kinds[at], g.immediates[at]
+            local names = kind == CLOSURE or kind == CONSTANT
+            if names and immediates ~= nil and not seen[immediates.name as string] then
+                seen[immediates.name as string] = true
+                called[#called + 1] = immediates.name as string
+            end
+        end
+    end
+    local known: {[string]: string}, names: {[string]: string} = {}, {}
+    for _, name in ipairs(called) do
+        local signature = signatures[name] as Signature
+        local key = keyOf(signature)
+        if known[key] == nil then
+            local number = #unit.functions + 1
+            known[key] = NAMED .. tostring(number)
+            unit.functions[number] = adapter(unit.types, known[key] as string, signature)
+        end
+        names[name] = known[key] as string
+    end
+
+    return names
+end
