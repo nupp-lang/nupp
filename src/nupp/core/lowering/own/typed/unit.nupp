@@ -79,9 +79,18 @@ local function loopsOf(g: reading.Graph): {{integer}}
     return loops
 end
 
--- Takes note of the module variables that `g`, which sets a module up, stores into in
--- no loop.
-local function settingUp(g: reading.Graph, once: {[integer]: boolean}): nil
+-- What is done once in the whole program, as a module is set up: the stores into the
+-- variables with those numbers, and the making of the functions with those names. What
+-- a module's own code reaches through either has a claim that hardly ever ends, and
+-- there is only as much of it as the source says.
+local type Once = {
+    variables: {[integer]: boolean},
+    functions: {[string]: boolean}
+}
+
+-- Takes note of the stores and the functions made in `g`, which sets a module up, in no
+-- loop.
+local function settingUp(g: reading.Graph, once: Once): nil
     local loops = loopsOf(g)
     for block = 1, reading.blocks(g) do
         local first, looping = reading.firstOf(g, block), false
@@ -89,31 +98,44 @@ local function settingUp(g: reading.Graph, once: {[integer]: boolean}): nil
             looping = looping or loop[1] <= block and block <= loop[2]
         end
         for at = first, first + reading.lengthOf(g, block) - 1 do
-            if not looping and reading.operationAt(g, at) == REPLACE then
-                once[reading.immediatesOf(g, at).field as integer] = true
+            local kind = reading.operationAt(g, at)
+            if not looping and kind == REPLACE then
+                once.variables[reading.immediatesOf(g, at).field as integer] = true
+            elseif not looping and kind == CLOSURE then
+                once.functions[reading.immediatesOf(g, at).name as string] = true
             end
         end
     end
 end
 
--- The module variables that are stored into once, where a module is set up, by number.
-local function constantsOf(views: {reading.Graph}): {[integer]: boolean}
-    local stores: {[integer]: integer}, once: {[integer]: boolean} = {}, {}
+-- What only one place does, and that once.
+local function onceOf(views: {reading.Graph}): Once
+    local stores: {[integer]: integer}, makers: {[string]: integer} = {}, {}
+    local once: Once = {variables = {}, functions = {}}
     for _, g in ipairs(views) do
-        local stored = false
+        local found = false
         for at = 1, reading.operations(g) do
-            if reading.operationAt(g, at) == REPLACE then
+            local kind = reading.operationAt(g, at)
+            if kind == REPLACE then
                 local number = reading.immediatesOf(g, at).field as integer
-                stores[number], stored = (stores[number] or 0) + 1, true
+                stores[number], found = (stores[number] or 0) + 1, true
+            elseif kind == CLOSURE then
+                local name = reading.immediatesOf(g, at).name as string
+                makers[name], found = (makers[name] or 0) + 1, true
             end
         end
-        if stored and g.name:sub(-#SETS_UP) == SETS_UP then
+        if found and g.name:sub(-#SETS_UP) == SETS_UP then
             settingUp(g, once)
         end
     end
     for number, count in pairs(stores) do
         if count > 1 then
-            once[number] = nil
+            once.variables[number] = nil
+        end
+    end
+    for name, count in pairs(makers) do
+        if count > 1 then
+            once.functions[name] = nil
         end
     end
 
@@ -161,7 +183,7 @@ export function begin(
     for field = 1, modules.count(m, layouts.VARIABLES) do
         variables[field] = modules.variable(m, field)
     end
-    local captures, once = capturesOf(views), constantsOf(views)
+    local captures, once = capturesOf(views), onceOf(views)
     local storage = shapes.closureTable(m.types, variables)
     local made: Lowered = {
         functions = {},
@@ -198,7 +220,10 @@ export function begin(
             return made.variables[number]
         end,
         lasts = function(number: integer): boolean
-            return once[number] == true
+            return once.variables[number] == true
+        end,
+        keeps = function(name: string): boolean
+            return once.functions[name] == true
         end,
         typeAt = typeAt,
         capturesOf = function(name: string): {integer}
