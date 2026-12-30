@@ -1,0 +1,227 @@
+--[[
+What a block of the portable typed IR has to release where it is left by the standard
+unwind successor. The verifier, the interpreter and each native backend ask here, so all
+of them release the same values in the same order.
+
+An edge for a failure or a drop can be the standard one, which goes to no block and passes
+nothing (`view.unwinds`). The block's own claims end there, the last value defined
+first, and then the function does: after a failure it raises, after a drop it is dropped.
+Any other way out names its block.
+
+- What the operation takes, the operation has ended itself, on every way out. One whose
+  row says `keeps` leaves its operands with the block when it fails.
+- An unfinished object ends as `discard` ends one. `Exit.filled` has its fields.
+- An error of the block's own was on its way when the operation failed. The new one joins
+  it as `error.add` has it, and it is what is raised. After a drop there is none to raise:
+  the new error is noted as `error.lost` has it, and one of the block's own is released
+  after its claims.
+- An error that an object's drop raises joins the one on its way too, or is noted as lost.
+  The runtime does so as it ends the object, so no release here fails, and none waits.
+]]
+
+const graphs = require("nupp.core.ir.graph")
+const modules = require("nupp.core.ir.module")
+const view = require("nupp.core.ir.view")
+
+const {type Immediates, type Passed, type Signature, type Type} = require("nupp.core.ir.graph")
+const {ROWS} = require("nupp.core.ir.rows")
+
+local type Graph = view.View
+local type Types = modules.Types
+
+const OWN: integer = graphs.OWN
+
+--- One way out: the claims to end, in that order, and the fields each of them that is
+--- an unfinished object has, by ID from the least. `error` is the block's own error
+--- that was on its way as the operation failed, or -1. It isn't one of `claims`.
+export type Exit = {
+    claims: {integer},
+    filled: {[integer]: {integer}},
+    error: integer
+}
+
+--- What operation `at` leaves. Both are given, also for one that can't go that way.
+export type Exits = {
+    failed: Exit,
+    dropped: Exit
+}
+
+-- Whether the place `path` leads to from a base of type `number` holds references
+-- without claims.
+local function holdsInner(types: Types, number: integer, path: {integer}): boolean
+    local row = types.rows[number]
+    local holds: string = "own"
+    if row.kind == "cell" or row.kind == "place" then
+        holds = row.holds
+        row = types.rows[row.of[1]]
+    end
+    for _, step in ipairs(path) do
+        if step == graphs.AT then
+            holds = row.holds
+            row = types.rows[row.of[1]]
+        else
+            local next: Type? = nil
+            for _, field in ipairs(row.fields) do
+                if field.id == step then
+                    holds, next = field.holds, types.rows[field.type]
+                end
+            end
+            row = next as Type
+        end
+    end
+
+    return holds == "inner"
+end
+
+--- Calls `visit` with each claim operation `at` takes.
+export function taken(g: Graph, at: integer, visit: function(integer): nil): nil
+    local types = g.module.types
+    local row = ROWS[view.kindOf(g, at)]
+    local count = view.operandCount(g, at)
+    if count == 0 then
+        return
+    end
+    local immediates: Immediates = view.immediatesOf(g, at) or {}
+    local signature: Signature? = row.effects.calls and immediates.signature or nil
+    if signature ~= nil then
+        -- What comes ahead of a call's own arguments is only read.
+        local parameters = (signature as Signature).parameters
+        local skip = count - #parameters
+        for index = 1, #parameters do
+            if (parameters[index] as Passed).mode == OWN then
+                visit(view.operand(g, at, skip + index - 1))
+            end
+        end
+        return
+    end
+    local base = view.typeOf(g, view.operand(g, at, 0))
+    if (row.name == "store" or row.name == "init") and holdsInner(types, base, immediates.path or {})
+        or row.name == "list.push" and types.rows[base].holds == "inner"
+    then
+        return
+    end
+    -- Where one item stands for many, the ones after it are the last operands.
+    local items = row.takes
+    local many: integer = 0
+    for index, item in ipairs(items) do
+        many = item.many and index or many
+    end
+    for index = 1, count do
+        local place = index
+        if many > 0 and index >= many then
+            place = index > count - (#items - many) and #items - (count - index) or many
+        end
+        if items[place].mode == OWN then
+            visit(view.operand(g, at, index - 1))
+        end
+    end
+end
+
+-- What a block has at one of its operations.
+local record Held
+    owed: {[integer]: boolean}
+    filled: {[integer]: {integer}}
+end
+
+local function exitOf(g: Graph, held: Held, failed: boolean): Exit
+    local claims: {integer} = {}
+    local types = g.module.types
+    local error: integer = -1
+    for value in pairs(held.owed) do
+        if failed and types.rows[view.typeOf(g, value)].kind == "error" and (error < 0 or value < error) then
+            if error >= 0 then
+                claims[#claims + 1] = error
+            end
+            error = value
+        else
+            claims[#claims + 1] = value
+        end
+    end
+    table.sort(claims, function(a, b): boolean
+        return a > b
+    end)
+    local filled: {[integer]: {integer}} = {}
+    for _, value in ipairs(claims) do
+        local fields = held.filled[value]
+        if fields ~= nil then
+            filled[value] = fields as {integer}
+        end
+    end
+
+    return {claims = claims, filled = filled, error = error}
+end
+
+--- What each operation `wanted` of block `block` leaves, by operation. With no `wanted`
+--- they are those that have an edge of the standard kind.
+export function of(g: Graph, block: integer, wanted: {[integer]: boolean}?): {[integer]: Exits}
+    local held = Held(owed = {}, filled = {})
+
+    local function gain(start: integer, count: integer): nil
+        for value = start, start + count - 1 do
+            if view.modeOf(g, value) == OWN then
+                held.owed[value] = true
+                local fields = view.filledOf(g, value)
+                if fields ~= nil then
+                    held.filled[value] = fields as {integer}
+                end
+            end
+        end
+    end
+
+    local out: {[integer]: Exits} = {}
+    gain(view.parametersOf(g, block))
+    local first, last = view.operationsOf(g, block)
+    for at = first, last do
+        local row = ROWS[view.kindOf(g, at)]
+        local asked = wanted ~= nil and (wanted as {[integer]: boolean})[at] == true
+        if wanted == nil then
+            local edge, edges = view.edgesOf(g, at)
+            for each = edge, edge + edges - 1 do
+                asked = asked or view.unwinds(g, each)
+            end
+        end
+        local before = asked and row.effects.keeps and exitOf(g, held, true) or nil
+        taken(g, at, function(value: integer): nil
+            held.owed[value], held.filled[value] = nil, nil
+        end)
+        if asked then
+            out[at] = {failed = before or exitOf(g, held, true), dropped = exitOf(g, held, false)}
+        end
+        gain(view.resultOf(g, at), view.resultCount(g, at))
+        if row.name == "new" then
+            local object = view.resultOf(g, at)
+            if held.owed[object] then
+                held.filled[object] = {}
+            end
+        elseif row.name == "init" then
+            local object = view.operand(g, at, 0)
+            local fields = held.filled[object]
+            if fields ~= nil then
+                local more: {integer} = {((view.immediatesOf(g, at) as Immediates).path as {integer})[1]}
+                for _, id in ipairs(fields as {integer}) do
+                    more[#more + 1] = id
+                end
+                table.sort(more)
+                held.filled[object] = more
+            end
+        elseif row.name == "seal" then
+            held.filled[view.operand(g, at, 0)] = nil
+        end
+    end
+
+    return out
+end
+
+--- What operation `at` leaves, which has an edge of the standard kind. It is worked out
+--- once for its block.
+export function at(g: Graph, at: integer): Exits
+    local known = g.exits[at]
+    if known == nil then
+        for each, exits in pairs(of(g, view.blockOf(g, at), nil)) do
+            g.exits[each] = exits
+        end
+        known = g.exits[at]
+    end
+
+    return known as Exits
+end

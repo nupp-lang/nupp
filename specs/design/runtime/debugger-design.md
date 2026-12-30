@@ -60,13 +60,13 @@ a variable nothing reads again shows as gone.
 Statement stops and recording are separate build options.
 Finding changed memory takes a mark on each store, and
 [snapshot cards](../../todo/runtime/snapshot-cards.md#when-stores-mark) put
-those marks only in code compiled for recording or rewind.
+those marks only in a recording build.
 
 ### Two contracts for a failure
 
 | | Failure report | Restorable stop |
 | --- | --- | --- |
-| Taken | When the error is raised, before any cleanup | Before the failing instruction has any effect |
+| Taken | When the error is raised, before any cleanup | Only when the run asked for it, before the failing instruction has any effect |
 | Holds | The stack, variables and objects they reach, up to a limit | A full snapshot |
 | Allowed | At every error no program code takes | With no C call on the stack, no error traveling, no cleanup begun and no outside operation pending |
 | Runs program code | Never | Only the restore policies a normal capture runs |
@@ -146,9 +146,10 @@ rules, input matching and native verification.
 
 ### History
 
-Record checkpoints and ordered events. A read can fill a buffer as
-well as return a result. Record errors, logical writes, handle identities
-and callbacks in order. Use offsets only within logical byte buffers.
+Record checkpoints at the program's own
+[capture points](nupp-native-runtime/vm-snapshots-rewind-tecs.md#capture-points)
+and ordered events. A read can fill a buffer as well as return a result.
+Record errors, logical writes, handle identities and callbacks in order. Use offsets only within logical byte buffers.
 A provider that cannot reproduce its observations ends exact replay
 at the call. Identify the provider in the result.
 

@@ -25,7 +25,7 @@ end
 -- Whether a value of `t` is a reference that other owners can share.
 local function shared(t: T.Type): boolean
     if t.tag == "nominal" then
-        return t.declKind == "record" or t.declKind == "interface"
+        return t.declKind == "record" and not t.byValue or t.declKind == "interface"
     end
 
     return t.tag == "array" or t.tag == "map" or t.tag == "shape" or t.tag == "func" or t.tag == "tuple"

@@ -70,7 +70,6 @@ export function allocator(systemV: boolean): allocate.Target
         preservedC = c,
         scratchInt = SCRATCH + 1,
         scratchFloat = FLOAT_SCRATCH + 65,
-        saveAcrossCalls = true,
         weighsLength = true,
         integerArguments = integerArguments,
         floatArguments = floatArguments

@@ -17,6 +17,7 @@ key bottom-up never cycles.
 
 local numbertext = require("nupp.compiler.numbertext")
 local metatables = require("nupp.internal.metatable")
+local revisions = require("nupp.compiler.types.revisions")
 
 -- These constructors refer to one another before their definitions.
 local constructors = {}
@@ -930,6 +931,10 @@ export record Nominal
     --- exists inside `@gpu` functions only, never in storage or in Lua.
     nativeOnly: boolean?
 
+    --- A struct that holds references, whose `declKind` is "record" for its layout and
+    --- which is copied as a struct is (nupp.compiler.check.referencestructs).
+    byValue: boolean?
+
     --- Canonical module that may access private fields.
     moduleName: string?
 
@@ -1561,6 +1566,8 @@ local function intern(key: string, made: Type): Type
     everyMade[#everyMade + 1] = made
     made.id = inheritedMarks(key) .. serial("t")
     arena[key] = made
+    revisions.added(made)
+    revisions.place(made, arena, key)
 
     return made
 end
@@ -1579,7 +1586,12 @@ end
 --- path in the checker, so those aborts were 27% of the ones a cold self-build
 --- recorded. Keep this file's constructors closure-free.
 local function internedType(key: string): Type?
-    return arena[key]
+    local found = arena[key]
+    if found ~= nil and revisions.state.open ~= nil then
+        revisions.use(found)
+    end
+
+    return found
 end
 
 --- A primitive type, interned under its own tag.
@@ -2025,8 +2037,8 @@ end
 ---
 --- Most unions are two members, and most of those are something or nil, asked for over
 --- and over. What a union of two is depends only on their identities, ids and names,
---- none of which change once a type exists, and on the arena, which only grows, so the
---- same two give the same union for the life of the process.
+--- none of which change once a type exists, and on the arena, so the same two give the
+--- same union for as long as something holds it.
 local unionPairs: {[Type]: {[Type]: Type}} = metatables.weak("k") as {[Type]: {[Type]: Type}}
 
 function constructors.union(members: {Type}): Type
@@ -2039,6 +2051,9 @@ function constructors.union(members: {Type}): Type
     end
     local known = unionPairs[first]
     local cached = known and known[second]
+    if cached and revisions.state.tracks then
+        cached = revisions.recall(cached)
+    end
     if cached then
         return cached
     end
@@ -2600,9 +2615,11 @@ function constructors.capability(t: Type, facts: CapabilityFacts?): Capability
             local made = Capability(id = id, loans = {}, anchors = {}, retentions = {})
             everyMade[#everyMade + 1] = made
             capabilityArena[id] = made
+            revisions.added(made)
+            revisions.place(made, capabilityArena, id)
             return made
         end
-        return found
+        return revisions.use(found)
     end
     facts = facts or CapabilityFacts()
     local obligation = obligationFor(t)
@@ -2660,11 +2677,13 @@ function constructors.capability(t: Type, facts: CapabilityFacts?): Capability
     ) .. ":anchors=" .. table.concat(anchorIds, ";") .. ":retentions=" .. table.concat(retentionIds, ";")
     local found = capabilityArena[id]
     if found then
-        return found
+        return revisions.use(found)
     end
     local made = Capability(id = id, obligation = obligation, loans = loans, anchors = anchors, retentions = retentions)
     everyMade[#everyMade + 1] = made
     capabilityArena[id] = made
+    revisions.added(made)
+    revisions.place(made, capabilityArena, id)
 
     return made
 end
@@ -3099,7 +3118,7 @@ function constructors.pack(head: {Type}?, tail: PackTail?, modes: {string}?, nam
     local key = "pack(" .. table.concat(keyParts, ",") .. packTailId(tail) .. ")"
     local found = packArena[key]
     if found then
-        return found
+        return revisions.use(found)
     end
     local copied: {Type}, ms: {string}, copiedNames: {string} = {}, {}, {}
     if head then
@@ -3116,6 +3135,8 @@ function constructors.pack(head: {Type}?, tail: PackTail?, modes: {string}?, nam
     end
     made.id = inheritedMarks(key) .. serial("p")
     packArena[key] = made
+    revisions.added(made)
+    revisions.place(made, packArena, key)
 
     return made
 end
@@ -3124,12 +3145,14 @@ export function packvar(name: string, identity: string?): PackVar
     local key = "pv(" .. (identity or name) .. ")"
     local found = packVarArena[key]
     if found then
-        return found
+        return revisions.use(found)
     end
     local made = PackVar(tag = "packvar", name = name, identity = identity)
     everyMade[#everyMade + 1] = made
     made.id = "!p" .. serial("pv")
     packVarArena[key] = made
+    revisions.added(made)
+    revisions.place(made, packVarArena, key)
 
     return made
 end
@@ -3147,12 +3170,14 @@ function constructors.constLiteral(domain: string, value: string | boolean | int
     local key = "cl(" .. domain .. ":" .. literalText(value) .. ")"
     local found = constArena[key]
     if found then
-        return found as ConstLiteral
+        return revisions.use(found as ConstLiteral)
     end
     local made = ConstLiteral(tag = "constLiteral", domain = domain, value = value)
     everyMade[#everyMade + 1] = made
     made.id = serial("c")
     constArena[key] = made
+    revisions.added(made)
+    revisions.place(made, constArena, key)
 
     return made
 end
@@ -3163,12 +3188,14 @@ export function constvar(name: string, domain: string, identity: string?): Const
     local key = "cv(" .. (identity or name) .. ":" .. domain .. ")"
     local found = constArena[key]
     if found then
-        return found as ConstVar
+        return revisions.use(found as ConstVar)
     end
     local made = ConstVar(tag = "constVar", name = name, domain = domain, identity = identity)
     everyMade[#everyMade + 1] = made
     made.id = "!c" .. serial("c")
     constArena[key] = made
+    revisions.added(made)
+    revisions.place(made, constArena, key)
 
     return made
 end
@@ -3181,12 +3208,14 @@ export function constOp(operation: string, operands: {ConstTerm}): ConstOp
     local key = "co(" .. operation .. ":" .. table.concat(ids, ",") .. ")"
     local found = constArena[key]
     if found then
-        return found as ConstOp
+        return revisions.use(found as ConstOp)
     end
     local made = ConstOp(tag = "constOp", operation = operation, operands = operands)
     everyMade[#everyMade + 1] = made
     made.id = inheritedMarks(key) .. serial("c")
     constArena[key] = made
+    revisions.added(made)
+    revisions.place(made, constArena, key)
 
     return made
 end
@@ -3286,12 +3315,14 @@ export function packUnion(alternatives: {Pack}): Pack
     local key = "packunion(" .. table.concat(ids, "|") .. ")"
     local found = packArena[key]
     if found then
-        return found
+        return revisions.use(found)
     end
     local made = Pack(tag = "pack", head = {}, modes = {}, alternatives = flat)
     everyMade[#everyMade + 1] = made
     made.id = key
     packArena[key] = made
+    revisions.added(made)
+    revisions.place(made, packArena, key)
 
     return made
 end
@@ -5004,9 +5035,11 @@ export function adopt(bucket: string, key: string, value: any): any
     end
     local found = into[key]
     if found ~= nil then
+        revisions.keep(found)
         return found
     end
     into[key] = value
+    revisions.keep(value)
 
     return value
 end
@@ -5015,7 +5048,7 @@ end
 function constructors.interned(bucket: string, key: string): any
     local from = ARENAS[bucket]
 
-    return from ~= nil and from[key] or nil
+    return from ~= nil and revisions.recall(from[key]) or nil
 end
 
 --- Moves the counters forward to `identity`, never back.

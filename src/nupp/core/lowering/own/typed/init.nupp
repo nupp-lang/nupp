@@ -1,0 +1,427 @@
+--[[
+A function of the portable typed IR (nupp.core.ir.graph) as the machine IR the backends
+take (nupp.compiler.backend.ir), in one pass over its columns. The function was verified,
+so nothing here checks it again. What has no machine form yet is refused by name.
+
+# Values
+
+A value is as many machine values as its type has parts: one for a scalar, a reference
+or a claim, two for an optional scalar, and one for each part of a struct's fields. An
+integer narrower than 64 bits is a whole word that holds the same number, so widening one
+costs nothing and only an operation that can leave the width cuts its result to it.
+
+# Calls
+
+A native function takes its task's context, then its arguments. It gives its results'
+parts and, where it can fail, the error or 0 after them. Two of those are in registers:
+the first part and the last of what it gives, which is the error of one that fails, so a
+caller tests a register. The parts between are left in the context (`Layout.results`)
+until the caller's next instruction reads them.
+
+# Failures
+
+A check is a comparison and a branch no processor expects to take. Where the failure edge
+goes to a block that only raises, as most do, the branch goes to one block the whole
+function has for that, with the place and the reason as one literal on the edge. So a
+check costs no instruction but its own. Any other failure edge has a block of its own,
+which makes the error and goes on to the edge's.
+
+A call that suspended is found by the same test as one that failed. What is saved then
+and how the function goes on is in nupp.core.lowering.own.typed.continuations.
+]]
+
+const calls = require("nupp.core.lowering.own.typed.calls")
+const continuations = require("nupp.core.lowering.own.typed.continuations")
+const dynamic = require("nupp.core.lowering.own.typed.dynamic")
+const functions = require("nupp.core.lowering.own.typed.functions")
+const ir = require("nupp.compiler.backend.ir")
+const numbers = require("nupp.core.lowering.own.typed.numbers")
+const objects = require("nupp.core.lowering.own.typed.objects")
+const operations = require("nupp.core.ir.operations")
+const reading = require("nupp.core.lowering.own.typed.reading")
+const state = require("nupp.core.lowering.own.typed.state")
+const {type Layout, type Lowering} = require("nupp.core.lowering.own.typed.state")
+const {type Graph} = require("nupp.core.lowering.own.typed.reading")
+const {type Point} = require("nupp.core.ir.points")
+
+-- Those that only pass on what they are given.
+const PASSING: {
+    [string]: boolean
+} = {
+    move = true,
+    borrow = true,
+    ["interface.of"] = true,
+    extend = true,
+    ["signed.wrapping"] = true,
+    ["struct.make"] = true,
+    ["struct.take"] = true
+}
+
+-- A scalar at an address, or one written there.
+local function raw(l: Lowering, at: integer, kind: string, writes: boolean): nil
+    local base, constant = state.operand(l, at, 1), l.constants[state.operandId(l, at, 2)]
+    local width = state.widthOf(kind)
+    local offset: integer = 0
+    if constant ~= nil and constant >= 0 and constant % (width // state.BYTE_BITS) == 0 and constant < 1 << 12 then
+        offset = constant as integer
+    else
+        base = state.binary(l, ir.OP_IADD, base, state.operand(l, at, 2))
+    end
+    local whole = kind == "f64" or kind == "f32" or kind == "bool"
+    if writes then
+        local value = state.operand(l, at, 3)
+        ir.append(l.f, ir.OP_STORE, 0, 0, 2, value, base, 0, offset, (whole or width == state.WORD_BITS) and 0 or width)
+        return
+    end
+    l.last += 1
+    ir.append(
+        l.f,
+        state.SIGNED[kind] and width < state.WORD_BITS and ir.OP_SLOAD or ir.OP_LOAD,
+        l.last,
+        state.partsOf(l, reading.argumentOf(l.g, at))[1],
+        1,
+        base,
+        0,
+        0,
+        offset,
+        width
+    )
+    state.give(l, at, l.last)
+end
+
+-- Gives the parts of operation `at`'s operands, which it only passes on.
+local function pass(l: Lowering, at: integer): nil
+    local parts: {integer} = {}
+    state.addValues(l, reading.operandsFrom(l.g, at), reading.operandCount(l.g, at), parts)
+    state.giveAll(l, at, parts)
+end
+
+-- What each edge of operation `at` passes, made ahead of the branch.
+local function passingOf(l: Lowering, at: integer): {{integer}}
+    local passing: {{integer}} = {}
+    for index = 1, reading.edgeCount(l.g, at) do
+        passing[index] = state.passedBy(l, at, index)
+    end
+
+    return passing
+end
+
+-- Goes to the block of the operand's value, one test after the other.
+local function switched(l: Lowering, at: integer): nil
+    local value = state.operand(l, at, 1)
+    if state.partsOf(l, reading.argumentOf(l.g, at))[1] ~= ir.I64 then
+        state.unsupported("a switch on " .. state.kindOf(l, reading.argumentOf(l.g, at)))
+    end
+    local cases = state.immediatesOf(l, at).constant as {integer}
+    local passing = passingOf(l, at)
+    for index, case_ in ipairs(cases) do
+        local test = state.compare(l, state.EQUAL, value, state.word(l, case_))
+        state.leave(l, test, state.targetOf(l, at, index), passing[index])
+    end
+    state.go(l, state.targetOf(l, at, #cases + 1), passing[#cases + 1])
+end
+
+-- Lowers an operation that ends its block, and answers whether it was one.
+local function terminator(l: Lowering, at: integer, name: string): boolean
+    return switch name do
+        case "jump" -> do
+            state.go(l, state.targetOf(l, at, 1), state.passedBy(l, at, 1))
+            yield true
+        end
+        case "branch" -> do
+            local test, passing = state.operand(l, at, 1), passingOf(l, at)
+            local last = ir.append(l.f, ir.OP_BRIF, 0, 0, 1, test, 0, 0, 0, 0)
+            ir.edge(l.f, last, state.targetOf(l, at, 1), passing[1])
+            ir.edge(l.f, last, state.targetOf(l, at, 2), passing[2])
+            state.finish(l)
+            yield true
+        end
+        case "switch" -> do
+            switched(l, at)
+            yield true
+        end
+        case "return" -> do
+            local values: {integer} = {}
+            state.addValues(l, reading.operandsFrom(l.g, at), reading.operandCount(l.g, at), values)
+            if l.g.signature.fails or l.g.signature.suspends then
+                values[#values + 1] = state.word(l, 0)
+            end
+            calls.returning(l, values)
+            state.finish(l)
+            yield true
+        end
+        case "raise" -> do
+            calls.ending(l, state.operand(l, at, 1))
+            state.finish(l)
+            yield true
+        end
+        case "dropped" -> do
+            calls.ending(l, state.word(l, state.DROPPED))
+            state.finish(l)
+            yield true
+        end
+        case "unreachable" -> do
+            ir.append(l.f, ir.OP_TRAP, 0, 0, 0, 0, 0, 0, 0, 0)
+            state.finish(l)
+            yield true
+        end
+        else -> false
+    end
+end
+
+local function operation(l: Lowering, at: integer): nil
+    local name = state.nameOf(l, at)
+    local argument = reading.argumentOf(l.g, at)
+    local kind = argument >= 0 and state.kindOf(l, argument) or ""
+    if name == "const" then
+        numbers.constant(l, at, kind)
+    elseif PASSING[name] then
+        pass(l, at)
+    elseif name == "call.library" then
+        calls.callLibrary(l, at, state.immediatesOf(l, at).name as string)
+    elseif name == "call" then
+        calls.call(l, at, state.immediatesOf(l, at).name as string)
+    elseif name == "raw.load" or name == "raw.store" then
+        raw(l, at, kind, name == "raw.store")
+    elseif name == "raw.offset" then
+        state.give(l, at, state.binary(l, ir.OP_IADD, state.operand(l, at, 1), state.operand(l, at, 2)))
+    elseif name == "index.check" then
+        numbers.checkIndex(l, at)
+    elseif name == "forget" then
+        return
+    elseif not numbers.numeric(l, at, name, kind)
+        and not numbers.converting(l, at, name, kind)
+        and not objects.placing(l, at, name)
+        and not objects.owning(l, at, name)
+        and not objects.holding(l, at, name)
+        and not functions.functioning(l, at, name)
+        and not dynamic.dynamic(l, at, name)
+        and not dynamic.packing(l, at, name)
+        and not dynamic.waiting(l, at, name)
+        and not terminator(l, at, name)
+    then
+        state.unsupported(name)
+    end
+end
+
+-- Whether operation `at` runs what can make its error, and not only a check.
+local function runs(l: Lowering, at: integer): boolean
+    local effects = operations.OPERATIONS[reading.operationAt(l.g, at)].effects
+
+    return effects:find("calls", 1, true) ~= nil
+        or effects:find("allocates", 1, true) ~= nil
+        or effects:find("suspends", 1, true) ~= nil
+end
+
+-- Whether what operation `at` runs can fail. One that only suspends has the edge of a
+-- drop first.
+local function fails(l: Lowering, at: integer): boolean
+    return state.immediatesOf(l, at).point == nil or state.signatureOf(l, at).fails
+end
+
+-- Which blocks are reached from the operations `from` on, each to the end of its block.
+-- A check whose failure only raises goes to none, unlike what the runtime made the
+-- error of. Nothing is dropped but what waits, so only the code that goes on from there
+-- reaches the blocks for a drop.
+local function reached(l: Lowering, from: {integer}): {boolean}
+    local g = l.g
+    local seen: {boolean} = {}
+    for block = 1, reading.blocks(g) do
+        seen[block] = false
+    end
+    local work: {integer} = {}
+
+    local function reach(at: integer, count: integer): nil
+        for edge = reading.edgesFrom(g, at), reading.edgesFrom(g, at) + count - 1 do
+            local target = reading.targetOf(g, edge)
+            if not seen[target] then
+                seen[target] = true
+                work[#work + 1] = target
+            end
+        end
+    end
+
+    local function follow(first: integer): nil
+        local at = first
+        while true do
+            local ends = operations.OPERATIONS[reading.operationAt(g, at)].effects:find("terminator", 1, true) ~= nil
+            if ends then
+                reach(at, reading.edgeCount(g, at))
+                return
+            end
+            local goes = reading.edgeCount(g, at) > 0
+            if goes and runs(l, at) then
+                goes = fails(l, at)
+            elseif goes then
+                goes = not state.onlyRaises(l, reading.targetOf(g, reading.edgesFrom(g, at)))
+            end
+            if goes then
+                reach(at, 1)
+            end
+            at += 1
+        end
+    end
+
+    for _, at in ipairs(from) do
+        if at > 1 then
+            reach(at - 1, reading.edgeCount(g, at - 1))
+        end
+        follow(at)
+    end
+    while #work > 0 do
+        follow(reading.firstOf(g, table.remove(work) as integer))
+    end
+
+    return seen
+end
+
+-- Takes the function's parameters where block `number` starts.
+local function entered(l: Lowering, number: integer): nil
+    local g = l.g
+    l.context = state.parameter(l, number, state.POINTER)
+    local kinds: {integer} = {state.POINTER}
+    local first = reading.parametersFrom(g, 1)
+    local last = first + reading.parameterCount(g, 1) - 1
+    for place = first, last do
+        for _, kind in ipairs(state.partsOf(l, reading.typeOf(g, reading.definedAt(g, place)))) do
+            kinds[#kinds + 1] = kind
+        end
+    end
+    if state.closes(l) then
+        kinds[#kinds + 1] = state.POINTER
+    end
+    local places = calls.inContext(kinds)
+    local given: {integer} = {}
+    for index = 2, #kinds do
+        given[index] = places[index] == 0 and state.parameter(l, number, kinds[index]) or 0
+    end
+    for index = 2, #kinds do
+        if places[index] > 0 then
+            given[index] = calls.parameterAt(l, places[index], kinds[index])
+        end
+    end
+    local at: integer = 2
+    for place = first, last do
+        local id = reading.definedAt(g, place)
+        local count = #state.partsOf(l, reading.typeOf(g, id))
+        state.hold(l, id, table.move(given, at, at + count - 1, 1, {}))
+        at += count
+    end
+    if state.closes(l) then
+        l.closure = given[at]
+    end
+end
+
+-- Lowers block `block` of the graph.
+local function lowerBlock(l: Lowering, block: integer): nil
+    local g = l.g
+    local number = state.place(l, state.towards(block))
+    if block == 1 and not l.resuming then
+        entered(l, number)
+    else
+        for place = reading.parametersFrom(
+            g,
+            block
+        ), reading.parametersFrom(g, block) + reading.parameterCount(g, block) - 1 do
+            local id = reading.definedAt(g, place)
+            local parts: {integer} = {}
+            for index, kind in ipairs(state.partsOf(l, reading.typeOf(g, id))) do
+                parts[index] = state.parameter(l, number, kind)
+            end
+            state.hold(l, id, parts)
+        end
+    end
+    local last = reading.firstOf(g, block) + reading.lengthOf(g, block) - 1
+    for at = reading.firstOf(g, block), last do
+        operation(l, at)
+    end
+    if state.nameOf(l, last) == "raise" or state.nameOf(l, last) == "dropped" then
+        l.cold[number] = true
+    end
+end
+
+-- The state of lowering `g` into a function called `name`.
+local function starting(g: Graph, layout: Layout, id: integer, name: string, resuming: boolean): Lowering
+    local f = ir.new(name, continuations.convention())
+    f.renumbers = true
+
+    return {
+        g = g,
+        types = g.module.types,
+        layout = layout,
+        f = f,
+        parts = {},
+        named = ir.zeros(reading.values(g)),
+        held = {},
+        constants = {},
+        last = 0,
+        context = 0,
+        closure = 0,
+        words = {},
+        imports = {},
+        stubs = {},
+        saves = {},
+        detours = {},
+        losses = {},
+        raises = false,
+        cold = {},
+        label = -(reading.blocks(g) + 1),
+        numbers = {},
+        id = id,
+        resuming = resuming,
+        points = nil
+    }
+end
+
+-- Lowers the blocks reached from the operations `from`, adds those a check or a call
+-- goes to seldom, and gives each edge its target's number.
+local function finish(l: Lowering, from: {integer}): ir.Function
+    local f = l.f
+    for block, seen in ipairs(reached(l, from)) do
+        if seen or block == 1 and not l.resuming then
+            lowerBlock(l, block)
+        end
+    end
+    continuations.addSeldom(l)
+    calls.addRaising(l)
+    for edge, target in ipairs(f.edgeTarget) do
+        if target < 0 then
+            f.edgeTarget[edge] = l.numbers[target] as integer
+        end
+    end
+    f.cold = l.cold
+
+    return f
+end
+
+--- The machine IR of the verified function `g`. It is function
+--- `id` of the program.
+--- @raises string when it holds something with no machine form yet
+export function lower(g: Graph, layout: Layout, id: integer): ir.Function
+    local l = starting(g, layout, id, g.name, false)
+    l.f.signature = calls.convention(l, g.signature, false, state.closes(l))
+    l.f.signatures[1] = l.f.signature
+
+    return finish(l, {1})
+end
+
+--- The machine IR of what goes on from the suspension points of `g`, or nil where it
+--- has none. What a frame holds is in nupp.core.ir.points.
+--- @raises string when it holds something with no machine form yet
+export function resume(g: Graph, layout: Layout, id: integer): ir.Function?
+    local found: {Point} = reading.pointsOf(g)
+    if #found == 0 then
+        return nil
+    end
+    local l = starting(g, layout, id, g.name .. ".resume", true)
+    l.f.signatures[1] = l.f.signature
+    local after: {integer} = {}
+    for index, point in ipairs(found) do
+        after[index] = point.at + 1
+    end
+    continuations.enter(l, found, function(at: integer): nil
+        operation(l, at)
+    end)
+
+    return finish(l, after)
+end

@@ -1,0 +1,44 @@
+--[[
+How a save (nupp.core.ir.saveformat) is put together, which nupp.core.ir.writer writes and
+nupp.core.ir.reader reads. A module has a format of its own (nupp.core.ir.layout), as it is
+read where it is.
+
+Every number has 32 bits, the lowest byte first. There is a header, a table of sections and
+the sections, one after another with nothing between them:
+
+    header    8 bytes that say what it is | major | minor | sections
+    section   kind | flags | length | digest, 32 bytes
+    ...       the sections' bytes, in the order of the table
+
+A digest is the SHA-256 of a section's bytes. A reader skips a section it doesn't know if
+`REQUIRED` isn't set and refuses the whole if it is. It refuses another major version, and
+reads a newer minor one, which can only have added sections that aren't required.
+
+    STRINGS     count, then each one's length, then all their bytes
+    TYPES       count, then each: kind, name, lanes, holds, `of`, fields
+
+A text is its number among the strings, from 1, and a list its count and then its items.
+Types and strings are numbered in the order they are first named, so the bytes depend only
+on what they say.
+]]
+
+local hash = require("nupp.compiler.hash")
+
+--- A section's flag.
+export const REQUIRED = 1
+
+--- The bytes of a number, of a digest, and of a section's row in the table.
+export const NUMBER_BYTES = 4
+
+export const DIGEST_BYTES = 32
+export const ROW_BYTES = 44
+
+--- The SHA-256 of `bytes`, as its 32 bytes.
+export function digest(bytes: string): string
+    local out: {string} = {}
+    for pair in hash.sha256(bytes):gmatch("%x%x") do
+        out[#out + 1] = string.char(tonumber(pair as string, 16) as integer)
+    end
+
+    return table.concat(out)
+end

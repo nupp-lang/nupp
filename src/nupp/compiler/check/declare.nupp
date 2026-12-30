@@ -14,6 +14,7 @@ C memory, which is what makes them reifiable.
 local nativeonly = require("nupp.compiler.check.nativeonly")
 local nogc = require("nupp.compiler.check.nogc")
 local weakfields = require("nupp.compiler.check.weakfields")
+local referencestructs = require("nupp.compiler.check.referencestructs")
 local T = require("nupp.compiler.types")
 local relations = require("nupp.compiler.types.relations")
 local membersoutside = require("nupp.compiler.check.membersoutside")
@@ -437,11 +438,9 @@ export function install(
     --- @return the name of a declaration on the cycle, or nil
     local function containedByValue(t: any, target: any): string?
         local seen = {}
+        local within: function(held: any): string?
 
         local function reaches(current: any): string?
-            if not current or current.tag ~= "nominal" or current.declKind ~= "struct" then
-                return nil
-            end
             if current == target then
                 return target.name
             end
@@ -453,8 +452,7 @@ export function install(
             end
             seen[current] = true
             for _, name in ipairs(current.fieldOrder or {}) do
-                local found = reaches(current.byname[name])
-                if found then
+                if within(current.byname[name]) then
                     return current.name
                 end
             end
@@ -462,7 +460,16 @@ export function install(
             return nil
         end
 
-        return reaches(t)
+        within = function(held: any): string?
+            local found: string? = nil
+            referencestructs.eachHeld(held, function(nested: T.Nominal): nil
+                found = found or reaches(nested)
+            end)
+
+            return found
+        end
+
+        return within(t)
     end
 
     ---------------------------------------------------------------------
@@ -1153,6 +1160,7 @@ export function install(
                 local want = substType(inherited, selfMap)
                 if not state then
                     if stat.declKind == "struct"
+                        and not n.byValue
                         and not isCallable(want)
                         and not reifiableField(T.unwrapOwnership(want), false)
                     then
@@ -2735,7 +2743,11 @@ export function install(
                             end
                         end
                     end
-                    if stat.declKind == "struct" and not stat.isAnnotationDefinition and not reifiableField(ft) then
+                    if stat.declKind == "struct"
+                        and not stat.isAnnotationDefinition
+                        and not reifiableField(ft)
+                        and not referencestructs.available(c)
+                    then
                         c.diag(
                             "NUPP2201",
                             e,
@@ -3092,6 +3104,9 @@ export function install(
                 end
             end
             listing:publish(n, overloadedMethods, methodDispatchEntries)
+            if stat.declKind == "struct" and not stat.isAnnotationDefinition then
+                referencestructs.settle(c, stat, n, reifiableField)
+            end
 
             local function finish(): nil
                 for _, e in ipairs(statEntries) do

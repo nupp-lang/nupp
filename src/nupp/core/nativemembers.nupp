@@ -1,0 +1,113 @@
+--[[
+What code that has a typed object as a dynamic value finds its fields and elements by, as
+the constant data nupp.runtime.core.members reads.
+]]
+
+const members = require("nupp.runtime.core.members")
+const codes = require("nupp.runtime.core.nativecodes")
+const shapes = require("nupp.core.lowering.own.typed.shapes")
+const {type Holding} = require("nupp.core.ir.graph")
+const {type Types} = require("nupp.core.lowering.own.typed.shapes")
+
+const WORD_BYTES = 8
+const HIGH_SHIFT = 32
+
+const NUMBERS: {
+    [string]: uint64
+} = {
+    i8 = members.I8,
+    u8 = members.U8,
+    i16 = members.I16,
+    u16 = members.U16,
+    i32 = members.I32,
+    u32 = members.U32,
+    f32 = members.F32,
+    i64 = members.I64,
+    u64 = members.U64,
+    f64 = members.F64,
+    bool = members.BOOLEAN,
+    any = members.ANY
+}
+
+-- The objects no layout stands for, and what the runtime tells each by.
+const BUILTINS: {[string]: uint64} = {string = codes.STRING, ["function"] = codes.FUNCTION, ["table"] = codes.TABLE}
+
+-- The kinds of objects that a layout stands for.
+const LAID_OUT: {[string]: boolean} = {record = true, list = true, cell = true, pack = true, error = true}
+
+--- The data's words, and those of them that are the dynamic value of a string, by
+--- place.
+export type Described = {
+    words: {integer},
+    names: {[integer]: string}
+}
+
+-- What a field or an element of type `number` is, held as `holds` says. `layoutOf`
+-- gives the number of a type's layout.
+local function whatOf(types: Types, number: integer, holds: Holding, layoutOf: function(integer): integer): integer
+    local row = types.rows[number]
+    local flags = holds == "weak" and members.WEAK as integer or 0
+    if row.kind == "optional" then
+        flags = flags | members.OPTIONAL as integer
+        row, number = types.rows[row.of[1]], row.of[1]
+    end
+    local kind = row.kind
+    if NUMBERS[kind] ~= nil then
+        return flags | NUMBERS[kind] as integer
+    elseif BUILTINS[kind] ~= nil then
+        local told = (BUILTINS[kind] as integer) & (1 << HIGH_SHIFT) - 1
+
+        return flags | told << HIGH_SHIFT | (members.REFERENCE | members.BUILTIN) as integer
+    elseif LAID_OUT[kind] == true then
+        return flags | layoutOf(number) << HIGH_SHIFT | members.REFERENCE as integer
+    end
+
+    return members.INLINE as integer
+end
+
+-- Where field `id` of the record `number` is, with the byte that says whether it is
+-- there in the high half.
+local function placeOf(types: Types, number: integer, id: integer): integer
+    local offset, type_ = shapes.fieldOf(types, number, id)
+    local parts = shapes.partsOf(types, type_)
+    if types.rows[type_].kind == "optional" and #parts > 1 then
+        return offset + parts[2].offset | offset + parts[1].offset << HIGH_SHIFT
+    end
+
+    return offset
+end
+
+--- Describes the `count` types of `types`, whose numbers are from 0, for `layouts`
+--- layouts.
+export function describe(
+    types: Types,
+    count: integer,
+    layouts: integer,
+    layoutOf: function(integer): integer
+): Described
+    local words: {integer}, names: {[integer]: string} = {layouts}, {}
+    for index = 1, layouts do
+        words[index + 1] = 0
+    end
+    for number = 0, count - 1 do
+        local row = types.rows[number]
+        local record_ = row.kind == "record"
+        if not record_ and row.kind ~= "list" and row.kind ~= "pack" then
+            continue
+        end
+        words[layoutOf(number) + 1] = #words * WORD_BYTES
+        words[#words + 1] = 0
+        words[#words + 1] = row.kind == "list" and whatOf(types, row.of[1], row.holds, layoutOf)
+            or row.kind == "pack" and members.ANY as integer
+            or 0
+        words[#words + 1] = record_ and #row.fields or 0
+        for _, field in ipairs(record_ and row.fields or {}) do
+            names[#words + 1] = field.name
+            words[#words + 1] = 0
+            words[#words + 1] = placeOf(types, number, field.id)
+            words[#words + 1] = whatOf(types, field.type, field.holds, layoutOf)
+        end
+    end
+
+    return {words = words, names = names}
+end

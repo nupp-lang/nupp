@@ -80,6 +80,25 @@ local programgraph = require("nupp.compiler.vm.programgraph")
 --- the variables its top-level statements declare.
 export const INITIALIZER = -1
 
+--- The fields of a core node that are not its construct: the checker's
+--- annotations and the checked source a rule reads, which hold cycles and lead
+--- out of the core form. A walk over a body skips them; a field added to a core
+--- node that holds checked source is named here.
+export const ANNOTATIONS: {
+    [string]: boolean
+} = {
+    type = true,
+    effects = true,
+    definition = true,
+    signature = true,
+    node = true,
+    assigned = true,
+    staged = true,
+    switchCase = true,
+    owner = true,
+    binding = true,
+}
+
 export type Var = CoreVar
 export type Function = CoreFunction
 export type Record = CoreRecord

@@ -1,0 +1,642 @@
+--[[
+Objects, places, claims and optionals of the typed IR (nupp.core.lowering.own.typed). How
+they lie in memory is in nupp.core.lowering.own.typed.shapes.
+
+A claim is a number in the object that goes up and down in the function's own code. The
+runtime is called for what is left: the last claim, which frees the object, and a count
+from `RESERVED` on, which is no count. An object no one frees has the greatest number, and
+one that belongs to a region has the one below, as its owner is counted for it.
+]]
+
+const calls = require("nupp.core.lowering.own.typed.calls")
+const ir = require("nupp.compiler.backend.ir")
+const reading = require("nupp.core.lowering.own.typed.reading")
+const shapes = require("nupp.core.lowering.own.typed.shapes")
+const state = require("nupp.core.lowering.own.typed.state")
+const {type Detour, type Lowering, type Owed} = require("nupp.core.lowering.own.typed.state")
+const {type Claimed} = require("nupp.core.lowering.own.typed.shapes")
+const values = require("nupp.runtime.vm.values")
+const graph = require("nupp.core.ir.graph")
+const {type Holding} = require("nupp.core.ir.graph")
+
+--- The runtime's part. Each takes the context first. `CLAIM` and `RELEASE` take an
+--- object whose count this code doesn't change, `CLAIM_ANY` and `RELEASE_ANY` a dynamic
+--- value. `WEAKEN` puts an object in the weak place at an address and `UNWEAKEN` nil.
+--- `MAKE` takes the type's number and `MAKE_LIST` how much room as well, and `GROW`
+--- makes room for one more element at the end of a list. Those three can fail.
+export const CLAIM = "nupp.runtime.core.claims.claim"
+
+export const RELEASE = "nupp.runtime.core.claims.release"
+export const CLAIM_ANY = "nupp.runtime.core.claims.claimAny"
+export const RELEASE_ANY = "nupp.runtime.core.claims.releaseAny"
+export const WEAKEN = "nupp.runtime.core.claims.weaken"
+
+--- Ends the claims on `SEVERAL` dynamic values, in their order.
+const RELEASE_SEVERAL = "nupp.runtime.core.nativecleanup.release"
+
+const SEVERAL = 6
+export const MAKE = "nupp.runtime.core.objects.make"
+export const MAKE_LIST = "nupp.runtime.core.objects.makeList"
+export const GROW = "nupp.runtime.core.objects.grow"
+
+--- `MAKE` and `MAKE_LIST` in a region, which they take last. `OPEN` gives a region, and
+--- `CLOSE` ends one with all that is in it.
+const MAKE_WITHIN = "nupp.runtime.core.objects.makeWithin"
+
+const MAKE_LIST_WITHIN = "nupp.runtime.core.objects.makeListWithin"
+
+--- Frees an object that isn't finished. A field that isn't filled is 0, so it lets go
+--- of what each holds, the last field first, and runs no drop of the object's type.
+const DISCARD = "nupp.runtime.core.objects.discard"
+
+export const OPEN = "nupp.runtime.core.objects.openRegion"
+export const CLOSE = "nupp.runtime.core.objects.closeRegion"
+
+--- The first count that is none.
+export const RESERVED = 0xfffffffe
+
+const COUNT_BITS = 32
+
+-- A place: a machine value that is an address, how far past it, what is there and how
+-- it is held.
+export type Place = {
+    base: integer,
+    offset: integer,
+    type: integer,
+    holds: Holding
+}
+
+-- Adds a load of `width` bits, zero extended, `offset` bytes past `base`.
+export function load(
+    l: Lowering,
+    kind: integer,
+    base: integer,
+    offset: integer,
+    width: integer,
+    signed: boolean
+): integer
+    l.last += 1
+    local op = signed and width < state.WORD_BITS and ir.OP_SLOAD or ir.OP_LOAD
+    ir.append(l.f, op, l.last, kind, 1, base, 0, 0, offset, width)
+
+    return l.last
+end
+
+export function store(l: Lowering, value: integer, base: integer, offset: integer, width: integer): nil
+    ir.append(l.f, ir.OP_STORE, 0, 0, 2, value, base, 0, offset, width)
+end
+
+-- Goes to a block apart where `test` isn't 0. That calls `name` with `takes`, and comes
+-- back at `back`.
+local function apart(l: Lowering, test: integer, name: string, takes: {integer}, back: integer): nil
+    local label = state.named(l)
+    l.detours[#l.detours + 1] = {label = label, back = back, name = name, takes = takes, at = 0, owed = {}, reason = ""}
+    state.leave(l, test, label, {})
+end
+
+-- The words the block has made so far.
+local function madeWords(l: Lowering): {[integer]: integer}
+    local words: {[integer]: integer} = {}
+    for value, made in pairs(l.words) do
+        words[value] = made
+    end
+
+    return words
+end
+
+-- Goes on in the block edges call `label`, which others go to as well. `words` are
+-- those made on every way there.
+local function join(l: Lowering, label: integer, words: {[integer]: integer}): nil
+    state.go(l, label, {})
+    l.numbers[label], l.words = state.begin(l), words
+end
+
+-- Adds a claim to the object `object`, or takes one away. `optional` is whether it can
+-- be nil.
+local function count(l: Lowering, object: integer, optional: boolean, up: boolean): nil
+    local back = state.named(l)
+    local words = l.words
+    if optional then
+        local none = state.compare(l, state.EQUAL, object, state.word(l, 0))
+        words = madeWords(l)
+        state.leave(l, none, back, {})
+    end
+    local claims = load(l, ir.I64, object, shapes.CLAIMS, COUNT_BITS, false)
+    local test: integer, changed: integer = 0, 0
+    if up then
+        changed = state.binary(l, ir.OP_IADD, claims, state.word(l, 1))
+        test = state.compare(l, state.NOT_BELOW_WORDS, changed, state.word(l, RESERVED))
+    else
+        changed = state.binary(l, ir.OP_ISUB, claims, state.word(l, 1))
+        -- The last claim is below the first of the counts that are left to this code,
+        -- and wraps to above them.
+        local past = state.binary(l, ir.OP_ISUB, changed, state.word(l, 1))
+        test = state.compare(l, state.NOT_BELOW_WORDS, past, state.word(l, RESERVED - 2))
+    end
+    apart(l, test, up and CLAIM or RELEASE, {object}, back)
+    store(l, changed, object, shapes.CLAIMS, COUNT_BITS)
+    join(l, back, words)
+end
+
+-- Claims or releases what a value of type `type_` with the parts `parts` has, held as
+-- `holds` says.
+export function countAll(l: Lowering, type_: integer, holds: Holding, parts: {integer}, up: boolean): nil
+    local kind = state.kindOf(l, type_)
+    for _, each in ipairs(shapes.claimedBy(l.types, type_, holds)) do
+        if each.dynamic then
+            calls.run(l, up and CLAIM_ANY or RELEASE_ANY, {parts[each.part]}, false)
+        else
+            count(l, parts[each.part], kind == "optional" or kind == "struct", up)
+        end
+    end
+end
+
+-- Refuses a whole struct with a weak place in it, which the runtime has to know of
+-- where it is.
+local function requireNoWeak(l: Lowering, type_: integer): nil
+    if shapes.hasWeak(l.types, type_) then
+        state.unsupported("a struct with a weak field as a value in memory")
+    end
+end
+
+-- The parts of the value at `place`.
+export function read(l: Lowering, place: Place): {integer}
+    requireNoWeak(l, place.type)
+    local parts: {integer} = {}
+    for index, part in ipairs(shapes.partsOf(l.types, place.type)) do
+        parts[index] = load(l, part.kind, place.base, place.offset + part.offset, part.width, part.signed)
+    end
+
+    return parts
+end
+
+export function write(l: Lowering, place: Place, parts: {integer}): nil
+    requireNoWeak(l, place.type)
+    for index, part in ipairs(shapes.partsOf(l.types, place.type)) do
+        store(l, parts[index], place.base, place.offset + part.offset, part.width)
+    end
+end
+
+-- A value of type `type_` that is nil: every part is 0, except of an `any`, which has a
+-- word for it.
+local function nothing(l: Lowering, type_: integer): {integer}
+    if state.kindOf(l, type_) == "any" then
+        return {state.word(l, values.NIL as integer)}
+    end
+    local parts: {integer} = {}
+    for index, kind in ipairs(state.partsOf(l, type_)) do
+        parts[index] = kind == ir.I64 and state.word(l, 0) or state.literal(l, kind, 0)
+    end
+
+    return parts
+end
+
+-- The address of element `index` of the list `list`, of elements of type `type_`.
+local function element(l: Lowering, list: integer, index: integer, type_: integer): integer
+    local stride = shapes.strideOf(l.types, type_)
+    local start = load(l, state.POINTER, list, shapes.ELEMENTS, state.WORD_BITS, false)
+    local distance: integer
+    if stride & stride - 1 == 0 then
+        local shift: integer = 0
+        while 1 << shift < stride do
+            shift += 1
+        end
+        distance = shift == 0 and index or state.binary(l, ir.OP_ISHL, index, state.word(l, shift))
+    else
+        distance = state.binary(l, ir.OP_IMUL, index, state.word(l, stride))
+    end
+
+    return state.binary(l, ir.OP_IADD, start, distance)
+end
+
+-- The parts of the last operand of operation `at`.
+local function lastOf(l: Lowering, at: integer): {integer}
+    local parts: {integer} = {}
+    state.addValues(l, reading.operandsFrom(l.g, at) + reading.operandCount(l.g, at) - 1, 1, parts)
+
+    return parts
+end
+
+local function partsAt(l: Lowering, at: integer, index: integer): {integer}
+    return state.valuesOf(l, state.operandId(l, at, index))
+end
+
+-- What operation `at` has to release where it fails: every operand it took a claim of,
+-- which isn't each that is owned, as an object is only read where a place of it is
+-- used.
+local function owedBy(l: Lowering, at: integer): {Owed}
+    local g = l.g
+    local owed: {Owed} = {}
+    reading.taken(g, at, function(id: integer): nil
+        if #shapes.claimedBy(l.types, reading.typeOf(g, id), "own") > 0 then
+            owed[#owed + 1] = {type = reading.typeOf(g, id), parts = state.valuesOf(l, id)}
+        end
+    end)
+
+    return owed
+end
+
+-- Goes to where operation `at` releases `owed` and fails, where `test` isn't 0.
+local function settling(l: Lowering, at: integer, test: integer, owed: {Owed}, reason: string): nil
+    local label = state.named(l)
+    l.detours[#l.detours + 1] = {label = label, back = 0, name = "", takes = {}, at = at, owed = owed, reason = reason}
+    state.leave(l, test, label, {})
+end
+
+-- Fails operation `at` where `test` isn't 0, for `reason`.
+local function failing(l: Lowering, at: integer, test: integer, reason: string): nil
+    local owed = owedBy(l, at)
+    if #owed == 0 then
+        state.failing(l, at, test, reason)
+    else
+        settling(l, at, test, owed, reason)
+    end
+end
+
+--- Calls the runtime function `name` for operation `at` with the words `takes`, and
+--- answers the object it makes. The operation fails where that is 0, for want of
+--- memory.
+export function make(l: Lowering, at: integer, name: string, takes: {integer}): integer
+    local made = calls.run(l, name, takes, true)
+    failing(l, at, state.compare(l, state.EQUAL, made, state.word(l, 0)), "memory")
+
+    return made
+end
+
+-- The place operation `at` names. It fails where an index is outside its list, unless
+-- it has a proof that none is.
+local function placeOf(l: Lowering, at: integer): Place
+    local base = state.operandId(l, at, 1)
+    local row = l.types.rows[reading.typeOf(l.g, base)]
+    local place: Place = {base = state.valueOf(l, base), offset = 0, type = reading.typeOf(l.g, base), holds = "own"}
+    -- Whether `place` is an object by its address, and not where that address is held.
+    local object = true
+    if row.kind == "cell" or row.kind == "place" then
+        place.offset, place.type = row.kind == "cell" and shapes.HEADER or 0, row.of[1]
+        place.holds = row.holds
+        object = false
+    end
+    local taken: integer = 1
+    for _, step in ipairs(state.immediatesOf(l, at).path or {}) do
+        local kind = state.kindOf(l, place.type)
+        if not object and kind ~= "struct" then
+            local held = load(l, state.POINTER, place.base, place.offset, state.WORD_BITS, false)
+            place = {base = held, offset = 0, type = place.type, holds = place.holds}
+        end
+        if step == graph.AT then
+            taken += 1
+            local index = state.operand(l, at, taken)
+            if not state.proven(l, at) then
+                local length = load(l, ir.I64, place.base, shapes.COUNT, state.WORD_BITS, false)
+                failing(l, at, state.compare(l, state.NOT_BELOW_WORDS, index, length), "index")
+            end
+            local list = l.types.rows[place.type]
+            local type_ = list.of[1]
+            place = {base = element(l, place.base, index, type_), offset = 0, type = type_, holds = list.holds}
+        else
+            local offset, type_, holds = shapes.fieldOf(l.types, place.type, step)
+            place = {base = place.base, offset = place.offset + offset, type = type_, holds = holds}
+        end
+        object = false
+    end
+
+    return place
+end
+
+-- The type of the first thing operation `at` gives.
+local function givenType(l: Lowering, at: integer): integer
+    return reading.typeOf(l.g, reading.definedAt(l.g, reading.resultsFrom(l.g, at)))
+end
+
+local function addressOf(l: Lowering, place: Place): integer
+    if place.offset == 0 then
+        return place.base
+    end
+
+    return state.binary(l, ir.OP_IADD, place.base, state.word(l, place.offset))
+end
+
+-- Puts `object` in the weak place `place`.
+local function weaken(l: Lowering, place: Place, object: integer): nil
+    calls.run(l, WEAKEN, {addressOf(l, place), object}, false)
+end
+
+--- Lowers an operation on a place, and answers whether `at` is one.
+export function placing(l: Lowering, at: integer, name: string): boolean
+    return switch name do
+        case "load" -> do
+            state.giveAll(l, at, read(l, placeOf(l, at)))
+            yield true
+        end
+        case "store" -> do
+            write(l, placeOf(l, at), lastOf(l, at))
+            yield true
+        end
+        case "init" -> do
+            local place, value = placeOf(l, at), lastOf(l, at)
+            if place.holds == "weak" then
+                -- The field has no claim, so the one the operation took ends.
+                weaken(l, place, value[1])
+                countAll(l, place.type, "own", value, false)
+            else
+                write(l, place, value)
+            end
+            yield true
+        end
+        case "replace" -> do
+            local place = placeOf(l, at)
+            local before = read(l, place)
+            write(l, place, lastOf(l, at))
+            countAll(l, place.type, "own", before, false)
+            yield true
+        end
+        case "take" -> do
+            local place = placeOf(l, at)
+            state.giveAll(l, at, read(l, place))
+            write(l, place, nothing(l, place.type))
+            yield true
+        end
+        case "exchange" -> do
+            local place = placeOf(l, at)
+            state.giveAll(l, at, read(l, place))
+            write(l, place, lastOf(l, at))
+            yield true
+        end
+        case "place" -> do
+            local place = placeOf(l, at)
+            state.give(l, at, addressOf(l, place))
+            yield true
+        end
+        case "weak.load" -> do
+            -- The last release of an object clears the weak places that name it, so
+            -- what is there still has a claim.
+            local object = read(l, placeOf(l, at))[1]
+            state.give(l, at, object)
+            count(l, object, true, true)
+            yield true
+        end
+        case "weak.store" -> do
+            weaken(l, placeOf(l, at), lastOf(l, at)[1])
+            yield true
+        end
+        else -> false
+    end
+end
+
+-- Makes an object for operation `at`, given what the runtime takes: it calls `name`, or
+-- for one that is a region's, `within` with the region as well.
+local function construct(l: Lowering, at: integer, name: string, within: string, takes: {integer}): nil
+    local owner = state.immediatesOf(l, at).owner
+    if owner == "region" then
+        takes[#takes + 1] = state.operand(l, at, reading.operandCount(l.g, at))
+        state.give(l, at, make(l, at, within, takes))
+    elseif owner == "unique" or owner == "shared" then
+        state.give(l, at, make(l, at, name, takes))
+    else
+        state.unsupported("an object whose owner is " .. tostring(owner))
+    end
+end
+
+-- Puts a value at the end of the list, which grows apart where it is full.
+local function push(l: Lowering, at: integer): nil
+    local list, type_ = state.operand(l, at, 1), reading.argumentOf(l.g, at)
+    local length = load(l, ir.I64, list, shapes.COUNT, state.WORD_BITS, false)
+    local room = load(l, ir.I64, list, shapes.ROOM, state.WORD_BITS, false)
+    local back, label = state.named(l), state.named(l)
+    l.detours[
+        #l.detours + 1
+    ] = {label = label, back = back, name = GROW, takes = {list}, at = at, owed = owedBy(l, at), reason = "memory"}
+    state.leave(l, state.compare(l, state.EQUAL, length, room), label, {})
+    join(l, back, l.words)
+    write(l, {base = element(l, list, length, type_), offset = 0, type = type_, holds = "own"}, lastOf(l, at))
+    store(l, state.binary(l, ir.OP_IADD, length, state.word(l, 1)), list, shapes.COUNT, state.WORD_BITS)
+end
+
+-- Takes the last value of the list, or gives nil.
+local function pop(l: Lowering, at: integer): nil
+    local list, type_ = state.operand(l, at, 1), reading.argumentOf(l.g, at)
+    local given = givenType(l, at)
+    local none = nothing(l, given)
+    local length = load(l, ir.I64, list, shapes.COUNT, state.WORD_BITS, false)
+    local back = state.named(l)
+    state.leave(l, state.compare(l, state.EQUAL, length, state.word(l, 0)), back, none)
+    local index = state.binary(l, ir.OP_ISUB, length, state.word(l, 1))
+    local value = read(l, {base = element(l, list, index, type_), offset = 0, type = type_, holds = "own"})
+    store(l, index, list, shapes.COUNT, state.WORD_BITS)
+    if #value < #none then
+        table.insert(value, 1, state.literal(l, ir.I8, 1))
+    end
+    state.go(l, back, value)
+    local number = state.begin(l)
+    l.numbers[back], l.words = number, {}
+    local parts: {integer} = {}
+    for index_, kind in ipairs(state.partsOf(l, given)) do
+        parts[index_] = state.parameter(l, number, kind)
+    end
+    state.giveAll(l, at, parts)
+end
+
+-- Releases what operation `at` takes, the last value first. That is on a way out that
+-- is seldom gone, so it is short and not fast.
+local function releaseEach(l: Lowering, at: integer): nil
+    local words: {integer} = {}
+    for index = reading.operandCount(l.g, at), 1, -1 do
+        local parts = partsAt(l, at, index)
+        local type_ = reading.typeOf(l.g, state.operandId(l, at, index))
+        for _, each in ipairs(shapes.claimedBy(l.types, type_, "own")) do
+            local value = parts[each.part]
+            words[#words + 1] = each.dynamic and value
+                or state.binary(l, ir.OP_BOR, value, state.word(l, values.TAG_OBJ as integer))
+        end
+    end
+    for first = 1, #words, SEVERAL do
+        local takes: {integer} = {}
+        for index = first, first + SEVERAL - 1 do
+            takes[#takes + 1] = words[index] or state.word(l, values.NIL as integer)
+        end
+        calls.run(l, RELEASE_SEVERAL, takes, false)
+    end
+end
+
+--- Lowers an operation that makes, claims or releases, and answers whether `at` is one.
+export function owning(l: Lowering, at: integer, name: string): boolean
+    local type_ = reading.argumentOf(l.g, at)
+
+    return switch name do
+        case "new" -> do
+            construct(l, at, MAKE, MAKE_WITHIN, {state.typeWord(l, type_)})
+            yield true
+        end
+        case "new.list" -> do
+            local number = state.typeWord(l, givenType(l, at))
+            construct(l, at, MAKE_LIST, MAKE_LIST_WITHIN, {number, state.operand(l, at, 1)})
+            yield true
+        end
+        case "discard" -> do
+            calls.run(l, DISCARD, {state.operand(l, at, 1)}, false)
+            yield true
+        end
+        case "region.open" -> do
+            state.give(l, at, calls.run(l, OPEN, {}, true))
+            yield true
+        end
+        case "region.close" -> do
+            calls.run(l, CLOSE, {state.operand(l, at, 1)}, false)
+            yield true
+        end
+        -- Nothing leaves the function's block between `new` and `seal`, so no one sees
+        -- an object that isn't complete.
+        case "seal" -> true
+        case "claim" -> do
+            local parts = partsAt(l, at, 1)
+            state.giveAll(l, at, parts)
+            countAll(l, type_, "own", parts, true)
+            yield true
+        end
+        case "release" -> do
+            countAll(l, type_, "own", partsAt(l, at, 1), false)
+            yield true
+        end
+        case "release.all" -> do
+            releaseEach(l, at)
+            yield true
+        end
+        case "list.push" -> do
+            push(l, at)
+            yield true
+        end
+        case "list.pop" -> do
+            pop(l, at)
+            yield true
+        end
+        case "length" -> do
+            local kind = state.kindOf(l, type_)
+            if kind ~= "list" and kind ~= "string" and kind ~= "pack" then
+                state.unsupported("the length of a " .. kind)
+            end
+            local object = state.operand(l, at, 1)
+            state.give(l, at, load(l, ir.I64, object, shapes.COUNT, state.WORD_BITS, false))
+            yield true
+        end
+        case "same" -> do
+            state.give(l, at, state.compare(l, state.EQUAL, state.operand(l, at, 1), state.operand(l, at, 2)))
+            yield true
+        end
+        else -> false
+    end
+end
+
+-- Whether the optional `parts` of a type with `inner` parts is nil.
+local function missing(l: Lowering, parts: {integer}, inner: integer): integer
+    local none = #parts > inner and state.literal(l, ir.I8, 0) or state.word(l, 0)
+
+    return state.compare(l, state.EQUAL, parts[1], none)
+end
+
+-- What of its first operand's parts operation `at`'s path names.
+local type Named = {
+    first: integer,
+    count: integer,
+    type: integer,
+    holds: Holding
+}
+
+local function part(l: Lowering, at: integer): Named
+    local named: Named = {first = 1, count = 0, type = reading.typeOf(l.g, state.operandId(l, at, 1)), holds = "own"}
+    for _, step in ipairs(state.immediatesOf(l, at).path or {}) do
+        local first, count, type_, holds = shapes.partsOfField(l, named.type, step)
+        named = {first = named.first + first - 1, count = count, type = type_, holds = holds}
+    end
+
+    return named
+end
+
+--- Lowers an operation on an optional or on a struct as a value, and answers whether
+--- `at` is one.
+export function holding(l: Lowering, at: integer, name: string): boolean
+    local type_ = reading.argumentOf(l.g, at)
+
+    return switch name do
+        case "const.nil" -> do
+            state.giveAll(l, at, nothing(l, type_))
+            yield true
+        end
+        case "some" -> do
+            local parts = partsAt(l, at, 1)
+            if #state.partsOf(l, givenType(l, at)) > #parts then
+                table.insert(parts, 1, state.literal(l, ir.I8, 1))
+            end
+            state.giveAll(l, at, parts)
+            yield true
+        end
+        case "is.some" -> do
+            local parts = partsAt(l, at, 1)
+            local marked = #parts > #state.partsOf(l, type_)
+            state.give(l, at, marked and parts[1] or state.compare(l, state.DIFFERENT, parts[1], state.word(l, 0)))
+            yield true
+        end
+        case "unwrap", "unwrap.ref" -> do
+            local parts, inner = partsAt(l, at, 1), #state.partsOf(l, type_)
+            if not state.proven(l, at) then
+                state.failing(l, at, missing(l, parts, inner), "nothing")
+            end
+            if #parts > inner then
+                table.remove(parts, 1)
+            end
+            state.giveAll(l, at, parts)
+            yield true
+        end
+        case "struct.get" -> do
+            local named = part(l, at)
+            local last = named.first + named.count - 1
+            state.giveAll(l, at, {table.unpack(partsAt(l, at, 1), named.first, last)})
+            yield true
+        end
+        case "struct.with" -> do
+            local named = part(l, at)
+            local parts, value = partsAt(l, at, 1), lastOf(l, at)
+            local before: {integer} = {}
+            for index = 1, named.count do
+                local place = named.first + index - 1
+                before[index], parts[place] = parts[place], value[index]
+            end
+            state.giveAll(l, at, parts)
+            countAll(l, named.type, named.holds, before, false)
+            yield true
+        end
+        else -> false
+    end
+end
+
+-- Adds the block of `detour`, and those that follow from it.
+local function addDetour(l: Lowering, detour: Detour): nil
+    state.place(l, detour.label)
+    if detour.name ~= "" then
+        local answers = detour.at ~= 0
+        local answer = calls.run(l, detour.name, detour.takes, answers)
+        if not answers then
+            state.go(l, detour.back, {})
+            return
+        end
+        state.leave(l, state.compare(l, state.DIFFERENT, answer, state.word(l, 0)), detour.back, {})
+    end
+    for _, owed in ipairs(detour.owed) do
+        countAll(l, owed.type, "own", owed.parts, false)
+    end
+    state.fail(l, detour.at, detour.reason)
+end
+
+--- Adds the blocks where the runtime does what is seldom left to it. What one of them
+--- releases can need more.
+export function addDetours(l: Lowering): nil
+    local first = #l.f.blockStart + 1
+    local done: integer = 0
+    while done < #l.detours do
+        done += 1
+        addDetour(l, l.detours[done])
+    end
+    for block = first, #l.f.blockStart do
+        l.cold[block] = true
+    end
+    l.detours = {}
+end

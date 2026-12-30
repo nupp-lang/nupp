@@ -224,6 +224,7 @@ fileviewstest                 | keep        | -                     | the standa
 fixedwidthtest                | keep        | -                     | the type system: surface has fixed static results; value refinements require establishment; keeps the process starts that compile its C oracle
 flattokenstest                | keep        | -                     | the parser: flat kind and offset arrays with trivia tokens; every repository .nupp file reprints from them
 flattypestest                 | keep        | -                     | the type system: flat type IDs index tags and operands; the relation caches by the pair of IDs
+typerevisionstest             | keep        | -                     | the type system: a replaced check lets go of the types that nothing else holds
 fmtcacheclitest               | keep        | -                     | the tools: the project answer is the same warm as cold; write still rewrites a file already known to be unformatted; keeps the process starts that test exit codes
 fmtclitest                    | keep        | -                     | the tools: reports the project files that are not formatted; writes the project and says what it changed; keeps the process starts that test argument parsing
 fmtcorpustest                 | keep        | -                     | the tools: The formatter's golden corpus
@@ -442,6 +443,8 @@ rangeloopchecktest            | port        | -                     | the checke
 rangelooptest                 | port        | -                     | the compiler: `for i in range(n)` counts from zero, reads its count once and gives way to a `range` in scope
 recordcallabletest            | retire-with | native-code           | checks record callables in the old route's graph, which native-code deletes
 redeclaretest                 | port        | -                     | the checker: one scope declares a name once; inner blocks still shadow
+referencestructtest           | keep        | -                     | a struct that holds references: copied field by field, its objects shared, off for programs
+typechurntest                 | keep        | -                     | the type system: 300 edits of one module keep no more types than ten do
 referencetest                 | keep        | -                     | the tools: documented module examples use their canonical paths; the reference contains examples
 reflectionnamestest           | keep        | -                     | the standard library: accepts only known metadata positions without changing private inputs; comptime canonical keys preserve descriptor and user value identity
 reflectiontest                | keep        | -                     | the type system: serializes recursive types as acyclic indexed graphs; reflects associated requirements and their answers
@@ -513,6 +516,27 @@ stdlibsurfacestest            | keep        | -                     | integratio
 stdlibtest                    | keep        | -                     | integration: owners close through own drop alone, readers take their cursor, and the string, math, select, pairs, table and require typing hold
 nativesectiontest             | keep        | -                     | code compiled ahead of time: each typed function's, its section in an image, what the next build keeps, what a profile guesses, and a built program running it
 provednumberstest             | keep        | -                     | which numbers a type test proves, on the edges it takes, and what arithmetic on them wraps to
+exacttypestest                | keep        | -                     | the exact type of each value of a graph, and the reads its verifier refuses
+irverifytest                  | keep        | -                     | what the verifier of the portable typed IR lets through, and each rule it refuses by
+irowedtest                    | keep        | -                     | what a block of the typed IR releases where it fails or is dropped, and in which order
+irschematest                  | keep        | -                     | whether a saved frame of the typed IR goes on in an edited version of its function, and why not
+irnativetest                  | keep        | -                     | the machine code of the portable typed IR: each operation on numbers against another way to work it out, checks, calls, loops and switches, before and after registers are given out
+irobjecttest                  | keep        | -                     | the machine code of the portable typed IR for objects, places, claims, optionals and lists, on a heap that checks each claim
+irvaluestest                  | keep        | -                     | the machine code of the portable typed IR for function values, constants, module variables, dynamic values and packs
+ircleanuptest                 | keep        | -                     | what the ways out of a block of the portable typed IR share as they end its claims
+irlowertest                   | keep        | -                     | the lowering of checked programs to the portable typed IR, and that the verifier takes it
+irinterprettest               | keep        | -                     | the interpreter of the portable typed IR: calls, loops, objects, claims and waits
+irdynamictest                 | keep        | -                     | the interpreter of the portable typed IR for tables, dynamic operators and the metamethods they call
+irscalarstest                 | keep        | -                     | the numbers of the portable typed IR in the interpreter: each width, conversions and failures
+irwiretest                    | keep        | -                     | the bytes of a typed IR module: read where they are, the same each time, and refused where they are damaged
+iremittest                    | keep        | -                     | a module of the typed IR written as its functions are made: the bytes, what is taken back, and revisions
+iradmittest                   | keep        | -                     | which functions of a typed IR module are verified before one runs, and what a damaged list of them does
+irexampletest                 | keep        | -                     | the worked examples of the typed IR's design
+irunwindtest                  | keep        | -                     | what a function of the typed IR ends, in which order and with which error, where it unwinds the standard way
+irsavetest                    | keep        | -                     | tasks of the typed IR that are saved, go on elsewhere, and are refused where the program or the bytes changed
+iradaptertest                 | keep        | -                     | how a function of the typed IR is called through a dynamic value: arguments, packs, results, failures and waits
+irprogramstest                | keep        | -                     | programs of the typed IR that use strings, the library, packs, errors, dynamic calls, closures, methods and waits, in the interpreter
+irrequiretest                 | keep        | -                     | modules of a typed IR program that require each other, by a constant or a computed name, once each
 typedforeigntest              | keep        | -                     | calls of the C library from typed code, by what they pass and answer
 storeeffectstest              | keep        | -                     | the compiler: what a function stores, and where, is inferred from its body and its callees
 storetest                     | keep        | -                     | the standard library: Behavioral tests for types keys and stores, and the checker fixtures that hold a key to its value type

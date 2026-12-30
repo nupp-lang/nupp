@@ -710,6 +710,8 @@ function M.roundTripsWeakFields(): nil
     entry.writeFieldDefs = entry.fieldDefs
     entry.weakFields = {older = true}
     testAssert.eq(roundTrip(entry).weakFields.older, true, "weak marker")
+    entry.byValue = true
+    testAssert.eq(roundTrip(entry).byValue, true, "a struct laid out as a record")
 end
 
 -- A minimal record with one method, `read`, and one static, `of`.

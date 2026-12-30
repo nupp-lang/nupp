@@ -1,0 +1,190 @@
+--[[
+What a function of the portable typed IR keeps while it waits. The interpreter, each
+native backend and whatever writes a saved program ask here, so a task saved by one goes
+on in another.
+
+A frame is the function's number, the point's number, and the values `saved` lists, in
+that order. The list is of the graph as its file has it: an optimizer may remove or move
+those values, but gives them again at the point.
+
+- A value is saved where something reads it after the point: a later operation of the
+  block, or an edge of one, or an edge of the point itself. A standard unwind reads all
+  it ends (nupp.core.ir.owed).
+- What a `const` of the block made isn't saved, as it is made again.
+- `CLOSURE` is first, for the function value that runs, where the function reads any
+  capture. It is a borrow, which the caller lends.
+- An object the function has only begun to make is saved with which of its fields are
+  filled (`Point.filled`). What fills them says so, never the saved program.
+- What the call was lent is still read after it, by the `release` at the latest, so its
+  owner is always in this frame or in one further out. That is why the pack of a
+  `call.dynamic` is lent and not moved.
+
+Each part of a value is a word. A signed integer has its sign extended and an unsigned
+one zeros above it, a bool is 0 or 1, and an f32 has its bits in the low half and zeros
+above. In a saved program a reference is the number of its object there. So native code
+and the interpreter hand each other a task by saving it, never as frames in memory. The
+claim of an owned value is the frame's while the task waits, and one that is dropped goes
+on from the drop edge of its point to end it.
+
+Nothing waits in an object's drop or in the handler of a `call.handled`: a call there
+that would wait fails. So a frame never has to say that it is one of those.
+]]
+
+const operations = require("nupp.core.ir.operations")
+const owed = require("nupp.core.ir.owed")
+const view = require("nupp.core.ir.view")
+
+const {type Immediates} = require("nupp.core.ir.graph")
+
+local type Graph = view.View
+
+--- Stands in `Point.saved` for the function value that runs.
+export const CLOSURE: integer = -1
+
+--- A point's number, its operation, and what a frame there holds.
+export type Point = {
+    number: integer,
+    at: integer,
+    saved: {integer},
+
+    --- The fields each unfinished object of `saved` has, by ID from the least.
+    filled: {[integer]: {integer}}
+}
+
+const CONST = operations.numberOf("const")
+const CAPTURE = operations.numberOf("capture")
+const NEW = operations.numberOf("new")
+const INIT = operations.numberOf("init")
+const SEAL = operations.numberOf("seal")
+
+local function readsCaptures(g: Graph): boolean
+    for at = 0, g.operations - 1 do
+        if view.kindOf(g, at) == CAPTURE then
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Says for `points`, the points of `block` with the last one first, which fields their
+-- unfinished objects have.
+local function fill(g: Graph, block: integer, points: {Point}): nil
+    local filled: {[integer]: {integer}} = {}
+    local parameter, count = view.parametersOf(g, block)
+    for value = parameter, parameter + count - 1 do
+        local listed = view.filledOf(g, value)
+        if listed ~= nil then
+            filled[value] = listed as {integer}
+        end
+    end
+    local next: integer = #points
+    local first, last = view.operationsOf(g, block)
+    for at = first, last do
+        local kind = view.kindOf(g, at)
+        if next > 0 and points[next].at == at then
+            for _, value in ipairs(points[next].saved) do
+                local has = filled[value]
+                if has ~= nil then
+                    points[next].filled[value] = has as {integer}
+                end
+            end
+            next -= 1
+        elseif kind == NEW then
+            filled[view.resultOf(g, at)] = {}
+        elseif kind == INIT then
+            local object = view.operand(g, at, 0)
+            local more: {integer} = {((view.immediatesOf(g, at) as Immediates).path as {integer})[1]}
+            for _, id in ipairs(filled[object] or {}) do
+                more[#more + 1] = id
+            end
+            table.sort(more)
+            filled[object] = more
+        elseif kind == SEAL then
+            filled[view.operand(g, at, 0)] = nil
+        end
+    end
+end
+
+-- Whether operation `at` can have a point.
+local function waits(g: Graph, at: integer): integer?
+    local effects = operations.OPERATIONS[view.kindOf(g, at)].effects
+    if effects:find("suspends", 1, true) == nil and effects:find("calls", 1, true) == nil then
+        return nil
+    end
+
+    return view.pointAt(g, at)
+end
+
+-- Adds the points of `block` to `out`.
+local function gather(g: Graph, block: integer, closes: boolean, out: {Point}): nil
+    local first, last = view.operationsOf(g, block)
+    local found: {Point} = {}
+    local again: {[integer]: boolean}, live: {[integer]: boolean} = {}, {}
+    for at = first, last do
+        if view.kindOf(g, at) == CONST then
+            again[view.resultOf(g, at)] = true
+        end
+    end
+
+    local function read(value: integer): nil
+        if not again[value] then
+            live[value] = true
+        end
+    end
+
+    for at = last, first, -1 do
+        for index = 0, view.resultCount(g, at) - 1 do
+            live[view.resultOf(g, at) + index] = nil
+        end
+        local start, edges = view.edgesOf(g, at)
+        for edge = start, start + edges - 1 do
+            if view.unwinds(g, edge) then
+                local exits = owed.at(g, at)
+                for _, exit in ipairs({exits.failed, exits.dropped}) do
+                    for _, value in ipairs(exit.claims) do
+                        read(value)
+                    end
+                    if exit.error >= 0 then
+                        read(exit.error)
+                    end
+                end
+            end
+            for index = 0, view.passedCount(g, edge) - 1 do
+                read(view.passedBy(g, edge, index))
+            end
+        end
+        local number = waits(g, at)
+        if number ~= nil then
+            local saved: {integer} = closes and {CLOSURE} or {}
+            for value in pairs(live) do
+                saved[#saved + 1] = value
+            end
+            table.sort(saved)
+            found[#found + 1] = {number = number, at = at, saved = saved, filled = {}}
+        end
+        for index = 0, view.operandCount(g, at) - 1 do
+            read(view.operand(g, at, index))
+        end
+    end
+    if #found > 0 then
+        fill(g, block, found)
+        for _, point in ipairs(found) do
+            out[#out + 1] = point
+        end
+    end
+end
+
+--- The points of `g`, by number.
+export function of(g: Graph): {Point}
+    local out: {Point} = {}
+    local closes = readsCaptures(g)
+    for block = 0, g.blocks - 1 do
+        gather(g, block, closes, out)
+    end
+    table.sort(out, function(a, b): boolean
+        return a.number < b.number
+    end)
+
+    return out
+end

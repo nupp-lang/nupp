@@ -16,6 +16,7 @@ local members = require("nupp.compiler.types.members")
 local consteval = require("nupp.compiler.types.consteval")
 local narrowing = require("nupp.compiler.types.narrowing")
 local equalities = require("nupp.compiler.types.equalities")
+local revisions = require("nupp.compiler.types.revisions")
 local metatable = require("nupp.internal.metatable")
 
 local generics = {}
@@ -2133,7 +2134,7 @@ end
 --- be completed once it is whole (`generics.completeDeclaration`).
 local applicationsOf: {[T.Nominal]: {any}} = metatable.weak("k")
 
-local function allocateInstantiation(n: T.Nominal, map: Bindings): T.Nominal
+local function allocateInstantiation(n: T.Nominal, map: Bindings, key: string): T.Nominal
     local inst = T.nominal(n.name, n.declKind)
     inst.origin = n
     inst.typeArgs = {}
@@ -2153,7 +2154,13 @@ local function allocateInstantiation(n: T.Nominal, map: Bindings): T.Nominal
         made = {}
         applicationsOf[n] = made
     end
-    made[#made + 1] = {instance = inst, map = (copyBindings(map))}
+    local application = {instance = inst, map = (copyBindings(map))}
+    made[#made + 1] = application
+    revisions.applied(inst, application.map)
+    revisions.place(inst, instantiations as {[any]: any}, key)
+    revisions.place(inst, fills as {[any]: any}, inst)
+    revisions.place(inst, pendingInstantiations as {[any]: any}, inst)
+    revisions.listed(inst, made, application)
 
     return inst
 end
@@ -2172,9 +2179,9 @@ function generics.reserveInstantiation(n: T.Nominal, map: Bindings): T.Nominal
     local key = instantiationKey(n, map)
     local cached = instantiations[key]
     if cached then
-        return cached
+        return revisions.use(cached)
     end
-    local inst = allocateInstantiation(n, map)
+    local inst = allocateInstantiation(n, map, key)
     instantiations[key] = inst
     pendingInstantiations[inst] = true
 
@@ -2202,6 +2209,43 @@ function generics.instantiate(n: T.Nominal, map: Bindings): T.Nominal
     return inst
 end
 
+-- Has `inst` hold the types its members have now, in place of those they had.
+local function holdMembers(inst: T.Nominal, map: Bindings): nil
+    if not revisions.state.tracks then
+        return
+    end
+    local members: {
+        any
+    } = {
+        inst.byname,
+        inst.writeByname,
+        inst.staticByname,
+        inst.staticWriteByname,
+        inst.metamethods,
+        inst.supertypes,
+        inst.associatedRequirements,
+        inst.associatedAnswers,
+        inst.constructors,
+        inst.inherentCleanup,
+        inst.arrayOf,
+        inst.indexReadKey,
+        inst.indexReadValue,
+        inst.indexWriteKey,
+        inst.indexWriteValue
+    }
+    for _, byName in ipairs({inst.methodEntries or {}, inst.methodDispatchEntries or {}, inst.staticEntries or {}}) do
+        for _, entries in pairs(byName) do
+            for _, entry in ipairs(entries) do
+                members[#members + 1] = entry.signature
+            end
+        end
+    end
+    for _, entry in ipairs(inst.constructorEntries or {}) do
+        members[#members + 1] = entry.result
+    end
+    revisions.filled(inst, map, members)
+end
+
 instantiateNominal = function(n: T.Nominal, map: Bindings): T.Nominal
     local key = instantiationKey(n, map)
     local outermost = refreshingInstantiations == nil
@@ -2213,6 +2257,7 @@ instantiateNominal = function(n: T.Nominal, map: Bindings): T.Nominal
     refreshingInstantiations = refreshed
     local cached = instantiations[key]
     if cached then
+        revisions.use(cached)
         defaultMetadata(cached, n)
     end
     if cached and pendingInstantiations[cached] then
@@ -2222,6 +2267,7 @@ instantiateNominal = function(n: T.Nominal, map: Bindings): T.Nominal
             refreshed[key] = true
             if not fillCurrent(cached, n, map, nil) then
                 fillInstantiationMembers(cached, n, map)
+                holdMembers(cached, map)
             end
         end
         if outermost then
@@ -2231,8 +2277,9 @@ instantiateNominal = function(n: T.Nominal, map: Bindings): T.Nominal
         end
         return cached
     end
-    local inst = cached or allocateInstantiation(n, map)
+    local inst = cached or allocateInstantiation(n, map, key)
     inst.paramKinds = n.paramKinds
+    inst.declKind, inst.byValue = n.declKind, n.byValue
     inst.fieldOrder = n.fieldOrder
     inst.fieldDefaults = n.fieldDefaults
     inst.privateFields = n.privateFields
@@ -2402,6 +2449,7 @@ instantiateNominal = function(n: T.Nominal, map: Bindings): T.Nominal
             index = entry and entry.index or j,
         }
     end
+    holdMembers(inst, map)
 
     if outermost then
         refreshingInstantiations = nil
@@ -3025,6 +3073,9 @@ function generics.specializeSelf(owner: Type?, ft: Type, receiver: Type?): Type
     end
     local target = (receiver or owner) as Type
     local cached = selfMemo(binder as Type, target)[ft]
+    if cached and revisions.state.tracks then
+        cached = revisions.recall(cached)
+    end
     if cached then
         return cached
     end

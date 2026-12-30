@@ -1,0 +1,355 @@
+--[[
+Dynamic values, packs, errors and waits of the typed IR (nupp.core.lowering.own.typed).
+
+A dynamic value is the runtime's tagged word (nupp.runtime.vm.values). What a word can hold
+is told and taken here: a float, a number of 32 bits or fewer, a boolean, nil and an
+object's address. The runtime does the rest, which is an integer of 64 bits, and whether an
+object is of a type.
+
+A pack is an object with a run of such words, laid out as a list's are.
+]]
+
+const calls = require("nupp.core.lowering.own.typed.calls")
+const functions = require("nupp.core.lowering.own.typed.functions")
+const ir = require("nupp.compiler.backend.ir")
+const objects = require("nupp.core.lowering.own.typed.objects")
+const reading = require("nupp.core.lowering.own.typed.reading")
+const codes = require("nupp.runtime.core.nativecodes")
+const shapes = require("nupp.core.lowering.own.typed.shapes")
+const state = require("nupp.core.lowering.own.typed.state")
+const values = require("nupp.runtime.vm.values")
+const {type Lowering} = require("nupp.core.lowering.own.typed.state")
+
+--- The runtime's part, each with the context first. `BOX` takes an i64 or a u64 and its
+--- type, and gives the dynamic value, which has no object for 0. `IS` takes one and
+--- what the runtime knows a type as (`state.typeWord`, or `KNOWN`), and gives whether
+--- it holds that. `UNBOX` gives the number one holds and ends the claim on it, and
+--- `PEEK` only gives it.
+export const BOX = "nupp.runtime.core.dynamic.box"
+
+export const IS = "nupp.runtime.core.dynamic.is"
+export const UNBOX = "nupp.runtime.core.dynamic.unbox"
+const PEEK = "nupp.runtime.core.dynamic.peek"
+
+--- What the source calls a name for has this ahead of it: the operation's own, with the
+--- operator's code for one that has any.
+export const DYNAMIC = "nupp.runtime.core.dynamic."
+
+--- `PACK` takes how many values and gives a pack of so many nils. `JOIN` takes two, and
+--- `REST` one and a place.
+export const PACK = "nupp.runtime.core.packs.make"
+
+export const JOIN = "nupp.runtime.core.packs.join"
+const REST = "nupp.runtime.core.packs.rest"
+export const TABLE = "nupp.runtime.core.objects.makeTable"
+
+--- `ERROR_OF` takes a dynamic value, a level and the source position, `ERROR_VALUE` an
+--- error, whose claim it ends, `ERROR_LOST` as well, and `ERROR_CODE` the `code`
+--- constant and the source position.
+const ERROR_OF = "nupp.runtime.core.failure.of"
+
+const ERROR_VALUE = "nupp.runtime.core.failure.value"
+const ERROR_LOST = "nupp.runtime.core.failure.lost"
+
+--- Takes two errors and gives the first with the text of the second.
+const ERROR_ADD = "nupp.runtime.core.failure.add"
+
+const ERROR_CODE = "nupp.runtime.core.failure.raised"
+
+--- What a wait has ahead of its operation's name.
+export const TASKS = "nupp.runtime.core.nativetasks."
+
+const NIL = values.NIL as integer
+const FALSE = values.FALSE as integer
+const TRUE = values.TRUE as integer
+const OBJECT = values.TAG_OBJ as integer
+const PAYLOAD = values.PAYLOAD as integer
+
+-- The tags are the top 16 bits from the one of nil to that of a small integer. Nothing
+-- else there is a tag, as a float that isn't a number has one form in a word.
+const TAG_SHIFT = 48
+const FIRST_TAG = 0x7ff9
+const TAGS = 7
+const NOT_A_NUMBER = 0x7ff8000000000000
+
+const WORD_BYTES = state.WORD_BITS // state.BYTE_BITS
+
+-- A number of 32 bits or fewer is in the word itself, below its own tag and which type
+-- it is. An integer has zeros above its bits.
+const SMALL_TAG = 0x7ffe
+const SMALL_BITS = 32
+const TYPE_BITS = 16
+const SMALL: {[string]: integer} = {i8 = 1, u8 = 2, i16 = 3, u16 = 4, i32 = 5, u32 = 6, f32 = 7}
+
+-- What `IS` is given for a type that no layout stands for.
+const KNOWN: {
+    [string]: integer
+} = {
+    i64 = codes.INTEGER as integer,
+    u64 = codes.INTEGER as integer,
+    string = codes.STRING as integer,
+    ["function"] = codes.FUNCTION as integer,
+    ["table"] = codes.TABLE as integer
+}
+
+-- An i64 that is 0, which is what a number the word holds whole is made of.
+const ZERO = values.TAG_INTEGER as integer
+
+-- What is above the bits of a small number of type `kind`.
+local function smallOf(kind: string): integer
+    return SMALL_TAG << TYPE_BITS | SMALL[kind] as integer
+end
+
+-- Whether a value of kind `kind` is an object's address.
+local function references(kind: string): boolean
+    return state.WIDTHS[kind] == nil and kind ~= "any" and kind ~= "nil" and kind ~= "struct" and kind ~= "optional"
+end
+
+-- Whether a dynamic value of type `type_` can be an object the runtime makes for it.
+local function needsBox(l: Lowering, type_: integer): boolean
+    local kind = l.types.rows[type_].kind
+
+    return kind == "i64" or kind == "u64"
+end
+
+-- The value of type `type_` with the parts `parts` as a dynamic one.
+local function boxed(l: Lowering, type_: integer, parts: {integer}): integer
+    local row = l.types.rows[type_]
+    local kind = row.kind
+    if kind == "optional" then
+        local some, own = state.compare(l, state.DIFFERENT, parts[1], state.word(l, 0)), {parts[1]}
+        if #parts == 2 then
+            some = parts[1]
+            own = {parts[2]}
+            if row.of[1] ~= nil and needsBox(l, row.of[1]) then
+                own = {state.choose(l, ir.I64, some, parts[2], state.word(l, 0))}
+            end
+        end
+        return state.choose(l, ir.I64, some, boxed(l, row.of[1], own), state.word(l, NIL))
+    elseif kind == "nil" then
+        return state.word(l, NIL)
+    elseif #parts ~= 1 then
+        state.unsupported("a dynamic value of a " .. kind)
+    end
+    local value = parts[1]
+    if kind == "any" then
+        return value
+    elseif kind == "f64" then
+        local odd = state.add(l, ir.OP_FCMP, ir.I8, 2, value, value, 0, state.FLOAT_DIFFERENT)
+        return state.choose(l, ir.I64, odd, state.word(l, NOT_A_NUMBER), calls.wordOf(l, value, ir.F64))
+    elseif kind == "bool" then
+        return state.choose(l, ir.I64, value, state.word(l, TRUE), state.word(l, FALSE))
+    elseif SMALL[kind] ~= nil then
+        local word = calls.wordOf(l, value, state.partsOf(l, type_)[1])
+        local low = kind == "f32" and word or state.cut(l, word, SMALL_BITS, false)
+        return state.binary(l, ir.OP_BOR, low, state.word(l, smallOf(kind) << SMALL_BITS))
+    elseif references(kind) then
+        return state.binary(l, ir.OP_BOR, value, state.word(l, OBJECT))
+    end
+
+    return calls.run(l, BOX, {value, state.word(l, KNOWN[kind] as integer)}, true)
+end
+
+-- Whether the dynamic value `value` doesn't hold what type `type_` is.
+local function isNot(l: Lowering, value: integer, type_: integer): integer
+    local row = l.types.rows[type_]
+    local kind = row.kind
+    if kind == "optional" then
+        local some = state.compare(l, state.DIFFERENT, value, state.word(l, NIL))
+        return state.add(l, ir.OP_BAND, ir.I8, 2, some, isNot(l, value, row.of[1]), 0, 0)
+    elseif kind == "f64" then
+        local tag = state.binary(l, ir.OP_USHR, value, state.word(l, TAG_SHIFT))
+        local past = state.binary(l, ir.OP_ISUB, tag, state.word(l, FIRST_TAG))
+        return state.compare(l, state.BELOW_WORDS, past, state.word(l, TAGS))
+    elseif kind == "bool" then
+        local either = state.binary(l, ir.OP_BAND, value, state.word(l, ~(TRUE ~ FALSE)))
+        return state.compare(l, state.DIFFERENT, either, state.word(l, FALSE & ~(TRUE ~ FALSE)))
+    elseif SMALL[kind] ~= nil then
+        local above = state.binary(l, ir.OP_USHR, value, state.word(l, SMALL_BITS))
+        return state.compare(l, state.DIFFERENT, above, state.word(l, smallOf(kind)))
+    elseif kind == "nil" then
+        return state.compare(l, state.DIFFERENT, value, state.word(l, NIL))
+    elseif kind == "any" then
+        return state.literal(l, ir.I8, 0)
+    end
+
+    local known = KNOWN[kind]
+    local wanted = known ~= nil and state.word(l, known) or state.typeWord(l, type_)
+
+    return state.compare(l, state.EQUAL, calls.run(l, IS, {value, wanted}, true), state.word(l, 0))
+end
+
+-- What the dynamic value `value` holds, which is of type `type_`. A claim on it goes to
+-- that where `ends`.
+local function held(l: Lowering, value: integer, type_: integer, ends: boolean): {integer}
+    local row = l.types.rows[type_]
+    local kind = row.kind
+    if kind == "optional" then
+        local inner = row.of[1]
+        if #state.partsOf(l, type_) == 1 then
+            -- Nil's word has nothing below its tag, which is what a reference that is
+            -- nil is.
+            return held(l, value, inner, ends)
+        end
+        local some = state.compare(l, state.DIFFERENT, value, state.word(l, NIL))
+        local own = needsBox(l, inner) and state.choose(l, ir.I64, some, value, state.word(l, ZERO)) or value
+        return {some, held(l, own, inner, ends)[1]}
+    elseif kind == "nil" then
+        return {}
+    elseif #state.partsOf(l, type_) ~= 1 then
+        state.unsupported("a dynamic value of a " .. kind)
+    elseif kind == "any" then
+        return {value}
+    elseif kind == "bool" then
+        return {state.compare(l, state.EQUAL, value, state.word(l, TRUE))}
+    elseif references(kind) then
+        return {state.binary(l, ir.OP_BAND, value, state.word(l, PAYLOAD))}
+    elseif kind == "f64" or kind == "f32" then
+        return {calls.partOf(l, value, state.partsOf(l, type_)[1])}
+    elseif SMALL[kind] ~= nil then
+        return {state.cut(l, value, state.widthOf(kind), state.SIGNED[kind] == true)}
+    end
+
+    return {calls.run(l, ends and UNBOX or PEEK, {value}, true)}
+end
+
+--- Lowers an operation on dynamic values or on Lua's tables, and answers whether `at`
+--- is one.
+export function dynamic(l: Lowering, at: integer, name: string): boolean
+    local type_ = reading.argumentOf(l.g, at)
+    local immediates = state.immediatesOf(l, at)
+
+    return switch name do
+        case "any.of" -> do
+            local parts: {integer} = {}
+            state.addValues(l, reading.operandsFrom(l.g, at), 1, parts)
+            state.give(l, at, boxed(l, type_, parts))
+            yield true
+        end
+        case "any.view" -> do
+            -- The verifier refuses one of a number that can need a box, as nothing
+            -- would own that.
+            local parts: {integer} = {}
+            state.addValues(l, reading.operandsFrom(l.g, at), 1, parts)
+            state.give(l, at, boxed(l, type_, parts))
+            yield true
+        end
+        case "any.is" -> do
+            local other = isNot(l, state.operand(l, at, 1), immediates.type as integer)
+            state.give(l, at, state.compare(l, state.EQUAL, other, state.literal(l, ir.I8, 0)))
+            yield true
+        end
+        case "any.to", "any.ref" -> do
+            local value = state.operand(l, at, 1)
+            if not state.proven(l, at) then
+                state.failing(l, at, isNot(l, value, type_), "type")
+            end
+            state.giveAll(l, at, held(l, value, type_, name == "any.to"))
+            yield true
+        end
+        case "any.truthy" -> do
+            local value = state.operand(l, at, 1)
+            local some = state.compare(l, state.DIFFERENT, value, state.word(l, NIL))
+            local yes = state.compare(l, state.DIFFERENT, value, state.word(l, FALSE))
+            state.give(l, at, state.add(l, ir.OP_BAND, ir.I8, 2, some, yes, 0, 0))
+            yield true
+        end
+        case "call.dynamic", "call.handled", "table.get", "table.set" -> do
+            calls.callRuntime(l, at, DYNAMIC .. name)
+            yield true
+        end
+        case "dynamic.binary", "dynamic.unary" -> do
+            calls.callRuntime(l, at, DYNAMIC .. name:sub(9) .. "." .. (immediates.code as string))
+            yield true
+        end
+        case "table.new" -> do
+            local takes: {integer} = {state.operand(l, at, 1), state.operand(l, at, 2)}
+            state.give(l, at, objects.make(l, at, TABLE, takes))
+            yield true
+        end
+        else -> false
+    end
+end
+
+-- The value of a pack at a place, or nil past its end.
+local function pick(l: Lowering, at: integer): nil
+    local pack, index = state.operand(l, at, 1), state.operand(l, at, 2)
+    local count = objects.load(l, ir.I64, pack, shapes.COUNT, state.WORD_BITS, false)
+    local label = state.named(l)
+    local past = state.compare(l, state.NOT_BELOW_WORDS, index, count)
+    state.leave(l, past, label, {state.word(l, NIL)})
+    local start = objects.load(l, state.POINTER, pack, shapes.ELEMENTS, state.WORD_BITS, false)
+    local distance = state.binary(l, ir.OP_IMUL, index, state.word(l, WORD_BYTES))
+    local place = state.binary(l, ir.OP_IADD, start, distance)
+    state.go(l, label, {objects.load(l, ir.I64, place, 0, state.WORD_BITS, false)})
+    state.give(l, at, state.parameter(l, state.place(l, label), ir.I64))
+end
+
+--- Lowers an operation on packs or errors, and answers whether `at` is one.
+export function packing(l: Lowering, at: integer, name: string): boolean
+    return switch name do
+        case "pack.make" -> do
+            local count = reading.operandCount(l.g, at)
+            local pack = calls.run(l, PACK, {state.word(l, count)}, true)
+            if count > 0 then
+                local start = objects.load(l, state.POINTER, pack, shapes.ELEMENTS, state.WORD_BITS, false)
+                for index = 1, count do
+                    local offset = (index - 1) * WORD_BYTES
+                    objects.store(l, state.operand(l, at, index), start, offset, state.WORD_BITS)
+                end
+            end
+            state.give(l, at, pack)
+            yield true
+        end
+        case "pack.count" -> do
+            local pack = state.operand(l, at, 1)
+            state.give(l, at, objects.load(l, ir.I64, pack, shapes.COUNT, state.WORD_BITS, false))
+            yield true
+        end
+        case "pack.get" -> do
+            pick(l, at)
+            yield true
+        end
+        case "pack.join", "pack.rest" -> do
+            local takes: {integer} = {state.operand(l, at, 1), state.operand(l, at, 2)}
+            state.give(l, at, calls.run(l, name == "pack.join" and JOIN or REST, takes, true))
+            yield true
+        end
+        case "error.of" -> do
+            local position = state.word(l, reading.positionOf(l.g, at))
+            local takes: {integer} = {state.operand(l, at, 1), state.operand(l, at, 2), position}
+            state.give(l, at, calls.run(l, ERROR_OF, takes, true))
+            yield true
+        end
+        case "error.value" -> do
+            state.give(l, at, calls.run(l, ERROR_VALUE, {state.operand(l, at, 1)}, true))
+            yield true
+        end
+        case "error.add" -> do
+            local takes: {integer} = {state.operand(l, at, 1), state.operand(l, at, 2)}
+            state.give(l, at, calls.run(l, ERROR_ADD, takes, true))
+            yield true
+        end
+        case "error.lost" -> do
+            calls.run(l, ERROR_LOST, {state.operand(l, at, 1)}, false)
+            yield true
+        end
+        case "raise.code" -> do
+            local code = functions.constant(l, "code", state.immediatesOf(l, at).code as string)
+            state.give(l, at, calls.run(l, ERROR_CODE, {code, state.word(l, reading.positionOf(l.g, at))}, true))
+            yield true
+        end
+        else -> false
+    end
+end
+
+--- Lowers an operation where a task waits, which the runtime does as a call that can
+--- suspend, and answers whether `at` is one.
+export function waiting(l: Lowering, at: integer, name: string): boolean
+    if name ~= "poll" and name ~= "yield" and name ~= "wait" then
+        return false
+    end
+    calls.callRuntime(l, at, TASKS .. name)
+
+    return true
+end

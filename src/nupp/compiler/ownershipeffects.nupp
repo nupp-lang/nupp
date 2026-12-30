@@ -289,6 +289,11 @@ export type Stored = {
     --- Whether the value is always one this body made and stores nowhere else.
     fresh: boolean,
 
+    --- What the value may lead to, where it is always one this body made and nothing
+    --- held it before: the types of all that was put in it, `false` for something
+    --- unknown. Nil where it may lead anywhere its type does.
+    contents: {any}?,
+
     --- Whether the holder is always one this body made and nothing holds yet.
     private: boolean,
 
@@ -415,6 +420,12 @@ export function infer(info: any, contents: any, reading: Reading): Owns
     -- for, and where the walk is. A capture may hold it from the start.
     local holds: {[any]: {integer}}? = nil
     local place: integer = 0
+    -- What was put in each value made here, and where, or from the start.
+    local inside: {[any]: {{
+        value: any,
+        origin: Origin?,
+        place: integer
+    }}} = {}
     local stored: {{
         event: Stored,
         value: Origin,
@@ -443,12 +454,35 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         end
     end
 
+    -- Notes that `site` holds what `value` gives, or something unknown for nil.
+    local function fill(site: any, value: any, origin: Origin?, from: integer): nil
+        if holds ~= nil and not (value ~= nil and storeeffects.isCopied(value.inferredType)) then
+            local all = inside[site] or {}
+            inside[site] = all
+            all[#all + 1] = {value = value, origin = origin, place = from}
+        end
+    end
+
+    local function fillEach(holder: Origin, value: any, origin: Origin?): nil
+        for site in pairs(holder.made) do
+            fill(site, value, origin, place)
+        end
+    end
+
     local function tell(at: any, holder: any, value: any, stores: Origin, into: Origin?): nil
         if holds ~= nil then
             stored[
                 #stored + 1
             ] = {
-                event = {at = at, holder = holder, value = value, fresh = false, private = false, bounded = false},
+                event = {
+                    at = at,
+                    holder = holder,
+                    value = value,
+                    fresh = false,
+                    contents = nil,
+                    private = false,
+                    bounded = false
+                },
                 value = stores,
                 holder = into,
                 place = place,
@@ -644,6 +678,27 @@ export function infer(info: any, contents: any, reading: Reading): Owns
             return
         end
         local owns = ownsOf(call)
+        if holds ~= nil then
+            for slot = 1, MAX_RESULTS do
+                local bit = 1 << (slot - 1)
+                if owns ~= nil and owns.made & bit ~= 0 then
+                    local site = siteOf(call, slot)
+                    if places.elsewhere & bit ~= 0 then
+                        fill(site, nil, nil, 0)
+                    end
+                    for index = 1, MAX_PARAMS do
+                        if (places.returns[slot] or 0) & (1 << (index - 1)) ~= 0 then
+                            fill(site, args[index], argument(args, index), 0)
+                        end
+                    end
+                end
+            end
+            for index = 1, MAX_PARAMS do
+                if places.receives & (1 << (index - 1)) ~= 0 then
+                    fillEach(argument(args, index), nil, nil)
+                end
+            end
+        end
         local returned: integer = 0
         for slot = 1, MAX_RESULTS do
             returned = returned | (places.returns[slot] or 0) & ~(owns and owns.same[slot] or 0)
@@ -668,6 +723,7 @@ export function infer(info: any, contents: any, reading: Reading): Owns
                 local held = owns and owns.puts[index] or {}
                 for holder = 1, MAX_PARAMS do
                     if into & (1 << (holder - 1)) ~= 0 then
+                        fillEach(argument(args, holder), args[index], value)
                         local named = held[holder] or {[ANY] = true}
                         for field in pairs(named) do
                             puts(value, argument(args, holder), field)
@@ -682,6 +738,7 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         if storeeffects.indexKinds[target.kind] then
             local holder = evaluate(target.obj, 1)
             tell(target, target.obj, expr, value, holder)
+            fillEach(holder, expr, value)
             local field = fieldOf(target)
             share(value)
             replaces(holder, field)
@@ -750,15 +807,23 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         elseif kind == "localFuncStmt" then
             changed = join(assert(origins[node.name.definition]), anywhere()) or changed
         elseif kind == "tableExpr" or storeeffects.builds(node) then
-            share(evaluate(node.args and node.args.table, 1))
+            local function put(value: any): nil
+                if value ~= nil then
+                    local origin = evaluate(value, 1)
+                    share(origin)
+                    fill(node, value, origin, 0)
+                end
+            end
+
+            put(node.args and node.args.table)
             for _, field in ipairs(node.recordFields or {}) do
                 if field.isDefault then
-                    share(evaluate(field.value, 1))
+                    put(field.value)
                 end
             end
             for _, field in ipairs(node.fields or node.args and node.args.exprs or {}) do
-                share(evaluate(field.key, 1))
-                share(evaluate(field.value or field, 1))
+                put(field.key)
+                put(field.value or field)
             end
         elseif storeeffects.callKinds[kind] then
             visitCall(node)
@@ -818,6 +883,25 @@ export function infer(info: any, contents: any, reading: Reading): Owns
         return not origin.other and origin.same == 0 and next(origin.parts) == nil
     end
 
+    -- Adds to `out` what `origin`, always something made here, holds when the store at
+    -- `at` runs. Later stores into it are stores of their own.
+    local function contentsOf(origin: Origin, at: integer, out: {any}, met: {[any]: boolean}): nil
+        for site in pairs(origin.made) do
+            if not met[site] then
+                met[site] = true
+                for _, each in ipairs(inside[site] or {}) do
+                    if each.place < at then
+                        if each.origin ~= nil and onlyMade(each.origin) and next(each.origin.made) ~= nil then
+                            contentsOf(each.origin, at, out, met)
+                        else
+                            out[#out + 1] = each.value ~= nil and each.value.inferredType or false
+                        end
+                    end
+                end
+            end
+        end
+    end
+
     local function tellStores(told: function(Stored): nil, sure: boolean): nil
         local held: {[any]: {integer}} = {}
         holds = held
@@ -828,6 +912,18 @@ export function infer(info: any, contents: any, reading: Reading): Owns
             event.fresh = sure and onlyMade(each.value)
             for site in pairs(each.value.made) do
                 event.fresh = event.fresh and #(held[site] or {}) <= 1 and once(site, each.place)
+            end
+            local unheld = sure and onlyMade(each.value) and next(each.value.made) ~= nil
+            for site in pairs(each.value.made) do
+                unheld = unheld and once(site, each.place)
+                for _, place in ipairs(held[site] or {}) do
+                    unheld = unheld and place >= each.place
+                end
+            end
+            if unheld then
+                local contents: {any} = {}
+                contentsOf(each.value, each.place, contents, {})
+                event.contents = contents
             end
             local holder = each.holder
             event.private = sure and holder ~= nil and (onlyMade(holder) or onlySelf(holder))

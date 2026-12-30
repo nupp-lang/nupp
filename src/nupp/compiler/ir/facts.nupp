@@ -1,0 +1,322 @@
+--[[
+What the lowering to the typed IR (nupp.compiler.ir.lower) has to know of every function
+of a program before it writes one: which of its values are cells that closures share,
+which are packs, how many results it gives, and its signature.
+]]
+
+const {type Passed, type Signature, type Types} = require("nupp.core.ir.graph")
+const {type Records} = require("nupp.compiler.vm.checkednames")
+const graphs = require("nupp.core.ir.graph")
+const records = require("nupp.compiler.ir.records")
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+
+--- A function to lower.
+export type Source = records.Source
+
+--- What is known of a function. `captures` says by number, from 1, which of its
+--- captures are cells. `packed` says it gives its results as one pack.
+export record Known
+    source: Source
+    name: string
+    signature: Signature
+    packed: boolean
+    captures: {[integer]: boolean}
+    closes: boolean
+    cells: {[integer]: boolean}
+    packs: {[integer]: boolean}
+
+    --- The type of each value and result, as exacttypes writes one. No results are
+    --- given where there are not always as many.
+    kinds: {[integer]: string}
+
+    gives: {string}?
+end
+
+--- The numbers of the types every function uses.
+export record Kinds
+    all: Types
+
+    --- The records that are objects, by key.
+    shapes: {[string]: records.Shape}
+
+    any: integer
+    error: integer
+    pack: integer
+    cell: integer
+    string: integer
+    table: integer
+    closure: integer
+    i64: integer
+    f64: integer
+    bool: integer
+    none: integer
+end
+
+--- How many of an operation's operands are not values.
+export const IMMEDIATES: {[string]: integer} = {K = 1, LibCall = 1, Closure = 1, Require = 1, GetUpval = 1}
+
+const NAMES: {
+    [string]: string
+} = {
+    int64 = "i64",
+    float64 = "f64",
+    boolean = "bool",
+    string = "string",
+    ["nil"] = "nil",
+    ["function"] = "function",
+    table = "table",
+    any = "any"
+}
+
+-- The library calls, by id.
+const LIBRARY: {[integer]: any} = {}
+for _, subject in ipairs(corelibrary.subjects()) do
+    for _, call in ipairs(subject.calls) do
+        LIBRARY[call.id] = call
+    end
+end
+
+-- Whether each library call takes a pack, by the place of that operand from 1.
+const PACK_OPERANDS: {[integer]: integer} = {[corelibrary.id("PACK_COPY")] = 1, [corelibrary.id("PACK_NAMED")] = 1}
+
+export function kinds(all: Types): Kinds
+    local any = graphs.typeOf(all, "any")
+
+    return Kinds(
+        all = all,
+        shapes = {},
+        any = any,
+        error = graphs.typeOf(all, "error"),
+        pack = graphs.typeOf(all, "pack"),
+        cell = graphs.typeOf(all, "cell", {any}, "own"),
+        string = graphs.typeOf(all, "string"),
+        table = graphs.typeOf(all, "table"),
+        closure = graphs.typeOf(all, "function"),
+        i64 = graphs.typeOf(all, "i64"),
+        f64 = graphs.typeOf(all, "f64"),
+        bool = graphs.typeOf(all, "bool"),
+        none = graphs.typeOf(all, "nil")
+    )
+end
+
+--- The number of the type exacttypes writes as `text`.
+export function numberOf(k: Kinds, text: string): integer
+    if text:sub(-1) == "?" then
+        local inner = numberOf(k, text:sub(1, -2))
+
+        return inner == k.any and k.any or graphs.typeOf(k.all, "optional", {inner})
+    elseif text:sub(1, 7) == "record " then
+        local shape = records.shapeOf(k.shapes, text)
+
+        return shape ~= nil and (shape as records.Shape).type or k.table
+    end
+
+    return graphs.typeOf(k.all, NAMES[text] or "any")
+end
+
+--- The type of value `value` of `known`.
+export function typeOf(k: Kinds, known: Known, value: integer): integer
+    if known.cells[value] then
+        return k.cell
+    elseif known.packs[value] then
+        return k.pack
+    end
+
+    return numberOf(k, known.kinds[value] or known.source.typed.types[value])
+end
+
+--- The library call `id` names.
+export function library(id: integer): any
+    return LIBRARY[id]
+end
+
+-- Adds to `marks` each value of `g` that is passed on to a marked one, or from one.
+local function flow(g: any, marks: {[integer]: boolean}): nil
+    local changed = true
+
+    local function join(a: integer, b: integer): nil
+        if marks[a] ~= marks[b] then
+            marks[a], marks[b], changed = true, true, true
+        end
+    end
+
+    while changed do
+        changed = false
+        for _, block in ipairs(g.blocks) do
+            for at, op in ipairs(block.op) do
+                if op == "Move" then
+                    join(block.dst[at], block.args[at][1])
+                end
+            end
+            for _, edge in ipairs(block.term.edges or {}) do
+                local params = g.blocks[edge.target].params
+                for index, value in ipairs(edge.args) do
+                    join(params[#params - #edge.args + index], value)
+                end
+            end
+        end
+    end
+end
+
+local function packsOf(source: Source): {[integer]: boolean}
+    local g, found = source.graph, {} as {[integer]: boolean}
+    if source.variadic then
+        found[g.nparams] = true
+    end
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            if op == "LibCall" then
+                local id = corelibrary.split(block.args[at][1])
+                local call = LIBRARY[id]
+                if call ~= nil and (call.packs ~= nil or call.name == "SELECT_ALL") then
+                    found[block.dst[at]] = true
+                end
+                if PACK_OPERANDS[id] ~= nil then
+                    found[block.args[at][(PACK_OPERANDS[id] as integer) + 1]] = true
+                end
+            end
+        end
+        local term = block.term
+        if term.spread ~= nil then
+            found[term.spread] = true
+        end
+        if term.open then
+            found[g.blocks[term.edges[1].target].params[1]] = true
+        end
+    end
+    flow(g, found)
+
+    return found
+end
+
+-- Marks the cells of a function whose captures are `captures`, where `inner(id)` are
+-- those of a closure it makes, and says which of its own captures are.
+local function cellsOf(
+    source: Source,
+    captures: {[integer]: boolean},
+    inner: function(integer): {[integer]: boolean}
+): {[integer]: boolean}
+    local g, found = source.graph, {} as {[integer]: boolean}
+    for _, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local args = block.args[at]
+            if op == "NewCell" then
+                found[block.dst[at]] = true
+            elseif op == "GetCell" or op == "SetCell" then
+                found[args[1]] = true
+            elseif op == "GetUpval" and captures[(args[1] as integer) + 1] then
+                found[block.dst[at]] = true
+            elseif op == "Closure" then
+                local its = inner(args[1])
+                for index = 2, #args do
+                    if its[index - 1] then
+                        found[args[index]] = true
+                    end
+                end
+            end
+        end
+    end
+    flow(g, found)
+
+    return found
+end
+
+--- How a value of type `number` is passed, where one with an owner has mode `mode`.
+export function passed(k: Kinds, number: integer, mode: integer): Passed
+    return {type = number, mode = graphs.plain(k.all, number) and graphs.PLAIN or mode, from = 0}
+end
+
+-- Settles the types of the values of the functions `known`, whose calls `contracts`
+-- describe.
+local function settle(k: Kinds, sources: {Source}, known: {[integer]: Known}, contracts: {any}): nil
+    local all: {records.Typing}, byId: {[integer]: records.Typing} = {}, {}
+    for index, source in ipairs(sources) do
+        local its = known[source.id] as Known
+        local typing: records.Typing = {source = source, kinds = its.kinds, gives = nil, returns = false}
+        all[index], byId[source.id] = typing, typing
+    end
+    records.settle(k.shapes, all, function(term: any): records.Typing?
+        local contract = contracts[(term.contract as integer) + 1]
+        if contract.protected or contract.handled then
+            return nil
+        end
+
+        return byId[contract.target]
+    end)
+    for _, typing in ipairs(all) do
+        -- One that never returns gives nothing.
+        (known[typing.source.id] as Known).gives = typing.gives or not typing.returns and {} or nil
+    end
+end
+
+--- What is known of each function of `sources`, by id. A parameter is lent by the
+--- caller and a result is the caller's. `contracts` describe their calls, and
+--- `declared` the records they name.
+export function of(k: Kinds, sources: {Source}, contracts: {any}, declared: Records): {[integer]: Known}
+    k.shapes = records.of(k.all, declared, sources, function(shapes: {[string]: records.Shape}, text: string): integer
+        k.shapes = shapes
+
+        return numberOf(k, text)
+    end)
+    local known: {[integer]: Known} = {}
+    for _, source in ipairs(sources) do
+        local g = source.graph
+        known[
+            source.id
+        ] = Known(
+            source = source,
+            name = ("%s#%d %s"):format(g.module, source.id - (g.first or 0), g.name),
+            signature = {parameters = {}, results = {}, fails = false, suspends = false, frees = false},
+            packed = false,
+            captures = {},
+            closes = false,
+            cells = {},
+            packs = packsOf(source),
+            kinds = {},
+            gives = nil
+        )
+    end
+    -- What a closure's captures are is known from the function inside it, or from the
+    -- one that makes it, so each is asked until nothing changes.
+    local changed = true
+    while changed do
+        changed = false
+        for _, source in ipairs(sources) do
+            local its = known[source.id] as Known
+            its.cells = cellsOf(source, its.captures, function(id: integer): {[integer]: boolean}
+                return (known[id] as Known).captures
+            end)
+            for _, block in ipairs(source.graph.blocks) do
+                for at, op in ipairs(block.op) do
+                    local args = block.args[at]
+                    if op == "GetUpval" and its.cells[block.dst[at]] and not its.captures[(args[1] as integer) + 1] then
+                        its.captures[(args[1] as integer) + 1], changed = true, true
+                    elseif op == "Closure" then
+                        local inner = known[args[1]] as Known
+                        inner.closes = inner.closes or #args > 1
+                        for index = 2, #args do
+                            if its.cells[args[index]] and not inner.captures[index - 1] then
+                                inner.captures[index - 1], changed = true, true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    settle(k, sources, known, contracts)
+    for _, its in pairs(known) do
+        for value = 1, its.source.graph.nparams as integer do
+            its.signature.parameters[value] = passed(k, typeOf(k, its, value), graphs.REF)
+        end
+        its.packed = its.gives == nil
+        if its.packed then
+            its.signature.results[1] = passed(k, k.pack, graphs.OWN)
+        end
+        for index, text in ipairs(its.gives or {}) do
+            its.signature.results[index] = passed(k, numberOf(k, text), graphs.OWN)
+        end
+    end
+
+    return known
+end

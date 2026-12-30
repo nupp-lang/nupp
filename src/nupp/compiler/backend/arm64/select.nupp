@@ -207,14 +207,25 @@ local function selectBlock(s: state.State, order: integer): nil
     s.lrSavedExits[block], s.lrStaleExits[block] = s.lrSaved, s.lrStale
 end
 
+-- A branch on a condition reaches 2^18 words either way.
+const BRANCH_REACH = 262144
+
+-- A branch by `offset` bytes, taken on `condition` or always where that is below 0.
+local function branch(condition: integer, offset: integer): integer
+    return condition < 0 and arm.b(offset) or arm.b_cond(condition, offset)
+end
+
 -- Selects the edges put off until after every block.
-local function selectLater(s: state.State): nil
+local function selectLater(s: state.State, reach: integer): nil
     local code = s.code
     s.blocksEnd = #code.words + 1
     for later, word in ipairs(s.laterWord) do
+        if #code.words >= reach then
+            return
+        end
         local distance: integer = #code.words + 1 - word
         s.pairFloor = #code.words + 1
-        code.words[word] = arm.b_cond(s.laterCondition[later], distance * 4)
+        code.words[word] = branch(s.laterCondition[later], distance * 4)
         state.edge(s, s.laterEdge[later], 0)
     end
 end
@@ -245,7 +256,7 @@ local function bindBranches(s: state.State): nil
     for p, word in ipairs(s.localWord) do
         local block, condition = s.localBlock[p] & 0xffffffff, (s.localBlock[p] >> 32) - 1
         local offset = (code.blockWord[redirects[block] or block] - word) * 4
-        code.words[word] = condition < 0 and arm.b(offset) or arm.b_cond(condition, offset)
+        code.words[word] = branch(condition, offset)
     end
     -- A block no branch reaches (merged, passed by) is not selected: its
     -- first word is zero, so the table has no holes (the build caches it).
@@ -282,21 +293,45 @@ export const FOREIGN_CELL = state.FOREIGN_CELL
 
 export const target = arm64.allocator
 
---- Selects `f` under allocation `a`. `eagerCallSaves` stores a value a call
---- would clobber where it is defined, not at the call.
+-- Selects `f` with branches on a condition that reach `reach` words, or anywhere where
+-- that is nil. Answers nil where the function is larger.
+local function attempt(
+    f: ir.Function,
+    a: allocate.Allocation,
+    eagerCallSaves: boolean,
+    rules: arm64.StackRules,
+    reach: integer?
+): state.Code?
+    local s = state.new(f, a, eagerCallSaves, rules)
+    local limit = reach or math.maxinteger
+    s.far = reach == nil
+    enter(s)
+    for order in ipairs(s.emitted) do
+        selectBlock(s, order)
+        if #s.code.words >= limit then
+            return nil
+        end
+    end
+    selectLater(s, limit)
+    if #s.code.words >= limit then
+        return nil
+    end
+    bindBranches(s)
+
+    return s.code
+end
+
+--- Selects `f` under allocation `a`. `eagerCallSaves` stores a value a call would
+--- clobber where it is defined, not at the call. `reach` is how many words a branch on
+--- a condition reaches, which only a test makes less than it is.
 export function run(
     f: ir.Function,
     a: allocate.Allocation,
     eagerCallSaves: boolean?,
-    rules: arm64.StackRules?
+    rules: arm64.StackRules?,
+    reach: integer?
 ): state.Code
-    local s = state.new(f, a, eagerCallSaves == true, rules or arm64.appleRules)
-    enter(s)
-    for order in ipairs(s.emitted) do
-        selectBlock(s, order)
-    end
-    selectLater(s)
-    bindBranches(s)
+    local eager, stack = eagerCallSaves == true, rules or arm64.appleRules
 
-    return s.code
+    return attempt(f, a, eager, stack, reach or BRANCH_REACH) or attempt(f, a, eager, stack, nil) as state.Code
 end

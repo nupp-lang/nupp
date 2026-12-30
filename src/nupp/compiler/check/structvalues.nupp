@@ -14,7 +14,9 @@ Reading in place copies nothing: a field or an element of a struct, a method's
 receiver, a `borrows` or `exclusive` argument, an operand and a comparison. A
 closure shares the variable it captures, so capturing copies nothing either. A
 struct stored in a struct's field or in an array of structs has its bytes
-copied by the store.
+copied by the store. One that holds references (`nupp.compiler.check.referencestructs`)
+is an object of its own, so a store into its field or of it copies first, as a store in
+a record does.
 
 `nupp.compiler.check.structcopies` leaves `structCopy` on each expression to copy
 once the file is typed, which the core form (`nupp.compiler.pe.coreform`) reads.
@@ -59,11 +61,19 @@ export function named(t: T.Type?): T.Nominal?
         at = held(at.members[1].tag == "nil" and at.members[2] or at.members[1])
     end
     local declared = at and (at.origin or at)
-    if declared and declared.tag == "nominal" and declared.declKind == "struct" then
+    if declared and declared.tag == "nominal" and (declared.declKind == "struct" or declared.byValue) then
         return declared as T.Nominal
     end
 
     return nil
+end
+
+--- The struct declaration `t` names whose value is its bytes, or nil. A struct that
+--- holds references is an object of its own.
+export function plain(t: T.Type?): T.Nominal?
+    local declared = named(t)
+
+    return declared ~= nil and not declared.byValue and declared or nil
 end
 
 --- Whether `node` reads a place, so it may name a struct something else holds.
@@ -148,7 +158,7 @@ export function each(view: syntaxview.View, root: any, found: function(node: any
         end
         local owner = S.field(view, target, "obj")
         local t = owner and T.unwrapOwnership(owner.inferredType or T.any) as any or nil
-        if count == 1 and t and (t.tag == "carray" or t.tag == "ptr" or named(t)) then
+        if count == 1 and t and (t.tag == "carray" or t.tag == "ptr" or plain(t)) then
             return nil
         end
 

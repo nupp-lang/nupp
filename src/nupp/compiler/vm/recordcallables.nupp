@@ -24,7 +24,7 @@ end
 export function record(node: any): boolean
     return type(node) == "table"
         and node.kind == "recordDecl"
-        and node.declKind == "record"
+        and (node.declKind == "record" or node.resolvedType ~= nil and node.resolvedType.byValue == true)
         and not node.isAnnotationDefinition
 end
 
@@ -583,8 +583,15 @@ local function spec(plan: any): any
     if #outside > 0 then
         made.outsideMethods = outside
     end
-    if node.programRecord then
+    if node.programRecord or nominal.byValue then
         made.shownName = node.name.text
+    end
+    if nominal.byValue then
+        -- Two are equal when every field is, one that holds a function too.
+        made.valueFields = {}
+        for _, field in ipairs(nominal.fieldOrder or {}) do
+            made.valueFields[#made.valueFields + 1] = field
+        end
     end
     if node.workerModule ~= nil then
         made.workerModule, made.workerPath = node.workerModule, node.workerPath

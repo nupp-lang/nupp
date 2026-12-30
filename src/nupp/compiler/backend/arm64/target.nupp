@@ -123,7 +123,6 @@ export function allocator(): allocate.Target
         preservedC = c,
         scratchInt = SCRATCH2,
         scratchFloat = PHYSICAL_REGISTERS,
-        saveAcrossCalls = true,
         integerArguments = cIntegerArguments,
         floatArguments = cFloatArguments
     )

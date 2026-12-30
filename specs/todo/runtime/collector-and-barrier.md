@@ -30,7 +30,7 @@ work on collector cards, insertion marking, generations, slices and pacing.
 - R4. Preserve identity, safe replacement and exactly-once cleanup.
 - R5. Eliminate all ownership traffic on proven internal edges.
 - R6. Bound queued storage work and retained bytes over repeated requests.
-- R7. Keep the polls needed for suspension, debugging, reload and history.
+- R7. Keep only the polls that cancellation, debugging and reload need.
 - R8. Share immutable image data for the life of its mapping.
 - R9. Preserve identity within graphs sent between workers.
 - R10. Support weak references without resurrection or finalizers.
@@ -139,7 +139,7 @@ graph TD
   end
   subgraph phase_collector_safepoints["collector-safepoints Poll only where a request can need it"]
     collector_safepoint_elision["collector-safepoint-elision Place polls in the lowering (R7)"]
-    collector_coordinated_request["collector-coordinated-request Stop every worker at one safe point"]
+    collector_coordinated_request["collector-coordinated-request Bring every worker to a capture point"]
   end
   subgraph phase_collector_shared["collector-shared Share frozen data between workers"]
     collector_startup_region["collector-startup-region Map the frozen start-up region read-only (R8)"]
@@ -219,21 +219,26 @@ graph TD
     - A read after the last release gives nil in native code and in the interpreter, also when the object's storage was reused. A read keeps the object alive until the result's last use. Copies, snapshots and replay preserve the field.
   - [ ] `ownership-mutable-cycles` Refuse cyclic ownership
     - Test a self-cycle, mutual references, cyclic closures, a callback linking two older owners, weak cache back edges and a detached cycle per edit. Preserve strong identity and show bounded retained bytes without runtime graph discovery.
-    - A potential ownership cycle that inference cannot resolve is a compile error. The diagnostic names each reference on the cycle, says why no common owner fits, and shows how to fix it.
-    - Fix affected sources with `weak`, a shared region or restructuring. A change of this kind needs no approval of its own.
-    - Measure refusals, required source changes and false positives across the compiler and the language server. A false positive is a refused store that could not have closed an ownership cycle.
-    - Cutover requires the migrated sources to pass, without weakening memory safety.
+    - Infer a common bounded owner before refusing a store. A tree with parent pointers, a doubly linked list and a recursive graph compile without `weak` or a region.
+    - A refusal names each reference on the cycle, says why no common owner fits, and offers a `weak` field and a region as fixes. Stores of new objects pass without either.
+    - Measure refusals, required source changes and false positives across the compiler and the language server.
+    - A store through `any` that breaks the owner order raises before it changes anything. Count how many do so in the compiler's own test run.
+    - Fix every store this refuses in the compiler, its libraries and Tecs with `weak`, a shared region or restructuring. A change of this kind needs no approval of its own. Cutover requires the migrated sources to pass, without weakening memory safety. Move values that lead back to a weak table's key into the key.
   - [ ] `ownership-revisions` Bound compiler and server retention
     - Hold old results, syntax trees, tokens and sessions across edits, replacement, cancellation and close. Compare released and retained samples to the same control, with a fixed cache, reader count and history depth.
     - Test the compiler and server with no ownership annotations beyond the `weak` fields and regions that break cycles. Include fresh diagnostics, semantic tokens, formatting and the stdio protocol.
+    - Open one type revision (`nupp.compiler.types.revisions`) for each check that may be replaced, and release it at the end of a request once no answer uses it. Nothing opens one yet.
+    - 300 edits of one module that move its declarations leave as many types, answers and query entries as 10 do.
+    - Then drop the process's list of every type, and have the ownership check accept a type's revisions as its owner.
   - [ ] `collector-verification-modes` Verify ownership in stress builds
     - Force each error edge, quarantine released pages and compare output and identity with the existing runtime. A missing owner, duplicate release or stale read fails at its source.
 - [ ] `collector-safepoints` Poll only where a request can need it (**PHASE**)
   - [ ] `collector-safepoint-elision` Place polls in the lowering (R7)
     - A counted loop that neither allocates nor suspends lowers with no `JMP.POLL`, and a loop that allocates, may suspend or has no static trip bound lowers with one, each in an in-process test.
     - The verifier refuses a `JMP.POLL` without a live-ref bitset, and the interpreter's 256th-back-edge counter is gone.
-  - [ ] `collector-coordinated-request` Stop every worker at one safe point
-    - A capture request stops a worker spinning in an unbounded loop within one iteration and one in a counted loop at its end, each in an in-process test with two workers.
+  - [ ] `collector-coordinated-request` Bring every worker to a capture point
+    - A capture of a game with two workers waits until the game is at a [capture point](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#capture-points) and neither worker has a running task. A worker that spins past the deadline fails the capture, which names it, and keeps running. Each is an in-process test.
+    - No poll reads a capture request.
 - [ ] `collector-shared` Share frozen data between workers (**PHASE**)
   - [ ] `collector-startup-region` Map the frozen start-up region read-only (R8)
     - Door: one-way: a save names a frozen object by logical ID and content revision. Repacking the image must preserve the reference.
@@ -261,7 +266,7 @@ graph TD
     - Reject invalid owner order and offsets before publication. A failed restore releases partial claims. Reuse an address after a delta and verify that the old identity stays retired.
 - [ ] `collector-tiers` Hold both execution modes to the store plan (**PHASE**)
   - [ ] `collector-barrier-every-tier` Run the same ownership operations and polls in both execution modes (R12)
-    - A randomized in-process test shows typed, vector, native-borrow and reference writes reaching the snapshot cards and page ranges in the interpreter and both native profiles.
+    - A randomized in-process test of a recording build shows typed, vector, native-borrow and reference writes reaching the snapshot cards and page ranges in the interpreter and both native profiles.
     - Native code preserves the IR polls in development and release builds. Run the same suspension tests in each.
   - [ ] `collector-allocation-fast-path` Inline allocation and release (R12)
     - Force slow allocation, unwind, reload and a failed restore during materialization. Preserve one object per identity and exactly one release per claim in the interpreter and both native profiles.

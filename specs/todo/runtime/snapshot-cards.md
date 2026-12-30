@@ -4,15 +4,16 @@ category: Runtime
 
 # Track writes for snapshots
 
-In code compiled for recording or rewind, a store marks the card its object
-lies on, and a capture copies only what the marks name. Other code carries no
-mark. This spec builds the layout descriptions, the snapshot card table
-and the page ranges used by [snapshot deltas](snapshot-policies.md#tasks)
-and [regions](regions.md). Ownership writes and snapshot marks have
-independent proofs. History requires no collector table. This follows the
-[core interpreter](../compiler/core-interpreter.md) in the
-[core rewrite](../planning/rewrite-core.md#phases), and builds
-[dirty tracking](../../design/planning/rewrite-core/placement-and-collector.md#dirty-tracking).
+In a build for recording or rewind, a store marks the card its object lies on,
+and a capture copies only what the marks name. An ordinary build carries no
+mark and no test for one, in the program's code or the runtime's. This spec
+builds the layout descriptions, the snapshot card table and the page ranges
+used by [snapshot deltas](snapshot-policies.md#tasks) and
+[regions](regions.md). Ownership writes and snapshot marks have independent
+proofs. History requires no collector table. This follows the [core
+interpreter](../compiler/core-interpreter.md) in the [core
+rewrite](../planning/rewrite-core.md#phases), and builds [dirty
+tracking](../../design/planning/rewrite-core/placement-and-collector.md#dirty-tracking).
 
 ## Requirements
 
@@ -21,9 +22,10 @@ independent proofs. History requires no collector table. This follows the
 - R2. While marking is on, every store into an independently owned object or a held region
   marks the snapshot card its object's header lies on, scalar and vector stores
   included. A store of the value already there marks it too.
-- R3. While marking is off, a store in the program's code does no extra test
-  and no extra write, no card table is mapped, and the code is the same bytes
-  as in a compiler without snapshot cards.
+- R3. An ordinary build does no extra test and no extra write for a store or
+  an allocation, in the program's code and in the runtime's functions. It maps
+  no card table, and its code is the same bytes as in a compiler without
+  snapshot cards.
 - R4. A capture takes the marks, an accepted one clears them and a failed one
   puts them back. What a capture took stays readable after the next one clears
   its own marks.
@@ -70,17 +72,20 @@ The portable IR stays the same whether history is on or off. Include
 every store, including raw payloads and stores with no ownership work.
 
 - The interpreter selects a dispatch table with marking handlers.
-- A native build that supports switching includes prebuilt entries with
-  and without marks. A fixed build can omit the unused variant. Reject
-  an unavailable mode before changing any state.
-- A runtime function that stores checks the mode once per call.
+- A native recording build includes prebuilt entries with and without
+  marks. An ordinary build has only those without. It refuses to record
+  before changing any state, and says which build can.
+- A runtime function that allocates, stores or frees is built twice from one
+  source, once for each kind of build. The ordinary one never asks whether
+  marking is on, or whether objects have history identities. A recording
+  build's program calls the marking ones.
 
-To enable marking, park all writers at compatible logical points, map
-the card tables and select the marking entries for current frames and
-future calls. Resume only after the switch succeeds for all writers.
-Take a full capture before relying on deltas. Switch back at the same
-boundary. Generate no code during either change. Encode changed logical
-identities and values in a save. Card indices stay local.
+Marking turns on and off only at a [capture
+point](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#capture-points),
+where every task is parked. Map the card tables and select the marking entries
+for current frames and future calls, then resume. Take a full capture before
+relying on deltas. Generate no code during either change. Encode changed
+logical identities and values in a save. Card indices stay local.
 
 Card sizes and marking costs with history off and on are measured by
 [`collector-budgets-measured`](../performance/performance-tuning.md#tasks).
@@ -116,6 +121,9 @@ code that writes a buffer directly marks its page the same way, inline.
   Every program would pay for a store that only rewind uses.
 - **A test of the history flag at each store of a raw word.** It is a load and a
   branch on the same path.
+- **One test for each call of a runtime function.** Ordinary programs would
+  pay it on every allocation and reference store. The collector's own flag
+  hides it today, and goes with the collector.
 - **The card of the field.** An object wider than a card would have marks on cards
   that hold none of its header, and a capture would search back for the object.
 - **Marking forms of the opcodes.** They need numbers and verifier rules
@@ -134,7 +142,7 @@ graph TD
   subgraph phase_cards_stores["cards-stores Mark what each store changes"]
     cards_layouts["cards-layouts Walk every storage class by one layout description (R1)"]
     cards_tables["cards-tables Map a snapshot card table per chunk (R2)"]
-    cards_marking_option["cards-marking-option Mark only in code compiled for it (R3)"]
+    cards_marking_option["cards-marking-option Mark only in a recording build (R3)"]
   end
   subgraph phase_cards_captures["cards-captures Give captures what changed"]
     cards_captured["cards-captured Take cards per capture and keep them on failure (R4)"]
@@ -161,10 +169,11 @@ graph TD
   - [ ] `cards-tables` Map a snapshot card table per chunk (R2)
     - While marking is on, each chunk maps the table at one byte per 512-byte card, and an in-process test reads the expected card bytes after a scalar, a vector and a reference store into an independently owned object.
     - Interleave a drop and a capture. An in-process test proves that releasing storage does not erase a pending identity or mark.
-  - [ ] `cards-marking-option` Mark only in code compiled for it (R3)
+  - [ ] `cards-marking-option` Mark only in a recording build (R3)
     - With marking off, no chunk maps a card table, and an in-process test finds every conformance function's IR and native code the same bytes whether the compiler was asked for the marking form of another function or not. The phase PR records that they, and the ordinary dispatch table's handlers, are also the same bytes at its merge base and its head.
     - With marking on, a randomized in-process test finds every store of the interpreter, of both native profiles and of the runtime's own functions on a dirty card.
-    - Turning marking on inside a running loop selects prebuilt entries at the next safe pause, the first capture afterward is full, and a store on either side of the switch reaches a capture, each by an in-process test.
+    - Turning marking on at a capture point selects prebuilt entries for the parked frames, the first capture afterward is full, and a store on either side of the switch reaches a capture, each by an in-process test.
+    - In an ordinary build the runtime's allocation, store, buffer write and release functions load neither the marking mode nor the history state, by a test over their typed IR. Asking it to record fails before the program changes.
     - The phase PR records the parser, checker and game workloads with marking off and on.
 - [ ] `cards-captures` Give captures what changed (**PHASE**)
   - [ ] `cards-captured` Take cards per capture and keep them on failure (R4)

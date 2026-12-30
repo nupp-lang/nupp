@@ -280,6 +280,10 @@ export struct Services
     codetable: uint64
     codetablebytes: uint64
     codepages: uint64
+    -- What native code's claims are kept with (`objects`), or 0 before it starts.
+    claims: uint64
+    -- What else the runtime keeps for native code (`nativestate`), or 0.
+    natives: uint64
 end
 
 export const FAULT_ARITH: uint64 = 1ULL
@@ -379,6 +383,8 @@ export function prepare(base: voidptr, bytes: uint64): uint64
     native.store64(services, native.fieldOffset<Services>("codetable"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("codetablebytes"), 0ULL)
     native.store64(services, native.fieldOffset<Services>("codepages"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("claims"), 0ULL)
+    native.store64(services, native.fieldOffset<Services>("natives"), 0ULL)
 
     return native.address(services)
 end

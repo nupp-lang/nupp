@@ -1,0 +1,350 @@
+--[[
+Which records of a program are objects with typed fields in the typed IR, and which
+values hold one.
+
+A record is one where each of its constructions fills declared fields and is finished in
+one block. Any other stays a table everywhere. The first field of an object is its class,
+the table where its methods are found by name.
+
+The types of a function's values settle from what makes them: a parameter is what its
+declaration says, a field read is what the record's declaration says of the field, and a
+call gives what the function called returns.
+]]
+
+const {type Field as Declared, type Records} = require("nupp.compiler.vm.checkednames")
+const {type Field, type Types} = require("nupp.core.ir.graph")
+const graphs = require("nupp.core.ir.graph")
+const corelibrary = require("nupp.compiler.vm.corelibrary")
+const {type Names} = require("nupp.compiler.ir.variables")
+
+--- A function to lower: its id in the program, its graph, the exact types of its values
+--- (nupp.compiler.vm.exacttypes) and whether its last parameter is a `...`.
+export type Source = {
+    id: integer,
+    graph: any,
+    typed: any,
+    variadic: boolean,
+
+    --- What its variables are called, where that was noted.
+    names: Names?
+}
+
+--- An object's type, by number, and its fields by name.
+export type Shape = {
+    type: integer,
+    fields: {[string]: Field},
+    declared: {[string]: string}
+}
+
+const SETMETATABLE: integer = corelibrary.id("SETMETATABLE")
+
+const RERAISE: integer = corelibrary.id("RERAISE")
+
+const ANY = "any"
+
+-- The key of the record `text` names, or nil.
+local function keyOf(text: string?): string?
+    if text == nil or (text as string):sub(1, 7) ~= "record " then
+        return nil
+    end
+
+    return ((text as string):gsub("%?$", "")):sub(8)
+end
+
+--- The shape of the record type `text` names, or nil where it isn't one or is a table.
+export function shapeOf(shapes: {[string]: Shape}, text: string?): Shape?
+    local key = keyOf(text)
+
+    return key ~= nil and shapes[key as string] or nil
+end
+
+-- What declared type `text` has a value be. Something else than a table can be passed
+-- for a table, so one is only known to be a dynamic value.
+local function given(shapes: {[string]: Shape}, text: string?): string
+    if text == nil or text == "table" or text == "table?" then
+        return ANY
+    elseif keyOf(text) ~= nil and shapeOf(shapes, text) == nil then
+        return ANY
+    end
+
+    return text as string
+end
+
+-- The string constant `value` is in `block`, or nil.
+local function names(g: any, block: any, value: integer, before: integer): string?
+    for at = before, 1, -1 do
+        if block.dst[at] == value then
+            local constant = block.op[at] == "K" and g.constants[block.args[at][1] + 1] or nil
+
+            return constant ~= nil
+                and type(constant.value) == "string"
+                and constant.kind ~= "int64"
+                and constant.kind ~= "float64"
+                and constant.value as string
+                or nil
+        end
+    end
+
+    return nil
+end
+
+-- How many of `op`'s operands are not values.
+const IMMEDIATES: {[string]: integer} = {K = 1, LibCall = 1, Closure = 1, Require = 1, GetUpval = 1}
+
+-- Whether the record made in operation `from` of `block` has just fields of `fields`
+-- put in it before it gets its class, in that block too, and has all that can't be nil.
+local function simple(g: any, block: any, from: integer, fields: {Declared}): boolean
+    local object = block.dst[from]
+    local filled: {[string]: boolean} = {}
+    for at = from + 1, #block.op do
+        local op, args = block.op[at], block.args[at]
+        if op == "LibCall" and args[1] == SETMETATABLE and args[2] == object then
+            for _, field in ipairs(fields) do
+                if not filled[field.name] and field.type ~= ANY and field.type:sub(-1) ~= "?" then
+                    return false
+                end
+            end
+
+            return args[3] ~= object
+        end
+        local first: integer = (IMMEDIATES[op] or 0) + 1
+        if op == "SetIdx" and args[1] == object then
+            local name = names(g, block, args[2], at - 1)
+            if name == nil then
+                return false
+            end
+            filled[name as string], first = true, 3
+        end
+        for index = first, #args do
+            if args[index] == object then
+                return false
+            end
+        end
+    end
+
+    return false
+end
+
+--- The records of `declared` that are objects, given the graphs of a program and the
+--- exact types of their values. `numberOf` gives the number of a type.
+export function of(
+    all: Types,
+    declared: Records,
+    sources: {Source},
+    numberOf: function({[string]: Shape}, string): integer
+): {[string]: Shape}
+    local made: {[string]: boolean}, tables: {[string]: boolean} = {}, {}
+    for _, source in ipairs(sources) do
+        local types: {string} = source.typed.types
+        for _, block in ipairs(source.graph.blocks) do
+            for at, op in ipairs(block.op) do
+                local dst = block.dst[at]
+                local key = dst ~= nil and keyOf(types[dst]) or nil
+                if key ~= nil then
+                    local set = op == "LibCall" and block.args[at][1] == SETMETATABLE
+                    if op == "NewTable" then
+                        made[key as string] = true
+                        local fields = declared[key as string]
+                        if fields == nil or not simple(source.graph, block, at, fields as {Declared}) then
+                            tables[key as string] = true
+                        end
+                    elseif op ~= "Move" and not (set and types[block.args[at][2]] == types[dst]) then
+                        tables[key as string] = true
+                    end
+                end
+            end
+            for _, edge in ipairs(block.term.edges or {}) do
+                local params = source.graph.blocks[edge.target].params
+                for index = 1, #params - #edge.args do
+                    local key = keyOf(types[params[index]])
+                    if key ~= nil then
+                        tables[key as string] = true
+                    end
+                end
+            end
+        end
+    end
+    local out: {[string]: Shape} = {}
+    for key in pairs(made) do
+        if not tables[key] then
+            out[key] = {
+                type = graphs.intern(all, {
+                    kind = "record",
+                    name = key,
+                    of = {},
+                    lanes = 0,
+                    holds = "plain",
+                    fields = {}
+                }),
+                fields = {},
+                declared = {}
+            }
+        end
+    end
+    for key, shape in pairs(out) do
+        local rows: {Field} = {{id = graphs.CLASS, name = "", type = numberOf(out, "table"), holds = "own"}}
+        for index, field in ipairs(declared[key] as {Declared}) do
+            local text = given(out, field.type)
+            local number = numberOf(out, text)
+            local row: Field = {
+                id = index + graphs.CLASS,
+                name = field.name,
+                type = number,
+                holds = graphs.plain(all, number) and "plain" or "own"
+            }
+            rows[#rows + 1], shape.fields[field.name], shape.declared[field.name] = row, row, text
+        end
+        all.rows[shape.type].fields = rows
+    end
+
+    return out
+end
+
+--- The field operation `at` of `block` reads or writes by name, and the shape it is in,
+--- where `types` are the types of the values so far. Nil when its base isn't an object
+--- or the name isn't a field's.
+export function fieldAt(
+    shapes: {[string]: Shape},
+    source: Source,
+    types: {[integer]: string},
+    block: any,
+    at: integer
+): (Shape?, Field?)
+    local base = block.args[at][1]
+    local shape = shapeOf(shapes, types[base])
+    if shape == nil and types[base] == ANY then
+        shape = shapeOf(shapes, source.typed.declared[base])
+    end
+    if shape == nil then
+        return nil, nil
+    end
+    local name = names(source.graph, block, block.args[at][2], at - 1)
+    local field = name ~= nil and (shape as Shape).fields[name as string] or nil
+
+    return field ~= nil and shape or nil, field
+end
+
+-- What a value is that is a `held` or an `incoming`.
+local function join(held: string?, incoming: string): string
+    if held == nil or held == incoming then
+        return incoming
+    end
+    local a, b = held as string, incoming
+    if a == "nil" then
+        a, b = b, a
+    end
+    local bare, other = a:gsub("%?$", ""), b:gsub("%?$", "")
+    if b == "nil" and a ~= ANY or bare == other and a ~= "nil" then
+        return bare .. "?"
+    end
+
+    return ANY
+end
+
+--- One function whose values get types: `kinds` by value, and `gives` by result, which
+--- is nil where it doesn't always give as many.
+export type Typing = {
+    source: Source,
+    kinds: {[integer]: string},
+    gives: {string}?,
+    returns: boolean
+}
+
+-- Whether what `value` holds is found here, and not by its exact type.
+local function open(its: Typing, value: integer): boolean
+    local exact = its.source.typed.types[value]
+
+    return exact == ANY or exact == "table" or exact == nil
+end
+
+-- Goes over one function once, and says whether anything changed.
+local function pass(shapes: {[string]: Shape}, its: Typing, calls: function(any): Typing?): boolean
+    local g, exact, kinds = its.source.graph, its.source.typed.types, its.kinds
+    local changed = false
+
+    local function meet(value: integer?, incoming: string?): nil
+        if value == nil or value == 0 or incoming == nil then
+            return
+        end
+        local held = kinds[value as integer]
+        local next = open(its, value as integer) and join(held, incoming as string) or exact[value] as string
+        if held ~= next then
+            kinds[value as integer], changed = next, true
+        end
+    end
+
+    for value = 1, g.nparams as integer do
+        meet(value, given(shapes, its.source.typed.declared[value]))
+    end
+    for _, block in ipairs(g.blocks) do
+        local raises = false
+        for at, op in ipairs(block.op) do
+            local args, dst = block.args[at], block.dst[at]
+            raises = raises or op == "LibCall" and corelibrary.split(args[1]) == RERAISE
+            if dst ~= nil and dst ~= 0 then
+                local base = args[1]
+                if op == "Move" then
+                    meet(dst, kinds[base])
+                elseif op == "GetIdx" and kinds[base] ~= nil then
+                    local shape, field = fieldAt(shapes, its.source, kinds, block, at)
+                    meet(dst, shape ~= nil and (shape as Shape).declared[(field as Field).name] or exact[dst])
+                elseif op ~= "GetIdx" then
+                    meet(dst, exact[dst])
+                end
+            end
+        end
+        local term = block.term
+        for number, edge in ipairs(term.edges or {}) do
+            local params = g.blocks[edge.target].params
+            local results = #params - #edge.args
+            local callee = number == 1 and results > 0 and not term.open and calls(term) or nil
+            for index = 1, results do
+                if callee == nil then
+                    meet(params[index], ANY)
+                elseif (callee as Typing).returns then
+                    local gives = (callee as Typing).gives
+                    meet(params[index], gives == nil and ANY or (gives as {string})[index] or "nil")
+                end
+            end
+            for index, value in ipairs(edge.args) do
+                meet(params[results + index], kinds[value])
+            end
+        end
+        if term.kind == "return" and not raises then
+            local given: {integer} = term.values or {term.value}
+            local ready = term.spread == nil
+            for _, value in ipairs(given) do
+                ready = ready and kinds[value] ~= nil
+            end
+            if term.spread ~= nil or its.returns and its.gives ~= nil and #(its.gives as {string}) ~= #given then
+                changed = changed or not its.returns or its.gives ~= nil
+                its.gives, its.returns = nil, true
+            elseif ready and (not its.returns or its.gives ~= nil) then
+                if not its.returns then
+                    its.gives, its.returns, changed = {}, true, true
+                end
+                local gives = its.gives as {string}
+                for index, value in ipairs(given) do
+                    local next = join(gives[index], kinds[value] as string)
+                    if gives[index] ~= next then
+                        gives[index], changed = next, true
+                    end
+                end
+            end
+        end
+    end
+
+    return changed
+end
+
+--- Settles the types of the functions `all`, where `calls(typing, term)` is the
+--- function a terminator calls, if that is known.
+export function settle(shapes: {[string]: Shape}, all: {Typing}, calls: function(any): Typing?): nil
+    local changed = true
+    while changed do
+        changed = false
+        for _, its in ipairs(all) do
+            changed = pass(shapes, its, calls) or changed
+        end
+    end
+end

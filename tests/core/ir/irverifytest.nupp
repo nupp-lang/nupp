@@ -1,0 +1,775 @@
+-- The verifier of the portable typed IR (nupp.core.ir.verify): what it lets through,
+-- and each rule of ownership and structure it refuses a function by.
+local loader: any = require
+local test = require("assert")
+local ir: any = loader("nupp.core.ir.graph")
+local operations: any = loader("nupp.core.ir.operations")
+local checker: any = loader("nupp.core.ir.verify")
+local points: any = loader("nupp.core.ir.points")
+
+local M = {}
+
+const NAME = 1
+const NEXT = 2
+const COUNT = 3
+
+-- The types the functions here use: a node has a name and a next node that it owns, and
+-- a count.
+local function world(): any
+    local all = ir.types()
+    local w: any = {all = all}
+    for _, kind in ipairs({"i64", "f64", "bool", "string", "error", "any", "pack", "region"}) do
+        w[kind] = ir.typeOf(all, kind)
+    end
+    w.node = ir.intern(all, {kind = "record", name = "tests.Node", of = {}, lanes = 0, holds = "plain", fields = {}})
+    w.maybe = ir.typeOf(all, "optional", {w.node})
+    w.nodes = ir.typeOf(all, "list", {w.node}, "own")
+    w.numbers = ir.typeOf(all, "list", {w.i64}, "plain")
+    all.rows[
+        w.node
+    ].fields = {
+        {id = NAME, name = "name", type = w.string, holds = "own"},
+        {id = NEXT, name = "next", type = w.maybe, holds = "own"},
+        {id = COUNT, name = "count", type = w.i64, holds = "plain"}
+    }
+
+    return w
+end
+
+local function plain(t: integer): any
+    return {type = t, mode = ir.PLAIN, origin = 0, loaned = false}
+end
+
+local function own(t: integer): any
+    return {type = t, mode = ir.OWN, origin = 0, loaned = false}
+end
+
+local function ref(t: integer, origin: integer, loaned: boolean?): any
+    return {type = t, mode = ir.REF, origin = origin, loaned = loaned == true}
+end
+
+local function passed(t: integer, mode: integer, from: integer?): any
+    return {type = t, mode = mode, from = from or 0}
+end
+
+local function signature(parameters: {any}, results: {any}, more: any?): any
+    local extra: any = more or {}
+
+    return {
+        parameters = parameters,
+        results = results,
+        fails = extra.fails == true,
+        suspends = extra.suspends == true,
+        frees = extra.frees == true
+    }
+end
+
+-- Refuses `g` with a text that has `why` in it.
+local function refused(g: any, w: any, why: string): nil
+    local ok, problem = pcall(checker.graph, g, w.all)
+    test.eq(ok, false, "not refused: " .. why)
+    assert(tostring(problem):find(why, 1, true), ("%s, not %s"):format(tostring(problem), why))
+end
+
+-- A block that raises the error it is given.
+local function raising(g: any, w: any): nil
+    local _, given = ir.block(g, {own(w.error)})
+    ir.emit(g, "raise", 0, {given[1]}, {})
+end
+
+function M.everyRowCanBeRead(): nil
+    local names = 0
+    for number, operation in ipairs(operations.OPERATIONS) do
+        test.eq(operations.numberOf(operation.name), number)
+        for word in operation.effects:gmatch("%S+") do
+            assert(operations.EFFECTS[word] ~= nil, operation.name .. " has the effect " .. word)
+        end
+        for word in operation.immediates:gmatch("%S+") do
+            assert(operations.IMMEDIATES[word] ~= nil, operation.name .. " has the immediate " .. word)
+        end
+        local on = operation.on
+        assert(on == "" or operations.SETS[on] ~= nil, operation.name .. " is for " .. on)
+        names += 1
+    end
+    assert(names > 100)
+end
+
+-- fibonacci: a loop whose back edge swaps two parameters, and a sum that can fail.
+function M.aLoopPassesItsValues(): nil
+    local w = world()
+    local g = ir.new("fibonacci", signature({passed(w.i64, ir.PLAIN)}, {passed(w.i64, ir.PLAIN)}, {fails = true}))
+    local _, n = ir.block(g, {plain(w.i64)})
+    local _, zero = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 0})
+    local _, one = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 1})
+    ir.emit(g, "jump", 0, {}, {}, nil, {{to = 2, passes = {n[1], zero[1], one[1]}}})
+    local _, p = ir.block(g, {plain(w.i64), plain(w.i64), plain(w.i64)})
+    local _, none = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 0})
+    local _, more = ir.emit(g, "compare", w.i64, {none[1], p[1]}, {plain(w.bool)}, {order = "lt"})
+    ir.emit(g, "branch", 0, {more[1]}, {}, nil, {{to = 3, passes = {p[1], p[2], p[3]}}, {to = 4, passes = {p[2]}}})
+    local _, q = ir.block(g, {plain(w.i64), plain(w.i64), plain(w.i64)})
+    local _, single = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 1})
+    local _, left = ir.emit(g, "sub.wrapping", w.i64, {q[1], single[1]}, {plain(w.i64)})
+    local _, sum = ir.emit(g, "add.checked", w.i64, {q[2], q[3]}, {plain(w.i64)}, nil, {{to = 5, passes = {}}})
+    ir.emit(g, "jump", 0, {}, {}, nil, {{to = 2, passes = {left[1], q[3], sum[1]}}})
+    local _, r = ir.block(g, {plain(w.i64)})
+    ir.emit(g, "return", 0, {r[1]}, {})
+    raising(g, w)
+    checker.graph(g, w.all)
+    test.eq(ir.uses(g)[q[2]], 1)
+end
+
+-- A function that makes a node, with what `fill` leaves out of it.
+local function making(w: any, count: integer): any
+    local g = ir.new("make", signature({passed(w.string, ir.OWN)}, {passed(w.node, ir.OWN)}, {fails = true}))
+    local _, name = ir.block(g, {own(w.string)})
+    local _, none = ir.emit(g, "const.nil", w.maybe, {}, {own(w.maybe)})
+    local _, zero = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 0})
+    local _, made = ir.emit(g, "new", w.node, {}, {own(w.node)}, {owner = "unique"}, {
+        {to = 2, passes = {name[1], none[1]}}
+    })
+    local values: {integer} = {name[1], none[1], zero[1]}
+    for id = 1, count do
+        ir.emit(g, "init", g.types[values[id]], {made[1], values[id]}, {}, {path = {id}})
+    end
+    ir.emit(g, "seal", w.node, {made[1]}, {})
+    ir.emit(g, "return", 0, {made[1]}, {})
+    local _, lost = ir.block(g, {own(w.error), own(w.string), own(w.maybe)})
+    ir.emit(g, "release", w.string, {lost[2]}, {})
+    ir.emit(g, "release", w.maybe, {lost[3]}, {})
+    ir.emit(g, "raise", 0, {lost[1]}, {})
+
+    return g
+end
+
+function M.anObjectIsFilledBeforeAnythingSeesIt(): nil
+    local w = world()
+    checker.graph(making(w, 3), w.all)
+    refused(making(w, 2), w, "with an empty field")
+end
+
+local function release(g: any, w: any, value: integer): nil
+    ir.emit(g, "release", g.types[value], {value}, {})
+    local _ = w
+end
+
+-- The builder of specs/design/compiler/portable-ir-examples.md: it fills one field,
+-- waits for the other and finishes. Where the wait fails or is dropped it ends what it
+-- filled.
+local function building(edit: string): (any, any, integer)
+    local w = world()
+    local g = ir.new(
+        "build",
+        signature({passed(w.string, ir.OWN)}, {passed(w.node, ir.OWN)}, {
+            fails = true,
+            suspends = true,
+            frees = true
+        })
+    )
+
+    local function unfinished(...: integer): any
+        local made = own(w.node)
+        made.filled = {...}
+
+        return made
+    end
+
+    local _, source = ir.block(g, {own(w.string)})
+    local _, made = ir.emit(g, "new", w.node, {}, {own(w.node)}, {owner = "shared"}, {{to = 5, passes = {source[1]}}})
+    ir.emit(g, "init", w.string, {made[1], source[1]}, {}, {path = {NAME}})
+    ir.emit(g, "poll", 0, {}, {}, {point = 4}, {{to = 3, passes = {made[1]}}, {to = 4, passes = {made[1]}}})
+    if edit == "read" then
+        ir.emit(g, "load", w.i64, {made[1]}, {plain(w.i64)}, {path = {COUNT}})
+    end
+    ir.emit(g, "jump", 0, {}, {}, nil, {{to = 2, passes = {made[1]}}})
+
+    local _, ready = ir.block(g, {edit == "forged" and unfinished(NAME, NEXT) or unfinished(NAME)})
+    local _, none = ir.emit(g, "const.nil", w.maybe, {}, {own(w.maybe)})
+    local _, zero = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 0})
+    ir.emit(g, "init", w.maybe, {ready[1], none[1]}, {}, {path = {NEXT}})
+    ir.emit(g, "init", w.i64, {ready[1], zero[1]}, {}, {path = {COUNT}})
+    ir.emit(g, "seal", w.node, {ready[1]}, {})
+    ir.emit(g, "return", 0, {ready[1]}, {}, {signature = g.signature})
+
+    local _, lost = ir.block(g, {own(w.error), unfinished(NAME)})
+    ir.emit(g, edit == "released" and "release" or "discard", w.node, {lost[2]}, {})
+    ir.emit(g, "raise", 0, {lost[1]}, {})
+
+    local _, dropped = ir.block(g, {unfinished(NAME)})
+    ir.emit(g, "discard", w.node, {dropped[1]}, {})
+    ir.emit(g, "dropped", 0, {}, {})
+
+    local _, unmade = ir.block(g, {own(w.error), own(w.string)})
+    release(g, w, unmade[2])
+    ir.emit(g, "raise", 0, {unmade[1]}, {})
+
+    return g, w, made[1]
+end
+
+function M.aResultIsMadeAcrossAWait(): nil
+    local g, w, made = building("")
+    local seen = checker.graph(g, w.all)
+    local point = points.of(seen)[1]
+    test.eq(table.concat(point.saved, " "), tostring(made - 1))
+    test.eq(table.concat(point.filled[made - 1], " "), tostring(NAME))
+    for _, each in ipairs({
+        {"read", "before it is sealed"},
+        {"forged", "with other fields filled"},
+        {"released", "before it is sealed"}
+    }) do
+        g, w = building(each[1])
+        refused(g, w, each[2])
+    end
+end
+
+-- One block that is given a node it owns, which `body` does something with.
+local function owning(body: function(any, any, integer): nil, more: any?): (any, any)
+    local w = world()
+    local g = ir.new("owning", signature({passed(w.node, ir.OWN)}, {}, more))
+    local _, node = ir.block(g, {own(w.node)})
+    body(g, w, node[1])
+
+    return g, w
+end
+
+local function finish(g: any): nil
+    ir.emit(g, "return", 0, {}, {})
+end
+
+function M.aClaimEndsOnceOnEveryWayOut(): nil
+    local g, w = owning(function(g: any, w: any, node: integer): nil
+        release(g, w, node)
+        finish(g)
+    end)
+    checker.graph(g, w.all)
+    g, w = owning(function(g: any, w: any, node: integer): nil
+        release(g, w, node)
+        release(g, w, node)
+        finish(g)
+    end)
+    refused(g, w, "after its claim went")
+    g, w = owning(function(g: any, _: any, _: integer): nil
+        finish(g)
+    end)
+    refused(g, w, "leaves the function with the claim value 0 still has")
+    g, w = owning(function(g: any, w: any, node: integer): nil
+        local _, moved = ir.emit(g, "move", w.node, {node}, {own(w.node)})
+        release(g, w, moved[1])
+        ir.emit(g, "length", w.node, {node}, {plain(w.i64)})
+        finish(g)
+    end)
+    refused(g, w, "after its claim went")
+end
+
+function M.aFailurePassesOnWhatIsOwed(): nil
+    local function failing(passes: boolean): (any, any)
+        return owning(
+            function(g: any, w: any, node: integer): nil
+                ir.emit(
+                    g,
+                    "call",
+                    0,
+                    {},
+                    {},
+                    {
+                        name = "tests.other",
+                        signature = signature({}, {}, {
+                            fails = true
+                        })
+                    },
+                    {
+                        {to = 2, passes = passes and {node} or {}}
+                    }
+                )
+                release(g, w, node)
+                finish(g)
+                if passes then
+                    local _, lost = ir.block(g, {own(w.error), own(w.node)})
+                    release(g, w, lost[2])
+                    ir.emit(g, "raise", 0, {lost[1]}, {})
+                else
+                    raising(g, w)
+                end
+            end,
+            {fails = true}
+        )
+    end
+
+    local g, w = failing(true)
+    checker.graph(g, w.all)
+    g, w = failing(false)
+    refused(g, w, "leaves for block 1 with the claim value 0 still has")
+end
+
+function M.aBorrowEndsWithWhatItIsFrom(): nil
+    -- The name, read and used ahead of or after the node's release.
+    local function reading(first: boolean): (any, any)
+        return owning(function(g: any, w: any, node: integer): nil
+            local _, name = ir.emit(g, "load", w.string, {node}, {ref(w.string, node, true)}, {path = {NAME}})
+            if first then
+                ir.emit(g, "length", w.string, {name[1]}, {plain(w.i64)})
+                release(g, w, node)
+            else
+                release(g, w, node)
+                ir.emit(g, "length", w.string, {name[1]}, {plain(w.i64)})
+            end
+            finish(g)
+        end)
+    end
+
+    local g, w = reading(true)
+    checker.graph(g, w.all)
+    g, w = reading(false)
+    refused(g, w, "which it borrows from, went")
+end
+
+function M.aLoanEndsWhereSomethingMayFreeIt(): nil
+    local function calling(frees: boolean, claims: boolean): (any, any)
+        return owning(
+            function(g: any, w: any, node: integer): nil
+                local _, name = ir.emit(g, "load", w.string, {node}, {ref(w.string, node, true)}, {path = {NAME}})
+                local value = name[1]
+                if claims then
+                    local _, kept = ir.emit(g, "claim", w.string, {value}, {own(w.string)})
+                    value = kept[1]
+                end
+                ir.emit(g, "call", 0, {node}, {}, {
+                    name = "tests.rename",
+                    signature = signature({passed(w.node, ir.REF)}, {}, {frees = frees})
+                })
+                ir.emit(g, "length", w.string, {value}, {plain(w.i64)})
+                if claims then
+                    release(g, w, value)
+                end
+                release(g, w, node)
+                finish(g)
+            end,
+            {frees = frees}
+        )
+    end
+
+    local g, w = calling(false, false)
+    checker.graph(g, w.all)
+    g, w = calling(true, true)
+    checker.graph(g, w.all)
+    g, w = calling(true, false)
+    refused(g, w, "after something that may have freed it")
+end
+
+function M.aPlaceThatHoldsAClaimIsReplaced(): nil
+    local function writing(name: string, frees: boolean?): (any, any)
+        return owning(
+            function(g: any, w: any, node: integer): nil
+                local _, text = ir.emit(g, "const.string", 0, {}, {ref(w.string, 0)}, {constant = "new"})
+                local _, kept = ir.emit(g, "claim", w.string, {text[1]}, {own(w.string)})
+                ir.emit(g, name, w.string, {node, kept[1]}, {}, {path = {NAME}})
+                release(g, w, node)
+                finish(g)
+            end,
+            {frees = frees ~= false}
+        )
+    end
+
+    local g, w = writing("replace")
+    checker.graph(g, w.all)
+    g, w = writing("store")
+    refused(g, w, "to a place that holds own")
+    g, w = writing("replace", false)
+    refused(g, w, "may free what a caller borrows")
+    g, w = owning(
+        function(g: any, w: any, node: integer): nil
+            local _, taken = ir.emit(g, "take", w.string, {node}, {own(w.string)}, {path = {NAME}})
+            release(g, w, taken[1])
+            release(g, w, node)
+            finish(g)
+        end,
+        {frees = true}
+    )
+    refused(g, w, "leaves nil in a place that can't hold it")
+end
+
+-- The sum of a list's elements at one index, whose check a proof removes.
+function M.aProofIsWorkedOutAgain(): nil
+    local function indexing(writes: boolean): (any, any)
+        local w = world()
+        local g = ir.new(
+            "at",
+            signature({passed(w.numbers, ir.REF), passed(w.i64, ir.PLAIN)}, {passed(w.i64, ir.PLAIN)}, {fails = true})
+        )
+        local _, p = ir.block(g, {ref(w.numbers, -1), plain(w.i64)})
+        local _, length = ir.emit(g, "length", w.numbers, {p[1]}, {plain(w.i64)})
+        local check = ir.emit(g, "index.check", 0, {p[2], length[1]}, {}, nil, {{to = 2, passes = {}}})
+        if writes then
+            ir.emit(g, "call", 0, {p[1]}, {}, {
+                name = "tests.clear",
+                signature = signature({passed(w.numbers, ir.REF)}, {})
+            })
+        end
+        local _, value = ir.emit(g, "load", w.i64, {p[1], p[2]}, {plain(w.i64)}, {path = {ir.AT}, proof = check})
+        ir.emit(g, "return", 0, {value[1]}, {})
+        raising(g, w)
+
+        return g, w
+    end
+
+    local g, w = indexing(false)
+    checker.graph(g, w.all)
+    g, w = indexing(true)
+    refused(g, w, "a proof that doesn't hold")
+end
+
+function M.aShiftsCountIsProvedByAMask(): nil
+    local function shifting(mask: integer): (any, any)
+        local w = world()
+        local g = ir.new("shift", signature({passed(w.i64, ir.PLAIN)}, {passed(w.i64, ir.PLAIN)}))
+        local _, p = ir.block(g, {plain(w.i64)})
+        local _, bits = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = mask})
+        local masked, count = ir.emit(g, "and", w.i64, {p[1], bits[1]}, {plain(w.i64)})
+        local _, out = ir.emit(g, "shift.left", w.i64, {p[1], count[1]}, {plain(w.i64)}, {proof = masked})
+        ir.emit(g, "return", 0, {out[1]}, {})
+
+        return g, w
+    end
+
+    local g, w = shifting(63)
+    checker.graph(g, w.all)
+    g, w = shifting(64)
+    refused(g, w, "a proof that doesn't hold")
+end
+
+-- A task can be dropped where it waits, and what it owns goes with it.
+function M.aWaitHasAPointAndADrop(): nil
+    local function waiting(second: integer?, suspends: boolean?, ending: string?): (any, any)
+        return owning(
+            function(g: any, w: any, node: integer): nil
+                for _, point in ipairs({1, second or 2}) do
+                    ir.emit(g, "poll", 0, {}, {}, {point = point}, {
+                        {to = 2, passes = {node}},
+                        {to = 3, passes = {node}}
+                    })
+                end
+                release(g, w, node)
+                finish(g)
+                local _, lost = ir.block(g, {own(w.error), own(w.node)})
+                release(g, w, lost[2])
+                ir.emit(g, "raise", 0, {lost[1]}, {})
+                local _, dropped = ir.block(g, {own(w.node)})
+                release(g, w, dropped[1])
+                ir.emit(g, ending or "dropped", 0, {}, {})
+            end,
+            {fails = true, suspends = suspends ~= false, frees = true}
+        )
+    end
+
+    local g, w = waiting()
+    checker.graph(g, w.all)
+    g, w = waiting(1)
+    refused(g, w, "no suspension point of its own")
+    g, w = waiting(nil, false)
+    refused(g, w, "suspends in a function that says it doesn't")
+    g, w = waiting(nil, true, "return")
+    refused(g, w, "ends with return and is reached by a drop")
+    g, w = owning(function(g: any, w: any, node: integer): nil
+        release(g, w, node)
+        ir.emit(g, "dropped", 0, {}, {})
+    end)
+    refused(g, w, "ends with dropped and is not reached by a drop")
+end
+
+-- A frame has what is read after its point and no constant, and no point keeps an
+-- address.
+function M.aPointListsWhatIsReadAfterIt(): nil
+    local function keeping(address: boolean, captures: boolean): (any, any, integer)
+        local kept: integer = 0
+        local g, w = owning(
+            function(g: any, w: any, node: integer): nil
+                local _, one = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 1})
+                local _, two = ir.emit(g, "add.wrapping", w.i64, {one[1], one[1]}, {plain(w.i64)})
+                kept = two[1]
+                local pointer = ir.typeOf(w.all, "ptr")
+                local there: integer = 0
+                if address then
+                    local _, at = ir.emit(g, "raw.address", w.node, {node}, {plain(pointer)}, {path = {COUNT}})
+                    there = at[1]
+                end
+                if captures then
+                    ir.emit(g, "capture", w.string, {}, {ref(w.string, 0)}, {field = 1})
+                end
+                ir.emit(g, "poll", 0, {}, {}, {point = 1}, {{to = 2, passes = {node}}, {to = 3, passes = {node}}})
+                if address then
+                    ir.emit(g, "raw.offset", 0, {there, one[1]}, {plain(pointer)})
+                end
+                ir.emit(g, "add.wrapping", w.i64, {two[1], one[1]}, {plain(w.i64)})
+                release(g, w, node)
+                finish(g)
+                local _, lost = ir.block(g, {own(w.error), own(w.node)})
+                release(g, w, lost[2])
+                ir.emit(g, "raise", 0, {lost[1]}, {})
+                local _, dropped = ir.block(g, {own(w.node)})
+                release(g, w, dropped[1])
+                ir.emit(g, "dropped", 0, {}, {})
+            end,
+            {fails = true, suspends = true, frees = true}
+        )
+
+        return g, w, kept
+    end
+
+    local g, w, kept = keeping(false, false)
+    local seen = checker.graph(g, w.all)
+    local found = points.of(seen)
+    test.eq(#found, 1)
+    test.eq(found[1].number, 1)
+    test.eq(table.concat(found[1].saved, " "), "0 " .. kept - 1)
+    g, w, kept = keeping(false, true)
+    test.eq(table.concat(points.of(checker.graph(g, w.all))[1].saved, " "), "-1 0 " .. kept - 1)
+    g, w = keeping(true, false)
+    refused(g, w, "which means nothing after a wait")
+end
+
+-- The cache of specs/design/compiler/portable-ir-examples.md: it is given a document,
+-- and gives it back, drops it or keeps a claim of its own on it in a slot. `edit` is
+-- the line of the example's rejected variants to break it by.
+local function choosing(edit: string): (any, any)
+    local w = world()
+    local slot = ir.intern(w.all, {
+        kind = "record",
+        name = "tests.Slot",
+        of = {},
+        lanes = 0,
+        holds = "plain",
+        fields = {{id = 1, name = "value", type = w.maybe, holds = "own"}}
+    })
+    local g = ir.new(
+        "choose",
+        signature({passed(w.node, ir.OWN), passed(slot, ir.REF), passed(w.bool, ir.PLAIN)}, {passed(w.maybe, ir.OWN)}, {
+            frees = true
+        })
+    )
+
+    local function give(value: integer): nil
+        ir.emit(g, "return", 0, {value}, {}, {signature = g.signature})
+    end
+
+    local _, entry = ir.block(g, {own(w.node), ref(slot, -2), plain(w.bool)})
+    local _, view = ir.emit(g, "borrow", w.node, {entry[1]}, {ref(w.node, entry[1])})
+    local _, valid = ir.emit(g, "load", w.i64, {view[1]}, {plain(w.i64)}, {path = {COUNT}})
+    local _, zero = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 0})
+    local _, test = ir.emit(g, "compare", w.i64, {zero[1], valid[1]}, {plain(w.bool)}, {order = "lt"})
+    ir.emit(g, "branch", 0, {test[1]}, {}, nil, {
+        {to = 2, passes = {entry[1], entry[2], entry[3]}},
+        {to = 5, passes = {entry[1]}}
+    })
+
+    local _, keep = ir.block(g, {own(w.node), ref(slot, -2), plain(w.bool)})
+    if edit == "read" then
+        ir.emit(g, "load", w.i64, {view[1]}, {plain(w.i64)}, {path = {COUNT}})
+    end
+    ir.emit(g, "branch", 0, {keep[3]}, {}, nil, {
+        {to = 3, passes = {keep[1], keep[2]}},
+        {to = 4, passes = edit == "twice" and {keep[1], keep[1]} or {keep[1]}}
+    })
+
+    local _, share = ir.block(g, {own(w.node), ref(slot, -2)})
+    local _, extra = ir.emit(g, edit == "moved" and "move" or "claim", w.node, {share[1]}, {own(w.node)})
+    local _, some = ir.emit(g, "some", w.node, {extra[1]}, {own(w.maybe)})
+    ir.emit(g, "replace", w.maybe, {share[2], some[1]}, {}, {path = {1}})
+    ir.emit(g, "jump", 0, {}, {}, nil, {{to = 4, passes = {share[1]}}})
+
+    local _, out = ir.block(g, edit == "twice" and {own(w.node), own(w.node)} or {own(w.node)})
+    local _, given = ir.emit(g, "some", w.node, {out[1]}, {own(w.maybe)})
+    give(given[1])
+
+    local _, bad = ir.block(g, {own(w.node)})
+    if edit ~= "kept" then
+        release(g, w, bad[1])
+    end
+    local _, none = ir.emit(g, "const.nil", w.maybe, {}, {own(w.maybe)})
+    give(none[1])
+
+    return g, w
+end
+
+function M.aCacheKeepsAClaimOfItsOwn(): nil
+    local g, w = choosing("")
+    checker.graph(g, w.all)
+    for _, each in ipairs({
+        {"read", "which this block doesn't have"},
+        {"moved", "after its claim went"},
+        {"twice", "as a claim it isn't"},
+        {"kept", "leaves the function with the claim"}
+    }) do
+        g, w = choosing(each[1])
+        refused(g, w, each[2])
+    end
+end
+
+-- An element goes to the end of a list with its claim, and a list whose own objects are
+-- its elements takes them without one.
+function M.aListGrowsAtItsEnd(): nil
+    local function adding(holds: string, claimed: boolean): (any, any)
+        local w = world()
+        local list = ir.typeOf(w.all, "list", {w.node}, holds)
+        local g = ir.new(
+            "add",
+            signature(
+                {passed(list, ir.REF), passed(w.node, ir.OWN)},
+                {
+                    passed(
+                        ir.typeOf(w.all, "optional", {
+                            w.node
+                        }),
+                        ir.OWN
+                    )
+                },
+                {fails = true, frees = true}
+            )
+        )
+        local _, p = ir.block(g, {ref(list, -1), own(w.node)})
+        local value = p[2]
+        if not claimed then
+            local _, lent = ir.emit(g, "borrow", w.node, {value}, {ref(w.node, value)})
+            value = lent[1]
+        end
+        ir.emit(g, "list.push", w.node, {p[1], value}, {}, nil, {{to = 2, passes = claimed and {} or {p[2]}}})
+        if not claimed then
+            release(g, w, p[2])
+        end
+        local _, last = ir.emit(g, "list.pop", w.node, {p[1]}, {own(w.maybe)})
+        ir.emit(g, "return", 0, {last[1]}, {})
+        local _, lost = ir.block(g, claimed and {own(w.error)} or {own(w.error), own(w.node)})
+        if not claimed then
+            release(g, w, lost[2])
+        end
+        ir.emit(g, "raise", 0, {lost[1]}, {})
+
+        return g, w
+    end
+
+    local g, w = adding("own", true)
+    checker.graph(g, w.all)
+    g, w = adding("own", false)
+    refused(g, w, "which is no claim")
+    g, w = adding("inner", false)
+    refused(g, w, "of another owner without a claim")
+end
+
+function M.aSwitchListsItsValues(): nil
+    local function choosing(values: {integer}?): (any, any)
+        return owning(function(g: any, w: any, node: integer): nil
+            release(g, w, node)
+            local _, one = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 1})
+            ir.emit(g, "switch", w.i64, {one[1]}, {}, {constant = values}, {
+                {to = 2, passes = {}},
+                {to = 2, passes = {}},
+                {to = 3, passes = {}}
+            })
+            ir.block(g, {})
+            finish(g)
+            ir.block(g, {})
+            finish(g)
+        end)
+    end
+
+    local g, w = choosing({4, 9})
+    checker.graph(g, w.all)
+    g, w = choosing({4, 4})
+    refused(g, w, "lists 4 twice")
+    g, w = choosing({4})
+    refused(g, w, "another number of ways out")
+    g, w = choosing(nil)
+    refused(g, w, "lists no values")
+end
+
+-- A function that never suspends has nothing for a save: no point, and nothing to say.
+function M.onlyWhatSuspendsHasAPoint(): nil
+    local function calling(point: integer?): (any, any)
+        return owning(function(g: any, w: any, node: integer): nil
+            ir.emit(g, "call", 0, {}, {}, {name = "tests.other", signature = signature({}, {}), point = point})
+            release(g, w, node)
+            finish(g)
+        end)
+    end
+
+    local g, w = calling()
+    checker.graph(g, w.all)
+    g, w = calling(1)
+    refused(g, w, "has a suspension point and never suspends")
+end
+
+-- A borrow goes to another block only beside the claim it is from.
+function M.anEdgeTakesABorrowWithItsOwner(): nil
+    local function passing(origin: integer): (any, any)
+        return owning(function(g: any, w: any, node: integer): nil
+            local _, name = ir.emit(g, "load", w.string, {node}, {ref(w.string, node, true)}, {path = {NAME}})
+            ir.emit(g, "jump", 0, {}, {}, nil, {{to = 2, passes = {node, name[1]}}})
+            local _, p = ir.block(g, {own(w.node), ref(w.string, origin, true)})
+            ir.emit(g, "length", w.string, {p[2]}, {plain(w.i64)})
+            release(g, w, p[1])
+            finish(g)
+        end)
+    end
+
+    local g, w = passing(1)
+    checker.graph(g, w.all)
+    g, w = passing(0)
+    refused(g, w, "without what it is from")
+end
+
+function M.aBlockReadsOnlyItsOwnValues(): nil
+    local g, w = owning(function(g: any, w: any, node: integer): nil
+        ir.emit(g, "jump", 0, {}, {}, nil, {{to = 2, passes = {node}}})
+        ir.block(g, {own(w.node)})
+        release(g, w, node)
+        finish(g)
+    end)
+    refused(g, w, "which this block doesn't have")
+end
+
+function M.typesAndArityAreHeld(): nil
+    local g, w = owning(function(g: any, w: any, node: integer): nil
+        local _, one = ir.emit(g, "const", w.i64, {}, {plain(w.i64)}, {constant = 1})
+        local _, half = ir.emit(g, "const", w.f64, {}, {plain(w.f64)}, {constant = 0.5})
+        ir.emit(g, "add.wrapping", w.i64, {one[1], half[1]}, {plain(w.i64)})
+        release(g, w, node)
+        finish(g)
+    end)
+    refused(g, w, "of another type than T")
+    g, w = owning(function(g: any, w: any, node: integer): nil
+        local _, half = ir.emit(g, "const", w.f64, {}, {plain(w.f64)}, {constant = 0.5})
+        ir.emit(g, "add.wrapping", w.f64, {half[1], half[1]}, {plain(w.f64)})
+        release(g, w, node)
+        finish(g)
+    end)
+    refused(g, w, "isn't for a f64")
+    g, w = owning(function(g: any, w: any, node: integer): nil
+        release(g, w, node)
+        ir.emit(g, "jump", 0, {}, {}, nil, {{to = 1, passes = {}}})
+    end)
+    refused(g, w, "goes to block 0")
+end
+
+--- A view is only of what fits a dynamic value: nothing would free the box of another.
+function M.aViewNeverNeedsABox(): nil
+    local function viewing(kind: string): (any, any)
+        local w = world()
+        local seen, any = ir.typeOf(w.all, kind), ir.typeOf(w.all, "any")
+        local g = ir.new("view", signature({passed(seen, ir.PLAIN)}, {passed(w.bool, ir.PLAIN)}))
+        local _, p = ir.block(g, {plain(seen)})
+        local _, view = ir.emit(g, "any.view", seen, {p[1]}, {ref(any, 0)})
+        local _, truth = ir.emit(g, "any.truthy", 0, {view[1]}, {plain(w.bool)})
+        ir.emit(g, "return", 0, {truth[1]}, {}, {signature = g.signature})
+
+        return g, w
+    end
+
+    for _, kind in ipairs({"f64", "bool", "i32"}) do
+        local g, w = viewing(kind)
+        checker.graph(g, w.all)
+    end
+    for _, kind in ipairs({"i64", "u64"}) do
+        local g, w = viewing(kind)
+        refused(g, w, "whose box nothing would own")
+    end
+end
+
+return M

@@ -197,11 +197,14 @@ example.
 
 ### Suspension
 
-Infer suspension through calls without function coloring. Give each
-suspending call, wait, yield or interruptible poll an explicit continuation.
-Keep separate successors for success, failure and cancellation. A snapshot
-request waits for a declared safe point. A foreign frame must finish or
-use a supported boundary before suspension.
+Infer suspension through calls without function coloring. Give each suspending
+call, wait or yield an explicit continuation. Keep separate successors for
+success, failure and cancellation. A poll is not a suspension point: it can
+cancel, or pause a task in place for a debugger or a reload, and needs no
+portable schema. A snapshot request waits for a [capture
+point](../../runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#capture-points)
+the program calls. A foreign frame must finish or use a supported boundary
+before suspension.
 
 ### Canonical suspended frame
 

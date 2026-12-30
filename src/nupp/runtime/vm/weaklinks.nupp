@@ -14,6 +14,8 @@ otherwise, and `claims.drain` pays it. So a chain of weak entries needs no stack
 A record's `weak` field uses the same links, by the address of its slot. The slot's
 bits don't say that it is weak, so freeing a record asks here for each field.
 
+An object whose owner is counted instead is linked by that owner, as it dies with it.
+
 A value that leads back to its own weak key keeps the key alive for as long as the
 table lives. A collection would free both, and a count can't see it. Such a value has
 to belong to the key itself instead.
@@ -25,6 +27,7 @@ const values = require("nupp.runtime.vm.values")
 const backing = require("nupp.runtime.vm.backing")
 const objecthash = require("nupp.runtime.vm.objecthash")
 const objecttable = require("nupp.runtime.vm.objecttable")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 
 export const WEAK_KEYS: uint64 = 1ULL
 export const WEAK_VALUES: uint64 = 2ULL
@@ -39,6 +42,9 @@ const ARRAY_ENTRY: uint64 = 0x7ffe000000000000ULL
 --- The holder of a link from a field, whose key is the address of the field's slot. No
 --- object is at this address.
 const FIELD_HOLDER: uint64 = 1ULL
+
+--- The same for a field that holds a bare address, so that it is cleared to 0.
+const ADDRESS_HOLDER: uint64 = 2ULL
 
 const LINK_WORDS: uint64 = 3ULL
 const LINK_BYTES: uint64 = 24ULL
@@ -162,7 +168,7 @@ local function link(h: heap.Heap*, links: Links*, value: uint64, holder: uint64,
         if links.base == 0ULL or (links.count + 1ULL) * 4ULL > (links.mask + 1ULL) * 3ULL then
             grow(h, links)
         end
-        local o = heap.objectHeader(value)
+        local o = nativeobjects.counted(heap.objectHeader(value))
         local target = native.address(o as voidptr)
         put(links.base, firstEmpty(links.base, links.mask, target), target, holder, key)
         links.count = links.count + 1ULL
@@ -177,7 +183,7 @@ local function unlink(links: Links*, value: uint64, holder: uint64, key: uint64)
         if links.base == 0ULL then
             return false
         end
-        local target = native.address(heap.objectHeader(value) as voidptr)
+        local target = native.address(nativeobjects.counted(heap.objectHeader(value)) as voidptr)
         local bucket = objecthash.slotHash(target) & links.mask
         local found = word(links, bucket, 0ULL)
         while found ~= 0ULL do
@@ -194,19 +200,46 @@ local function unlink(links: Links*, value: uint64, holder: uint64, key: uint64)
     end
 end
 
---- Whether the field at `slot` holds the object `value` weakly. Its link goes, as the
---- field is about to be freed or stored again.
-export function leaveField(links: Links*, slot: uint64, value: uint64): boolean
+local function leave(links: Links*, slot: uint64, value: uint64, holder: uint64): boolean
     if not heap.isObject(value) then
         return false
     end
     @unsafe do
-        if heap.objectHeader(value).color as uint64 ~= LINKED then
+        if nativeobjects.counted(heap.objectHeader(value)).color as uint64 ~= LINKED then
             return false
         end
     end
 
-    return unlink(links, value, FIELD_HOLDER, slot)
+    return unlink(links, value, holder, slot)
+end
+
+--- Whether the field at `slot` holds the object `value` weakly. Its link goes, as the
+--- field is about to be freed or stored again.
+export function leaveField(links: Links*, slot: uint64, value: uint64): boolean
+    return leave(links, slot, value, FIELD_HOLDER)
+end
+
+--- Drops the link of the weak field at `slot`, which holds a bare address or 0 and is
+--- about to be freed or stored again.
+export function leaveAddress(links: Links*, slot: uint64): nil
+    local address = native.load64(native.pointer(slot), 0)
+    if address ~= 0ULL then
+        @unsafe do
+            leave(links, slot, heap.objectValue(native.pointer(address) as heap.Header*), ADDRESS_HOLDER)
+        end
+    end
+end
+
+--- Stores the address of an object the caller borrows, or 0, in the weak field at
+--- `slot`, and claims nothing.
+export function setAddress(h: heap.Heap*, links: Links*, slot: uint64, address: uint64): nil
+    leaveAddress(links, slot)
+    native.store64(native.pointer(slot), 0, address)
+    if address ~= 0ULL then
+        @unsafe do
+            link(h, links, heap.objectValue(native.pointer(address) as heap.Header*), ADDRESS_HOLDER, slot)
+        end
+    end
 end
 
 --- Stores a value the caller borrows, or nil, in the weak field at `slot`, and claims
@@ -335,6 +368,8 @@ export function clear(h: heap.Heap*, links: Links*, o: heap.Header*): nil
                 eraseAt(links, bucket)
                 if holder == FIELD_HOLDER then
                     native.store64(native.pointer(key), 0, values.NIL)
+                elseif holder == ADDRESS_HOLDER then
+                    native.store64(native.pointer(key), 0, 0ULL)
                 else
                     clearEntry(h, links, native.pointer(holder) as heap.Header*, key)
                 end

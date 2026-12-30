@@ -1,0 +1,420 @@
+--[[
+The exact type of each value of a function's graph, which makes the graph the typed IR
+that native code is written from (specs/todo/compiler/native-code.md). The bytecode is
+not derived from it, so the types change nothing the interpreter runs.
+
+A type is a text, equal only to itself:
+
+- `int64`, `float64`, `boolean`, `string`, `nil`, `function`, `table`, `userdata` and
+  `thread`;
+- `record KEY`, the key its declaration has at run time, for a record;
+- any of them with a `?`, which holds nil too;
+- `any`, a tagged word, which holds every value.
+
+A type says what a value holds and not where: a register class or a slot is an output's
+choice made later. The checker's types are not sound everywhere
+(nupp.compiler.vm.checkedkinds), so what only the checker says of a value is kept beside
+its type, in `declared`, as what an output may test for and never assume.
+
+A number the checker names is the exception, because the program checks it. Where
+nupp.compiler.vm.coretyping unboxes a value as it is made, the value's type is the number
+and it is in `converted`. Where an operation unboxes the operand it reads, its `Form`
+says so. `verify` refuses every other place where a value holds one type and is read, or
+made, as another.
+]]
+
+local corelibrary = require("nupp.compiler.vm.corelibrary")
+const checkedkinds = require("nupp.compiler.vm.checkedkinds")
+const checkednames = require("nupp.compiler.vm.checkednames")
+const constructionsites = require("nupp.compiler.vm.constructionsites")
+const coretyping = require("nupp.compiler.vm.coretyping")
+const provednumbers = require("nupp.compiler.vm.provednumbers")
+const slotassignment = require("nupp.compiler.vm.slotassignment")
+
+--- What an operation on numbers does: the typed instruction it is, the type it reads
+--- each value operand as, which of them it converts to that type first, raising when it
+--- can't, and the type it makes.
+export record Form
+    name: string
+    reads: {string}
+    converts: {boolean}
+    makes: string
+end
+
+--- The types of a graph's values, by value id, what the checker says of each it says
+--- something of, the values converted to their type as they are made, and by block and
+--- place the form of each operation that has one.
+export record Typed
+    types: {string}
+    declared: {[integer]: string}
+    converted: {[integer]: boolean}
+
+    --- The fields of each record the checker names, by its key.
+    records: checkednames.Records
+
+    forms: {{[integer]: Form}}
+end
+
+const ANY = "any"
+
+const CLASS_TYPES: {[string]: string} = {i = "int64", f = "float64", v = "boolean"}
+
+const TYPE_CLASSES: {[string]: string} = {int64 = "i", float64 = "f"}
+
+const CONSTANT_TYPES: {
+    [string]: string
+} = {["nil"] = "nil", ["true"] = "boolean", ["false"] = "boolean", str = "string", int64 = "int64", num = "float64"}
+
+-- What an operation makes whatever it reads.
+const OPERATION_TYPES: {
+    [string]: string
+} = {
+    Nil = "nil",
+    Not = "boolean",
+    Lt = "boolean",
+    Le = "boolean",
+    Eq = "boolean",
+    NewTable = "table",
+    Closure = "function"
+}
+
+-- The library calls that answer one type whatever they read, by that type. A call that
+-- may run a program's metamethod, whose answer can be anything, is not here.
+const CALL_ANSWERS: {
+    [string]: {string}
+} = {
+    string = {
+        "TOSTRING",
+        "TYPE",
+        "STRING_FORMAT",
+        "STRING_SUB",
+        "STRING_CHAR",
+        "STRING_REP",
+        "STRING_UPPER",
+        "STRING_LOWER",
+        "STRING_REVERSE",
+        "TABLE_CONCAT",
+        "COROUTINE_STATUS",
+        "STRING_JOIN"
+    },
+    boolean = {"RAWEQUAL", "RECORD_IS", "STRUCT_IS", "STRING_SUB_EQUALS"},
+    int64 = {"STRING_LEN"},
+    float64 = {
+        "MATH_SQRT",
+        "MATH_EXP",
+        "MATH_LOG",
+        "MATH_SIN",
+        "MATH_COS",
+        "MATH_TAN",
+        "MATH_ASIN",
+        "MATH_ACOS",
+        "MATH_ATAN"
+    },
+    ["string?"] = {"MATH_TYPE"},
+    ["int64?"] = {"MATH_TOINTEGER"}
+}
+const CALL_TYPES: {[integer]: string} = {}
+for answer, names in pairs(CALL_ANSWERS) do
+    for _, name in ipairs(names) do
+        CALL_TYPES[corelibrary.id(name)] = answer
+    end
+end
+
+const SETMETATABLE = corelibrary.id("SETMETATABLE")
+const CONCAT = corelibrary.id("CONCAT2")
+
+-- The type of a result or an operand of `class`, `i`, `f` or `v`.
+local function typeOf(class: string?): string
+    return CLASS_TYPES[class as string] or ANY
+end
+
+-- Whether `t` holds nil beside another type.
+local function nilable(t: string): boolean
+    return t:sub(-1) == "?"
+end
+
+--- Whether a value of type `from` is one of type `to` as it stands.
+export function holds(to: string, from: string): boolean
+    if to == from or to == ANY then
+        return true
+    elseif nilable(to) then
+        return from == "nil" or holds(to:sub(1, -2), nilable(from) and from:sub(1, -2) or from)
+    end
+
+    return to == "table" and from:sub(1, 7) == "record " and not nilable(from)
+end
+
+--- The narrowest type that holds both `a` and `b`.
+export function join(a: string, b: string): string
+    if holds(a, b) then
+        return a
+    elseif holds(b, a) then
+        return b
+    end
+    local empty = a == "nil" or b == "nil" or nilable(a) or nilable(b)
+    local first = nilable(a) and a:sub(1, -2) or a
+    local second = nilable(b) and b:sub(1, -2) or b
+    if not empty or first == ANY or second == ANY then
+        return ANY
+    elseif first == "nil" then
+        return second .. "?"
+    elseif second == "nil" or holds(first, second) then
+        return first .. "?"
+    end
+
+    return holds(second, first) and second .. "?" or ANY
+end
+
+-- Whether `t` is a number of one kind.
+local function numeric(t: string): boolean
+    return TYPE_CLASSES[t] ~= nil
+end
+
+-- What operation `op` with operands `args` makes of operands of these `types` when it
+-- has no form: what today's instruction answers, for certain.
+local function made(g: any, op: string, args: {integer}, types: {string}): string
+    local fixed = OPERATION_TYPES[op]
+    if fixed ~= nil then
+        return fixed
+    elseif op == "K" then
+        local constant = g.constants[(args[1] as integer) + 1]
+
+        return constant ~= nil and CONSTANT_TYPES[constant.kind] or ANY
+    elseif op == "Move" then
+        return types[args[1]]
+    elseif op == "Len" then
+        return types[args[1]] == "string" and "int64" or ANY
+    end
+    local first = slotassignment.IMMEDIATE_OPERANDS[op] or 0
+    if op == "LibCall" then
+        local call = corelibrary.split(args[1])
+        if CALL_TYPES[call] ~= nil then
+            return CALL_TYPES[call] as string
+        elseif call == SETMETATABLE then
+            return holds("table", types[args[2]]) and types[args[2]] or "table"
+        elseif call == CONCAT then
+            for index = 2, #args do
+                local t = types[args[index]]
+                if t ~= "string" and not numeric(t) then
+                    return ANY
+                end
+            end
+
+            return "string"
+        end
+    end
+    -- Arithmetic on numbers runs no metamethod and makes the number its typed
+    -- instruction does, wrapped where that would trap.
+    local classes: {string?} = {}
+    for index = first + 1, #args do
+        local class = TYPE_CLASSES[types[args[index]]]
+        if class == nil then
+            return ANY
+        end
+        classes[index] = class
+    end
+    local name, class = coretyping.rule(op, args, classes)
+
+    return name ~= nil and typeOf(class) or ANY
+end
+
+-- Calls `visit` with each value of `g` something makes, and the type `typed` has it
+-- made as: by an operation, a parameter of the function or of a block, or a call.
+local function definitions(g: any, typed: Typed, visit: function(integer, string, any): nil): nil
+    local types = typed.types
+    local constructed = constructionsites.of(g)
+
+    local function from(value: integer, otherwise: string): string
+        local built = constructed[value]
+
+        return built ~= nil and "record " .. built.key or otherwise
+    end
+
+    for value = 1, g.nparams as integer do
+        visit(value, ANY, "the caller")
+    end
+    for id, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local dst = block.dst[at]
+            if dst ~= nil and dst ~= 0 then
+                local form = typed.forms[id][at]
+                local result = form ~= nil and form.makes or made(g, op, block.args[at], types)
+                visit(dst as integer, op ~= "Move" and from(dst as integer, result) or result, op)
+            end
+        end
+        for _, edge in ipairs(block.term.edges or {}) do
+            local params = g.blocks[edge.target].params
+            local results = #params - #edge.args
+            for index = 1, results do
+                visit(params[index], from(params[index], ANY), "a call")
+            end
+            for index, value in ipairs(edge.args) do
+                visit(params[results + index], types[value], "an edge")
+            end
+        end
+    end
+end
+
+--- The types of the values of graph `g`, whose numbers are of `classes`, by value id,
+--- as nupp.compiler.vm.functiontyping holds them, where arithmetic unboxes the tagged
+--- ones `expected` names and the results `wraps` names wrap. `bound` gives the kinds of
+--- the type parameters of a generic's version, by name.
+export function of(
+    g: any,
+    classes: {[integer]: string},
+    expected: {[integer]: string},
+    wraps: {[integer]: boolean},
+    bound: {[string]: string}?
+): Typed
+    local wrapping = coretyping.wrapChecked(g, wraps)
+    local narrows = next(classes) ~= nil
+    local proved = narrows and provednumbers.of(g) or {}
+    local forms: {{[integer]: Form}} = {}
+    for id, block in ipairs(g.blocks) do
+        local found: {[integer]: Form} = {}
+        for at, op in ipairs(block.op) do
+            local args, dst = block.args[at], block.dst[at]
+            local first = slotassignment.IMMEDIATE_OPERANDS[op] or 0
+            local name, result, _, narrowed = coretyping.form(
+                op,
+                args,
+                dst,
+                first,
+                classes,
+                proved[id],
+                narrows and expected or nil,
+                wrapping
+            )
+            if op ~= "K" and name ~= nil then
+                local reads: {string}, converts: {boolean} = {}, {}
+                for index = first + 1, #args do
+                    local value = args[index]
+                    local class = classes[value]
+                    converts[index - first] = class == nil
+                    reads[index - first] = typeOf(class or (narrowed as {[integer]: string})[value])
+                end
+                found[at] = Form(name = name as string, reads = reads, converts = converts, makes = typeOf(result))
+            end
+        end
+        forms[id] = found
+    end
+
+    -- The types settle from what no definition has reached, which is no type, up.
+    local types: {string?} = {}
+    local constructed = constructionsites.of(g)
+    local changed = true
+
+    local function meet(value: integer?, incoming: string?): nil
+        if value == nil or value == 0 or incoming == nil then
+            return
+        end
+        local held = types[value as integer]
+        local class = classes[value as integer]
+        local next = class ~= nil and typeOf(class)
+            or held ~= nil and join(held as string, incoming as string)
+            or incoming
+        if held ~= next then
+            types[value as integer], changed = next, true
+        end
+    end
+
+    for value = 1, g.nparams as integer do
+        meet(value, ANY)
+    end
+    while changed do
+        changed = false
+        for id, block in ipairs(g.blocks) do
+            for at, op in ipairs(block.op) do
+                local args, dst = block.args[at], block.dst[at]
+                local form = forms[id][at]
+                local ready = true
+                for index = (slotassignment.IMMEDIATE_OPERANDS[op] or 0) + 1, #args do
+                    ready = ready and types[args[index]] ~= nil
+                end
+                if dst ~= nil and dst ~= 0 and constructed[dst as integer] ~= nil and op ~= "Move" then
+                    meet(dst, "record " .. (constructed[dst as integer] as constructionsites.Construction).key)
+                elseif form ~= nil then
+                    meet(dst, form.makes)
+                elseif ready then
+                    meet(dst, made(g, op, args, types as {string}))
+                end
+            end
+            for _, edge in ipairs(block.term.edges or {}) do
+                local params = g.blocks[edge.target].params
+                -- A call's results lead the parameters, and hold anything.
+                local results = #params - #edge.args
+                for index = 1, results do
+                    local built = constructed[params[index]]
+                    meet(params[index], built ~= nil and "record " .. built.key or ANY)
+                end
+                for index, value in ipairs(edge.args) do
+                    meet(params[results + index], types[value])
+                end
+            end
+        end
+    end
+    local settled: {string} = {}
+    for value = 1, #g.types do
+        settled[value] = types[value] or ANY
+    end
+
+    local typed = Typed(types = settled, declared = {}, converted = {}, records = {}, forms = forms)
+    for value, name in pairs(checkedkinds.typesOf(g, bound, typed.records)) do
+        if not holds(name, settled[value]) then
+            typed.declared[value] = name
+        end
+    end
+    definitions(g, typed, function(value: integer, from: string): nil
+        if numeric(settled[value]) and not holds(settled[value], from) then
+            typed.converted[value] = true
+        end
+    end)
+
+    return typed
+end
+
+--- Raises unless `typed` gives each value of graph `g` one type, each value is made as
+--- its type or converted to it, and each operation with a form is that instruction and
+--- reads its operands as the types they have or converts them.
+export function verify(g: any, typed: Typed): nil
+    local types = typed.types
+    if #types ~= #g.types then
+        error(("%d values have types and the graph has %d"):format(#types, #g.types), 0)
+    end
+    for id, block in ipairs(g.blocks) do
+        for at, op in ipairs(block.op) do
+            local form = typed.forms[id][at]
+            if form ~= nil then
+                local args = block.args[at]
+                local first = slotassignment.IMMEDIATE_OPERANDS[op] or 0
+                local where = (" in block %d by %s"):format(id, form.name)
+                if #form.reads ~= #args - first then
+                    error("the operands read differ" .. where, 0)
+                end
+                local classes: {string?} = {}
+                for index, read in ipairs(form.reads) do
+                    local value = args[first + index]
+                    if not form.converts[index] and not holds(read, types[value]) then
+                        error(("value %d is %s and is read as %s%s"):format(value, types[value], read, where), 0)
+                    end
+                    classes[first + index] = TYPE_CLASSES[read]
+                end
+                local name, class = coretyping.rule(op, args, classes)
+                if name == nil or form.name ~= name and form.name ~= coretyping.WRAPPING[name as string] then
+                    error(("%s has no such form%s"):format(op, where), 0)
+                elseif form.makes ~= typeOf(class) then
+                    error(("%s is made as %s%s"):format(typeOf(class), form.makes, where), 0)
+                end
+            end
+        end
+    end
+    definitions(g, typed, function(value: integer, from: string, by: any): nil
+        if typed.converted[value] then
+            if not numeric(types[value]) then
+                error(("value %d is converted to %s, which nothing checks"):format(value, types[value]), 0)
+            end
+        elseif not holds(types[value], from) then
+            error(("value %d is %s and %s makes it %s"):format(value, types[value], tostring(by), from), 0)
+        end
+    end)
+end

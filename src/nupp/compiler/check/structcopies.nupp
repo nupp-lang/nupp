@@ -52,16 +52,39 @@ local function rootToken(node: any): any
     return at and at.token
 end
 
+local floats: function(declared: T.Nominal): boolean
+
+--- Whether a value of `given` may be a float, or a struct that holds one.
+local function mayBeFloat(given: T.Type): boolean
+    local t: any = T.unwrapOwnership(given)
+    while t.tag == "carray" or t.tag == "const" do
+        t = T.unwrapOwnership(t.tag == "carray" and t.elem or t.inner)
+    end
+    if t.tag == "union" then
+        for _, member in ipairs(t.members) do
+            if mayBeFloat(member) then
+                return true
+            end
+        end
+
+        return false
+    end
+    local nested = structvalues.named(t)
+
+    return t.tag == "float64"
+        or t.tag == "float32"
+        or t.tag == "number"
+        or t.tag == "typevar"
+        or t.tag == "any"
+        or t.tag == "unknown"
+        or nested ~= nil and floats(nested)
+end
+
 --- Whether a struct of declaration `declared` holds a float, itself or in a struct in
 --- it.
-local function floats(declared: T.Nominal): boolean
+floats = function(declared: T.Nominal): boolean
     for _, field in ipairs((declared as any).fieldOrder or {}) do
-        local t: any = T.unwrapOwnership(declared.byname[field] or T.any)
-        while t.tag == "carray" or t.tag == "const" do
-            t = T.unwrapOwnership(t.tag == "carray" and t.elem or t.inner)
-        end
-        local nested = structvalues.named(t)
-        if t.tag == "float64" or t.tag == "float32" or nested ~= nil and floats(nested) then
+        if mayBeFloat(declared.byname[field] or T.any) then
             return true
         end
     end

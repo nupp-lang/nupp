@@ -1,0 +1,87 @@
+--[[
+What native code asks of the runtime about claims (nupp.core.lowering.own.typed.objects).
+
+The code counts by itself while an object has a claim left and room for another. It comes
+here for the last claim, and for a count that is none: an object that lasts, or one whose
+owner is counted instead (nupp.runtime.vm.nativeobjects).
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const claims = require("nupp.runtime.vm.claims")
+const context = require("nupp.runtime.core.context")
+const guestscope = require("nupp.runtime.core.guestscope")
+const tables = require("nupp.runtime.core.coretables")
+
+-- The steps a last claim pays at once, which frees most objects where they die. The
+-- rest is paid for by what is made (nupp.runtime.core.objects).
+const RELEASE_STEPS: uint64 = 8ULL
+
+--- The address of the heap native code's objects are in.
+export function heapOf(ctx: voidptr): uint64
+    return native.load64(
+        native.loadPointer(ctx, context.SERVICE_SCOPE),
+        native.fieldOffset<guestscope.Services>("heap")
+    )
+end
+
+--- The address of the `claims.Queue` the heap's claims are kept with.
+export function queueOf(ctx: voidptr): uint64
+    return native.load64(
+        native.loadPointer(ctx, context.SERVICE_SCOPE),
+        native.fieldOffset<guestscope.Services>("claims")
+    )
+end
+
+--- Frees waiting objects for at most `steps` steps, and gives back what those that are
+--- done had outside their slots, such as a table's entries.
+export function settle(h: heap.Heap*, q: claims.Queue*, steps: uint64): nil
+    claims.drain(h, q, steps)
+    @unsafe do
+        if h.released.count ~= 0ULL then
+            tables.drain(h)
+        end
+    end
+end
+
+--- Claims the object at `object`, whose count the caller left as it was.
+export function claim(ctx: voidptr, object: uint64): nil
+    @unsafe claims.retainAddress(native.pointer(queueOf(ctx)) as claims.Queue*, object)
+end
+
+--- Drops a claim on the object at `object`, whose count the caller left as it was.
+export function release(ctx: voidptr, object: uint64): nil
+    @unsafe do
+        local h = native.pointer(heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(queueOf(ctx)) as claims.Queue*
+        claims.releaseAddress(h, q, object)
+        settle(h, q, RELEASE_STEPS)
+    end
+end
+
+--- Claims what a dynamic value refers to, if anything.
+export function claimAny(ctx: voidptr, value: uint64): nil
+    @unsafe claims.retain(native.pointer(queueOf(ctx)) as claims.Queue*, value)
+end
+
+--- Drops a claim on what a dynamic value refers to, if anything.
+export function releaseAny(ctx: voidptr, value: uint64): nil
+    @unsafe do
+        local h = native.pointer(heapOf(ctx)) as heap.Heap*
+        local q = native.pointer(queueOf(ctx)) as claims.Queue*
+        claims.release(h, q, value)
+        settle(h, q, RELEASE_STEPS)
+    end
+end
+
+--- Puts the object at `object`, or nil for 0, in the weak place at `slot`.
+export function weaken(ctx: voidptr, slot: uint64, object: uint64): nil
+    @unsafe do
+        claims.replaceWeakAddress(
+            native.pointer(heapOf(ctx)) as heap.Heap*,
+            native.pointer(queueOf(ctx)) as claims.Queue*,
+            slot,
+            object
+        )
+    end
+end

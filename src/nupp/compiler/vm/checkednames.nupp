@@ -1,0 +1,134 @@
+--[[
+What the checker says each value of a graph is, by name: the exact type its checked type
+gives it, as nupp.compiler.vm.exacttypes spells one, and which name each value keeps once
+the build that handed the values out has finished.
+]]
+
+local types = require("nupp.compiler.types")
+
+--- The widths only edition 2 has as values, each an integer in a 64-bit slot.
+export const SMALL: {[string]: boolean} = {int8 = true, int16 = true, uint8 = true, uint16 = true}
+
+-- The checked types an exact type names by their own tag.
+const NAMED: {
+    [string]: string
+} = {
+    int64 = "int64",
+    integer = "int64",
+    float64 = "float64",
+    float = "float64",
+    boolean = "boolean",
+    string = "string",
+    ["nil"] = "nil",
+    table = "table",
+    array = "table",
+    map = "table",
+    tuple = "table",
+    shape = "table",
+    func = "function",
+    thread = "thread"
+}
+
+--- A field of a record: its name and the exact type its declaration gives it, or `any`.
+export type Field = {
+    name: string,
+    type: string
+}
+
+--- The fields of records, in the order of their declaration, by the record's key.
+export type Records = {[string]: {Field}}
+
+local describe: function(Records, string, any): nil
+
+--- The exact type checked type `t` gives a value, as nupp.compiler.vm.exacttypes spells
+--- it, or nil when it gives none. `bound` says what a version of its generic binds a
+--- type parameter to, by name. `records` gets the fields of each record it names.
+export function of(given: any, bound: {[string]: string}?, records: Records?): string?
+    if given == nil then
+        return nil
+    end
+    local t: any = types.unwrapOwnership(given)
+    local tag = t.tag
+    if tag == "literal" or tag == "constrained" then
+        return of(t.base, bound, records)
+    elseif tag == "typevar" then
+        local kind = bound ~= nil and bound[t.name] or nil
+
+        return (kind == "int64" or kind == "float64") and kind or nil
+    elseif tag == "nominal" then
+        local declared = t.origin or t
+        local key = t.declKind == "record" and declared.runtimeDeclarationKey or nil
+        if key ~= nil and records ~= nil then
+            describe(records as Records, key as string, declared)
+        end
+
+        return key ~= nil and "record " .. (key as string) or nil
+    elseif tag ~= "union" then
+        return SMALL[tag] and "int64" or NAMED[tag]
+    end
+    local found: string? = nil
+    for _, member in ipairs(t.members or {}) do
+        if member.tag ~= "nil" then
+            local name = of(member, bound, records)
+            if name == nil or found ~= nil and found ~= name then
+                return nil
+            end
+            found = name
+        end
+    end
+
+    return found ~= nil and t.hasNil == true and found .. "?" or found
+end
+
+-- Adds to `records` the fields of the record declared as `declared`, and those of each
+-- record they name.
+describe = function(records: Records, key: string, declared: any): nil
+    if records[key] ~= nil then
+        return
+    end
+    local fields: {Field} = {}
+    records[key] = fields
+    for index, name in ipairs(declared.fieldOrder or {}) do
+        fields[index] = {name = name, type = of(declared.byname[name], nil, records) or "any"}
+    end
+end
+
+--- What `name` says of each final value of a build, from the checked `types` of the
+--- values it handed out, `finalIds` naming what each became. Types that disagree about
+--- a value leave it none, but one that only allows nil too gives way. The `unproved`
+--- hold nil as well, as an iterator's call lands them before the loop's test: the
+--- parameters that carry them into its body keep the checked name.
+export function settle(
+    types: {[integer]: any},
+    unproved: {integer},
+    finalIds: function(integer): {integer},
+    name: function(any): string?
+): {[integer]: string}
+    local names: {[integer]: string} = {}
+    local disputed: {[integer]: boolean} = {}
+    for value, t in pairs(types) do
+        local given = name(t)
+        if given ~= nil then
+            for _, id in ipairs(finalIds(value)) do
+                local held = names[id]
+                if held == nil or held == given .. "?" then
+                    names[id] = given as string
+                elseif held ~= given and held .. "?" ~= given then
+                    disputed[id] = true
+                end
+            end
+        end
+    end
+    for id in pairs(disputed) do
+        names[id] = nil
+    end
+    for _, value in ipairs(unproved) do
+        local id = finalIds(value)[1]
+        local held = id ~= nil and names[id] or nil
+        if held ~= nil and held ~= "nil" and held:sub(-1) ~= "?" then
+            names[id] = held .. "?"
+        end
+    end
+
+    return names
+end

@@ -19,6 +19,7 @@ misreads, and never assumed.
 ]]
 
 local metatable = require("nupp.internal.metatable")
+const {type Records} = require("nupp.compiler.vm.checkednames")
 
 -- By graph, the function that answers its values' kinds, given the kind of each
 -- type parameter by name when a generic's are known. Weak in the graph, so a kind
@@ -27,6 +28,10 @@ const recorded: {[any]: function({[string]: string}?): {[integer]: string}} = me
 
 -- By graph, the function that answers which of its values wrap.
 const wrapping: {[any]: function(): {[integer]: boolean}} = metatable.weak("k")
+
+-- By graph, the function that answers the exact type the checker gives its values,
+-- given the kinds of a generic's type parameters as above.
+const typing: {[any]: function({[string]: string}?, Records?): {[integer]: string}} = metatable.weak("k")
 
 -- By graph, the kinds once worked out.
 const answered: {[any]: {[integer]: string}} = metatable.weak("k")
@@ -57,6 +62,22 @@ export function under(g: any, bound: {[string]: string}): {[integer]: string}
     return kinds ~= nil and kinds(bound) or {}
 end
 
+--- Records that what `types` answers is the type the checker gives each of graph `g`'s
+--- values, spelled as nupp.compiler.vm.exacttypes does.
+export function recordTypes(g: any, types: function({[string]: string}?, Records?): {[integer]: string}): nil
+    typing[g] = types
+end
+
+--- The type the checker gives each of graph `g`'s values, by value id, where its type
+--- parameters are the kinds `bound` names, if any: empty when none were recorded. Not
+--- sound everywhere, as kinds are not. `records` gets the fields of each record they
+--- name.
+export function typesOf(g: any, bound: {[string]: string}?, records: Records?): {[integer]: string}
+    local types = typing[g]
+
+    return types ~= nil and types(bound, records) or {}
+end
+
 --- Records that graph `g`'s values `wraps` answers wrap at 64 bits, where an `int64`
 --- one traps on overflow: sums, differences and products the checker typed `uint64`,
 --- and the integer arithmetic of a Lua file. A word is no kind of its own above, since
@@ -84,10 +105,14 @@ export function carry(g: any, copy: any): nil
     if wraps ~= nil then
         wrapping[copy] = wraps
     end
+    local types = typing[g]
+    if types ~= nil then
+        typing[copy] = types
+    end
 end
 
 --- Drops what was recorded of graph `g`, and with it the checked program that working
 --- it out reads.
 export function forget(g: any): nil
-    recorded[g], answered[g], wrapping[g] = nil, nil, nil
+    recorded[g], answered[g], wrapping[g], typing[g] = nil, nil, nil, nil
 end

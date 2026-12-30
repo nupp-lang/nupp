@@ -1,0 +1,330 @@
+--[[
+Lua's tables and operators in the typed IR (nupp.core.ir.dynamic), each run as the one
+operation of a function, and the metamethods they call.
+]]
+local loader: any = require
+local test = require("assert")
+local typedir = require("tests.helpers.typedir")
+local dynamic: any = loader("nupp.core.ir.dynamic")
+local interpret: any = loader("nupp.core.ir.interpret")
+local modules: any = loader("nupp.core.ir.module")
+local ir: any = loader("nupp.core.ir.graph")
+local objects: any = loader("nupp.core.ir.objects")
+local tasks: any = loader("nupp.core.ir.task")
+local checker: any = loader("nupp.core.ir.verify")
+
+local M = {}
+const own, ref, passed = typedir.own, typedir.ref, typedir.passed
+const value, effect = typedir.value, typedir.effect
+
+-- A function that does operation `name` with its parameters and gives what that gives.
+local function declareOne(w: any, called: string, name: string, modes: {integer}, code: string?): nil
+    local parameters: {any}, given: {any}, results: {any} = {}, {}, {}
+    for index, mode in ipairs(modes) do
+        parameters[index] = passed(w.any, mode)
+        given[index] = mode == ir.OWN and own(w.any) or ref(w.any, -index)
+    end
+    if name ~= "table.set" then
+        results[1] = passed(w.any, ir.OWN)
+    end
+    local takes = typedir.signature(parameters, results, {fails = true, frees = true})
+    local g = typedir.declare(w, called, parameters, results, {fails = true, frees = true})
+    local _, p = ir.block(g, given)
+    local with = {code = code, signature = takes}
+    local edges = {{to = 2, passes = {}}}
+    if results[1] == nil then
+        effect(g, name, 0, p, with, edges)
+        effect(g, "return", 0, {})
+    else
+        effect(g, "return", 0, {value(g, name, 0, p, own(w.any), with, edges)})
+    end
+    typedir.raising(g, w, {})
+end
+
+-- A program with every operator, and a way to do one: it answers the bare value or the
+-- error's text.
+local function program(): (any, function(string, ...: any): any)
+    local w = typedir.world()
+    declareOne(w, "get", "table.get", {ir.REF, ir.REF})
+    declareOne(w, "set", "table.set", {ir.REF, ir.OWN, ir.OWN})
+    for _, code in ipairs({
+        "add",
+        "add.wrapping",
+        "sub",
+        "mul",
+        "div",
+        "mod",
+        "pow",
+        "idiv",
+        "band",
+        "shl",
+        "concat",
+        "eq",
+        "lt",
+        "le"
+    }) do
+        declareOne(w, code, "dynamic.binary", {ir.REF, ir.REF}, code)
+    end
+    for _, code in ipairs({"unm", "len", "bnot", "not"}) do
+        declareOne(w, code, "dynamic.unary", {ir.REF}, code)
+    end
+    -- Gives its first value back twice as often as it is asked, to see which one is
+    -- taken.
+    local g = typedir.declare(w, "second", {passed(w.any, ir.REF), passed(w.any, ir.REF)}, {
+        passed(w.any, ir.OWN),
+        passed(w.any, ir.OWN)
+    })
+    local _, p = ir.block(g, {ref(w.any, -1), ref(w.any, -2)})
+    local out: {integer} = {}
+    for index = 1, 2 do
+        out[index] = value(g, "claim", w.any, {p[3 - index]}, own(w.any))
+    end
+    effect(g, "return", 0, out)
+    for _, each in ipairs(w.unit.functions) do
+        checker.graph(each, w.all)
+    end
+    local running = typedir.program(w.unit, {})
+
+    local function run(name: string, ...: any): any
+        local arguments: {any} = {}
+        for index = 1, select("#", ...) do
+            local given = select(index, ...)
+            if given == nil then
+                arguments[index] = objects.NIL
+            elseif type(given) == "table" then
+                arguments[index] = given
+            else
+                arguments[index] = dynamic.dynamic(running, given)
+            end
+        end
+        local task = interpret.start(running, name, arguments)
+        if interpret.run(task) == "failed" then
+            local said = tasks.describe(running, task.gives[1])
+
+            return (said:gsub("^tests%.unit:0: ", ""))
+        end
+        local came = task.gives[1]
+        if came == nil or came == objects.NIL then
+            return nil
+        end
+
+        return dynamic.bare(came)
+    end
+
+    return running, run
+end
+
+local function tableOf(running: any): any
+    return tasks.valueOf(running, "table", dynamic.newTable(running))
+end
+
+-- A whole float is one key with the integer it equals, and comes back as that.
+function M.aWholeFloatIsAnIntegerKey(): nil
+    local running, run = program()
+    local table_ = tableOf(running)
+    for _, key in ipairs({-3.0, 2.5, 9007199254740992.0, 1e300}) do
+        run("set", table_, key, "at")
+    end
+    test.eq(run("get", table_, -3), "at")
+    test.eq(run("get", table_, 9007199254740992), "at")
+    local found: {string}, key: any = {}, objects.NIL
+    repeat
+        key = dynamic.following(dynamic.entriesOf(table_), key)
+        if key ~= objects.NIL then
+            found[#found + 1] = tostring(dynamic.bare(key))
+        end
+    until key == objects.NIL
+    test.eq(table.concat(found, " "), "-3 2.5 9007199254740992 1e300")
+end
+
+function M.numbersKeepTheirKind(): nil
+    local _, run = program()
+
+    local function is(came: any, expected: any): nil
+        test.eq(came, expected)
+        test.eq(math.type(came), math.type(expected))
+    end
+
+    is(run("add", 1, 2), 3)
+    is(run("add", 1, 2.5), 3.5)
+    is(run("sub", 9007199254740993, 1), 9007199254740992)
+    is(run("div", 7, 2), 3.5)
+    is(run("div", 6, 2), 3.0)
+    is(run("pow", 2, 10), 1024.0)
+    is(run("idiv", -7, 2), -4)
+    is(run("idiv", -7.5, 2), -4.0)
+    is(run("mod", -7, 2), 1)
+    is(run("mod", 5.5, -2), -0.5)
+    is(run("band", 6.0, 3), 2)
+    is(run("shl", 1, 63), math.mininteger)
+    is(run("shl", 1, 64), 0)
+    is(run("bnot", 0), -1)
+    is(run("unm", -0.5), 0.5)
+    is(run("add.wrapping", math.maxinteger, 1), math.mininteger)
+    test.eq(run("add", math.maxinteger, 1), "integer overflow")
+    test.eq(run("unm", math.mininteger), "integer overflow")
+    test.eq(run("idiv", 1, 0), "attempt to perform 'n//0'")
+    test.eq(run("mod", 1, 0), "attempt to perform 'n%0'")
+    test.eq(run("band", 0.5, 1), "number has no integer representation")
+    test.eq(run("concat", 1, "x"), "1x")
+    test.eq(run("concat", 2.0, 3), "2.03")
+end
+
+function M.comparisonsAreExact(): nil
+    local _, run = program()
+    test.eq(run("lt", 9007199254740992.0, 9007199254740993), true)
+    test.eq(run("le", 9007199254740993, 9007199254740992.0), false)
+    test.eq(run("lt", math.maxinteger, 9223372036854775808.0), true)
+    test.eq(run("eq", 1, 1.0), true)
+    test.eq(run("eq", math.maxinteger, 9223372036854775808.0), false)
+    test.eq(run("eq", 0.0 / 0.0, 0.0 / 0.0), false)
+    test.eq(run("eq", "1", 1), false)
+    test.eq(run("lt", "a", "b"), true)
+    test.eq(run("not", nil), true)
+    test.eq(run("not", 0), false)
+end
+
+function M.wrongOperandsAreNamed(): nil
+    local running, run = program()
+    test.eq(run("add", 1, nil), "attempt to perform arithmetic on a nil value")
+    test.eq(run("add", "10", 1), "attempt to perform arithmetic on a string value")
+    test.eq(run("band", 1, "x"), "attempt to perform bitwise operation on a string value")
+    test.eq(run("concat", "a", true), "attempt to concatenate a boolean value")
+    test.eq(run("lt", 1, "x"), "attempt to compare number with string")
+    test.eq(run("lt", tableOf(running), tableOf(running)), "attempt to compare two table values")
+    test.eq(run("len", 5), "attempt to get length of a number value")
+    test.eq(run("get", nil, "x"), "attempt to index a nil value")
+    test.eq(run("set", 1, "x", 2), "attempt to index a number value")
+end
+
+function M.aTableKeepsItsKeys(): nil
+    local running, run = program()
+    local t = tableOf(running)
+    for index = 1, 40 do
+        run("set", t, index, index * 10)
+    end
+    test.eq(run("len", t), 40)
+    test.eq(run("get", t, 2.0), 20)
+    test.eq(run("get", t, 0.5), nil)
+    run("set", t, 2.0, "two")
+    test.eq(run("get", t, 2), "two")
+    test.eq(run("set", t, nil, 1), "table index is nil")
+    test.eq(run("set", t, 0.0 / 0.0, 1), "table index is NaN")
+    for index = 40, 11, -1 do
+        run("set", t, index, nil)
+    end
+    test.eq(run("len", t), 10)
+    -- What is left is walked in the order it came, also after the table is compacted.
+    run("set", t, "name", "last")
+    run("set", t, 1, nil)
+    local seen: {string} = {}
+    local entries, key = t.value.entries, objects.NIL
+    while true do
+        local next, held = dynamic.following(entries, key)
+        if next == objects.NIL then
+            break
+        end
+        key = next
+        seen[#seen + 1] = tostring(next.value) .. "=" .. tostring(held.value)
+    end
+    test.eq(table.concat(seen, " "), "2=two 3=30 4=40 5=50 6=60 7=70 8=80 9=90 10=100 name=last")
+    objects.release(running.heap, t)
+end
+
+function M.metamethodsAreCalledWithTheirOperands(): nil
+    local running, run = program()
+    local metatable, t = tableOf(running), tableOf(running)
+    for _, event in ipairs({"__add", "__index", "__lt", "__len", "__eq", "__concat", "__newindex"}) do
+        run("set", metatable, event, tasks.functionOf(running, "second"))
+    end
+    t.value.entries.metatable = metatable.value
+    test.eq(run("add", t, 5), 5)
+    test.eq(run("get", t, "missing"), "missing")
+    test.eq(run("concat", "left", t) == t.value, true)
+    -- A comparison is only whether the answer is true.
+    test.eq(run("lt", t, 7), true)
+    test.eq(run("lt", t, nil), false)
+    test.eq(run("eq", t, tableOf(running)), true)
+    run("set", metatable, "__index", metatable)
+    test.eq(run("get", t, "__add") ~= nil, true)
+    test.eq(run("get", t, "other"), nil)
+end
+
+-- Dynamic code reads and writes the fields of an object by name, and finds the rest in
+-- its class.
+function M.anObjectHasItsFieldsByName(): nil
+    local running, run = program()
+    local all = running.types
+
+    local function kind(name: string): integer
+        return tasks.typeNamed(running, name)
+    end
+
+    local count = modules.intern(running.module, {
+        kind = "record",
+        name = "tests.Count",
+        of = {},
+        lanes = 0,
+        holds = "plain",
+        fields = {}
+    })
+    all.rows[
+        count
+    ].fields = {
+        {id = ir.CLASS, name = "", type = kind("table"), holds = "own"},
+        {id = 2, name = "left", type = kind("i64"), holds = "plain"},
+        {id = 3, name = "name", type = kind("any"), holds = "own"}
+    }
+
+    local function make(class: any): any
+        local made = objects.make(running.heap, tasks.shapeOf(running, count), nil)
+        made.fields[1], made.fields[2], made.fields[3] = class.value, 3, objects.NIL
+        objects.claim(class)
+
+        return tasks.dynamicOf(running, count, made)
+    end
+
+    local class = tableOf(running)
+    local object = make(class)
+    test.eq(run("get", object, "left"), 3)
+    test.eq(run("get", object, "name"), nil)
+    test.eq(run("get", object, ""), nil)
+    run("set", object, "left", 4)
+    run("set", object, "name", "four")
+    test.eq(run("get", object, "left"), 4)
+    test.eq(run("get", object, "name"), "four")
+    -- What the class has comes after the fields.
+    run("set", class, "__index", class)
+    run("set", class, "left", 9)
+    run("set", class, "other", 7)
+    test.eq(run("get", object, "left"), 4)
+    test.eq(run("get", object, "other"), 7)
+    -- A field takes its own type, and there are no others.
+    test.eq(run("set", object, "left", "four"), "a tests.Count has no field left for a string")
+    test.eq(run("set", object, "more", 1), "a tests.Count has no field more for a number")
+    test.eq(run("get", object, "left"), 4)
+    test.eq(run("eq", object, make(class)), false)
+    run("set", class, "__eq", tasks.functionOf(running, "second"))
+    test.eq(run("eq", object, make(class)), true)
+    objects.release(running.heap, object)
+end
+
+-- Whatever a table held goes with it, and nothing else does.
+function M.aTableEndsWhatItHolds(): nil
+    local running, run = program()
+    local t, inner = tableOf(running), tableOf(running)
+    objects.claim(inner)
+    run("set", t, inner, "as a key")
+    objects.claim(inner)
+    run("set", t, "again", inner)
+    objects.claim(inner)
+    run("set", t, "again", inner)
+    objects.release(running.heap, inner)
+    test.eq(running.heap.live, 2)
+    test.eq(inner.value.claims, 2)
+    objects.release(running.heap, t)
+    run("add", 1, 1)
+    test.eq(running.heap.live, 0)
+end
+
+return M

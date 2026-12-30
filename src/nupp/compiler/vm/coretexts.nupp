@@ -188,7 +188,24 @@ local texts: {Text} = {
     {name = "TEXT_BAD_RESULT", id = 166, text = "bad result ("},
     -- What reading or storing an array's element outside it says, around the index.
     {name = "TEXT_INDEX", id = 167, text = "index "},
-    {name = "TEXT_PAST_LENGTH", id = 168, text = " is out of bounds for length "}
+    {name = "TEXT_PAST_LENGTH", id = 168, text = " is out of bounds for length "},
+    {name = "TEXT_INTEGER_OVERFLOW", id = 169, text = "integer overflow"},
+    {name = "TEXT_DIVIDE_ZERO", id = 170, text = "attempt to divide by zero"},
+    {name = "TEXT_INDEX_BOUNDS", id = 171, text = "index out of bounds"},
+    {name = "TEXT_VALUE_NIL", id = 172, text = "value is nil"},
+    {name = "TEXT_OTHER_TYPE", id = 173, text = "value has another type"},
+    {name = "TEXT_NO_MEMORY", id = 174, text = "not enough memory"},
+    {name = "TEXT_TASK_CANCELLED", id = 175, text = "task was cancelled"},
+    {name = "TEXT_NO_WAIT", id = 176, text = "a drop or an error handler can't wait"},
+    {name = "TEXT_NOT_FUNCTION", id = 177, text = "attempt to call a value that isn't a function"},
+    {name = "TEXT_INDEX_VALUE", id = 178, text = "attempt to index a "},
+    {name = "TEXT_A_VALUE", id = 179, text = " value"},
+    {name = "TEXT_INDEX_CHAIN", id = 180, text = "'__index' chain too long; possibly a loop"},
+    {name = "TEXT_KEY_NIL", id = 181, text = "table index is nil"},
+    {name = "TEXT_KEY_NAN", id = 182, text = "table index is NaN"},
+    {name = "TEXT_READ_ONLY", id = 183, text = "attempt to modify a readonly table"},
+    {name = "TEXT_NO_FIELD", id = 184, text = "the object has no field "},
+    {name = "TEXT_FOR_VALUE", id = 185, text = " for a value of that type"}
 }
 
 local byName: {[string]: Text} = {}

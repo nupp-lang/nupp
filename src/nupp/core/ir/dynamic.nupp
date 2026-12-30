@@ -1,0 +1,664 @@
+--[[
+Lua's tables and operators on dynamic values, as the typed IR's interpreter has them for
+edition 1. What needs no function of the program is done here. Otherwise the metamethod to
+call is answered, and nupp.core.ir.interpret calls it.
+
+A key is the host's number, string or boolean, or the object itself. A float that is whole
+is the same key as its integer.
+]]
+const graphs = require("nupp.core.ir.graph")
+local objects = require("nupp.core.ir.objects")
+local scalars = require("nupp.core.ir.scalars")
+local tasks = require("nupp.core.ir.task")
+
+--- What came of an operation: a value with a claim, the text of an error, or a function
+--- to call and what it takes.
+export type Outcome = {
+    value: any,
+    problem: string?,
+    calls: any,
+    passes: {any}
+}
+
+const NOTHING: {any} = {}
+
+-- How many `__index` or `__newindex` one access goes through.
+const CHAIN = 2000
+
+local function gives(value: any): Outcome
+    return {value = value, problem = nil, calls = nil, passes = NOTHING}
+end
+
+local function fails(problem: string): Outcome
+    return {value = nil, problem = problem, calls = nil, passes = NOTHING}
+end
+
+local function calls(method: any, passes: {any}): Outcome
+    return {value = nil, problem = nil, calls = method, passes = passes}
+end
+
+--- `value`, of the host, as a dynamic value.
+export function dynamic(p: tasks.Program, value: any): any
+    local kind = "f64"
+    if type(value) == "string" then
+        kind = "string"
+    elseif type(value) == "boolean" then
+        kind = "bool"
+    elseif math.type(value) == "integer" then
+        kind = "i64"
+    end
+
+    return tasks.valueOf(p, kind, value)
+end
+
+--- What a dynamic value holds.
+export function bare(value: any): any
+    if value is objects.Dynamic then
+        return value.value
+    end
+
+    return value
+end
+
+--- The name Lua has for the type of a dynamic value.
+export function typeName(value: any): string
+    local held = bare(value)
+    if held is objects.Nothing then
+        return "nil"
+    elseif held is objects.Code or held is objects.Object and held.shape.kind == "function" then
+        return "function"
+    elseif held is objects.Object then
+        return held.shape.kind == "coroutine" and "thread" or "table"
+    elseif type(held) == "table" then
+        return "table"
+    end
+
+    return type(held)
+end
+
+-- Tables.
+
+-- One record for each function without captures, so that it is one key.
+const CODES: {[string]: objects.Code} = {}
+
+local function keyOf(value: any): any
+    local held = bare(value)
+    if math.type(held) == "float" then
+        local whole = math.tointeger(held)
+
+        return whole == nil and held or whole
+    elseif held is objects.Code then
+        local known = CODES[held.name]
+        if known == nil then
+            CODES[held.name] = held
+
+            return held
+        end
+
+        return known
+    end
+
+    return held
+end
+
+--- The entries of an empty table.
+export function newEntries(): objects.Entries
+    return objects.Entries(places = {}, keys = {}, values = {}, live = 0, border = 0, metatable = nil, frozen = false)
+end
+
+--- An empty table, with one claim.
+export function newTable(p: tasks.Program): objects.Object
+    local shape = tasks.shapeOf(p, tasks.typeNamed(p, "table"))
+    local made = objects.make(p.heap, shape, nil)
+    made.entries = newEntries()
+
+    return made
+end
+
+--- The entries of a dynamic value that is a table, or nil.
+export function entriesOf(value: any): objects.Entries?
+    local held = bare(value)
+    if held is objects.Object then
+        return held.entries
+    end
+
+    return nil
+end
+
+--- What the table `entries` has at `key`, without a claim and without a metamethod.
+export function rawGet(entries: objects.Entries, key: any): any
+    if key == objects.NIL then
+        return objects.NIL
+    end
+    local place = entries.places[keyOf(key)]
+
+    return place == nil and objects.NIL or entries.values[place as integer]
+end
+
+-- Leaves out the entries that were removed.
+local function compact(heap: objects.Heap, entries: objects.Entries): nil
+    local places: {[any]: integer}, keys: {any}, values: {any} = {}, {}, {}
+    for place, key in ipairs(entries.keys) do
+        local value = entries.values[place]
+        if value == objects.NIL then
+            objects.release(heap, key)
+        else
+            local next = #keys + 1
+            keys[next], values[next], places[keyOf(key)] = key, value, next
+        end
+    end
+    entries.places, entries.keys, entries.values = places, keys, values
+end
+
+--- Puts `value` at `key`, whose claims it takes, and answers why it can't.
+export function rawSet(heap: objects.Heap, entries: objects.Entries, key: any, value: any): string?
+    local held = keyOf(key)
+    if entries.frozen then
+        return "attempt to modify a readonly table"
+    elseif held == objects.NIL then
+        return "table index is nil"
+    elseif held ~= held then
+        return "table index is NaN"
+    end
+    local gone = value == objects.NIL
+    local place = entries.places[held]
+    if place ~= nil then
+        local before = entries.values[place as integer]
+        entries.values[place as integer] = value
+        entries.live += (gone and 0 or 1) - (before == objects.NIL and 0 or 1)
+        objects.release(heap, key)
+        objects.release(heap, before)
+    elseif gone then
+        objects.release(heap, key)
+
+        return nil
+    else
+        if #entries.keys > entries.live * 2 + 8 then
+            compact(heap, entries)
+        end
+        local next = #entries.keys + 1
+        entries.keys[next], entries.values[next], entries.places[held] = key, value, next
+        entries.live += 1
+    end
+    if gone then
+        if held == entries.border then
+            entries.border -= 1
+        end
+    elseif held == entries.border + 1 then
+        repeat
+            entries.border += 1
+            local after = entries.places[entries.border + 1]
+        until after == nil or entries.values[after as integer] == objects.NIL
+    end
+
+    return nil
+end
+
+--- The key and value after `key` in a table, or the first ones for nil, without claims.
+--- Both are nil at the end, and there is no key at all where the table doesn't have
+--- `key`.
+export function following(entries: objects.Entries, key: any): (any, any)
+    local place: integer = 0
+    if key ~= objects.NIL then
+        local known = entries.places[keyOf(key)]
+        if known == nil then
+            return nil, nil
+        end
+        place = known as integer
+    end
+    for next = place + 1, #entries.keys do
+        if entries.values[next] ~= objects.NIL then
+            return entries.keys[next], entries.values[next]
+        end
+    end
+
+    return objects.NIL, objects.NIL
+end
+
+-- The class of a typed object, or nil.
+local function classOf(p: tasks.Program, object: objects.Object): objects.Object?
+    local first = p.types.rows[object.shape.type].fields[1]
+    if first == nil or first.id ~= graphs.CLASS or first.name ~= "" then
+        return nil
+    end
+
+    return object.fields[graphs.CLASS] as objects.Object
+end
+
+--- The metamethod `event` of a dynamic value, or nil.
+export function metamethod(p: tasks.Program, value: any, event: string): any
+    local entries = entriesOf(value)
+    local metatable: objects.Object? = nil
+    if entries ~= nil then
+        metatable = (entries as objects.Entries).metatable
+    elseif type(bare(value)) == "string" then
+        metatable = p.strings
+    else
+        local object = bare(value)
+        if object is objects.Object then
+            metatable = classOf(p, object)
+        end
+    end
+    if metatable == nil then
+        return nil
+    end
+    local found = rawGet((metatable as objects.Object).entries as objects.Entries, event)
+
+    return found ~= objects.NIL and found or nil
+end
+
+-- What a typed object has under `key`: an element, a field or a method.
+local function member(p: tasks.Program, object: objects.Object, key: any): any
+    local name = keyOf(key)
+    if object.shape.kind == "list" and math.type(name) == "integer" then
+        local value = object.fields[name as integer - 1]
+        local row = p.types.rows[object.shape.type]
+
+        return value == nil and objects.NIL or tasks.dynamicOf(p, row.of[1], value)
+    end
+    for _, field in ipairs(p.types.rows[object.shape.type].fields) do
+        if name ~= "" and field.name == name then
+            return tasks.dynamicOf(p, field.type, object.fields[field.id])
+        end
+    end
+    local method = (p.methods[object.shape.type] or {})[tostring(name)]
+    if method ~= nil then
+        return tasks.functionOf(p, method as string)
+    end
+
+    return objects.NIL
+end
+
+-- Puts `value` in the field of `object` called `key`, and answers whether there is one
+-- that can hold it. It takes the claims of both when there is.
+local function setMember(p: tasks.Program, object: objects.Object, key: any, value: any): boolean
+    local name = keyOf(key)
+    for _, field in ipairs(p.types.rows[object.shape.type].fields) do
+        if name ~= "" and field.name == name then
+            local held = tasks.heldAs(p, field.type, value)
+            if held == nil then
+                return false
+            end
+            local before = object.fields[field.id]
+            object.fields[field.id] = held
+            objects.release(p.heap, key)
+            objects.release(p.heap, before)
+
+            return true
+        end
+    end
+
+    return false
+end
+
+-- Whether a dynamic value is an object that isn't a table.
+local function typedObject(held: any): objects.Object?
+    local object = bare(held)
+    if object is objects.Object and object.entries == nil and object.shape.kind ~= "function" then
+        return object
+    end
+
+    return nil
+end
+
+local function claimed(value: any): Outcome
+    objects.claim(value)
+
+    return gives(value)
+end
+
+--- `base[key]`.
+export function get(p: tasks.Program, base: any, key: any): Outcome
+    local held = base
+    for _ = 1, CHAIN do
+        local entries, object = entriesOf(held), typedObject(held)
+        local value: any = objects.NIL
+        if entries ~= nil then
+            value = rawGet(entries as objects.Entries, key)
+        elseif object ~= nil then
+            value = member(p, object as objects.Object, key)
+        end
+        if value ~= objects.NIL then
+            return claimed(value)
+        end
+        local method = metamethod(p, held, "__index")
+        if method == nil then
+            if entries ~= nil or object ~= nil then
+                return gives(objects.NIL)
+            end
+
+            return fails(("attempt to index a %s value"):format(typeName(held)))
+        elseif typeName(method) == "function" then
+            return calls(method, {held, key})
+        end
+        held = method
+    end
+
+    return fails("'__index' chain too long; possibly a loop")
+end
+
+--- `base[key] = value`, whose claims it takes unless it answers a function to call.
+export function set(p: tasks.Program, base: any, key: any, value: any): Outcome
+    local held = base
+    for _ = 1, CHAIN do
+        local entries, object = entriesOf(held), typedObject(held)
+        if object ~= nil and setMember(p, object as objects.Object, key, value) then
+            return gives(nil)
+        end
+        local method: any = nil
+        if entries == nil or rawGet(entries as objects.Entries, key) == objects.NIL then
+            method = metamethod(p, held, "__newindex")
+        end
+        if method == nil then
+            local problem: string? = object ~= nil
+                and (
+                    "a %s has no field %s for a %s"
+                ):format(p.types.rows[(object as objects.Object).shape.type].name, tostring(bare(key)), typeName(value))
+                or ("attempt to index a %s value"):format(typeName(held))
+            if entries ~= nil then
+                -- A whole float is the integer it is equal to, as a key.
+                local whole = keyOf(key)
+                if math.type(whole) == "integer" and math.type(bare(key)) == "float" then
+                    key = tasks.valueOf(p, "i64", whole)
+                end
+                problem = rawSet(p.heap, entries as objects.Entries, key, value)
+            end
+            if problem ~= nil then
+                objects.release(p.heap, key)
+                objects.release(p.heap, value)
+
+                return fails(problem as string)
+            end
+
+            return gives(nil)
+        elseif typeName(method) == "function" then
+            return calls(method, {held, key, value})
+        end
+        held = method
+    end
+
+    objects.release(p.heap, key)
+    objects.release(p.heap, value)
+
+    return fails("'__newindex' chain too long; possibly a loop")
+end
+
+-- Operators.
+
+const I64: scalars.Width = {bits = 64, signed = true}
+
+local type Integers = function(a: integer, b: integer): (integer, string?)
+
+local function overflows(compute: function(scalars.Width, integer, integer): (integer, string?)): Integers
+    return function(a, b)
+        local value, problem = compute(I64, a, b)
+
+        return value, problem ~= nil and "integer overflow" or nil
+    end
+end
+
+local function wraps(compute: function(integer, integer): integer): Integers
+    return function(a, b)
+        return compute(a, b), nil
+    end
+end
+
+local type Arithmetic = {
+    event: string,
+    integers: Integers?,
+    floats: (function(a: number, b: number): number)?
+}
+
+local function plus(a: number, b: number): number
+    return a + b
+end
+
+local function minus(a: number, b: number): number
+    return a - b
+end
+
+local function times(a: number, b: number): number
+    return a * b
+end
+
+-- A code that ends in `.wrapping` is of a file whose integers wrap, as Lua's do.
+const ARITHMETIC: {[string]: Arithmetic} = {
+    add = {event = "__add", integers = overflows(scalars.add), floats = plus},
+    sub = {event = "__sub", integers = overflows(scalars.subtract), floats = minus},
+    mul = {event = "__mul", integers = overflows(scalars.multiply), floats = times},
+    ["add.wrapping"] = {event = "__add", integers = wraps(scalars.plus), floats = plus},
+    ["sub.wrapping"] = {event = "__sub", integers = wraps(scalars.minus), floats = minus},
+    ["mul.wrapping"] = {event = "__mul", integers = wraps(scalars.times), floats = times},
+    div = {
+        event = "__div",
+        integers = nil,
+        floats = function(a, b)
+            return a / b
+        end
+    },
+    pow = {
+        event = "__pow",
+        integers = nil,
+        floats = function(a, b)
+            return a ^ b
+        end
+    },
+    idiv = {
+        event = "__idiv",
+        integers = function(a, b)
+            if b == 0 then
+                return 0, "attempt to perform 'n//0'"
+            elseif b == -1 then
+                return scalars.minus(0, a), nil
+            end
+
+            return a // b, nil
+        end,
+        floats = function(a, b)
+            return a // b
+        end
+    },
+    mod = {
+        event = "__mod",
+        integers = function(a, b)
+            if b == 0 then
+                return 0, "attempt to perform 'n%0'"
+            elseif b == -1 then
+                return 0, nil
+            end
+
+            return a % b, nil
+        end,
+        floats = function(a, b)
+            return a % b
+        end
+    },
+    band = {
+        event = "__band",
+        integers = wraps(function(a, b)
+            return a & b
+        end),
+        floats = nil
+    },
+    bor = {
+        event = "__bor",
+        integers = wraps(function(a, b)
+            return a | b
+        end),
+        floats = nil
+    },
+    bxor = {
+        event = "__bxor",
+        integers = wraps(function(a, b)
+            return a ~ b
+        end),
+        floats = nil
+    },
+    shl = {
+        event = "__shl",
+        integers = wraps(function(a, b)
+            return scalars.shift(I64, a, b, false)
+        end),
+        floats = nil
+    },
+    shr = {
+        event = "__shr",
+        integers = wraps(function(a, b)
+            return scalars.shift(I64, a, b, true)
+        end),
+        floats = nil
+    }
+}
+
+local function isNumber(value: any): boolean
+    return type(value) == "number"
+end
+
+local function arithmetic(p: tasks.Program, row: Arithmetic, a: any, b: any): Outcome
+    local x, y = bare(a), bare(b)
+    if isNumber(x) and isNumber(y) then
+        local whole = math.type(x) == "integer" and math.type(y) == "integer"
+        if row.floats == nil and not whole then
+            x, y = math.tointeger(x), math.tointeger(y)
+            if x == nil or y == nil then
+                return fails("number has no integer representation")
+            end
+            whole = true
+        end
+        if whole and row.integers ~= nil then
+            local value, problem = (row.integers as Integers)(x, y)
+            if problem ~= nil then
+                return fails(problem as string)
+            end
+
+            return gives(dynamic(p, value))
+        end
+
+        return gives(dynamic(p, (row.floats as function(number, number): number)(x + 0.0, y + 0.0)))
+    end
+    local method = metamethod(p, a, row.event) or metamethod(p, b, row.event)
+    if method ~= nil then
+        return calls(method, {a, b})
+    end
+    local wrong = isNumber(x) and b or a
+    if row.floats == nil then
+        return fails(("attempt to perform bitwise operation on a %s value"):format(typeName(wrong)))
+    end
+
+    return fails(("attempt to perform arithmetic on a %s value"):format(typeName(wrong)))
+end
+
+local function concat(p: tasks.Program, a: any, b: any): Outcome
+    local x, y = bare(a), bare(b)
+    local first = isNumber(x) or type(x) == "string"
+    if first and (isNumber(y) or type(y) == "string") then
+        return gives(dynamic(p, tostring(x) .. tostring(y)))
+    end
+    local method = metamethod(p, a, "__concat") or metamethod(p, b, "__concat")
+    if method ~= nil then
+        return calls(method, {a, b})
+    end
+
+    return fails(("attempt to concatenate a %s value"):format(typeName(first and b or a)))
+end
+
+local function equal(p: tasks.Program, a: any, b: any): Outcome
+    if objects.same(a, b) then
+        return gives(dynamic(p, true))
+    elseif (entriesOf(a) or typedObject(a)) ~= nil and (entriesOf(b) or typedObject(b)) ~= nil then
+        local method = metamethod(p, a, "__eq") or metamethod(p, b, "__eq")
+        if method ~= nil then
+            return calls(method, {a, b})
+        end
+    end
+
+    return gives(dynamic(p, false))
+end
+
+local function ordered(p: tasks.Program, event: string, a: any, b: any): Outcome
+    local x, y = bare(a), bare(b)
+    if isNumber(x) and isNumber(y) or type(x) == "string" and type(y) == "string" then
+        if event == "__lt" then
+            return gives(dynamic(p, x < y))
+        end
+
+        return gives(dynamic(p, x <= y))
+    end
+    local method = metamethod(p, a, event) or metamethod(p, b, event)
+    if method ~= nil then
+        return calls(method, {a, b})
+    end
+    local first, second = typeName(a), typeName(b)
+    if first == second then
+        return fails(("attempt to compare two %s values"):format(first))
+    end
+
+    return fails(("attempt to compare %s with %s"):format(first, second))
+end
+
+--- Whether an operator's answer is only whether it is true.
+export const TRUTHS: {[string]: boolean} = {eq = true, lt = true, le = true}
+
+--- `a` and `b` under the operator `code`.
+export function binary(p: tasks.Program, code: string, a: any, b: any): Outcome
+    local row = ARITHMETIC[code]
+    if row ~= nil then
+        return arithmetic(p, row as Arithmetic, a, b)
+    elseif code == "concat" then
+        return concat(p, a, b)
+    elseif code == "eq" then
+        return equal(p, a, b)
+    elseif code == "lt" or code == "le" then
+        return ordered(p, "__" .. code, a, b)
+    end
+
+    return objects.refuse("there is no operator " .. code)
+end
+
+--- `a` under the operator `code`.
+export function unary(p: tasks.Program, code: string, a: any): Outcome
+    local held = bare(a)
+    if code == "not" then
+        return gives(dynamic(p, held == objects.NIL or held == false))
+    elseif code == "len" then
+        local method = metamethod(p, a, "__len")
+        if type(held) == "string" then
+            return gives(dynamic(p, #(held as string)))
+        elseif method ~= nil then
+            return calls(method, {a, a})
+        elseif entriesOf(a) ~= nil then
+            return gives(dynamic(p, (entriesOf(a) as objects.Entries).border))
+        elseif held is objects.Object and held.shape.kind == "list" then
+            return gives(dynamic(p, held.count))
+        end
+
+        return fails(("attempt to get length of a %s value"):format(typeName(a)))
+    elseif code == "bnot" then
+        if isNumber(held) then
+            return arithmetic(p, ARITHMETIC.bxor as Arithmetic, a, dynamic(p, -1))
+        end
+        local method = metamethod(p, a, "__bnot")
+        if method ~= nil then
+            return calls(method, {a, a})
+        end
+
+        return fails(("attempt to perform bitwise operation on a %s value"):format(typeName(a)))
+    elseif code ~= "unm" and code ~= "unm.wrapping" then
+        return objects.refuse("there is no operator " .. code)
+    end
+    if math.type(held) == "integer" then
+        if held == math.mininteger and code == "unm" then
+            return fails("integer overflow")
+        end
+
+        return gives(dynamic(p, scalars.minus(0, held)))
+    elseif isNumber(held) then
+        return gives(dynamic(p, -held))
+    end
+    local method = metamethod(p, a, "__unm")
+    if method ~= nil then
+        return calls(method, {a, a})
+    end
+
+    return fails(("attempt to perform arithmetic on a %s value"):format(typeName(a)))
+end

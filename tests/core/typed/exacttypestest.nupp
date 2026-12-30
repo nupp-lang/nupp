@@ -1,0 +1,212 @@
+--[[
+The exact type of each value of a graph (nupp.compiler.vm.exacttypes): what the types of
+a small function's values are, that every conformance program's types verify, and that
+the verifier refuses a value read, or made, as a type it doesn't have.
+]]
+local loader: any = require
+local test = require("assert")
+local conformance: any = loader("tests.helpers.conformance")
+local parser: any = loader("nupp.compiler.syntax.parser")
+local check: any = loader("nupp.compiler.check")
+local corechunk: any = loader("nupp.compiler.vm.corechunk")
+local program: any = loader("nupp.compiler.vm.programgraph")
+local contracts: any = loader("nupp.compiler.vm.coregraphcontracts")
+local programtyping: any = loader("nupp.compiler.vm.programtyping")
+local route: any = loader("nupp.compiler.pe.route")
+local exacttypes: any = loader("nupp.compiler.vm.exacttypes")
+local recordfactory: any = loader("tests.helpers.recordfactory")
+
+local M = {}
+
+-- One function's graph and the types of its values.
+local type Function = {
+    graph: any,
+    typed: any
+}
+
+local serial = 0
+
+-- The functions of program `source`, its main chunk first, or nil and why it does not
+-- compile alone in `edition`.
+local function functionsOf(source: string, edition: integer?): ({Function}?, any)
+    serial += 1
+    local name = "exacttypes" .. tostring(serial)
+    local path = name .. ".nupp"
+    local ok, answer = pcall(function(): {Function}
+        local tree = parser.parse(source, path)
+        assert(#tree.errors == 0, "does not parse")
+        local options: any = {moduleName = name, strict = true, edition = edition}
+        local diagnostics = check.check(tree, path, corechunk.unitEnvironment(), options)
+        for _, item in ipairs(diagnostics) do
+            assert(item.severity ~= "error", item.message)
+        end
+        local module: any = {name = name, path = path, parsed = tree, diagnostics = diagnostics}
+        local compiled = program.compile(recordfactory.describe({module}, name), route.profile())
+        local normalized = contracts.normalize(compiled, 8)
+        local out: {Function} = {}
+        for _, made in ipairs(programtyping.typings(normalized, compiled)) do
+            if made.version == nil then
+                out[
+                    #out + 1
+                ] = {graph = made.graph, typed = exacttypes.of(made.graph, made.classes, made.expected, made.wraps)}
+            end
+        end
+
+        return out
+    end)
+    if not ok then
+        return nil, answer
+    end
+
+    return answer as {Function}, nil
+end
+
+-- The last function of `source`, which must compile.
+local function last(source: string): Function
+    local functions, problem = functionsOf(source)
+    assert(functions, tostring(problem))
+
+    return (functions as {Function})[#(functions as {Function})]
+end
+
+-- The type of what each `return` of `fn` returns first.
+local function returned(fn: Function): string
+    local out: {string} = {}
+    for _, block in ipairs(fn.graph.blocks) do
+        local term = block.term
+        local value = term.kind == "return" and (term.value or term.values and term.values[1]) or nil
+        if value ~= nil then
+            out[#out + 1] = fn.typed.types[value]
+        end
+    end
+
+    return table.concat(out, " ")
+end
+
+-- What `verify` raises of `fn`, which must be something.
+local function refusal(fn: Function): string
+    local ok, problem = pcall(exacttypes.verify, fn.graph, fn.typed)
+    test.eq(ok, false, "refused")
+
+    return tostring(problem)
+end
+
+-- The block and place of the first typed operation of `fn` named `name`.
+local function formOf(fn: Function, name: string): (integer, integer)
+    for id in ipairs(fn.graph.blocks) do
+        for at, form in pairs(fn.typed.forms[id]) do
+            if form.name == name then
+                return id, at as integer
+            end
+        end
+    end
+
+    error("no " .. name)
+end
+
+const SUMS = [[
+local function sums(count: int64, scale: float64): float64
+    local total: float64 = 0.0
+    for i = 1, count do
+        total = total + i * scale
+    end
+    return total
+end
+return sums
+]]
+
+function M.typesFollowTheOperations(): nil
+    test.eq(returned(last(SUMS)), "float64")
+    test.eq(returned(last("local function f(a: any): boolean\n    return not a\nend\nreturn f\n")), "boolean")
+    test.eq(returned(last("local function f(a: any): string\n    return type(a)\nend\nreturn f\n")), "string")
+    test.eq(returned(last("local function f(): any\n    return {}\nend\nreturn f\n")), "table")
+end
+
+function M.whatOnlyTheCheckerSaysIsKeptApart(): nil
+    local fn = last("local function f(a: string): string\n    return a\nend\nreturn f\n")
+    test.eq(returned(fn), "any")
+    test.eq(fn.typed.declared[1], "string")
+end
+
+function M.typesJoinWhereEdgesMeet(): nil
+    test.eq(exacttypes.join("string", "nil"), "string?")
+    test.eq(exacttypes.join("string?", "string"), "string?")
+    test.eq(exacttypes.join("int64", "float64"), "any")
+    test.eq(exacttypes.join("int64?", "string"), "any")
+    test.eq(exacttypes.join("record a", "table?"), "table?")
+    test.eq(exacttypes.join("record a", "record b"), "any")
+    test.eq(exacttypes.holds("string", "string?"), false)
+    test.eq(exacttypes.holds("table", "record a?"), false)
+end
+
+function M.refusesAValueReadAsAnotherType(): nil
+    local fn = last(SUMS)
+    exacttypes.verify(fn.graph, fn.typed)
+    local id, at = formOf(fn, "MUL.F64")
+    local form = fn.typed.forms[id][at]
+    form.converts = {false, false}
+    local value = fn.graph.blocks[id].args[at][2]
+    local held = fn.typed.types[value]
+    fn.typed.types[value] = "string"
+    test(refusal(fn):find(("value %d is string and is read as float64"):format(value), 1, true) ~= nil, "a read")
+    fn.typed.types[value] = held
+    exacttypes.verify(fn.graph, fn.typed)
+    form.reads[2] = "int64"
+    form.converts[2] = true
+    form.reads[1] = "int64"
+    form.converts[1] = true
+    test(refusal(fn):find("Mul has no such form", 1, true) ~= nil, "an instruction of other types")
+end
+
+function M.refusesAValueMadeAsAnotherType(): nil
+    local fn = last(SUMS)
+    local id, at = formOf(fn, "MUL.F64")
+    fn.typed.forms[id][at].makes = "int64"
+    test(refusal(fn):find("float64 is made as int64", 1, true) ~= nil, "a result")
+
+    local given = last(SUMS)
+    test.eq(given.typed.converted[1], true, "a parameter is converted on entry")
+    given.typed.converted[1] = nil
+    test(refusal(given):find("value 1 is int64 and the caller makes it any", 1, true) ~= nil, "a parameter")
+
+    local text = last("local function f(a: any): string\n    return type(a)\nend\nreturn f\n")
+    for value, t in ipairs(text.typed.types) do
+        if t == "string" then
+            text.typed.types[value] = "boolean"
+            text.typed.converted[value] = true
+        end
+    end
+    test(refusal(text):find("which nothing checks", 1, true) ~= nil, "a conversion nothing makes")
+
+    local short = last(SUMS)
+    table.remove(short.typed.types)
+    test(refusal(short):find("values have types", 1, true) ~= nil, "a value without a type")
+end
+
+function M.everyConformanceProgramVerifies(): nil
+    local ran = conformance.recording(function(): nil
+        for _, path in ipairs(os.glob("tests/conformance/*/*test.nupp") or {}) do
+            local name = tostring(path):gsub("%.nupp$", ""):gsub("/", ".")
+            local cases: {[string]: any} = loader(name)
+            for _, body in pairs(cases) do
+                pcall(body)
+            end
+        end
+    end)
+    local programs, functions = 0, 0
+    for _, source in ipairs(ran.programs) do
+        local made = functionsOf(source, 1) or functionsOf(source, 2)
+        if made ~= nil then
+            programs += 1
+            for _, fn in ipairs(made as {Function}) do
+                functions += 1
+                local ok, problem = pcall(exacttypes.verify, fn.graph, fn.typed)
+                test(ok, tostring(problem) .. " in\n" .. source)
+            end
+        end
+    end
+    test(programs >= 50, ("only %d of %d programs compile alone"):format(programs, #ran.programs))
+    test(functions > programs, "their functions are among them")
+end
+
+return M

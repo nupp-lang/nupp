@@ -1,0 +1,72 @@
+-- That checking one module again and again keeps no more types than the last checks use
+-- (nupp.compiler.types.revisions).
+local loader: any = require
+local test = require("assert")
+local functionfacts: any = loader("tests.helpers.functionfacts")
+local revisions: any = loader("nupp.compiler.types.revisions")
+
+const EDITS: integer = 300
+const SETTLED: integer = 10
+
+local M = {}
+
+-- The module after `edit` edits. Each edit moves the declarations and changes a name, a
+-- literal and a signature.
+local function source(edit: integer): string
+    return (
+        "\n"
+    ):rep(
+        edit
+    ) .. (
+        [[
+local record Node<T>
+    item: T
+    next: Node<T>?
+    children: {Node<T>}
+    label%d: "kind%d"?
+end
+local record Holder
+    all: {[string]: Node<Holder>}
+    first: Node<{field%d: Holder}>?
+end
+local function find(holder: Holder, name: string, limit: %s): Node<Holder>?
+    local found = holder.all[name]
+    return found and found.next or found
+end
+return {find = find}
+]]
+    ):format(edit, edit, edit, edit % 2 == 0 and "integer" or "number?")
+end
+
+local function check(edit: integer): any
+    local revision = revisions.open()
+    local before = revisions.enter(revision)
+    local ok, problem = pcall(functionfacts.checked, "churn", source(edit))
+    revisions.enter(before)
+    assert(ok, problem)
+
+    return revision
+end
+
+function M.repeatedEditsReachAPlateau(): nil
+    -- What the environment loads once belongs to the process.
+    functionfacts.checked("churn", source(0))
+    local settled: integer = 0
+    local last: any = nil
+    for edit = 1, EDITS do
+        local revision = check(edit)
+        if last ~= nil then
+            revisions.release(last)
+        end
+        last = revision
+        if edit == SETTLED then
+            settled = revisions.counts()
+        end
+    end
+    local held, gone = revisions.counts()
+    assert(gone > EDITS, "each edit lets go of types")
+    test.eq(held, settled, "types held after " .. EDITS .. " edits and after " .. SETTLED)
+    revisions.release(last)
+end
+
+return M

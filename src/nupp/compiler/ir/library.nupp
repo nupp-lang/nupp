@@ -1,0 +1,48 @@
+--[[
+What each call of the core library (nupp.compiler.vm.corelibrary) takes, gives and can do
+in the typed IR. A call that can't run the program's code can't suspend, and mostly can't
+free what the caller has borrowed either, so the caller claims less around it.
+
+A name that isn't here takes and gives dynamic values and can do anything. Every argument
+is lent, whatever the call, and what it gives has a claim.
+]]
+
+--- Whether a call runs code of the program, as a metamethod: never, only where an
+--- argument can be an object with one, or as it likes.
+export type Runs = "never" | "objects" | "always"
+
+--- A library call. `gives` is the kind of its result, or "any". `frees` says it can end
+--- a claim without running anything of the program but a drop.
+export type Row = {
+    gives: string,
+    fails: boolean,
+    frees: boolean,
+    runs: Runs
+}
+
+local rows: {[string]: Row} = {}
+
+local function all(names: string, gives: string, fails: boolean, frees: boolean, runs: Runs): nil
+    for name in names:gmatch("%S+") do
+        rows[name as string] = {gives = gives, fails = fails, frees = frees, runs = runs}
+    end
+end
+
+all("TYPE", "string", false, false, "never")
+all("RAWEQUAL RECORD_IS STRING_SUB_EQUALS", "bool", false, false, "never")
+all("GETMETATABLE MATH_TYPE", "any", false, false, "never")
+all("ASSERT SELECT TONUMBER TONUMBER_BASE RAWGET NEXT NEXT_ALL NEXT_PAIR", "any", true, false, "never")
+all("TABLE_NEWARRAY STRING_BYTE", "any", true, false, "never")
+all("STRING_CHAR STRING_SUB STRING_REP", "string", true, false, "never")
+all("MATH_LOG", "f64", true, false, "never")
+all("RAWSET SETMETATABLE STRING_BYTE_FILL", "any", true, true, "never")
+all("TOSTRING", "string", true, false, "objects")
+all("EXACT_INTEGER_CHAIN MATH_FLOOR", "any", true, false, "objects")
+all("TABLE_CONCAT STRING_FORMAT", "string", true, false, "always")
+
+const UNKNOWN: Row = {gives = "any", fails = true, frees = true, runs = "always"}
+
+--- The row of the call `name`, as nupp.compiler.vm.corelibrary calls it.
+export function rowOf(name: string): Row
+    return rows[name] or UNKNOWN
+end

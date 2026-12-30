@@ -1,0 +1,83 @@
+--[[
+What the standard unwind successor of the typed IR ends (nupp.core.ir.owed): which claims,
+in which order, and what goes on.
+]]
+local loader: any = require
+local test = require("assert")
+local typedir = require("tests.helpers.typedir")
+local ir: any = loader("nupp.core.ir.graph")
+local memory: any = loader("nupp.core.ir.memory")
+local modules: any = loader("nupp.core.ir.module")
+local owed: any = loader("nupp.core.ir.owed")
+local seal: any = loader("nupp.core.ir.seal")
+local view: any = loader("nupp.core.ir.view")
+
+local M = {}
+
+const own, ref, passed, value, effect = typedir.own, typedir.ref, typedir.passed, typedir.value, typedir.effect
+const unwind = {{to = ir.UNWIND, passes = {}}}
+
+-- The exits of the last operation of the one block `write` writes, which starts with
+-- claims of `types`.
+local function exits(w: any, types: {integer}, write: function(any, {integer}): nil): any
+    local g = typedir.declare(w, "sample", {}, {}, {fails = true, frees = true})
+    local given: {any} = {}
+    for index, each in ipairs(types) do
+        given[index] = own(each)
+    end
+    local _, p = ir.block(g, given)
+    write(g, p)
+
+    return owed.at(view.open(modules.open(memory.ofString(seal.graph(g, w.all)), {}), 0), #g.kinds - 1)
+end
+
+function M.theLastValueDefinedEndsFirst(): nil
+    local w = typedir.world()
+    local found = exits(w, {w.string, w.string}, function(g: any, p: {integer}): nil
+        value(g, "claim", w.string, {p[1]}, own(w.string))
+        effect(g, "release", w.string, {p[2]})
+        value(g, "new", w.node, {}, own(w.node), {owner = "unique"}, unwind)
+    end)
+    test.eq(table.concat(found.failed.claims, " "), "2 0")
+    test.eq(table.concat(found.dropped.claims, " "), "2 0")
+    test.eq(found.failed.error, -1)
+end
+
+-- What an operation takes is its own to end, but for one that keeps it.
+function M.anOperationEndsWhatItTakes(): nil
+    local w = typedir.world()
+    local joined = exits(w, {w.string, w.maybe}, function(g: any, p: {integer}): nil
+        value(g, "unwrap", w.node, {p[2]}, own(w.node), nil, unwind)
+    end)
+    test.eq(table.concat(joined.failed.claims, " "), "1 0")
+    local takes = typedir.signature({passed(w.string, ir.OWN), passed(w.string, ir.REF)}, {}, {fails = true})
+    local called = exits(w, {w.string, w.string}, function(g: any, p: {integer}): nil
+        effect(g, "call", 0, {p[1], p[2]}, {name = "other", signature = takes}, unwind)
+    end)
+    test.eq(table.concat(called.failed.claims, " "), "1")
+end
+
+function M.anUnfinishedObjectSaysWhatItHas(): nil
+    local w = typedir.world()
+    local found = exits(w, {w.string}, function(g: any, p: {integer}): nil
+        local made = value(g, "new", w.node, {}, own(w.node), {owner = "unique"}, unwind)
+        effect(g, "init", w.string, {made, p[1]}, {path = {typedir.NAME}})
+        value(g, "new", w.node, {}, own(w.node), {owner = "unique"}, unwind)
+    end)
+    test.eq(table.concat(found.failed.claims, " "), "1")
+    test.eq(table.concat(found.failed.filled[1], " "), tostring(typedir.NAME))
+end
+
+-- An error that was on its way isn't released with the rest: the new one joins it.
+-- After a drop nothing is raised, so it is.
+function M.anErrorOnItsWayGoesOn(): nil
+    local w = typedir.world()
+    local found = exits(w, {w.error, w.string}, function(g: any, _: {integer}): nil
+        value(g, "new", w.node, {}, own(w.node), {owner = "unique"}, unwind)
+    end)
+    test.eq(found.failed.error, 0)
+    test.eq(table.concat(found.failed.claims, " "), "1")
+    test.eq(table.concat(found.dropped.claims, " "), "1 0")
+end
+
+return M

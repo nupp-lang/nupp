@@ -22,8 +22,8 @@ history.
 
 1. **Whole-game capture.** Capture globals, closures, suspended tasks and
    coroutines, scheduler state, clock and timers, workers and channels at a
-   safe point, and restore them in the same process or a fresh one. Module
-   initializers do not run again.
+   [capture point](#capture-points), and restore them in the same process or a
+   fresh one. Module initializers do not run again.
 2. **Transactional replacement.** Prepare a candidate, validate it and its
    resources, then publish it atomically. A failure at any phase leaves the old
    game running and releases the candidate. Stale handles and late completions
@@ -207,7 +207,7 @@ operations below are named by role.
 
 | Operation | Behavior |
 |---|---|
-| capture(game, options) | Capture the game and its workers at a safe point |
+| capture(game, options) | Capture the game and its workers at its next [capture point](#capture-points) |
 | prepare restore(snapshot, policy) | Return an affine, paused prepared game after reconstruction and validation |
 | replace(game, prepared) | Consume the prepared game and publish it as the active game |
 | fork(snapshot, options) | Create an independently runnable branch |
@@ -215,17 +215,69 @@ operations below are named by role.
 | self-capture(options) | Ask for a checkpoint from inside the running game |
 | self-restore(snapshot, policy) | Ask for self-replacement; raise on failure, never return into the old game on success |
 
-Self-capture parks the requesting task, and the supervisor captures at that
-park. The park answers `{ id, restored = false }` in the original game and
-`{ id, restored = true }` in any game restored from that checkpoint; restore
-rewrites the parked task's result before resuming it. Snapshot bytes and
-history stay outside the captured heap, so a capture never contains itself.
+Self-capture is a request and a capture point in one call. It parks the
+requesting task, and the supervisor captures at that park. The park answers
+`{ id, restored = false }` in the original game and `{ id, restored = true }`
+in any game restored from that checkpoint; restore rewrites the parked task's
+result before resuming it. Snapshot bytes and history stay outside the
+captured heap, so a capture never contains itself.
+
+#### Capture points
+
+A program says where it can be captured by calling a capture point, usually at
+the end of a frame:
+
+```nupp
+while running do
+    update(world)
+    draw(world)
+    snapshot.point()
+end
+```
+
+The public name is `nupp.snapshot.point`.
+
+- With no request waiting, the call is one test and returns. With one waiting,
+  the calling task parks there until the capture is made or given up.
+- `capture(game)` waits for the game's next point. Its deadline covers
+  that wait and the [drain](#pending-operations), which starts at the
+  point. If no point comes in time, nothing is captured and the report says
+  so. The game never runs on, or stops early, to suit a capture.
+- Tasks switch only at suspension points, so while one task stands at the
+  capture point every other task is at a wait. No library code is halfway through
+  a change, and none needs a guard for it.
+- If a task waits where no save can resume it, such as inside a cleanup
+  call, the capture tries again at the next points until its deadline, then
+  names that task.
+- A game's start is a point of its own. A finished game can't be captured.
+- A point suspends, so a `@nosuspend` function can't call one. One called
+  inside `nupp.snapshot.atomic` or a cleanup raises.
+- A worker of the game that is still running holds the capture until its next
+  wait or capture point, where none of its tasks is running. If that takes
+  longer than the deadline, nothing is captured and the report names the worker.
+- A recording takes its captures at these points, at every one or at every
+  so many. It turns store marks on and off there as well.
+- `nupp.snapshot.save` of a value is explicit already, and saves what it is
+  given where it is called.
+- One debugging option saves elsewhere: a
+  [restorable stop](../../../todo/runtime/debugger-copies.md#restorable-stops)
+  saves a program where it fails. It is off unless a person or an agent asks for
+  it when starting the program, and no code of the program changes for it.
+
+The scheduler still runs a game in slices. The end of a slice is not a
+capture point.
+
+**Rejected:** capturing wherever a slice ends. It can stop a game inside any
+library function, so the capture has to run the game on until it stands
+somewhere a save can resume, and every library that changes state a capture
+reads has to guard each change. It also makes every loop poll a place that a save
+must describe.
 
 #### Transactional replacement
 
-1. Quiesce the game and its workers. Drain outstanding external operations
-   within the capture's deadline, as [pending operations](#pending-operations)
-   describes.
+1. Bring the game and its workers to a [capture point](#capture-points). Drain
+   outstanding external operations within the capture's deadline, as [pending
+   operations](#pending-operations) describes.
 2. Build the candidate without running gameplay tasks or rerunning module
    initializers for an exact checkpoint.
 3. Restore resources, run validation and hooks, and produce a preparation
@@ -477,6 +529,10 @@ if not image then
 end
 ```
 
+The drain starts at the game's [capture point](#capture-points), where the calling
+task stays parked. The other tasks run on until they wait. A task between two
+writes is therefore never stopped by a request the game hasn't reached yet.
+
 At the start of a drain, park new atomic sections and new external operations
 until capture succeeds or aborts. Tasks already inside `nupp.snapshot.atomic`
 may finish the section, including its remaining operations and nested calls.
@@ -680,19 +736,19 @@ Full keyframes plus forward deltas:
   the parser and checker workloads it raised peak RSS 7.3% against 2.0%
   for the counts, with no measurable time difference for either.
 - **IDs are per heap.** Every worker owns its heap, and heap boundaries pass
-  serialized values, never references, so no ID crosses a heap. A
-  coordinated checkpoint is one delta per heap, taken at one coordinated
-  safe point and each on its own worker's thread, so capture work scales
-  with workers. A heap is named by its worker's stable identity, which the
-  supervisor assigns and restore keeps. Shared channel queues keep their
-  identity through the checkpoint group's registry (runtime contracts
-  10.10).
+  serialized values, never references, so no ID crosses a heap. A coordinated
+  checkpoint is one delta per heap, taken at one [capture
+  point](#capture-points) and each on its own worker's thread, so capture work
+  scales with workers. A heap is named by its worker's stable identity, which
+  the supervisor assigns and restore keeps. Shared channel queues keep their
+  identity through the checkpoint group's registry (runtime contracts 10.10).
 - Record new, changed and deleted objects, changed roots, scheduler state and
   changed task frames.
 - **Dirty tracking, cheapest first:**
-  1. Every store marks its object on a [snapshot card](../../../todo/runtime/snapshot-cards.md),
-     numeric slots and columns too, so nothing is compared and a value that
-     returns to what a keyframe held is written again.
+  1. In a recording build only, every store marks its object on a
+     [snapshot card](../../../todo/runtime/snapshot-cards.md), numeric slots and columns
+     too, so nothing is compared and a value that returns to what a keyframe held
+     is written again.
   2. Large byte buffers record 4 KiB dirty ranges.
   3. What no store says is asked at each capture: resources, coroutines that
      ran, and what the scheduler keeps for them.
@@ -734,7 +790,7 @@ Writable native borrows mark changed ranges or dirty the whole borrowed
 allocation. A checkpoint cannot cross an outstanding unmanaged mutable borrow.
 
 Compiled code spills into its frame (native plan, "Memory, frames and the
-bridge"), so a capture at a safe point sees every live value. Keep logical
+bridge"), so a capture sees every live value of a parked task. Keep logical
 allocation counters and scheduler identities; exclude machine code and caches.
 
 #### Rewind and branches

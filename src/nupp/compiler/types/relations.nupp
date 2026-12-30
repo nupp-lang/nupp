@@ -17,6 +17,7 @@ local fixedWidth = require("nupp.compiler.types.fixedwidth")
 local equalities = require("nupp.compiler.types.equalities")
 local metatable = require("nupp.internal.metatable")
 local flatTypes = require("nupp.compiler.types.flat")
+local revisions = require("nupp.compiler.types.revisions")
 
 local rigidBinders: {[T.Type]: boolean} = metatable.weak("k") as {[T.Type]: boolean}
 
@@ -256,6 +257,22 @@ export function restore(scope: EqualityScope): nil
     equalities.setCurrent(scope.groups)
     cache, cachedAt = scope.cache, scope.generation
 end
+
+-- How many types have to go before the answers kept for them do.
+const STALE_TYPES: integer = 4096
+local renewedAt: integer = 0
+
+-- An answer is kept by two IDs, so those of one type can't be found. All go once most
+-- of the types they are about have, which costs working out the rest again.
+revisions.afterRelease(function(): nil
+    local _, gone = revisions.counts()
+    if gone - renewedAt >= STALE_TYPES and (gone - renewedAt) * 2 >= flatSession.count then
+        renewedAt = gone
+        cache = {}
+        flatSession = flatTypes.renew()
+        flatIds = flatSession.byTable
+    end
+end)
 
 local isAssignable: function(a: Type, b: Type): (boolean, string?)
 

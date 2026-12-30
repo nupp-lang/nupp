@@ -18,8 +18,14 @@ end
 local image = assert(nupp.snapshot.capture(game, {drain = 2.0}))
 ```
 
+The one thing a program adds is where it can be captured: a call to a [capture
+point](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#capture-points),
+such as at the end of each frame.
+
 ## Requirements
 
+- Capture a program only at a point it calls, never in the middle of
+  anything. Captures add nothing to the cost of an ordinary run.
 - Infer capturability from types. A capture that reaches a type no restore
   policy covers fails to compile at the field path. Through `any` it fails at
   save time with the same path.
@@ -112,9 +118,15 @@ graph TD
   subgraph phase_snapshot_coroutines["snapshot-coroutines Capture what a task's own coroutines wait for"]
     snapshot_coroutine_waits["snapshot-coroutine-waits Count the waits of a task's own coroutines"]
   end
+  subgraph phase_snapshot_points["snapshot-points Capture only where a program says"]
+    snapshot_capture_point["snapshot-capture-point Capture a game at its next capture point"]
+    snapshot_run_on_deletion["snapshot-run-on-deletion Delete the run-on code and the change guards"]
+    snapshot_zero_cost["snapshot-zero-cost Hold ordinary code to no cost for captures"]
+  end
   subgraph phase_snapshot_portability["snapshot-portability Exchange durable saves across platforms"]
     snapshot_portable_wire["snapshot-portable-wire Encode logical identities and continuations"]
     snapshot_portable_history["snapshot-portable-history Export any retained checkpoint"]
+    snapshot_same_results["snapshot-same-results Compute the same bits on every platform"]
     snapshot_portable_matrix["snapshot-portable-matrix Verify cross-host resumption"]
   end
   spec_snapshot_identity[["spec snapshot-identity"]]
@@ -145,9 +157,13 @@ graph TD
   snapshot_chunk_types --> snapshot_coroutine_waits
   snapshot_entry_types --> snapshot_coroutine_waits
   snapshot_runtime_names --> snapshot_coroutine_waits
-  snapshot_coroutine_waits --> snapshot_portable_wire
+  snapshot_coroutine_waits --> snapshot_capture_point
+  snapshot_capture_point --> snapshot_run_on_deletion
+  snapshot_run_on_deletion --> snapshot_zero_cost
+  snapshot_zero_cost --> snapshot_portable_wire
   snapshot_portable_wire --> snapshot_portable_history
-  snapshot_portable_history --> snapshot_portable_matrix
+  snapshot_portable_history --> snapshot_same_results
+  snapshot_same_results --> snapshot_portable_matrix
   spec_snapshot_identity --> snapshot_policy_declarations
   spec_snapshot_identity --> snapshot_dirty_tracking
   spec_snapshot_cards --> snapshot_dirty_tracking
@@ -175,14 +191,14 @@ graph TD
   - [ ] `snapshot-dirty-tracking` Track changed objects for deltas
     - Depends on spec: `snapshot-identity`
     - Depends on spec: `snapshot-cards`
-    - The write barrier marks changed objects on snapshot cards while history is enabled. A failed capture makes the next one a full one. Large buffers record 4 KiB dirty ranges, and the release path reports retired IDs. A randomized test shows typed, SIMD, native and reference writes all reach the delta in both native profiles and the interpreter.
+    - In a recording build, stores mark changed objects on snapshot cards while history is enabled. An ordinary build refuses to record. A failed capture makes the next one a full one. Large buffers record 4 KiB dirty ranges, and the release path reports retired IDs. A randomized test shows typed, SIMD, native and reference writes all reach the delta in both native profiles and the interpreter.
   - [ ] `snapshot-delta-capture` Capture deltas and build keyframes off the game thread
     - Door: one-way: history segments become keyframes plus deltas.
     - A delta capture writes only dirty objects, changed roots, task frames and scheduler state on the game thread. Within an identity epoch, later keyframes are built on a background thread from the previous keyframe and its deltas, and are the bytes an ordinary capture would have been. A capture the native walk cannot record is a whole checkpoint, and the next one is a full one.
     - If the per-slot design wins, force rollover and verify that a new keyframe precedes the next delta. A retained branch and start-up base still resolve the old IDs.
     - A restore answers which saved identity each restored object had, so a debugger can match an object of a replay to the marks of its recording. An in-process test restores a chain and finds every object of the last capture under its own identity.
     - A numeric column changing from 0 to 1 and back to 0 between keyframes restores as 0. Both history representations must match independent full captures over the same ticks under the same byte budget. The second implementation to land runs the joint comparison.
-    - A randomized test shows a restored delta chain equals an independent full capture after mutation, allocation, replacement and last release. Workers capture their own deltas at one coordinated safe point. The fixture reports its p99 and maximum pause with keyframes included, against eventual targets of 2 ms and 5 ms.
+    - A randomized test shows a restored delta chain equals an independent full capture after mutation, allocation, replacement and last release. Workers capture their own deltas at one capture point. The fixture reports its p99 and maximum pause with keyframes included, against eventual targets of 2 ms and 5 ms.
 - [x] `snapshot-provider-policies` Ship the standard library's policies (**PARALLEL**) (**PHASE**)
   - [x] `snapshot-host-resources` Move files, timers and processes onto policies
     - Files reopen without truncation and check identity, timers re-arm from their deadlines, and processes fail or respawn as their policy says, all through `nupp.snapshot.policy`. An idle socket fails on first use after restore without reconnecting. A read-only reopen helper in another module passes the `prepare` check. The full-capture baseline fixture holds an open asset file. Existing graph snapshot coverage passes unchanged.
@@ -226,6 +242,19 @@ graph TD
 - [ ] `snapshot-coroutines` Capture what a task's own coroutines wait for (**PARALLEL**) (**PHASE**)
   - [ ] `snapshot-coroutine-waits` Count the waits of a task's own coroutines
     - A wait made by a coroutine that a task created with `coroutine.create` is in no list a capture reads while the task waits for something else, so a capture can leave it out and the restored coroutine never wakes. List it, await it and interrupt it as a task's own wait is, and drop the warning from the guide. A test captures a game in which a task sleeps while a coroutine it resumed waits for a stream and for a request.
+- [ ] `snapshot-points` Capture only where a program says (**PHASE**)
+  - [ ] `snapshot-capture-point` Capture a game at its next capture point
+    - Door: one-way: `nupp.snapshot.point()` becomes public.
+    - Door: one-way: a game that calls no capture point can't be captured, where today any game can.
+    - `capture`, `record` and a drain see the game only at a [capture point](../../design/runtime/nupp-native-runtime/vm-snapshots-rewind-tecs.md#capture-points) or at its start. In-process tests stop a game's slices inside library functions and at loop polls, and find every capture made at the point.
+    - A game with no point fails the capture at its deadline, the report says that none was reached, and the game runs on unchanged. A point called inside `nupp.snapshot.atomic` or a cleanup raises, and `@nosuspend` refuses it.
+    - A task waiting where no save can resume it makes the capture try the next point, and the error at the deadline names the task. The baseline fixture, the guide and the examples call a point each frame.
+  - [ ] `snapshot-run-on-deletion` Delete the run-on code and the change guards
+    - Nothing steps a game to find a place it can be saved: `settled` and its list of passing refusals are gone from `nupp.runtime.provider.coregames`.
+    - `nupp.runtime.operations` has no `change` or `changed`, and the scheduler and libraries change their lists without them. A randomized test captures games at their points while tasks start, wait, are cancelled and finish, and restores each.
+  - [ ] `snapshot-zero-cost` Hold ordinary code to no cost for captures
+    - An in-process test compiles the same functions in programs with and without a capture point elsewhere, and finds the same typed IR and native code. A `@nosuspend` function has no map for captures.
+    - With no request waiting, a capture point runs one load and one branch.
 
 - [ ] `snapshot-portability` Exchange durable saves across platforms (**PHASE**)
   - [ ] `snapshot-portable-wire` Encode logical identities and continuations
@@ -236,6 +265,13 @@ graph TD
   - [ ] `snapshot-portable-history` Export any retained checkpoint
     - Restore a keyframe and deltas on another architecture after page reuse and release of the original live owners. Reject a mismatched base. Compare each state and subsequent event with a full save.
     - Restore with type, field, function and continuation IDs renumbered in an equivalent artifact. Check shared references and resume through the destination's bindings with the original mapping gone. Reject a reused numeric ID bound to an incompatible definition.
+  - [ ] `snapshot-same-results` Compute the same bits on every platform
+    - Door: one-way: `tostring` of a table, function or coroutine prints a number in place of an address.
+    - An object printed before a save prints the same number after it is restored in a fresh process on another platform. An object first printed after the restore gets the next number, and no number is used twice. The program's text holds no address, in errors and `string.format` too.
+    - Each math function gives the same bits for a fixed list of arguments on arm64 and x86-64, on Windows, macOS and Linux, interpreted and native, and folded at compile time. The list has special values, arguments that are hard to round and large arguments of `sin` and `cos`. The runtime imports no math function from C's library.
+    - Measure each math function's error and time against the platform's library and record both.
+    - Reading and writing numbers as text gives the same bytes on every platform, over random bit patterns, NaN, infinity and every float conversion of `string.format`.
+    - A recording that covers each row of the [list of differences](../../design/runtime/portable-snapshots.md#the-same-results-on-every-platform) replays exactly on another platform, or stops and names the row.
   - [ ] `snapshot-portable-matrix` Verify cross-host resumption
     - Depends on spec: `native-code`
     - Run the [matrix](../../design/runtime/portable-snapshots.md#acceptance-matrix) on real ARM64 and x86-64 hosts across operating systems. Include native-only packages, both directions with the interpreter, different build profiles, changed revisions with migration and a missing plugin. Verify cancellation and no repeated I/O. Check exact replay on the original semantic revision only. A migrated save starts its own history.

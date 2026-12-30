@@ -198,6 +198,22 @@ export function compare(s: state.State, i: state.Instruction): nil
     end
 end
 
+-- Adds the branch taken on `condition`, whose displacement is given once all is
+-- selected, and answers the condition of its last word. That is -1, for always, in a
+-- function too large for a branch on a condition: there one passes over a branch that
+-- reaches anywhere.
+local function away(s: state.State, condition: integer): integer
+    if s.far then
+        state.emit(s, arm.b_cond(condition ~ 1, 8))
+        state.emit(s, arm.b(0))
+
+        return -1
+    end
+    state.emit(s, arm.b_cond(condition, 0))
+
+    return condition
+end
+
 --- Selects a block's end: a jump, a branch, a return or a trap.
 export function leave(s: state.State, i: state.Instruction): nil
     local f = s.f
@@ -249,17 +265,16 @@ export function leave(s: state.State, i: state.Instruction): nil
                 first, last, skip = last, first, skip ~ 1
             end
             if a.nmoves[first] == 0 then
-                s.localWord[#s.localWord + 1] = #code.words + 1
-                s.localBlock[#s.localBlock + 1] = f.edgeTarget[first] | (((skip ~ 1) + 1) << 32)
-                state.emit(s, arm.b_cond(skip ~ 1, 0))
+                local taken = away(s, skip ~ 1)
+                s.localWord[#s.localWord + 1] = #code.words
+                s.localBlock[#s.localBlock + 1] = f.edgeTarget[first] | ((taken + 1) << 32)
                 state.edge(s, last, nextBlock)
             elseif (s.rank[f.edgeTarget[first]] or 0) > order then
                 -- An edge forward that moves something does so out
                 -- of line, so the way on takes no branch.
                 local later = #s.laterWord + 1
-                s.laterWord[later], s.laterEdge[later] = #code.words + 1, first
-                s.laterCondition[later] = skip ~ 1
-                state.emit(s, arm.b_cond(skip ~ 1, 0))
+                s.laterCondition[later] = away(s, skip ~ 1)
+                s.laterWord[later], s.laterEdge[later] = #code.words, first
                 state.edge(s, last, nextBlock)
             else
                 local branch = #code.words + 1

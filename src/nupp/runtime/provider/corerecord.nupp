@@ -111,6 +111,9 @@ export function create(owner: any, spec: any): any
     if spec.shownName ~= nil then
         require("nupp.runtime.protocol").describe(owner, spec.shownName, spec.fields)
     end
+    if spec.valueFields ~= nil then
+        require("nupp.runtime.protocol").compareFields(owner, spec.valueFields)
+    end
     if spec.snapshotName ~= nil then
         -- Not a local of the module, which would make every graph with a record carry
         -- it.

@@ -1,0 +1,152 @@
+-- The machine code of a module of the typed IR (nupp.core.ir.module): every function's,
+-- and what they all name.
+
+const admit = require("nupp.core.ir.admit")
+const layouts = require("nupp.core.ir.layout")
+const lowering = require("nupp.core.lowering.own.typed")
+const modules = require("nupp.core.ir.module")
+const reading = require("nupp.core.lowering.own.typed.reading")
+const shapes = require("nupp.core.lowering.own.typed.shapes")
+const {type Layout} = require("nupp.core.lowering.own.typed.state")
+const {type Table} = require("nupp.core.lowering.own.typed.shapes")
+const ir = require("nupp.compiler.backend.ir")
+const operations = require("nupp.core.ir.operations")
+
+--- One of the module's constants, by its kind and what names it (`Layout.constantAt`).
+export type Constant = {
+    kind: string,
+    key: string
+}
+
+--- What the functions of a unit are and need. A function's number is its place in the
+--- unit. `resumed` has the code that goes on from its suspension points, where it has
+--- any. `variables` is where each module variable is in the module's storage and
+--- `storage` what that storage has to let go of. `captures` is that of a function's
+--- object, by name.
+export type Lowered = {
+    functions: {ir.Function},
+    resumed: {[integer]: ir.Function},
+    constants: {Constant},
+    variables: {integer},
+    storage: Table,
+    captures: {[string]: Table}
+}
+
+const CLOSURE = operations.numberOf("closure")
+
+-- The types each function captures, by its name, as those who make its objects give
+-- them.
+local function capturesOf(views: {reading.Graph}): {[string]: {integer}}
+    local captures: {[string]: {integer}} = {}
+    for _, g in ipairs(views) do
+        for at = 1, reading.operations(g) do
+            local kind = reading.operationAt(g, at)
+            if kind == CLOSURE then
+                local types: {integer} = {}
+                for index = 1, reading.operandCount(g, at) do
+                    types[index] = reading.typeOf(g, reading.valueAt(g, reading.operandsFrom(g, at) + index - 1))
+                end
+                captures[(reading.immediatesOf(g, at).name) as string] = types
+            end
+        end
+    end
+
+    return captures
+end
+
+--- A module whose functions are each to be lowered, and what they are lowered with.
+local type Begun = {
+    views: {reading.Graph},
+    layout: Layout,
+    lowered: Lowered
+}
+
+--- Readies the functions of the module `m`, once each is verified. `results`, `scope`
+--- and `constants` are the places in a context that `Layout` has by those names, and
+--- `typeAt` what the runtime knows a type of the module as.
+export function begin(
+    m: modules.Module,
+    results: integer,
+    scope: integer,
+    constants: integer,
+    typeAt: function(type_: integer): integer
+): Begun
+    local admitted = admit.new(m)
+    admit.all(admitted)
+    local views: {reading.Graph}, variables: {integer} = {}, {}
+    for id = 0, modules.count(m, layouts.FUNCTIONS) - 1 do
+        views[id + 1] = admitted.views[id] as reading.Graph
+    end
+    for field = 1, modules.count(m, layouts.VARIABLES) do
+        variables[field] = modules.variable(m, field)
+    end
+    local captures = capturesOf(views)
+    local storage = shapes.closureTable(m.types, variables)
+    local made: Lowered = {
+        functions = {},
+        resumed = {},
+        constants = {},
+        variables = {},
+        storage = storage,
+        captures = {}
+    }
+    for number in ipairs(variables) do
+        made.variables[number] = shapes.captureAt(m.types, variables, number)
+    end
+    for name, types in pairs(captures) do
+        made.captures[name] = shapes.closureTable(m.types, types)
+    end
+    local known: {[string]: integer} = {}
+    local layout: Layout = {
+        results = results,
+        scope = scope,
+        constants = constants,
+        constantAt = function(kind: string, key: string): integer
+            local name = kind .. " " .. key
+            local place = known[name]
+            if place == nil then
+                place = #made.constants
+                made.constants[place + 1], known[name] = {kind = kind, key = key}, place
+            end
+
+            return place as integer
+        end,
+        variableAt = function(number: integer): integer
+            return made.variables[number]
+        end,
+        typeAt = typeAt,
+        capturesOf = function(name: string): {integer}
+            return captures[name] or {}
+        end
+    }
+
+    return {views = views, layout = layout, lowered = made}
+end
+
+--- Lowers function `id` of `begun`, from 1, and puts its code there.
+--- @raises string when it holds something with no machine form yet
+export function add(begun: Begun, id: integer): nil
+    local g = begun.views[id]
+    begun.lowered.functions[id] = lowering.lower(g, begun.layout, id)
+    local after = lowering.resume(g, begun.layout, id)
+    if after ~= nil then
+        begun.lowered.resumed[id] = after as ir.Function
+    end
+end
+
+--- Lowers all functions of the module `m`, as `begin` has it.
+--- @raises string when it holds something with no machine form yet
+export function lower(
+    m: modules.Module,
+    results: integer,
+    scope: integer,
+    constants: integer,
+    typeAt: function(type_: integer): integer
+): Lowered
+    local begun = begin(m, results, scope, constants, typeAt)
+    for id in ipairs(begun.views) do
+        add(begun, id)
+    end
+
+    return begun.lowered
+end

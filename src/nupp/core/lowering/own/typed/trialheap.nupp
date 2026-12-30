@@ -1,0 +1,337 @@
+-- The runtime under a function of the typed IR in the tests of what it is lowered to: a
+-- heap that knows what each object is, checks that nothing is read or let go of once it
+-- is free, and has every object that is left.
+const functions = require("nupp.core.lowering.own.typed.functions")
+const graph = require("nupp.core.ir.graph")
+const objects = require("nupp.core.lowering.own.typed.objects")
+const oracle = require("nupp.compiler.backend.oracle")
+const shapes = require("nupp.core.lowering.own.typed.shapes")
+const {type Defined, type Edge, type Graph, type Immediates, type Passed} = require("nupp.core.ir.graph")
+const {
+    answer,
+    captured,
+    constants,
+    lowered,
+    number,
+    own,
+    zeros,
+    type Answer,
+    type Callee,
+    type Kinds
+} = require("nupp.core.lowering.own.typed.trial")
+
+const HEAP = 1024
+const HEAP_MEMORY = 16384
+
+export const NIL_WORD = 0x7ff9000000000000
+
+-- The type of a function value here, which is no type of the unit.
+const CLOSURE = 0
+
+export function ref(type_: integer, origin: integer, loaned: boolean?): Defined
+    return {type = type_, mode = graph.REF, origin = origin, loaned = loaned == true}
+end
+
+export function takes(type_: integer, mode: integer): Passed
+    return {type = type_, mode = mode, from = 0}
+end
+
+--- The heap of one run. `of` has the type of each object that isn't free by its
+--- address, and `gone` those that are. `full` makes everything that needs room fail,
+--- and `slow` counts the calls for a claim or its release.
+export type Heap = {
+    k: Kinds,
+    memory: oracle.Memory,
+    free: integer,
+    of: {[integer]: integer},
+    gone: {[integer]: boolean},
+    weak: {[integer]: integer},
+
+    -- What each function value lets go of.
+    closures: {[integer]: shapes.Table},
+    full: boolean,
+    slow: integer
+}
+
+export function get(h: Heap, address: integer, bytes: integer): integer
+    local value: integer = 0
+    for at = bytes, 1, -1 do
+        value = value << 8 | h.memory.bytes[address + at]
+    end
+
+    return value
+end
+
+export function set(h: Heap, address: integer, bytes: integer, value: integer): nil
+    for at = 0, bytes - 1 do
+        h.memory.bytes[address + at + 1] = value >> at * 8 & 255
+    end
+end
+
+local function room(h: Heap, size: integer): integer
+    local address = h.free
+    h.free += (size + 15) // 16 * 16
+    assert(h.free < HEAP_MEMORY // 2, "the heap is full")
+
+    return address
+end
+
+--- An object of type `type_` with one claim.
+export function object(h: Heap, type_: integer): integer
+    local size = type_ == number(h.k, "string") and 48 or shapes.tableOf(h.k.all, type_).size
+    local address = room(h, size)
+    set(h, address + shapes.CLAIMS, 4, 1)
+    h.of[address] = type_
+
+    return address
+end
+
+export function claims(h: Heap, address: integer): integer
+    assert(h.of[address] ~= nil, "an object that is free")
+
+    return get(h, address + shapes.CLAIMS, 4)
+end
+
+local unclaim: function(Heap, integer): nil
+
+local function letAnyGo(h: Heap, word: integer): nil
+    if word >> 48 == 0x7ffd then
+        unclaim(h, word & (1 << 48) - 1)
+    end
+end
+
+-- Lets go of what is at `base` by the offsets of `t`.
+local function clear(h: Heap, base: integer, t: shapes.Table): nil
+    for _, offset in ipairs(t.references) do
+        local held = get(h, base + offset, 8)
+        if held ~= 0 then
+            unclaim(h, held)
+        end
+    end
+    for _, offset in ipairs(t.dynamic) do
+        letAnyGo(h, get(h, base + offset, 8))
+    end
+    for _, offset in ipairs(t.weak) do
+        h.weak[base + offset] = nil
+    end
+end
+
+unclaim = function(h: Heap, address: integer): nil
+    local count = claims(h, address)
+    if count >= objects.RESERVED then
+        return
+    elseif count > 1 then
+        set(h, address + shapes.CLAIMS, 4, count - 1)
+        return
+    end
+    assert(count == 1, "an object without a claim")
+    local type_ = h.of[address] as integer
+    h.of[address], h.gone[address] = nil, true
+    for slot, held in pairs(h.weak) do
+        if held == address then
+            set(h, slot, 8, 0)
+            h.weak[slot] = nil
+        end
+    end
+    if type_ == number(h.k, "string") then
+        return
+    elseif type_ == CLOSURE then
+        clear(h, address, h.closures[address] as shapes.Table)
+        return
+    end
+    local t = shapes.tableOf(h.k.all, type_)
+    if t.stride == 0 then
+        clear(h, address, t)
+        return
+    end
+    for index = 0, get(h, address + shapes.COUNT, 8) - 1 do
+        clear(h, get(h, address + shapes.ELEMENTS, 8) + index * t.stride, t)
+    end
+end
+
+--- Ends a claim on the object `address`.
+export function letGo(h: Heap, address: integer): nil
+    unclaim(h, address)
+end
+
+--- Gives the list `address` room for `count` elements.
+export function resize(h: Heap, address: integer, count: integer): nil
+    local stride = shapes.tableOf(h.k.all, h.of[address] as integer).stride
+    local to, from = room(h, count * stride), get(h, address + shapes.ELEMENTS, 8)
+    for at = 0, get(h, address + shapes.COUNT, 8) * stride - 1 do
+        set(h, to + at, 1, get(h, from + at, 1))
+        set(h, from + at, 1, 255)
+    end
+    set(h, address + shapes.ELEMENTS, 8, to)
+    set(h, address + shapes.ROOM, 8, count)
+end
+
+export function runtime(h: Heap): {[string]: Callee}
+    return {
+        [objects.MAKE] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            if h.full then
+                return 0, 0
+            end
+
+            return object(h, h.k.read[arguments[1]] as integer), 0
+        end,
+        [objects.MAKE_LIST] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            if h.full then
+                return 0, 0
+            end
+            local list = object(h, h.k.read[arguments[1]] as integer)
+            resize(h, list, arguments[2])
+
+            return list, 0
+        end,
+        [objects.GROW] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            if h.full then
+                return 0, 0
+            end
+            resize(h, arguments[1], get(h, arguments[1] + shapes.ROOM, 8) * 2 + 1)
+
+            return get(h, arguments[1] + shapes.ROOM, 8), 0
+        end,
+        [objects.CLAIM] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            h.slow += 1
+            assert(claims(h, arguments[1]) >= objects.RESERVED - 1, "a claim the code could make")
+
+            return 0, 0
+        end,
+        [objects.RELEASE] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            h.slow += 1
+            local count = claims(h, arguments[1])
+            assert(count == 1 or count >= objects.RESERVED, "a release the code could do")
+            unclaim(h, arguments[1])
+
+            return 0, 0
+        end,
+        [objects.CLAIM_ANY] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            if arguments[1] >> 48 == 0x7ffd then
+                local held = arguments[1] & (1 << 48) - 1
+                set(h, held + shapes.CLAIMS, 4, claims(h, held) + 1)
+            end
+
+            return 0, 0
+        end,
+        [objects.RELEASE_ANY] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            letAnyGo(h, arguments[1])
+
+            return 0, 0
+        end,
+        [objects.WEAKEN] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            set(h, arguments[1], 8, arguments[2])
+            h.weak[arguments[1]] = nil
+            if arguments[2] ~= 0 then
+                h.weak[arguments[1]] = arguments[2]
+            end
+
+            return 0, 0
+        end,
+        [functions.MAKE_CLOSURE] = function(arguments: {integer}, _: oracle.Memory): (integer, integer)
+            if h.full then
+                return 0, 0
+            end
+            local name = constants[arguments[1]]:sub(9)
+            local types = captured[name]
+            local t = shapes.closureTable(h.k.all, types as {integer})
+            local made = room(h, t.size)
+            set(h, made + shapes.CLAIMS, 4, 1)
+            set(h, made + shapes.ENTRY, 8, arguments[1])
+            h.of[made], h.closures[made] = CLOSURE, t
+
+            return made, 0
+        end
+    }
+end
+
+--- Runs each form of `g` on a heap of its own. `body` puts in it what the function is
+--- given and looks at what is there after it.
+export function each(
+    k: Kinds,
+    g: Graph,
+    body: function(Heap, function({integer}): Answer): nil,
+    more: {[string]: Callee}?
+): nil
+    for _, f in ipairs(lowered(k, g)) do
+        local h: Heap = {
+            k = k,
+            memory = zeros(HEAP_MEMORY),
+            free = HEAP,
+            of = {},
+            gone = {},
+            weak = {},
+            closures = {},
+            full = false,
+            slow = 0
+        }
+        local callees = runtime(h)
+        for name, callee in pairs(more or {}) do
+            callees[name] = callee
+        end
+        body(h, function(arguments: {integer}): Answer
+            return answer(f, g, arguments, callees, h.memory, k.all)
+        end)
+    end
+end
+
+--- How many objects aren't free.
+export function living(h: Heap): integer
+    local count: integer = 0
+    for _ in pairs(h.of) do
+        count += 1
+    end
+
+    return count
+end
+
+export function begin(name: string, parameters: {Passed}, results: {Passed}, fails: boolean): (Graph, {integer})
+    local g = graph.new(name, {
+        parameters = parameters,
+        results = results,
+        fails = fails,
+        suspends = false,
+        frees = true
+    })
+    local given: {Defined} = {}
+    for index, each_ in ipairs(parameters) do
+        given[
+            index
+        ] = {type = each_.type, mode = each_.mode, origin = each_.mode == graph.REF and -index or 0, loaned = false}
+    end
+    local _, p = graph.block(g, given)
+
+    return g, p
+end
+
+export function emit(
+    g: Graph,
+    name: string,
+    argument: integer,
+    operands: {integer},
+    results: {Defined},
+    more: Immediates?,
+    edges: {Edge}?
+): integer
+    local _, made = graph.emit(g, name, argument, operands, results, more, edges, 7)
+
+    return made[1] or 0
+end
+
+export function release(g: Graph, value: integer): nil
+    emit(g, "release", g.types[value], {value}, {})
+end
+
+--- The block of a failure, which releases the owned values of types `lost` it is
+--- passed.
+export function raising(k: Kinds, g: Graph, lost: {integer}?): nil
+    local given: {Defined} = {own(number(k, "error"))}
+    for _, type_ in ipairs(lost or {}) do
+        given[#given + 1] = own(type_)
+    end
+    local _, p = graph.block(g, given)
+    for index = 2, #p do
+        release(g, p[index])
+    end
+    emit(g, "raise", 0, {p[1]}, {})
+end

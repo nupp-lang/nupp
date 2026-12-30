@@ -801,7 +801,7 @@ function M.argumentsAreCheckedAtTheCallSite(): nil
         function()
             file:read(math.huge)
         end,
-        "must be an integer"
+        "number has no integer representation"
     )
     file:close()
 end

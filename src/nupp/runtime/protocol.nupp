@@ -205,6 +205,42 @@ export function describe(owner: any, name: string, fields: {string}): nil
     end)
 end
 
+-- The key a struct's table keeps its fields' names under when its values are objects of
+-- their own (`compareFields`).
+const VALUE_FIELDS = "\0nupp:valueFields"
+
+--- Makes two values of struct table `owner` equal when each of `fields` is, unless the
+--- struct defines `__eq`. The struct holds references, so its values are tables.
+export function compareFields(owner: any, fields: {string}): nil
+    rawset(owner, VALUE_FIELDS, fields)
+    if rawget(owner, "__eq") ~= nil then
+        return
+    end
+    rawset(owner, "__eq", function(left: any, right: any): boolean
+        -- The runtime asks the left operand's method, or the right's when it has none.
+        if not rawequal(hostcalls.snapshotmetatable(left), owner)
+            or not rawequal(hostcalls.snapshotmetatable(right), owner)
+        then
+            return false
+        end
+        for _, field in ipairs(fields) do
+            if rawget(left, field) ~= rawget(right, field) then
+                return false
+            end
+        end
+
+        return true
+    end)
+end
+
+--- The fields that make `value` equal to another of its struct, or nil when it isn't a
+--- struct that `compareFields` was given.
+export function valueFields(value: any): {string}?
+    local declaration: any = type(value) == "table" and hostcalls.snapshotmetatable(value) or nil
+
+    return type(declaration) == "table" and rawget(declaration, VALUE_FIELDS) or nil
+end
+
 --- What a generic `for` over `source` calls each step, its state and its first
 --- control: `source`'s iterator when it has an `__iter` method, and otherwise
 --- the three values as written.

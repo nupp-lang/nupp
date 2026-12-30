@@ -27,12 +27,12 @@ const CELLS: integer = 46
 
 --- A closure or a cell a graph makes for itself: the block and operation that make it,
 --- the values that hold it, and, by index of the operation's operands, the captures of
---- a closure that are cells in frame storage.
+--- a closure that are cells in frame storage, each by its place in what `find` gives.
 export record Site
     block: integer
     at: integer
     held: {[integer]: boolean}
-    cells: {[integer]: Site}
+    cells: {[integer]: integer}
 end
 
 --- What a function does with its captures: by index from 0, those it does more with
@@ -281,20 +281,24 @@ export function find(
     while dropCells(g, immediates, search, uses) do
     end
     local out: {Site} = {}
+    local places: {[Site]: integer} = {}
     for _, block in ipairs(g.blocks) do
         for at in ipairs(block.op) do
-            local closure = siteAt(search.closures, block.id, at)
-            local cell = siteAt(search.cells, block.id, at)
-            if closure ~= nil then
-                for index = 2, #block.args[at] do
-                    local captured = cellOf(search, block.args[at][index])
-                    if captured ~= nil then
-                        closure.cells[index] = captured as Site
-                    end
+            local site = siteAt(search.closures, block.id, at) or siteAt(search.cells, block.id, at)
+            if site ~= nil then
+                out[#out + 1] = site
+                places[site] = #out
+            end
+        end
+    end
+    for _, site in ipairs(out) do
+        if siteAt(search.closures, site.block, site.at) ~= nil then
+            local args = g.blocks[site.block].args[site.at]
+            for index = 2, #args do
+                local captured = cellOf(search, args[index])
+                if captured ~= nil then
+                    site.cells[index] = assert(places[captured], "a cell `find` leaves out")
                 end
-                out[#out + 1] = closure as Site
-            elseif cell ~= nil then
-                out[#out + 1] = cell as Site
             end
         end
     end

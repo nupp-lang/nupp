@@ -422,13 +422,18 @@ export record Chain
             self._root = "\0" .. written:sub(9, 16)
         end
         takeEntries(self._bodies, self._identities, written)
-        local workers: {[integer]: Chain} = {}
-        for key, worker in pairs(capture.workers or {}) do
-            local chain = self._workers[key] or Chain.empty()
-            chain:add(unpack(worker))
-            workers[key] = chain
+        local given = capture.workers or {}
+        for key in pairs(self._workers) do
+            if given[key] == nil then
+                self._workers[key] = nil
+            end
         end
-        self._workers = workers
+        for key, worker in pairs(given) do
+            if self._workers[key] == nil then
+                self._workers[key] = Chain.empty()
+            end
+            assert(self._workers[key]):add(unpack(worker))
+        end
     end
 
     --- The checkpoint of the last capture, and the identities of its objects in their
