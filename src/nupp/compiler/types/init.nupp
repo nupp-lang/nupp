@@ -4524,8 +4524,11 @@ export function nominal(name: string, declKind: string, declarationKey: string?)
     return t
 end
 
--- What stays of a declaration that was taken apart, for a message that names it.
-const NAMES: {[string]: boolean} = {id = true, tag = true, name = true, declKind = true, declarationKey = true}
+-- What stays of a declaration that was taken apart: what a message names it by, and the
+-- one field that can't be nil.
+const STAYS: {
+    [string]: boolean
+} = {id = true, tag = true, name = true, declKind = true, declarationKey = true, takenApart = true}
 
 -- Takes `made` apart, whose check is gone, so that nothing it leads to leads back to
 -- it. The project's index and a worker keep theirs.
@@ -4534,7 +4537,7 @@ local function emptied(made: any): nil
         return
     end
     for key in pairs(made) do
-        if not NAMES[key] then
+        if not STAYS[key] then
             made[key] = nil
         end
     end
