@@ -187,7 +187,10 @@ const LIBRARY: {[string]: any} = {
     SETMETATABLE = setmetatable,
     RAWGET = rawget,
     RAWSET = rawset,
-    RAWEQUAL = rawequal,
+    -- The first compiler of a checkout has no `rawequal` that is a value.
+    RAWEQUAL = function(first: any, second: any): boolean
+        return rawequal(first, second)
+    end,
     NEXT = next,
     NEXT_ALL = next,
     NEXT_PAIR = next,
