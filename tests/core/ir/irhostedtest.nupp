@@ -43,6 +43,14 @@ end]]
     assert(same == given)
 end
 
+-- A pack goes to the library as so many values, after what the call has beside it.
+function M.aTextIsFormattedFromAllItsValues(): nil
+    local shows = chunk(
+        "local function shown(...)\n    return (\"%d-%d-%d-%d-%d\"):format(...)\nend\nreturn shown(1, ...)"
+    )
+    test.eq(shows(2, 3, 4, 5), "1-2-3-4-5")
+end
+
 function M.anErrorSaysWhereTheChunkWas(): nil
     local reads = chunk("local base = ...\nreturn base.first.second")
     local ok, problem = pcall(reads, {})
