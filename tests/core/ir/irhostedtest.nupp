@@ -45,7 +45,7 @@ end]]
 end
 
 -- What `text` gives as a program that `nupp run` runs.
-local function run(text: string): any
+local function run(text: string, edition: integer?): any
     local bytes, problem = chunks.compileProgram(
         text,
         "sample.nupp",
@@ -54,7 +54,7 @@ local function run(text: string): any
         true,
         nil,
         nil,
-        nil,
+        edition,
         true
     )
     assert(bytes ~= nil, problem)
@@ -224,6 +224,30 @@ return {first = first.name, second = second.name, is = first is Leaf and second 
     if not ok then
         error(why, 0)
     end
+end
+
+-- Arrays come from a module that a native compiler hasn't got itself, so that is loaded
+-- from its source, and once.
+function M.aProgramLoadsWhatTheRunningOneLacks(): nil
+    const text = "local cells: Array<i64> = {3, 4}\nreturn {first = cells[0], count = #cells}"
+    for _ = 1, 2 do
+        local given = run(text, 2)
+        test.eq(given.first, 3)
+        test.eq(given.count, 2)
+    end
+    assert(loader("nupp.runtime.luaload").functions.require("nupp.runtime.array") ~= nil)
+end
+
+-- What the running program has is the same for what it loads.
+function M.aProgramSharesTheModulesOfTheRunningOne(): nil
+    local given = run("return {json = require(\"serde.json\")}")
+    assert(given.json == loader("serde.json"))
+end
+
+function M.aModuleThatIsNowhereIsNamed(): nil
+    local ok, why = pcall(chunk("local loader = ...\nreturn loader(\"no.such.module\")"), require)
+    test.eq(ok, false)
+    assert(tostring(why):find("module 'no.such.module' not found", 1, true) ~= nil, tostring(why))
 end
 
 return M
