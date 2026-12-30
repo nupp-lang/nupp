@@ -19,10 +19,10 @@ all that it is made of from then on. A command that checks once opens none, and 
 comparison for each type it asks for.
 
 Declarations and applications lead back to themselves, through a method's own receiver if
-nothing else. So where only counts of claims free memory, one that goes has to be taken
-apart. `state.empties` has `release` do that to the declarations its revision made and to
-each application that goes, through what `emptiedBy` was given. That leaves alone what
-belongs to the project's index, which outlives every check.
+nothing else, so counts of claims alone would never free one. `release` takes apart the
+declarations its revision made and each application that goes, through what `emptiedBy`
+was given. Anything that still reads one then is a mistake. That leaves alone what belongs
+to the project's index, which outlives every check.
 ]]
 
 local metatables = require("nupp.internal.metatable")
@@ -79,15 +79,11 @@ export record State
 
     --- Whether one was ever open, so that a type may be held or gone.
     tracks: boolean = false
-
-    --- Whether what goes is taken apart. Anything that still reads it then is a
-    --- mistake, which this makes visible.
-    empties: boolean = false
 end
 
 --- What a caller on a hot path reads before it calls `use` or `recall`, which do
 --- nothing until a revision was open.
-export const state: State = State(empties = os.getenv("NUPP_TYPES_EMPTY") == "1")
+export const state: State = State()
 
 -- What takes a declaration or an application apart.
 local empty: function(made: any): nil = function(_: any): nil
@@ -409,10 +405,8 @@ export function release(revision: Revision): nil
     revision.held = {}
     revision.declared = {}
     letGo(held, emptied)
-    if state.empties then
-        for _, each in ipairs(emptied) do
-            empty(each)
-        end
+    for _, each in ipairs(emptied) do
+        empty(each)
     end
     for _, run in ipairs(afterwards) do
         run()

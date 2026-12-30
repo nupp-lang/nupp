@@ -314,46 +314,40 @@ function M.aTypeAskedForAgainIsTheOneStillHeld(): nil
     revisions.release(fourth)
 end
 
--- Where only counts free memory, what a check declared is taken apart as it's released,
--- and so is an application that goes with it. What the project's index has stays whole.
+-- What a check declared is taken apart as it's released, and so is an application that
+-- goes with it. What the project's index has stays whole.
 function M.whatAReleasedCheckDeclaredIsTakenApart(): nil
-    local before = revisions.state.empties
-    revisions.state.empties = true
-    local ok, problem = pcall(function(): nil
-        local own: any, indexed: any, kept: any, inner: any, outer: any
-        local arena: any = {}
+    local own: any, indexed: any, kept: any, inner: any, outer: any
+    local arena: any = {}
 
-        local function declared(name: string): any
-            local made = T.nominal(name, "record", nil)
-            made.byname.next = made
-            made.origin = made
+    local function declared(name: string): any
+        local made = T.nominal(name, "record", nil)
+        made.byname.next = made
+        made.origin = made
 
-            return made
-        end
+        return made
+    end
 
-        local first = check(function(): nil
-            own, indexed, kept = declared("Own"), declared("Indexed"), declared("Kept")
-            indexed.indexedPath = "indexed.nupp"
-            revisions.keep(kept)
-            inner, outer = applied(arena, "inner", {}), applied(arena, "outer", {})
-            inner.byname, outer.byname = {next = inner}, {next = outer}
-        end)
-        local second = check(function(): nil
-            applied(arena, "outer", {})
-        end)
-        revisions.release(first)
-        test.eq(own.name, "Own")
-        test.eq(own.origin, nil)
-        test.eq(next(own.byname), nil)
-        test.eq(indexed.byname.next, indexed)
-        test.eq(kept.byname.next, kept)
-        test.eq(next(inner.byname), nil)
-        test.eq(outer.byname.next, outer)
-        revisions.release(second)
-        test.eq(next(outer.byname), nil)
+    local first = check(function(): nil
+        own, indexed, kept = declared("Own"), declared("Indexed"), declared("Kept")
+        indexed.indexedPath = "indexed.nupp"
+        revisions.keep(kept)
+        inner, outer = applied(arena, "inner", {}), applied(arena, "outer", {})
+        inner.byname, outer.byname = {next = inner}, {next = outer}
     end)
-    revisions.state.empties = before
-    assert(ok, problem)
+    local second = check(function(): nil
+        applied(arena, "outer", {})
+    end)
+    revisions.release(first)
+    test.eq(own.name, "Own")
+    test.eq(own.origin, nil)
+    test.eq(next(own.byname), nil)
+    test.eq(indexed.byname.next, indexed)
+    test.eq(kept.byname.next, kept)
+    test.eq(next(inner.byname), nil)
+    test.eq(outer.byname.next, outer)
+    revisions.release(second)
+    test.eq(next(outer.byname), nil)
 end
 
 return M
