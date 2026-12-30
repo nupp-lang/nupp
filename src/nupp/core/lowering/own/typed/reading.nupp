@@ -7,6 +7,7 @@ so that 0 can stand for none. A view counts from 0, so each number is one less t
 has the number it has in the module, and a type argument that isn't there is -1.
 ]]
 
+const owed = require("nupp.core.ir.owed")
 const points = require("nupp.core.ir.points")
 const view = require("nupp.core.ir.view")
 const {type Immediates} = require("nupp.core.ir.graph")
@@ -40,6 +41,13 @@ end
 --- The mode of value `id`.
 export function modeOf(g: Graph, id: integer): integer
     return view.modeOf(g, id - 1)
+end
+
+--- Calls `visit` with each claim operation `at` takes.
+export function taken(g: Graph, at: integer, visit: function(integer): nil): nil
+    owed.taken(g, at - 1, function(value: integer): nil
+        visit(value + 1)
+    end)
 end
 
 --- Operation `at`'s type argument, or -1.

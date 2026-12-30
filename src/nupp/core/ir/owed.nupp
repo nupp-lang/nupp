@@ -73,8 +73,8 @@ local function holdsInner(types: Types, number: integer, path: {integer}): boole
     return holds == "inner"
 end
 
--- Calls `visit` with each claim operation `at` takes.
-local function taken(g: Graph, at: integer, visit: function(integer): nil): nil
+--- Calls `visit` with each claim operation `at` takes.
+export function taken(g: Graph, at: integer, visit: function(integer): nil): nil
     local types = g.module.types
     local row = ROWS[view.kindOf(g, at)]
     local count = view.operandCount(g, at)

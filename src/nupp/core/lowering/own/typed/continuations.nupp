@@ -65,20 +65,9 @@ local function addSaves(l: Lowering): nil
                 values[#values + 1] = calls.wordOf(l, l.held[l.named[id] + part - 1], kind)
             end
         end
-        local import = calls.importOf(
-            l,
-            SAVE,
-            ir.Signature(
-                params = {state.POINTER, ir.I64, ir.I64, ir.I64},
-                results = {state.POINTER},
-                convention = ir.INTERNAL
-            )
-        )
         local point = state.word(l, state.immediatesOf(l, at).point as integer)
         local id, count = state.word(l, l.id), state.word(l, #values)
-        l.last += 1
-        local frame = l.last
-        ir.instruction(f, ir.OP_CALL, frame, state.POINTER, {l.context, id, point, count}, 0, import)
+        local frame = calls.run(l, SAVE, {id, point, count}, true)
         for index, value in ipairs(values) do
             ir.append(f, ir.OP_STORE, 0, 0, 2, value, frame, 0, (index - 1) * WORD_BYTES, 0)
         end

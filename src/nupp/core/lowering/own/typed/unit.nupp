@@ -54,10 +54,16 @@ local function capturesOf(views: {reading.Graph}): {[string]: {integer}}
     return captures
 end
 
---- Lowers the functions of the module `m`, once each is verified. `results` and
---- `constants` are the places in a context that `Layout` has by those names.
+--- Lowers the functions of the module `m`, once each is verified. `results`, `scope`
+--- and `constants` are the places in a context that `Layout` has by those names.
 --- @raises string when it holds something with no machine form yet
-export function lower(m: modules.Module, results: integer, constants: integer): Lowered
+export function lower(
+    m: modules.Module,
+    results: integer,
+    scope: integer,
+    constants: integer,
+    typeAt: function(type_: integer): integer
+): Lowered
     local admitted = admit.new(m)
     admit.all(admitted)
     local views: {reading.Graph}, variables: {integer} = {}, {}
@@ -86,6 +92,7 @@ export function lower(m: modules.Module, results: integer, constants: integer): 
     local known: {[string]: integer} = {}
     local layout: Layout = {
         results = results,
+        scope = scope,
         constants = constants,
         constantAt = function(kind: string, key: string): integer
             local name = kind .. " " .. key

@@ -485,15 +485,16 @@ function M.aLoopKeepsItsValuesInRegisters(): nil
     test.eq(run(k, forms, g, {10}).values[1], 55)
     test.eq(run(k, forms, g, {0}).values[1], 0)
     test.eq(reason(run(k, forms, g, {200})), state.REASONS.overflow)
-    -- Nothing but the call that makes the error touches memory.
+    -- Nothing but the call that makes the error touches memory, for the scope it takes.
     for _, f in ipairs(forms) do
-        local calls: integer = 0
+        local calls: integer, loads: integer = 0, 0
         for _, op in ipairs(f.op) do
-            test.ne(op, machine.OP_LOAD)
             test.ne(op, machine.OP_STORE)
+            loads += op == machine.OP_LOAD and 1 or 0
             calls += op == machine.OP_CALL and 1 or 0
         end
         test.eq(calls, 1)
+        test.eq(loads, 1)
     end
 end
 
