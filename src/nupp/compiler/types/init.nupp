@@ -4524,28 +4524,43 @@ export function nominal(name: string, declKind: string, declarationKey: string?)
     return t
 end
 
--- What stays of a declaration that was taken apart: what a message names it by, and the
--- one field that can't be nil.
-const STAYS: {
+-- The fields that can't be nil: those a message names a declaration by, which stay when
+-- it is taken apart, and those that it is taken apart with empty.
+const REQUIRED: {
     [string]: boolean
-} = {id = true, tag = true, name = true, declKind = true, declarationKey = true, takenApart = true}
+} = {
+    id = true,
+    tag = true,
+    name = true,
+    declKind = true,
+    declarationKey = true,
+    takenApart = true,
+    byname = true,
+    writeByname = true,
+    staticByname = true,
+    staticWriteByname = true,
+    metamethods = true,
+    nestedTypes = true
+}
 
 -- Takes `made` apart, whose check is gone, so that nothing it leads to leads back to
 -- it. The project's index and a worker keep theirs.
-local function emptied(made: any): nil
-    if made.indexedPath ~= nil or declaredNominals[made.declarationKey or ""] == made then
+local function emptied(made: Nominal): nil
+    local key = made.declarationKey
+    if made.indexedPath ~= nil or key ~= nil and declaredNominals[key] == made then
         return
     end
-    for key in pairs(made) do
-        if not STAYS[key] then
-            made[key] = nil
+    local fields = made as {[string]: any}
+    for field in pairs(fields) do
+        if not REQUIRED[field] then
+            fields[field] = nil
         end
     end
     made.byname, made.writeByname, made.staticByname, made.staticWriteByname = {}, {}, {}, {}
     made.metamethods, made.nestedTypes = {}, {}
 end
 
-revisions.emptiedBy(emptied)
+revisions.emptiedBy(|made: any| -> emptied(made as Nominal))
 
 --- The nominal this process already allocated for `declarationKey`, or nil when it
 --- has none. Only a worker keeps keyed declarations, so outside one this is nil.
