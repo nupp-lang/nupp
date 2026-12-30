@@ -1,0 +1,878 @@
+-- The check a store makes when only the running program can tell whether it closes a
+-- cycle of claims (nupp.runtime.core.ownershipcheck). Random programs make, link and
+-- let go of records, lists, tables and regions, and before each store a search of the
+-- real heap, which only a test may do, says whether the store would close one. No
+-- accepted store may, and with every root gone nothing may be left. Common ways to
+-- build data have to be accepted, and rings refused.
+const native = require("nupp.runtime.vm.intrinsics")
+const arena = require("nupp.runtime.vm.arena")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const claims = require("nupp.runtime.vm.claims")
+const nativeobjects = require("nupp.runtime.vm.nativeobjects")
+const ownerorder = require("nupp.runtime.vm.ownerorder")
+const context = require("nupp.runtime.core.context")
+const guestscope = require("nupp.runtime.core.guestscope")
+const nativeclaims = require("nupp.runtime.core.claims")
+const claimtables = require("nupp.runtime.core.claimtables")
+const objects = require("nupp.runtime.core.objects")
+const ownershipcheck = require("nupp.runtime.core.ownershipcheck")
+
+-- The types: one with four `any`s, one that leads to itself alone, one that leads to
+-- that, one that holds nothing, and a list of `any`. The last two kinds aren't types.
+const NODE: uint64 = 1ULL
+const RING: uint64 = 2ULL
+const LINK: uint64 = 3ULL
+const LEAF: uint64 = 4ULL
+const LIST: uint64 = 5ULL
+const TABLE: uint64 = 6ULL
+const REGION: uint64 = 7ULL
+
+const SLOTS: uint64 = 4ULL
+const RECORD_BYTES: uint64 = 72ULL
+const ID: uint64 = 32ULL
+const FIRST_SLOT: uint64 = 40ULL
+
+const ROOTS: uint64 = 24ULL
+const CONTEXT_ROOM: uint64 = 1024ULL
+const WRONG: uint64 = 1000000000ULL
+const ALL_STEPS: uint64 = 0xffffffffULL
+
+-- A program: its context, its heap and claims, the roots, and what a search needs,
+-- which is a stamp for each object by its number and the owners it has still to go
+-- through.
+local struct Program
+    ctx: uint64
+    h: uint64
+    q: uint64
+    roots: uint64
+    stamps: uint64
+    stamp: uint64
+    pending: uint64
+    made: uint64
+    random: uint64
+    refused: uint64
+    needless: uint64
+    bad: uint64
+end
+
+local function miss(ok: boolean): uint64
+    if ok then
+        return 0ULL
+    end
+
+    return 1ULL
+end
+
+local function room(borrows a: arena.Arena*, bytes: uint64): uint64
+    @unsafe do
+        local raw = arena.alloc(a, bytes, 8ULL)
+        if raw == nil then
+            error("ownership units: no room")
+        end
+        local base = native.address(raw)
+        local i: uint64 = 0ULL
+        while i < bytes do
+            native.store64(native.pointer(base + i), 0, 0ULL)
+            i = i + 8ULL
+        end
+
+        return base
+    end
+end
+
+local function wordAt(at: uint64, index: uint64): uint64
+    return native.load64(native.pointer(at + index * 8ULL), 0)
+end
+
+local function put(at: uint64, index: uint64, word: uint64): nil
+    native.store64(native.pointer(at + index * 8ULL), 0, word)
+end
+
+-- A layout at word `at` with `places` places of `form`, a word apart.
+local function layout(base: uint64, number: uint64, at: uint64, stride: uint64, places: uint64, form: uint64): nil
+    put(base, number, at * 8ULL)
+    put(base, at, RECORD_BYTES)
+    put(base, at + 1ULL, stride)
+    put(base, at + 2ULL, places)
+    local i: uint64 = 0ULL
+    while i < places do
+        local offset = FIRST_SLOT + i * 8ULL
+        if stride ~= 0ULL then
+            offset = 0ULL
+        end
+        put(base, at + 3ULL + i, offset | form << 32ULL)
+        i = i + 1ULL
+    end
+end
+
+-- Sets up `p` with room for `limit` objects.
+local function open(borrows a: arena.Arena*, borrows h: heap.Heap*, p: Program*, limit: uint64, seed: uint64): nil
+    local layouts = room(a, 400ULL)
+    put(layouts, 0ULL, 5ULL)
+    layout(layouts, NODE, 8ULL, 0ULL, SLOTS, nativeobjects.VALUE)
+    layout(layouts, RING, 16ULL, 0ULL, SLOTS, nativeobjects.REFERENCE)
+    layout(layouts, LINK, 24ULL, 0ULL, SLOTS, nativeobjects.REFERENCE)
+    layout(layouts, LEAF, 32ULL, 0ULL, 0ULL, 0ULL)
+    layout(layouts, LIST, 40ULL, 8ULL, 1ULL, nativeobjects.VALUE)
+    put(layouts, 40ULL, nativeobjects.LIST_BYTES)
+    local groups = room(a, 48ULL)
+    put(groups, 0ULL, 5ULL)
+    put(groups, NODE, ownershipcheck.DYNAMIC)
+    put(groups, RING, 2ULL)
+    put(groups, LINK, 3ULL)
+    put(groups, LIST, ownershipcheck.DYNAMIC)
+    local services = room(a, native.sizeOf<guestscope.Services>())
+    @unsafe do
+        native.store64(
+            native.pointer(services),
+            native.fieldOffset<guestscope.Services>("heap"),
+            native.address(h as voidptr)
+        )
+        native.store64(
+            native.pointer(services),
+            native.fieldOffset<guestscope.Services>("arena"),
+            native.address(a as voidptr)
+        )
+        local at = room(a, CONTEXT_ROOM)
+        native.store64(native.pointer(at), context.SERVICE_SCOPE, services)
+        objects.start(native.pointer(at), layouts)
+        ownershipcheck.start(native.pointer(at), groups, false)
+        p.ctx = at
+        p.h = native.address(h as voidptr)
+        p.q = nativeclaims.queueOf(native.pointer(at))
+        p.roots = room(a, ROOTS * 8ULL)
+        p.stamps = room(a, (limit + 2ULL) * 8ULL)
+        p.pending = room(a, (limit + 2ULL) * 8ULL)
+        p.stamp = 0ULL
+        p.made = 0ULL
+        p.random = seed
+        p.refused = 0ULL
+        p.needless = 0ULL
+        p.bad = 0ULL
+        local i: uint64 = 0ULL
+        while i < ROOTS do
+            put(p.roots, i, values.NIL)
+            i = i + 1ULL
+        end
+    end
+end
+
+local function roll(p: Program*, below: uint64): uint64
+    @unsafe do
+        local x = p.random
+        x = x ~ (x << 13ULL)
+        x = x ~ (x >> 7ULL)
+        x = x ~ (x << 17ULL)
+        p.random = x
+
+        return (x >> 20ULL) % below
+    end
+end
+
+local function ownerOf(object: uint64): uint64
+    return @unsafe native.address(nativeobjects.counted(native.pointer(object) as heap.Header*) as voidptr)
+end
+
+-- The kind of the object at `object`, one of those above. A member of a region is a
+-- node.
+local function kindOf(object: uint64): uint64
+    @unsafe do
+        local o = native.pointer(object) as heap.Header*
+        if o.kind as uint64 == heap.KIND_TABLE then
+            return TABLE
+        elseif o.aux as uint64 == nativeobjects.REGION then
+            return REGION
+        end
+
+        return o.aux as uint64
+    end
+end
+
+-- Where slot `slot` of a record or a list is.
+local function placeOf(object: uint64, slot: uint64): uint64
+    if kindOf(object) == LIST then
+        return @unsafe(native.pointer(object) as heap.Header*).auxPtr + (slot + 1ULL) * 8ULL
+    end
+
+    return object + FIRST_SLOT + slot * 8ULL
+end
+
+local function keyOf(slot: uint64): uint64
+    return values.TAG_INTEGER | (slot + 2ULL)
+end
+
+-- What slot `slot` holds, as a dynamic value.
+local function childOf(p: Program*, object: uint64, slot: uint64): uint64
+    local kind = kindOf(object)
+    if kind == TABLE then
+        return @unsafe claimtables.peek(
+            native.pointer(p.h) as heap.Heap*,
+            native.pointer(p.q) as claims.Queue*,
+            object,
+            keyOf(slot)
+        )
+    elseif kind == LEAF then
+        return values.NIL
+    end
+    local word = native.load64(native.pointer(placeOf(object, slot)), 0)
+    if kind == RING or kind == LINK then
+        if word == 0ULL then
+            return values.NIL
+        end
+        return values.TAG_OBJ | word
+    end
+
+    return word
+end
+
+local function numberOf(p: Program*, object: uint64): uint64
+    local kind = kindOf(object)
+    if kind == TABLE then
+        @unsafe do
+            local held = claimtables.peek(
+                native.pointer(p.h) as heap.Heap*,
+                native.pointer(p.q) as claims.Queue*,
+                object,
+                values.TAG_INTEGER | 1ULL
+            )
+            return held & values.PAYLOAD
+        end
+    elseif kind == LIST then
+        return @unsafe native.load64(native.pointer((native.pointer(object) as heap.Header*).auxPtr), 0)
+            & values.PAYLOAD
+    end
+
+    return native.load64(native.pointer(object + ID), 0)
+end
+
+-- Adds the owner of `value` to those the search has still to go through, by a member
+-- where it is a region, unless it was there before.
+local function visit(p: Program*, value: uint64, waiting: uint64): uint64
+    if not heap.isObject(value) then
+        return waiting
+    end
+    @unsafe do
+        local object = value & values.PAYLOAD
+        local number = numberOf(p, object)
+        if wordAt(p.stamps, number) == p.stamp then
+            return waiting
+        end
+        put(p.stamps, number, p.stamp)
+        put(p.pending, waiting, object)
+
+        return waiting + 1ULL
+    end
+end
+
+local function visitAll(p: Program*, object: uint64, waiting: uint64): uint64
+    local slot: uint64 = 0ULL
+    while slot < SLOTS do
+        waiting = visit(p, childOf(p, object, slot), waiting)
+        slot = slot + 1ULL
+    end
+
+    return waiting
+end
+
+-- Whether claims lead from the owner of `value` to that of the object at `holder`.
+local function leads(p: Program*, value: uint64, holder: uint64): boolean
+    @unsafe do
+        local wanted = ownerOf(holder)
+        p.stamp = p.stamp + 1ULL
+        local waiting = visit(p, value, 0ULL)
+        while waiting > 0ULL do
+            waiting = waiting - 1ULL
+            local object = wordAt(p.pending, waiting)
+            local owner = ownerOf(object)
+            if owner == wanted then
+                return true
+            end
+            if owner == object then
+                waiting = visitAll(p, object, waiting)
+            else
+                local member = nativeobjects.memberOf(owner)
+                while member ~= 0ULL do
+                    waiting = visitAll(p, member, waiting)
+                    member = native.load64(native.pointer(member - 16ULL), 0)
+                end
+            end
+        end
+
+        return false
+    end
+end
+
+local function letGo(p: Program*, value: uint64): nil
+    @unsafe nativeclaims.releaseAny(native.pointer(p.ctx), value)
+end
+
+local function retain(p: Program*, value: uint64): nil
+    @unsafe nativeclaims.claimAny(native.pointer(p.ctx), value)
+end
+
+-- A new object with one claim, as a dynamic value. Members of a region share a number,
+-- so that a search goes through each region once.
+local function make(p: Program*, kind: uint64): uint64
+    @unsafe do
+        local ctx = native.pointer(p.ctx)
+        local number = p.made + 1ULL
+        p.made = number
+        if kind == TABLE then
+            local table = objects.makeTable(ctx, 0ULL, 0ULL)
+            claimtables.store(
+                native.pointer(p.h) as heap.Heap*,
+                native.pointer(p.q) as claims.Queue*,
+                table,
+                values.TAG_INTEGER | 1ULL,
+                values.TAG_INTEGER | number
+            )
+
+            return values.TAG_OBJ | table
+        elseif kind == LIST then
+            local list = objects.makeList(ctx, LIST, SLOTS + 1ULL)
+            local o = native.pointer(list) as heap.Header*
+            put(o.auxPtr, 0ULL, values.TAG_INTEGER | number)
+            o.auxLen = SLOTS + 1ULL
+
+            return values.TAG_OBJ | list
+        elseif kind == REGION then
+            local region = objects.openRegion(ctx)
+            local last: uint64 = 0ULL
+            local i: uint64 = 0ULL
+            while i < 3ULL do
+                last = objects.makeWithin(ctx, NODE, region)
+                native.store64(native.pointer(last + ID), 0, number)
+                i = i + 1ULL
+            end
+
+            -- The claim of the one that opened it is now on the member.
+            return values.TAG_OBJ | last
+        end
+        local made = objects.make(ctx, kind)
+        native.store64(native.pointer(made + ID), 0, number)
+
+        return values.TAG_OBJ | made
+    end
+end
+
+-- Whether a slot of `holder` can hold `value` by its type.
+local function admits(holder: uint64, value: uint64): boolean
+    local kind = kindOf(holder)
+    if kind == LEAF then
+        return false
+    elseif kind == RING or kind == LINK then
+        return kindOf(value & values.PAYLOAD) == RING
+    end
+
+    return true
+end
+
+-- Puts `value`, nil or an object whose claim it takes, in a slot. Members of one region
+-- have no claim on each other.
+local function fill(p: Program*, holder: uint64, slot: uint64, value: uint64): nil
+    @unsafe do
+        local h = native.pointer(p.h) as heap.Heap*
+        local q = native.pointer(p.q) as claims.Queue*
+        if kindOf(holder) == TABLE then
+            claimtables.store(h, q, holder, keyOf(slot), value)
+            nativeclaims.settle(h, q, 4ULL)
+            return
+        end
+        local before = childOf(p, holder, slot)
+        local word = value
+        if kindOf(holder) == RING or kindOf(holder) == LINK then
+            word = value & values.PAYLOAD
+            if value == values.NIL then
+                word = 0ULL
+            end
+        end
+        native.store64(native.pointer(placeOf(holder, slot)), 0, word)
+        if heap.isObject(before) and ownerOf(before & values.PAYLOAD) ~= ownerOf(holder) then
+            letGo(p, before)
+        end
+        if heap.isObject(value) and ownerOf(value & values.PAYLOAD) == ownerOf(holder) then
+            letGo(p, value)
+        end
+    end
+end
+
+-- Whether the ranges of `holder` and `value` say that the value is below.
+local function apart(p: Program*, holder: uint64, value: uint64): boolean
+    @unsafe do
+        local order = native.pointer((native.pointer(p.q) as claims.Queue*).order) as ownerorder.Order*
+        local top = ownerOf(holder)
+        local below = ownerOf(value)
+
+        return ownerorder.lowOf(order, below) <= ownerorder.highOf(order, below)
+            and ownerorder.highOf(order, below) < ownerorder.lowOf(order, top)
+            and ownerorder.lowOf(order, top) <= ownerorder.highOf(order, top)
+    end
+end
+
+-- Stores `value`, whose claim it takes, as a program does. A search first says whether
+-- it may. Answers what the check did.
+local function store(p: Program*, holder: uint64, slot: uint64, value: uint64, searching: boolean): uint64
+    @unsafe do
+        local closes = searching and leads(p, value, holder)
+        local outcome = ownershipcheck.check(native.pointer(p.ctx), holder, value)
+        if outcome == ownershipcheck.REFUSED then
+            p.refused = p.refused + 1ULL
+            if not closes then
+                p.needless = p.needless + 1ULL
+            end
+            letGo(p, value)
+
+            return outcome
+        end
+        local object = value & values.PAYLOAD
+        if outcome == ownershipcheck.SAME_OWNER then
+            p.bad = p.bad + miss(ownerOf(object) == ownerOf(holder))
+            if ownerOf(holder) == holder then
+                -- No object here can hold itself without a claim.
+                letGo(p, value)
+                return outcome
+            end
+        else
+            p.bad = p.bad + miss(not closes)
+            if closes then
+                letGo(p, value)
+                return outcome
+            end
+            if outcome >= ownershipcheck.NEW then
+                p.bad = p.bad + miss(apart(p, holder, object))
+            end
+        end
+        fill(p, holder, slot, value)
+
+        return outcome
+    end
+end
+
+local function rootOf(p: Program*, index: uint64): uint64
+    return @unsafe wordAt(p.roots, index)
+end
+
+local function setRoot(p: Program*, index: uint64, value: uint64): nil
+    @unsafe do
+        local before = wordAt(p.roots, index)
+        put(p.roots, index, value)
+        letGo(p, before)
+    end
+end
+
+-- One step of a random program.
+local function step(p: Program*): nil
+    local what = roll(p, 16ULL)
+    local at = roll(p, ROOTS)
+    local from = rootOf(p, at)
+    if what < 4ULL or not heap.isObject(from) then
+        setRoot(p, at, make(p, 1ULL + roll(p, 7ULL)))
+        return
+    end
+    local slot = roll(p, SLOTS)
+    local holder = from & values.PAYLOAD
+    if what < 11ULL then
+        local other = roll(p, ROOTS)
+        local value = rootOf(p, other)
+        if heap.isObject(value) and admits(holder, value) then
+            if what < 6ULL and other ~= at then
+                -- The value moves out of its root.
+                @unsafe put(p.roots, other, values.NIL)
+            else
+                retain(p, value)
+            end
+            store(p, holder, slot, value, true)
+        end
+    elseif what < 14ULL then
+        local child = childOf(p, holder, slot)
+        if heap.isObject(child) then
+            retain(p, child)
+            setRoot(p, roll(p, ROOTS), child)
+        end
+    elseif what == 14ULL then
+        if kindOf(holder) ~= LEAF then
+            fill(p, holder, slot, values.NIL)
+        end
+    else
+        setRoot(p, at, values.NIL)
+    end
+end
+
+-- Lets go of all roots, and counts what stays.
+local function close(p: Program*): nil
+    local i: uint64 = 0ULL
+    while i < ROOTS do
+        setRoot(p, i, values.NIL)
+        i = i + 1ULL
+    end
+    @unsafe do
+        local h = native.pointer(p.h) as heap.Heap*
+        local q = native.pointer(p.q) as claims.Queue*
+        nativeclaims.settle(h, q, ALL_STEPS)
+        p.bad = p.bad + miss(h.liveCount == 0ULL)
+        p.bad = p.bad + miss((native.pointer(q.order) as ownerorder.Order*).count == 0ULL)
+        ownershipcheck.stop(native.pointer(p.ctx))
+        objects.stop(native.pointer(p.ctx))
+    end
+end
+
+-- Runs a random program of `steps` steps. Answers how many checks failed, with
+-- `counting` 0, with 1 how many stores were refused, with 2 how many of those would
+-- have closed no cycle, and with 3 how many the order of owners was asked about.
+export function random(seed: uint64, steps: uint64, counting: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(67108864ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local p = native.pointer(room(a, native.sizeOf<Program>())) as Program*
+            open(a, h, p, steps, seed)
+            local i: uint64 = 0ULL
+            while i < steps do
+                step(p)
+                i = i + 1ULL
+            end
+            local ctx = native.pointer(p.ctx)
+            local asked = ownershipcheck.count(
+                ctx,
+                ownershipcheck.NEW
+            ) + ownershipcheck.count(ctx, ownershipcheck.ORDERED) + ownershipcheck.count(ctx, ownershipcheck.REFUSED)
+            close(p)
+            answer = p.bad
+            if counting == 1ULL then
+                answer = p.bad * WRONG + p.refused
+            elseif counting == 2ULL then
+                answer = p.bad * WRONG + p.needless
+            elseif counting == 3ULL then
+                answer = p.bad * WRONG + asked
+            end
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- A tree of nodes `height` deep, made from its leaves up, that all hold `shared`.
+local function tree(p: Program*, height: uint64, shared: uint64): uint64
+    local below = values.NIL
+    while height > 0ULL do
+        local made = make(p, NODE)
+        local object = made & values.PAYLOAD
+        if shared ~= values.NIL then
+            retain(p, shared)
+            store(p, object, 0ULL, shared, false)
+        end
+        if below ~= values.NIL then
+            store(p, object, 1ULL, below, false)
+            store(p, object, 2ULL, make(p, LIST), false)
+        end
+        below = made
+        height = height - 1ULL
+    end
+
+    return below
+end
+
+-- The ways to build data. Each is `count` steps.
+
+-- Trees, some with a shared part, that a table deep in others keeps.
+local function kept(p: Program*, root: uint64, shared: uint64, count: uint64): nil
+    local at = root
+    local i: uint64 = 0ULL
+    while i < 8ULL do
+        local inner = make(p, NODE)
+        retain(p, inner)
+        store(p, at & values.PAYLOAD, 1ULL, inner, false)
+        letGo(p, inner)
+        at = inner
+        i = i + 1ULL
+    end
+    i = 0ULL
+    while i < count do
+        local with = values.NIL
+        if i & 1ULL ~= 0ULL then
+            with = shared
+        end
+        store(p, at & values.PAYLOAD, i & 3ULL, tree(p, 1ULL + i % 9ULL, with), false)
+        i = i + 1ULL
+    end
+end
+
+-- A chain that grows at its end, by a new object with what it holds.
+local function appended(p: Program*, root: uint64, shared: uint64, count: uint64): nil
+    local last = root & values.PAYLOAD
+    while count > 0ULL do
+        local made = make(p, NODE)
+        local object = made & values.PAYLOAD
+        retain(p, shared)
+        store(p, object, 0ULL, shared, false)
+        store(p, object, 3ULL, tree(p, 1ULL, shared), false)
+        store(p, last, 1ULL, made, false)
+        last = object
+        count = count - 1ULL
+    end
+end
+
+-- A chain that grows at its start, whose head moves into the new one.
+local function prepended(p: Program*, root: uint64, count: uint64): nil
+    @unsafe do
+        while count > 0ULL do
+            local made = make(p, NODE)
+            local head = childOf(p, root & values.PAYLOAD, 1ULL)
+            if head ~= values.NIL then
+                retain(p, head)
+                fill(p, root & values.PAYLOAD, 1ULL, values.NIL)
+                store(p, made & values.PAYLOAD, 1ULL, head, false)
+            end
+            store(p, root & values.PAYLOAD, 1ULL, made, false)
+            count = count - 1ULL
+        end
+    end
+end
+
+-- Things that go from one of four places to another, and new ones between the first
+-- two.
+local function moved(p: Program*, root: uint64, shared: uint64, count: uint64): nil
+    local i: uint64 = 0ULL
+    while i < SLOTS do
+        store(p, root & values.PAYLOAD, i, make(p, LIST), false)
+        i = i + 1ULL
+    end
+    local held = tree(p, 6ULL, shared)
+    while count > 0ULL do
+        local place = childOf(p, root & values.PAYLOAD, roll(p, SLOTS)) & values.PAYLOAD
+        local slot = roll(p, SLOTS)
+        local there = childOf(p, place, slot)
+        retain(p, there)
+        fill(p, place, slot, values.NIL)
+        store(p, place, slot, held, false)
+        held = there
+        if held == values.NIL then
+            held = tree(p, 1ULL + roll(p, 6ULL), shared)
+        end
+        count = count - 1ULL
+    end
+    letGo(p, held)
+end
+
+-- New objects in one table, each of which soon gets a note that holds an older one.
+local function noted(p: Program*, shared: uint64, count: uint64): nil
+    while count > 0ULL do
+        local made = make(p, NODE)
+        local i = roll(p, ROOTS)
+        retain(p, made)
+        store(p, shared & values.PAYLOAD, i & 3ULL, made, false)
+        local older = rootOf(p, i)
+        if older ~= values.NIL then
+            local note = make(p, TABLE)
+            retain(p, older)
+            store(p, note & values.PAYLOAD, 0ULL, older, false)
+            store(p, made & values.PAYLOAD, 1ULL, note, false)
+        end
+        setRoot(p, i, made)
+        count = count - 1ULL
+    end
+end
+
+-- Links between the same few objects, each held by many, that change all the time and
+-- always lead from one with a higher number to one with a lower, or `through` a new one
+-- between the two. The order can't tell all of these from cycles.
+local function crossed(p: Program*, through: boolean, count: uint64): nil
+    local i: uint64 = 0ULL
+    while i < ROOTS do
+        setRoot(p, i, make(p, NODE))
+        i = i + 1ULL
+    end
+    while count > 0ULL do
+        local low = roll(p, ROOTS - 1ULL)
+        local high = low + 1ULL + roll(p, ROOTS - 1ULL - low)
+        local older = rootOf(p, low)
+        retain(p, older)
+        if through then
+            local note = make(p, NODE)
+            store(p, note & values.PAYLOAD, 0ULL, older, false)
+            older = note
+        end
+        store(p, rootOf(p, high) & values.PAYLOAD, roll(p, SLOTS), older, false)
+        count = count - 1ULL
+    end
+end
+
+-- A chain that gets new objects at places all over it, each after the one a root names.
+local function inserted(p: Program*, root: uint64, count: uint64): nil
+    local i: uint64 = 0ULL
+    while i < ROOTS do
+        retain(p, root)
+        setRoot(p, i, root)
+        i = i + 1ULL
+    end
+    while count > 0ULL do
+        local place = rootOf(p, roll(p, ROOTS))
+        local before = place & values.PAYLOAD
+        local after = childOf(p, before, 1ULL)
+        retain(p, place)
+        local made = make(p, NODE)
+        if after ~= values.NIL then
+            retain(p, after)
+            store(p, made & values.PAYLOAD, 1ULL, after, false)
+        end
+        retain(p, made)
+        setRoot(p, roll(p, ROOTS), made)
+        store(p, before, 1ULL, made, false)
+        letGo(p, place)
+        count = count - 1ULL
+    end
+end
+
+-- Builds data in way `way`, which never has a cycle. Answers how many stores were
+-- refused.
+export function built(way: uint64, count: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(67108864ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local p = native.pointer(room(a, native.sizeOf<Program>())) as Program*
+            open(a, h, p, 1ULL, 88172645463325252ULL)
+            local root = make(p, NODE)
+            local shared = make(p, TABLE)
+            retain(p, shared)
+            store(p, root & values.PAYLOAD, 0ULL, shared, false)
+            if way == 1ULL then
+                kept(p, root, shared, count)
+            elseif way == 2ULL then
+                appended(p, root, shared, count)
+            elseif way == 3ULL then
+                prepended(p, root, count)
+            elseif way == 4ULL then
+                moved(p, root, shared, count)
+            elseif way == 5ULL then
+                noted(p, shared, count)
+            elseif way == 8ULL then
+                inserted(p, root, count)
+            else
+                crossed(p, way == 7ULL, count)
+            end
+            letGo(p, root)
+            letGo(p, shared)
+            close(p)
+            answer = p.bad * WRONG + p.refused
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- Rings of `length` objects of each kind. The store that would close one is refused,
+-- and it stays refused, whichever object the chain was begun at.
+export function rings(length: uint64): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local p = native.pointer(room(a, native.sizeOf<Program>())) as Program*
+            open(a, h, p, 16384ULL, 88172645463325252ULL)
+            local kind = NODE
+            while kind <= REGION do
+                local start: uint64 = 0ULL
+                while (kind <= RING or kind >= LIST) and start < length do
+                    local i: uint64 = 0ULL
+                    while i < length do
+                        setRoot(p, i, make(p, kind))
+                        i = i + 1ULL
+                    end
+                    i = 0ULL
+                    while i < length do
+                        local at = (start + i) % length
+                        local next = rootOf(p, (at + 1ULL) % length)
+                        retain(p, next)
+                        local outcome = store(p, rootOf(p, at) & values.PAYLOAD, 0ULL, next, true)
+                        p.bad = p.bad + miss((outcome == ownershipcheck.REFUSED) == (i + 1ULL == length))
+                        i = i + 1ULL
+                    end
+                    retain(p, rootOf(p, (start + length) % length))
+                    p.bad = p.bad + miss(
+                        store(
+                            p,
+                            rootOf(p, (start + length - 1ULL) % length) & values.PAYLOAD,
+                            1ULL,
+                            rootOf(p, start),
+                            true
+                        ) == ownershipcheck.REFUSED
+                    )
+                    start = start + 1ULL
+                end
+                kind = kind + 1ULL
+            end
+            close(p)
+            answer = p.bad
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
+
+-- What each step settles, and that counting refuses nothing.
+export function outcomes(): uint64
+    local answer: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local p = native.pointer(room(a, native.sizeOf<Program>())) as Program*
+            open(a, h, p, 64ULL, 1ULL)
+            local ctx = native.pointer(p.ctx)
+            local node = make(p, NODE)
+            local ring = make(p, RING)
+            local link = make(p, LINK)
+            local leaf = make(p, LEAF)
+            local other = make(p, NODE)
+            local at = node & values.PAYLOAD
+            local bad = miss(ownershipcheck.check(ctx, at, values.NIL) == ownershipcheck.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, at, 0x3ff8000000000000ULL) == ownershipcheck.NOTHING)
+            bad = bad + miss(ownershipcheck.checkAddress(ctx, at, 0ULL) == ownershipcheck.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, at, leaf) == ownershipcheck.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, at, node) == ownershipcheck.SAME_OWNER)
+            bad = bad + miss(ownershipcheck.check(ctx, at, ring) == ownershipcheck.OTHER_GROUP)
+            bad = bad + miss(ownershipcheck.check(ctx, link & values.PAYLOAD, ring) == ownershipcheck.OTHER_GROUP)
+            bad = bad + miss(ownershipcheck.check(ctx, at, other) == ownershipcheck.NEW)
+            bad = bad + miss(ownershipcheck.check(ctx, at, other) == ownershipcheck.ORDERED)
+            retain(p, other)
+            fill(p, at, 0ULL, other)
+            bad = bad + miss(ownershipcheck.check(ctx, other & values.PAYLOAD, node) == ownershipcheck.REFUSED)
+            bad = bad + miss(ownershipcheck.count(ctx, ownershipcheck.NOTHING) == 4ULL)
+            bad = bad + miss(ownershipcheck.count(ctx, ownershipcheck.OTHER_GROUP) == 2ULL)
+            bad = bad + miss(ownershipcheck.count(ctx, ownershipcheck.ORDERED) == 1ULL)
+            bad = bad + miss(ownershipcheck.count(ctx, ownershipcheck.REFUSED) == 1ULL)
+            -- What lasts can be in a ring, as nothing would free it.
+            local lasting = make(p, NODE)
+            heap.objectHeader(lasting).epoch = nativeobjects.IMMORTAL
+            bad = bad + miss(ownershipcheck.check(ctx, at, lasting) == ownershipcheck.NOTHING)
+            bad = bad + miss(ownershipcheck.check(ctx, lasting & values.PAYLOAD, node) == ownershipcheck.NOTHING)
+            -- From here on it only counts.
+            local q = native.pointer(p.q) as claims.Queue*
+            (native.pointer(q.order) as ownershipcheck.Checks*).counting = 1ULL
+            bad = bad + miss(ownershipcheck.check(ctx, other & values.PAYLOAD, node) == ownershipcheck.COUNTED)
+            bad = bad + miss(ownershipcheck.count(ctx, ownershipcheck.REFUSED) == 2ULL)
+            letGo(p, node)
+            letGo(p, ring)
+            letGo(p, link)
+            letGo(p, leaf)
+            letGo(p, other)
+            nativeclaims.settle(h, q, ALL_STEPS)
+            bad = bad + miss(h.liveCount == 1ULL)
+            ownershipcheck.stop(ctx)
+            bad = bad + miss(ownershipcheck.check(ctx, at, node) == ownershipcheck.NOTHING)
+            objects.stop(ctx)
+            answer = bad
+            heap.destroy(h)
+        end
+    end
+
+    return answer
+end
