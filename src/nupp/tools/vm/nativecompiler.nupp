@@ -14,6 +14,7 @@ its functions, one a line.
 ]]
 
 local fs = require("nupp.compiler.fs")
+const guestbuild = require("nupp.core.guestbuild")
 const memories = require("nupp.core.ir.memory")
 const modules = require("nupp.core.ir.module")
 const nativeprogram = require("nupp.core.nativeprogram")
@@ -56,10 +57,23 @@ local function read(path: string): string
     return bytes
 end
 
--- The case `name`, where the sources a build writes are there first.
+-- Where a case's own modules are checked (nupp.core.guestbuild).
+const STAGE = "build/core-guest-programs/source"
+
+-- Writes the modules of the cases where a build checks them.
+local function stage(root: string): nil
+    for _, fixture in ipairs(guestbuild.fixtures()) do
+        local path = fs.join(fs.join(root, STAGE), (fixture.module:gsub("%.", "/")) .. ".nupp")
+        assert(fs.mkdir((path:gsub("/[^/]+$", ""))))
+        write(path, fixture.source)
+    end
+end
+
+-- The case `name`, where the sources a build reads are there first.
 local function build(root: string, name: string): Native
     local declarations = require("nupp.build.declarations")
     declarations.write(root, {declarations.STEP_PATH, declarations.BUILDERS_PATH})
+    stage(root)
 
     return typedbuild.native(name)
 end
