@@ -127,6 +127,16 @@ edit that preserves live field types still changes the function revision.
 Treat the compiler's mapped private tables as disposable caches. Only
 the portable encoder defines the interchange format.
 
+Map portable modules through [checked views](typed-bytecode.md#verification-and-trust).
+A compiler query and the language server can read the same sealed
+generation without rebuilding its IR. Retain the backing with each
+outstanding view. Keep mutable query state and bindings in separate
+tables. Track the local ID assignments consumed by each section.
+A body edit can reuse bytes if all referenced assignments and facts
+still match. If canonical order shifts an ID, remap affected references
+during emission even when no source recheck was needed. Compare with a
+clean write. Never rewrite pages still visible to an older query.
+
 Key native code independently by the graph, target, ABI, CPU features,
 profile and backend revision. Rebuild invalidated functions, update
 relocations and relink the affected image. Measure the entire edit to a

@@ -4,8 +4,8 @@ category: Compiler
 
 # Portable IR and direct interpretation
 
-The compiler serializes the checked graph for reuse on any target. An
-optional interpreter can execute that graph without translating it.
+The compiler writes portable typed IR as indexed binary tables. The
+optional interpreter can execute verified records in a read-only mapping.
 
 ```text
 entry(%a: i64, %b: i64)
@@ -27,10 +27,18 @@ swapped(%x: i64, %y: i64)
 - R8. Native-only programs have no dependency on interpreter dispatch.
 - R9. Isolate legacy decoding until the seed and image obligations end.
 - R10. Preserve the [bootstrap rules](../../../AGENTS.md#the-stage-zero-compiler).
-- R11. Decode bounded function sections in one forward read. Bound
-  verification separately for each function and the entire admitted unit.
+- R11. Check each selected section's framing in one forward pass.
+  Bound graph verification per function and per admitted unit.
 - R12. Separate wire compatibility from semantic, continuation and target
   compatibility. Preserve deterministic encodings across supported hosts.
+- R13. Use dense, scoped integer IDs and direct table indexing for every
+  entity reference. Resolve external identities once per binding.
+- R14. Require read-only memory mapping and zero-copy loading on compatible
+  hosts. Both consumers read the verified bytes without reconstructing the
+  graph or allocating an object per operation.
+- R15. Support selective admission and keep unused functions and cold
+  debug data out of the load path. Pin immutable backing for live views.
+- R16. Measure the binary layouts before fixing the production stride.
 
 ## Design
 
@@ -47,23 +55,69 @@ without generating an executable or starting a VM.
 
 Keep the operation registry independent of private table layouts. Give
 each operation a stable tag, operand and result rules, effects and
-feature requirements. Publish the directory, counts, field widths,
+feature requirements. Specify the directory, counts, field widths,
 canonical ordering, required features and supported version matrix with
-the first writer. See [the wire contract][wire] for compatibility and
-[the example][example] for a small test registry.
+the first writer. Keep these encodings private until [migration][cutover]
+measures the compiler and server on the native path. See the
+[wire contract][wire] and [test registry][example].
 
-Use one bounded forward decoder for each supported portable schema.
-Resolve references in the decoded tables. Verify control flow and
-dominance, then solve flow facts with a worklist. Revisit successors
-when inputs change. Join possible escapes conservatively and require
-initialization and ownership on every edge that uses them. Check
-recursive summaries together before admitting a group. Charge work
-against local and aggregate budgets even when an input is well formed.
-A verified cache entry depends on the verifier revision and all facts
-it used. No file can mark itself trusted.
+[cutover]: stencil-tier.md#migration
+
+Assign dense local IDs after canonical ordering. Represent repeated
+types, signatures, constants and names once. Use table-relative ranges
+for operand lists and variable-length records. Reject references outside
+the expected scope. Never trust a host pointer or compiler interning ID.
+
+Precompute section extents with checked arithmetic. Write directly into
+the canonical ranges, including zero padding. A streaming writer can
+stage lengths or seek back to a private directory before publication.
+Keep publication atomic. Test byte equality for both writing strategies.
 
 [wire]: ../../design/planning/rewrite-core/typed-bytecode.md#image-format
 [example]: ../../design/compiler/portable-ir-examples.md#binary-encoding
+
+### Mapped access
+
+Open a stable, uncompressed, addressable module through the platform's
+read-only mapping facility. Use the same immutable table interface for a
+mapping, a bounded input buffer and a graph under construction once sealed.
+Read specified fields at checked offsets. Native structure padding and
+alignment never determine the bytes. The interpreter fetches records
+directly. The backend can select from the same view. Scratch arrays for
+verification and mutable tables for optimization have separate lifetimes.
+
+Pin each generation from validation through the last frame, task,
+compiler query, borrowed string or plugin that can still read it. Replace
+a file by publishing a different immutable generation. A read-only view
+of a file another writer can truncate is insufficient. Require stable
+backing or take a bounded private copy before validating untrusted bytes.
+If stability cannot be established, refuse the load. Never resume using
+a stale raw address.
+
+Use bounded buffering for streams, unavailable mappings and incompatible
+representations. Reject invalid sizes before staging. A byte-swapping
+accessor can still read in place. Count any copied bytes and the reason.
+The fallback must enforce the same semantics, budgets and rejection
+rules. No fallback retries an invalid module under weaker checks.
+
+### Selective verification
+
+Check directory bounds, alignment, overlap and declared features before
+building views. Index types and functions without scanning their bodies.
+Separate manifest integrity from per-section checks so opening one
+export need not read every payload. Verify the selected dependency
+closure before exposing an entry. Include initializers, imported
+assumptions, reachable indirect targets and recursive groups. A later
+request for an unrelated body runs its own admission first. Never let a
+deferred failure expose a partial group or rerun committed initializers.
+
+Resolve references through the checked views. Verify control flow and
+dominance, then solve flow facts with a bounded worklist. Revisit
+successors when inputs change. Join possible escapes conservatively.
+Require initialization and ownership on every edge that uses them.
+Charge each visit to local and aggregate budgets. Key validation reuse
+by immutable bytes, verifier revision, capabilities and all consumed
+facts. A file cannot mark itself trusted.
 
 ### Frames and dispatch
 
@@ -110,12 +164,15 @@ neither can still call trusted prebuilt native modules.
 
 ### Measurement
 
-Measure in-memory size, encoded bytes, decode time, graph verification,
-interpretation, native startup and first plugin call separately. Report
-edges visited, worklist updates and peak temporary bytes as functions
-grow. Expect near-linear behavior on ordinary compiler and server
-functions. Record pathological joins and loops separately. Checked tasks
-describe the current VM.
+Use the [layout benchmarks][bench] to compare the control with 12-,
+16- and 20-byte records on identical inputs. Count operand pools and
+all auxiliary tables. Record payload copies, allocation counts and
+bytes touched separately from virtual mapping size, resident pages and
+verifier scratch. Report startup through first result, serialization,
+interpretation, traversal and native consumption. Record worklist visits
+and pathological joins independently. Checked tasks describe the old VM.
+
+[bench]: ../../design/compiler/portable-ir-layout.md
 
 <!-- task-graph -->
 ```mermaid
@@ -127,9 +184,12 @@ graph TD
   end
   subgraph phase_interp_lowering["interp-lowering Build the portable typed graph"]
     interp_lower_core["interp-lower-core Lower checked declarations directly to IR (R2)"]
-    interp_wire["interp-wire Define a portable registry and decoder (R2, R11, R12)"]
+    interp_index["interp-index Assign dense IDs and write indexed tables (R13)"]
+    interp_map["interp-map Load verified views of mapped and buffered IR (R11, R14, R15)"]
+    interp_layout["interp-layout Benchmark the candidate encodings (R16)"]
+    interp_wire["interp-wire Build a versioned writer and reader (R2, R11, R12)"]
     interp_wire_versions["interp-wire-versions Hold readers and writers to the version policy (R9, R10, R12)"]
-    interp_ir_verify["interp-ir-verify Verify portable graphs (R4, R5, R11)"]
+    interp_ir_verify["interp-ir-verify Verify portable graphs (R4, R5, R11, R15)"]
     interp_lower_placement["interp-lower-placement Record placement in the allocation opcodes (R4)"]
     interp_lower_generics["interp-lower-generics Lower generic instantiations once per build"]
     interp_verifier["interp-verifier Verify images by one linear pass (R5)"]
@@ -163,7 +223,10 @@ graph TD
   interp_generator --> interp_binding_times
   interp_binding_times --> interp_format
   interp_format --> interp_lower_core
-  interp_lower_core --> interp_wire
+  interp_lower_core --> interp_index
+  interp_index --> interp_map
+  interp_map --> interp_layout
+  interp_layout --> interp_wire
   interp_wire --> interp_wire_versions
   interp_wire_versions --> interp_ir_verify
   interp_ir_verify --> interp_lower_placement
@@ -201,14 +264,23 @@ graph TD
 - [ ] `interp-lowering` Build the portable typed graph (**PHASE**)
   - [ ] `interp-lower-core` Lower checked declarations directly to IR (R2)
     - Round trip typed blocks, loops with simultaneous argument swaps, imported calls, generics and initialized result prefixes. Verify deterministic encodings across worker counts.
-  - [ ] `interp-wire` Define a portable registry and decoder (R2, R11, R12)
-    - Door: one-way: portable modules expose stable operation tags, section framing, version rules and required features to external readers.
-    - Document the production registry and freeze golden sections for it. Independently exercise the [example registry](../../design/compiler/portable-ir-examples.md#binary-encoding) through the same decoding rules. Re-encode all 108 bytes exactly. Evaluate the loaded subtraction on 1 and 3 and obtain 4294967294.
+  - [ ] `interp-index` Assign dense IDs and write indexed tables (R13)
+    - Check [direct lookup](../../design/compiler/portable-ir-examples.md#indexed-lookup), repeated and recursive types, forward references and empty ranges. Reject out-of-scope IDs, an index at the count, overflow and misalignment. Show that lookup reads no preceding rows.
+    - With perturbed intern IDs, worker counts and output chunk sizes, emit identical bytes. Check the chosen sizing or backpatch strategy against the declared extents. Check that source paths and optional debug rows can be omitted without changing executable IDs.
+  - [ ] `interp-map` Load verified views of mapped and buffered IR (R11, R14, R15)
+    - Exercise each provisional layout through the same table accessors used by verification and direct interpretation. On supported file mappings require zero copied payload bytes, no per-operation heap objects and no reconstructed graph. Account for temporary verification storage separately.
+    - Compare mapped and buffered results and errors. Cover short reads, unaligned buffers, wrong byte order, size limits, replaced and truncated files, cancellation and a failed mapping. Reject unstable backing or stabilize it before checking. Never let an invalid input fall through to a less strict path.
+    - Hold a frame, borrowed constant and compiler reader across replacement, then release them in different orders. Each observes its own generation. Count mappings before and after the last release, including failure paths.
+  - [ ] `interp-layout` Benchmark the candidate encodings (R16)
+    - Implement the [candidate layouts](../../design/compiler/portable-ir-layout.md#candidate-records) in the harness. Verify the exact size cases, round trips, mapped reads and copy counts. Record provisional results for the writer and reader. Keep tags and strides private until `execution-layout`.
+  - [ ] `interp-wire` Build a versioned writer and reader (R2, R11, R12)
+    - Document the provisional registry and generate golden sections. Independently exercise the [example registry](../../design/compiler/portable-ir-examples.md#binary-encoding) through the same decoding rules. Re-encode all 108 bytes exactly. Evaluate the loaded subtraction on 1 and 3 and obtain 4294967294.
     - Reject each [bad section](../../design/compiler/portable-ir-examples.md#rejected-bytes), every truncated prefix, a wrapped range and overlapping sections before publication. Verify the failing byte offset or operation. Test a forward-only reader with split input buffers.
   - [ ] `interp-wire-versions` Hold readers and writers to the version policy (R9, R10, R12)
     - Read a supported older version and a newer minor with optional metadata. Reject unknown required sections, unsupported majors, unknown operation tags and missing ownership semantics. Verify the pinned seed still loads through its own reader.
     - Encode the same module with different worker counts, private IDs and target layouts. Require identical bytes for identical semantic inputs. A debug-only re-encoding preserves semantic revision and resume compatibility.
-  - [ ] `interp-ir-verify` Verify portable graphs (R4, R5, R11)
+  - [ ] `interp-ir-verify` Verify portable graphs (R4, R5, R11, R15)
+    - Open one entry of a 20,000-function fixture. Trace logical reads. No unrelated body or optional debug row is read. Corrupt an unused body and refuse it on first request. A corrupt dependency or initializer rejects the selected group before any effects. Exercise recursive and dynamic calls.
     - Refuse malformed ranges, non-dominating operands, stale imports, wrong edge types, unsupported versions, illegal ownership transfers and forged continuations. Both consumers use the same verdict.
     - Verify independent functions, recursive imports, loops carrying a moved value, conditional initialization and cancellation. Test a corrupt proof summary and a recursive group with one bad member. No initializer runs on rejection.
     - Count reads, allocations and worklist visits on scaled straight-line graphs, nested loops and dense joins. Test each limit at and beyond its bound, including many individually valid functions over the aggregate budget. Distinguish budget exhaustion from malformed input.
@@ -239,7 +311,7 @@ graph TD
 - [ ] `interp-conformance` Test the shared semantics (**PHASE**)
   - [ ] `interp-conformance-run` Move the conformance cases to IR (R6)
     - Replace VM opcode counts and source presence checks with graph assertions, verifier negatives and behavioral cases. Keep legacy decoder fixtures. Retire JIT-specific expectations with their implementation.
-    - Run generated and hand-written programs directly on decoded graphs. Retain expected results independent of either executor.
+    - Run generated and hand-written programs directly on verified mapped and buffered views. Retain expected results independent of either executor.
     - Cover checked and wrapping operations, shifts at width boundaries, float conversions, signed zero, NaN storage, evaluation order, iteration, weak observations and cleanup. Replay refuses unsupported nondeterminism. Test both direct and callback effects.
   - [x] `interp-random-programs` Check the interpreter on generated programs (R6)
     - The check generates programs with records that own and log their `close` in blocks, loops, early returns, `break`, moves and a call's second or later result, `uint64` values and literals above the largest `int64`, and native units with 8 to 64 bit signed and unsigned fields written from more than one width, and runs each on the new interpreter against results it derives independently: each exit closes the remaining owners once in reverse order, and unsigned order, division and text match integer fixtures.

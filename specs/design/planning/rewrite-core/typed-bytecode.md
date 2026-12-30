@@ -6,8 +6,8 @@ category: Compiler
 # Portable typed IR
 
 Nupp has one executable intermediate representation (IR). A build can
-compile it to native code, save it for another target or run it directly
-with the optional interpreter.
+compile it to native code or write it once for another host to map,
+verify and interpret directly without copying the graph.
 
 ```text
 function increment(%n: i64) -> i64
@@ -46,17 +46,22 @@ See [migration](../../../todo/compiler/native-code.md#cutover) for its lifetime.
 | Serialized typed IR | Exchange the same functions between tools and hosts | Encoding under a declared version and feature set |
 | Machine IR | Select instructions and allocate registers | Target, ABI, lowering strategy and compiler revision |
 
-The first two obey one operation contract. Decode once into the working
-graph. Compile or interpret that graph without a second portable
-instruction set. Machine IR is disposable. A native application can omit
-both portable bodies and interpreter dispatch.
+The first two obey one operation contract. The verifier, interpreter and
+native compiler must accept the same read-only graph view. It can refer
+to compiler tables or directly to a mapped file. The interpreter reads
+operands in place and keeps activation values and resolved imports
+private. Dispatch must work without building an array of handler objects.
+Mutable passes can build private working tables for just the functions
+they change. Machine IR is disposable. A native application can omit
+portable bodies and dispatch.
 
 ### Instruction words
 
 A function is a set of flat tables. A block names its parameters, a range
-of operations and its terminator. An operation names its kind, operand
-range, result types, source location and successors. Lists of operands,
-edge arguments and switch arms use counted ranges. A branch binds all
+of operations and its terminator. An operation names its kind, operands,
+results and successors. Value rows give result types. Source maps use
+operation IDs. Store operands inline or in counted ranges. Use ranges
+for edge arguments and switch arms. A branch binds all
 destination parameters simultaneously, including on loop back edges.
 
 The operation number names a meaning in the wire registry. A local
@@ -65,11 +70,32 @@ parameter is an SSA definition. Each incoming edge supplies the same
 arity, types and ownership conventions. Read all sources before binding
 destinations. A loop edge `next(%b, %a)` swaps two parameters.
 
-Use dense private IDs and side tables for construction and analysis.
-Serialize canonical declaration and graph order independently of hash
-iteration, worker scheduling, allocator addresses and native structure
-padding. Remap references consistently. A wire ID never indexes a
-different module or a process-global table implicitly.
+All portable references to IR entities use dense, zero-based integer IDs
+in a declared space. Use `u32` indices. The table count is an exclusive
+bound. Zero names the first row. Encode absence separately. Operation
+kinds are stable registry tags, distinct from local operation IDs.
+
+| Scope | ID spaces | Example |
+| --- | --- | --- |
+| Module | Types, fields, signatures, functions, constants, strings, generic instances, imports, continuation schemas | A type row for `Array<Document>` refers to the element type by ID. Each use stores one type ID. |
+| Function | Blocks, operations, values and continuation points | Operand 7 names value 7 in this function alone. |
+| Linked artifact | Imported definitions and external bindings | A module import ID indexes a checked binding for this generation. |
+
+Intern repeated descriptions once per module. A recursive type can
+reference a later row. Resolve imports by stable identity into private
+bindings. Preserve the mapped bytes. For fixed-width rows, compute
+`base + id * stride` after checking the ID, multiplication and range.
+Index variable-sized data by a fixed-width directory of offsets and
+lengths. No lookup scans earlier entries or reparses a type name.
+
+Assign wire IDs in canonical declaration and graph order independently
+of hash iteration, scheduling and allocation. Translate private IDs at
+write time. A saved object, function or field names its stable identity
+and revision where required. When a module changes, resolve those names
+once to the new local IDs. A local number alone cannot cross generations.
+See [the indexed lookup example][indexed].
+
+[indexed]: ../../compiler/portable-ir-examples.md#indexed-lookup
 
 ### Slots and kinds
 
@@ -216,14 +242,36 @@ debug names. It must retain the identities used by calls and restoration.
 ### Image format
 
 The manifest names the format version, required semantic features,
-imports, schemas, function revisions and content digests. A directory
-of independently addressable function sections enables selective loading.
-Use fixed-width little-endian scalars, bounded indices, length-delimited
-sections and explicit encodings for optional data. Define every field
-width and tag in the writer and reader registry. Never recycle a tag
-with a new meaning. See [the binary example][wire] for byte order,
-table ranges and rejection cases.
+imports, schemas, function revisions and content digests. Require an
+uncompressed, memory-mappable binary with a bounded header and section
+directory. Each directory row specifies kind, flags, relative byte
+offset, length and the count and stride where applicable. Specify
+alignment, units, fixed widths and canonical zero padding in the schema.
+Use little-endian scalars. Never serialize native pointers, padding,
+compiler intern IDs or host-sized integers.
 
+| Area | Directly addressable contents |
+| --- | --- |
+| Shared tables | Strings and byte ranges, types, fields, signatures, instances, constants and bindings |
+| Function directory | One row per function with signature, body extent, summary, dependencies and resume schema references |
+| Function bodies | Flat blocks, value types, fixed-stride operation records, operand ranges and successor lists |
+| Required metadata | Ownership and effect contracts, cleanup, continuation maps and verification facts |
+| Cold metadata | Source maps, optional names and debug rows in independently skippable sections |
+
+Hot records use fixed widths with bounded side tables for extra operands
+and results. Keep cold metadata off hot pages where practical. Removing
+it must preserve execution and recovery. A distribution package can
+compress a module for transport. Unpack once to stable backing before
+mapping. Report that cost separately.
+
+Write tables directly in canonical order using a sizing pass or checked
+backpatches to private output. Publish complete immutable generations.
+Unchanged sections can be reused only when their ID dependencies still
+match. See [layout benchmarks][bench] for the record width decision
+and [binary encoding][wire] for a test registry. Register every field
+and tag. Never reuse a tag for another meaning.
+
+[bench]: ../../compiler/portable-ir-layout.md
 [wire]: ../../compiler/portable-ir-examples.md#binary-encoding
 
 | Identity | Determined by | Used for |
@@ -263,9 +311,16 @@ execute embedded machine code or silently fetch a missing plugin.
 
 ### Verification and trust
 
-Decode each selected section once in forward order. Resolve forward
-references against the tables after decoding. Verification can revisit
-the graph. Aim for near-linear work on ordinary functions. Bound
+On compatible hosts the normal load path must memory-map an immutable
+generation read-only and validate typed views in place. Zero-copy means
+zero bytes of table payload copied by the loader and no heap allocation
+per operation. It excludes neither page faults nor verification. Bounded
+scratch space, binding tables and runtime values are separate costs.
+An eager decode into a second graph violates this requirement.
+
+Check framing in one forward pass over each selected section. Resolve
+forward references through validated ranges. The graph verifier can
+revisit rows. Aim for near-linear work on ordinary functions. Bound
 adversarial work even for well-formed input.
 
 1. Check the envelope, required features and directory. Validate sizes,
@@ -278,10 +333,23 @@ adversarial work even for well-formed input.
    through joins and back edges until stable. Check resume schemas
    against derived live obligations. Recompute untrusted proof facts
    or reject them. A file cannot certify itself.
-4. Resolve capabilities and foreign bindings under host policy. Publish
-   only after the entire admitted unit passes, including dependencies
-   and recursive groups. A lazy body must pass before becoming callable.
-   No initializer can observe a partially admitted unit.
+4. Admit the requested entry and its dependency closure, including
+   initializers, recursive groups and reachable dynamic targets. Expand
+   the set conservatively when a summary lacks proof. Validate the
+   directory up front. Leave unrelated bodies and optional debug data
+   untouched. Verify each deferred unit before binding or calling it.
+   Check capabilities and foreign bindings before publication. Reject
+   the entire selected group before any initializer runs on failure.
+
+Read-only access alone cannot prevent another writer changing the file.
+Require stable bytes through the last use. Pin backing for every live
+view, including frames and pending tasks. Publish edits as new generations.
+If mapping is unavailable, the backing can change, or host access is
+incompatible, use a stable bounded buffer and the same verification rules.
+Use checked endian-aware reads. Report fallback reasons and bytes copied.
+See [mapped access][mapped] for lifetime and admission tests.
+
+[mapped]: ../../../todo/compiler/core-interpreter.md#mapped-access
 
 Enforce per-function and aggregate limits on records, memory, traversal
 and dataflow work. Charge each revisit to a finite budget. On exhaustion
@@ -297,8 +365,8 @@ Native artifacts require a separate trust decision.
 
 A second compact instruction stream would require a second operation
 contract and another conversion of ownership and continuation facts.
-An interpreter can precompute indices into the graph privately. Such a
-cache is disposable and has no serialized format or independent semantics.
+Private lookup caches must remain optional. Requiring a reconstructed
+dispatch record per operation would defeat direct mapped execution.
 
 ### Sources
 
@@ -317,7 +385,7 @@ where the models disagree.
 | [Rust MIR drop elaboration][mir] | Track places, moves, initialized fields and conditional drops on exits. | Infer storage and borrow relationships from ordinary Nupp declarations. Pending partial results must also survive a portable save. |
 | [Cranelift IR][clif] and [entity tables][entities] | Typed block parameters and dense handles for fast construction and lookup. | Keep logical types, ownership and suspension through serialization so a new target can recompile the same graph. Private indices may change. |
 | [MLIR language reference][mlir] | Simultaneous block argument binding and a declared contract for each operation. | Require one understood executable operation set. An unknown executable extension could hide a drop, effect or suspension. |
-| [WebAssembly validation][wasm] | Decode a portable instruction representation in one forward pass with explicit validation before execution. | SSA dominance and ownership at loop joins require graph analysis. Bound revisits separately from decoding. |
+| [WebAssembly validation][wasm] | Validate binary framing in one forward pass before execution. | Nupp validates views in place. SSA dominance and ownership at loop joins require separate, bounded graph analysis. |
 | [JVM stack map frames][jvm] | Check expected local and operand types at selected control-flow points. | Nupp checks typed block parameters and continuation schemas. Verification types alone cannot tell a loader which objects, results and cleanups to restore. |
 | [LLVM stack maps][maps] | Map runtime-required values to physical locations at selected native instructions. | Keep these locations in the target artifact. Portable saves name logical values so the destination can assign different locations. This is a design reference only. |
 | [Dart Kernel format][dart] and [reader][dart-reader] | Give the binary an explicit format version and check it on entry. | The Kernel reader checks an expected version. Nupp must also load supported older modules and the pinned bootstrap seed. |
