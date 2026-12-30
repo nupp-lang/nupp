@@ -28,9 +28,12 @@ local function gives(ctx: voidptr, value: uint64): uint64
 end
 
 local function tells(ctx: voidptr, truth: boolean): uint64
-    native.store64(ctx, nativestate.resultAt(0ULL), native.asWord(truth))
+    local value: uint64 = values.FALSE
+    if truth then
+        value = values.TRUE
+    end
 
-    return 0ULL
+    return gives(ctx, value)
 end
 
 local function wrong(ctx: voidptr, fault: uint64, a: uint64, b: uint64): uint64

@@ -204,7 +204,7 @@ local function stub(
 end
 
 --- The text of one function, whose calls are of the symbols `label` gives.
-export function text(
+export function alone(
     symbol: string,
     selected: Selected,
     exported: boolean,
