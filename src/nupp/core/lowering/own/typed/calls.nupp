@@ -157,7 +157,7 @@ end
 --- Calls the runtime function `name` with `arguments`, the context first, and the scope
 --- of the running service after them. It gives a word, which is `answer`, or nothing
 --- where `answer` is 0.
-export function enterRuntime(l: Lowering, name: string, arguments: {integer}, answer: integer): nil
+local function enterRuntime(l: Lowering, name: string, arguments: {integer}, answer: integer): nil
     l.last += 1
     local scope = l.last
     ir.append(l.f, ir.OP_LOAD, scope, state.POINTER, 1, l.context, 0, 0, l.layout.scope, 0)
