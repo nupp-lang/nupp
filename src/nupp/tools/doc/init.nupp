@@ -24,6 +24,7 @@ const {type Target} = require("nupp.tools.build.manifest")
 local diagnostics = require("nupp.compiler.diagnostics")
 local stringsMod = require("nupp.tools.doc.strings")
 local filesMod = require("nupp.tools.doc.files")
+local docblock = require("nupp.compiler.syntax.docblock")
 local extractMod = require("nupp.tools.doc.internal.extract")
 local lexerMod = require("nupp.compiler.syntax.lexer")
 local markdownMod = require("nupp.tools.doc.internal.markdown")
@@ -501,13 +502,56 @@ local function loadModules(root, config, settings, requested)
     -- Resolve exported type aliases before filtering implementation modules. A public
     -- alias owns its documentation name, while the declaring file owns the contract.
     -- Only explicit aliases project members; exporting an entire provider table does
-    -- not silently make every implementation detail a public declaration.
-    local function copy(value: any): any
-        if type(value) ~= "table" then
+    -- not silently make every implementation detail a public declaration. A record is
+    -- copied as one, so what reads it afterwards finds the type it declares.
+    local copy: function(any): any
+    copy = function(value: any): any
+        if value is docblock.Raise then
+            return docblock.Raise(type = value.type, text = value.text)
+        elseif value is docblock.Doc then
+            return docblock.Doc(
+                text = value.text,
+                params = copy(value.params) as {[string]: string},
+                returns = copy(value.returns) as {string},
+                raises = copy(value.raises) as {docblock.Raise},
+                fields = copy(value.fields) as {[string]: string},
+                typeargs = copy(value.typeargs) as {[string]: string},
+                tags = copy(value.tags) as {[string]: any}
+            )
+        elseif value is extractMod.Member then
+            return extractMod.Member(
+                name = value.name,
+                type = value.type,
+                text = value.text,
+                path = value.path,
+                params = copy(value.params) as {extractMod.Param},
+                returns = copy(value.returns) as {extractMod.Result},
+                forms = copy(value.forms) as {extractMod.Form}?,
+                raises = copy(value.raises) as {docblock.Raise},
+                lua = value.lua,
+                isFunction = value.isFunction,
+                instanceMethod = value.instanceMethod,
+                isMetamethod = value.isMetamethod,
+                isType = value.isType,
+                signature = value.signature,
+                stored = value.stored,
+                defaultValue = value.defaultValue,
+                constructionBlocked = value.constructionBlocked,
+                generatedConstructor = value.generatedConstructor,
+                isAlias = value.isAlias,
+                generics = value.generics,
+                typeargs = copy(value.typeargs) as {extractMod.TypeArg}?,
+                members = copy(value.members) as {extractMod.Member}?,
+                supertypes = copy(value.supertypes) as {string}?,
+                comptimeKind = value.comptimeKind,
+                annotations = copy(value.annotations) as {string}?,
+                annotationMember = value.annotationMember
+            )
+        elseif type(value) ~= "table" then
             return value
         end
-        local out = {}
-        for key, child in pairs(value) do
+        local out: {[any]: any} = {}
+        for key, child in pairs(value as {[any]: any}) do
             out[key] = copy(child)
         end
 
