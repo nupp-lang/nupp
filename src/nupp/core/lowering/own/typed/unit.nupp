@@ -48,7 +48,7 @@ local function capturesOf(views: {reading.Graph}): {[string]: {integer}}
             local kind = reading.operationAt(g, at)
             if kind == CLOSURE then
                 local types: {integer} = {}
-                for index = 1, reading.operandCount(g, at) do
+                for index = 1, reading.capturedBy(g, at) do
                     types[index] = reading.typeOf(g, reading.valueAt(g, reading.operandsFrom(g, at) + index - 1))
                 end
                 captures[(reading.immediatesOf(g, at).name) as string] = types
