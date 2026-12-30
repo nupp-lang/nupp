@@ -15,6 +15,7 @@ const reader = require("nupp.compiler.backend.reader")
 const runner = require("nupp.core.unitrunner")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
 const start = require("nupp.runtime.core.programdata")
+const nativemembers = require("nupp.core.nativemembers")
 const nativestate = require("nupp.runtime.core.nativestate")
 const modules = require("nupp.core.ir.module")
 const layouts = require("nupp.core.ir.layout")
@@ -33,6 +34,10 @@ const WORD_BYTES = 8
 const ENTRY_WORDS = 4
 const WORDS_PER_LINE = 8
 const BYTES_PER_LINE = 16
+
+-- The runtime function that calls a function object with a pack, which the program
+-- brings.
+const ENTER_DYNAMIC = "nupp.runtime.core.dynamic.call.enter"
 
 -- The runtime function that goes on with a frame, which the program brings.
 const ENTER = "nupp.runtime.core.continuation.enter"
@@ -53,6 +58,7 @@ const ENTRIES: {
 
 const RUN = "nupp_program_constants"
 const LAYOUTS = "nupp_program_layouts"
+const MEMBERS = "nupp_program_members"
 
 -- What the names of the runtime's functions start with, and where their source is.
 const RUNTIME = "nupp.runtime."
@@ -138,6 +144,34 @@ return v13
     )[1]
 end
 
+-- The function that calls the object it is given with a pack: through the adapter that
+-- the table at place `at` of the constants has for the object's layout, whose number is
+-- in the upper half of the header's second word.
+local function calling(at: integer): machine.Function
+    return reader.read(
+        (
+            [[
+function %%%s(i64, i64, i64, i64) -> i64 tail {
+sig0 = (i64, i64, i64) -> (i64, i64) tail
+block0(v0: i64, v1: i64, v2: i64, v3: i64):
+v4 = load.i64 v0+%d
+v5 = load.i64 v4+%d
+v6 = load.i64 v1+8
+v7 = iconst.i64 32
+v8 = ushr v6, v7
+v9 = iconst.i64 3
+v10 = ishl v8, v9
+v11 = iadd v5, v10
+v12 = load.i64 v11
+v13, v14 = call_indirect sig0, v12(v0, v1, v2)
+store.i64 v14, v0+%d
+return v13
+}
+]]
+        ):format(ENTER_DYNAMIC, nativestate.CONSTANTS as integer, at * WORD_BYTES, nativestate.STATUS as integer)
+    )[1]
+end
+
 -- What the runtime knows type `type_` of a module as: the number of its layout.
 local function layoutOf(type_: integer): integer
     return type_ + 1
@@ -164,7 +198,7 @@ local record Data
     symbol: function(string): string
 end
 
-local function laidOut(whole: Lowered, m: Module): ({Table}, {[string]: integer})
+local function laidOut(whole: Lowered, m: Module, adapters: {[string]: string}): ({Table}, {[string]: integer})
     local out: {Table}, numbers: {[string]: integer} = {}, {}
     local plain = shapes.closureTable(m.types, {})
     for type_ = 0, m.types.count - 1 do
@@ -176,12 +210,18 @@ local function laidOut(whole: Lowered, m: Module): ({Table}, {[string]: integer}
     for name in pairs(whole.captures) do
         names[#names + 1] = name
     end
+    for name in pairs(adapters) do
+        if whole.captures[name] == nil then
+            names[#names + 1] = name
+        end
+    end
     table.sort(names)
-    -- The function objects without captures share the first of these.
+    -- The function objects with neither captures nor an adapter share the first of
+    -- these.
     out[#out + 1] = plain
     numbers[""] = #out
     for _, name in ipairs(names) do
-        out[#out + 1] = whole.captures[name] as Table
+        out[#out + 1] = whole.captures[name] or plain
         numbers[name] = #out
     end
 
@@ -273,7 +313,14 @@ local function dataText(d: Data, target: string): string
         words[index + 1] = #words * WORD_BYTES
         layoutWords(t, words)
     end
-    local description: {integer | string} = {LAYOUTS, RUN, d.errors, d.packs, #d.entries // ENTRY_WORDS}
+    -- These are next to the constants, as the running program makes the names too.
+    local described = nativemembers.describe(d.m.types, d.m.types.count, #d.layouts, layoutOf)
+    for place, name in pairs(described.names) do
+        local label = d.symbol("name") .. "_" .. place
+        addText(d, label, bytes(name .. "\0"))
+        addEntry(d, start.NAME, #d.run + place - 1, label, #name)
+    end
+    local description: {integer | string} = {LAYOUTS, RUN, d.errors, d.packs, MEMBERS, #d.entries // ENTRY_WORDS}
     for _, word in ipairs(d.entries) do
         description[#description + 1] = word
     end
@@ -285,7 +332,9 @@ local function dataText(d: Data, target: string): string
         (".p2align 3\n%s:\n"):format(LAYOUTS),
         quads(words),
         (".p2align 3\n%s:\n"):format(RUN),
-        quads(#d.run > 0 and d.run or {0}),
+        quads(d.run),
+        MEMBERS .. ":\n",
+        quads(described.words),
         (".p2align 3\n.globl %s\n%s:\n"):format(name, name),
         quads(description)
     })
@@ -294,6 +343,10 @@ end
 --- A program: its IR, once each of its functions is lowered, and what there is besides.
 export type Source = {
     module: Module,
+
+    --- The function that calls each one with a pack, by name
+    --- (nupp.core.lowering.own.typed.adapters).
+    adapters: {[string]: string},
 
     --- The runtime's functions beside those the IR calls, what else is compiled with
     --- them, code of its own that isn't IR, and what C runs, all as
@@ -358,7 +411,7 @@ export function emit(
         nativestate.CONSTANTS as integer,
         layoutOf
     )
-    local tables, numbers = laidOut(whole, m)
+    local tables, numbers = laidOut(whole, m, source.adapters)
     local d = Data(
         whole = whole,
         m = m,
@@ -391,10 +444,19 @@ export function emit(
             resumes[id + 1] = d.symbol(resumed.name)
         end
     end
-    local place = #d.run
-    d.run[place + 1] = d.symbol("resumes")
+    local called: {integer | string} = {}
+    for number = 0, #tables do
+        called[number + 1] = 0
+    end
+    for name, adapter in pairs(source.adapters) do
+        called[(numbers[name] as integer) + 1] = d.symbol(adapter)
+    end
     addText(d, d.symbol("resumes"), quads(resumes))
+    addText(d, d.symbol("adapters"), quads(called))
+    local place = #d.run
+    d.run[place + 1], d.run[place + 2] = d.symbol("resumes"), d.symbol("adapters")
     code[ENTER] = {machine = entering(place), depth = 1}
+    code[ENTER_DYNAMIC] = {machine = calling(place + 1), depth = 1}
     local sources: {any} = {table.unpack(source.modules)}
     local roots: {{string}} = {table.unpack(source.roots)}
     addCalled(code, roots, sources)

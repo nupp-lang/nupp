@@ -14,3 +14,6 @@ export const OBJECT: uint64 = 3ULL
 
 --- A word to put in the object that place already has: how far into it, and the word.
 export const WORD: uint64 = 4ULL
+
+--- A string's dynamic value: the same two words as a string.
+export const NAME: uint64 = 5ULL

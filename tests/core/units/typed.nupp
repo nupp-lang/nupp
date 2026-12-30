@@ -15,6 +15,7 @@ local transport: any = loader("nupp.core.transportbundle")
 local sharedcache: any = loader("nupp.core.sharedcache")
 local ROOT: any = loader("nupp.core.compilerroot").resolve(arg[0], arg)
 local graph: any = loader("nupp.core.ir.graph")
+local adapters: any = loader("nupp.core.lowering.own.typed.adapters")
 local machine: any = loader("nupp.compiler.backend.ir")
 local reader: any = loader("nupp.compiler.backend.reader")
 local state: any = loader("nupp.core.lowering.own.typed.state")
@@ -382,6 +383,7 @@ const NAME = 2
 local text: any = graph.typeOf(all, "string")
 local named: any = graph.typeOf(all, "optional", {text})
 local callable: any = graph.typeOf(all, "function")
+local pack: any = graph.typeOf(all, "pack")
 const VARIABLES: any = {anything, named}
 
 -- Functions that the programs call as values.
@@ -483,6 +485,101 @@ do
     raising(kinds, g, {maybe})
 end
 
+-- Calls a function that captures something through a dynamic value, with a pack.
+do
+    local calls: any = {
+        parameters = {takes(pack, graph.REF)},
+        results = {takes(pack, graph.OWN)},
+        fails = true,
+        suspends = false,
+        frees = true
+    }
+    local g: any, p: any = program("packed")
+    local nobody: any = emit(g, "const.nil", maybe, {}, {own(maybe)})
+    local held: any = made(g, constant(g, 1000), nobody, {to = 2, passes = {nobody}})
+    local value: any = emit(
+        g,
+        "closure",
+        0,
+        {p[2], held},
+        {own(callable)},
+        {
+            name = "typed.adds",
+            owner = "shared",
+            signature = {
+                parameters = {takes(i64, graph.PLAIN), takes(node, graph.OWN)},
+                results = {},
+                fails = false,
+                suspends = false,
+                frees = false
+            }
+        },
+        {{to = 3, passes = {}}}
+    )
+    local called: any = emit(g, "any.of", callable, {value}, {own(anything)}, {owner = "shared"})
+    local first: any = emit(g, "any.of", i64, {p[1]}, {own(anything)}, {owner = "shared"})
+    local given: any = emit(g, "pack.make", 0, {first}, {own(pack)}, {owner = "shared"})
+    local gave: any = emit(g, "call.dynamic", 0, {called, given}, {own(pack)}, {signature = calls}, {
+        {to = 4, passes = {called, given}}
+    })
+    local result: any = emit(g, "pack.get", 0, {gave, constant(g, 0)}, {trialheap.ref(anything, gave)})
+    local whole: any = emit(g, "claim", anything, {result}, {own(anything)})
+    emit(g, "release", pack, {gave}, {})
+    local number: any = emit(g, "any.to", i64, {whole}, {plain(i64)}, nil, {{to = 5, passes = {whole, called, given}}})
+    emit(g, "release", anything, {called}, {})
+    emit(g, "release", pack, {given}, {})
+    emit(g, "return", 0, {number}, {})
+    raising(kinds, g, {maybe})
+    raising(kinds, g)
+    raising(kinds, g, {anything, pack})
+    raising(kinds, g, {anything, anything, pack})
+end
+
+-- Reads the number of a node by its name, and reads it again once that is `a`.
+do
+    local gets: any = {
+        parameters = {takes(anything, graph.REF), takes(anything, graph.REF)},
+        results = {takes(anything, graph.OWN)},
+        fails = true,
+        suspends = false,
+        frees = true
+    }
+    local sets: any = {
+        parameters = {takes(anything, graph.REF), takes(anything, graph.OWN), takes(anything, graph.OWN)},
+        results = {},
+        fails = true,
+        suspends = false,
+        frees = true
+    }
+    local g: any, p: any = program("fields")
+
+    local function name(): any
+        local constant_: any = emit(g, "const.string", 0, {}, {trialheap.ref(text, 0)}, {constant = "size"})
+        local claimed: any = emit(g, "claim", text, {constant_}, {own(text)})
+
+        return emit(g, "any.of", text, {claimed}, {own(anything)}, {owner = "shared"})
+    end
+
+    local nobody: any = emit(g, "const.nil", maybe, {}, {own(maybe)})
+    local held: any = made(g, p[2], nobody, {to = 2, passes = {nobody}})
+    local object: any = emit(g, "any.of", node, {held}, {own(anything)}, {owner = "shared"})
+    local key: any = name()
+    local lost: any = {{to = 3, passes = {object, key}}}
+    local before: any = emit(g, "table.get", 0, {object, key}, {own(anything)}, {signature = gets}, lost)
+    local one: any = emit(g, "any.to", i64, {before}, {plain(i64)}, nil, {{to = 4, passes = {before, object, key}}})
+    local new: any = emit(g, "any.of", i64, {p[1]}, {own(anything)}, {owner = "shared"})
+    emit(g, "table.set", 0, {object, name(), new}, {}, {signature = sets}, lost)
+    local after: any = emit(g, "table.get", 0, {object, key}, {own(anything)}, {signature = gets}, lost)
+    local two: any = emit(g, "any.to", i64, {after}, {plain(i64)}, nil, {{to = 4, passes = {after, object, key}}})
+    emit(g, "release", anything, {object}, {})
+    emit(g, "release", anything, {key}, {})
+    local thousand: any = emit(g, "mul.wrapping", i64, {one, constant(g, 1000)}, {plain(i64)})
+    emit(g, "return", 0, {emit(g, "add.wrapping", i64, {thousand, two}, {plain(i64)})}, {})
+    raising(kinds, g, {maybe})
+    raising(kinds, g, {anything, anything})
+    raising(kinds, g, {anything, anything, anything})
+end
+
 -- `a` calls that each wait for the next one.
 do
     local g: any, p: any = program("deep")
@@ -568,8 +665,8 @@ local function forwarding(name: any, count: any, callee: any): any
     return f
 end
 
--- The module of every program.
-local function module(): any
+-- The module of every program, and the adapters of the functions it has objects of.
+local function module(): (any, any)
     local functions: any = {}
     for _, list in ipairs({programs, helpers}) do
         for _, g in ipairs(list) do
@@ -577,21 +674,19 @@ local function module(): any
         end
     end
 
-    return modules.open(
-        memories.ofString(
-            seal.seal({
-                module = "typed",
-                types = all,
-                functions = functions,
-                entry = "",
-                methods = {},
-                imports = {},
-                variables = VARIABLES,
-                features = {}
-            })
-        ),
-        {}
-    )
+    local unit: any = {
+        module = "typed",
+        types = all,
+        functions = functions,
+        entry = "",
+        methods = {},
+        imports = {},
+        variables = VARIABLES,
+        features = {}
+    }
+    local called: any = adapters.add(unit)
+
+    return modules.open(memories.ofString(seal.seal(unit)), {}), called
 end
 
 -- The code beside the module's: what goes to a program, and what stands in for the
@@ -643,6 +738,8 @@ local CASES: any = {
     {"called", 21, 7, 0, 1049},
     {"called", 1 << 62, 7, 0, 0, "overflow"},
     {"chain", 100000, 1, 0, 4999950000},
+    {"packed", 21, 7, 0, 1028},
+    {"fields", 5, 7, 0, 7005},
     {"deep", 500000, 1, 0, 125000250001},
     {"deep", 1 << 40, 1, 0, 0, "arena"}
 }
@@ -726,9 +823,11 @@ local function linked(mode: any): (any, any)
     local directory: any = BUILD .. "/typed-" .. mode .. "-" .. target
     os.execute("mkdir -p " .. quote(directory))
     local lines: any = {}
+    local m: any, called: any = module()
     nativeprogram.emit(
         {
-            module = module(),
+            module = m,
+            adapters = called,
             modules = fixtures,
             roots = {{UNIT, "run"}, {WAITS, "poll"}},
             code = around(),
