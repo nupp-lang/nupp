@@ -10,6 +10,11 @@ const service = require("nupp.compiler.vm.nativeservice")
 
 const SYMBOL_PREFIX = "nupp_program_"
 
+-- A call on ARM64 reaches 128 MB, and a linker makes the way to what is further between
+-- two sections, so none may have much more code than this many characters of text,
+-- about a fifth as many bytes.
+const SECTION_CHARACTERS = 0x4000000
+
 --- What the text of one program is made of.
 export type Source = {
     --- The checked modules it needs of the runtime ({moduleName, path, include}), and
@@ -41,6 +46,18 @@ export function symbolOf(name: string, target: string): string
     end)
 
     return prefixOf(target) .. SYMBOL_PREFIX .. spelled
+end
+
+-- The start of section `number` of a program's code. Apple's linker divides a section
+-- itself, at each symbol.
+local function sectionOf(target: string, number: integer): string
+    if target:find("darwin", 1, true) then
+        return ".text\n"
+    elseif target:find("windows", 1, true) then
+        return (".section .text$nupp%04d,\"xr\"\n"):format(number)
+    end
+
+    return (".section .text.nupp%d,\"ax\",@progbits\n"):format(number)
 end
 
 -- One symbol for each name.
@@ -77,12 +94,20 @@ export function open(target: string, mode: string, cacheDirectory: string?, writ
     local place = runner.placeOf(target)
     local symbol = symbols(target)
     local own: {[string]: boolean}, exported: {[string]: boolean} = {}, {}
+    local section, room = 0, 0
 
     local function add(given: runner.Given): nil
         local name = given.machine.name
         assert(own[name] == nil, "two functions are called " .. name)
         own[name] = true
-        write(place.backend.runtime.text(symbol(name), runner.selectCode(given, mode, place), true, symbol))
+        local text = place.backend.runtime.text(symbol(name), runner.selectCode(given, mode, place), true, symbol)
+        if #text > room then
+            section += 1
+            room = SECTION_CHARACTERS
+            write(sectionOf(target, section))
+        end
+        room -= #text
+        write(text)
     end
 
     local function finish(source: Source): integer
@@ -122,6 +147,8 @@ export function open(target: string, mode: string, cacheDirectory: string?, writ
         write(source.data or "")
         if target:find("linux", 1, true) then
             write(".section .note.GNU-stack,\"\",@progbits\n")
+        elseif target:find("darwin", 1, true) then
+            write(".subsections_via_symbols\n")
         end
 
         return extent

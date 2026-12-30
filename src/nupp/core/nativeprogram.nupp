@@ -69,6 +69,7 @@ const ENTRIES: {
 const RUN = "nupp_program_constants"
 const LAYOUTS = "nupp_program_layouts"
 const MEMBERS = "nupp_program_members"
+const LINES = "nupp_program_lines"
 
 -- What the names of the runtime's functions start with, and where their source is.
 const RUNTIME = "nupp.runtime."
@@ -376,6 +377,27 @@ local function constantOf(d: Data, constant: Constant, at: integer): integer | s
     end
 end
 
+-- The lines of the source by number, as `nativestate.locate` takes them.
+local function linesOf(d: Data): string
+    local files: {[string]: string}, count = {}, 0
+    local words: {integer | string} = {modules.count(d.m, layouts.SOURCES)}
+    for place = 1, words[1] as integer do
+        local source = modules.source(d.m, place) as units.Source
+        local label = files[source.file]
+        if label == nil then
+            count += 1
+            label = d.symbol("file") .. "_" .. count
+            files[source.file] = label
+            addText(d, label, bytes(source.file .. "\0"))
+        end
+        words[#words + 1] = label as string
+        words[#words + 1] = #source.file
+        words[#words + 1] = source.line
+    end
+
+    return quads(words)
+end
+
 -- The data as text, for the platform `target`.
 local function dataText(d: Data, target: string): string
     local prefix = target:find("darwin", 1, true) and "_" or ""
@@ -394,11 +416,12 @@ local function dataText(d: Data, target: string): string
         addText(d, label, bytes(name .. "\0"))
         addEntry(d, start.NAME, #d.run + place - 1, label, #name)
     end
-    local description: {integer | string} = {LAYOUTS, RUN, d.errors, d.packs, MEMBERS, #d.entries // ENTRY_WORDS}
+    local description: {integer | string} = {LAYOUTS, RUN, d.errors, d.packs, MEMBERS, LINES, #d.entries // ENTRY_WORDS}
     for _, word in ipairs(d.entries) do
         description[#description + 1] = word
     end
     local name = prefix .. DESCRIPTION
+    addText(d, LINES, linesOf(d))
 
     return table.concat({
         ".data\n",
@@ -407,6 +430,7 @@ local function dataText(d: Data, target: string): string
         quads(words),
         (".p2align 3\n%s:\n"):format(RUN),
         quads(d.run),
+        prefix ~= "" and ".alt_entry " .. MEMBERS .. "\n" or "",
         MEMBERS .. ":\n",
         quads(described.words),
         (".p2align 3\n.globl %s\n%s:\n"):format(name, name),

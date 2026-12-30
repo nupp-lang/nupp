@@ -73,6 +73,9 @@ export struct State
 
     --- The errors nothing could raise, the first as a chain of what was added to it.
     lost: uint64
+
+    --- The address of the lines of the source, or 0 (`locate`).
+    sources: uint64
 end
 
 --- What there is for the context `ctx`.
@@ -119,6 +122,13 @@ export function start(ctx: voidptr, errors: uint64, packs: uint64): nil
         native.store64(ctx, RESUMING, 0ULL)
         native.store64(services, native.fieldOffset<guestscope.Services>("natives"), base)
     end
+end
+
+--- Says where the lines of the source are that errors have the numbers of, after
+--- `start`: how many there are, then three words for each: the address of its file's
+--- name, the name's bytes and the line's number.
+export function locate(ctx: voidptr, sources: uint64): nil
+    @unsafe of(ctx).sources = sources
 end
 
 --- Gives the caller a claim on `value`, which a function of the runtime that knows
