@@ -18,6 +18,7 @@ the same reason.
 
 const analysis = require("nupp.compiler.analysis")
 const corelibrary = require("nupp.compiler.vm.corelibrary")
+local linetable = require("nupp.compiler.vm.linetable")
 const placement = require("nupp.compiler.placement")
 
 --- One allocation left on the collected heap: the function it is in, named as a listing
@@ -348,7 +349,7 @@ export function of(code: any, catalog: any): {Fallback}
     eachFunction(reading, function(fn: any, owner: any, firstLine: integer): nil
         local seen: {[string]: boolean} = {}
         for index, instruction in ipairs(fn.instructions as {any}) do
-            local line = math.tointeger(fn.lines[index] or 0) or 0
+            local line = linetable.at(fn.lines, index)
             local builds = builtBy(reading, instruction, line)
             local reason = builds ~= nil and reasonFor(reading.proofs, line, builds)
                 or otherReason(reading, instruction)

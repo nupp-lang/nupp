@@ -23,6 +23,7 @@ local route = require("nupp.compiler.pe.route")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 const fallbackreport = require("nupp.compiler.vm.fallbackreport")
 const ownershipreport = require("nupp.compiler.vm.ownershipreport")
+local linetable = require("nupp.compiler.vm.linetable")
 local numbertext = require("nupp.compiler.numbertext")
 local envMod: any = require("nupp.compiler.project.env")
 local fs = require("nupp.compiler.fs")
@@ -289,7 +290,7 @@ local function describeFunction(fn: any, owner: any, module: string, rows: {stri
         local text = table.concat(parts, " ")
         texts[index] = text
         local named = hint(fn, index - 1, instruction)
-        local line = math.tointeger(fn.lines[index] or 0) or 0
+        local line = linetable.at(fn.lines, index)
         instructions[
             index
         ] = {

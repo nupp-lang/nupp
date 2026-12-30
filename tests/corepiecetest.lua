@@ -397,7 +397,7 @@ function M.keptPiecesRevalidateWhereTheirCallsResume()
         {
             "lines differ from code",
             function(_, fn)
-                fn.lines[#fn.lines] = nil
+                fn.lines = fn.lines:sub(1, -9)
             end
         }
     }) do

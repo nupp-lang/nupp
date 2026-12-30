@@ -8,6 +8,7 @@ local schema = require("nupp.compiler.vm.coregraphschema")
 local bytecode = require("nupp.compiler.vm.corebytecode")
 local sections = require("nupp.compiler.vm.typedsections")
 local debugsections = require("nupp.compiler.vm.debugsections")
+local linetable = require("nupp.compiler.vm.linetable")
 -- The constant-word tag of a v8 string constant; the payload is its offset.
 local STRING_CONSTANT = 0x7ffe000000000000
 -- A wide integer constant (past the 48-bit immediate) over its eight bytes'
@@ -338,7 +339,8 @@ local function wide(bytes: string): boolean
 end
 
 -- Holds `code` to the executable it was issued as, unless the inner build
--- loop opts out (NUPP_GUEST_VALIDATE=0); batch gates keep the check.
+-- loop opts out (NUPP_GUEST_VALIDATE=0); batch gates keep the check. Once is
+-- enough: writing an artifact changes nothing of its executable.
 local function revalidate(code: any): nil
     if os.getenv("NUPP_GUEST_VALIDATE") ~= "0" then
         executable.validate(code)
@@ -527,7 +529,7 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
                     cursor += 8 + ((#text + 8) // 8) * 8
                 end
             end
-            if fn.lines and #fn.lines == fn.instructionCount then
+            if fn.lines and linetable.count(fn.lines) == fn.instructionCount then
                 lineOffsets[index] = cursor
                 cursor += (fn.instructionCount + constants.LINE_TRAILER) * 8
             end
@@ -708,7 +710,9 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
             or 0
         })
         if lineOffsets[index] then
-            run(lineOffsets[index], fn.lines)
+            if fn.lines ~= "" then
+                place(lineOffsets[index], fn.lines)
+            end
             local defined = fn.defined or {}
             local source = type(fn.source) == "string" and STRING_CONSTANT | assert(stringOffsets[fn.source]) or 0
             run((lineOffsets[index] + fn.instructionCount * 8) as integer, {defined[1] or 0, defined[2] or 0, source})
@@ -828,7 +832,6 @@ export function encode(code: any, dispatch: {integer}, codeBytes: integer, raise
         assert(#raw == 8, "checked integer constant width")
         place(assert(integerOffsets[raw]), raw)
     end
-    revalidate(code)
 
     return {
         bytes = assemble(pieces, cursor),

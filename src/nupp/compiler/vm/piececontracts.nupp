@@ -40,6 +40,8 @@ const typedentries = require("nupp.compiler.vm.typedentries")
 local absent = schema.describe(corepiece.VERSION).absent as integer
 -- An encoded instruction's bytes.
 const INSTRUCTION_BYTES = 16
+-- The bytes of an instruction's line (nupp.compiler.vm.linetable).
+const LINE_BYTES = 8
 -- The most parameters a signature takes (guestcatalog).
 const PARAMETERS = 63
 -- The kinds a signature's parameters and result erase to.
@@ -318,7 +320,10 @@ local function code(piece: any, position: integer, at: integer, calls: integer):
     end
     need(named == calls, "calls differ from their contracts")
     resumptions(fn, size as integer)
-    need(fn.lines == nil or list(fn.lines) == 0 or #fn.lines == size, "lines differ from code")
+    need(
+        fn.lines == nil or fn.lines == "" or type(fn.lines) == "string" and #fn.lines == size * LINE_BYTES,
+        "lines differ from code"
+    )
     local count, names = #piece.owners, #piece.owners + #piece.symbols
     for _, target in ipairs(fn.requires or {}) do
         need(

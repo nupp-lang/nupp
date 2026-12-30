@@ -34,6 +34,7 @@ const {type Layout as FrameArrayLayout} = require("nupp.compiler.vm.framearrays"
 local framearrays = require("nupp.compiler.vm.framearrays")
 local metatable = require("nupp.internal.metatable")
 local executablerows = require("nupp.compiler.vm.executablerows")
+local linetable = require("nupp.compiler.vm.linetable")
 local issued = metatable.weak("k")
 local frameGet = assert(bytecode.coreOnly().FrameGet)
 -- The instructions of an array on the running task's data stack.
@@ -1798,7 +1799,7 @@ export function derive(g: any, catalog: any, target: coretarget.Snapshot?, typin
         code = table.concat(encoded),
         instructions = instructions,
         positions = positions,
-        lines = not clibrary and lines or {},
+        lines = not clibrary and linetable.pack(lines) or "",
         chunk = not clibrary and chunk or nil,
         blockPCs = blockPCs,
         constants = constants,

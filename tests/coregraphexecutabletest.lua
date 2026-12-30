@@ -16,6 +16,7 @@ local copies = require("nupp.compiler.vm.graphcopies")
 local graph = require("nupp.compiler.vm.graph")
 local localrecord = require("nupp.compiler.vm.localrecord")
 local recordscalars = require("nupp.compiler.vm.recordscalars")
+local linetable = require("nupp.compiler.vm.linetable")
 local M = {}
 
 -- `input` derived for today's interpreter, whose instructions this suite reads.
@@ -1027,14 +1028,14 @@ return make
         if instruction[1] == "NewClosure" then
             local base, count = instruction[4], instruction[5]
             test.eq(count, 2)
-            found[#found + 1] = output.lines[pc]
+            found[#found + 1] = linetable.at(output.lines, pc)
             -- Each capture is moved into the window just before its closure.
             for index = 1, count do
                 local at = pc - count + index - 1
                 local move = output.instructions[at]
                 test.eq(move[1], "Move")
                 test.eq(move[2], base + index)
-                test.eq(output.lines[at], output.lines[pc], "capture " .. index .. " of the closure at " .. pc)
+                test.eq(linetable.at(output.lines, at), linetable.at(output.lines, pc), "capture " .. index .. " of the closure at " .. pc)
                 test.eq(output.positions[at], output.positions[pc])
             end
         end

@@ -89,7 +89,7 @@ local function reported(
             listed[#listed + 1] = instruction
             lines[#lines + 1] = each[1]
         end
-        functions[index] = {owner = index - 1, instructions = listed, lines = lines}
+        functions[index] = {owner = index - 1, instructions = listed, lines = linetable.pack(lines)}
     end
     local out: {[string]: string} = {}
     for _, entry in ipairs(
@@ -211,6 +211,7 @@ end
             "sample.nupp"
         ] = [[
 local points = require("points")
+local linetable = require("nupp.compiler.vm.linetable")
 local kept: {[integer]: points.Point} = {}
 export function takes(): number
     local point = points.make(1.0)

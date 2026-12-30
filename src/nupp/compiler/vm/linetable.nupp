@@ -1,0 +1,42 @@
+--[[
+The source line of each instruction of a function, as text: one little-endian word for
+each, which is how an artifact holds them (nupp.compiler.vm.coreartifact). A program has
+one for every instruction it runs, millions for the compiler, so a kept piece, a link and
+an artifact pass a function's lines on whole and never one by one.
+]]
+
+const WORD_BYTES = 8
+const HIGH_BYTES = "\0\0\0\0"
+
+--- `lines`, in order, as text.
+export function pack(lines: {integer}): string
+    const words: {string} = {}
+    -- Most instructions are on the line of the one before.
+    local last: integer = -1
+    local word = ""
+    for index, line in ipairs(lines) do
+        if line ~= last then
+            last = line
+            word = string.char(line & 255, (line >> 8) & 255, (line >> 16) & 255, (line >> 24) & 255) .. HIGH_BYTES
+        end
+        words[index] = word
+    end
+
+    return table.concat(words)
+end
+
+--- How many instructions `packed` has a line for.
+export function count(packed: string): integer
+    return #packed // WORD_BYTES
+end
+
+--- The line of instruction `index`, from 1, or 0 where `packed` has none.
+export function at(packed: string, index: integer): integer
+    const first = (index - 1) * WORD_BYTES + 1
+    const a, b, c, d = string.byte(packed, first, first + 3)
+    if d == nil then
+        return 0
+    end
+
+    return (a as integer) | (b as integer) << 8 | (c as integer) << 16 | (d as integer) << 24
+end

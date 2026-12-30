@@ -20,6 +20,7 @@ const corelibrary = require("nupp.compiler.vm.corelibrary")
 const cst = require("nupp.compiler.syntax.cst")
 const fallbackreport = require("nupp.compiler.vm.fallbackreport")
 const framestrings = require("nupp.compiler.vm.framestrings")
+local linetable = require("nupp.compiler.vm.linetable")
 const ownershipeffects = require("nupp.compiler.ownershipeffects")
 const placement = require("nupp.compiler.placement")
 const storeeffects = require("nupp.compiler.storeeffects")
@@ -284,7 +285,7 @@ export function of(code: any, catalog: any): {Entry}
         local out: {[integer]: {[any]: Storage}} = {}
         for index, instruction in ipairs(fn.instructions as {any}) do
             local callee, code = fallbackreport.objectCall(reading, instruction)
-            local line = math.tointeger(fn.lines[index] or 0) or 0
+            local line = linetable.at(fn.lines, index)
             if callee ~= nil and callee.body ~= nil then
                 local here = out[line] or {}
                 out[line] = here
@@ -383,7 +384,7 @@ export function of(code: any, catalog: any): {Entry}
         end
 
         for index, instruction in ipairs(fn.instructions as {any}) do
-            local entry = allocation(instruction, math.tointeger(fn.lines[index] or 0) or 0)
+            local entry = allocation(instruction, linetable.at(fn.lines, index))
             if entry ~= nil then
                 add(entry)
             end

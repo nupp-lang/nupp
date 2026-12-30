@@ -48,7 +48,7 @@ const {type Before, type Inputs, type Run, type Wanted} = require("nupp.compiler
 -- (nupp.compiler.vm.piececontracts); from 5 its module records its interface digest,
 -- the empty string where the build records none; from 6 its typed entries; from 7 the
 -- versions of its generics.
-export const FORMAT = "core-piece/7"
+export const FORMAT = "core-piece/8"
 -- The profile pieces are compiled at: the one whose modules load lazily.
 export const VERSION = 8
 
