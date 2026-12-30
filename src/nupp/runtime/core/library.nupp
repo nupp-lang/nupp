@@ -54,6 +54,10 @@ const ARGUMENTS: uint64 = 4ULL
 
 const KILOBYTE: uint64 = 1024ULL
 
+-- The field of the system that asks whether this is native code
+-- (nupp.runtime.provider.coresystem).
+const NATIVE_FIELD: uint64 = 5ULL
+
 -- Argument `index` of `count`, from 0, as the library has it.
 local function argument(ctx: voidptr, count: uint64, index: uint64): uint64
     if index >= count then
@@ -212,6 +216,10 @@ local function answer(ctx: voidptr, id: uint64, count: uint64, a: uint64, b: uin
     elseif id == librarycalls.HOST_SYSTEM_TEXT then
         return guestio.systemtext(ctx, a)
     elseif id == librarycalls.HOST_SYSTEM_INTEGER then
+        if a == (values.TAG_INTEGER | NATIVE_FIELD) then
+            return values.TAG_INTEGER | 1ULL
+        end
+
         return guestio.systeminteger(ctx, a)
     elseif id == librarycalls.HOST_ARGUMENTS then
         return guestio.arguments(ctx)

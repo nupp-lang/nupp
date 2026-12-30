@@ -105,7 +105,7 @@ export record Def
 end
 
 --- What is being done to an entry that something further in led back to.
-export type Activity = "computing" | "validating"
+local type Activity = "computing" | "validating"
 
 --- A query database: definitions, inputs, and everything memoized so far.
 export record Q

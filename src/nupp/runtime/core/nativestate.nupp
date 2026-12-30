@@ -74,7 +74,8 @@ export struct State
     --- The errors nothing could raise, the first as a chain of what was added to it.
     lost: uint64
 
-    --- The address of the lines of the source, or 0 (`locate`).
+    --- The lines of the source, or 0: their count and then for each the address of its
+    --- file's name, how many bytes that has, and its number.
     sources: uint64
 end
 
@@ -124,9 +125,9 @@ export function start(ctx: voidptr, errors: uint64, packs: uint64): nil
     end
 end
 
---- Says where the lines of the source are that errors have the numbers of, after
---- `start`: how many there are, then three words for each: the address of its file's
---- name, the name's bytes and the line's number.
+--- Says where the lines of the source are that the program's operations are from, for
+--- the messages of its errors. They are constants, as `State.sources` has them, with
+--- files named as `nupp.core.ir.unit.shown` does.
 export function locate(ctx: voidptr, sources: uint64): nil
     @unsafe of(ctx).sources = sources
 end

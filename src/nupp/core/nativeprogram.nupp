@@ -383,15 +383,16 @@ local function linesOf(d: Data): string
     local words: {integer | string} = {modules.count(d.m, layouts.SOURCES)}
     for place = 1, words[1] as integer do
         local source = modules.source(d.m, place) as units.Source
-        local label = files[source.file]
+        local file = units.shown(source.file)
+        local label = files[file]
         if label == nil then
             count += 1
             label = d.symbol("file") .. "_" .. count
-            files[source.file] = label
-            addText(d, label, bytes(source.file .. "\0"))
+            files[file] = label
+            addText(d, label, bytes(file .. "\0"))
         end
         words[#words + 1] = label as string
-        words[#words + 1] = #source.file
+        words[#words + 1] = #file
         words[#words + 1] = source.line
     end
 
