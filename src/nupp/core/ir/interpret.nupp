@@ -111,7 +111,13 @@ end
 
 -- Where the operation `f` is at is in the source.
 local function placeOf(t: tasks.Task, f: tasks.Frame): string
-    return ("%s:%d"):format(t.program.module.name, view.positionOf(f.graph, f.at))
+    local position = view.positionOf(f.graph, f.at)
+    local source = modules.source(t.program.module, position)
+    if source == nil then
+        return ("%s:%d"):format(t.program.module.name, position)
+    end
+
+    return ("%s:%d"):format(source.file, source.line)
 end
 
 -- An error with the dynamic value `value`.
