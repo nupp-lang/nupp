@@ -356,6 +356,11 @@ export function set(p: tasks.Program, base: any, key: any, value: any): Outcome
                 ):format(p.types.rows[(object as objects.Object).shape.type].name, tostring(bare(key)), typeName(value))
                 or ("attempt to index a %s value"):format(typeName(held))
             if entries ~= nil then
+                -- A whole float is the integer it is equal to, as a key.
+                local whole = keyOf(key)
+                if math.type(whole) == "integer" and math.type(bare(key)) == "float" then
+                    key = tasks.valueOf(p, "i64", whole)
+                end
                 problem = rawSet(p.heap, entries as objects.Entries, key, value)
             end
             if problem ~= nil then

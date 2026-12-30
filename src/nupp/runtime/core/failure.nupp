@@ -104,13 +104,13 @@ local function textOf(ctx: voidptr, code: uint64): uint64
 end
 
 --- Why an access to a table failed, for `access`.
-export const NOT_INDEXED: uint64 = 1ULL
+const NOT_INDEXED: uint64 = 1ULL
 
 export const CHAIN: uint64 = 2ULL
-export const KEY_NIL: uint64 = 3ULL
-export const KEY_NAN: uint64 = 4ULL
-export const READ_ONLY: uint64 = 5ULL
-export const NO_FIELD: uint64 = 6ULL
+const KEY_NIL: uint64 = 3ULL
+const KEY_NAN: uint64 = 4ULL
+const READ_ONLY: uint64 = 5ULL
+const NO_FIELD: uint64 = 6ULL
 export const NO_ROOM: uint64 = 7ULL
 
 -- The text that starts what the language says for a `reason` of `access`.

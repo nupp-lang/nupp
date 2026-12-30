@@ -14,7 +14,7 @@ const functions = require("nupp.core.lowering.own.typed.functions")
 const ir = require("nupp.compiler.backend.ir")
 const objects = require("nupp.core.lowering.own.typed.objects")
 const reading = require("nupp.core.lowering.own.typed.reading")
-const runtime = require("nupp.runtime.core.dynamic")
+const codes = require("nupp.runtime.core.nativecodes")
 const shapes = require("nupp.core.lowering.own.typed.shapes")
 const state = require("nupp.core.lowering.own.typed.state")
 const values = require("nupp.runtime.vm.values")
@@ -85,11 +85,11 @@ const SMALL: {[string]: integer} = {i8 = 1, u8 = 2, i16 = 3, u16 = 4, i32 = 5, u
 const KNOWN: {
     [string]: integer
 } = {
-    i64 = runtime.INTEGER as integer,
-    u64 = runtime.INTEGER as integer,
-    string = runtime.STRING as integer,
-    ["function"] = runtime.FUNCTION as integer,
-    ["table"] = runtime.TABLE as integer
+    i64 = codes.INTEGER as integer,
+    u64 = codes.INTEGER as integer,
+    string = codes.STRING as integer,
+    ["function"] = codes.FUNCTION as integer,
+    ["table"] = codes.TABLE as integer
 }
 
 -- An i64 that is 0, which is what a number the word holds whole is made of.

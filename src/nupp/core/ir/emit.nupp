@@ -222,7 +222,7 @@ export function blockCount(b: Body): integer
     return b.blocks.count // layout.BLOCK_WORDS
 end
 
-export function operationCount(b: Body): integer
+local function operationCount(b: Body): integer
     return b.column.count
 end
 
