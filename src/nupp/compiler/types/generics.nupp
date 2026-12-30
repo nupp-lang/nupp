@@ -3019,7 +3019,8 @@ end
 --- the owner, so a nominal whose `selfType` is not set yet takes the branch above
 --- instead of leaving an entry behind that would be wrong once it is.
 ---
---- Weak throughout, so nothing here keeps a type alive.
+--- Weak throughout, so nothing here keeps a type alive. That goes for the answers too,
+--- most of which are the member itself.
 local selfMemoRoot = metatable.weak("k")
 
 local function selfMemo(binder: Type, target: Type): {[Type]: Type}
@@ -3030,7 +3031,7 @@ local function selfMemo(binder: Type, target: Type): {[Type]: Type}
     end
     local byMember = byTarget[target]
     if not byMember then
-        byMember = metatable.weak("k")
+        byMember = metatable.weak("kv")
         byTarget[target] = byMember
     end
 

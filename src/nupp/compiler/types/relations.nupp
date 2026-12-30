@@ -465,8 +465,8 @@ local function fail(a: Type, b: Type): boolean, string?
 end
 
 --- The intersection whose composed surface a shape is, so the surface's members
---- can still recognise their own receivers.
-local surfaceOwner: {[Type]: Type} = metatable.weak("k") as {[Type]: Type}
+--- can still recognise their own receivers. Its holder keeps both.
+local surfaceOwner: {[Type]: Type} = metatable.weak("kv") as {[Type]: Type}
 
 --- Whether a callable member's first parameter is its receiver: labeled `self`, or
 --- typed as the declaration that owns the member (which is what a bare `self` in a
