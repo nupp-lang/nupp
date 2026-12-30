@@ -26,8 +26,12 @@ export const RESULTS: int64 = CONSTANTS + 8
 
 export const RESULT_ROOM: int64 = 64
 
+--- Where in a context the status of a function the runtime entered by its address is,
+--- as the runtime's own code takes only one word from a call.
+export const STATUS: int64 = RESULTS + RESULT_ROOM * 8
+
 --- The bytes of the context of native code.
-export const CONTEXT_BYTES: int64 = RESULTS + RESULT_ROOM * 8
+export const CONTEXT_BYTES: int64 = STATUS + 8
 
 --- What a function gives in place of an error where it can suspend: that it did, or
 --- that it cleaned up after its task was dropped.
@@ -46,9 +50,6 @@ export struct State
 
     last: uint64
 
-    --- What the frame that went on last gave as its status.
-    status: uint64
-
     --- What the frames wait for: a value the task is to give out, or a handle.
     waiting: uint64
 
@@ -64,6 +65,15 @@ export function of(ctx: voidptr): State*
             native.fieldOffset<guestscope.Services>("natives")
         )
     ) as State*
+end
+
+--- The status of the function the runtime entered last.
+export function statusOf(ctx: voidptr): uint64
+    return native.load64(ctx, STATUS)
+end
+
+export function setStatus(ctx: voidptr, status: uint64): nil
+    native.store64(ctx, STATUS, status)
 end
 
 --- Readies the context for native code whose errors and packs have the type numbers
