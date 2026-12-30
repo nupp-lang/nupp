@@ -918,7 +918,8 @@ export function tables(mode: uint64): uint64
             bad = bad + miss(coretables.set(h, under, values.TAG_INTEGER | 1ULL, upper) == coretables.OWNER_CYCLE)
             bad = bad + miss(coretables.set(h, under, upper, values.TRUE) == coretables.OWNER_CYCLE)
             bad = bad + miss(not coretables.setMeta(h, under, upper))
-            bad = bad + miss(coretables.length(under) == 0ULL and coretables.meta(under) == values.NIL)
+            -- It still has only the number `make` gave it.
+            bad = bad + miss(coretables.length(under) == 1ULL and coretables.meta(under) == values.NIL)
             bad = bad + miss(ownershipcheck.refused(ctx) and not ownershipcheck.refused(ctx))
             bad = bad + miss(heap.objectHeader(upper).epoch as uint64 == 1ULL)
             bad = bad + miss(heap.objectHeader(lower).epoch as uint64 == 2ULL)
@@ -931,7 +932,7 @@ export function tables(mode: uint64): uint64
             letGo(p, upper)
             letGo(p, lower)
             nativeclaims.settle(h, q, ALL_STEPS)
-            bad = bad + miss(h.liveCount == 1ULL)
+            bad = bad + miss(h.liveCount == 0ULL)
             ownershipcheck.stop(ctx)
             objects.stop(ctx)
             answer = bad

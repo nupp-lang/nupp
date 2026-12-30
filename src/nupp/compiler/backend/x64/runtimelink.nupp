@@ -211,7 +211,7 @@ export function alone(
     label: function(name: string): string
 ): string
     return table.concat({
-        ".intel_syntax noprefix\n.text\n.p2align 4\n",
+        ".intel_syntax noprefix\n.p2align 4\n",
         exported and ".globl " .. symbol .. "\n" or "",
         body(symbol, selected, label),
         ".att_syntax prefix\n"

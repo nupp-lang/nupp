@@ -13,7 +13,7 @@ const programtyping = require("nupp.compiler.vm.programtyping")
 const {type Graph} = require("nupp.core.ir.graph")
 const {type Source} = require("nupp.compiler.ir.facts")
 const {type Records} = require("nupp.compiler.vm.checkednames")
-const {type Unit} = require("nupp.core.ir.unit")
+const {type Source as Line, type Unit} = require("nupp.core.ir.unit")
 const variablerows = require("nupp.compiler.vm.variablerows")
 const variables = require("nupp.compiler.ir.variables")
 const units = require("nupp.core.ir.unit")
@@ -65,7 +65,7 @@ export function of(compiled: any): Program
         end
     end
     local unit = units.new("")
-    local functions = lower.lower(unit.types, sources, normalized.contracts, declared)
+    local functions = lower.lower(unit.types, sources, normalized.contracts, declared, unit.sources as {Line})
     for index, source in ipairs(sources) do
         unit.functions[index] = functions[source.id] as Graph
     end

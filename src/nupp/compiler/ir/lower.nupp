@@ -31,6 +31,7 @@ const {type Kinds, type Known, type Source} = require("nupp.compiler.ir.facts")
 const ownedblocks = require("nupp.compiler.ir.ownedblocks")
 const {type Writer} = require("nupp.compiler.ir.ownedblocks")
 const graphs = require("nupp.core.ir.graph")
+const {type Source as Line} = require("nupp.core.ir.unit")
 const library = require("nupp.compiler.ir.library")
 const standing = require("nupp.compiler.ir.standing")
 const {type Making} = require("nupp.compiler.ir.standing")
@@ -73,6 +74,7 @@ const {
     canHaveMethods,
     concatenated,
     dynamic,
+    equal,
     isNil,
     libraryCall,
     numeric,
@@ -345,7 +347,7 @@ local function operation(p: Place, op: string, args: {integer}, dst: integer): i
                 return isNil(p, args[2])
             end
 
-            return dynamic(p, "dynamic.binary", "eq", args)
+            return equal(p, args)
         end
         case "Add", "Sub", "Mul", "Mod", "Lt", "Le" -> do
             return dynamic(p, "dynamic.binary", DYNAMIC[op] as string, args)
@@ -529,14 +531,20 @@ end
 
 --- Lowers the functions `sources` of a program, whose calls `contracts` describe, and
 --- answers their graphs by id. `types` gets the types they use, and `declared` has the
---- fields of the records they name.
+--- fields of the records they name. The lines they are from go into `lines`.
 ---
 --- What a function does, fail, suspend or free, is known before what calls it is
 --- lowered. Only functions that call each other are lowered again, until none turns out
 --- to do more.
 --- @raises string when a function holds something there is no lowering for
-export function lower(types: Types, sources: {Source}, contracts: {any}, declared: Records): {[integer]: Graph}
-    local k = facts.kinds(types)
+export function lower(
+    types: Types,
+    sources: {Source},
+    contracts: {any},
+    declared: Records,
+    lines: {Line}
+): {[integer]: Graph}
+    local k = facts.kinds(types, lines)
     local known = facts.of(k, sources, contracts, declared)
     local out: {[integer]: Graph} = {}
     local groups, repeats = callorder.of(sources, contracts)

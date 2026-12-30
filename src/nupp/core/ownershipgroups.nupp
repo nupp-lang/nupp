@@ -11,13 +11,17 @@ Only references with a claim count, since a weak one or one to an object that la
 nothing. An `any` leads to every type, and so does a table.
 ]]
 
-const {type Holding, type Type} = require("nupp.core.ir.graph")
+const {type Field, type Holding, type Type} = require("nupp.core.ir.graph")
+const {type Types} = require("nupp.core.ir.module")
 
 --- The groups of types whose objects hold no claim on anything that holds one, and of
 --- those an `any` can lead back to. The runtime has the same.
 export const NONE = 0
 
 export const DYNAMIC = 1
+
+--- What `words` takes for the type of a capture that isn't known.
+export const ANYTHING = 0
 
 --- What a group has been found for: a node for each type, then one for each function's
 --- object, one that stands for any value and one for any function.
@@ -65,6 +69,10 @@ end
 -- Joins `from` to what a value of type `number` that it holds as `holds` leads to
 -- first.
 local function hold(g: Graph, from: integer, number: integer, holds: Holding): nil
+    if number == ANYTHING then
+        join(g, from, g.anything)
+        return
+    end
     const row = g.rows[number]
     if row.kind == "struct" then
         for _, field in ipairs(row.fields) do
@@ -199,4 +207,30 @@ export function words(rows: {Type}, closures: {{integer}}, regions: {{integer}})
     end
 
     return made
+end
+
+--- `words` for a program whose module has the types `types`, numbered from 0, followed
+--- by the layouts of its function objects: for each of `objects`, whether it holds
+--- anything. What that is isn't known, and so may be all.
+export function ofProgram(types: Types, objects: {boolean}): {integer}
+    local rows: {Type} = {}
+    for number = 0, types.count - 1 do
+        const row = types.rows[number]
+        local of: {integer}, fields: {Field} = {}, {}
+        for index, each in ipairs(row.of) do
+            of[index] = each + 1
+        end
+        for index, field in ipairs(row.fields) do
+            fields[index] = {id = field.id, name = field.name, type = field.type + 1, holds = field.holds}
+        end
+        rows[
+            number + 1
+        ] = {kind = row.kind, name = row.name, of = of, lanes = row.lanes, holds = row.holds, fields = fields}
+    end
+    local captures: {{integer}} = {}
+    for index, holds in ipairs(objects) do
+        captures[index] = holds and {ANYTHING} or {}
+    end
+
+    return words(rows, captures, {})
 end
