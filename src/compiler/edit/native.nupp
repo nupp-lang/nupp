@@ -1,0 +1,202 @@
+-- Leaf ABI: x0/x1 -> x0 or rdi/rsi -> rax. Literals use caller-saved
+-- x9/x10 or rax/rcx. A direct tail transfer preserves the incoming ABI.
+import compiler.edit.binary
+import compiler.edit.decisions
+
+export type Target = "arm64" | "x86_64"
+export type Slots = {[string]: integer}
+export type Fragment = {
+    code: string,
+    nodes: integer,
+    tests: integer,
+    comparisons: integer,
+    branches: integer,
+    exhausted: boolean
+}
+const word = binary.word
+const byte = string.char
+
+export function load(target: Target, reg: integer, n: integer): string
+    if target == "x86_64" then
+        if n >= 0 and n <= 0xffffffff then
+            return byte(0xb8 + reg) .. word(n)
+        elseif n >= -2147483648 and n < 0 then
+            return byte(0x48, 0xc7, 0xc0 + reg) .. word(n)
+        end
+        return byte(0x48, 0xb8 + reg) .. binary.wide(n)
+    else
+        local invert = n < 0
+        local rest = invert and ~n or n
+        local code = ""
+        for i = 0, 3 do
+            local part = (rest >> (16 * i)) & 65535
+            if part ~= 0 or i == 3 and #code == 0 then
+                local op = invert and 0x92800000 or 0xd2800000
+                if #code > 0 then
+                    op = 0xf2800000
+                    part = invert and 65535 - part or part
+                end
+                code ..= word(op | (i << 21) | (part << 5) | reg)
+            end
+        end
+        return code
+    end
+end
+
+local function input(target: Target, v: decisions.Input, temp: integer): (string, integer)
+    if v.parameter >= 0 then
+        return "", target == "arm64" and v.parameter or 7 - v.parameter
+    end
+    local reg = target == "arm64" and 9 + temp or temp
+
+    return load(target, reg, v.literal), reg
+end
+
+local function compare(target: Target, n: decisions.Node): string
+    if n.order == "eq" and n.left.parameter < 0 and n.right.parameter >= 0 then
+        n = {order = n.order, left = n.right, right = n.left, target = "", yes = n.yes, no = n.no}
+    end
+    local a, left = input(target, n.left, 0)
+    if n.right.parameter < 0 then
+        local k = n.right.literal
+        if target == "arm64" and k >= 0 and k < 4096 then
+            return a .. word(0xf100001f | (k << 10) | (left << 5))
+        elseif target == "x86_64" and k >= -128 and k < 128 then
+            return a .. byte(0x48, 0x83, 0xf8 + left, k & 255)
+        end
+    end
+    local b, right = input(target, n.right, 1)
+    if target == "arm64" then
+        return a .. b .. word(0xeb00001f | (right << 16) | (left << 5))
+    else
+        return a .. b .. byte(0x48, 0x39, 0xc0 + right * 8 + left)
+    end
+end
+
+local function give(target: Target, value: decisions.Input): string
+    local code, reg = input(target, value, 0)
+    if target == "arm64" then
+        if value.parameter < 0 then
+            code = load(target, 0, value.literal)
+        elseif reg ~= 0 then
+            code = word(0xaa0103e0)
+        end
+        return code .. word(0xd65f03c0)
+    else
+        if reg ~= 0 then
+            code = byte(0x48, 0x89, 0xc0 + reg * 8)
+        end
+        return code .. byte(0xc3)
+    end
+end
+
+export function jump(target: Target, distance: integer, call: boolean): string
+    if target == "arm64" then
+        assert(distance % 4 == 0 and distance >= -134217728 and distance < 134217728)
+        return word((call and 0x94000000 or 0x14000000) | ((distance // 4) & 0x3ffffff))
+    else
+        assert(distance - 5 >= -2147483648 and distance - 5 < 2147483648)
+        return byte(call and 0xe8 or 0xe9) .. word(distance - 5)
+    end
+end
+
+local function branch(target: Target, distance: integer, order: string, invert: boolean): string
+    if target == "arm64" then
+        assert(distance % 4 == 0 and distance >= -1048576 and distance < 1048576)
+        local cc = order == "eq" and 0 or 11
+        return word(0x54000000 | (((distance // 4) & 0x7ffff) << 5) | (cc ~ (invert and 1 or 0)))
+    else
+        assert(distance - 6 >= -2147483648 and distance - 6 < 2147483648)
+        local cc = order == "eq" and 0x84 or 0x8c
+        return byte(0x0f, cc ~ (invert and 1 or 0)) .. word(distance - 6)
+    end
+end
+
+-- Emit reachable nodes once. Visit the false edge first and invert when
+-- that edge was placed already and the true edge can fall through.
+export function encode(target: Target, plan: decisions.Plan, base: integer, slots: Slots): Fragment
+    local offsets: {[integer]: integer} = {}
+    local parts: {string} = {}
+    local patches: {{
+        index: integer,
+        at: integer,
+        to: integer,
+        order: string,
+        invert: boolean
+    }} = {}
+    local size: integer, count: integer, tests: integer = 0, 0, 0
+
+    local function put(code: string): nil
+        parts[#parts + 1] = code
+        size += #code
+    end
+
+    local function patch(to: integer, order: string, invert: boolean): nil
+        patches[#patches + 1] = {index = #parts + 1, at = size, to = to, order = order, invert = invert}
+        put(order == "" and jump(target, 0, false) or branch(target, 0, order, invert))
+    end
+
+    -- Conditional and unconditional branches on both targets preserve
+    -- flags. Skip a comparison only when every incoming edge carries
+    -- flags for the same concrete operands. A shared join can disagree.
+    local flags: {[integer]: string} = {}
+    local comparisons: integer = 0
+
+    local function arrive(id: integer, instruction: string): nil
+        local current = flags[id]
+        flags[id] = (current == nil or current == instruction) and instruction or ""
+    end
+
+    local instructions: {string} = {}
+    for id, node in ipairs(plan.nodes) do
+        if node.yes ~= 0 then
+            local instruction = compare(target, node)
+            instructions[id] = instruction
+            arrive(node.yes, instruction)
+            arrive(node.no, instruction)
+        end
+    end
+
+    local function place(id: integer): nil
+        if offsets[id] ~= nil then
+            patch(id, "", false)
+            return
+        end
+        offsets[id] = size
+        count += 1
+        local n = plan.nodes[id]
+        if n.order == "return" then
+            put(give(target, n.left))
+        elseif n.order == "call" then
+            put(jump(target, assert(slots[n.target]) - base - size, false))
+        else
+            tests += 1
+            if id == plan.root or flags[id] ~= instructions[id] then
+                put(instructions[id])
+                comparisons += 1
+            end
+            local invert = offsets[n.no] ~= nil and offsets[n.yes] == nil
+            local taken, fall = invert and n.no or n.yes, invert and n.yes or n.no
+            patch(taken, n.order, invert)
+            place(fall)
+            if offsets[taken] == nil then
+                place(taken)
+            end
+        end
+    end
+
+    place(plan.root)
+    for _, p in ipairs(patches) do
+        local distance = assert(offsets[p.to]) - p.at
+        parts[p.index] = p.order == "" and jump(target, distance, false) or branch(target, distance, p.order, p.invert)
+    end
+
+    return {
+        code = table.concat(parts),
+        nodes = count,
+        tests = tests,
+        comparisons = comparisons,
+        branches = #patches,
+        exhausted = plan.exhausted
+    }
+end

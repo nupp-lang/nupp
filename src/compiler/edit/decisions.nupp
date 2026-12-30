@@ -1,0 +1,174 @@
+-- Function-local instruction selection graph. Only total i64 comparisons
+-- enter the ordered decision diagram. A call is an opaque terminal.
+import compiler.edit.ir
+
+export type Input = {
+    parameter: integer,
+    literal: integer
+}
+export type Node = {
+    order: string,
+    left: Input,
+    right: Input,
+    target: string,
+    yes: integer,
+    no: integer
+}
+export type Plan = {
+    nodes: {Node},
+    root: integer,
+    exhausted: boolean
+}
+local type Owner = {
+    plan: Plan,
+    buckets: {[integer]: {integer}},
+    keys: {string},
+    budget: integer,
+    collide: boolean,
+    share: boolean
+}
+
+local function identity(value: Input): string
+    return value.parameter >= 0 and "p" .. tostring(value.parameter) or "k" .. tostring(value.literal)
+end
+
+local function charge(o: Owner): nil
+    o.budget -= 1
+    if o.budget < 0 then
+        error("decision budget", 0)
+    end
+end
+
+local function intern(o: Owner, node: Node): integer
+    local nodes = o.plan.nodes
+    if not o.share then
+        nodes[#nodes + 1] = node
+        return #nodes
+    end
+    charge(o)
+    if node.yes ~= 0 and node.yes == node.no then
+        return node.yes
+    end
+    local key = "i64/plain:" .. node.order .. ":" .. identity(
+        node.left
+    ) .. ":" .. identity(node.right) .. ":" .. node.target .. ":" .. tostring(node.yes) .. ":" .. tostring(node.no)
+    local hash: integer = 0
+    if not o.collide then
+        for i = 1, #key do
+            hash = (hash * 33 + key:byte(i)) & 0xffff
+        end
+    end
+    local bucket: {integer} = o.buckets[hash] or {}
+    for _, id in ipairs(bucket) do
+        charge(o)
+        if o.keys[id] == key then
+            return id
+        end
+    end
+    if #nodes >= 2048 then
+        error("decision budget", 0)
+    end
+    local id = #nodes + 1
+    nodes[id], o.keys[id] = node, key
+    bucket[#bucket + 1] = id
+    o.buckets[hash] = bucket
+
+    return id
+end
+
+local function split(o: Owner, test: Node, yes: integer, no: integer): integer
+    return intern(o, {order = test.order, left = test.left, right = test.right, target = "", yes = yes, no = no})
+end
+
+local function rank(n: Node): string
+    return (n.order == "call" or n.order == "return") and "~"
+        or (n.order == "lt" and "0" or "1") .. ":" .. identity(n.left) .. ":" .. identity(n.right)
+end
+
+local function restrict(o: Owner, id: integer, first: string, side: boolean): integer
+    local n = o.plan.nodes[id]
+    if rank(n) ~= first then
+        return id
+    end
+
+    return side and n.yes or n.no
+end
+
+-- Shannon expansion on the least predicate. Repeated predicates vanish
+-- even when their two source occurrences are separated by another test.
+local function selectNode(o: Owner, test: Node, yes: integer, no: integer): integer
+    if not o.share then
+        return split(o, test, yes, no)
+    end
+    charge(o)
+    if yes == no then
+        return yes
+    end
+    local a, b = o.plan.nodes[yes], o.plan.nodes[no]
+    local top = rank(a) < rank(b) and a or b
+    local first = rank(top)
+    if rank(test) <= first then
+        return split(o, test, restrict(o, yes, rank(test), true), restrict(o, no, rank(test), false))
+    end
+    local positive = selectNode(o, test, restrict(o, yes, first, true), restrict(o, no, first, true))
+    local negative = selectNode(o, test, restrict(o, yes, first, false), restrict(o, no, first, false))
+
+    return split(o, top, positive, negative)
+end
+
+local function build(b: ir.Body, share: boolean, collide: boolean, budget: integer): Plan
+    local plan: Plan = {nodes = {}, root = 0, exhausted = false}
+    local o: Owner = {plan = plan, buckets = {}, keys = {}, budget = budget, collide = collide, share = share}
+    local roots: {integer} = {}
+    local values: {Input} = {}
+    for i = 1, b.arity do
+        values[i] = {parameter = i - 1, literal = 0}
+    end
+    local zero: Input = {parameter = -1, literal = 0}
+    for id = #b.blocks, 1, -1 do
+        local block = b.blocks[id]
+        for i = block.first + 1, block.first + block.count do
+            local op = b.operations[i]
+            if op.kind == ir.CONSTANT then
+                values[op.result + 1] = {parameter = -1, literal = b.numbers[i]}
+            elseif op.kind == ir.COMPARE then
+                local x, y = values[op.x + 1], values[op.y + 1]
+                if b.names[i] == "eq" and identity(y) < identity(x) then
+                    x, y = y, x
+                end
+                local test: Node = {order = b.names[i], left = x, right = y, target = "", yes = 0, no = 0}
+                local edge = b.operations[i + 1].y
+                roots[id] = selectNode(o, test, roots[b.edges[edge + 1] + 1], roots[b.edges[edge + 2] + 1])
+                break
+            elseif op.kind == ir.CALL or op.kind == ir.RETURN then
+                local call = op.kind == ir.CALL
+                roots[id] = intern(o, {
+                    order = call and "call" or "return",
+                    left = call and zero or values[op.x + 1],
+                    right = zero,
+                    target = call and b.names[i] or "",
+                    yes = 0,
+                    no = 0
+                })
+                break
+            end
+        end
+    end
+    plan.root = roots[1]
+
+    return plan
+end
+
+export function reduce(b: ir.Body, share: boolean, collide: boolean, budget: integer): Plan
+    local ok, result = pcall(build, b, share, collide, budget)
+    if ok then
+        return result
+    end
+    if result ~= "decision budget" then
+        error(result, 0)
+    end
+    local original = build(b, false, false, 0)
+    original.exhausted = true
+
+    return original
+end

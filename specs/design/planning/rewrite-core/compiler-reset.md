@@ -1,0 +1,494 @@
+---
+repo: nupp
+category: Compiler
+---
+
+# A new Nupp compiler and runtime
+
+Build the new compiler and runtime in Nupp under `src/compiler/`.
+Prove the design with a private edit that reaches a runnable program.
+
+```text
+Edit a private function in the terminal module.
+    Parse the changed file.
+    Check the edited function against its declared signature.
+    Compare its effects, ownership summary and body dependencies.
+    If the summaries match, reuse every unrelated caller.
+    Replace the affected native fragment in a development build.
+    Run the new executable and compare it with a clean build.
+```
+
+The edit finishes when the executable runs. A fast checker followed by a
+whole-program rebuild fails this test.
+
+## Start on the MacBook Pro
+
+Run the rewrite, builds, measurements and integration from the MacBook Pro.
+Keep this work off the mini and greendream. Build both target encoders on
+the MacBook. Report which code actually ran natively, under emulation or
+only through encoding tests. An encoder test cannot certify another host.
+Leave a cross-host check outstanding until a suitable run is available.
+
+Start from the `compiler-reset` branch. Its original base is
+`5cf43b1d4e0fd67db3ffdcd532bd3cdc9079c4ac`. Fetch it into the MBP checkout,
+put it in a separate worktree and merge current main. Use the repository
+worktree helper on a fresh checkout with a new implementation branch.
+
+```sh
+cd /Users/dowling/projects/nupp
+git fetch origin main compiler-reset
+./scripts/worktree compiler-first-edit /private/tmp/nupp-first-edit origin/compiler-reset
+cd /private/tmp/nupp-first-edit
+git merge origin/main
+```
+
+If the worktree already exists, inspect and resume it. Record the exact
+base and pinned seed. Check whether batch 17 has landed. Use the existing
+pinned bootstrap until the new seed passes verification.
+
+This handoff contains a plan. No replacement compiler code has landed.
+The first code change is the executable experiment below. The experiment
+uses no generated files, cache, binaries or credentials from the mini.
+
+## Cutover decision
+
+Finish batch 17 as the final legacy batch, including its language server
+memory fix. Freeze that implementation for bootstrap. Accept only fixes
+that block building the replacement. Archive other work in progress. Stop
+typing the old sources, converting imports, optimizing old rebuilds, making
+the legacy compiler self-host natively, removing its collector and starting
+batch 18. The new implementation owns those outcomes.
+
+Keep work on the portable IR, new native lowering, ownership rules, the
+new type boundary for `any` and the library and tooling inventory. Record
+each dependency as keep, replace, isolate or retire, with the test that
+allows its old implementation to go. Preserve the last working release.
+
+Use Nupp's own AOT backend from the first milestone. An LLVM-first path
+would defer measurement of fragment reuse, sharing and code quality on the
+backend that ships. LLVM may be an independent comparison when available.
+No build, tool, plugin, snapshot or release depends on it. There is one
+portable typed IR, an optional direct interpreter, no separate bytecode,
+no JIT and no tracing collector in the replacement.
+
+Carry over the language contract, the portable typed IR contract, required
+external interfaces, conformance cases, real projects and measurements. Start
+the new dependency graph empty. An existing module enters with a named
+purpose, a small public interface, tests and an inventory of dependencies.
+Reject any transfer that brings back an old execution path.
+
+The old compiler is a useful source of counterexamples. An intentional
+difference from the adopted spec gets a new test. A difference the spec does
+not settle gets a language decision. A violation of the spec is a bug even
+when both compilers agree.
+
+## First implementation
+
+All compiler implementation code belongs in `src/compiler/` relative to
+the repository, including the parser, database, type system, ownership,
+IR, compiler runtime, native code generation, object writers and driver.
+New modules use `compiler.*`. Add nothing under `src/nupp/`. Tests, specs
+and fixtures stay in their normal repository locations.
+
+The checkout already has `src/compiler/init.nupp` and
+`src/compiler/internal/units.nupp`. They expose the public compiler library
+and import the legacy implementation. Preserve that API while building
+isolated submodules. Switch the facade only when the new implementation
+passes its contract. Reject dependencies from new modules to the legacy
+compiler, VM, guest builder or tagged value representation. Move accepted
+kernels into the new tree after an audit.
+
+### A complete first edit
+
+1. Compile a file containing several typed integer functions. Start with
+   signed comparisons, literals, nested branches and returns. Parse and
+   type-check actual Nupp text. Reject syntax outside the slice with a
+   source diagnostic. Surface the rejection to the caller without silent
+   fallback to the old compiler.
+2. Lower directly into the adopted typed IR. Preserve source positions
+   separately from shared semantic nodes. Reject malformed graphs. Run
+   the same cases through the IR evaluator and native code, including
+   negative values, equality boundaries and both integer extremes.
+3. Generate native object code and link it ahead of time. Verify that
+   repeated equivalent tests disappear and a shared tail occurs once.
+   The working graph used by the optimizer is private to a function.
+   It never becomes another wire language or interpreter format.
+4. Change one function body, repeat it unchanged, undo it, then change
+   its signature. Compare output with a clean build after each operation.
+   Count the exact declarations checked, fragments selected again and
+   bytes rewritten. A no-op reuses everything. An isolated body edit
+   regenerates one function. Undo should hit the previous content key
+   while its entry is retained.
+5. Exit, reopen the stored results in a fresh process and repeat the edit.
+   The common case uses read-only mapped tables. A corrupt cache causes
+   safe recomputation. An invalid executable artifact fails verification.
+6. Grow the slice through a real module, its imports and one generic
+   collection. Include an ownership error, cleanup after partial
+   construction, a cancellation and a suspendable call. Publish the gaps
+   against full conformance alongside each performance result.
+
+### Sharing and native lowering
+
+Use reduced ordered binary decision diagrams (BDDs) for pure, total tests
+with a stable predicate order. Intern equivalent nodes by full structural equality after a hash hit.
+The key includes the predicate, operand identities, types, representations
+and both successors. Fold a node with identical successors only if dropping
+its test preserves all observable behavior. Normalize reversed comparisons
+and branch polarity when legal. Keep source and replay identities separate.
+
+```text
+select(p, X, X)                              -> X
+select(p, select(p, A, B), C)                -> select(p, A, C)
+cleanup(a, cleanup(b, done))                 -> a then shared tail T
+cleanup(c, cleanup(b, done))                 -> c then shared tail T
+T                                            = cleanup(b, done)
+```
+
+A hash collision must never change generated code. Test with a deliberately
+constant hash. Scope interning to an owner with bounded retention. Verify
+that edits and reordered workers produce identical serialized IDs.
+
+Treat effectful control flow separately. Share a cleanup tail only when
+the outstanding claims, destruction order, partially initialized fields,
+failure state and continuation are equivalent. Keep lifetime, alias,
+trap and memory dependencies. Never duplicate an effect to normalize a
+decision. Preserve distinct observable function identities.
+
+Select compact instructions directly. Carry widths, signedness, ownership,
+failure and suspension facts into instruction selection. Use an explicit
+cost for spills, saves, register moves, helper calls and branches. Minimize
+hot fall-through cost and share uncommon paths. Recheck concrete operands,
+relocations, register liveness, ABI and stack state after allocation.
+
+Give development builds a fixed work budget per changed function. Begin
+with backward interning, branch inversion and local tail merging. For an
+experiment, try three rounds, eight neighbors per block and fixed tie
+breaks. Limit expansion by both node count and work units. Keep the original
+valid graph on exhaustion. Never run an unconstrained sifting search.
+Cross-function outlining belongs to a bounded link pass. Price the bytes
+of the helper, veneers, extra moves and calls before taking it.
+
+Compare sharing off and on over identical IR. Count unique nodes, emitted
+bytes per operation and hot versus cold machine instructions. Time the
+optimizer, assembler or object writer, linker and resulting compiler
+separately. Require correctness before comparing speed. A claim of an
+advantage over LLVM requires a matched target, ABI, workload, semantics
+and optimization budget, with build latency and execution both reported.
+
+### Typed, mappable data
+
+Use zero `any` in the new core. A boundary that must carry an opaque value
+may only store it or cast it to an explicit type before use. Keep an
+exception ledger and prohibit unchecked indexing, arithmetic, calls or
+dispatch on `any`. Distinguish required source-language dynamic behavior
+from the compiler's own implementation types.
+
+Give syntax, types, symbols, declarations and IR dense integer identities.
+Start with flat, fixed-width rows, offset/count pairs into contiguous pools
+and length-delimited UTF-8 text. Publish immutable sections in a versioned
+little-endian image. Keep mutable indexes, file handles, raw pointers and
+process-local identities outside it. Use the portable IR's existing wire
+contract for executable content, including 16-byte operation records.
+Give cached compiler tables their own version and dependency identities.
+
+Use one accessor interface over owned and mapped storage. Check version,
+section ranges, alignment, arithmetic overflow, indexes and required
+features before access. Make selective verification explicit. Track how
+many bytes are mapped, touched, copied and decoded. A mapped result pins
+its owning revision only while a reader needs it. Never serialize a native
+pointer or rebuild a pointer graph on open.
+
+## Evidence
+
+The following counts describe revision [515ed92d3](https://github.com/nupp-lang/nupp/tree/515ed92d3).
+Counts include comments and blank lines in tracked Nupp source files.
+
+| Scope | Files | Lines |
+|---|---:|---:|
+| Compiler | 499 | 260,599 |
+| Core | 150 | 51,998 |
+| Runtime core and runtime VM | 204 | 75,401 |
+| Combined comparison scope | 853 | 387,998 |
+| All Nupp source under src | 1,582 | 605,776 |
+
+The comparison scope leaves out the CLI, language server, most platform
+providers, the rest of the runtime, native C and the standard library. Track
+those separately. A dependency moved to a library still counts toward the
+replacement if only the compiler uses it.
+
+The new native path still starts with the old program graph. It normalizes
+that graph, derives types with exacttypes and leaves out generic versions.
+See [program.nupp](https://github.com/nupp-lang/nupp/blob/515ed92d3/src/nupp/compiler/ir/program.nupp#L43-L67)
+for the conversion and [facts.nupp](https://github.com/nupp-lang/nupp/blob/515ed92d3/src/nupp/compiler/ir/facts.nupp#L157-L173)
+for the fallback to any. An optional integer is one concrete example.
+Inspect its present tag and payload in the replacement all the way to the
+calling convention.
+
+The sealed corecompiler IR on the mini contains 27,458 functions, 4,513,631
+operations and 3,466,255 value slots. Of these slots, 1,605,398 have type
+any. The operation table contains 528,914 any.of, 255,385 any.view and
+68,354 call.dynamic instructions. These are static occurrences. A slot can
+be a block parameter, a conversion may disappear during lowering, and a
+dynamic boundary may be intentional.
+
+The first diagnostic tool should show the source span and cause of every
+dynamic conversion. Classify each one as requested in source, required by
+an interface, introduced by a library ABI, introduced by a generic
+representation or unexplained. Make the last category a build failure for
+the compiler. Track machine bytes and executed instructions separately.
+
+The [earlier generated-C benchmark](https://github.com/nupp-lang/nupp/blob/515ed92d3/bench/compiler-reuse/baseline.md)
+measured builds of 44f2fd7ac. A private edit rechecked one of 663 modules
+and took 67.63 seconds.
+An unchanged retained build reused all 663 modules and took 63.76 seconds.
+This is a historical example of fixed per-build cost. Rebaseline on the
+current backend before quoting any speedup.
+
+## A size budget
+
+Treat these as engineering budgets for comparable hand-written Nupp code.
+Revisit them after the first end-to-end slice and again at self-hosting.
+
+| Responsibility | Proposed thousands of lines | Main simplification |
+|---|---:|---|
+| Source, parser, spans and diagnostics | 12–18 | One edition, one lossless parse |
+| Resolution, typing, generics and effects | 30–45 | One typed declaration body |
+| Database, revisions and project inputs | 10–16 | One dependency model across tools |
+| Ownership and storage planning | 10–16 | One analysis and explicit destruction |
+| IR, validation, interpretation and compile-time execution | 18–27 | One executable representation |
+| Native lowering, allocation, encoders and linking | 28–40 | Two targets share the machine model |
+| Runtime core and portable saves | 24–38 | Explicit claims and resumable frames |
+| Total | 132–200 | About 48–66% less than the comparison scope |
+
+A working target of 170,000 lines implies roughly 56% less source.
+Track the 45,000-line core budget separately. It excludes the driver,
+compile-time host, platform packaging and other work outside that core.
+Count its overlapping parts once in the total. This design constraint
+predicts neither delivery time nor executable size.
+Report generated code, C, transitive dependencies, build time, installed
+bytes and shipped runtime features alongside it. A missing debugger, FFI,
+plugin path or snapshot feature does not count as simplification.
+
+## Source to executable
+
+```text
+source revision
+    tokens and lossless syntax
+    declarations, imports and signatures
+    checked bodies with resolved calls and explicit conversions
+    effects, ownership, representation and destruction
+    portable typed IR
+        verifier and optional interpreter
+        machine instructions, registers, native fragments
+    linked executable with the runtime capabilities it uses
+```
+
+### Source and types
+
+A revision owns source buffers and compact arrays of syntax. A syntax
+reference contains a revision handle and a local index. Names, definitions,
+types and spans live in separate tables. The parser writes syntax once.
+Later passes read syntax and return results. A token never owns a definition
+which in turn owns its token.
+
+This would have prevented a real bootstrap mismatch. The current checker
+stores a declaration location separately, while the native binding check
+still expects a back pointer from the declaration token. See
+[tokenarena.nupp](https://github.com/nupp-lang/nupp/blob/515ed92d3/src/nupp/compiler/syntax/tokenarena.nupp#L78-L103)
+and [nativephysical.nupp](https://github.com/nupp-lang/nupp/blob/515ed92d3/src/nupp/compiler/vm/nativephysical.nupp#L736-L758).
+A single definition lookup should serve both the checker and native calls.
+
+The checker resolves overloaded calls, field identities, generic arguments,
+numeric conversions, layouts and dynamic boundaries once. A temporary checked
+body is a compiler data structure. Only typed IR executes or ships. The
+backend must never infer what source type a value used to have.
+
+For generics, share a body when representation and operations agree. Generate
+a distinct implementation when a concrete type removes dispatch or changes
+layout. Record the reason and bytes for every specialization. Refuse a
+fallback which silently changes static operations into dynamic ones.
+
+### Incrementality
+
+A declaration has a stable key in its package. A revision has dense local
+indices. A portable artifact has its own dense IDs. Keep the mappings
+explicit so editing a file or changing worker count cannot change the
+meaning of a saved variable.
+
+Track facts read by each query. Split public signatures, type layouts, body
+values used at compile time, ownership summaries and suspension effects.
+Recompute a recursive group to a fixed point. Equality stops propagation.
+A caller that inlined the changed body must be invalidated even if its
+signature did not change.
+
+Persist immutable native fragments with relocations, local constants and
+source maps. In development, reuse unmodified fragments and keep stable
+entry points or indirection slots where the platform permits. Produce an
+ordinary AOT executable. Measure link, signing and launch costs on macOS.
+A cold release can reorder, share and compact across fragments. No edit
+should require global machine-code optimization by default.
+
+A worker may discard every cache and give the same result. Share the same
+database across the CLI and LSP. Bound resident results by bytes, including
+type interning. A diagnostic retained by a client owns its source span or
+text. Closing a document releases its last revision once active requests,
+snapshots and explicitly retained results have finished with it.
+
+### Ownership and execution
+
+The programmer chooses value semantics for structs and identity for records.
+The compiler chooses registers, stack, caller storage, regions or shared
+claims. Borrowing is inferred. Each exit ends each outstanding claim once,
+including partial construction, error, cancellation and task destruction.
+
+Use typed owners for compiler sessions and document revisions. References
+inside one region use indices. Edges across owners must be proven safe,
+held by a claim or weak. Reject an ownership cycle with an actionable
+diagnostic unless an allowed shared region or weak edge resolves it. Define
+the dynamic store checks for erased types before admitting dynamic stores.
+There is no tracing fallback and no cycle cleanup sweep.
+
+Infer may-fail and may-suspend effects through the call graph. A caller of
+an ordinary function needs no async spelling. A proven leaf should have no
+suspension machinery. A function that can suspend saves the values actually
+live there. Measure the cost of encoding uncommon paths with shared routines
+and descriptors. Keep a direct path when it wins on a measured hot workload.
+
+### Runtime and snapshots
+
+Start with an allocation interface, destruction, strings, arrays, errors
+and one native entry boundary. Add tasks, channels and I/O by capability.
+Keep the interpreter, debugger, plugin loader and snapshot machinery
+separately linkable where the program permits. Use the typed IR interpreter
+for compile-time evaluation and portable plugins. Track compile-time reads
+as query dependencies and enforce the host capability policy.
+
+Treat the runtime ABI as a small versioned interface beneath the IR.
+Specify value layout at each boundary, which argument is borrowed, which
+claim transfers, how calls fail and how a task suspends. Give the interpreter
+and both native targets the same tests. Keep C layout behind the explicit
+FFI boundary. Audit native libraries and external resources individually.
+
+A save contains logical code identities, schema versions, values and replay
+inputs. A machine address, register number or process-local type ID never
+crosses hosts. Test an ARM64 capture restored on x64 and the reverse.
+Test a compatible patch, a required migration, a refused migration and
+replay from an earlier compatible checkpoint. Check that recorded external
+effects do not run twice.
+
+## What comes across
+
+| Part | Default | Admission test |
+|---|---|---|
+| Specs and conformance suite | Keep | Resolve contradictions against the adopted edition |
+| Parser, checker, legacy graph and query orchestration | Replace | Port a standalone leaf only if it has no legacy state |
+| Typed IR schema and binary reader | Preserve contract | Verify mapped loading, determinism and malformed input handling |
+| IR implementation and interpreter | Audit | Remove dependencies on old VM library IDs and host values |
+| Typed lowering | Audit by operation | Explain emitted bytes and demonstrate the new runtime ABI |
+| Register allocator and target encoders | Reuse isolated kernels | Differential tests, spill bounds, relocations and large programs |
+| Old optimizer | Retire with its last consumer | Port a transformation only after a measured win on the new IR |
+| Native bridge and platform providers | Audit separately | No GC roots, legacy tags or VM stack assumptions across the ABI |
+| Standard library, CLI and editor | Preserve public behavior | Build as clients of the new compiler and exercise real workflows |
+
+The [current lowering](https://github.com/nupp-lang/nupp/tree/515ed92d3/src/nupp/core/lowering/own/typed)
+still references VM values and core library definitions. The
+[release path](https://github.com/nupp-lang/nupp/blob/515ed92d3/src/nupp/core/native/release.nupp)
+still imports optimizer modules. Isolate or replace these dependencies before
+deleting their providers. A directory name or an implementation's age gives
+no guarantee about its independence.
+
+## Build order
+
+1. **Freeze the product.** Tag a working seed and reproducible release.
+   Write the edition feature matrix and the runtime ABI. Inventory every
+   shipped target and tool. Pair each capability with a test and a deletion
+   condition for its legacy implementation. Limit old compiler changes to
+   blockers for the new bootstrap. Add tests to the replacement.
+2. **Build an executable path.** Compile imports, integer arithmetic, structs,
+   records, mutation, failure and one generic collection from source to
+   verified IR to native code. Exercise both targets. Include a negative
+   ownership example and an error after partial construction. Use an
+   existing module such as nupp.compiler.queries.session and a real
+   dependency closure. Count an initial reduced fixture separately.
+3. **Prove edits.** Implement the private edit, a type layout change, a
+   body edit that changes suspension, a compile-time dependency change
+   and a cancelled editor request. Verify clean and incremental results.
+   Demonstrate a cold start from a second process with an empty memory
+   cache. Reject a design that still traverses every function to relink.
+4. **Prove the runtime.** Run a long-lived editor through edit, undo,
+   cancellation, close and reopen. Exercise FFI, a suspended task and
+   cross-target patched replay. Verify destruction counts, weak references
+   and retained bytes after the last user of each revision is gone.
+5. **Migrate the compiler itself.** Build new code in the common source
+   subset accepted by the frozen seed until a new seed can build more.
+   If the seed lacks a construct, isolate its bootstrap spelling. No old
+   compiler module enters the new runtime to make a test pass.
+6. **Prove independence.** The old seed builds stage one. Stage one builds
+   stage two. Stage two builds stage three. Compare stages two and three
+   byte for byte on each target with deterministic settings. Rebuild from
+   a clean checkout using only the newly published and verified native seed.
+7. **Delete the old path.** Require conformance, real project builds, editor
+   parity, snapshots, plugin execution, FFI and correctness checks. Remove the old VM graph, bytecode reader and writer, collector,
+   obsolete tooling paths and transitional adapters together with their
+   last consumers. Keep the last old release available for rollback. Honor
+   explicit old-format commitments with a separate migration tool.
+
+## Measurement gates
+
+Measure from the first slice. Timing targets guide tuning. Correctness,
+structural sharing, typed boundaries and demonstrated incremental reuse
+are requirements for the architecture.
+Publish the hardware, revision, seed, worker count and cache state per run.
+Give cold and warm builds separate distributions. Run one and four workers.
+
+| Workload | Initial gate |
+|---|---|
+| Static arithmetic and member access | Zero unexplained boxing, dynamic dispatch or suspension |
+| Private body edit with stable summaries | One rechecked body and one regenerated fragment unless a recorded dependency requires more |
+| Warm private edit to runnable program | Aim for 500 ms at p95 including linking and launch |
+| Warm editor diagnostics for a local edit | Under 100 ms at p95 on the agreed fixture |
+| Unchanged build | Zero checks or regenerated functions, report launch and file validation separately |
+| Editor retention | Under 3% private growth over edits 200–300, visible release on close, stable repeated cycles |
+| Native size | 30 MB stretch goal for the stripped compiler, with symbols, libraries and tools reported separately |
+| Correctness | No unexplained required behavior differences or snapshots that silently restore incompatible state |
+
+Hold the architecture review after step three. Publish a trace from the edit
+to the runnable output, types at every conversion, generated instructions
+for representative functions and a byte breakdown. If an unchanged leaf
+still has a generic call or a simple edit still visits the whole program,
+fix that mechanism before multiplying the implementation.
+
+## MBP work order
+
+Keep the following changes independent within one integration branch.
+
+| Work | First deliverable | Check |
+|---|---|---|
+| Source and types | Small source file to typed IR | No legacy imports, accurate diagnostics and no unexplained erasure |
+| Incremental database | Declaration keys and stored rows | Cold, no-op, body edit, signature edit, undo and reopen |
+| Native code | Shared decision tails to ARM64 and x64 fragments | Differential execution, byte accounting and bounded search |
+| Runtime | Owned values, destruction and failure ABI | No tracing and exactly one end for each claim on every exit |
+
+Use the same hand-authored IR fixtures before the producer is ready.
+Integrate one end-to-end change before adding language features. Run
+all sessions on the MBP. Respect the existing heavy-job lock and keep
+the combined worker count at four while batch 17 validation shares the
+machine. Keep builds sequential when measuring. Publish exact revisions,
+commands, machine details, cache state and confidence intervals.
+
+## Handoff evidence
+
+The previous ARM64 feasibility study ran on the mini. It used a standalone
+C++ pass over emitted assembly, outside the new compiler. A small unit
+fixture went from 1,383,112 to 1,202,152 bytes with local symbols stripped.
+All 45 result, error and ownership comparisons matched. The fixture includes
+repeated functions. Its 13.1% reduction does not predict compiler size or
+speed.
+
+The full compiler produced sealed IR and four assembly partitions. Runtime
+generation hit a stale token identity check, then a 16,384-name ARM64
+limit with a different bootstrap. The experimental helper rebuild was
+stopped at handoff. Full executable size, end-to-end cost of sharing and
+compiler speed remain unmeasured. The old compiler native self-build is
+frozen. Reuse the measurements and ideas, leave the temporary patches
+out of the new code and benchmark the new backend on the MBP.

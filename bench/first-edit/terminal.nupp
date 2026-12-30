@@ -1,0 +1,36 @@
+local function sign(x: integer): integer
+    if x < 0 then
+        if 0 > x then
+            return -7
+        else
+            return 99
+        end
+    end
+    if x == 0 then
+        return 0
+    end
+
+    return x
+end
+
+export function run(x: integer): integer
+    return sign(x)
+end
+
+export function same(x: integer, y: integer): integer
+    if x == y then
+        return 5
+    end
+    if x >= 0 then
+        return 5
+    end
+
+    return y
+end
+
+export function boundary(x: integer, y: integer): integer
+    if x <= y then
+        return -9223372036854775807
+    end
+    return 9223372036854775807
+end

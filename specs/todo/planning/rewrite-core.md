@@ -53,10 +53,22 @@ source -> checked declarations -> verified portable typed IR
 
 ## Design
 
-Extend the existing checker, graph, editor, query system and backends.
-Current builds and the stage-zero seed still use parts of the old VM.
-Checked tasks record what landed. Historical filenames keep links and
-dependencies stable. Open tasks implement the contracts below.
+Build a new compiler and runtime in Nupp under `src/compiler/`. Freeze
+the legacy compiler after batch 17 except for bootstrap blockers. Use
+the existing stage-zero path until the new native seed can take over.
+See [the compiler reset](../../design/planning/rewrite-core/compiler-reset.md)
+for the implementation order, module boundaries and MBP handoff.
+
+The first executable slice includes typed checking, direct typed IR,
+hash-consing, bounded decision sharing, mapped storage and incremental
+native fragments. Validate the entire edit through launch. No new compiler
+implementation goes under `src/nupp/`. Use Nupp's own native lowering from
+the start. Preserve the existing public `compiler` API during migration.
+
+The contracts below still define required behavior. The reset replaces the
+previous plan to extend the old checker and VM graph. Keep the old task
+IDs as a coverage checklist. An old task cannot restart work on a frozen
+implementation.
 
 ### Contracts
 
@@ -94,7 +106,9 @@ The tasks in the last column belong to
 [performance tuning](../performance/performance-tuning.md#tasks), which no
 other spec waits on.
 
-The gates run on two machines: an Apple M1 Mac mini and one x86-64 Linux host.
+Run the replacement work on the MacBook Pro. Report local development
+measurements separately from historical reference-host gates. Leave any
+unavailable cross-host evidence open until measured.
 
 ### Correct first
 
@@ -107,17 +121,15 @@ Ownership inference and `Region<T>` follow their own dependencies.
 
 ### Phases
 
-1. Record reference results and agree on the contracts.
-2. Migrate the edition and reset conformance tests.
-3. Verify, serialize and interpret typed IR. Establish incremental
-   queries, ownership plans, snapshot identities and logical frames.
-4. Build and link native artifacts with [Nupp's backend](../compiler/native-code.md).
-   Run applications without the interpreter and verify the
-   [portable snapshot contract](../../design/runtime/portable-snapshots.md).
-5. Optimize the same functions offline. Switch bootstrap and remove
-   redundant execution paths.
-6. Finish region and history support, remove the collector and measure
-   retention, latency and throughput.
+Follow the [build order](../../design/planning/rewrite-core/compiler-reset.md#build-order).
+Start the source database, direct producer, native lowering and runtime
+against the same typed IR fixtures. Prove a private edit, signature change,
+undo and cache reopen before scaling out language coverage. Include
+inferred ownership and explicit destruction in the first managed values.
+
+Run the interpreter and native conformance suites, portable saves and
+patched replay, then verify the new compiler's self-build. Publish the
+new seed before deleting bootstrap compatibility.
 
 ### Deletion schedule
 
@@ -142,9 +154,9 @@ duplication and structure pass.
 
 ### Landing order
 
-Stages are a priority, not a gate. When more than one phase is open, take
-one from the lowest stage first. A phase of any stage may start as soon as
-the waits its own spec names are met.
+Within each reset milestone, take the lowest applicable stage first.
+The stages below prioritize work on the replacement. Legacy migrations
+and tuning outside the bootstrap exception stay frozen.
 
 | Stage | Specs | Why this place |
 | --- | --- | --- |

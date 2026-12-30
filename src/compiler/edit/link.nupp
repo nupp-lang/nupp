@@ -1,0 +1,131 @@
+-- Development linking on Darwin. Never modify a live executable. Clone its
+-- inode, replace the changed ranges, sign and verify, then publish by rename.
+import compiler.edit.binary
+import compiler.edit.macho
+import compiler.edit.native
+import compiler.edit.session
+
+export type Executable = {
+    path: string,
+    contents: string,
+    start: integer,
+    probes: string,
+    revision: session.Revision,
+    written: integer,
+    linkMs: number,
+    signMs: number
+}
+
+export function read(path: string): string
+    local file = assert(io.open(path, "rb"))
+    local text = file:read("*a") as string
+    file:close()
+    return text
+end
+
+export function publish(path: string, bytes_: string): nil
+    local file = assert(io.open(path .. ".part", "wb"))
+    assert(file:write(bytes_))
+    assert(file:close())
+    assert(os.rename(path .. ".part", path))
+end
+
+local function shell(command: string): nil
+    assert(os.execute(command) == 0, "failed: " .. command)
+end
+
+export function verify(exe: Executable): nil
+    assert(read(exe.path) == exe.contents, "executable changed since linking")
+end
+
+local function cold(r: session.Revision, probes: {macho.Probe}, path: string): (integer, integer)
+    local slots: native.Slots, fragments: {string} = {}, {}
+    for i, entry in ipairs(r.entries) do
+        slots[entry.name] = i * macho.SLOT
+        fragments[i] = binary.pad(entry.code, macho.SLOT)
+    end
+    local object = macho.object(r.target, slots, probes, fragments)
+    publish(path .. ".o", object)
+    shell(
+        "/usr/bin/ld -arch "
+        .. r.target
+        .. " -platform_version macos 13.0 13.0 -syslibroot \"$(/usr/bin/xcrun --show-sdk-path)\" -no_uuid -no_adhoc_codesign -lSystem -o "
+        .. path
+        .. " "
+        .. path
+        .. ".o"
+    )
+    local text = read(path)
+    local first = assert(text:find(table.concat(fragments), 1, true))
+    assert(first > macho.SLOT)
+
+    return first - 1 - macho.SLOT, #fragments * macho.SLOT
+end
+
+local function patch(r: session.Revision, base: Executable, path: string): integer
+    shell("/bin/cp -c " .. base.path .. " " .. path)
+    local file = assert(io.open(path, "r+b"))
+    local written: integer = 0
+    for _, i in ipairs(r.changed) do
+        local bytes_ = r.entries[i].code
+        local extent = math.max(#base.revision.entries[i].code, #bytes_)
+        assert(file:seek("set", base.start + i * macho.SLOT))
+        assert(file:write(binary.pad(bytes_, extent)))
+        written += extent
+    end
+    assert(file:close())
+
+    return written
+end
+
+local function probeKey(probes: {macho.Probe}): string
+    local parts: {string} = {}
+    for i, p in ipairs(probes) do
+        parts[i] = binary.word(#p.name) .. p.name .. binary.wide(p.x) .. binary.wide(p.y)
+    end
+
+    return binary.digest(table.concat(parts))
+end
+
+export function update(path: string, r: session.Revision, probes: {macho.Probe}, base: Executable?): Executable
+    assert(path:match("^[%w_./]+$"), "expected a simple development path")
+    local key = probeKey(probes)
+    local start: integer, written: integer = 0, 0
+    local began = os.monotonic()
+    local pending = path .. ".next"
+    assert(not base or r.layoutChanged or base.revision.entries == r.parent, "stale link base")
+    if base == nil or r.layoutChanged or key ~= base.probes or path ~= base.path then
+        start, written = cold(r, probes, pending)
+    else
+        verify(base)
+        start = base.start
+        if #r.changed == 0 then
+            return {
+                path = path,
+                contents = base.contents,
+                start = start,
+                probes = key,
+                revision = r,
+                written = 0,
+                linkMs = os.monotonic() - began,
+                signMs = 0
+            }
+        end
+        written = patch(r, base, pending)
+    end
+    local signing = os.monotonic()
+    shell("/usr/bin/codesign -f -s - -i nupp.edit " .. pending .. " && /usr/bin/codesign --verify " .. pending)
+    local contents = read(pending)
+    assert(os.rename(pending, path))
+
+    return {
+        path = path,
+        contents = contents,
+        start = start,
+        probes = key,
+        revision = r,
+        written = written,
+        linkMs = signing - began,
+        signMs = os.monotonic() - signing
+    }
+end

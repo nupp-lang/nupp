@@ -1,3 +1,4 @@
+compiler.edit.ir evaluate
 debug.log callback
 debug.log level
 debug.log levelname

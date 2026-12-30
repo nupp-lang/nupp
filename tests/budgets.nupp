@@ -32,6 +32,10 @@ M.SLACK = 0.25
 --- given 1.6 times what it took, rounded up, so the slack is not spent on the
 --- runner's noise.
 M.DECLARED = {
+    firstedittest = {
+        seconds = 52,
+        reason = "32.2 s alone on macOS arm64 on 30 December 2026, including loading the replacement and the independent portable IR reader and interpreter"
+    },
     bytecodeformattest = {
         seconds = 51,
         reason = "31.8 s alone on a local Linux arm64 host on 24 December 2026, loading included: it compiles the format modules it reaches by name"

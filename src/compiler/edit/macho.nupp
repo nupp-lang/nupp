@@ -1,0 +1,78 @@
+-- A single Mach-O text atom keeps all local PC-relative transfers valid
+-- when ld places it. Only the probe's write to stdout needs a relocation.
+import compiler.edit.binary
+import compiler.edit.native
+
+const words = binary.words
+const word = binary.word
+const pad = binary.pad
+const byte = string.char
+export const SLOT = 1024
+export type Probe = {
+    name: string,
+    x: integer,
+    y: integer
+}
+
+local function entry(target: native.Target, slots: native.Slots, probes: {Probe}): (string, integer)
+    local arm = target == "arm64"
+    local room = ((#probes * 8 + 15) // 16) * 16
+    assert(#probes > 0 and room <= 1024)
+    local code = arm and words({
+        0xa9bf7bfd,
+        0x910003fd,
+        0xd10003ff | (room << 10)
+    }) or byte(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec) .. word(room)
+    for i, probe in ipairs(probes) do
+        code ..= native.load(target, arm and 0 or 7, probe.x)
+        code ..= native.load(target, arm and 1 or 6, probe.y)
+        code ..= native.jump(target, assert(slots[probe.name]) - #code, true)
+        code ..= arm and word(0xf90003e0 | ((i - 1) << 10)) or byte(0x48, 0x89, 0x84, 0x24) .. word((i - 1) * 8)
+    end
+    code ..= native.load(target, arm and 0 or 7, 1)
+    code ..= arm and word(0x910003e1) or byte(0x48, 0x89, 0xe6)
+    code ..= native.load(target, 2, #probes * 8)
+    local relocation = #code + (arm and 0 or 1)
+    code ..= arm and words({
+        0x94000000,
+        0x52800000,
+        0x910003ff | (room << 10),
+        0xa8c17bfd,
+        0xd65f03c0
+    }) or byte(0xe8, 0, 0, 0, 0, 0x31, 0xc0, 0xc9, 0xc3)
+
+    return pad(code, SLOT), relocation
+end
+
+export function object(target: native.Target, slots: native.Slots, probes: {Probe}, fragments: {string}): string
+    local arm = target == "arm64"
+    local start, fix = entry(target, slots, probes)
+    local text = start .. table.concat(fragments)
+    local commands = 152 + 24 + 24 + 80
+    local offset = 32 + commands
+    local reloc = offset + #text
+    local names = "\0_main\0_write\0"
+    local header = words({0xfeedfacf, arm and 0x100000c or 0x1000007, arm and 0 or 3, 1, 4, commands, 0, 0})
+    local segment = words({
+        0x19,
+        152
+    }) .. pad("", 16) .. words({
+        0,
+        0,
+        #text,
+        0,
+        offset,
+        0,
+        #text,
+        0,
+        7,
+        7,
+        1,
+        0
+    }) .. pad("__text", 16) .. pad("__TEXT", 16) .. words({0, 0, #text, 0, offset, 3, reloc, 1, 0x80000400, 0, 0, 0})
+    local build = words({0x32, 24, 1, 0x0d0000, 0x0d0000, 0})
+    local symbols = words({2, 24, reloc + 8, 2, reloc + 40, #names}) .. pad(words({11, 80, 0, 0, 0, 1, 1, 1}), 80)
+    local rows = words({fix, 0x2d000001, 1, 0x10f, 0, 0, 7, 1, 0, 0})
+
+    return header .. segment .. build .. symbols .. text .. rows .. names
+end

@@ -1,0 +1,207 @@
+-- Read-only compiler cache. The only host boundary here is the bootstrap
+-- file mapping ABI. A reader owns its mapping until the import returns.
+import compiler.edit.binary
+import compiler.edit.macho
+
+cdef function nupp_core_map_file(path: string): voidptr?
+cdef function nupp_core_unmap_file(takes mapping: voidptr): int32
+cdef function nupp_core_mapped_bytes(borrows mapping: voidptr): int64
+
+export type Cache = {
+    entries: {[string]: string},
+    order: {string},
+    size: integer,
+    lookup: function(string): string?
+}
+export type Reads = {
+    mapped: integer,
+    touched: integer,
+    copied: integer,
+    decoded: integer
+}
+local type View = {
+    data: string,
+    handle: voidptr?,
+    size: integer,
+    reads: Reads
+}
+
+const MAGIC = "NUPPED\0\1"
+const HEADER = 24
+const ROW = 72
+const LIMIT = 4194304
+
+export function new(): Cache
+    return {
+        entries = {},
+        order = {},
+        size = 0,
+        lookup = function(_: string): string?
+            return nil
+        end
+    }
+end
+
+export function remember(c: Cache, key: string, code: string): nil
+    if c.entries[key] ~= nil then
+        return
+    end
+    while c.size + ROW + #code > LIMIT do
+        local first = table.remove(c.order, 1) as string
+        c.size -= ROW + #assert(c.entries[first])
+        c.entries[first] = nil
+    end
+    c.entries[key] = code
+    c.order[#c.order + 1] = key
+    c.size += ROW + #code
+end
+
+export function snapshot(c: Cache): string
+    local offset = HEADER + #c.order * ROW
+    local rows: {string}, pool: {string} = {}, {}
+    local sorted: {string} = {}
+    for i, key in ipairs(c.order) do
+        sorted[i] = key
+    end
+    table.sort(sorted)
+    for i, key in ipairs(sorted) do
+        local code = assert(c.entries[key])
+        rows[i] = key .. binary.words({offset, #code}) .. binary.digest(key .. code)
+        pool[i] = code
+        offset += #code
+    end
+
+    return MAGIC .. binary.words({0, #rows, ROW, offset}) .. table.concat(rows) .. table.concat(pool)
+end
+
+local function read(v: View, at: integer, count: integer): string
+    assert(at >= 0 and count >= 0 and at <= v.size - count)
+    v.reads.touched += count
+    v.reads.copied += count
+    if v.handle == nil then
+        return v.data:sub(at + 1, at + count)
+    end
+    local parts: {string} = {}
+    @unsafe do
+        local address = (v.handle as uint8**)[0]
+        for i = 1, count do
+            parts[i] = string.char(address[at + i - 1] as integer)
+        end
+    end
+
+    return table.concat(parts)
+end
+
+local function field(v: View, offset: integer): integer
+    assert(offset >= 0 and offset % 4 == 0 and offset <= v.size - 4)
+    v.reads.decoded += 4
+    v.reads.touched += 4
+    if v.handle ~= nil then
+        @unsafe do
+            local address = (v.handle as uint32**)[0]
+            return address[offset // 4] as integer
+        end
+    end
+    local n: integer = 0
+    for i = 4, 1, -1 do
+        n = (n << 8) | v.data:byte(offset + i)
+    end
+
+    return n
+end
+
+local function header(v: View): integer
+    assert(v.size >= HEADER and v.size <= LIMIT + HEADER and read(v, 0, 8) == MAGIC)
+    assert(field(v, 8) == 0 and field(v, 16) == ROW and field(v, 20) == v.size)
+    local count = field(v, 12)
+    assert(count <= (v.size - HEADER) // ROW)
+
+    return count
+end
+
+local function decode(v: View): Cache
+    local count = header(v)
+    local start = HEADER + ROW * count
+    local c = new()
+    for i = 0, count - 1 do
+        local row = HEADER + i * ROW
+        local length = field(v, row + 36)
+        assert(field(v, row + 32) == start and length > 0 and length <= macho.SLOT)
+        local key, code = read(v, row, 32), read(v, start, length)
+        assert(c.entries[key] == nil and binary.digest(key .. code) == read(v, row + 40, 32))
+        remember(c, key, code)
+        start += length
+    end
+    assert(start == v.size)
+
+    return c
+end
+
+local function counters(size: integer): Reads
+    return {mapped = size, touched = 0, copied = 0, decoded = 0}
+end
+
+export function restore(data: string): Cache
+    local v: View = {data = data, handle = nil, size = #data, reads = counters(0)}
+    local ok, result = pcall(decode, v)
+    if ok then
+        return result
+    end
+
+    return new()
+end
+
+-- Binary search the mapped directory without reconstructing an index.
+-- An unused bad row can only cause a miss. Verify every selected payload
+-- against its requested key before copying it into the session.
+local function find(v: View, count: integer, key: string): string?
+    local lo: integer, hi: integer = 0, count
+    while lo < hi do
+        local mid = (lo + hi) // 2
+        local row = HEADER + mid * ROW
+        local found = read(v, row, 32)
+        if key < found then
+            hi = mid
+        elseif key > found then
+            lo = mid + 1
+        else
+            local first, n = field(v, row + 32), field(v, row + 36)
+            if first < HEADER + count * ROW or n <= 0 or n > macho.SLOT or first > v.size - n then
+                return nil
+            end
+            local code = read(v, first, n)
+            if binary.digest(key .. code) == read(v, row + 40, 32) then
+                return code
+            end
+            return nil
+        end
+    end
+
+    return nil
+end
+
+export function withMapped(path: string, use: function(Cache): nil): Reads
+    local cache = new()
+    local handle = nupp_core_map_file(path)
+    if handle == nil then
+        use(cache)
+        return counters(0)
+    end
+    local reads = counters(nupp_core_mapped_bytes(handle))
+    local view: View = {data = "", handle = handle, size = reads.mapped, reads = reads}
+    local valid, count = pcall(header, view)
+    if valid then
+        cache.lookup = function(key: string): string?
+            return find(view, count, key)
+        end
+    end
+    local ok, message = pcall(use, cache)
+    view.handle, view.size = nil, 0
+    nupp_core_unmap_file(handle)
+    cache.lookup = new().lookup
+    if not ok then
+        error(message, 0)
+    end
+
+    return reads
+end

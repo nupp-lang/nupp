@@ -1,0 +1,26 @@
+-- Little-endian fields shared by the object and portable image writers.
+export function word(n: integer): string
+    return string.char(n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >> 24) & 255)
+end
+
+export function wide(n: integer): string
+    return word(n) .. word(n >> 32)
+end
+
+export function words(values: {integer}): string
+    local parts: {string} = {}
+    for i, n in ipairs(values) do
+        parts[i] = word(n)
+    end
+
+    return table.concat(parts)
+end
+
+export function pad(s: string, size: integer): string
+    assert(#s <= size, "fragment outgrew its development slot")
+    return s .. string.rep("\0", size - #s)
+end
+
+export function digest(text: string): string
+    return bytes.digest("sha256"):compute(text)
+end

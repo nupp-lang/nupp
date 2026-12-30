@@ -947,7 +947,9 @@ return {
                     "src/assert.nupp",
                     "src/warn.nupp",
                     "src/region.nupp",
-                    "src/compiler",
+                    -- The facade re-exports types defined by its internal units.
+                    "src/compiler/init.nupp",
+                    "src/compiler/internal",
                     "src/simd.nupp",
                     "src/events.nupp"
                 },

@@ -1,0 +1,145 @@
+import compiler.edit.source
+import compiler.edit.native
+import compiler.edit.ir
+import compiler.edit.macho
+import compiler.edit.binary
+import compiler.edit.session
+import compiler.edit.store
+import compiler.edit.link
+
+local workers: integer = os.getenv("FOUR") and 4 or 1
+local original = link.read("bench/first-edit/terminal.nupp")
+local edited = original:gsub("return %-7", "return -18")
+local signature = original:gsub("run%(x: integer%)", "run(x: integer, y: integer)")
+local probes: {macho.Probe} = {}
+for _, name in ipairs({"run", "same", "boundary"}) do
+    for _, x in ipairs({math.mininteger, -1, 0, 1, math.maxinteger}) do
+        probes[#probes + 1] = {name = name, x = x, y = 0}
+    end
+end
+
+local function expected(text: string): string
+    local known: ir.Signatures, program: {[string]: ir.Body} = {}, {}
+    for _, d in ipairs(source.parse(text)) do
+        local body = ir.check(text, d, known)
+        ir.verify(body, known)
+        known[d.name] = body.arity
+        program[d.name] = body
+    end
+    local out = ""
+    for _, q in ipairs(probes) do
+        out ..= binary.wide(ir.evaluate(program, q.name, q.x, q.y))
+    end
+
+    return out
+end
+
+local function run(exe: link.Executable): string
+    link.verify(exe)
+    assert(os.execute(exe.path .. " > " .. exe.path .. ".out") == 0)
+    return link.read(exe.path .. ".out")
+end
+
+local function exercise(target: native.Target): nil
+    local path = ".nupp/edit_" .. target
+    local cache = store.new()
+    local prior: link.Executable? = nil
+
+    local function step(label: string, text: string, checks: integer): nil
+        local began = os.monotonic()
+        local revision = session.compile(text, target, cache, prior and prior.revision, true, workers)
+        local exe = link.update(path, revision, probes, prior)
+        local launching = os.monotonic()
+        local output = run(exe)
+        local launch = os.monotonic() - launching
+        local ms = os.monotonic() - began
+        print(
+            target,
+            workers,
+            label,
+            table.concat(revision.checked, ","),
+            #revision.selected,
+            exe.written,
+            ms,
+            revision.optimizeMs,
+            revision.encodeMs,
+            exe.linkMs,
+            exe.signMs,
+            launch
+        )
+        if label == "edit" then
+            assert(revision.checked[1] == "sign" and #revision.changed == 1)
+        elseif label == "unchanged" or label == "signature" then
+            assert(exe.written == 0)
+        end
+        assert(#revision.checked == checks and #revision.selected == checks)
+        local clean = session.compile(text, target, store.new(), nil, true)
+        for i, entry in ipairs(clean.entries) do
+            assert(revision.entries[i].code == entry.code)
+        end
+        assert(output == run(link.update(path .. "_clean", clean, probes, nil)))
+        assert(output == expected(text))
+        prior = exe
+    end
+
+    if os.getenv("REOPEN") then
+        local reads = store.withMapped(path .. ".cache", function(restored: store.Cache): nil
+            cache = restored
+            step("open", original, 0)
+            step("repeat", edited, 0)
+        end)
+        print("reopened", reads.mapped, reads.touched, reads.copied, reads.decoded)
+        assert(reads.mapped > 0)
+        return
+    end
+    if os.getenv("SAMPLE") then
+        for i = 1, 20 do
+            cache, prior = store.new(), nil
+            step("cold", original, 4)
+            local change = original:gsub("return %-7", "return -" .. tostring(i + 20))
+            step("edit", change, 1)
+            step("unchanged", change, 0)
+        end
+        return
+    end
+    step("cold", original, 4)
+    step("edit", edited, 1)
+    step("unchanged", edited, 0)
+    step("undo", original, 0)
+    step("signature", signature, 1)
+    local saved = store.snapshot(cache)
+    link.publish(path .. ".cache", saved)
+    local exe = assert(prior)
+    link.publish(path, exe.contents:sub(1, -2))
+    assert(not pcall(link.verify, exe))
+    link.publish(path .. ".bad", saved:sub(1, -2))
+    store.withMapped(path .. ".bad", function(bad: store.Cache): nil
+        local rebuilt = session.compile(original, target, bad, nil, true)
+        assert(#rebuilt.checked == 4)
+    end)
+    local join = [[export function join(x: i64, y: i64): i64
+        if x < 0 then
+            if x == 0 then return 8 else return 9 end
+        end
+        if y < 0 then
+            if x == 0 then return 8 else return 9 end
+        end
+        return 10 end]]
+    local paths: {
+        macho.Probe
+    } = {{name = "join", x = 0, y = -1}, {name = "join", x = -1, y = 0}, {name = "join", x = 0, y = 0}}
+    local shared = session.compile(join, target, store.new(), nil, true)
+    local check = link.update(path .. "_join", shared, paths, nil)
+    assert(run(check) == binary.wide(8) .. binary.wide(9) .. binary.wide(10))
+    local off = session.compile(original, target, store.new(), nil, false)
+    assert(run(link.update(path .. "_off", off, probes, nil)) == expected(original))
+    local on = session.compile(original, target, store.new(), nil, true)
+    for i, entry in ipairs(on.entries) do
+        print("bytes", target, entry.name, #off.entries[i].code, #entry.code)
+    end
+    local restored = link.update(path, on, probes, nil)
+    assert(run(restored) == expected(original))
+end
+
+exercise("arm64")
+exercise("x86_64")
