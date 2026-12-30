@@ -130,6 +130,7 @@ end
 export function addSeldom(l: Lowering): nil
     objects.addDetours(l)
     addLosses(l)
+    calls.addCatches(l)
     addSaves(l)
     calls.addStubs(l)
     l.losses, l.saves = {}, {}

@@ -377,6 +377,7 @@ local function starting(g: Graph, layout: Layout, id: integer): Lowering
         imports = {},
         stubs = {},
         saves = {},
+        catches = {},
         detours = {},
         losses = {},
         joins = {},

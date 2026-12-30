@@ -15,9 +15,9 @@ const guestscope = require("nupp.runtime.core.guestscope")
 const guesterrors = require("nupp.runtime.core.guesterrors")
 const librarytexts = require("nupp.runtime.core.librarytexts")
 const nativeclaims = require("nupp.runtime.core.claims")
+const nativecodes = require("nupp.runtime.core.nativecodes")
 const nativestate = require("nupp.runtime.core.nativestate")
 const objects = require("nupp.runtime.core.objects")
-const servicescope = require("nupp.runtime.core.servicescope")
 const strings = require("nupp.runtime.core.strings")
 
 --- Where after its header an error has its value, the next error, and its place and
@@ -263,10 +263,10 @@ end
 --- has not afterwards.
 export function raising(ctx: voidptr): boolean
     local scope = native.loadPointer(ctx, context.SERVICE_SCOPE)
-    if native.load64(scope, native.fieldOffset<servicescope.ServiceScope>("error")) == 0ULL then
+    if native.load64(scope, nativecodes.RAISED) == 0ULL then
         return false
     end
-    native.store64(scope, native.fieldOffset<servicescope.ServiceScope>("error"), 0ULL)
+    native.store64(scope, nativecodes.RAISED, 0ULL)
 
     return true
 end

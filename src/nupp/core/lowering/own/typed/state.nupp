@@ -152,6 +152,9 @@ export type Lowering = {
     imports: {[string]: integer},
     stubs: {Stub},
     saves: {Save},
+
+    -- The calls of the runtime that may not have succeeded.
+    catches: {Save},
     detours: {Detour},
 
     -- Where the function goes on from its suspension points, the calls that may not

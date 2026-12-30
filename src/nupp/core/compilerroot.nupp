@@ -2,7 +2,7 @@
 -- The compiler matches module paths made from it by their text, so it must
 -- be one spelling: absolute, with no `.` or `..` in it. A runner given
 -- another spelling, `$PWD/../../..` or a relative one, runs again under
--- that spelling (`resolve`).
+-- that spelling (`resolve`). On Windows it is refused instead.
 
 -- A wait status's exit code: os.execute answers the raw status under the
 -- VM, and true or nil, the reason and the code under Lua.
@@ -10,8 +10,35 @@ const EXIT_SHIFT = 8
 const SIGNAL_MASK = 0x7f
 const FAILED = 1
 
+-- Windows starts a command with a shell that has no `pwd`.
+const WINDOWS = package.config:sub(1, 1) == "\\"
+
 local function quote(value: string): string
     return "'" .. value:gsub("'", "'\\''") .. "'"
+end
+
+-- `path` with forward slashes when it is a checkout's one spelling on Windows: a drive,
+-- then no part that is empty, `.` or `..`.
+local function drive(path: string): string?
+    local slashed = path:gsub("\\", "/")
+    if not slashed:match("^%a:/[^/]") then
+        return nil
+    end
+    for part in slashed:gmatch("[^/]+") do
+        if part == "." or part == ".." then
+            return nil
+        end
+    end
+    if slashed:find("//", 1, true) ~= nil or slashed:sub(-1) == "/" then
+        return nil
+    end
+    local manifest = io.open(slashed .. "/nupp.lua", "rb")
+    if manifest == nil then
+        return nil
+    end
+    manifest:close()
+
+    return slashed
 end
 
 -- `path` as the shell's `pwd` spells it after entering it, or nil when it
@@ -43,15 +70,11 @@ end
 -- directory, and this process ends with its status.
 export function resolve(script: string, arguments: {[integer]: string}): string
     local given = assert(os.getenv("NUPP_COMPILER_ROOT"), "set NUPP_COMPILER_ROOT to the checkout root")
-    -- Windows starts a command with a shell that has none of this. It takes a root that
-    -- is already spelled so.
-    if package.config:sub(1, 1) == "\\" then
-        assert(
-            given:find("^%a:/") ~= nil and not (given .. "/"):find("/%.%.?/"),
-            "NUPP_COMPILER_ROOT isn't a path such as C:/nupp: " .. given
-        )
+    if WINDOWS then
+        local checkout = drive(given)
+        assert(checkout ~= nil, "NUPP_COMPILER_ROOT isn't the whole path of a checkout: " .. given)
 
-        return given
+        return checkout
     end
     local root = assert(spelled(given), "NUPP_COMPILER_ROOT names no directory: " .. given)
     if root == given then

@@ -202,6 +202,7 @@ const GIVES: {
     pack = codes.GIVES_PACK as integer
 }
 const GIVES_BITS = codes.GIVES_BITS as integer
+const RAISED = codes.RAISED
 
 const OBJECT = tags.TAG_OBJ as integer
 const WORD_BYTES = state.WORD_BITS // state.BYTE_BITS
@@ -237,14 +238,19 @@ local function kindsOf(l: Lowering, arguments: {integer}): {integer}
     return kinds
 end
 
+-- What is at `offset` from `base`, of `kind`.
+local function loaded(l: Lowering, kind: integer, base: integer, offset: integer): integer
+    l.last += 1
+    ir.append(l.f, ir.OP_LOAD, l.last, kind, 1, base, 0, 0, offset, 0)
+
+    return l.last
+end
+
 --- Calls the runtime function `name` with `arguments`, the context first, and the scope
 --- of the running service after them. It gives a word, which is `answer`, or nothing
 --- where `answer` is 0.
 local function enterRuntime(l: Lowering, name: string, arguments: {integer}, answer: integer): nil
-    l.last += 1
-    local scope = l.last
-    ir.append(l.f, ir.OP_LOAD, scope, state.POINTER, 1, l.context, 0, 0, l.layout.scope, 0)
-    arguments[#arguments + 1] = scope
+    arguments[#arguments + 1] = loaded(l, state.POINTER, l.context, l.layout.scope)
     local convened = ir.Signature(
         params = kindsOf(l, arguments),
         results = answer ~= 0 and {state.POINTER} or {},
@@ -277,6 +283,26 @@ local type Target = {
     address: integer,
     signature: ir.Signature?
 }
+
+--- Adds the blocks for the functions of the runtime that failed, raised or wait.
+export function addCatches(l: Lowering): nil
+    for _, catch in ipairs(l.catches) do
+        local at = catch.at
+        l.cold[state.place(l, catch.label)] = true
+        local position = state.word(l, reading.positionOf(l.g, at))
+        l.last += 1
+        local status = l.last
+        enterRuntime(l, CAUGHT, {l.context, catch.status, position}, status)
+        if state.signatureOf(l, at).suspends then
+            local label = state.named(l)
+            l.saves[#l.saves + 1] = {label = label, at = at, status = status}
+            state.go(l, label, {})
+        else
+            state.go(l, state.targetOf(l, at, 1), state.passedBy(l, at, 1, status))
+        end
+    end
+    l.catches = {}
+end
 
 -- Goes to where operation `at` waits or fails where the `status` of its call isn't 0.
 local function tell(l: Lowering, at: integer, signature: Signature, status: integer): nil
@@ -376,12 +402,11 @@ export function callRuntime(l: Lowering, at: integer, name: string): nil
     local answer = answers and l.last or 0
     enterRuntime(l, name, arguments, answer)
     if tells then
-        local position = state.word(l, reading.positionOf(l.g, at))
-        l.last += 1
-        local status = l.last
-        enterRuntime(l, CAUGHT, {l.context, answer, position}, status)
+        local raised = loaded(l, state.POINTER, loaded(l, state.POINTER, l.context, l.layout.scope), RAISED)
+        local label = state.named(l)
+        l.catches[#l.catches + 1] = {label = label, at = at, status = answer}
+        state.leave(l, state.binary(l, ir.OP_BOR, answer, raised), label, {})
         state.giveAll(l, at, left(l, kinds, #kinds - 1))
-        tell(l, at, signature, status)
     elseif dynamic then
         state.giveAll(l, at, left(l, kinds, #kinds))
     elseif #kinds > 0 then
