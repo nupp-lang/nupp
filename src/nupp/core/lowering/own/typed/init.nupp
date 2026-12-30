@@ -33,6 +33,7 @@ and how the function goes on is in nupp.core.lowering.own.typed.continuations.
 const calls = require("nupp.core.lowering.own.typed.calls")
 const cleanup = require("nupp.core.lowering.own.typed.cleanup")
 const continuations = require("nupp.core.lowering.own.typed.continuations")
+const crossings = require("nupp.core.lowering.own.typed.crossing")
 const dynamic = require("nupp.core.lowering.own.typed.dynamic")
 const functions = require("nupp.core.lowering.own.typed.functions")
 const ir = require("nupp.compiler.backend.ir")
@@ -44,6 +45,7 @@ const state = require("nupp.core.lowering.own.typed.state")
 const unwinding = require("nupp.core.lowering.own.typed.unwinding")
 const {type Layout, type Lowering} = require("nupp.core.lowering.own.typed.state")
 const {type Graph} = require("nupp.core.lowering.own.typed.reading")
+const {type Crossing} = require("nupp.core.lowering.own.typed.crossing")
 const {type Point} = require("nupp.core.ir.points")
 
 -- Those that only pass on what they are given.
@@ -229,7 +231,7 @@ local function reached(l: Lowering, from: {integer}): {boolean}
     local g = l.g
     local seen: {boolean} = {}
     for block = 1, reading.blocks(g) do
-        seen[block] = false
+        seen[block] = block == 1
     end
     local work: {integer} = {}
 
@@ -314,6 +316,32 @@ local function entered(l: Lowering, number: integer): nil
     end
 end
 
+-- Gives what block `block` of the graph has from others the names it has there, where
+-- that is lowered to block `number`.
+local function enter(l: Lowering, block: integer, number: integer): nil
+    if l.crossing == nil then
+        return
+    end
+    local crossing = l.crossing as Crossing
+    for _, id in ipairs(crossing.entering[block] or {}) do
+        if l.constants[id] ~= nil then
+            continue
+        end
+        local name = (crossing.names[block] as {[integer]: integer})[id] as integer
+        if name == -block then
+            local parts: {integer} = {}
+            for index, kind in ipairs(state.partsOf(l, reading.typeOf(l.g, id))) do
+                parts[index] = state.parameter(l, number, kind)
+            end
+            l.naming = name
+            state.hold(l, id, parts)
+        else
+            l.named[id] = (l.known[id] as {[integer]: integer})[name] as integer
+        end
+    end
+    l.naming = crossings.FIRST
+end
+
 -- Lowers block `block` of the graph. The first goes to `resumes`, unless that is 0,
 -- where the function goes on with a frame, whose address this then answers.
 local function lowerBlock(l: Lowering, block: integer, resumes: integer): integer
@@ -337,6 +365,7 @@ local function lowerBlock(l: Lowering, block: integer, resumes: integer): intege
             end
             state.hold(l, id, parts)
         end
+        enter(l, block, number)
     end
     local start = reading.firstOf(g, block)
     local last = start + reading.lengthOf(g, block) - 1
@@ -348,6 +377,10 @@ local function lowerBlock(l: Lowering, block: integer, resumes: integer): intege
     for at = start, last do
         operation(l, at)
         continuations.divide(l, at, start, last, lower)
+    end
+    if l.crossing ~= nil then
+        -- The next block may have another name for what these read.
+        continuations.addSeldom(l)
     end
     if state.nameOf(l, last) == "raise" or state.nameOf(l, last) == "dropped" then
         for made = number, #l.f.blockStart do
@@ -392,7 +425,10 @@ local function starting(g: Graph, layout: Layout, id: integer): Lowering
         label = -(reading.blocks(g) + 1),
         numbers = {},
         id = id,
-        points = nil
+        points = nil,
+        crossing = nil,
+        naming = crossings.FIRST,
+        known = {}
     }
 end
 
@@ -413,15 +449,23 @@ export function lower(g: Graph, layout: Layout, id: integer): ir.Function
     f.signatures[1] = f.signature
     local found: {Point} = reading.pointsOf(g)
     local from: {integer} = {1}
+    local waits: {[integer]: boolean} = {}
     for index, point in ipairs(found) do
-        from[index + 1] = point.at + 1
+        from[index + 1], waits[point.at] = point.at + 1, true
+    end
+    local seen = reached(l, from)
+    if #found > 0 then
+        local crossing = crossings.of(g, seen, waits)
+        if next(crossing.entering) ~= nil then
+            l.crossing = crossing
+        end
     end
     local resumes = #found > 0 and state.named(l) or 0
     local frame: integer = 0
-    for block, seen in ipairs(reached(l, from)) do
+    for block, comes in ipairs(seen) do
         if block == 1 then
             frame = lowerBlock(l, block, resumes)
-        elseif seen then
+        elseif comes then
             lowerBlock(l, block, 0)
         end
     end

@@ -176,6 +176,21 @@ export function parameterCount(g: Graph, block: integer): integer
     return count
 end
 
+--- What each block of `g` reads, or one after it does, that a block before it defines:
+--- by block, each from the least (nupp.core.ir.points).
+export function enteringOf(g: Graph): {[integer]: {integer}}
+    local out: {[integer]: {integer}} = {}
+    for block, found in pairs(points.entering(g)) do
+        local listed: {integer} = {}
+        for index, value in ipairs(found) do
+            listed[index] = value + 1
+        end
+        out[block + 1] = listed
+    end
+
+    return out
+end
+
 --- The suspension points of `g` (nupp.core.ir.points), with operations and values
 --- counted as they are here.
 export function pointsOf(g: Graph): {Point}

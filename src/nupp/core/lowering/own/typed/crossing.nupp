@@ -1,0 +1,134 @@
+--[[
+The values a block reads that another defined, in a function with suspension points
+(nupp.core.lowering.own.typed.continuations).
+
+A block may read what any block that dominates it defined, and the machine code's values
+are read the same way. But what goes on from a frame has the values the frame kept under
+new names, and so does everything after the point. Where a block is reached with a value
+under two names, it takes that value as a parameter, which every edge to it passes. In any
+other it has the one name that it comes with.
+
+A name is told by where it was given: `FIRST` in the block that defines the value, the
+operation of the last point before it, or a block that takes it, as a number below 0.
+In a function that never waits a value has one name, and none of this is needed.
+]]
+
+const reading = require("nupp.core.lowering.own.typed.reading")
+
+local type Graph = reading.Graph
+
+--- Tells the name a value has from its definition on, up to the next point.
+export const FIRST: integer = 0
+
+--- What one function's blocks have from others. `entering` is what each block reads or
+--- one after it does, from the least, and `names` tells each of those as the block has
+--- it. `takes` is those of them it has as parameters.
+export type Crossing = {
+    entering: {[integer]: {integer}},
+    names: {[integer]: {[integer]: integer}},
+    takes: {[integer]: {integer}}
+}
+
+-- An edge to a block, from the operation `at` of block `from`. `point` is the last
+-- point of that block ahead of it, or 0. `twice` says that it is taken from a frame as
+-- well.
+local type Way = {
+    from: integer,
+    point: integer,
+    twice: boolean
+}
+
+-- The edges to each block of `g` from those `seen` says are reached.
+local function waysOf(g: Graph, seen: {boolean}, points: {[integer]: boolean}): {[integer]: {Way}}
+    local ways: {[integer]: {Way}} = {}
+    for block = 1, reading.blocks(g) do
+        local point: integer = 0
+        local first = reading.firstOf(g, block)
+        local last = seen[block] and first + reading.lengthOf(g, block) - 1 or 0
+        for at = first, last do
+            local start = reading.edgesFrom(g, at)
+            for edge = start, start + reading.edgeCount(g, at) - 1 do
+                if not reading.unwinds(g, edge) then
+                    local target = reading.targetOf(g, edge)
+                    local listed: {Way} = ways[target] or {}
+                    listed[#listed + 1] = {from = block, point = point, twice = points[at] == true}
+                    ways[target] = listed
+                end
+            end
+            if points[at] then
+                point = at
+            end
+        end
+    end
+
+    return ways
+end
+
+--- What the blocks of `g` that `seen` says are reached have from others. `points` says
+--- which operations are points.
+export function of(g: Graph, seen: {boolean}, points: {[integer]: boolean}): Crossing
+    local entering = reading.enteringOf(g)
+    local names: {[integer]: {[integer]: integer}} = {}
+    if next(entering) == nil then
+        return {entering = entering, names = names, takes = {}}
+    end
+    local ways = waysOf(g, seen, points)
+    for block in pairs(entering) do
+        names[block] = {}
+    end
+
+    -- The name `value` has on `way`, or nil where that isn't known yet.
+    local function onWay(way: Way, value: integer): integer?
+        if way.point ~= 0 then
+            return way.point
+        end
+        local known = names[way.from]
+        for _, id in ipairs(entering[way.from] or {}) do
+            if id == value then
+                return (known as {[integer]: integer})[value]
+            end
+        end
+
+        return FIRST
+    end
+
+    -- Every block that takes a value goes on taking it, so this ends.
+    local changed = true
+    while changed do
+        changed = false
+        for block = 1, reading.blocks(g) do
+            local own = names[block] or {}
+            for _, value in ipairs(seen[block] and entering[block] or {}) do
+                local name = own[value]
+                if name ~= -block then
+                    local met: integer? = nil
+                    for _, way in ipairs(ways[block] or {}) do
+                        local comes = onWay(way, value)
+                        if way.twice or met ~= nil and comes ~= nil and comes ~= met then
+                            met = -block
+                            break
+                        end
+                        met = comes or met
+                    end
+                    if met ~= nil and met ~= name then
+                        own[value], changed = met as integer, true
+                    end
+                end
+            end
+        end
+    end
+    local takes: {[integer]: {integer}} = {}
+    for block, values in pairs(entering) do
+        local listed: {integer} = {}
+        for _, value in ipairs(values) do
+            if (names[block] as {[integer]: integer})[value] == -block then
+                listed[#listed + 1] = value
+            end
+        end
+        if #listed > 0 then
+            takes[block] = listed
+        end
+    end
+
+    return {entering = entering, names = names, takes = takes}
+end

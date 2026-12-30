@@ -1,0 +1,244 @@
+--[[
+A function of the portable typed IR (nupp.core.ir.graph) whose blocks read what earlier
+ones defined, made from one whose blocks have all they read as parameters. A parameter
+that every edge gives the same value is that value, which then dominates the block.
+
+A parameter stays that an operation's edge gives, as an error, and so does an unfinished
+object, whose fields its block tells.
+]]
+local loader: any = require
+local ir: any = loader("nupp.core.ir.graph")
+local operations: any = loader("nupp.core.ir.operations")
+
+-- By value, the one it is, where that is a parameter that can go.
+local function same(g: any): {integer}
+    local is: {integer} = {}
+    for id = 1, #g.types do
+        is[id] = id
+    end
+
+    local function root(id: integer): integer
+        while is[id] ~= id do
+            id = is[id]
+        end
+
+        return id
+    end
+
+    local incoming: {[integer]: {integer}}, stays: {[integer]: boolean} = {}, {}
+    for edge = 1, #g.targets do
+        local block, passed = g.targets[edge], g.passedCounts[edge]
+        if block ~= ir.UNWIND then
+            local count = g.parameterCounts[block]
+            for index = 1, count do
+                local parameter = g.defined[g.parameterStarts[block] + index - 1]
+                local place = index - (count - passed)
+                if place < 1 or g.filled[parameter] ~= nil then
+                    stays[parameter] = true
+                else
+                    local listed: {integer} = incoming[parameter] or {}
+                    listed[#listed + 1] = g.operands[g.passedStarts[edge] + place - 1]
+                    incoming[parameter] = listed
+                end
+            end
+        end
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for parameter, values in pairs(incoming) do
+            if is[parameter] == parameter and not stays[parameter] then
+                local one: integer = 0
+                for _, value in ipairs(values) do
+                    local from = root(value)
+                    if from ~= parameter and from ~= one then
+                        one = one == 0 and from or -1
+                    end
+                end
+                if one > 0 then
+                    is[parameter], changed = one, true
+                end
+            end
+        end
+    end
+    for id = 1, #is do
+        is[id] = root(id)
+    end
+
+    return is
+end
+
+--- The function `g` with those parameters gone.
+export function crossed(g: any): any
+    local is, out = same(g), ir.new(g.name, g.signature)
+    local now: {integer} = {}
+
+    local function what(id: integer): any
+        local origin = g.origins[id]
+
+        return {
+            type = g.types[id],
+            mode = g.modes[id],
+            origin = origin > 0 and now[is[origin]] or origin,
+            loaned = g.loaned[id],
+            filled = g.filled[id]
+        }
+    end
+
+    -- The values of a run, but for those among `goes`, by place.
+    local function run(from: {integer}, start: integer, count: integer, goes: {[integer]: boolean}?): {integer}
+        local values: {integer} = {}
+        for index = 1, count do
+            if goes == nil or not goes[index] then
+                values[#values + 1] = now[is[from[start + index - 1]]]
+            end
+        end
+
+        return values
+    end
+
+    for block = 1, #g.firsts do
+        local kept: {integer}, given: {any} = {}, {}
+        for index = 1, g.parameterCounts[block] do
+            local id = g.defined[g.parameterStarts[block] + index - 1]
+            if is[id] == id then
+                kept[#kept + 1] = id
+                -- The origin of one is counted among those of its block.
+                local each = what(id)
+                each.origin = 0
+                given[#given + 1] = each
+            end
+        end
+        local _, ids: {integer} = ir.block(out, given)
+        for index, id in ipairs(kept) do
+            now[id] = ids[index]
+        end
+        for index, id in ipairs(kept) do
+            out.origins[ids[index]] = what(id).origin
+        end
+        for at = g.firsts[block], g.firsts[block] + g.counts[block] - 1 do
+            local operands = run(g.operands, g.operandStarts[at], g.operandCounts[at])
+            local results: {any} = {}
+            local edges: {any} = {}
+            for index = 1, g.resultCounts[at] do
+                local id = g.defined[g.resultStarts[at] + index - 1]
+                now[id] = #out.types + index
+                results[index] = what(id)
+            end
+            for index = 1, g.edgeCounts[at] do
+                local edge = g.edgeStarts[at] + index - 1
+                local target, goes: {[integer]: boolean} = g.targets[edge], {}
+                if target ~= ir.UNWIND then
+                    local missing = g.parameterCounts[target] - g.passedCounts[edge]
+                    for place = 1, g.passedCounts[edge] do
+                        local id = g.defined[g.parameterStarts[target] + missing + place - 1]
+                        goes[place] = is[id] ~= id
+                    end
+                end
+                edges[index] = {to = target, passes = run(g.operands, g.passedStarts[edge], g.passedCounts[edge], goes)}
+            end
+            ir.emit(
+                out,
+                operations.OPERATIONS[g.kinds[at]].name,
+                g.arguments[at],
+                operands,
+                results,
+                g.immediates[at],
+                edges,
+                g.positions[at]
+            )
+        end
+    end
+
+    return out
+end
+
+--- A function `name` of `a` rounds that each add twice `b` and 7, of which every other
+--- one waits. Three times `b` and 7 come on top. `k` has the numbers of the types, by
+--- kind.
+export function rounds(name: string, k: any): any
+    local word: any = {type = k.i64, mode = ir.PLAIN, from = 0}
+    local g = ir.new(name, {parameters = {word, word}, results = {word}, fails = true, suspends = true, frees = true})
+    local plain: any = {type = k.i64, mode = ir.PLAIN, origin = 0, loaned = false}
+
+    local function calculated(name: string, left: integer, right: integer): integer
+        local _, made = ir.emit(g, name, k.i64, {left, right}, {plain}, {})
+
+        return made[1]
+    end
+
+    local function number(constant: integer): integer
+        local _, made = ir.emit(g, "const", k.i64, {}, {plain}, {constant = constant})
+
+        return made[1]
+    end
+
+    local function ends(name: string, operands: {integer}, edges: {any}): nil
+        ir.emit(g, name, 0, operands, {}, {}, edges)
+    end
+
+    const HEAD, BODY, WAITING, NEXT, LAST, FAILED, DROPPED = 2, 3, 4, 5, 6, 7, 8
+    local _, given = ir.block(g, {plain, plain})
+    local seven, twice = number(7), calculated("add.wrapping", given[2], given[2])
+    ends("jump", {}, {{to = HEAD, passes = {given[1], number(0), given[2], seven, twice}}})
+    for _, part in ipairs({"head", "body", "waiting", "next"}) do
+        local _, has = ir.block(g, {plain, plain, plain, plain, plain})
+        if part == "head" then
+            local _, more = ir.emit(
+                g,
+                "compare",
+                k.i64,
+                {number(0), has[1]},
+                {{type = k.bool, mode = ir.PLAIN, origin = 0, loaned = false}},
+                {order = "lt"}
+            )
+            ends("branch", {more[1]}, {{to = BODY, passes = has}, {to = LAST, passes = {has[2], has[3], has[4]}}})
+        elseif part == "body" then
+            local odd = calculated("and", has[1], number(1))
+            local _, is = ir.emit(
+                g,
+                "compare",
+                k.i64,
+                {odd, number(1)},
+                {{type = k.bool, mode = ir.PLAIN, origin = 0, loaned = false}},
+                {order = "eq"}
+            )
+            ends("branch", {is[1]}, {{to = WAITING, passes = has}, {to = NEXT, passes = has}})
+        elseif part == "waiting" then
+            ir.emit(g, "poll", 0, {}, {}, {point = 1}, {{to = FAILED, passes = {}}, {to = DROPPED, passes = {}}})
+            ends("jump", {}, {{to = NEXT, passes = has}})
+        else
+            local sum = calculated("add.wrapping", calculated("add.wrapping", has[2], has[5]), has[4])
+            local fewer = calculated("sub.wrapping", has[1], number(1))
+            ends("jump", {}, {{to = HEAD, passes = {fewer, sum, has[3], has[4], has[5]}}})
+        end
+    end
+    local _, left = ir.block(g, {plain, plain, plain})
+    local top = calculated("add.wrapping", calculated("mul.wrapping", left[2], number(3)), left[3])
+    ends("return", {calculated("add.wrapping", left[1], top)}, {})
+    local _, raised = ir.block(g, {{type = k.error, mode = ir.OWN, origin = 0, loaned = false}})
+    ends("raise", {raised[1]}, {})
+    ir.block(g, {})
+    ends("dropped", {}, {})
+
+    return g
+end
+
+--- The programs of `typedruns`, that module, whose types are added to `all`, and the
+--- methods they need. `prefix` is as `typedruns.programs` has it, and "crosses." is for
+--- those whose blocks read what earlier ones define.
+export function programs(typedruns: any, all: any, prefix: string): ({any}, {any})
+    local list, methods = typedruns.programs(all, prefix)
+    list[#list + 1] = rounds(prefix .. "rounds", {
+        i64 = ir.typeOf(all, "i64"),
+        bool = ir.typeOf(all, "bool"),
+        error = ir.typeOf(all, "error")
+    })
+    if prefix == "crosses." then
+        for index, g in ipairs(list) do
+            list[index] = crossed(g)
+        end
+    end
+
+    return list, methods
+end

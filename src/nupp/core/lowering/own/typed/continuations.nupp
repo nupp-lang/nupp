@@ -28,6 +28,7 @@ const state = require("nupp.core.lowering.own.typed.state")
 const unwinding = require("nupp.core.lowering.own.typed.unwinding")
 const {type Lowering} = require("nupp.core.lowering.own.typed.state")
 const {type Point} = require("nupp.core.ir.points")
+const {type Crossing} = require("nupp.core.lowering.own.typed.crossing")
 
 --- The runtime function that makes a frame. It takes the context, the function's
 --- number, the point's and how many words it is to hold, and gives where those are.
@@ -67,8 +68,9 @@ local function addSaves(l: Lowering): nil
                 values[#values + 1] = l.closure
                 continue
             end
+            local parts = state.valuesOf(l, id)
             for part, kind in ipairs(state.partsOf(l, reading.typeOf(g, id))) do
-                values[#values + 1] = calls.wordOf(l, l.held[l.named[id] + part - 1], kind)
+                values[#values + 1] = calls.wordOf(l, parts[part], kind)
             end
         end
         local point = state.word(l, state.immediatesOf(l, at).point as integer)
@@ -91,6 +93,9 @@ local function goOn(l: Lowering, at: integer, frame: integer, given: integer, st
         if id == reading.CLOSURE then
             -- `enter` took it for all of the points.
             offset += WORD_BYTES
+            continue
+        elseif l.constants[id] ~= nil then
+            offset += #state.partsOf(l, reading.typeOf(l.g, id)) * WORD_BYTES
             continue
         end
         local parts: {integer} = {}
@@ -170,6 +175,11 @@ local function remake(l: Lowering, start: integer, waited: integer, last: intege
         end
         for edge = reading.edgesFrom(g, at), reading.edgesFrom(g, at) + reading.edgeCount(g, at) - 1 do
             read(reading.passedFrom(g, edge), reading.passedCount(g, edge))
+            if l.crossing ~= nil and not reading.unwinds(g, edge) then
+                for _, id in ipairs((l.crossing as Crossing).entering[reading.targetOf(g, edge)] or {}) do
+                    wanted[id] = true
+                end
+            end
         end
     end
     for at = start, waited - 1 do
@@ -180,12 +190,12 @@ local function remake(l: Lowering, start: integer, waited: integer, last: intege
 end
 
 -- The values that are read after point `at`: those a frame keeps, and what its call
--- gave.
+-- gave. A word that is constant is made where it is read.
 local function after(l: Lowering, at: integer): {integer}
     local g = l.g
     local ids: {integer} = {}
     for _, id in ipairs((pointAt(l, at) as Point).saved) do
-        if id ~= reading.CLOSURE then
+        if id ~= reading.CLOSURE and l.constants[id] == nil then
             ids[#ids + 1] = id
         end
     end
@@ -225,6 +235,7 @@ export function divide(l: Lowering, at: integer, start: integer, last: integer, 
     meet(l, at, label)
     addSeldom(l)
     local number = state.place(l, label)
+    l.naming = at
     for _, id in ipairs(after(l, at)) do
         local parts: {integer} = {}
         for part, kind in ipairs(state.partsOf(l, reading.typeOf(l.g, id))) do
