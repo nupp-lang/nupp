@@ -1572,6 +1572,17 @@ export function new(rootDir: string, opts: table?): Inc
         if #q.stack > 0 or not result then
             return result
         end
+        -- A module of its cycle that was checked before was held to this one's old
+        -- interface while this one was checked. One that does not stand against the new
+        -- interface is checked again, and then this one is, if that moved what it read.
+        -- Each pass carries a change one reader further round the cycle, and a written
+        -- signature that did not change stops it.
+        for _ = 1, 8 do
+            if not q:proveOpen() then
+                break
+            end
+            result = q:get("checkModule", path)
+        end
         -- A session that settles every file asked of it settles these too. The one a
         -- cycle was entered at reads members checked before it finished, and nothing
         -- asks for it again once they are settled.

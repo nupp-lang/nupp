@@ -55,6 +55,18 @@ export record Memo
     --- Set by `Q:release`: the value was let go, and is computed again for the next
     --- reader that wants it. The answer still stands, so what read it does too.
     released: boolean?
+
+    --- The request, by `Q.request`, in which this kept answer was found to stand only
+    --- if a running computation comes out as before. That request takes it as it is.
+    standsIn: integer?
+
+    --- Set when what it read led to an answer still being computed, so its value says
+    --- nothing about whether that answer moved.
+    unfinished: boolean?
+
+    --- The last finished answer, while an unfinished one stands in its place that no
+    --- kept answer was worked out from. The next finished one is compared with it.
+    before: Memo?
 end
 
 --- A running query. Computation frames collect their reads.
@@ -69,6 +81,10 @@ export record Frame
 
     --- Set when what this computes read the re-entrant edge of a cycle.
     open: boolean?
+
+    --- Set when that edge led to a computation rather than to a validation, whose old
+    --- value is whole.
+    unfinished: boolean?
 end
 
 --- How to compute one query.
@@ -87,6 +103,9 @@ export record Def
     --- For a computation too large to repeat, whose caller settles it afterwards.
     keepsOpen: boolean?
 end
+
+--- What is being done to an entry that something further in led back to.
+export type Activity = "computing" | "validating"
 
 --- A query database: definitions, inputs, and everything memoized so far.
 export record Q
@@ -107,7 +126,7 @@ export record Q
     stack: {Frame}
 
     --- Guards against a query re-entering itself, by query name and exact key.
-    active: {[string]: {[any]: boolean}}
+    active: {[string]: {[any]: Activity}}
 
     --- How many times each query actually computed, for tests and tooling.
     stats: {[string]: integer}
@@ -117,6 +136,18 @@ export record Q
     hits: {[string]: integer}
 
     cutoffs: {[string]: integer}
+
+    --- Kept answers found to stand only if a computation then running came out as it
+    --- was before. `Q:proveOpen` settles them once it has ended.
+    unproven: {Dep}
+
+    --- Counts the reads made from outside any computation.
+    request: integer
+
+    --- Set once an input something may have read has changed. Until then no answer is
+    --- older than what it read, and one validated over an open cycle stands, so what
+    --- a session with no edit answers does not depend on proving any.
+    edited: boolean
 end
 
 --- A new, empty query database.
@@ -130,7 +161,10 @@ export function new(): Q
         active = {},
         stats = {},
         hits = {},
-        cutoffs = {}
+        cutoffs = {},
+        unproven = {},
+        request = 0,
+        edited = false
     )
 end
 
@@ -158,6 +192,10 @@ function Q:setInput(name: string, key: any, value: any): nil
     self.revision = self.revision + 1
     local byName = self.inputs[name] or {}
     self.inputs[name] = byName
+    local was, byMemo = byName[key], self.memo[name]
+    if was ~= nil and was.value ~= value or was == nil and byMemo ~= nil and byMemo[key] ~= nil then
+        self.edited = true
+    end
     byName[key] = Input(value = value, changedAt = self.revision)
 end
 
@@ -180,6 +218,7 @@ end
 --- Removes an overlay, so a derived definition (a disk read, say) takes over again.
 function Q:clearInput(name: string, key: any): nil
     self.revision = self.revision + 1
+    self.edited = true
     local byName = self.inputs[name]
     if byName then
         byName[key] = nil
@@ -235,15 +274,17 @@ local function record(self: Q, name: string, key: any)
 end
 
 -- Marks the lookups being computed over a cycle's re-entrant edge, up to the
--- computation that keeps its answer whatever it read.
-local function markOpen(self: Q): nil
+-- computation that keeps its answer whatever it read. Validating such an answer is
+-- not computing it: over that edge nothing says yet whether it stands.
+local function markOpen(self: Q, unfinished: boolean?): nil
     for at = #self.stack, 1, -1 do
         local frame = self.stack[at]
         local def = frame.name and self.defs[frame.name as string] or nil
-        if def and def.keepsOpen then
+        if def and def.keepsOpen and (frame.deps ~= nil or not self.edited) then
             return
         end
         frame.open = true
+        frame.unfinished = frame.unfinished or unfinished
     end
 end
 
@@ -252,7 +293,13 @@ end
 local function dependenciesHeld(self: Q, entry: Memo): boolean
     for _, dependency in ipairs(entry.deps) do
         if depChangedAt(self, dependency.name, dependency.key) > entry.verifiedAt then
-            return false
+            -- One worked out from an unfinished answer differs for that alone. The
+            -- entry is left unproven, and is compared again once that has ended.
+            local byKey = self.memo[dependency.name]
+            local found = byKey and byKey[dependency.key]
+            if not (self.edited and found and found.unfinished) then
+                return false
+            end
         end
     end
 
@@ -270,11 +317,11 @@ local function heldValue(self: Q, name: string, key: any, entry: Memo): any
     self.active[name] = active
     if active[key] then
         -- Its own computation led back here, as a cycle does.
-        markOpen(self)
+        markOpen(self, true)
 
         return nil
     end
-    active[key] = true
+    active[key] = "computing"
     self.stats[name] = (self.stats[name] or 0) + 1
     self.stack[#self.stack + 1] = Frame(deps = nil, name = name)
     local ok, value = pcall(def.fn, self, key)
@@ -321,6 +368,9 @@ end
 --- @raises any whatever the definition raised, rethrown with its own message, since a
 ---     query that could not be computed has no value to hand back
 function Q:get(name: string, key: any): any
+    if #self.stack == 0 then
+        self.request += 1
+    end
     return fetch(self, name, key, true)
 end
 
@@ -349,11 +399,24 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
         return heldValue(self, name, key, entry)
     end
 
+    if entry and not entry.stale and entry.standsIn == self.request and #self.stack > 0 then
+        -- Validated already for this request, over an edge that is still open. Asked
+        -- for along every other path round the cycle, it would never be done.
+        markOpen(self)
+        self.hits[name] = (self.hits[name] or 0) + 1
+        record(self, name, key)
+        if not wanted then
+            return nil
+        end
+
+        return heldValue(self, name, key, entry)
+    end
+
     local active = self.active[name]
     if active and active[key] then
         -- cycle: the re-entrant edge observes the previous value (or nil)
         record(self, name, key)
-        markOpen(self)
+        markOpen(self, active[key] == "computing" or nil)
         return entry and entry.value or nil
     end
 
@@ -373,7 +436,7 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
         self.stack[#self.stack + 1] = frame
         active = active or {}
         self.active[name] = active
-        active[key] = true
+        active[key] = "validating"
         local validated, clean = pcall(dependenciesHeld, self, entry)
         active[key] = nil
         self.stack[#self.stack] = nil
@@ -384,6 +447,9 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
             -- Held only as far as an open cycle could say, it is asked again.
             if not frame.open then
                 entry.verifiedAt = self.revision
+            elseif def.keepsOpen then
+                entry.standsIn = self.request
+                self.unproven[#self.unproven + 1] = Dep(name = name, key = key)
             end
             self.hits[name] = (self.hits[name] or 0) + 1
             record(self, name, key)
@@ -402,7 +468,7 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
     self.stats[name] = (self.stats[name] or 0) + 1
     active = active or {}
     self.active[name] = active
-    active[key] = true
+    active[key] = "computing"
     self.stack[#self.stack + 1] = Frame(deps = {}, name = name)
     local ok, value = pcall(def.fn, self, key)
     local frame = self.stack[#self.stack]
@@ -413,17 +479,32 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
     end
 
     local changedAt = self.revision
+    local before: Memo? = nil
     if entry then
+        before = entry.before
+        if before == nil and not entry.unfinished then
+            before = entry
+        end
+        local held = before or entry
         local same
         if def.eq then
-            same = def.eq(entry.value, value)
+            same = def.eq(held.value, value)
         else
-            same = entry.value == value
+            same = not held.released and held.value == value
         end
         if same then
             self.cutoffs[name] = (self.cutoffs[name] or 0) + 1
-            changedAt = entry.changedAt -- early cutoff: not really a change
-            value = entry.value
+            changedAt = held.changedAt -- early cutoff: not really a change
+            value = held.value
+        end
+    end
+    if before ~= nil then
+        -- A kept answer worked out from an unfinished one has to see the finished one
+        -- as a change, even back to what stood before.
+        local reader = self.stack[#self.stack]
+        local by = reader and reader.deps ~= nil and reader.name and self.defs[reader.name as string] or nil
+        if not self.edited or not frame.unfinished or by and by.keepsOpen then
+            before = nil
         end
     end
     -- No revision is 0, so an open answer is computed again when next read.
@@ -432,12 +513,70 @@ fetch = function(self: Q, name: string, key: any, wanted: boolean): any
         changedAt = changedAt,
         verifiedAt = frame.open and 0 or self.revision,
         deps = assert(frame.deps),
-        stale = frame.open
+        stale = frame.open,
+        unfinished = frame.unfinished,
+        before = before
     )
     m[key] = made
     record(self, name, key)
 
     return value
+end
+
+--- Validates again the kept answers that were read while something they depend on was
+--- still being computed, now that it has ended, and computes those that do not stand.
+--- What read one of them has to be asked for again afterwards.
+---
+--- Entries that depend on one another each lead back to one being validated, so
+--- none is proven alone. A pass that computes nothing has compared every read of
+--- them all, and they stand together.
+---
+--- @return whether any was computed again
+--- @raises any whatever a definition raised
+function Q:proveOpen(): boolean
+    assert(#self.stack == 0, "answers are proven outside any computation")
+    local pending = self.unproven
+    if #pending == 0 then
+        return false
+    end
+    self.unproven = {}
+    self.revision = self.revision + 1
+
+    local function runs(): integer
+        local all: integer = 0
+        for name, count in pairs(self.stats) do
+            if assert(self.defs[name]).keepsOpen then
+                all += count
+            end
+        end
+
+        return all
+    end
+
+    local before = runs()
+    -- One request, so that each entry is validated once whichever is asked for first.
+    self:observe(function(): any
+        for _, each in ipairs(pending) do
+            fetch(self, each.name, each.key, false)
+        end
+
+        return nil
+    end)
+    if runs() ~= before then
+        return true
+    end
+    for _, group in ipairs({pending, self.unproven}) do
+        for _, each in ipairs(group) do
+            local m = self.memo[each.name]
+            local entry = m and m[each.key]
+            if entry and not entry.stale then
+                entry.verifiedAt = self.revision
+            end
+        end
+    end
+    self.unproven = {}
+
+    return false
 end
 
 --- The value of a query, read without the running computation depending on it.
@@ -464,6 +603,9 @@ end
 ---
 --- @raises any whatever `fn` raised
 function Q:observe(fn: function(): any): ({Dep}, any)
+    if #self.stack == 0 then
+        self.request += 1
+    end
     self.stack[#self.stack + 1] = Frame(deps = {})
     local ok, value = pcall(fn)
     local frame = self.stack[#self.stack]
