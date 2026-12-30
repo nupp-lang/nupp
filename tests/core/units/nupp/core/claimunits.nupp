@@ -18,6 +18,9 @@ const nativeobjects = require("nupp.runtime.vm.nativeobjects")
 const context = require("nupp.runtime.core.context")
 const guestscope = require("nupp.runtime.core.guestscope")
 const nativeclaims = require("nupp.runtime.core.claims")
+const claimtables = require("nupp.runtime.core.claimtables")
+const strings = require("nupp.runtime.core.corestrings")
+const ints = require("nupp.runtime.core.coreintegers")
 const objects = require("nupp.runtime.core.objects")
 
 const WRONG: uint64 = 1000000000ULL
@@ -932,6 +935,244 @@ export function regions(count: uint64, steps: uint64): uint64
             bad = bad + miss(word(made + heap.HEADER_BYTES) == 4096ULL)
             nativeclaims.release(ctx, made)
             finish(h, q)
+            bad = bad + miss(h.liveCount == 0ULL)
+            objects.stop(ctx)
+            heap.destroy(h)
+        end
+    end
+
+    return bad
+end
+
+const KEYS: uint64 = 14ULL
+const LONG_TEXT: uint64 = 60ULL
+
+-- A string of `count` bytes, all `byte`, with a claim. A long one is another object
+-- every time.
+local function text(h: heap.Heap*, q: claims.Queue*, at: uint64, byte: uint64, count: uint64): uint64
+    local i: uint64 = 0ULL
+    while i < count do
+        native.store8(native.pointer(at), native.index(i), byte)
+        i = i + 1ULL
+    end
+    local made = values.TAG_OBJ | strings.make(h, at, count)
+    claimtables.adopt(q, made)
+
+    return made
+end
+
+-- Key `which` of the random programs with a claim. `spell` picks between words for one
+-- key, as a table sees them. `known` is an object that is a key.
+local function keyFor(h: heap.Heap*, q: claims.Queue*, at: uint64, which: uint64, spell: uint64, known: uint64): uint64
+    if which < 8ULL then
+        -- The integers from 1, as a float, in 48 bits and in 32.
+        if spell == 0ULL then
+            return native.bits(native.toFloat(native.index(which + 1ULL)))
+        elseif spell == 1ULL then
+            return 0x7ffe000500000000ULL | (which + 1ULL)
+        end
+        return values.TAG_INTEGER | (which + 1ULL)
+    elseif which == 8ULL then
+        -- -5, in 8 bits.
+        if spell == 0ULL then
+            return 0x7ffe0001000000fbULL
+        end
+        return values.TAG_INTEGER | 0x0000fffffffffffbULL
+    elseif which == 9ULL then
+        -- 2^50, which has an object of its own.
+        if spell == 0ULL then
+            return 0x4310000000000000ULL
+        end
+        local made = ints.make(h, 0x0004000000000000ULL)
+        claimtables.adopt(q, made)
+        return made
+    elseif which == 10ULL then
+        return 0x3fe0000000000000ULL
+    elseif which == 11ULL then
+        return text(h, q, at, 97ULL, 3ULL)
+    elseif which == 12ULL then
+        return text(h, q, at, 98ULL, LONG_TEXT)
+    end
+    claims.retain(q, known)
+
+    return known
+end
+
+--- Random stores into a table of native code, reads and traversals, each compared with
+--- what was stored. Answers how many were wrong, objects left at the end included.
+export function tabled(steps: uint64): uint64
+    local bad: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local ctx = native.pointer(contextOf(a, h))
+            local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+            local at = room(a, LONG_TEXT)
+            local kept = room(a, KEYS * 8ULL)
+            local known = node(h, 1ULL)
+            local table = objects.makeTable(ctx, 2ULL, 0ULL)
+            local i: uint64 = 0ULL
+            while i < KEYS do
+                native.store64(native.pointer(kept + i * 8ULL), 0, values.NIL)
+                i = i + 1ULL
+            end
+            local x: uint64 = 88172645463325252ULL
+            i = 0ULL
+            while i < steps do
+                x = x ~ (x << 13ULL)
+                x = x ~ (x >> 7ULL)
+                x = x ~ (x << 17ULL)
+                local which = ((x >> 8ULL) & 0xffffULL) % KEYS
+                local value = values.NIL
+                local op = x & 7ULL
+                if op < 4ULL then
+                    value = node(h, 1ULL)
+                elseif op == 4ULL then
+                    value = native.load64(native.pointer(kept + ((x >> 24ULL) & 0xffffULL) % KEYS * 8ULL), 0)
+                    claims.retain(q, value)
+                elseif op == 5ULL then
+                    value = 0x7ffe000500000007ULL
+                end
+                -- What the test keeps has a claim of its own.
+                claims.retain(q, value)
+                claims.replace(h, q, kept + which * 8ULL, value)
+                local key = keyFor(h, q, at, which, (x >> 40ULL) & 3ULL, known)
+                bad = bad + miss(claimtables.store(h, q, table, key, value) == claimtables.STORED)
+                if (x >> 44ULL) & 7ULL == 0ULL then
+                    nativeclaims.settle(h, q, 0xffffULL)
+                    local count: uint64 = 0ULL
+                    local k: uint64 = 0ULL
+                    while k < KEYS do
+                        local wanted = native.load64(native.pointer(kept + k * 8ULL), 0)
+                        local asked = keyFor(h, q, at, k, (x >> 48ULL) & 3ULL, known)
+                        local found = claimtables.read(h, q, table, asked)
+                        bad = bad + miss(found == wanted)
+                        claims.release(h, q, found)
+                        claims.release(h, q, asked)
+                        if wanted ~= values.NIL then
+                            count = count + 1ULL
+                        end
+                        k = k + 1ULL
+                    end
+                    -- A traversal meets each entry once.
+                    local next = claimtables.following(h, q, table, values.NIL)
+                    while next ~= values.NIL and next ~= claimtables.ABSENT do
+                        count = count - 1ULL
+                        local after = claimtables.following(h, q, table, next)
+                        claims.release(h, q, next)
+                        next = after
+                    end
+                    bad = bad + miss(next == values.NIL and count == 0ULL)
+                end
+                nativeclaims.settle(h, q, 3ULL)
+                i = i + 1ULL
+            end
+            bad = bad + miss(claimtables.store(h, q, table, values.NIL, known) == claimtables.NIL_KEY)
+            bad = bad + miss(claimtables.store(h, q, table, values.QNAN, known) == claimtables.NAN_KEY)
+            i = 0ULL
+            while i < KEYS do
+                claims.replace(h, q, kept + i * 8ULL, values.NIL)
+                i = i + 1ULL
+            end
+            nativeclaims.release(ctx, table)
+            claims.release(h, q, known)
+            nativeclaims.settle(h, q, 0xffffULL)
+            bad = bad + miss(h.liveCount == 0ULL and h.released.count == 0ULL and q.waiting == 0ULL)
+            objects.stop(ctx)
+            heap.destroy(h)
+        end
+    end
+
+    return bad
+end
+
+--- Fills a table with `count` elements from the last to the first, so that all move at
+--- once, makes its values weak, and lets go of every other one. Then takes the rest out
+--- while going through them. Answers how many checks failed.
+export function weakened(count: uint64): uint64
+    local bad: uint64 = 0ULL
+    do
+        local a = arena.open(16777216ULL)
+        @unsafe do
+            local h = heap.create(a)
+            local ctx = native.pointer(contextOf(a, h))
+            local q = native.pointer(nativeclaims.queueOf(ctx)) as claims.Queue*
+            local kept = room(a, count * 8ULL)
+            local meta = node(h, 1ULL)
+            local early = objects.makeTable(ctx, 0ULL, 0ULL)
+            local late = objects.makeTable(ctx, 0ULL, 0ULL)
+            claims.retain(q, meta)
+            claimtables.setMeta(h, q, early, meta, weaklinks.WEAK_VALUES)
+            local i = count
+            while i > 0ULL do
+                local value = node(h, 1ULL)
+                native.store64(native.pointer(kept + (i - 1ULL) * 8ULL), 0, value)
+                claims.retain(q, value)
+                claims.retain(q, value)
+                claimtables.store(h, q, early, values.TAG_INTEGER | i, value)
+                claimtables.store(h, q, late, values.TAG_INTEGER | i, value)
+                i = i - 1ULL
+            end
+            -- By its key, an object, too.
+            local keyed = objects.makeTable(ctx, 0ULL, 0ULL)
+            i = 0ULL
+            while i < count do
+                local value = native.load64(native.pointer(kept + i * 8ULL), 0)
+                claims.retain(q, value)
+                claimtables.store(h, q, keyed, value, node(h, 1ULL))
+                i = i + 1ULL
+            end
+            claimtables.setMeta(h, q, late, meta, weaklinks.WEAK_VALUES)
+            claims.retain(q, meta)
+            claimtables.setMeta(h, q, keyed, meta, weaklinks.WEAK_KEYS)
+            nativeclaims.settle(h, q, 0xffffffffULL)
+            bad = bad + miss(claims.linksOf(q).count == 3ULL * count and h.liveCount == 2ULL * count + 4ULL)
+            i = 0ULL
+            while i < count do
+                claims.replace(h, q, kept + i * 8ULL, values.NIL)
+                i = i + 2ULL
+            end
+            nativeclaims.settle(h, q, 0xffffffffULL)
+            local left = count // 2ULL
+            bad = bad + miss(claims.linksOf(q).count == 3ULL * left and h.liveCount == 2ULL * left + 4ULL)
+            i = 0ULL
+            while i < count do
+                local wanted = native.load64(native.pointer(kept + i * 8ULL), 0)
+                bad = bad + miss(claimtables.peek(h, q, early, values.TAG_INTEGER | (i + 1ULL)) == wanted)
+                bad = bad + miss(claimtables.peek(h, q, late, values.TAG_INTEGER | (i + 1ULL)) == wanted)
+                i = i + 1ULL
+            end
+            -- Strong again, the entries keep what they have.
+            claimtables.setMeta(h, q, keyed, values.NIL, 0ULL)
+            claims.retain(q, meta)
+            claimtables.setMeta(h, q, late, meta, 0ULL)
+            bad = bad + miss(claims.linksOf(q).count == left)
+            i = 0ULL
+            while i < count do
+                claims.replace(h, q, kept + i * 8ULL, values.NIL)
+                i = i + 1ULL
+            end
+            nativeclaims.settle(h, q, 0xffffffffULL)
+            bad = bad + miss(h.liveCount == 2ULL * left + 4ULL)
+            local gone: uint64 = 0ULL
+            local next = claimtables.following(h, q, keyed, values.NIL)
+            while next ~= values.NIL and next ~= claimtables.ABSENT do
+                gone = gone + 1ULL
+                claims.retain(q, next)
+                claimtables.store(h, q, keyed, next, values.NIL)
+                local after = claimtables.following(h, q, keyed, next)
+                claims.release(h, q, next)
+                nativeclaims.settle(h, q, 8ULL)
+                next = after
+            end
+            bad = bad + miss(next == values.NIL and gone == left)
+            nativeclaims.release(ctx, late)
+            nativeclaims.settle(h, q, 0xffffffffULL)
+            bad = bad + miss(h.liveCount == 3ULL and claims.linksOf(q).count == 0ULL)
+            nativeclaims.release(ctx, early)
+            nativeclaims.release(ctx, keyed)
+            nativeclaims.settle(h, q, 0xffffffffULL)
             bad = bad + miss(h.liveCount == 0ULL)
             objects.stop(ctx)
             heap.destroy(h)
