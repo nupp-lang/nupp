@@ -52,8 +52,8 @@ export const CYCLE: uint64 = 12ULL
 -- An error made of a text that gets its line from the operation it leaves (`caught`).
 const UNPLACED: uint64 = 15ULL
 
--- A line's bytes in `State.sources`, and where the first is. The name of its file starts
--- with how long that is.
+-- A line's bytes in `State.sources`, and where the first is. The name of its file
+-- starts with how long that is.
 const LINE_BYTES: uint64 = 8ULL
 const LINES: uint64 = 8ULL
 const NAME: uint64 = 8ULL

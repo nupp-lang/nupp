@@ -11,7 +11,8 @@ export const SECOND = 32
 --- A string: where its bytes are among the program's, and how many there are.
 export const STRING: uint64 = 1ULL
 
---- A function that captures nothing: where its two words are among the function objects'.
+--- A function that captures nothing: where its two words are among the function
+--- objects'.
 export const FUNCTION: uint64 = 2ULL
 
 --- An object: the number of its layout.
