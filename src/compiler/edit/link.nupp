@@ -83,10 +83,15 @@ local function probeKey(probes: {macho.Probe}, r: session.Revision): string
     for i, p in ipairs(probes) do
         local flags = assert(r.effects[p.name], "unknown entry point")
         assert((p.mode ~= nil) == (flags & session.FRAMED ~= 0), "wrong frame ABI for " .. p.name)
+        assert(not p.report or p.mode, "report requires a frame")
         if p.mode then
             assert(p.mode ~= "finish" or flags & session.SUSPENDS == 0, "expected a synchronous call")
         end
-        parts[i] = (p.mode or "") .. "\0" .. binary.word(#p.name) .. p.name .. binary.wide(p.x) .. binary.wide(p.y)
+        parts[
+            i
+        ] = (
+            p.report and "report" or ""
+        ) .. (p.mode or "") .. "\0" .. binary.word(#p.name) .. p.name .. binary.wide(p.x) .. binary.wide(p.y)
     end
 
     return binary.digest(table.concat(parts))

@@ -53,6 +53,7 @@ local function unchanged(r: session.Revision): session.Revision
         entries = r.entries,
         target = r.target,
         effects = r.effects,
+        origins = r.origins,
         checked = {},
         selected = {},
         changed = {},

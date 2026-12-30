@@ -19,6 +19,7 @@ export type Body = {
     names: {string},
     edges: {integer},
     framed: boolean?,
+    first: integer?,
     widths: {[integer]: integer}?,
     cleanup: {[integer]: {integer}}?
 }

@@ -65,6 +65,7 @@ export function lower(d: source.Declaration): rows.Body
         names = {},
         edges = {},
         framed = true,
+        first = d.first,
         widths = widths,
         cleanup = cleanup
     }
@@ -147,7 +148,11 @@ export function lower(d: source.Declaration): rows.Body
             return x
         end
 
-        return emit(expr.left, arithmetic(expr.op), x, read(expr.right), 0)
+        local operator: source.Token = {text = expr.op, at = assert(expr.operatorAt)}
+        local result = emit(operator, arithmetic(expr.op), x, read(expr.right), 0)
+        b.names[#b.operations] = expr.op
+
+        return result
     end
 
     local function release(t: source.Token, binding: Binding): nil
@@ -225,7 +230,12 @@ export function lower(d: source.Declaration): rows.Body
         end
     end
     local last = d.body[1]
-    local value = evaluate({left = last.left, right = last.right, op = last.op == "return" and "" or last.op})
+    local value = evaluate({
+        left = last.left,
+        right = last.right,
+        operatorAt = last.operatorAt,
+        op = last.op == "return" and "" or last.op
+    })
     for i = #owners, 1, -1 do
         if not owners[i].dead then
             release(last.left, owners[i])
@@ -235,6 +245,14 @@ export function lower(d: source.Declaration): rows.Body
     b.blocks[1] = {first = 0, count = #b.operations}
 
     return b
+end
+
+-- A fragment survives edits earlier in its file. Keep the operator
+-- relative to its declaration, independent of the selected instruction.
+export function site(b: rows.Body, i: integer): integer
+    local at = b.positions[i] - assert(b.first) + 1
+    assert(at > 0 and arithmetic(b.names[i]) ~= 0)
+    return at
 end
 
 -- The exit list is checked independently of the producer. A negative
@@ -272,6 +290,7 @@ export function verify(b: rows.Body): nil
             ty = 0
         elseif k >= ADD and k <= MUL then
             assert(scalar(x) and scalar(y))
+            site(b, i)
             ty = 0
         elseif k == NEW or k == LIST then
             assert(pending == -1 and x == 0 and y == 0)

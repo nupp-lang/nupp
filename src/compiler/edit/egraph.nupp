@@ -91,13 +91,13 @@ export function apply(g: Graph, kind: integer, x: integer, y: integer): integer
     return add(g, kind, root(g, x), root(g, y))
 end
 
-local function rewrite(g: Graph, id: integer, n: Node): nil
+local function rewrite(g: Graph, id: integer, n: Node, high: integer): nil
     local kind = n.kind
     local x, y = root(g, n.x), root(g, n.y)
     local a, b = g.values[x], g.values[y]
     if a ~= nil and b ~= nil then
         local value = task.compute(kind, a, b)
-        if value ~= nil then
+        if value ~= nil and value <= high and value >= -high - 1 then
             merge(g, id, literal(g, value))
         end
         return
@@ -132,14 +132,19 @@ local function rebuild(g: Graph): nil
     end
 end
 
-export function saturate(g: Graph): nil
+-- The native path uses signed 64-bit values. A narrower fold domain
+-- lets the exhaustive rule checks exercise both overflow boundaries.
+export function saturate(g: Graph, bits: integer?): nil
+    local width = bits or 64
+    assert(width >= 3 and width <= 64)
+    local high = math.maxinteger >> (64 - width)
     for _ = 1, MAX_ROUNDS do
         g.changed = false
         for id = 1, #g.nodes do
             local n = g.nodes[id]
             if n.kind > LITERAL then
                 cons.charge(g.unique.budget)
-                rewrite(g, id, n)
+                rewrite(g, id, n, high)
             end
         end
         -- A union during rebuilding may itself invalidate a parent key.

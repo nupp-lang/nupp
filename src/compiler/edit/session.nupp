@@ -15,7 +15,14 @@ export type Entry = {
     name: string,
     code: string
 }
+local type Origin = {
+    name: string,
+    source: string,
+    first: integer
+}
+
 export type Revision = {
+    origins: {[string]: Origin},
     parent: {Entry}?,
     target: native.Target,
     entries: {Entry},
@@ -31,6 +38,15 @@ export type Revision = {
 export const FRAMED = 1
 export const FAILS = 2
 export const SUSPENDS = 4
+
+export function overflow(r: Revision, entry: string, site: integer): string
+    local d = assert(r.origins[entry])
+    local at = d.first + site - 1
+    local op = d.source:sub(at, at)
+    assert(site > 0 and flow.arithmetic(op) ~= 0)
+
+    return source.diagnostic(d.source, at, "integer overflow in " .. d.name .. " at '" .. op .. "'")
+end
 
 local function summary(d: source.Declaration, effects: {[string]: integer}): integer
     local flags = #d.actions > 0 and FRAMED or 0
@@ -69,7 +85,7 @@ local function identity(
     share: boolean,
     effects: integer
 ): string
-    local parts: {string} = {"i64-frame-v5", target, tostring(share), tostring(effects), d.text}
+    local parts: {string} = {"i64-frame-v6", target, tostring(share), tostring(effects), d.text}
     for _, input in ipairs(d.inputs) do
         parts[#parts + 1] = input
     end
@@ -150,6 +166,7 @@ export function compileDeclarations(
         changed = {},
         entries = {},
         effects = effects,
+        origins = {},
         checked = {},
         selected = {},
         optimizeMs = 0,
@@ -163,6 +180,14 @@ export function compileDeclarations(
         local base = i * macho.SLOT
         local flags = summary(d, effects)
         effects[d.name] = flags
+        if flags & FAILS ~= 0 then
+            local first = d.body[1]
+            if first.op == "call" then
+                revision.origins[d.name] = assert(revision.origins[first.left.text])
+            else
+                revision.origins[d.name] = {name = d.name, source = d.source, first = d.first}
+            end
+        end
         local key = identity(d, known, slots, base, target, share, flags)
         local code = cache.entries[key] or cache.lookup(key)
         if code == nil then

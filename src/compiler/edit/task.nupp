@@ -11,6 +11,7 @@ export const CANCELLED = 4
 export type Task = {
     body: rows.Body,
     status: integer,
+    site: integer,
     next: integer,
     result: integer,
     drops: integer,
@@ -21,7 +22,17 @@ export type Task = {
 
 export function start(b: rows.Body, x: integer, y: integer): Task
     flow.verify(b)
-    return {body = b, status = INITIAL, next = 1, result = 0, drops = 0, discarded = 0, values = {x, y}, objects = {}}
+    return {
+        body = b,
+        status = INITIAL,
+        site = 0,
+        next = 1,
+        result = 0,
+        drops = 0,
+        discarded = 0,
+        values = {x, y},
+        objects = {}
+    }
 end
 
 local function drop(t: Task, id: integer): nil
@@ -81,6 +92,7 @@ export function step(t: Task, cancel: boolean): nil
         elseif k >= flow.ADD and k <= flow.MUL then
             local value = compute(k, values[x + 1], values[y + 1])
             if value == nil then
+                t.site = flow.site(b, i)
                 close(t, i, OVERFLOW)
                 return
             end

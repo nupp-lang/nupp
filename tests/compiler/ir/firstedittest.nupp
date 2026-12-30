@@ -480,6 +480,7 @@ local function equivalent(b: rows.Body, reduced: rows.Body, x: integer, y: integ
         task.step(original, stop)
         task.step(optimized, stop)
         assert(original.status == optimized.status and original.result == optimized.result)
+        assert(original.site == optimized.site)
         assert(original.drops == optimized.drops and original.discarded == optimized.discarded)
     end
 
@@ -548,6 +549,128 @@ function M.egraphKeepsCleanupAndSuspensionBoundaries(): nil
     assert(equivalent(b, reduced, 7, 3, true) == task.CANCELLED)
     assert(equivalent(b, reduced, math.maxinteger, 1, false) == task.OVERFLOW)
     assert(equivalent(b, reduced, math.mininteger, 1, false) == task.OVERFLOW)
+end
+
+function M.sizeTiesKeepSourceOrder(): nil
+    local b = assert(
+        checked(
+            [[local function f(x: integer, y: integer): integer
+        if x == y then
+            if x == y then return 1 else return x end
+        end
+        if x < 0 then return 2 end
+        return 3 end]]
+        ).f
+    )
+    local raw = native.encode("arm64", decisions.reduce(b, false, false, 0), 0, {})
+    local ordered = native.encode("arm64", decisions.reduce(b, true, false, 8192), 0, {})
+    assert(raw.code ~= ordered.code and #raw.code == #ordered.code)
+    local result = selection.selectBody({body = b, target = "arm64", slots = {}, base = 0, share = true})
+    assert(result.fragment.code == raw.code)
+end
+
+function M.overflowReportsTheOriginalOperatorAfterAnEdit(): nil
+    local text = link.read(
+        "bench/first-edit/values.nupp"
+    ) .. "\nexport function run(x: integer, y: integer): integer return difference(x, y) end"
+    local reduced = expressions.reduce(assert(checked(text).difference), false, 8192)
+    assert(reduced.operations[1].kind == flow.ADD and reduced.names[1] == "*")
+    local t = task.start(reduced, math.maxinteger, 0)
+    task.step(t, false)
+    assert(t.status == task.OVERFLOW)
+    local cache = store.new()
+    local before = session.compile(text, "arm64", cache, nil, true)
+    local after = session.compile("\n" .. text, "arm64", cache, before, true)
+    assert(#after.checked == 0 and #after.changed == 0)
+    local msg = "integer overflow in difference at '*'"
+    assert(session.overflow(before, "run", t.site) == "3:23: " .. msg)
+    assert(session.overflow(after, "run", t.site) == "4:23: " .. msg)
+    local plus = task.start(reduced, 1, math.maxinteger)
+    task.step(plus, false)
+    assert(plus.status == task.OVERFLOW and plus.site ~= t.site)
+    assert(session.overflow(before, "run", plus.site) == "4:26: integer overflow in difference at '+'")
+end
+
+-- Independent signed four-bit machine. nil means the first overflowing
+-- instruction terminated the computation, even when its result is dead.
+local function four(kind: integer, a: integer, b: integer): integer?
+    local value = kind == flow.ADD and a + b or (kind == flow.SUB and a - b or a * b)
+    if value >= -8 and value <= 7 then
+        return value
+    end
+
+    return nil
+end
+
+local function executeFour(b: rows.Body, x: integer, y: integer): integer?
+    local values: {integer} = {x, y}
+    for i, op in ipairs(b.operations) do
+        if op.kind == ir.RETURN then
+            return values[op.x + 1]
+        elseif op.kind == ir.CONSTANT then
+            values[op.result + 1] = b.numbers[i]
+        else
+            local value = four(op.kind, values[op.x + 1], values[op.y + 1])
+            if value == nil then
+                return nil
+            end
+            values[op.result + 1] = value
+        end
+    end
+    error("missing return")
+end
+
+function M.fourBitRewriteDomains(): nil
+    -- Force commuted expressions to meet, including a checked operation
+    -- whose result is killed by an annihilator.
+    local examples = {
+        "return x + 0",
+        "return 0 + x",
+        "return x - 0",
+        "return x - x",
+        "return x * 0",
+        "return 0 * x",
+        "return x * 1",
+        "return 1 * x",
+        "return x * 2",
+        "return 2 * x",
+        "local a = x + y local b = y + x return a - b",
+        "local a = x * y local b = y * x return a - b",
+        "local a = x + y return a * 0",
+        "local a = x * 2 local b = a + y local c = x + x local d = y + c return b - d"
+    }
+    for _, expr in ipairs(examples) do
+        local original = assert(checked("local function f(x: integer, y: integer): integer " .. expr .. " end").f)
+        local reduced = expressions.reduce(original, false, 8192)
+        assert(
+            #reduced.operations < #original.operations
+            or (expr == "return x - x" and reduced.operations[1].kind == ir.CONSTANT),
+            expr
+        )
+        for x = -8, 7 do
+            for y = -8, 7 do
+                assert(executeFour(original, x, y) == executeFour(reduced, x, y), expr)
+            end
+        end
+    end
+    for _, kind in ipairs({flow.ADD, flow.SUB, flow.MUL}) do
+        for x = -8, 7 do
+            for y = -8, 7 do
+                local g = egraph.new({left = 8192}, false)
+                local id = egraph.apply(g, kind, egraph.literal(g, x), egraph.literal(g, y))
+                egraph.saturate(g, 4)
+                assert(g.values[egraph.root(g, id)] == four(kind, x, y))
+            end
+        end
+    end
+
+    local function grouping(expr: string): integer?
+        local b = assert(checked("local function f(x: integer): integer " .. expr .. " end").f)
+        return executeFour(expressions.reduce(b, false, 8192), 7, 0)
+    end
+
+    assert(grouping("local a = x + 1 return a + -1") == nil)
+    assert(grouping("local a = 1 + -1 return x + a") == 7)
 end
 
 return M

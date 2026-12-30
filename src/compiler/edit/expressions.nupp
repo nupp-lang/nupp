@@ -100,6 +100,7 @@ local function compact(b: rows.Body, choices: Choices): rows.Body
         edges = {},
         blocks = {},
         framed = true,
+        first = b.first,
         widths = widths,
         cleanup = cleanup
     }
@@ -121,7 +122,9 @@ local function compact(b: rows.Body, choices: Choices): rows.Body
         end
         out.operations[index] = {kind = kind, result = result, x = x, y = y}
         out.positions[index] = b.positions[i]
-        if kind == ir.CONSTANT then
+        if kind >= flow.ADD and kind <= flow.MUL then
+            out.names[index] = b.names[i]
+        elseif kind == ir.CONSTANT then
             out.numbers[index] = assert(choices[i]).x
         elseif kind == flow.INIT or kind == flow.STORE then
             out.numbers[index] = b.numbers[i]

@@ -77,22 +77,27 @@ local function expressions(target: native.Target, path: string): nil
     local cases: {macho.Probe} = {}
     local answers = ""
 
-    local function probe(x: integer, y: integer, status: integer): nil
-        cases[#cases + 1] = {name = "difference", x = x, y = y, mode = "finish"}
-        answers ..= binary.wide(0) .. binary.wide(status) .. binary.wide(0) .. binary.wide(0)
+    local first = assert(text:find("export function", 1, true))
+    local times = assert(text:find("*", first, true)) - first + 1
+    local plus = assert(text:find("+", first, true)) - first + 1
+
+    local function probe(x: integer, y: integer, status: integer, site: integer?): nil
+        cases[#cases + 1] = {name = "difference", x = x, y = y, mode = "finish", report = true}
+        answers ..= binary.wide(0) .. binary.wide(status) .. binary.wide(0) .. binary.wide(0) .. binary.wide(site or 0)
     end
 
     probe(11, -5, task.DONE)
     probe(math.mininteger // 2, 0, task.DONE)
     probe(math.maxinteger // 2, 1, task.DONE)
-    probe(math.mininteger, 0, task.OVERFLOW)
-    probe(math.maxinteger, 0, task.OVERFLOW)
-    probe(-1, math.mininteger, task.OVERFLOW)
-    probe(1, math.maxinteger, task.OVERFLOW)
+    probe(math.mininteger, 0, task.OVERFLOW, times)
+    probe(math.maxinteger, 0, task.OVERFLOW, times)
+    probe(-1, math.mininteger, task.OVERFLOW, plus)
+    probe(1, math.maxinteger, task.OVERFLOW, plus)
     local off = session.compile(text, target, store.new(), nil, false)
     local on = session.compile(text, target, store.new(), nil, true)
     assert(run(link.update(path .. "_values_off", off, cases, nil)) == answers)
     assert(run(link.update(path .. "_values_on", on, cases, nil)) == answers)
+    print("diagnostics", target, session.overflow(on, "difference", times), session.overflow(on, "difference", plus))
     assert(#on.entries[1].code < #off.entries[1].code)
     print("egraph", target, #cases, #off.entries[1].code, #on.entries[1].code)
 end

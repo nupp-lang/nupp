@@ -9,7 +9,8 @@ import compiler.edit.task
 
 const word = binary.word
 const byte = string.char
-const HEADER = 4
+-- Result metadata, overflow site and one alignment word.
+const HEADER = 6
 export const BYTES = 8 * (HEADER + flow.MAX_VALUES + flow.MAX_FIELDS)
 local type Patch = {
     at: integer,
@@ -110,6 +111,9 @@ export function encode(target: native.Target, b: rows.Body): native.Fragment
     local function checked(i: integer, op: rows.Operation): nil
         load(HEADER + op.x, 0)
         load(HEADER + op.y, arm and 1 or 6)
+        -- x10 and rcx are scratch here. The successful path needs no
+        -- store and every failure can still use the same cleanup tail.
+        put(native.load(target, arm and 10 or 1, flow.site(b, i)))
         local label = edge(i, task.OVERFLOW)
         if arm and op.kind == flow.MUL then
             -- smulh x9,x0,x1; mul x0,x0,x1; cmp x9,x0,asr #63
@@ -187,6 +191,9 @@ export function encode(target: native.Target, b: rows.Body): native.Fragment
     end
     for _, exit in ipairs(exits) do
         labels[exit.label] = #code
+        if exit.status == task.OVERFLOW then
+            store(4, arm and 10 or 1)
+        end
         for _, id in ipairs(exit.drops) do
             drop(id < 0 and -id or id, id < 0 and exit.partial or -1)
         end

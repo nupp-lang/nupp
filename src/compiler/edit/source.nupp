@@ -7,6 +7,7 @@ export type Token = {
 export type Statement = {
     left: Token,
     op: string,
+    operatorAt: integer?,
     right: Token,
     yes: integer,
     no: integer,
@@ -15,6 +16,7 @@ export type Statement = {
 export type Expression = {
     left: Token,
     right: Token,
+    operatorAt: integer?,
     op: string
 }
 export type Action = {
@@ -60,14 +62,19 @@ local type Cursor = {
     token: Token
 }
 
-export function reject(source: string, at: integer, message: string): never
+export function diagnostic(source: string, at: integer, message: string): string
     local line, first = 1, 1
     for index = 1, at - 1 do
         if source:byte(index) == 10 then
             line, first = line + 1, index + 1
         end
     end
-    error(("%d:%d: %s"):format(line, at - first + 1, message), 0)
+
+    return ("%d:%d: %s"):format(line, at - first + 1, message)
+end
+
+export function reject(source: string, at: integer, message: string): never
+    error(diagnostic(source, at, message), 0)
 end
 
 local function advance(c: Cursor): Token
@@ -186,6 +193,7 @@ local function statement(c: Cursor, body: {Statement}, depth: integer): integer
             item.no = statement(c, body, depth + 1)
         end
     elseif depth == 1 and (c.token.text == "+" or c.token.text == "-" or c.token.text == "*") then
+        item.operatorAt = c.token.at
         item.op = advance(c).text
         item.right = operand(c)
     elseif take(c, "(") then
@@ -212,8 +220,8 @@ end
 local function expression(c: Cursor): Expression
     local left = operand(c)
     if c.token.text == "+" or c.token.text == "-" or c.token.text == "*" then
-        local op = advance(c).text
-        return {left = left, op = op, right = operand(c)}
+        local op = advance(c)
+        return {left = left, op = op.text, operatorAt = op.at, right = operand(c)}
     end
 
     return {left = left, right = left, op = ""}

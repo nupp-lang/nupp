@@ -28,7 +28,7 @@ export function selectBody(job: Job): Result
         local code = frame.encode(job.target, body)
         if body ~= job.body then
             local baseline = frame.encode(job.target, job.body)
-            if #baseline.code < #code.code then
+            if #baseline.code <= #code.code then
                 code = baseline
             end
         end
@@ -46,7 +46,7 @@ export function selectBody(job: Job): Result
 
     if original then
         local baseline = native.encode(job.target, original, job.base, job.slots)
-        if #baseline.code < #fragment.code then
+        if #baseline.code <= #fragment.code then
             fragment = baseline
         end
     end
