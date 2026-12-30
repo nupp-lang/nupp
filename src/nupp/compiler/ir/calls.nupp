@@ -265,10 +265,12 @@ export function returned(p: Place, term: any): nil
     local _ = k
 end
 
---- `error(value, level)`: the block ends there, for wherever its errors go.
+--- `error(value, level)`, whose level is 1 where it isn't given: the block ends there,
+--- for wherever its errors go.
 export function raising(p: Place, args: {integer}): nil
     local k = p.of.k
-    local value, level = own(p, args[2], k.any), borrow(p, args[3], k.i64)
+    local value = own(p, args[2], k.any)
+    local level = args[3] ~= nil and borrow(p, args[3], k.i64) or integerConstant(p, 1)
     local raised = one(p, "error.of", 0, {value, level}, {value}, defined(p, k.error, OWN))
     ownedblocks.gone(p.s, raised)
     local edge = (p.of.ways(p).fails as function(Open): Edge)(p.s)

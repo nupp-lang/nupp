@@ -58,9 +58,6 @@ local function gather(node: any, into: {[any]: boolean}): nil
     end
     into[node] = true
     if cst.isToken(node) then
-        if node.ownPlace ~= nil then
-            into[node.ownPlace] = true
-        end
         return
     end
     for _, child in ipairs(node) do
@@ -127,7 +124,6 @@ local function copied(body: any, declared: any): any
         if cst.isToken(value) then
             -- A token reads its place and text from its file's columns.
             local token: {[any]: any} = tokenarena.copy(value)
-            token.ownPlace = value.ownPlace
             copies[value] = token
             for key, part in pairs(token) do
                 token[key] = copy(part)
@@ -213,7 +209,7 @@ local function relocate(node: any, call: any, path: string): nil
     if cst.isToken(node) then
         node.line, node.col = call.line, call.col
         local definition = node.definition
-        if cst.declaredBy(definition, node) then
+        if definition ~= nil and definition.token == node then
             definition.filename = path
         end
         return

@@ -449,20 +449,6 @@ export record Checker
     --- The edits this run's diagnostics can offer. See nupp.compiler.check.fixits.
     edits: any
 
-    --- The tables of handlers whose handlers reach one another through them, for the
-    --- end of the run to empty. See nupp.compiler.check.ending.
-    dispatch: {any}
-
-    --- The token behind what a declaration of this file holds of it, for what is noted
-    --- on the token. See nupp.compiler.syntax.tokenarena.
-    declaringTokens: {[any]: any}
-
-    --- By cleanup, the declaration in this file of the function it calls.
-    cleanupDefinitions: {[any]: any}
-
-    --- By declaration, the alias that waits for its type to be resolved.
-    hoistedAliases: {[any]: any}
-
     -- What has been found.
 
     --- The diagnostics, in the order they were raised, each place counted from

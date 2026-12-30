@@ -15,7 +15,6 @@ returns with is next door.
 const arg2 = io.cli.args
 
 local packagemanifest = require("nupp.compiler.packagemanifest")
-local cst = require("nupp.compiler.syntax.cst")
 local incremental = require("nupp.compiler.project.incremental")
 
 local comptimeresults = require("nupp.compiler.comptime.results")
@@ -625,7 +624,7 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
     --- a function is declared by. That token is stamped before the body is checked,
     --- with a placeholder, and the declaration knows the finished signature.
     local function shownType(tok, def): any
-        if def and def.kind == "function" and def.type and cst.declaredBy(def, tok) then
+        if def and def.kind == "function" and def.type and def.token == tok then
             return def.type
         end
 
