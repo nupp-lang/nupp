@@ -10,6 +10,7 @@ export const WRONG_TYPE = "wrong type"
 export const NO_INTEGER = "no integer"
 export const STACK_OVERFLOW = "stack overflow"
 export const CANCELLED = "cancelled"
+export const NO_WAIT = "no wait"
 export const NOT_CALLABLE = "not callable"
 
 --- What each says.
@@ -24,5 +25,6 @@ export const TEXTS: {
     ["no integer"] = "number has no integer representation",
     ["stack overflow"] = "stack overflow",
     ["cancelled"] = "task was cancelled",
+    ["no wait"] = "a drop or an error handler can't wait",
     ["not callable"] = "attempt to call a value that isn't a function"
 }

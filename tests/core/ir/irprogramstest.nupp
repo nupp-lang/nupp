@@ -1,0 +1,77 @@
+--[[
+Programs of the typed IR that need the runtime (tests/helpers/typedruns), held to the
+verifier and run by the interpreter with small stand-ins for the core library. The same
+programs run as native code in tests/core/units/typed.nupp.
+]]
+local loader: any = require
+local test = require("assert")
+local typedir = require("tests.helpers.typedir")
+local typedruns = require("tests.helpers.typedruns")
+local adapters: any = loader("nupp.core.lowering.own.typed.adapters")
+local checker: any = loader("nupp.core.ir.verify")
+local dynamic: any = loader("nupp.core.ir.dynamic")
+local interpret: any = loader("nupp.core.ir.interpret")
+local units: any = loader("nupp.core.ir.unit")
+
+local M = {}
+
+-- The library's functions that the programs call.
+const LIBRARY: any = {
+    TONUMBER = function(task: any, given: {any}): {any}
+        return {dynamic.dynamic(task.program, tonumber(dynamic.bare(given[1])))}
+    end,
+    STRING_REP = function(_: any, given: {any}): {any}
+        return {(dynamic.bare(given[1]) as string):rep(dynamic.bare(given[2]) as integer)}
+    end,
+    STRING_SUB = function(_: any, given: {any}): {any}
+        return {(dynamic.bare(given[1]) as string):sub(dynamic.bare(given[2]) as integer)}
+    end,
+    RAWEQUAL = function(_: any, given: {any}): {any}
+        return {dynamic.bare(given[1]) == dynamic.bare(given[2])}
+    end,
+    ASSERT = function(_: any, given: {any}): {any}
+        if dynamic.bare(given[1]) == false then
+            error(dynamic.bare(given[2]), 0)
+        end
+
+        return {given[1]}
+    end
+}
+
+-- What a case gives, or nil where it fails, and how many objects it leaves.
+local function run(program: any, case: typedruns.Case): (integer?, integer)
+    local task = interpret.start(program, "runs." .. case.name, {case.a, case.b})
+    local polls = case.polls
+    local status: string = ""
+    repeat
+        task.pausing = polls > 0
+        polls -= 1
+        if status == "paused" then
+            task.status = "ready"
+        end
+        status = interpret.run(task)
+    until status ~= "paused"
+    local gives = status == "done" and task.gives[1] as integer or nil
+
+    return gives, program.heap.live
+end
+
+function M.eachProgramGivesWhatItShould(): nil
+    local unit = units.new("tests.runs")
+    unit.functions, unit.methods = typedruns.programs(unit.types)
+    adapters.add(unit)
+    for _, g in ipairs(unit.functions) do
+        checker.graph(g, unit.types)
+    end
+    for _, case in ipairs(typedruns.CASES) do
+        local program = typedir.program(unit, LIBRARY)
+        local called = ("%s(%d, %d) with %d waits"):format(case.name, case.a, case.b, case.polls)
+        local gives, left = run(program, case)
+        test.eq(gives, case.gives, called)
+        if gives ~= nil then
+            test.eq(left, 0, called .. " leaves nothing")
+        end
+    end
+end
+
+return M

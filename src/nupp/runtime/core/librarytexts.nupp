@@ -173,6 +173,23 @@ export const TEXT_NIL: uint64 = 160ULL
 export const TEXT_BAD_RESULT: uint64 = 166ULL
 export const TEXT_INDEX: uint64 = 167ULL
 export const TEXT_PAST_LENGTH: uint64 = 168ULL
+export const TEXT_INTEGER_OVERFLOW: uint64 = 169ULL
+export const TEXT_DIVIDE_ZERO: uint64 = 170ULL
+export const TEXT_INDEX_BOUNDS: uint64 = 171ULL
+export const TEXT_VALUE_NIL: uint64 = 172ULL
+export const TEXT_OTHER_TYPE: uint64 = 173ULL
+export const TEXT_NO_MEMORY: uint64 = 174ULL
+export const TEXT_TASK_CANCELLED: uint64 = 175ULL
+export const TEXT_NO_WAIT: uint64 = 176ULL
+export const TEXT_NOT_FUNCTION: uint64 = 177ULL
+export const TEXT_INDEX_VALUE: uint64 = 178ULL
+export const TEXT_A_VALUE: uint64 = 179ULL
+export const TEXT_INDEX_CHAIN: uint64 = 180ULL
+export const TEXT_KEY_NIL: uint64 = 181ULL
+export const TEXT_KEY_NAN: uint64 = 182ULL
+export const TEXT_READ_ONLY: uint64 = 183ULL
+export const TEXT_NO_FIELD: uint64 = 184ULL
+export const TEXT_FOR_VALUE: uint64 = 185ULL
 
 -- Appends text `id` to `b`: nonzero when the builder refused it.
 export function append(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): uint64
@@ -798,6 +815,98 @@ export function append(h: heap.Heap*, borrows b: strings.Builder*, id: uint64): 
             | strings.appendWord(h, b, 0x646e756f6220666fULL, 8ULL)
             | strings.appendWord(h, b, 0x656c20726f662073ULL, 8ULL)
             | strings.appendWord(h, b, 0x206874676eULL, 5ULL)
+    elseif id == 169ULL then
+        -- "integer overflow"
+        return strings.appendWord(h, b, 0x2072656765746e69ULL, 8ULL)
+            | strings.appendWord(h, b, 0x776f6c667265766fULL, 8ULL)
+    elseif id == 170ULL then
+        -- "attempt to divide by zero"
+        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6469766964206f74ULL, 8ULL)
+            | strings.appendWord(h, b, 0x72657a2079622065ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6fULL, 1ULL)
+    elseif id == 171ULL then
+        -- "index out of bounds"
+        return strings.appendWord(h, b, 0x756f207865646e69ULL, 8ULL)
+            | strings.appendWord(h, b, 0x756f6220666f2074ULL, 8ULL)
+            | strings.appendWord(h, b, 0x73646eULL, 3ULL)
+    elseif id == 172ULL then
+        -- "value is nil"
+        return strings.appendWord(h, b, 0x73692065756c6176ULL, 8ULL) | strings.appendWord(h, b, 0x6c696e20ULL, 4ULL)
+    elseif id == 173ULL then
+        -- "value has another type"
+        return strings.appendWord(h, b, 0x61682065756c6176ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6568746f6e612073ULL, 8ULL)
+            | strings.appendWord(h, b, 0x657079742072ULL, 6ULL)
+    elseif id == 174ULL then
+        -- "not enough memory"
+        return strings.appendWord(h, b, 0x756f6e6520746f6eULL, 8ULL)
+            | strings.appendWord(h, b, 0x726f6d656d206867ULL, 8ULL)
+            | strings.appendWord(h, b, 0x79ULL, 1ULL)
+    elseif id == 175ULL then
+        -- "task was cancelled"
+        return strings.appendWord(h, b, 0x736177206b736174ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6c6c65636e616320ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6465ULL, 2ULL)
+    elseif id == 176ULL then
+        -- "a drop or an error handler can't wait"
+        return strings.appendWord(h, b, 0x6f20706f72642061ULL, 8ULL)
+            | strings.appendWord(h, b, 0x727265206e612072ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6c646e616820726fULL, 8ULL)
+            | strings.appendWord(h, b, 0x74276e6163207265ULL, 8ULL)
+            | strings.appendWord(h, b, 0x7469617720ULL, 5ULL)
+    elseif id == 177ULL then
+        -- "attempt to call a value that isn't a function"
+        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | strings.appendWord(h, b, 0x206c6c6163206f74ULL, 8ULL)
+            | strings.appendWord(h, b, 0x2065756c61762061ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6e73692074616874ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6e75662061207427ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6e6f697463ULL, 5ULL)
+    elseif id == 178ULL then
+        -- "attempt to index a "
+        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | strings.appendWord(h, b, 0x7865646e69206f74ULL, 8ULL)
+            | strings.appendWord(h, b, 0x206120ULL, 3ULL)
+    elseif id == 179ULL then
+        -- " value"
+        return strings.appendWord(h, b, 0x65756c617620ULL, 6ULL)
+    elseif id == 180ULL then
+        -- "'__index' chain too long; possibly a loop"
+        return strings.appendWord(h, b, 0x7865646e695f5f27ULL, 8ULL)
+            | strings.appendWord(h, b, 0x206e696168632027ULL, 8ULL)
+            | strings.appendWord(h, b, 0x676e6f6c206f6f74ULL, 8ULL)
+            | strings.appendWord(h, b, 0x626973736f70203bULL, 8ULL)
+            | strings.appendWord(h, b, 0x6f6f6c206120796cULL, 8ULL)
+            | strings.appendWord(h, b, 0x70ULL, 1ULL)
+    elseif id == 181ULL then
+        -- "table index is nil"
+        return strings.appendWord(h, b, 0x6e6920656c626174ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6e20736920786564ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6c69ULL, 2ULL)
+    elseif id == 182ULL then
+        -- "table index is NaN"
+        return strings.appendWord(h, b, 0x6e6920656c626174ULL, 8ULL)
+            | strings.appendWord(h, b, 0x4e20736920786564ULL, 8ULL)
+            | strings.appendWord(h, b, 0x4e61ULL, 2ULL)
+    elseif id == 183ULL then
+        -- "attempt to modify a readonly table"
+        return strings.appendWord(h, b, 0x2074706d65747461ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6669646f6d206f74ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6461657220612079ULL, 8ULL)
+            | strings.appendWord(h, b, 0x62617420796c6e6fULL, 8ULL)
+            | strings.appendWord(h, b, 0x656cULL, 2ULL)
+    elseif id == 184ULL then
+        -- "the object has no field "
+        return strings.appendWord(h, b, 0x656a626f20656874ULL, 8ULL)
+            | strings.appendWord(h, b, 0x6e20736168207463ULL, 8ULL)
+            | strings.appendWord(h, b, 0x20646c656966206fULL, 8ULL)
+    elseif id == 185ULL then
+        -- " for a value of that type"
+        return strings.appendWord(h, b, 0x76206120726f6620ULL, 8ULL)
+            | strings.appendWord(h, b, 0x20666f2065756c61ULL, 8ULL)
+            | strings.appendWord(h, b, 0x7079742074616874ULL, 8ULL)
+            | strings.appendWord(h, b, 0x65ULL, 1ULL)
     end
 
     return 0ULL
@@ -1369,6 +1478,98 @@ export function matches(s: uint64, id: uint64): boolean
             and matchWord(s, 8ULL, 0x646e756f6220666fULL, 8ULL)
             and matchWord(s, 16ULL, 0x656c20726f662073ULL, 8ULL)
             and matchWord(s, 24ULL, 0x206874676eULL, 5ULL)
+    elseif id == 169ULL then
+        return strings.length(s) == 16ULL
+            and matchWord(s, 0ULL, 0x2072656765746e69ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x776f6c667265766fULL, 8ULL)
+    elseif id == 170ULL then
+        return strings.length(s) == 25ULL
+            and matchWord(s, 0ULL, 0x2074706d65747461ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x6469766964206f74ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x72657a2079622065ULL, 8ULL)
+            and matchWord(s, 24ULL, 0x6fULL, 1ULL)
+    elseif id == 171ULL then
+        return strings.length(s) == 19ULL
+            and matchWord(s, 0ULL, 0x756f207865646e69ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x756f6220666f2074ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x73646eULL, 3ULL)
+    elseif id == 172ULL then
+        return strings.length(s) == 12ULL
+            and matchWord(s, 0ULL, 0x73692065756c6176ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x6c696e20ULL, 4ULL)
+    elseif id == 173ULL then
+        return strings.length(s) == 22ULL
+            and matchWord(s, 0ULL, 0x61682065756c6176ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x6568746f6e612073ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x657079742072ULL, 6ULL)
+    elseif id == 174ULL then
+        return strings.length(s) == 17ULL
+            and matchWord(s, 0ULL, 0x756f6e6520746f6eULL, 8ULL)
+            and matchWord(s, 8ULL, 0x726f6d656d206867ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x79ULL, 1ULL)
+    elseif id == 175ULL then
+        return strings.length(s) == 18ULL
+            and matchWord(s, 0ULL, 0x736177206b736174ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x6c6c65636e616320ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x6465ULL, 2ULL)
+    elseif id == 176ULL then
+        return strings.length(s) == 37ULL
+            and matchWord(s, 0ULL, 0x6f20706f72642061ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x727265206e612072ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x6c646e616820726fULL, 8ULL)
+            and matchWord(s, 24ULL, 0x74276e6163207265ULL, 8ULL)
+            and matchWord(s, 32ULL, 0x7469617720ULL, 5ULL)
+    elseif id == 177ULL then
+        return strings.length(s) == 45ULL
+            and matchWord(s, 0ULL, 0x2074706d65747461ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x206c6c6163206f74ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x2065756c61762061ULL, 8ULL)
+            and matchWord(s, 24ULL, 0x6e73692074616874ULL, 8ULL)
+            and matchWord(s, 32ULL, 0x6e75662061207427ULL, 8ULL)
+            and matchWord(s, 40ULL, 0x6e6f697463ULL, 5ULL)
+    elseif id == 178ULL then
+        return strings.length(s) == 19ULL
+            and matchWord(s, 0ULL, 0x2074706d65747461ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x7865646e69206f74ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x206120ULL, 3ULL)
+    elseif id == 179ULL then
+        return strings.length(s) == 6ULL and matchWord(s, 0ULL, 0x65756c617620ULL, 6ULL)
+    elseif id == 180ULL then
+        return strings.length(s) == 41ULL
+            and matchWord(s, 0ULL, 0x7865646e695f5f27ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x206e696168632027ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x676e6f6c206f6f74ULL, 8ULL)
+            and matchWord(s, 24ULL, 0x626973736f70203bULL, 8ULL)
+            and matchWord(s, 32ULL, 0x6f6f6c206120796cULL, 8ULL)
+            and matchWord(s, 40ULL, 0x70ULL, 1ULL)
+    elseif id == 181ULL then
+        return strings.length(s) == 18ULL
+            and matchWord(s, 0ULL, 0x6e6920656c626174ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x6e20736920786564ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x6c69ULL, 2ULL)
+    elseif id == 182ULL then
+        return strings.length(s) == 18ULL
+            and matchWord(s, 0ULL, 0x6e6920656c626174ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x4e20736920786564ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x4e61ULL, 2ULL)
+    elseif id == 183ULL then
+        return strings.length(s) == 34ULL
+            and matchWord(s, 0ULL, 0x2074706d65747461ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x6669646f6d206f74ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x6461657220612079ULL, 8ULL)
+            and matchWord(s, 24ULL, 0x62617420796c6e6fULL, 8ULL)
+            and matchWord(s, 32ULL, 0x656cULL, 2ULL)
+    elseif id == 184ULL then
+        return strings.length(s) == 24ULL
+            and matchWord(s, 0ULL, 0x656a626f20656874ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x6e20736168207463ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x20646c656966206fULL, 8ULL)
+    elseif id == 185ULL then
+        return strings.length(s) == 25ULL
+            and matchWord(s, 0ULL, 0x76206120726f6620ULL, 8ULL)
+            and matchWord(s, 8ULL, 0x20666f2065756c61ULL, 8ULL)
+            and matchWord(s, 16ULL, 0x7079742074616874ULL, 8ULL)
+            and matchWord(s, 24ULL, 0x65ULL, 1ULL)
     end
 
     return false

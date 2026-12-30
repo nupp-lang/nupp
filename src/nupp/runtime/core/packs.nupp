@@ -1,0 +1,93 @@
+--[[
+The packs of native code (nupp.core.lowering.own.typed.dynamic): a run of dynamic values,
+laid out as a list's elements are, each with a claim.
+]]
+
+const native = require("nupp.runtime.vm.intrinsics")
+const heap = require("nupp.runtime.vm.heap")
+const values = require("nupp.runtime.vm.values")
+const nativeclaims = require("nupp.runtime.core.claims")
+const nativestate = require("nupp.runtime.core.nativestate")
+const objects = require("nupp.runtime.core.objects")
+
+const WORD: uint64 = 8ULL
+
+--- How many values `pack` has.
+export function countOf(pack: uint64): uint64
+    return @unsafe(native.pointer(pack) as heap.Header*).auxLen
+end
+
+--- Where value `index` of `pack` is, from 0.
+export function placeOf(pack: uint64, index: uint64): voidptr
+    return @unsafe native.pointer((native.pointer(pack) as heap.Header*).auxPtr + index * WORD)
+end
+
+--- Makes a pack of `count` nils, with one claim.
+export function make(ctx: voidptr, count: uint64): uint64
+    local pack = objects.makeList(ctx, @unsafe nativestate.of(ctx).packs, count)
+    local index: uint64 = 0ULL
+    @unsafe (native.pointer(pack) as heap.Header*).auxLen = count
+    while index < count do
+        native.store64(placeOf(pack, index), 0, values.NIL)
+        index = index + 1ULL
+    end
+
+    return pack
+end
+
+-- Gives `to` at `at` the `count` values of `from` that start at `first`. They move out
+-- of a pack the caller's claim is the only one on, and any other keeps its own.
+local function move(ctx: voidptr, from: uint64, first: uint64, to: uint64, at: uint64, count: uint64): nil
+    local alone = @unsafe(native.pointer(from) as heap.Header*).epoch as uint64 == 1ULL
+    local index: uint64 = 0ULL
+    while index < count do
+        local place = placeOf(from, first + index)
+        local value = native.load64(place, 0)
+        if alone then
+            native.store64(place, 0, values.NIL)
+        else
+            nativeclaims.claimAny(ctx, value)
+        end
+        native.store64(placeOf(to, at + index), 0, value)
+        index = index + 1ULL
+    end
+end
+
+--- The first value of `pack` with a claim, or nil where it has none. Takes the claim on
+--- the pack.
+export function first(ctx: voidptr, pack: uint64): uint64
+    local value = values.NIL
+    if countOf(pack) ~= 0ULL then
+        value = native.load64(placeOf(pack, 0ULL), 0)
+        nativeclaims.claimAny(ctx, value)
+    end
+    nativeclaims.release(ctx, pack)
+
+    return value
+end
+
+--- The values of `one` and then those of `other`, whose claims it takes.
+export function join(ctx: voidptr, one: uint64, other: uint64): uint64
+    local before, after = countOf(one), countOf(other)
+    local made = make(ctx, before + after)
+    move(ctx, one, 0ULL, made, 0ULL, before)
+    move(ctx, other, 0ULL, made, before, after)
+    nativeclaims.release(ctx, one)
+    nativeclaims.release(ctx, other)
+
+    return made
+end
+
+--- The values of `pack` from place `from` on, whose claim it takes. There are none past
+--- its end.
+export function rest(ctx: voidptr, pack: uint64, from: uint64): uint64
+    local count: uint64 = 0ULL
+    if from < countOf(pack) then
+        count = countOf(pack) - from
+    end
+    local made = make(ctx, count)
+    move(ctx, pack, from, made, 0ULL, count)
+    nativeclaims.release(ctx, pack)
+
+    return made
+end

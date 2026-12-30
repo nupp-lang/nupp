@@ -1,0 +1,70 @@
+--- Changes the bytes of a typed IR module as somebody would who also puts every digest
+--- right, so that what refuses them is what they say.
+
+local loader: any = require
+
+local layout: any = loader("nupp.core.ir.layout")
+local wire: any = loader("nupp.core.ir.wire")
+
+const HEADER: integer = layout.HEADER_WORDS
+const ROW: integer = layout.ROW_WORDS
+const ROW_DIGEST: integer = layout.ROW_DIGEST
+const HEADER_DIGEST: integer = layout.HEADER_DIGEST
+const BODY_DIGEST: integer = layout.FUNCTION_DIGEST
+
+--- Word `at` of `bytes`, from 0.
+export function word(bytes: string, at: integer): integer
+    local a: integer, b: integer = bytes:byte(at * 4 + 1, at * 4 + 2)
+    local c: integer, d: integer = bytes:byte(at * 4 + 3, at * 4 + 4)
+
+    return a | b << 8 | c << 16 | d << 24
+end
+
+--- `number` as the four bytes of a word.
+export function put(number: integer): string
+    return string.char(number & 255, number >> 8 & 255, number >> 16 & 255, number >> 24 & 255)
+end
+
+--- `bytes` with those from byte `at`, from 0, replaced by `by`.
+export function spliced(bytes: string, at: integer, by: string): string
+    return bytes:sub(1, at) .. by .. bytes:sub(at + #by + 1)
+end
+
+--- Where section `kind` is: the word its row starts at, its first byte and its length.
+export function section(bytes: string, kind: integer): (integer, integer, integer)
+    for index = 0, word(bytes, 4) - 1 do
+        local row: integer = HEADER + index * ROW
+        if word(bytes, row) == kind then
+            return row, word(bytes, row + 2), word(bytes, row + 3)
+        end
+    end
+    error("there is no such section")
+end
+
+--- `bytes` with every digest made to fit what they say, as far as the directory and the
+--- functions' rows can be followed.
+export function fitted(bytes: string): string
+    local _, functions, length = section(bytes, layout.FUNCTIONS)
+    local _, bodies, room = section(bytes, layout.BODIES)
+    local stride: integer = layout.SECTIONS[layout.FUNCTIONS + 1].stride
+    for row = functions, functions + length - 1, stride do
+        local offset = word(bytes, row // 4 + layout.FUNCTION_OFFSET as integer)
+        local size = word(bytes, row // 4 + layout.FUNCTION_LENGTH as integer)
+        if offset <= room and size <= room - offset then
+            local digest = wire.digest(bytes:sub(bodies + offset + 1, bodies + offset + size))
+            bytes = spliced(bytes, row + BODY_DIGEST * 4, digest)
+        end
+    end
+    local first = HEADER
+    local total = word(bytes, 4)
+    for index = 0, total - 1 do
+        local row = first + index * ROW
+        if word(bytes, row) ~= layout.BODIES then
+            local at, size = word(bytes, row + 2), word(bytes, row + 3)
+            bytes = spliced(bytes, (row + ROW_DIGEST) * 4, wire.digest(bytes:sub(at + 1, at + size)))
+        end
+    end
+    local rows = bytes:sub(first * 4 + 1, (first + total * ROW) * 4)
+
+    return spliced(bytes, HEADER_DIGEST * 4, wire.digest(rows))
+end
