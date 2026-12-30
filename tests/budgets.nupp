@@ -53,8 +53,8 @@ M.DECLARED = {
         reason = "32.6 s on the hosted Linux arm64 runner on 24 December 2026, loading included"
     },
     conformancecallstest = {
-        seconds = 110,
-        reason = "73.4 s at most over two hosted Linux arm64 runs on 28 December 2026, loading included: one case pays the first check that reads the standard library in this repository"
+        seconds = 60,
+        reason = "the cap; 73.4 s at most over two hosted Linux arm64 runs on 28 December 2026, loading included: one case pays the first check that reads the standard library in this repository"
     },
     conformancecoveragetest = {
         seconds = 53,
