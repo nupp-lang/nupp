@@ -663,7 +663,7 @@ end
 
 -- Those of tests/helpers/typedruns.nupp, which the interpreter runs too.
 local shared: any, methods: any = typedcross.programs(typedruns, all, "runs.")
-for _, prefix in ipairs({"unwinds."}) do
+for _, prefix in ipairs({"unwinds.", "crosses."}) do
     for _, g in ipairs((typedcross.programs(typedruns, all, prefix))) do
         shared[#shared + 1] = g
     end
@@ -672,7 +672,7 @@ do
     local runs: any = {}
     for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
         for _, case in ipairs(cases) do
-            for _, prefix in ipairs({"runs.", "unwinds."}) do
+            for _, prefix in ipairs({"runs.", "unwinds.", "crosses."}) do
                 runs[prefix .. case.name] = true
             end
         end
@@ -841,7 +841,7 @@ const ANY_REASON = "any"
 for _, cases in ipairs({typedruns.CASES, typedruns.NATIVE_CASES}) do
     for _, case in ipairs(cases) do
         local reason: any = case.gives == nil and ANY_REASON or nil
-        for _, prefix in ipairs({"runs.", "unwinds."}) do
+        for _, prefix in ipairs({"runs.", "unwinds.", "crosses."}) do
             CASES[#CASES + 1] = {prefix .. case.name, case.a, case.b, case.polls, case.gives or 0, reason}
         end
     end
