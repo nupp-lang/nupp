@@ -153,75 +153,137 @@ export function crossed(g: any): any
     return out
 end
 
---- A function `name` of `a` rounds that each add twice `b` and 7, of which every other
---- one waits. Three times `b` and 7 come on top. `k` has the numbers of the types, by
---- kind.
-export function rounds(name: string, k: any): any
+-- A function of two integers that can fail and wait, one operation after another.
+local record Text
+    g: any
+    k: any
+end
+
+local function text(name: string, k: any): Text
     local word: any = {type = k.i64, mode = ir.PLAIN, from = 0}
-    local g = ir.new(name, {parameters = {word, word}, results = {word}, fails = true, suspends = true, frees = true})
-    local plain: any = {type = k.i64, mode = ir.PLAIN, origin = 0, loaned = false}
 
-    local function calculated(name: string, left: integer, right: integer): integer
-        local _, made = ir.emit(g, name, k.i64, {left, right}, {plain}, {})
+    return Text(
+        g = ir.new(name, {
+            parameters = {word, word},
+            results = {word},
+            fails = true,
+            suspends = true,
+            frees = true
+        }),
+        k = k
+    )
+end
 
-        return made[1]
+-- What defines a value of type `type_`.
+local function plain(type_: integer): any
+    return {type = type_, mode = ir.PLAIN, origin = 0, loaned = false}
+end
+
+local function calculated(t: Text, name: string, left: integer, right: integer): integer
+    local _, made = ir.emit(t.g, name, t.k.i64, {left, right}, {plain(t.k.i64)}, {})
+
+    return made[1]
+end
+
+local function number(t: Text, constant: integer): integer
+    local _, made = ir.emit(t.g, "const", t.k.i64, {}, {plain(t.k.i64)}, {constant = constant})
+
+    return made[1]
+end
+
+local function compared(t: Text, order: string, left: integer, right: integer): integer
+    local _, made = ir.emit(t.g, "compare", t.k.i64, {left, right}, {plain(t.k.bool)}, {order = order})
+
+    return made[1]
+end
+
+-- Begins a block with `count` integers as its parameters.
+local function begin(t: Text, count: integer): {integer}
+    local given: {any} = {}
+    for index = 1, count do
+        given[index] = plain(t.k.i64)
     end
+    local _, made = ir.block(t.g, given)
 
-    local function number(constant: integer): integer
-        local _, made = ir.emit(g, "const", k.i64, {}, {plain}, {constant = constant})
+    return made
+end
 
-        return made[1]
-    end
+-- Ends the block with the operation `name`.
+local function ends(t: Text, name: string, operands: {integer}, edges: {any}): nil
+    ir.emit(t.g, name, 0, operands, {}, {}, edges)
+end
 
-    local function ends(name: string, operands: {integer}, edges: {any}): nil
-        ir.emit(g, name, 0, operands, {}, {}, edges)
-    end
+-- Waits at point `point`, where a failure goes to block `failed` and a drop to the
+-- next.
+local function waits(t: Text, point: integer, failed: integer): nil
+    ir.emit(t.g, "poll", 0, {}, {}, {point = point}, {{to = failed, passes = {}}, {to = failed + 1, passes = {}}})
+end
 
-    const HEAD, BODY, WAITING, NEXT, LAST, FAILED, DROPPED = 2, 3, 4, 5, 6, 7, 8
-    local _, given = ir.block(g, {plain, plain})
-    local seven, twice = number(7), calculated("add.wrapping", given[2], given[2])
-    ends("jump", {}, {{to = HEAD, passes = {given[1], number(0), given[2], seven, twice}}})
-    for _, part in ipairs({"head", "body", "waiting", "next"}) do
-        local _, has = ir.block(g, {plain, plain, plain, plain, plain})
-        if part == "head" then
-            local _, more = ir.emit(
-                g,
-                "compare",
-                k.i64,
-                {number(0), has[1]},
-                {{type = k.bool, mode = ir.PLAIN, origin = 0, loaned = false}},
-                {order = "lt"}
-            )
-            ends("branch", {more[1]}, {{to = BODY, passes = has}, {to = LAST, passes = {has[2], has[3], has[4]}}})
-        elseif part == "body" then
-            local odd = calculated("and", has[1], number(1))
-            local _, is = ir.emit(
-                g,
-                "compare",
-                k.i64,
-                {odd, number(1)},
-                {{type = k.bool, mode = ir.PLAIN, origin = 0, loaned = false}},
-                {order = "eq"}
-            )
-            ends("branch", {is[1]}, {{to = WAITING, passes = has}, {to = NEXT, passes = has}})
-        elseif part == "waiting" then
-            ir.emit(g, "poll", 0, {}, {}, {point = 1}, {{to = FAILED, passes = {}}, {to = DROPPED, passes = {}}})
-            ends("jump", {}, {{to = NEXT, passes = has}})
-        else
-            local sum = calculated("add.wrapping", calculated("add.wrapping", has[2], has[5]), has[4])
-            local fewer = calculated("sub.wrapping", has[1], number(1))
-            ends("jump", {}, {{to = HEAD, passes = {fewer, sum, has[3], has[4], has[5]}}})
-        end
-    end
-    local _, left = ir.block(g, {plain, plain, plain})
-    local top = calculated("add.wrapping", calculated("mul.wrapping", left[2], number(3)), left[3])
-    ends("return", {calculated("add.wrapping", left[1], top)}, {})
-    local _, raised = ir.block(g, {{type = k.error, mode = ir.OWN, origin = 0, loaned = false}})
-    ends("raise", {raised[1]}, {})
-    ir.block(g, {})
-    ends("dropped", {}, {})
+-- Adds the blocks that `waits` names.
+local function leaves(t: Text): nil
+    local _, raised = ir.block(t.g, {{type = t.k.error, mode = ir.OWN, origin = 0, loaned = false}})
+    ends(t, "raise", {raised[1]}, {})
+    ir.block(t.g, {})
+    ends(t, "dropped", {}, {})
+end
 
-    return g
+-- A function of `a` rounds that each add twice `b` and 7, of which every other one
+-- waits. Three times `b` and 7 come on top.
+local function rounds(name: string, k: any): any
+    local t = text(name, k)
+    const HEAD, BODY, WAITING, NEXT, LAST, FAILED = 2, 3, 4, 5, 6, 7
+    local given = begin(t, 2)
+    local seven, twice = number(t, 7), calculated(t, "add.wrapping", given[2], given[2])
+    ends(t, "jump", {}, {{to = HEAD, passes = {given[1], number(t, 0), given[2], seven, twice}}})
+    local has = begin(t, 5)
+    ends(t, "branch", {compared(t, "lt", number(t, 0), has[1])}, {
+        {to = BODY, passes = has},
+        {to = LAST, passes = {has[2], has[3], has[4]}}
+    })
+    has = begin(t, 5)
+    local odd = calculated(t, "and", has[1], number(t, 1))
+    ends(t, "branch", {compared(t, "eq", odd, number(t, 1))}, {{to = WAITING, passes = has}, {to = NEXT, passes = has}})
+    has = begin(t, 5)
+    waits(t, 1, FAILED)
+    ends(t, "jump", {}, {{to = NEXT, passes = has}})
+    has = begin(t, 5)
+    local sum = calculated(t, "add.wrapping", calculated(t, "add.wrapping", has[2], has[5]), has[4])
+    local fewer = calculated(t, "sub.wrapping", has[1], number(t, 1))
+    ends(t, "jump", {}, {{to = HEAD, passes = {fewer, sum, has[3], has[4], has[5]}}})
+    has = begin(t, 3)
+    local top = calculated(t, "add.wrapping", calculated(t, "mul.wrapping", has[2], number(t, 3)), has[3])
+    ends(t, "return", {calculated(t, "add.wrapping", has[1], top)}, {})
+    leaves(t)
+
+    return t.g
+end
+
+-- A function that gives ten times the greater of `a` and `b`, and `a`. It waits where
+-- that is `b`, and once more where that is negative.
+local function greater(name: string, k: any): any
+    local t = text(name, k)
+    const FIRST, SECOND, BOTH, NEGATIVE, LAST, FAILED = 2, 3, 4, 5, 6, 7
+    local has = begin(t, 2)
+    ends(t, "branch", {compared(t, "lt", has[1], has[2])}, {{to = SECOND, passes = has}, {to = FIRST, passes = has}})
+    has = begin(t, 2)
+    ends(t, "jump", {}, {{to = BOTH, passes = {has[1], has[2], has[1]}}})
+    has = begin(t, 2)
+    waits(t, 1, FAILED)
+    ends(t, "jump", {}, {{to = BOTH, passes = {has[1], has[2], has[2]}}})
+    has = begin(t, 3)
+    ends(t, "branch", {compared(t, "lt", has[3], number(t, 0))}, {
+        {to = NEGATIVE, passes = has},
+        {to = LAST, passes = has}
+    })
+    has = begin(t, 3)
+    waits(t, 2, FAILED)
+    ends(t, "jump", {}, {{to = LAST, passes = has}})
+    has = begin(t, 3)
+    local ten = calculated(t, "mul.wrapping", has[3], number(t, 10))
+    ends(t, "return", {calculated(t, "add.wrapping", ten, has[1])}, {})
+    leaves(t)
+
+    return t.g
 end
 
 --- The programs of `typedruns`, that module, whose types are added to `all`, and the
@@ -229,11 +291,9 @@ end
 --- those whose blocks read what earlier ones define.
 export function programs(typedruns: any, all: any, prefix: string): ({any}, {any})
     local list, methods = typedruns.programs(all, prefix)
-    list[#list + 1] = rounds(prefix .. "rounds", {
-        i64 = ir.typeOf(all, "i64"),
-        bool = ir.typeOf(all, "bool"),
-        error = ir.typeOf(all, "error")
-    })
+    local k = {i64 = ir.typeOf(all, "i64"), bool = ir.typeOf(all, "bool"), error = ir.typeOf(all, "error")}
+    list[#list + 1] = rounds(prefix .. "rounds", k)
+    list[#list + 1] = greater(prefix .. "greater", k)
     if prefix == "crosses." then
         for index, g in ipairs(list) do
             list[index] = crossed(g)

@@ -240,7 +240,7 @@ end
 --- member and the function, as a unit has them. `prefix` is ahead of their names and
 --- says how they are written: those with "unwinds." have the standard unwind where the
 --- others name a block that ends their claims. `tests/helpers/typedcross` adds the
---- function `rounds`.
+--- functions `rounds` and `greater`.
 export function programs(all: any, prefix: string): ({any}, {any})
     local unwinds = prefix == "unwinds."
     local k: Kinds = {}
@@ -285,7 +285,7 @@ export function programs(all: any, prefix: string): ({any}, {any})
     local cell = ir.typeOf(all, "cell", {k.any}, "own")
     local node = ir.intern(all, {
         kind = "record",
-        name = "tests.Node",
+        name = "tests.Link",
         of = {},
         lanes = 0,
         holds = "plain",
@@ -1021,6 +1021,11 @@ export const CASES: {
     case("rounds", 4, 5, 90, 1),
     case("rounds", 4, 5, 90, 2),
     case("rounds", 0, -5, -8, 1),
+    case("greater", 5, 3, 55),
+    case("greater", 3, 5, 53, 1),
+    case("greater", -5, -3, -35),
+    case("greater", -5, -3, -35, 1),
+    case("greater", -5, -3, -35, 2),
     case("waits", 3, 5, 36),
     case("waits", 3, 5, 36, 1),
     case("waits", 3, 5, 36, 4),
