@@ -187,7 +187,10 @@ const LIBRARY: {[string]: any} = {
     SETMETATABLE = setmetatable,
     RAWGET = rawget,
     RAWSET = rawset,
-    RAWEQUAL = rawequal,
+    -- The first compiler of a checkout has no `rawequal` that is a value.
+    RAWEQUAL = function(first: any, second: any): boolean
+        return rawequal(first, second)
+    end,
     NEXT = next,
     NEXT_ALL = next,
     NEXT_PAIR = next,
@@ -356,6 +359,19 @@ local function isOf(kind: string, value: any): boolean
         case "record" -> type(value) == "table"
         else -> type(value) == kind
     end
+end
+
+-- `value` as a number of the type of kind `kind`, i64 or f64, or why it is none.
+local function numberOf(kind: string, value: any): (number, string?)
+    if type(value) ~= "number" then
+        return 0, errors.WRONG_TYPE
+    elseif kind == "f64" then
+        return (value as number) + 0.0, nil
+    elseif math.type(value) == "integer" then
+        return value as integer, nil
+    end
+
+    return scalars.toInteger(scalars.WIDTHS.i64 as scalars.Width, value as number)
 end
 
 local function operand(f: Frame, index: integer): any
@@ -767,6 +783,15 @@ local function step(p: Program, f: Frame): Values?
             give(f, value)
             yield nil
         end
+        case "any.number" -> do
+            local value, problem = numberOf(kind, operand(f, 0))
+            if problem ~= nil then
+                fail(f, languageError(p, f, problem as string))
+                return nil
+            end
+            give(f, value)
+            yield nil
+        end
         case "to.int.checked" -> do
             local value, problem = scalars.toInteger(scalars.WIDTHS[kind] as scalars.Width, operand(f, 0))
             if problem ~= nil then
@@ -783,6 +808,10 @@ local function step(p: Program, f: Frame): Values?
         case "dynamic.unary" -> do
             attempt(p, f, OPERATORS[immediates.code as string], operand(f, 0), nil, nil)
             return nil
+        end
+        case "table.put" -> do
+            rawset(operand(f, 0), operand(f, 1), operand(f, 2))
+            yield nil
         end
         case "table.get" -> do
             attempt(p, f, read, operand(f, 0), operand(f, 1), nil)

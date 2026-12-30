@@ -205,6 +205,7 @@ const GIVES_BITS = codes.GIVES_BITS as integer
 const RAISED = codes.RAISED
 
 const OBJECT = tags.TAG_OBJ as integer
+const PAYLOAD = tags.PAYLOAD as integer
 const WORD_BYTES = state.WORD_BITS // state.BYTE_BITS
 const METHOD_CALL = 1 << 32
 
@@ -465,6 +466,9 @@ export function callLibrary(l: Lowering, at: integer, name: string): nil
     l.last += 1
     local result = l.last
     ir.append(l.f, ir.OP_LOAD, result, kinds[1], 1, l.context, 0, 0, resultPlace(l, 2), 0)
+    if state.kindOf(l, signature.results[1].type) == "table" then
+        result = state.binary(l, ir.OP_BAND, result, state.word(l, PAYLOAD))
+    end
     state.giveAll(l, at, {result})
     tell(l, at, signature, status)
 end
