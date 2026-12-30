@@ -32,7 +32,7 @@ export const RELEASE_ANY = "nupp.runtime.core.claims.releaseAny"
 export const WEAKEN = "nupp.runtime.core.claims.weaken"
 
 --- Ends the claims on `SEVERAL` dynamic values, in their order.
-export const RELEASE_SEVERAL = "nupp.runtime.core.nativecleanup.release"
+const RELEASE_SEVERAL = "nupp.runtime.core.nativecleanup.release"
 
 const SEVERAL = 6
 export const MAKE = "nupp.runtime.core.objects.make"

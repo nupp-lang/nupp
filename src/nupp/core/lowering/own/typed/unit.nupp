@@ -55,7 +55,7 @@ local function capturesOf(views: {reading.Graph}): {[string]: {integer}}
 end
 
 --- A module whose functions are each to be lowered, and what they are lowered with.
-export type Begun = {
+local type Begun = {
     views: {reading.Graph},
     layout: Layout,
     lowered: Lowered
