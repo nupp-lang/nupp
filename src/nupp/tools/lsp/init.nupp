@@ -329,7 +329,14 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
                     others[#others + 1] = other.root
                 end
             end
-            local inc = incremental.new(entry.root, {folders = others, functionInspection = true})
+            -- Index headers for the workspace, but keep trees only for files
+            -- the session actually asks to parse or check.
+            local inc = incremental.new(entry.root, {
+                folders = others,
+                functionInspection = true,
+                headerParses = false,
+                cacheOverlays = false
+            })
             inc.env.host = host
             -- A declaration file a type dependency carries that the importer could not
             -- take. The build reports these as warnings against the file; an editor
@@ -2018,11 +2025,30 @@ export function newSession(rootDir: string?, emit: function(any), host: Host?): 
 
     handlers["textDocument/didClose"] = function(_, params)
         local uri = params.textDocument.uri
+        local path = uriToPath(uri)
+        local wasOpen = s.documents[uri] ~= nil
         s.documents[uri] = nil
+        s.lexed[path] = nil
+        local last = wasOpen and next(s.documents) == nil
         eachGraph(function(inc)
-            inc.closeDocument(uriToPath(uri))
+            inc.closeDocument(path)
+            -- Dropping answers while another document reads them would make
+            -- every tab close a cold check. Once idle, keep the index and
+            -- dependency stamps. A later request can rebuild the trees.
+            if last then
+                for _, name in ipairs({"checkModule", "typedModule", "parse"}) do
+                    for key in pairs(inc.q.memo[name] or {}) do
+                        inc.q:release(name, key)
+                    end
+                end
+            end
         end)
         refreshOpenDocuments(nil)
+        -- The idle stdio server may never allocate again. On the collecting
+        -- runtime, settle these releases before waiting for more input.
+        if last then
+            collectgarbage("collect")
+        end
         notify("textDocument/publishDiagnostics", {uri = uri, diagnostics = json.asarray({}),})
     end
 
