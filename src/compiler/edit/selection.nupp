@@ -158,3 +158,13 @@ export function selectBody(job: Job): Result
 
     return {fragment = fragment, optimizeMs = selected - started, encodeMs = os.monotonic() - selected}
 end
+
+-- A worker receives only the verified bodies assigned to it.
+export function selectBatch(jobs: {Job}): {Result}
+    local results: {Result} = {}
+    for i, job in ipairs(jobs) do
+        results[i] = selectBody(job)
+    end
+
+    return results
+end

@@ -1,5 +1,6 @@
 -- SCALE_TIMINGS=1 samples the same first private edit in fresh workspaces.
 -- Capture, cold compilation, verification and linking stay outside edit time.
+-- SCALE_WORKERS=1 instead compares compiler worker limits without linking.
 import bench.arrayprobes
 import compiler.edit.binary
 import compiler.edit.link
@@ -157,7 +158,53 @@ local function run(target: native.Target, count: integer): nil
     end
 end
 
-for _, count in ipairs({1, 32, 128}) do
-    run("arm64", count)
-    run("x86_64", count)
+local function workers(target: native.Target, count: integer): nil
+    local initial = project(count, BEFORE)
+    local original = assert(workspace.refresh(workspace.open("root", target, 1), initial))
+    local edited = assert(workspace.refresh(workspace.open("root", target, 1), project(count, after)))
+    assert(#original.entries == count + 3)
+    for round = 0, 5 do
+        for pass = 1, 2 do
+            local limit = (round + pass) % 2 == 1 and 1 or 4
+            local w = workspace.open("root", target, limit)
+            local start = os.monotonic()
+            local cold = assert(workspace.refresh(w, initial))
+            local built = os.monotonic()
+            local change = assert(workspace.edit(w, "subject", after))
+            local patched = os.monotonic()
+            local undo = assert(workspace.edit(w, "subject", BEFORE))
+            local stop = os.monotonic()
+            compare(cold, original)
+            compare(change, edited)
+            compare(undo, original)
+            assert(table.concat(change.selected) == "subject.leaf" and #undo.selected == 0)
+            if round > 0 then
+                print(
+                    "workers_ms",
+                    target,
+                    count,
+                    limit,
+                    round,
+                    built - start,
+                    patched - built,
+                    stop - patched,
+                    cold.tasks or 0,
+                    change.tasks or 0,
+                    undo.tasks or 0
+                )
+            end
+        end
+    end
+end
+
+if os.getenv("SCALE_WORKERS") == "1" then
+    for _, count in ipairs({128, 260}) do
+        workers("arm64", count)
+        workers("x86_64", count)
+    end
+else
+    for _, count in ipairs({1, 32, 128}) do
+        run("arm64", count)
+        run("x86_64", count)
+    end
 end

@@ -903,6 +903,63 @@ The single ARM64 patch at this size took 8.52 ms plus 24.93 ms to sign,
 verify and publish. On x64 it took 7.72 ms plus 28.70 ms. Avoiding the
 declaration walk leaves full-image checks and signing as separate costs.
 
+## Milestone 12. Selection batches
+
+The first launch of a newly signed image costs much more on this MBP
+than a subsequent launch. A separate trace at `e1fa747de` changed the
+private literal on each edit, then immediately ran the new program
+once. It kept the 128 unrelated modules from milestone 11. After one
+warmup the five one-worker edits took a median 196.95 ms on ARM64
+and 342.46 ms under Rosetta from edit through output check. Launch
+through exit accounted for 162.86 and 308.94 ms respectively. The
+trace includes shell startup and does not isolate the cause.
+
+The same trace exposed a separate problem. With a four-worker limit,
+the first build sent 98 of 131 functions to individual background
+tasks. The two cold observations were 3,930 ms on ARM64 and 3,925 ms
+on x64. The one-worker observations were 75 and 80 ms.
+
+### What starts a worker
+
+The [selector](../../../../src/compiler/edit/session.nupp) groups up to
+128 bodies per lane. A group of lanes needs at least 256 bodies with
+control flow, a frame or a structured graph before it starts background
+tasks. A single unframed return or tail transfer contributes zero to
+that threshold. The caller handles one range and checks cancellation
+after joining the others. Serial selection checks after each body.
+The editor accepts results in declaration order after selection completes.
+An in-process test splits 259 functions across four lanes, checks that
+three tasks ran and compares the emitted bytes, cache insertion order
+and serialized cache with a serial build.
+
+The cutoff is a tuning choice for this host. Sending 263 simple bodies
+to three background tasks and the caller took 285 ms on ARM64 and
+274 ms on x64 in a pilot. Serial builds in that run took 150 and
+153 ms. The test demonstrates deterministic parallel selection. It
+does not establish a speedup on complex bodies.
+
+### Measurements
+
+Run `SCALE_WORKERS=1 ./bin/nupp run bench/first-edit/scaling.nupp`.
+The host, seed and date match milestone 11. Workspaces start with
+empty caches and source in memory. Each row compares two worker limits
+on the same target. Times are medians of five samples in milliseconds
+after one warmup, alternating the order of the worker limits.
+
+| Target | Functions | Fresh, limit 1 | Fresh, limit 4 | Edit, limit 4 | Undo, limit 4 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ARM64 | 131 | 89.48 | 89.60 | 0.83 | 0.72 |
+| ARM64 | 263 | 179.98 | 178.25 | 0.84 | 0.71 |
+| x64 | 131 | 89.39 | 91.15 | 0.85 | 0.71 |
+| x64 | 263 | 180.32 | 179.61 | 0.84 | 0.71 |
+
+These fixtures now start zero background tasks. At 131 functions the
+four-worker limit produced a 95% bootstrap interval of 87.90–114.53 ms
+on ARM64 and 88.44–114.77 ms on x64, using 10,000 resamples of each
+series. The earlier single observations cannot establish a precise
+speedup. This driver times compilation only and compares every
+fragment against a clean one-worker reference.
+
 ## Evidence from the loop
 
 ### What the original listings establish
