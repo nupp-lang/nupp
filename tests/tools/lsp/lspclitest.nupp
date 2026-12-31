@@ -156,7 +156,7 @@ function M.aNameFindsWhatNuppGrepFinds(): nil
     test.eq(searched.definitions[1].name, "pool.File.close")
     test.eq(searched.definitions[1].uses[1].relation, "interface")
     test.eq(searched.definitions[1].uses[2].relation, "call")
-    contains(capture(dir, "grep --callers pool.File.close"), "pool.nupp:13", "the caller is listed")
+    contains(capture(dir, "grep --callers pool.File.close"), "pool.nupp:14", "the caller is listed")
     contains(capture(dir, "grep --outline File"), "function close(self)", "the outline lists its method")
     local lines = 0
     for line in captureJson(dir, "grep --json-lines File.close"):gmatch("[^\n]+") do
@@ -166,11 +166,11 @@ function M.aNameFindsWhatNuppGrepFinds(): nil
     test.eq(lines, 4)
 
     -- A position reaches the call through the interface too.
-    local positioned = json.decode(captureJson(dir, "lsp references --json pool.nupp 6 14"))
+    local positioned = json.decode(captureJson(dir, "lsp references --json pool.nupp 8 15"))
     test.eq(#positioned.references, 2)
-    test.eq(positioned.references[1].range.start.line, 15)
+    test.eq(positioned.references[1].range.start.line, 16)
     test.isnil(positioned.references[1]["interface"])
-    test.eq(positioned.references[2].range.start.line, 14)
+    test.eq(positioned.references[2].range.start.line, 15)
     test.eq(positioned.references[2]["interface"], "pool.Closeable.close")
 
     local function symbolNames(pattern: string): {[string]: string}

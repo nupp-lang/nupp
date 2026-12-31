@@ -995,7 +995,7 @@ function M.anImplementationOfANoSuspendMemberMayNotSuspend(): nil
         end
     end
     assert(refused ~= nil, "a suspending body does not implement a nosuspend member")
-    testAssert.eq(refused.line, 8, "reported at the method")
+    testAssert.eq(refused.line, 10, "reported at the method")
     assert(refused.message:find("nosuspend", 1, true) ~= nil, "and the refusal says why: " .. refused.message)
     local _, quietDiags = diagnose(
         QUIET .. iface .. table.concat(

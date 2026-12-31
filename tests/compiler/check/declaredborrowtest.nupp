@@ -54,6 +54,7 @@ function M.aDefinitionKeepsItsDeclaredSelfBorrow(): nil
         [[
 export record R
     value: integer
+    view: function(borrows self: R): R borrows(self)
 end
 function R.view(self): R
     return self
@@ -74,6 +75,7 @@ function M.aDefinitionBorrowsItsRenamedExplicitArgument(): nil
         [[
 export record R
     value: integer
+    pick: function(borrows self: R, borrows other: R): R borrows(other)
 end
 function R.pick(self, borrows selected: R): R
     return selected
@@ -97,6 +99,8 @@ function M.explicitAndDeclaredSourcesShareOneResultObligation(): nil
         [[
 export record R
     value: integer
+    pair: function(borrows self: R, borrows other: R,
+        scoped join: function(borrows left: R, borrows right: R): R borrows(left, right)): R borrows(self)
 end
 function R.pair(
     self,
@@ -118,6 +122,7 @@ function M.aBorrowedResultKeepsItsNonfirstSlot(): nil
         [[
 export record R
     value: integer
+    view: function(borrows self: R): (integer, R borrows(self))
 end
 function R.view(self): (integer, R)
     return 7, self
@@ -134,6 +139,7 @@ function M.aDefinitionCannotMoveTheBorrowToAnotherResultSlot(): nil
         [[
 export record R
     value: integer
+    view: function(borrows self: R, borrows other: R): (R, R borrows(self))
 end
 function R.view(self, borrows other: R): (R borrows (other), R)
     return other, self
@@ -164,6 +170,8 @@ function M.validDefinitionRefinementsRemainAccepted(): nil
     local codes = checked(
         [[
 local record R
+    parse: function(text: string): integer
+    close: function(takes self: R): nil
 end
 function R.parse(text: string, base: integer?): (integer, string)
     return 1, text
@@ -200,14 +208,17 @@ function M.addingAReceiverShiftsEveryExplicitBorrowSource(): nil
 end
 
 function M.aDefinitionKeepsItsDeclaredExclusiveReceiver(): nil
-    local codes, exports = checked([[
+    local codes, exports = checked(
+        [[
 export record R
     value: integer
+    view: function(exclusive self: R): R borrows(self)
 end
 function R.view(self): R
     return self
 end
-]])
+]]
+    )
     testAssert.eq(codes, "")
     testAssert.eq(exports.types.R.byname.view.paramModes[1], "exclusive")
 end
@@ -217,6 +228,7 @@ function M.anExplicitBorrowCannotReplaceTheDeclaredSource(): nil
         [[
 export record R
     value: integer
+    view: function(borrows self: R, borrows other: R): R borrows(self)
 end
 function R.view(self, borrows other: R): R borrows (other)
     return other
@@ -231,6 +243,7 @@ function M.anUnnamedVariadicSourceCannotEraseTheBorrowObligation(): nil
         [[
 export record R
     value: integer
+    view: function(borrows self: R, borrows other: R): R borrows(other)
 end
 function R.view(self, ...): R
     return R(value = 1)
@@ -305,6 +318,7 @@ function M.aBorrowedDeclarationAllowsAnOwnershipRefinement(): nil
         [[
 local record R
     value: integer
+    pick: function(borrows self: R, takes resource: R): R borrows(self)
 end
 
 local function cleanup(takes resource: R): nil

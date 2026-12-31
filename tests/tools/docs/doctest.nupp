@@ -2206,6 +2206,7 @@ function M.directlyExportedRecordsKeepOutOfLineMethodDocumentation(): nil
             [[
 export record Worker
     @private retire: function(exclusive self: Worker): nil
+    stop: function(exclusive self: Worker): nil
 end
 
 --- Stops it.
