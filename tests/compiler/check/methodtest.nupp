@@ -2899,6 +2899,8 @@ return #Span(size = 3)
 ]]
     )
     testAssert.eq(codes, "NUPP2160")
+    -- The fix leaves the line it empties; the formatter takes that away.
+    plain = (loader("nupp.tools.fmt").format(plain, "test.nupp"))
     testAssert.eq(
         plain,
         [[

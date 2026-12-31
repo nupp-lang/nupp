@@ -1848,6 +1848,7 @@ function M.constReachesTheWholeValue(): nil
             "local record Outer",
             "    inner: Inner",
             "    m: {[string]: integer}",
+            "    peek: function(self: const Outer): integer",
             "end",
             "",
             "function Outer.bump(self): nil",
@@ -1877,7 +1878,7 @@ function M.constReachesTheWholeValue(): nil
                 "\n"
             )
         ),
-        "NUPP2009:18 NUPP2009:19 NUPP2009:20 NUPP2006:21 NUPP2001:22"
+        "NUPP2009:19 NUPP2009:20 NUPP2009:21 NUPP2006:22 NUPP2001:23"
     )
     assertClean(
         decls .. table.concat(
