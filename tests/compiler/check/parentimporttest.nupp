@@ -45,6 +45,10 @@ local function onlyCall(source: string, filename: string): any
         if type(node) ~= "table" or cst.isToken(node) then
             return
         end
+        -- An import holds the load it stands for as a call, which is not the fixture's.
+        if node.importTok then
+            return
+        end
         if node.kind == "call" then
             test.eq(found, nil, "the fixture has one call")
             found = node
