@@ -179,7 +179,7 @@ them: a file open in one folder is the module another folder requires, and both
 read what you are typing rather than what is saved.
 
 Building one resolves the project's pinned [type
-dependencies](../projects/integrations/luacats.md#pin-the-source), so a `kind = "types"`
+dependencies](../projects/build.md#type-dependencies), so a `kind = "types"`
 tree an editor has never fetched is fetched once and the project types the way
 its build does.
 
@@ -253,14 +253,6 @@ has a command-line twin that runs the same handler:
 | `nupp/artifacts` | `nupp lsp artifacts` | What the buffer compiles to, without compiling it |
 | `nupp/artifact` | `nupp lsp artifact` | One compiled artifact of the buffer |
 | `nupp/search` | `nupp grep`, `nupp lsp references --symbol` | Where a name is defined, and its uses |
-| `nupp/migrate` | `nupp migrate --dry-run` | The plan for migrating an annotated Lua buffer to Nupp |
-
-`nupp/migrate` takes a document, its current `text`, and an optional `dialect`
-(`auto`, `luacats`, `emmy` or `luadoc`). The text travels with the request, so a
-Lua language server can keep owning the document's synchronization. It returns
-`ok: true` with the `sourceUri`, the `destinationUri`, the migrated `text`, the
-`edits`, the importer's `warnings` and the `dialect` it resolved, or `ok: false`
-and an `error`. It plans and writes nothing; the client applies the plan.
 
 ## Compiled artifacts
 

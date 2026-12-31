@@ -2316,10 +2316,10 @@ emitted C, ownership refinements, and supported limits.
 ### `migrate`
 
 ```text [nupp migrate --help]
-Migrates annotated Lua, retired serialization APIs, methods, or a package's edition.
+Migrates retired serialization APIs, imports, methods, or a package's edition.
 
-Annotated Lua moves to a checked `.nupp` destination. Serialization
-migrations update `.nupp` files only after the replacement type-checks.
+Serialization migrations update `.nupp` files only after the replacement
+type-checks.
 `--dialect imports` rewrites `require` calls as imports, and warns about each
 one it leaves. `--edition 2` rewrites the package in a directory, `.` by default, to
 edition 2 and flags each site it cannot rewrite.
@@ -2328,9 +2328,9 @@ edition 2 and flags each site it cannot rewrite.
 
 Examples:
 
-    nupp migrate --dry-run src/legacy.lua
-    nupp migrate src/legacy.lua
-    nupp migrate --dialect luacats src/one.lua src/two.lua
+    nupp migrate --dry-run src/legacy.nupp
+    nupp migrate src/legacy.nupp
+    nupp migrate --dialect imports src/one.nupp src/two.nupp
     nupp migrate --edition 2 --dry-run
     nupp migrate --methods src/shapes.nupp
 
@@ -2354,9 +2354,7 @@ Options:
   --no-color         Never color output
 ```
 
-The annotated-Lua guide describes [always-on comment
-ingestion](../learn/projects/integrations/luacats.md) and the shared command/editor migration
-planner. `--dry-run` reports the complete plan without writing or removing files.
+`--dry-run` reports the complete plan without writing files.
 
 `--edition 2` migrates the package whose directory it is given, `.` by
 default, to [edition 2](../learn/projects/build.md#migrating-to-edition-2). It
@@ -2748,8 +2746,8 @@ Commands:
   mcp              Serve this project's debugger and compiler to an agent, over
                    MCP.
   import-c         Generate typed Nupp bindings from a C header.
-  migrate          Migrates annotated Lua, retired serialization APIs, methods,
-                   or a package's edition.
+  migrate          Migrates retired serialization APIs, imports, methods, or a
+                   package's edition.
   export-c         Export canonical C declarations for Nupp structs.
   lsp              Language-server and semantic source operations.
   snapshot         Read a save that `nupp.snapshot` wrote.

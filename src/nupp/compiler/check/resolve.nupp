@@ -197,28 +197,6 @@ export function install(c: state.Checker): nil
     -- Recovery and visibility
     ---------------------------------------------------------------------
 
-    local function recoverForeign(node: Node, message: string): boolean
-        if not node.foreignAnnotation then
-            return false
-        end
-        if not node.foreignRecoveryReported then
-            node.foreignRecoveryReported = true
-            local at = syntaxview.firstToken(view, node)
-            c.keep(
-                diagnosticMod.at(
-                    c.filename,
-                    at and at.offset or 0,
-                    at and #at.text or 0,
-                    "NUPP1008",
-                    message .. "; using any",
-                    {severity = "warning"}
-                )
-            )
-        end
-
-        return true
-    end
-
     local function compilerOnlyAliasAvailable(definition: any, node: Node, name: string): boolean
         if definition
             and definition.comptimeOnly
@@ -1479,12 +1457,7 @@ export function install(c: state.Checker): nil
                     end
                     return applyWrittenType(t, node)
                 end
-                if not recoverForeign(
-                    node,
-                    ("annotated Lua names unknown exported type %q in module %q"):format(typeName, moduleName)
-                ) then
-                    c.diag("NUPP2101", node, ("unknown exported type %q in module %q"):format(typeName, moduleName))
-                end
+                c.diag("NUPP2101", node, ("unknown exported type %q in module %q"):format(typeName, moduleName))
                 return T.any
             end
             local name = base.text
@@ -1700,9 +1673,7 @@ export function install(c: state.Checker): nil
                 end
                 fixes = {}
             end
-            if not recoverForeign(node, ("annotated Lua names unknown type %q"):format(name)) then
-                c.diag("NUPP2101", base, ("unknown type name %q"):format(name), fixes, {help = help})
-            end
+            c.diag("NUPP2101", base, ("unknown type name %q"):format(name), fixes, {help = help})
             return T.any
         elseif kind == "tliteral" then
             local literal = F.Tliteral.token(view, node)

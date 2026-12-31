@@ -209,8 +209,8 @@ local ENTRIES: {any} = {
         .. "declarations beside it are still imported, so one unreadable corner of an "
         .. "API does not cost the project the rest of it. Pin a revision this "
         .. "compiler can read, or report the construct that stopped it.",
-        related = {"NUPP1008", "NUPP1006"},
-        docs = "docs/learn/projects/integrations/luacats.md#recovery",
+        related = {"NUPP1006"},
+        docs = "docs/learn/projects/build.md#type-dependencies",
     },
     {
         code = "NUPP0006",
@@ -289,19 +289,9 @@ local ENTRIES: {any} = {
         summary = "The typed layer appears in a plain Lua file",
         rule = "A `.lua` file is Lua. The toolchain will require, build and run "
         .. "one unchanged, so typed Nupp syntax cannot be written into it. Rename "
-        .. "the file `.nupp` to mean it. Type comments are separate: recognized "
-        .. "LuaCATS, EmmyLua, and typed LuaDoc comments are always imported.",
+        .. "the file `.nupp` to mean it.",
         related = {"NUPP2105", "NUPP2106"},
         docs = "docs/reference/diagnostics.md#nupp1006",
-    },
-    {
-        code = "NUPP1008",
-        summary = "An annotated Lua type lost precision during import",
-        rule = "Type comments in a .lua file are always read. A malformed, "
-        .. "ambiguous, unsupported, or ownership-incomplete foreign type recovers "
-        .. "at the smallest affected position, usually as any, and checking continues.",
-        related = {"NUPP1006", "NUPP2101"},
-        docs = "docs/learn/projects/integrations/luacats.md#recovery",
     },
     {
         code = "NUPP2001",

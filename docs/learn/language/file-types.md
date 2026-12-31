@@ -64,21 +64,8 @@ end
 error: NUPP1006: a type annotation is not plain Lua
 ```
 
-LuaCATS, EmmyLua, and typed LuaDoc comments can describe types in legacy files.
-
-```lua
----@param n integer
----@return integer
-local function double(n)
-    return n * 2
-end
-```
-
-Malformed or unsupported comment types recover locally to `any` and report a
-`NUPP1008` warning. An unknown name in a `.lua` file is not reported, since it
-may be a global the program sets at run time. See
-[LuaCATS](../projects/integrations/luacats.md) for the comment forms and how
-`nupp migrate` turns them into Nupp.
+An unknown name in a `.lua` file is not reported, since it may be a global the
+program sets at run time.
 
 ## Migrating a declaration file
 

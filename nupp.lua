@@ -992,12 +992,6 @@ return {
             description = "Build the docs site and serve it until stopped",
             argv = {"node", "scripts/docs-serve.mjs"},
         },
-        [
-            "annotated-lua-corpus"
-        ] = {
-            description = "Fetch the pinned LuaLS corpus and exercise annotation ingestion",
-            argv = {"sh", "scripts/annotated-lua-corpus.sh"},
-        },
     },
 
     selfHost = {
